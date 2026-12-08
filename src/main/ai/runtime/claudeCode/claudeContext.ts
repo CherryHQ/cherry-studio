@@ -86,19 +86,38 @@ export function reserveClaudeBranchTx(
   anchor: string,
   nativeId: string,
   configDirOrContextId?: string
+): AgentSessionContextRow
+export function reserveClaudeBranchTx(
+  tx: DbOrTx,
+  sessionId: string,
+  anchor: string,
+  nativeId: string,
+  configDirOrContextId: string | undefined,
+  allowMissingBackend: true
+): AgentSessionContextRow | undefined
+export function reserveClaudeBranchTx(
+  tx: DbOrTx,
+  sessionId: string,
+  anchor: string,
+  nativeId: string,
+  configDirOrContextId?: string,
+  allowMissingBackend = false
 ) {
   const branch = resolveBranchOwnershipTx(tx, sessionId, anchor, 'claude-code').branchContext?.row
   let source = branch?.runtimeKind === 'claude-code' ? branch : undefined
+  let explicitConfigDir = configDirOrContextId
   if (!source && configDirOrContextId) {
     try {
       const candidate = contexts.contextTx(tx, configDirOrContextId)
       if (candidate.runtimeKind === 'claude-code') source = candidate
+      else explicitConfigDir = undefined
     } catch {
       // Caller passed an explicit configDir path rather than a context id.
     }
   }
-  const configDir = source ? (source.runtimeMeta?.configDir ?? null) : (configDirOrContextId ?? undefined)
+  const configDir = source ? (source.runtimeMeta?.configDir ?? null) : (explicitConfigDir ?? undefined)
   if (!source && configDir === undefined) {
+    if (allowMissingBackend) return undefined
     throw new Error('Claude edit requires an existing native backend')
   }
   const root = ensureAgentSessionRootTx(tx, sessionId)

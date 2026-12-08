@@ -1556,6 +1556,106 @@ describe('AgentSessionService', () => {
     expect(updated.model).toBe('anthropic::claude-sonnet-4-5')
   })
 
+  it('allows switching to and from a local agent on a session with existing messages and clears model override', async () => {
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-local-enabled',
+      type: 'local',
+      name: 'Local Enabled',
+      instructions: '',
+      orderKey: 'z6'
+    })
+    agentProviderService.setBindingTx(dbh.db, 'agent-local-enabled', {
+      enabled: true,
+      presetId: 'codex'
+    })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'anthropic', orderKey: 'p0' })
+      .onConflictDoNothing()
+    await dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'anthropic::claude-sonnet-4-5',
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        name: 'claude-sonnet-4-5',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'm0'
+      })
+      .onConflictDoNothing()
+
+    const session = await createSession('Session with history')
+    agentSessionService.update(session.id, { model: 'anthropic::claude-sonnet-4-5' })
+    await insertSessionMessage(session.id, 'msg-existing-1')
+
+    const toLocal = agentSessionService.update(session.id, { agentId: 'agent-local-enabled' })
+    expect(toLocal.agentId).toBe('agent-local-enabled')
+    expect(toLocal.model).toBeNull()
+
+    const backToClaude = agentSessionService.update(session.id, { agentId: 'agent-session-test' })
+    expect(backToClaude.agentId).toBe('agent-session-test')
+  })
+
+  it('clears the session model override when reassigning an orphan session to a local agent', async () => {
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-local-orphan-target',
+      type: 'local',
+      name: 'Local Orphan Target',
+      instructions: '',
+      orderKey: 'z7'
+    })
+    agentProviderService.setBindingTx(dbh.db, 'agent-local-orphan-target', {
+      enabled: true,
+      presetId: 'codex'
+    })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'anthropic', orderKey: 'p0' })
+      .onConflictDoNothing()
+    await dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'anthropic::claude-sonnet-4-5',
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        name: 'claude-sonnet-4-5',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'm0'
+      })
+      .onConflictDoNothing()
+
+    const session = await createSession('Orphaned to local')
+    agentSessionService.update(session.id, { model: 'anthropic::claude-sonnet-4-5' })
+    await dbh.db.delete(agentTable).where(eq(agentTable.id, 'agent-session-test'))
+    await dbh.db.update(agentSessionTable).set({ agentId: null }).where(eq(agentSessionTable.id, session.id))
+
+    const updated = agentSessionService.update(session.id, { agentId: 'agent-local-orphan-target' })
+    expect(updated.agentId).toBe('agent-local-orphan-target')
+    expect(updated.model).toBeNull()
+  })
+
+  it('still rejects switching to a disabled local agent', async () => {
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-local-disabled',
+      type: 'local',
+      name: 'Local Disabled',
+      instructions: '',
+      orderKey: 'z8'
+    })
+    agentProviderService.setBindingTx(dbh.db, 'agent-local-disabled', {
+      enabled: false,
+      presetId: 'codex'
+    })
+    const session = await createSession('Disabled local target')
+
+    expect(
+      captureError(() => agentSessionService.update(session.id, { agentId: 'agent-local-disabled' }))
+    ).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+    expect(agentSessionService.getById(session.id).agentId).toBe('agent-session-test')
+  })
+
   it('does not clear a task relation when updating a trashed session fails', async () => {
     await dbh.db.insert(agentTable).values({
       id: 'agent-session-reassigned',

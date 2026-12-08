@@ -95,6 +95,9 @@ export class AgentLifecycleService extends BaseService {
         if (!targetAgent) throw DataApiErrorFactory.notFound('Agent', patch.agentId)
 
         const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
+        if (typeof runtimeService?.switchSessionAgent === 'function') {
+          return runtimeService.switchSessionAgent(sessionId, patch)
+        }
         if (runtimeService?.assertSessionEditable) {
           try {
             runtimeService.assertSessionEditable(sessionId)

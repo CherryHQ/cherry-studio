@@ -63,6 +63,10 @@ vi.mock('@renderer/ipc', () => ({
     request: (route: string, input: unknown) => {
       if (route === 'ai.tool.respond_approval') return toolApprovalRespondMock(input)
       if (route === 'ai.agent.session.commands') return refreshCommandCatalogMock(input)
+      if (route === 'ai.agent.session.edit_target') {
+        const { messageId } = input as { messageId: string }
+        return Promise.resolve({ messageId, version: 1, parts: [{ type: 'text', text: 'hello' }] })
+      }
       return Promise.resolve(route === 'ai.agent.attachment_selections.list' ? [] : undefined)
     },
     on: () => () => {}
@@ -203,6 +207,9 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
         data-agent-trigger-mode={props.agentTriggerMode}
         data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
         data-can-change-model={String(Boolean(props.canChangeModel))}>
+        <button type="button" disabled={props.agentChanging} onClick={() => void props.onAgentChange?.('agent-2')}>
+          change topbar agent
+        </button>
         <button type="button" onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
           change topbar workspace
         </button>
@@ -292,8 +299,13 @@ vi.mock('@renderer/components/composer/variants/AgentComposer', () => ({
         data-testid="agent-composer"
         data-external-context-controls={String(Boolean(props.externalContextControls))}
         data-resolved-agent-id={props.resolvedAgent?.id}
-        data-resolved-model-id={props.resolvedModel?.id}
-      />
+        data-resolved-model-id={props.resolvedModel?.id}>
+        {props.launchOptions?.editing ? (
+          <button type="button" onClick={props.launchOptions.editing.onCancel}>
+            cancel edit
+          </button>
+        ) : null}
+      </div>
     )
   },
   AgentHomeComposer: () => <div data-testid="agent-home-composer" />,
@@ -318,10 +330,12 @@ vi.mock('../components/AgentSessionMessages', () => ({
   default: ({
     sessionId,
     onOpenCitationsPanel,
+    startEditing,
     onLocalRestoreChecked
   }: {
     sessionId: string
     onOpenCitationsPanel: (payload: { citations: unknown[] }) => void
+    startEditing?: (messageId: string) => Promise<void>
     onLocalRestoreChecked?: (unavailable: boolean) => void
   }) => (
     <div data-testid="agent-messages">
@@ -330,6 +344,11 @@ vi.mock('../components/AgentSessionMessages', () => ({
         onClick={() => onOpenCitationsPanel({ citations: [{ number: 1, url: `/tmp/${sessionId}.md` }] })}>
         open citations
       </button>
+      {startEditing ? (
+        <button type="button" onClick={() => void startEditing('message-1')}>
+          edit message
+        </button>
+      ) : null}
       {onLocalRestoreChecked && (
         <>
           <button type="button" onClick={() => onLocalRestoreChecked(true)}>
@@ -789,5 +808,169 @@ describe('AgentChat settings panel', () => {
       topicId: 'agent-session:session-1',
       anchorId: 'message-1'
     })
+  })
+
+  it('switches the agent from the top bar in a non-empty conversation and disables switching while saving', async () => {
+    const user = userEvent.setup()
+    let finishUpdate: (() => void) | undefined
+    updateSessionMock.updateSession.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishUpdate = resolve
+      })
+    )
+    partsByMessageIdMock.value = {
+      'message-1': [{ type: 'text', text: 'hello' }]
+    }
+
+    renderAgentChat()
+
+    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-agent-trigger-mode', 'selector')
+    const switchAgent = screen.getByRole('button', { name: 'change topbar agent' })
+    expect(switchAgent).toBeEnabled()
+
+    await user.click(switchAgent)
+
+    expect(updateSessionMock.updateSession).toHaveBeenCalledWith(
+      { id: 'session-1', agentId: 'agent-2' },
+      { showSuccessToast: false }
+    )
+    expect(switchAgent).toBeDisabled()
+
+    finishUpdate?.()
+    await waitFor(() => expect(switchAgent).toBeEnabled())
+  })
+
+  it('disables top-bar agent switching while streaming, awaiting tool approval, or editing a message', async () => {
+    const user = userEvent.setup()
+    partsByMessageIdMock.value = {
+      'message-1': [{ type: 'text', text: 'hello' }]
+    }
+
+    // 1. Streaming
+    topicStreamStatusMock.isPending = true
+    const view = renderAgentChat()
+    const switchAgent = screen.getByRole('button', { name: 'change topbar agent' })
+    expect(switchAgent).toBeDisabled()
+    await act(() => agentConversationControlsPropsMock.last.onAgentChange('agent-2'))
+    expect(updateSessionMock.updateSession).not.toHaveBeenCalled()
+
+    // Idle re-enables switching
+    topicStreamStatusMock.isPending = false
+    view.rerender(<AgentChat conversationBootstrap={createConversationBootstrap()} />)
+    expect(switchAgent).toBeEnabled()
+
+    // 2. Pending tool approval
+    partsByMessageIdMock.value = {
+      'message-1': [
+        {
+          type: 'tool-CustomTool',
+          toolName: 'CustomTool',
+          toolCallId: 'call-1',
+          state: 'approval-requested',
+          input: { command: 'pnpm test' },
+          approval: { id: 'approval-1' }
+        }
+      ]
+    }
+    view.rerender(<AgentChat conversationBootstrap={createConversationBootstrap()} />)
+    expect(switchAgent).toBeDisabled()
+    await act(() => agentConversationControlsPropsMock.last.onAgentChange('agent-2'))
+    expect(updateSessionMock.updateSession).not.toHaveBeenCalled()
+
+    // 3. Editing a message
+    partsByMessageIdMock.value = {
+      'message-1': [{ type: 'text', text: 'hello' }]
+    }
+    view.rerender(<AgentChat conversationBootstrap={createConversationBootstrap()} />)
+    expect(switchAgent).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: 'edit message' }))
+    const cancelEdit = await screen.findByRole('button', { name: 'cancel edit' })
+    expect(switchAgent).toBeDisabled()
+    await act(() => agentConversationControlsPropsMock.last.onAgentChange('agent-2'))
+    expect(updateSessionMock.updateSession).not.toHaveBeenCalled()
+
+    await user.click(cancelEdit)
+    expect(switchAgent).toBeEnabled()
+    await user.click(switchAgent)
+    expect(updateSessionMock.updateSession).toHaveBeenCalledWith(
+      { id: 'session-1', agentId: 'agent-2' },
+      { showSuccessToast: false }
+    )
+  })
+
+  it('clears the local restore unavailable banner when switching to another agent in the same session', async () => {
+    const user = userEvent.setup()
+    const openNew = vi.fn()
+    const localAcpAgent1 = {
+      id: 'agent-1',
+      type: 'local',
+      localRuntime: {
+        providerId: 'custom-provider-1',
+        executableOverride: '/custom/acp-1',
+        enabled: true,
+        args: [],
+        env: {}
+      }
+    }
+    const localAcpAgent2 = {
+      id: 'agent-2',
+      type: 'local',
+      localRuntime: {
+        providerId: 'custom-provider-2',
+        executableOverride: '/custom/acp-2',
+        enabled: true,
+        args: [],
+        env: {}
+      }
+    }
+    const standardAgent = {
+      id: 'agent-3',
+      type: 'claude-code',
+      model: 'provider::model-1'
+    }
+
+    activeAgentMock.value = localAcpAgent1
+    const view = renderAgentChat({
+      conversationBootstrap: createConversationBootstrap({ ...defaultSession, agentId: 'agent-1' }),
+      onStartNewTaskConversation: openNew
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Restore unavailable' }))
+    expect(screen.getByText('local_agents.no_resume')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-composer')).not.toBeInTheDocument()
+
+    // Switching to another ACP agent clears the stale unavailable banner and re-enters checking state.
+    activeAgentMock.value = localAcpAgent2
+    view.rerender(
+      <AgentChat
+        conversationBootstrap={createConversationBootstrap({ ...defaultSession, agentId: 'agent-2' })}
+        onStartNewTaskConversation={openNew}
+      />
+    )
+    expect(screen.queryByText('local_agents.no_resume')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('common.loading')
+
+    // Switching to a standard agent renders the composer without the unavailable banner.
+    activeAgentMock.value = standardAgent
+    view.rerender(
+      <AgentChat
+        conversationBootstrap={createConversationBootstrap({ ...defaultSession, agentId: 'agent-3' })}
+        onStartNewTaskConversation={openNew}
+      />
+    )
+    expect(screen.queryByText('local_agents.no_resume')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-composer')).toBeInTheDocument()
+
+    // Switching back to the original ACP agent does not resurrect the stale unavailable state.
+    activeAgentMock.value = localAcpAgent1
+    view.rerender(
+      <AgentChat
+        conversationBootstrap={createConversationBootstrap({ ...defaultSession, agentId: 'agent-1' })}
+        onStartNewTaskConversation={openNew}
+      />
+    )
+    expect(screen.queryByText('local_agents.no_resume')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('common.loading')
   })
 })

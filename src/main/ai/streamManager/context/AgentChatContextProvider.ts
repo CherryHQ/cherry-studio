@@ -446,7 +446,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
               validated.sessionId,
               validated.userMessageId,
               nativeSessionId,
-              sourceBackendId
+              sourceBackendId,
+              true
             )
           else if (validated.agentType === 'pi-durable')
             reserved = reserveDurableBranchTx(

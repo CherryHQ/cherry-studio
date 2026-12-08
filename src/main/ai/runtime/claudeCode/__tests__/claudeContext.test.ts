@@ -11,6 +11,7 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '../claudeContext'
 
@@ -124,4 +125,33 @@ it('supersedes an incompatible active Claude configDir context even on an empty 
   expect(settled?.superseded.map((row) => row.id)).toContain(original.id)
   expect(contexts.context(original.id).status).toBe('reclaimable')
   expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(false)
+})
+
+it('skips reserving a Claude edit branch when allowMissingBackend is set on a non-Claude branch', () => {
+  const store = application
+    .get('DbService')
+    .withWriteTx((tx) => contexts.createDurableStoreTx(tx, `${randomUUID()}.sqlite`, 'bound'))
+  const durableContext = application.get('DbService').withWriteTx((tx) => {
+    ensureAgentSessionRootTx(tx, sessionId)
+    return contexts.reserveBranchTx(tx, {
+      sessionId,
+      runtimeKind: 'pi-durable',
+      durableStoreId: store.id,
+      nativeThreadId: 'durable-native',
+      status: 'active'
+    })
+  })
+  const first = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Durable request' }] } }
+  })
+  application
+    .get('DbService')
+    .withWriteTx((tx) => messages.stampMessageContextTx(tx, sessionId, [first.id], durableContext.id))
+
+  const reserved = application
+    .get('DbService')
+    .withWriteTx((tx) => reserveClaudeBranchTx(tx, sessionId, first.id, randomUUID(), durableContext.id, true))
+  expect(reserved).toBeUndefined()
+  expect(sessionContexts()).toHaveLength(1)
 })

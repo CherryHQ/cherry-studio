@@ -16,10 +16,17 @@ import {
 import { agentSessionContextCheckpointTable as contextCheckpoints } from '@data/db/schemas/agentSessionContextCheckpoint'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
 
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from './agentSessionForkContract'
 import { getAgentSessionHead } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
+
+export interface RuntimeCompatibilityTarget {
+  agentType: string
+  agentId?: string
+  configDir?: string
+}
 
 export interface RootProjectionCheckpoint {
   contextId: string
@@ -937,6 +944,31 @@ class AgentSessionContextService {
     })
     this.notifyReclaimable(result.superseded)
     return result
+  }
+
+  isContextCompatibleTx(
+    tx: DbOrTx,
+    context: Pick<AgentSessionContextRow, 'runtimeKind' | 'runtimeMeta' | 'localProviderId' | 'status'>,
+    target: RuntimeCompatibilityTarget
+  ): boolean {
+    if (context.status === 'reclaimable') return true
+    if (context.runtimeKind !== target.agentType) return false
+    if (context.runtimeKind === 'claude-code') {
+      return target.configDir === undefined || (context.runtimeMeta?.configDir ?? null) === (target.configDir || null)
+    }
+    if (context.runtimeKind === 'local') {
+      if (!context.localProviderId || !target.agentId) return false
+      return agentProviderService.getProjectionTx(tx, target.agentId)?.providerId === context.localProviderId
+    }
+    return true
+  }
+
+  isBranchCompatible(sessionId: string, target: RuntimeCompatibilityTarget, head?: string): boolean {
+    const db = application.get('DbService').getDb()
+    const anchor = head ?? getAgentSessionHead(db, sessionId)
+    if (!anchor) return true
+    const resolved = this.resolveBranchContextTx(db, sessionId, anchor).branchContext?.row
+    return !resolved || this.isContextCompatibleTx(db, resolved, target)
   }
 
   /** Commit a pending context (and deliver any pending handoff) once native input is admitted. */

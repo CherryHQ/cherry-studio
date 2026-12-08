@@ -528,6 +528,7 @@ function groupNativeHistory(
     if (lookupId && !byId.has(lookupId)) continue
     const anchor = RuntimeForkAnchorSchema.safeParse(row.forkAnchor)
     if (!anchor.success) continue
+    if (anchor.data.checkpoint.runtime !== driver?.type) continue
     const direct = lookupId ? byId.get(lookupId) : undefined
     if (!direct || !driver?.isForkCheckpoint?.(anchor.data.checkpoint, direct)) {
       throw new AgentSessionForkError('unsupported_checkpoint')
@@ -591,12 +592,13 @@ function cloneMessages(
   const messages = rows.map((row) => structuredClone(row))
   remapNativeHistory(messages, prepared)
   const checkpoints: Array<{ contextId: string; messageId: string; checkpoint: unknown }> = []
+  const preparedRowIds = new Set(prepared.flatMap(({ group }) => group.rows.map((row) => row.id)))
   const cloned = messages.map((row) => {
     const data = row.data
     const newMessageId = ids.get(row.id)!
     const targetContextId = row.contextId
     const anchor = RuntimeForkAnchorSchema.safeParse(row.forkAnchor)
-    if (anchor.success && targetContextId) {
+    if (anchor.success && targetContextId && preparedRowIds.has(row.id)) {
       checkpoints.push({
         contextId: targetContextId,
         messageId: newMessageId,

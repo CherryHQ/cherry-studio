@@ -32,6 +32,7 @@ import { forkClaudeSession } from './claudeFork'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { classifyClaudeFailure } from './failureFacts'
 import { ClaudeForkCheckpointSchema } from './forkCheckpoint'
+import { resolveClaudeConfigDirectory } from './queryOptions'
 import {
   AgentSessionWorkspaceError,
   disposeToolPolicySnapshot,
@@ -68,10 +69,17 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
   async start(): Promise<this | UnavailableNativeContext> {
     // Route with the host-chosen model, not a fresh DB read: a live turn's connection must serve
     // the model captured when that turn was created, even if the agent was edited since.
-    const storedResume = messages.getLastRuntimeResumeToken(this.input.sessionId, this.input.branchHead)
+    const isClaudeBranch = contexts.isBranchCompatible(
+      this.input.sessionId,
+      { agentType: 'claude-code' },
+      this.input.branchHead
+    )
+    const candidateResume = isClaudeBranch
+      ? messages.getLastRuntimeResumeToken(this.input.sessionId, this.input.branchHead)
+      : null
     const request = await buildClaudeCodeQueryRequestForAgentSession(
       this.input.sessionId,
-      storedResume,
+      candidateResume,
       this.input.modelId,
       this.input.reasoningEffort ?? 'default',
       this.input.fastMode === true,
@@ -83,12 +91,19 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     if (!request) {
       throw new Error(`Unable to build Claude Code query options for agent session ${this.input.sessionId}`)
     }
+    const configDir = resolveClaudeConfigDirectory(request.options.env)
+    const backendCompatible = contexts.isBranchCompatible(
+      this.input.sessionId,
+      { agentType: 'claude-code', configDir },
+      this.input.branchHead
+    )
+    const storedResume = backendCompatible ? candidateResume : null
     this.connectionConfig = request.connectionConfig
     this.approvalEmitter = request.settings.approvalEmitter
     this.assistantFileToolsEnabled = Boolean(request.settings.mcpServers?.['assistant-files'])
     this.context = this.prepareContext(
       request.options.env,
-      storedResume ?? request.options.resume ?? this.input.nativeSessionId,
+      backendCompatible ? (storedResume ?? request.options.resume ?? this.input.nativeSessionId) : undefined,
       this.input.branchHead,
       true
     )
