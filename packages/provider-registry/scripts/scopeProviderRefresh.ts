@@ -3,7 +3,8 @@ export function scopeProviderRefresh<M extends { id: string }, O extends { provi
   current: { models: M[]; overrides: O[] },
   generated: { overrides: O[] },
   providerIds: readonly string[],
-  knownProviderIds: readonly string[]
+  knownProviderIds: readonly string[],
+  standaloneModelIdsByProvider: Readonly<Record<string, readonly string[]>> = {}
 ): { models: M[]; overrides: O[] } {
   const selected = new Set(providerIds)
   const known = new Set(knownProviderIds)
@@ -13,7 +14,7 @@ export function scopeProviderRefresh<M extends { id: string }, O extends { provi
   const modelIds = new Set(current.models.map((model) => model.id))
   const selectedOverrides = generated.overrides.filter((row) => selected.has(row.providerId))
   for (const row of selectedOverrides) {
-    if (!modelIds.has(row.modelId)) {
+    if (!modelIds.has(row.modelId) && !standaloneModelIdsByProvider[row.providerId]?.includes(row.modelId)) {
       throw new Error(`Cannot refresh ${row.providerId}: unknown canonical model ${row.modelId}`)
     }
   }

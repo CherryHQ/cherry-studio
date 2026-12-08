@@ -70,6 +70,12 @@ const { values: args } = parseArgs({
     'providers-only': { type: 'boolean' }
   }
 })
+if (args.model?.length && args.provider?.length) {
+  throw new Error('--model and --provider cannot be combined')
+}
+if (args['providers-only'] && (args.model?.length || args.provider?.length)) {
+  throw new Error('--providers-only cannot be combined with --model or --provider')
+}
 const WRITE = args.write
 const REPORT = args.report
 // Each artifact's `version` is a hash of its own (version-less, key-sorted) content: equal content ⇒
@@ -680,9 +686,6 @@ void (async () => {
   const claimed = await assignCreators(index, md)
   let models = buildModels(index, claimed)
   let pm = buildProviderModels(md, orModels, orImageModels, new Set(models.keys()))
-  if (args.model?.length && args.provider?.length) {
-    throw new Error('--model and --provider cannot be combined')
-  }
   if (args.model?.length) {
     const scoped = scopeModelRefresh(
       {
@@ -708,7 +711,8 @@ void (async () => {
       },
       { overrides: pm.overrides },
       args.provider,
-      PROVIDERS.map((provider) => provider.id)
+      PROVIDERS.map((provider) => provider.id),
+      Object.fromEntries(PROVIDERS.map((provider) => [provider.id, (provider.standaloneModelIds ?? []).map(canonOf)]))
     )
     models = new Map(scoped.models.map((model) => [model.id, model]))
     pm = {

@@ -76,6 +76,9 @@ import { describeRegistryLoadFailure } from './utils/registryLoadFailure'
 const logger = loggerService.withContext('DataApi:ProviderRegistryService')
 const REGISTRY_IDLE_TTL_MS = 30_000
 const FALLBACK_LOG_INTERVAL_MS = 10 * 60_000
+const BUNDLED_CYSUO_REASONING_OFFERS = bundledCatalog.providerModels.overrides.filter(
+  (row) => row.providerId === 'cysuo' && row.reasoningContracts?.['openai-chat-completions']
+)
 
 interface RegistryFallback {
   file: RegistryFileName
@@ -767,6 +770,7 @@ class ProviderRegistryService {
     return new RegistryLoader(paths, {
       idleTtlMs: REGISTRY_IDLE_TTL_MS,
       fallbacks: bundledCatalog,
+      ...(namespace === 'override' ? { providerModelFallbacks: BUNDLED_CYSUO_REASONING_OFFERS } : {}),
       onDiskLoad: ({ path }) => this.registryFallbacks.delete(path),
       onFallback: ({ file, path, error }) => {
         const failure = { file, path, namespace, ...describeRegistryLoadFailure(error) }

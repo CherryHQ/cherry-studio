@@ -52,4 +52,25 @@ describe('scoped provider refresh', () => {
       )
     ).toThrow('unknown canonical model new')
   })
+
+  it('keeps a declared OpenRouter standalone offer during a scoped provider refresh', () => {
+    const result = scopeProviderRefresh(
+      { models: [{ id: 'known' }], overrides: [] },
+      { overrides: [{ providerId: 'openrouter', modelId: 'gpt-5-4-image-2' }] },
+      ['openrouter'],
+      ['openrouter'],
+      { openrouter: ['gpt-5-4-image-2'] }
+    )
+
+    expect(result.overrides).toEqual([{ providerId: 'openrouter', modelId: 'gpt-5-4-image-2' }])
+    expect(() =>
+      scopeProviderRefresh(
+        { models: [{ id: 'known' }], overrides: [] },
+        { overrides: [{ providerId: 'openrouter', modelId: 'undeclared-model' }] },
+        ['openrouter'],
+        ['openrouter'],
+        { openrouter: ['gpt-5-4-image-2'] }
+      )
+    ).toThrow('unknown canonical model undeclared-model')
+  })
 })
