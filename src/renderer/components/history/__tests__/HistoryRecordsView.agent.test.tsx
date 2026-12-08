@@ -1315,6 +1315,46 @@ describe('HistoryRecordsView agent mode', () => {
     expect(recycleBinFeedbackMocks.showRecycleBinUndo).not.toHaveBeenCalled()
   })
 
+  it('passes environment and sessionId to permanentDeletePopup for a session bound to an unreleased environment', async () => {
+    const user = userEvent.setup()
+    const environment = {
+      id: 'env-alpha',
+      workspaceId: 'ws-/Users/jd/project-a',
+      name: 'feature-alpha',
+      path: '/worktrees/feature-alpha',
+      pluginId: 'vcs',
+      provisionerId: 'worktree',
+      releasedAt: null,
+      createdAt: '2026-05-13T08:00:00.000Z',
+      updatedAt: '2026-05-14T08:00:00.000Z'
+    }
+    setupAgentHistory({
+      sessions: [
+        createSession({
+          environmentId: environment.id,
+          environment
+        })
+      ]
+    })
+
+    await user.click(permanentDeleteButton('Alpha session'))
+    await act(async () => {
+      await flushCommandMenuAction()
+    })
+
+    expect(permanentDeletePopupMocks.show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'conversation',
+        target: 'session',
+        sessionId: 'session-alpha',
+        environment,
+        workspace: expect.objectContaining({ path: '/Users/jd/project-a', type: 'user' }),
+        name: 'Alpha session',
+        action: expect.any(Function)
+      })
+    )
+  })
+
   it.each([
     { storedName: '', visibleName: 'Untitled' },
     { storedName: '   ', visibleName: 'Untitled' },
