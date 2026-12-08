@@ -1,7 +1,5 @@
 appId: com.kangfenmao.CherryStudio
 productName: Cherry Studio
-extraMetadata:
-  cherryEdition: global
 electronLanguages:
   - zh-CN
   - zh-TW
@@ -29,6 +27,7 @@ files:
   - "!electron.vite.entries.config.ts"
   - "!.*"
   - "!components.json"
+  - "!oxlint.config.mts"
   - "!**/{.eslintignore,.eslintrc.js,.eslintrc.json,.eslintcache,root.eslint.config.js,eslint.config.js,.eslintrc.cjs,.prettierignore,.prettierrc.yaml,eslint.config.mjs,dev-app-update.yml,CHANGELOG.md,README.md,.oxfmtrc.json}"
   - "!**/{.env,.env.*,.npmrc,pnpm-lock.yaml}"
   - "!**/{tsconfig.json,tsconfig.tsbuildinfo,tsconfig.node.json,tsconfig.web.json}"
@@ -82,14 +81,20 @@ files:
   - "resources/**/*" # include all files in resources, and unpack them from asar for runtime access
   - "!resources/devtools/**" # dev-only extensions are loaded from source in development
 asarUnpack:
+  - "**/node_modules/@node-datachannel/*/**"
   - resources/**
   - "!resources/devtools/**"
   - "**/*.{metal,exp,lib}"
+  - "node_modules/@cursor/sdk-*/**" # Cursor locates platform executables by package path.
   - "node_modules/@img/sharp-*/**"
   - "node_modules/sharp/**"
   - "node_modules/@img/colour/**"
   - "node_modules/detect-libc/**"
   - "node_modules/semver/**"
+  - "node_modules/node-pty/**"
+  - "node_modules/koffi/**"
+  - "node_modules/@microsoft/mxc-sdk/**"
+  - "node_modules/@koromix/koffi-*/**"
   - "node_modules/yaml/**"
   - "node_modules/@silvia-odwyer/photon-node/**" # pi SDK WASM dep: photon_rs.js does fs.readFileSync(__dirname/photon_rs_bg.wasm)
   - "node_modules/@aiany/sqlite-vec-*/**" # sqlite-vec extension (.dylib/.so/.dll) is dlopen'd at runtime — must live on disk
@@ -98,6 +103,10 @@ asarUnpack:
   - "node_modules/node-screenshots-*/**" # native N-API binary must be unpacked for runtime loading
   - "node_modules/node-mac-permissions/**" # native N-API binary must be unpacked for runtime loading
 extraResources:
+  - from: "out/pi-acp"
+    to: "pi-acp"
+  - from: "packages/ui/licenses"
+    to: "licenses/ui"
   - from: "src/main/ai/voice/localAdapters/NOTICE.txt"
     to: "voice-audio/NOTICE.txt"
   - from: "migrations/sqlite-drizzle"
@@ -125,7 +134,7 @@ win:
     - .node
   verifyUpdateCodeSignature: false
 nsis:
-  # Preserve the existing global installer identity so either edition replaces the same Windows installation.
+  # Preserve the installer identity for in-place Windows upgrades.
   guid: 41a4ccd8-bcc0-5710-9eee-0e164da68057
   artifactName: ${productName}-${version}-${arch}-setup.${ext}
   shortcutName: ${productName}
@@ -142,6 +151,11 @@ portable:
   # electron-builder 26.15.6 uses true for a unique $PLUGINSDIR on every launch.
   unpackDirName: true
 mac:
+  # Keep unchanged renderer assets reusable across macOS ZIP updates.
+  asarUnpack:
+    - "out/renderer/assets/*.{wasm,ttf,woff,woff2}"
+    - "node_modules/@techstark/opencv-js/dist/opencv.js"
+    - "node_modules/tesseract.js-core/*.wasm"
   extraFiles:
     - from: native/system-speech/dist/native/darwin-${arch}/cherry-system-speech
       to: Helpers/cherry-system-speech
@@ -215,185 +229,266 @@ artifactBuildCompleted: scripts/packaging/artifact-build-completed.js
 releaseInfo:
   releaseNotes: |
     <!--LANG:en-->
-    Cherry Studio 2.2.3 - Conversation Sorting, New Models, and Agent Reliability
+    Cherry Studio 2.2.7 - ACP Local Agents, Device Pairing, and Polished Settings
 
     ✨ New Features
-    - [Conversations] Grouping and sorting are now independent. Sort by last updated, creation date, name (with natural number order), or manual order, and existing custom orders are preserved.
-    - [Agent] Import DeepSeek v3 exports into an automatically created DeepSeek Agent, keeping history, branches, reasoning, search records, and available attachments.
-    - [Agent] A short next prompt is suggested after replies: press Tab to accept without sending, or Escape to dismiss. Suggestions can be turned off in input settings.
-    - [Agent] You can upload an image avatar while creating an Agent.
-    - [Agent] Automatic command approval now parses Bash and PowerShell with shared risk rules and asks before each risky command. Approval cards show the requesting task, working directory, and reason. (action required: review permission modes if you rely on the existing prompts; unmatched commands run automatically, while mandatory denials still apply in Full Access.)
-    - [Browser] Conversation sidebars support multiple retained tabs with unified styling and context menus, use the configured homepage, and close with their last page.
-    - [File Preview] PPTD slide decks now preview in the app with page navigation, zoom, thumbnails, refresh, and a source view.
-    - [Files] File paths and Markdown links with line numbers jump to and highlight the referenced line in the preview.
-    - [Files] The file selection dialog opens in the folder of the last file you selected during the current session.
-    - [Chat] Added an Appearance → Messages preference, "Scroll to the latest message on send" (on by default).
-    - [Chat] Long deliverable file lists show the first three files and let you expand or collapse the rest.
-    - [Chat] Ctrl + mouse wheel zooms the interface, shows the zoom level while scrolling, and Ctrl+0 resets it.
-    - [Knowledge] The URL source accepts several links at once (separated by newlines, commas, or spaces), adds each valid URL separately, and reports invalid entries individually.
-    - [Paintings] Generated images show the model and returned size, and are saved in their original format instead of always being converted to PNG.
-    - [Computer Use] A new Linux-only "Global input" switch (off by default) lets agents control the shared mouse pointer and system keyboard.
-    - [Models] Added GPT-6.2 Astra and Sol, Gemini 4 Carbon and Hydrogen with reasoning controls, Tencent Hunyuan 4 Flash, and Mistral Large 4 reasoning controls.
-    - [Models] DeepSeek first-party cost estimates now use weekday peak and off-peak rates while keeping custom prices. (action required: review local cost estimates if you relied on peak-only estimates.)
-    - [Models] Enabled providers now appear first in the model service list, and primary model pickers can open in a remembered dialog mode.
-    - [Marketplace] Curated skills can be filtered by category, with search and horizontal category navigation.
-    - [Composer] Pasting copied folders into Agent conversations adds folder references instead of failing file attachments.
-    - [Export] Obsidian exports label each assistant message with the model that produced it.
-    - [Shortcuts] Number shortcuts (1–9) have an explicit Off preset in Settings → Shortcuts.
-    - [Voice] The recognition model now has an Off option that disables local dictation without removing the saved language or hotkeys.
-    - [Code CLI] Qwen Code 1.0 can be installed from its GitHub release.
-    - [App] Added Czech (cs-CZ) language support.
+    - [Agent] ACP local agents support protocol v1: multi-step plans, subagent sessions, dedicated interactive question cards, terminal sign-in and logout, context compaction summaries, prompt variables, extra working directories, and a speed setting.
+    - [Agent] Antigravity and Qwen Code stream subagent output, Codex shows native tools and clickable subagent views with account detection, and Qwen Code adds terminal re-login.
+    - [Agent] AtomCode can be added as a built-in ACP local agent, and local Claude Code and Qwen Code offer native prompt suggestions.
+    - [Agent] Codex adds an automatic approval option to the permission menu, with workspace restrictions enforced.
+    - [Agent] Agent Session context menus can copy the task title, session ID, and working directory.
+    - [Agent] A built-in Hermes Agent preset is available in the marketplace.
+    - [Devices] Device pairing separates connection setup from QR scanning: choose the official Cherry Relay, LAN/VPN, or a self-hosted relay, then generate the code when ready; supported mobile clients upgrade relayed sessions to a direct connection.
+    - [Devices] Remote clients can list and bind native CLI or eligible Cherry Gateway models for each desktop Local Agent session.
+    - [Models] Added StepFun step-5 GA with five reasoning levels and tool/vision support.
+    - [Models] Added MiniMax M4 with five reasoning levels, and MiniMax-H3-Image for image generation and editing.
+    - [Chat] Each conversation reopens with the model it last used.
+    - [Chat] Choose a compact (55K / 1M) or exact token display for the composer context indicator.
+    - [Chat] Multi-model replies keep the model switcher visible while reading and show the active reply in the switcher.
+    - [Chat] Automatic composer height is capped in conversations.
+    - [Chat] When a free Cherry AI model reaches its daily limit, the composer explains the limit and suggests trying again tomorrow or switching to a subscription model.
+    - [MCP] MCP servers can share a display name without import or creation conflicts, and JSON export keeps same-name servers under distinct keys.
+    - [MCP] The chat toolbar shows the connection state of MCP servers.
+    - [Knowledge] Knowledge-base selections in the composer are labeled as retrieval and stay before the prompt regardless of selection order.
+    - [Agent] Linked knowledge-base lists in agent and assistant edit dialogs can be searched by name and sorted by link order, name, or creation time.
+    - [Notifications] Official announcements render formatting and clickable links.
+    - [Account] After signing in to Cherry AI on the web, the desktop app can return to the foreground.
+    - [Windows] Windows silently downloads and configures a managed PowerShell 7 runtime when no system install exists.
+    - [Upgrade] Long database upgrades show a compact startup progress panel in your theme and language; short upgrades skip it.
 
     🐛 Bug Fixes
-    - [Chat] Nested scrollable content such as code previews, editors, and embedded artifacts scrolls independently while the message list scrolls.
-    - [Chat] Conversations restored from Settings → Archive open with their messages instead of an empty conversation.
-    - [Chat] Interrupted streamed responses are reported as connection errors with partial output kept for retry, instead of an invalid AI response.
-    - [Chat] Multi-model fold tabs show every model name again, with a toggle back to compact tabs.
-    - [Chat] Chat requests that exceed the model context window recover more reliably.
-    - [Notes] LaTeX written with \[ … \] and \( … \) renders again in the Notes editor.
-    - [Chat] The browser side-panel resize bar is draggable along its full height.
-    - [Agent] Assistant text emitted before or between tool calls is visible again in Agent sessions.
-    - [Agent] Pi Durable: Stop keeps the session open and the reply paused; reopening after quitting continues an interrupted reply or shows its real result; messages sent while the agent works are saved and answered in order; a withdrawn message is marked "Stopped before sending" with Resend and Edit.
-    - [Agent] Messages sent while a turn is running are acknowledged and acted on instead of being silently ignored.
-    - [Agent] A pending approval is cleared when its background task ends, so the reply no longer stays on Pending.
-    - [Agent] Model selection is scoped to each session, so changing one session no longer changes sibling sessions.
-    - [Agent] Claude Code conversations can be forked or edited after tool retries or compaction when the SDK can preserve their context.
-    - [Agent] In Accept Edits mode, Claude Code asks before running an escalated Bash command instead of auto-running it by its first word.
-    - [Agent] Agent session history repairs message trees during upgrade and prevents edits to in-flight deliveries.
-    - [Agent] An Agent turn recovers when a directory occupies its durable store name instead of failing with a network error.
-    - [Agent] Reasoning-effort, service-tier, and Fast controls stay available when editing and resending a historical message.
-    - [Agent] Historical messages follow the Agent's current avatar, and an avatar chosen late during creation is applied.
-    - [Agent] Selection assistant: reused windows no longer open at full conversation size, a closed window no longer leaves a stray capsule, and the panel opens above the active app.
-    - [Agent] Agent requests delivered through HTTP or in-process gateways keep protocol metadata, Gemini configuration, generated files, and continuation state.
-    - [Agent] Unreadable stored automation tool results are reported to the model as a note instead of breaking the conversation.
-    - [Agent] NO_PROXY no longer includes bracketed IPv6 or IPv6 CIDR entries that broke Python HTTP clients in Agent sessions.
-    - [Models] Model connection checks now use streaming for streaming-capable models and detect incomplete or failed responses.
-    - [Models] Unsupported sampling parameters and penalties are no longer sent to providers, and declared sampling ranges apply after request overrides.
-    - [Models] Gemini tool calls no longer fail when a schema contains propertyNames.
-    - [Models] A single Cherry Cloud quota refusal no longer locks a model while plan quota remains; the server decides refusals and shows its suggested wait.
-    - [Models] CherryIN saved model endpoints refresh automatically from the server while keeping local values when discovery fails.
-    - [Models] CherryAI appears first with a paid subscription and last without one.
-    - [Models] Provider request rejections without an HTTP status are reported as request errors instead of network interruptions.
-    - [Models] Usage stats recover provider cache buckets, and locally computed costs are labeled as estimates.
-    - [Models] Agent sessions on OpenAI-compatible, vLLM, or llama.cpp models report how far a request exceeds the context window.
-    - [Models] Aborted provider turns now fail instead of reporting a successful stop.
-    - [Files] File type icons render offline and stay consistent across file trees, previews, and attachments.
-    - [Files] File trees and previews stay current, show save progress and failures, and support scoped refresh without losing local drafts.
-    - [Knowledge] The Add URL dialog rejects non-http(s) addresses immediately.
-    - [Knowledge] Self-hosted MinerU 4.1 Tasks API parsing is supported while older protocols still work.
-    - [Feedback] Problem reports again include logs, activity records, and chat history for the last 24 hours; individual attachment switches were removed.
-    - [Scheduled Tasks] Run history recorded before 2.2.0, or whose conversation was deleted, can be opened and shows its stored result.
-    - [Skills] Cherry-only built-in skills are no longer exported to the shared ~/.agents/skills directory.
-    - [Feishu] Initial channel connections retry with backoff instead of staying stopped after a failed handshake.
-    - [UI] Empty assistant, agent, and notes sidebars explain that they are empty instead of showing a blank panel.
-    - [Agent] Fixed agent sessions with background subagents slowing down a little more every round.
-    - [Agents] Preserve subagent rate-limit error details and show consistent retry status for Pi and Pi Durable tasks.
-    - [Agents] Reduce out-of-memory crashes when subagents process many images in parallel.
-    - [Cherry AI] Load the model catalog from the server and show sign-in, subscription or AMD authorization requirements; detect delisted models. Built-in Qwen now requires Cherry AI sign-in (action required for users who previously used it signed out).
+    - [Agent] Shell commands that only mention package installs or mise in quoted text (commit messages, grep patterns, echo, heredocs) are no longer denied or sent for install approval.
+    - [Agent] Claude Code sessions no longer stay marked busy after a rejected or failed message submission.
+    - [Agent] Built-in prompt, task, and workflow slash commands keep their user message and clear the composer draft.
+    - [Agent] Pi Durable non-forked subagents start with an isolated system prompt; set `subagent_context: "inherit"` to opt back in.
+    - [Agent] Fixed duplicate message-part persistence failures in Agent sessions and no longer misreports local persistence errors as provider errors.
+    - [Agent] Switching agents in an existing conversation no longer errors.
+    - [Agent] ACP and ZCode conversations rebuild and continue automatically when a native session is missing or expired, and stopping a turn cancels running stdio MCP calls.
+    - [Agent] Oversized file reads by ACP agents and the filesystem MCP server return a clear error asking the agent to read in parts, and relative ACP file paths resolve against the session workspace.
+    - [Agent] Claude Code background subagent results are attributed correctly so the main agent can resume the delegated step.
+    - [Agent] Pi agents no longer fail with `rtk: command not found`, and Pi Durable honors an MCP tool's Auto Approve switch; the built-in filesystem write, edit, and delete tools now start with Auto Approve off.
+    - [Agent] Pi Durable rebuilds corrupted session stores, preserves pending follow-ups, and includes database paths in storage errors.
+    - [Agent] Claude Code receives individual attachment handles, including files with the same name.
+    - [Agent] Reasoning stream metadata is merged per namespace so encrypted reasoning state and thinking signatures survive later chunks.
+    - [Agent] DeepSeek Harness conversations stay connected when switching gateway models and show runtime-start guidance when startup fails.
+    - [Agent] Agent sessions save native Skill messages and show completed compaction with a summary when available.
+    - [Agent] OpenCode and Kilo Web UI servers always require a per-launch password, and Open WebUI signs OpenCode 2.x in automatically.
+    - [Agent] Fixed clipped model-name descenders in Agent services, and the Agent Service path label shortens the directory instead of the filename.
+    - [Agent] Local Agent installs verify installed executables, forward the app proxy when the shell has none, and filter npm cleanup noise from errors.
+    - [Agent] Code CLI launch on Linux detects the terminal even when `which` is unavailable.
+    - [Agent] Failed received messages now show their delivery failure on the receiving session.
+    - [Agent] Fixed ACP timeline defects including permission tool merging, late tool completion, resource links, request cancellation, and session title updates; mobile clients can load sessions with long ACP tool titles.
+    - [Agent] Claude Code plan mode no longer treats `git grep` pager options or `fd` exec flags as read-only.
+    - [Agent] Work conversations using Chat Completions use the endpoint's output limit instead of an implicit 8,192-token cap, and context compaction no longer fails on NUL characters.
+    - [Agent] Skill downloads that exceed their size limit report the bytes received.
+    - [Chat] Images with no usable text no longer block a chat turn.
+    - [Chat] Error messages now correctly classify malformed wrapped tool arguments, DeepSeek content-risk responses, and vLLM media size limits.
+    - [Chat] The message input stays visible when hiding the sidebar after switching conversations.
+    - [Chat] Deleting a reply removes its stale streamed body from the conversation.
+    - [Chat] Reasoning-only and empty replies no longer show misleading generation speed, and completed replies keep the answer visible when reasoning trails the text.
+    - [Chat] Text that introduces an inline tool result stays beside it, and editing a nested code block preserves the message's other Markdown.
+    - [Chat] Link previews reveal the full title and description on hover, and LaTeX formulas render with correct styles in all chat windows.
+    - [Chat] Global search transparency, the empty context-meter gap, and response-effort slider visibility are fixed, and the context meter and automatic compaction use saved reply usage again.
+    - [Chat] Live elapsed-time labels update once per second, and code-language labels are correct for files with unrecognized extensions.
+    - [Chat] Wrapped JSON lines in the code viewer keep their indentation; Call Chain details preserve large integers and stay fast for deeply nested JSON.
+    - [Chat] Queued follow-up messages keep sending after the originating window closes.
+    - [Chat] Keyboard focus no longer lands on an invisible element after opening a model or assistant selector, and clicking an open single-select trigger again closes it.
+    - [Chat] The maximized HTML artifact window no longer covers window controls on Windows.
+    - [Chat] Chat text attachments preserve indentation and final newlines, and MPO camera photos are sent as standard JPEGs.
+    - [Models] Fixed HTTP 400 errors on `zhipu:glm-5.1` by clamping outbound temperature, and GLM-5.4 now uses always-on reasoning tiers.
+    - [Models] Gemini requests through OpenAI Chat Completions use the compatibility path, Gemini model sync includes every catalog page, and tool and structured-output schemas keep required fields on nested object branches.
+    - [Models] Oversized tool maxLength values no longer block CherryIN requests, and saved store parameters no longer break native Gemini requests.
+    - [Models] Custom parameters now belong to individual provider models and follow the selected model.
+    - [Models] Declared OpenAI embedding endpoints are used for embedding requests.
+    - [Models] Identical models from different providers are distinguishable, and switching a painting model's provider keeps its size, mode, and attached images.
+    - [Models] The Codex provider reports a client version so GPT-6.2 models are accepted, and its error no longer suggests upgrading the CLI.
+    - [Models] DashScope qwen-long text-only messages serialize as strings, and OpenRouter retries insufficient-credit turns with an affordable max_tokens.
+    - [Models] The empty model picker offers Subscribe before sign-in.
+    - [Paintings] CherryIN Nano Banana 2.1 image generation routes to Gemini correctly, and empty b64_json responses fall back to the image URL.
+    - [Gateway] SSE adapters stream tool arguments as they arrive and close in-progress tool calls when a stream truncates.
+    - [Gateway] PDF data URLs with mixed-case media types no longer fail or get double-wrapped, and switching models after a mid-tool-loop failure stops routing to the previous model.
+    - [Gateway] OpenClaw gateway memory growth is bounded, and a gateway that fails to start is stopped.
+    - [Browser] Browser history and address-bar suggestions find pages by readable URL text, including non-English names.
+    - [Search] Global search finds multilingual capitalized words in topics and Agent messages, and Serply preserves punctuation such as C# and percentages.
+    - [Web Search] Fetched pages, citation previews, and RSS subscriptions honor declared character encodings.
+    - [Knowledge] EPUB books with XML processing instructions import correctly, and Markdown wiki embeds preserve surrounding text (reindex affected files to restore it).
+    - [Knowledge] Recall Test search history position, focus, Escape, and IME Enter behave correctly, and saving an empty or unreadable note shows a translated error.
+    - [Files] Legacy Excel (.xls) workbooks can be read in chat, external reads, and knowledge imports.
+    - [Files] Windows-reserved filenames with trailing spaces or superscript digits are avoided.
+    - [Files] The filesystem grep tool no longer discards results or freezes when part of a folder is unreadable; searches stop at 100 results or 30 seconds.
+    - [Files] Command output no longer garbles non-ASCII text split across chunks, and Work conversations no longer fail when PATH contains NUL bytes on Windows.
+    - [Notes] Dropping a note or folder onto its current parent preserves its name and links, and titles beginning with a dot create visible notes.
+    - [Notes] Notes warns before a rename would hide a note or folder, and Git-ignored Markdown drafts are available when reopening a notebook.
+    - [Notes] Notes imports `.md` and `.markdown` files regardless of case and preserves same-name notes.
+    - [Notes] Rich-text table cells preserve paragraphs, line breaks, and images through Markdown saves.
+    - [Notes] Enter and Escape during IME composition in the title input no longer rename or discard edits, and Escape discards a draft title.
+    - [Notes] An open note search refreshes when matching files change, and relative image paths in a reopened note render correctly.
+    - [Export] Suggested PDF and Markdown filenames stay within the length budget, including the timestamp and extension.
+    - [Export] Markdown exports include citation sources on migrated replies, scope footnote labels per message, and preserve inline code in citations.
+    - [Export] Word exports no longer fail on notes containing terminal output or page separators, and Obsidian exports distinguish vaults with the same name.
+    - [Import] ChatGPT and Claude imports preserve original dates and whitespace, and assistant presets with an empty system prompt can be imported.
+    - [Preview] DOCX previews no longer mix typefaces for legacy Chinese fonts, and Word RTF previews omit stray line breaks and show Chinese link labels.
+    - [Preview] Spreadsheet previews show fallback values for formulas referencing Excel errors, cached zero and FALSE results, and correct elapsed times.
+    - [Preview] Mermaid flowcharts render readable LaTeX formulas with Merman 0.11.
+    - [Backup] Backup managers keep the selection count in sync after removal and allow retrying remaining files, and the Nutstore selector no longer shows stale folders.
+    - [Backup] Backup restore no longer freezes all windows, and atomic writes no longer fail on destinations that reject reopening a temporary file.
+    - [Usage] Usage charts keep groups, legend entries, zero-value slices, the initial date range, and error feedback, and include the first day after midnight daylight-saving jumps.
+    - [Subscription] Cherry AI remaining quota is shown as a whole percent.
+    - [Scheduled Tasks] Intervals such as 90 seconds are no longer shown as two minutes, and job queries return the correct records when an offset has no page limit.
+    - [Channels] Channel error replies no longer expose the local workspace path, and several messages are translated; long Discord, Slack, and DingTalk replies continue in follow-up messages that preserve indentation and text at chunk boundaries.
+    - [Translate] Removing a custom language restores a valid selection, custom language forms support Enter and Escape, translation history hides unavailable file actions, and exported note titles keep complete Unicode characters.
+    - [Settings] Shortcut settings check custom bindings of disabled features, appearance cards no longer show an extra divider, MCP descriptions and channel logs no longer drop results, and the search bar no longer shows a duplicate clear button.
+    - [Settings] The model drawer's Default reasoning effort selector is right-aligned and shows "Default".
+    - [Diagnostics] Diagnostic bundle export fails instead of hanging when a temporary file cannot be written.
+    - [Launchpad] A single pinned mini app aligns with the first column.
+    - [Artifacts] Reveal opens the generated file through the file manager without enumerating applications first.
+    - [Assistants] The Article Analysis Expert presets ask for an article and follow the analysis workflow again.
+    - [UI] Fixed stray square outer borders on the model selector and unified floating popover/menu surfaces.
+    - [Device Connections] Switch to the single-column management layout after connecting Cherry Relay or pairing a device, unify field label typography, and omit LAN endpoints from Relay pairing QR codes.
 
     💄 Improvements
-    - [Conversations] Grouping choices are clearer, and list controls are separated from history and management navigation in conversation and Agent session menus.
-    - [Agent] The service tier picker explains each tier's trade-offs and shows when a saved tier is unavailable, with provider-specific names in a collapsible details view.
-    - [Agent workspace] The folder "Open with" menu now lists every application registered on the system for opening folders, with system icons, instead of only the built-in editors and terminal.
-    - [UI] Brand icons, mini-app labels, settings layouts, help, skill controls, and marketplace visuals are more consistent.
-    - [UI] Launchpad and Mini Apps icons use consistent sizing and corners with refreshed dark-mode artwork, and inset scrollbars in file trees and lists align with pane edges.
-    - [Diagnostics] Native crash reports upload automatically to Sentry when data collection is enabled.
-    - [Data upgrade] v1 users must migrate through Cherry Studio 2.2.2; eligible installations offer one-click installation of the migration release, while others keep direct platform-matched downloads. (action required)
+    - [Settings] Polished floating menus, switches, and buttons, and unified headers, alignment, tooltips, and Built-in Tools layouts across Settings.
+    - [Models] Removed Model Notes from provider row menus; existing notes remain stored.
+    - [Editor] The rich-text formatting toolbar is a single Tab stop with arrow-key navigation, and keyboard order reaches YAML properties before the note body.
+    - [Chat] The per-assistant New Topic button in the topic list is always visible and larger.
+    - [Usage] Hovering a day in a model usage chart sorts the legend by that day's usage.
+    - [Agent] Cherry Support warns that scheduled and headless runs cannot execute shell commands, regardless of permission mode.
 
     ⚡ Performance
-    - [Agent] Agent sessions with many images or subagents use much less main-process memory and CPU; finished subagents are released and Durable history is read incrementally.
-    - [Agent] Restoring large Claude Code sessions and loading their history uses less main-process memory.
-    - [Chat] Streaming responses and conversation history loading use fewer copies of conversation snapshots.
+    - [Chat] Switching conversations reuses the composer and content view in place, keeps the 3 most recent conversations warm, and speeds up code block layout.
+    - [Data] Large Agent histories upgrade faster; restoring a backup from a database that first ran migration 0042 requires this version or newer.
+    - [Data] Faster startup for users with long Agent-session histories.
+    - [Usage] Local Agent usage in Settings loads faster for large histories.
 
     <!--LANG:zh-CN-->
-    Cherry Studio 2.2.3 - 会话分组排序、全新模型与智能体增强
+    Cherry Studio 2.2.7 - ACP 本地智能体、设备配对与更完善的设置
 
     ✨ 新功能
-    - [会话] 分组与排序现在相互独立。可按最后更新、创建时间、名称（自然数字排序）或手动顺序排序，并保留已有的自定义顺序。
-    - [智能体] 可将 DeepSeek v3 导出记录导入自动创建的 DeepSeek 智能体，保留历史、分支、推理、搜索记录和可用附件。
-    - [智能体] 回复后会推荐一句简短的后续提示：按 Tab 采纳但不发送，按 Esc 忽略。可在输入设置中关闭提示。
-    - [智能体] 创建智能体时可直接上传图片作为头像。
-    - [智能体] 自动命令审批现在使用共享风险规则解析 Bash 和 PowerShell，并在执行每条风险命令前请求确认。审批卡片会显示请求任务、工作目录和命中原因。（需要操作：如果依赖原有提示流程，请重新检查权限模式；未命中的命令会自动执行，强制拒绝规则在「完全访问」模式下仍然有效。）
-    - [浏览器] 会话侧边栏支持多个保留的标签页，统一标签样式并提供右键菜单，遵循配置的主页，并在最后一个页面关闭时关闭侧边栏。
-    - [文件预览] 现在可在应用内预览 PPTD 幻灯片，支持翻页、缩放、缩略图、刷新和源文件视图。
-    - [文件] 带行号的文件路径和 Markdown 链接会跳转到预览中的对应行并高亮显示。
-    - [文件] 文件选择对话框会在本次会话中打开上次选择文件所在的文件夹。
-    - [对话] 在「设置 → 外观 → 消息」新增「发送时滚动到最新消息」选项（默认开启）。
-    - [对话] 较长的交付文件列表默认显示前三个文件，并支持展开或收起其余文件。
-    - [对话] 按住 Ctrl 滚动鼠标滚轮可缩放界面，滚动时显示缩放比例，Ctrl+0 可恢复默认。
-    - [知识库] URL 数据源支持一次添加多个链接（使用换行、逗号或空格分隔），每个有效链接分别添加，无效条目会单独提示。
-    - [绘画] 生成的图片会显示所用模型和实际返回尺寸，并以原始格式保存，而不再总是转换为 PNG。
-    - [电脑操作] 新增仅限 Linux 的「全局输入」开关（默认关闭），允许智能体控制共享鼠标指针和系统键盘。
-    - [模型] 新增 GPT-6.2 Astra 和 Sol、带推理控制的 Gemini 4 Carbon 和 Hydrogen、腾讯混元 4 Flash，以及 Mistral Large 4 推理控制。
-    - [模型] DeepSeek 官方模型的费用估算现在使用工作日高峰与低谷价格，并保留自定义价格。（需要操作：如果此前依赖仅按高峰计价的估算，请重新检查本地费用设置。）
-    - [模型] 模型服务列表现在优先显示已启用的服务商，主要模型选择器可使用记住的对话框模式。
-    - [技能市场] 精选技能支持按分类筛选，并提供搜索和横向分类导航。
-    - [输入框] 将复制的文件夹粘贴到智能体会话时，会添加文件夹引用，而不再作为文件附件失败。
-    - [导出] Obsidian 导出现在会为每条助手消息标注生成它的模型。
-    - [快捷键] 数字快捷键（1–9）在「设置 → 快捷键」中新增明确的「关闭」预设。
-    - [语音] 识别模型新增「关闭」选项，可在不移除已保存语言和快捷键的情况下停用本地听写。
-    - [代码 CLI] 支持从其 GitHub Release 安装 Qwen Code 1.0。
-    - [应用] 新增捷克语（cs-CZ）支持。
+    - [智能体] ACP 本地智能体支持协议 v1：多步骤计划、子智能体会话、交互式提问专用卡片、终端登录与登出、上下文压缩摘要、提示词变量、额外工作目录和速度设置。
+    - [智能体] Antigravity 和 Qwen Code 可流式显示子智能体输出，Codex 会显示原生工具和可点击的子智能体视图并支持账号检测，Qwen Code 新增终端重新登录。
+    - [智能体] 可将 AtomCode 添加为内置 ACP 本地智能体，本地 Claude Code 和 Qwen Code 支持原生提示词建议。
+    - [智能体] Codex 在权限菜单中新增自动批准选项，并强制应用工作区限制。
+    - [智能体] 智能体会话右键菜单可复制任务标题、会话 ID 和工作目录路径。
+    - [智能体] 应用市场新增内置 Hermes Agent 预设。
+    - [设备连接] 设备配对的接入方式与二维码扫码分开设置：可选择官方 Cherry Relay、局域网/VPN 或自建 Relay，准备好后再生成配对码；支持的移动端会将中继会话升级为直连。
+    - [设备连接] 远程客户端可为每个桌面本地智能体会话列出并绑定原生 CLI 或可用的 Cherry 网关模型。
+    - [模型] 新增 StepFun step-5 GA 模型，支持五档推理强度和工具/视觉能力。
+    - [模型] 新增支持五档推理强度的 MiniMax M4，以及用于图像生成和编辑的 MiniMax-H3-Image。
+    - [对话] 每个会话都会以上次使用的模型重新打开。
+    - [对话] 输入框的上下文指示器可选择紧凑（55K / 1M）或精确的 token 显示。
+    - [对话] 阅读多模型回复时模型切换器会保持可见，并显示当前回复。
+    - [对话] 对话中输入框的自动高度设有上限。
+    - [对话] 免费 Cherry AI 模型达到每日限额时，输入框会说明限额，并建议明天重试或切换到订阅模型。
+    - [MCP] MCP 服务器可以重名，导入或创建不再冲突，导出 JSON 时同名服务器会使用不同的键。
+    - [MCP] 对话工具栏会显示 MCP 服务器的连接状态。
+    - [知识库] 输入框中的知识库选择会标记为检索内容，无论选择顺序如何都会保持在提示词之前。
+    - [智能体] 智能体和助手编辑对话框中的关联知识库列表支持按名称搜索，并可按关联顺序、名称或创建时间排序。
+    - [通知] 通知中心的官方公告支持格式和可点击链接。
+    - [账号] 在网页完成 Cherry AI 登录后，桌面应用可返回前台。
+    - [Windows] 未安装系统 PowerShell 7 时，Windows 版会静默下载并配置受管理的 PowerShell 7 运行时。
+    - [升级] 耗时较长的数据库升级会以当前主题和语言显示紧凑的启动进度面板，较短升级则直接跳过。
 
     🐛 问题修复
-    - [对话] 消息列表滚动时，代码预览、编辑器和内嵌工件等嵌套滚动区域可以独立滚动。
-    - [对话] 从「设置 → 归档」恢复的会话现在会打开并显示消息，而不再是空白会话。
-    - [对话] 中断的流式响应现在会报告为连接错误并保留部分输出以便重试，而不再显示为无效的 AI 响应。
-    - [对话] 多模型折叠标签重新显示每个模型名称，并可切换回紧凑标签。
-    - [对话] 超出模型上下文窗口的对话请求现在能更可靠地恢复。
-    - [笔记] 笔记编辑器中以 \[ … \] 和 \( … \) 编写的 LaTeX 公式重新正常渲染。
-    - [对话] 浏览器侧边栏的调整大小条现在可在整个高度范围内拖动。
-    - [智能体] 智能体会话重新显示工具调用之前或之间产生的助手文本。
-    - [智能体] Pi Durable：停止后会话保持打开且回复保持暂停；退出后重新打开会继续未完成的回复或显示真实结果；智能体工作期间发送的消息会保存并按顺序得到回复；被撤回的消息会标记为「发送前已停止」并提供重新发送和编辑。
-    - [智能体] 回合运行期间发送的消息会得到确认并继续处理，而不再被静默忽略。
-    - [智能体] 后台任务结束时清除待处理的审批，回复不再一直停留在「待确认」。
-    - [智能体] 模型选择按会话独立保存，修改一个会话不再影响同级会话。
-    - [智能体] 当原生 SDK 能保留上下文时，Claude Code 会话可在工具重试或压缩后进行分叉或编辑。
-    - [智能体] 在「接受编辑」模式下，Claude Code 会在执行升级权限的 Bash 命令前请求确认，而不再仅凭首个命令词自动执行。
-    - [智能体] 智能体会话历史在升级时会修复消息树，并阻止修改进行中的投递。
-    - [智能体] 当持久存储文件名被目录占用时，智能体回合可以恢复，而不再以网络错误失败。
-    - [智能体] 编辑并重新发送历史用户消息时，推理强度、服务层级和 Fast 控件保持可用。
-    - [智能体] 历史消息会跟随智能体当前头像，创建过程中较晚选择的头像也会生效。
-    - [智能体] 划词助手：复用的窗口不再以完整会话尺寸打开，已关闭窗口不再残留悬浮框，面板会在当前应用上方打开。
-    - [智能体] 通过 HTTP 或进程内网关投递的智能体请求会保留协议元数据、Gemini 配置、生成文件和续接状态。
-    - [智能体] 无法读取的自动化工具历史结果会作为提示告知模型，而不再中断对话。
-    - [智能体] NO_PROXY 不再包含带方括号的 IPv6 或 IPv6 CIDR 条目，避免智能体会话中的 Python HTTP 客户端启动失败。
-    - [模型] 模型连接检查现在会对支持流式的模型使用流式请求，并在报告成功前检测不完整或失败的响应。
-    - [模型] 不再向服务商发送不支持的采样参数和惩罚项，声明的采样范围会在请求覆盖后正确应用。
-    - [模型] 当工具 schema 包含 propertyNames 时，Gemini 工具调用不再失败。
-    - [模型] 单次 Cherry Cloud 配额拒绝不再在套餐仍有额度时锁定模型；拒绝由服务端判定，并显示服务端建议的等待时间。
-    - [模型] CherryIN 已保存的模型端点会自动从服务端刷新，发现失败时保留本地值。
-    - [模型] 有付费订阅时 CherryAI 显示在最前，没有付费订阅时显示在最后。
-    - [模型] 服务商未提供 HTTP 状态的请求拒绝现在会报告为请求错误，而不再是网络中断。
-    - [模型] 用量统计现在会恢复服务商缓存用量，并将本地计算的费用标注为估算值。
-    - [模型] 使用 OpenAI 兼容、vLLM 或 llama.cpp 模型的智能体会话现在会报告请求超出上下文窗口的程度。
-    - [模型] 被中止的服务商回合现在会正确失败，而不再报告为成功停止。
-    - [文件] 文件类型图标可以在离线状态下渲染，并在文件树、预览和附件中保持一致。
-    - [文件] 文件树和预览保持最新，会显示保存进度和失败信息，并支持限定范围的刷新且不丢失本地草稿。
-    - [知识库] 添加 URL 对话框会立即拒绝非 http(s) 地址。
-    - [知识库] 支持使用自部署 MinerU 4.1 Tasks API 解析文档，同时保留对旧版协议的支持。
-    - [反馈] 问题反馈重新包含最近 24 小时的日志、活动记录和聊天记录；移除了各项附件的单独开关。
-    - [定时任务] 2.2.0 之前记录或对话已删除的运行历史现在可以打开并显示已保存的结果。
-    - [技能] 仅限 Cherry 的内置技能不再导出到共享的 ~/.agents/skills 目录。
-    - [飞书] 初始频道连接失败后会按退避策略重试，而不再一直保持停止状态。
-    - [界面] 助手、智能体和笔记侧边栏为空时会说明当前为空，而不再显示空白面板。
-    - [智能体] 修复使用后台子智能体的 Agent 会话每一轮都比上一轮更慢的问题。
-    - [智能体] 保留子任务限流错误详情，并为 Pi 和 Pi Durable 任务显示一致的重试状态。
-    - [智能体] 减少子智能体并行处理大量图片时因内存不足导致的闪退。
-    - [Cherry AI] 从服务端加载模型目录，展示登录、订阅或 AMD 授权要求，并提示已下架模型。内置 Qwen 现需登录 Cherry AI（action required：此前未登录使用的用户需先登录）。
+    - [智能体] 仅在引用文本（提交信息、grep 模式、echo、heredoc）中提到安装包或 mise 的 shell 命令，不再被拒绝或被送交安装审批。
+    - [智能体] Claude Code 会话在消息提交被拒绝或失败后，不再一直显示为忙碌。
+    - [智能体] 内置提示词、任务和工作流斜杠命令会保留用户消息，并正确清空输入草稿。
+    - [智能体] Pi Durable 的非分叉子智能体默认使用独立的系统提示词；可通过 `subagent_context: "inherit"` 恢复继承。
+    - [智能体] 修复智能体会话中消息分片重复导致的持久化失败，本地持久化错误不再被误报为服务商错误。
+    - [智能体] 在已有对话中切换智能体不再报错。
+    - [智能体] 当原生会话缺失或过期时，ACP 和 ZCode 对话会自动重建并继续；停止轮次会取消正在运行的 stdio MCP 调用。
+    - [智能体] ACP 智能体和文件系统 MCP 读取过大文件时会返回清晰错误并提示分段读取，ACP 的相对文件路径会按会话工作区解析。
+    - [智能体] Claude Code 后台子智能体的结果可被正确归属，主智能体能够继续被委派的步骤。
+    - [智能体] Pi 智能体不再因 `rtk: command not found` 失败；Pi Durable 会遵循 MCP 工具的自动批准开关，内置文件系统的写入、编辑和删除工具默认关闭自动批准。
+    - [智能体] Pi Durable 可重建损坏的会话存储，保留待重试的后续消息，并在存储错误中包含数据库路径。
+    - [智能体] Claude Code 可获取每个附件的独立句柄，包括同名文件。
+    - [智能体] 推理流的元数据按命名空间合并，加密推理状态和思考签名不会在后继分片中丢失。
+    - [智能体] DeepSeek Harness 对话在切换网关模型时保持连接，启动失败时会显示运行时启动指引。
+    - [智能体] 智能体会话会保存原生 Skill 消息，并在上下文压缩完成时显示摘要。
+    - [智能体] OpenCode 和 Kilo Web UI 服务器始终要求每次启动的密码，Open WebUI 会自动登录 OpenCode 2.x。
+    - [智能体] 修复智能体服务中模型名下行字符被裁切的问题，Agent Service 路径标签会缩短目录而非文件名。
+    - [智能体] 本地智能体安装会验证已安装的可执行文件，在 shell 未设置代理时转发应用代理，并从错误信息中过滤 npm 清理噪音。
+    - [智能体] 即使系统没有 `which` 命令，Linux 上的代码 CLI 启动也能检测终端。
+    - [智能体] 接收失败的投递消息会在接收会话中显示失败状态。
+    - [智能体] 修复 ACP 时间线的权限工具合并、工具延迟完成、资源链接、请求取消和会话标题更新等问题；移动端可加载包含长 ACP 工具标题的会话。
+    - [智能体] Claude Code 计划模式不再将 `git grep` 分页选项或 `fd` 执行参数视为只读命令。
+    - [智能体] 使用 Chat Completions 的 Work 对话会采用接口的输出上限，而不是隐式的 8,192 token 上限；上下文压缩不再因 NUL 字符失败。
+    - [智能体] Skill 下载超过大小上限时会报告已接收的字节数。
+    - [对话] 不含可用文字的图片不再阻止对话发送。
+    - [对话] 错误信息可正确区分格式错误的工具参数、DeepSeek 内容风险响应和 vLLM 媒体大小限制。
+    - [对话] 切换会话后隐藏侧边栏时，消息输入框保持可见。
+    - [对话] 删除回复后，对话中不再残留该回复的流式内容。
+    - [对话] 仅含推理或空内容的回复不再显示误导性的生成速度；推理出现在文本之后时，已完成的回答仍保持可见。
+    - [对话] 引出内联工具结果的文字会与其保持相邻，编辑嵌套代码块不再破坏消息中的其他 Markdown。
+    - [对话] 链接预览在悬停时显示完整标题和描述，LaTeX 公式在所有对话窗口中样式正确。
+    - [对话] 修复全局搜索的透明度、空上下文计量条间距和回复强度滑块可见性，上下文计量和自动压缩重新使用已保存的回复用量。
+    - [对话] 实时耗时标签每秒更新一次，未知后缀文件的代码语言标签显示正确。
+    - [对话] 代码查看器中换行的 JSON 行保持缩进；调用链详情保留大整数，并在深层嵌套时保持流畅。
+    - [对话] 窗口关闭后，排队的后续消息仍会继续发送。
+    - [对话] 打开模型或助手选择器后，键盘焦点不再落到不可见元素上，再次点击已展开的单选下拉触发器会将其关闭。
+    - [对话] 最大化的 HTML 工件窗口在 Windows 上不再遮挡窗口控制按钮。
+    - [对话] 对话文本附件保留缩进和末尾换行，MPO 相机照片会以标准 JPEG 发送。
+    - [模型] 通过将出站温度限制在有效范围内，修复 `zhipu:glm-5.1` 的 HTTP 400 错误；GLM-5.4 改用常开推理档位。
+    - [模型] 通过 OpenAI Chat Completions 的 Gemini 请求使用兼容路径，Gemini 模型同步包含目录的所有分页，工具和结构化输出 schema 在嵌套对象分支上保留必填字段。
+    - [模型] 超限的工具 maxLength 不再阻止 CherryIN 请求，已保存的 store 参数不再导致原生 Gemini 请求失败。
+    - [模型] 自定义参数现在归属于各个服务商模型，并随所选模型切换。
+    - [模型] 声明了 OpenAI 嵌入接口的模型会使用该接口处理嵌入请求。
+    - [模型] 来自不同服务商的同名模型可区分，切换绘画模型的服务商时会保留尺寸、模式和已附加的图片。
+    - [模型] Codex 服务商会报告客户端版本，从而重新接受 GPT-6.2 模型，其错误提示也不再建议升级 CLI。
+    - [模型] DashScope qwen-long 的纯文本消息以字符串序列化，OpenRouter 在额度不足时以可负担的 max_tokens 重试。
+    - [模型] 空模型选择器在登录前也会提供订阅入口。
+    - [绘画] CherryIN 的 Nano Banana 2.1 图像生成可正确路由到 Gemini，空 b64_json 响应会回退到图片 URL。
+    - [网关] SSE 适配器会在生成过程中流式发送工具参数，并在流被截断时关闭进行中的工具调用。
+    - [网关] 混合大小写媒体类型的 PDF 数据 URL 不再失败或被重复包裹，工具循环中途失败后切换模型不再继续路由到旧模型。
+    - [网关] OpenClaw 网关的内存增长受到限制，启动超时的网关会被停止。
+    - [浏览器] 浏览历史和地址栏建议可按可读的 URL 文本查找页面，包括非英文名称。
+    - [搜索] 全局搜索可找到话题和智能体会话中包含大写字母的多语言词语，Serply 会保留 C# 和百分比等标点。
+    - [联网搜索] 抓取的网页、引用预览和 RSS 订阅会遵循声明的字符编码。
+    - [知识库] 包含 XML 处理指令的 EPUB 书籍可正确导入，Markdown wiki 嵌入会保留其间的文字（需重新索引受影响的文件）。
+    - [知识库] 召回测试的搜索历史位置、焦点、Escape 和输入法 Enter 行为正确，将空内容或无法读取的笔记保存到知识库时会显示已翻译的错误。
+    - [文件] 对话、外部读取和知识库导入可读取旧版 Excel（.xls）工作簿。
+    - [文件] 避免生成带尾随空格或上标数字的 Windows 保留文件名。
+    - [文件] 当部分文件夹无法读取时，文件系统 grep 工具不再丢弃结果或卡死；搜索会在 100 条结果或 30 秒后停止。
+    - [文件] 命令输出不再破坏跨分片拆分的非 ASCII 文本，Windows 上 PATH 含 NUL 字节时 Work 对话不再失败。
+    - [笔记] 将笔记或文件夹拖放到当前父级会保留名称和已有链接，以点开头的标题会创建可见笔记。
+    - [笔记] 重命名会导致笔记或文件夹从侧边栏隐藏时，笔记会先发出警告；重新打开 Git 仓库笔记本时可用被 Git 忽略的 Markdown 草稿。
+    - [笔记] 无论扩展名大小写，笔记都可导入 `.md` 和 `.markdown` 文件，并保留同名笔记。
+    - [笔记] 富文本表格单元格在保存为 Markdown 并重新打开后会保留段落、换行和图片。
+    - [笔记] 在标题输入框中使用输入法时，Enter 和 Escape 不再提前重命名或丢弃编辑，Escape 会丢弃草稿标题。
+    - [笔记] 打开的笔记搜索会在匹配文件变化时刷新，重新打开的笔记中相对图片路径可正确显示。
+    - [导出] 建议的 PDF 和 Markdown 文件名会在长度预算内，包含时间戳和扩展名。
+    - [导出] Markdown 导出会包含已迁移回复的引用来源，按消息区分脚注标签，并在处理引用时保留行内代码。
+    - [导出] 笔记包含终端输出或分页符时 Word 导出不再失败，Obsidian 导出可区分同名仓库。
+    - [导入] ChatGPT 和 Claude 导入会保留原始日期和空白，系统提示词为空的助手预设也可导入。
+    - [预览] DOCX 预览不再为旧式中文字体混用字形，Word RTF 预览会去掉多余换行并正确显示中文链接文字。
+    - [预览] 表格预览会为引用 Excel 错误的公式显示回退值、显示缓存的 0 和 FALSE 结果，并显示正确的已用时间。
+    - [预览] 借助 Merman 0.11，Mermaid 流程图中的 LaTeX 公式可正常显示。
+    - [备份] 文件被移除后，备份管理器会同步选中数量并允许重试剩余文件，Nutstore 选择器不再显示过期的文件夹列表。
+    - [备份] 备份恢复不再冻结所有窗口，原子写入在无法重新打开临时文件的目标上不再失败。
+    - [用量] 用量图表会保留分组、图例项、零值分片、初始日期范围和错误提示，并包含午夜夏令时跳变后的首日。
+    - [订阅] Cherry AI 剩余额度会以整数百分比显示。
+    - [定时任务] 90 秒等间隔不再显示为两分钟，未指定分页上限时，任务查询会返回正确的偏移记录。
+    - [渠道] 渠道错误回复不再暴露本地工作区路径，多条消息已翻译；较长的 Discord、Slack 和钉钉回复会以保留缩进和跨分片文字的后续消息继续发送。
+    - [翻译] 删除自定义语言后会恢复有效选择，自定义语言表单支持 Enter 和 Escape，翻译历史会隐藏不可用的文件操作，导出的笔记标题会保留完整 Unicode 字符。
+    - [设置] 快捷键设置会检查已关闭功能的自定义绑定，外观卡片不再显示多余分隔线，MCP 描述和渠道日志不再丢失结果，搜索栏不再显示重复的清除按钮。
+    - [设置] 模型编辑抽屉中的「默认推理强度」选择器右对齐，未设置时显示「默认」。
+    - [诊断] 临时文件无法写入时，诊断包导出会直接失败，而不是一直挂起。
+    - [启动台] 单个固定的小程序会对齐到第一列。
+    - [工件] 「显示」会通过文件管理器打开生成的文件，无需先枚举应用。
+    - [助手] 中英文「文章分析专家」预设会再次请求文章内容并按分析流程生成报告。
+    - [界面] 修复模型选择器残留直角外边框并统一浮层弹窗与菜单表面样式。
+    - [设备互联] 连接 Cherry Relay 或完成配对后切换为单栏管理视图，统一字段标签字重，并在 Relay 配对二维码中移除局域网直连地址。
 
     💄 改进
-    - [会话] 会话和智能体会话菜单中的分组选项更清晰，列表控制与历史和管理的导航相互分离。
-    - [智能体] 服务层级选择器会说明各层级的取舍，并在已保存的层级不可用时显示当前实际使用的层级，服务商专属名称放在可折叠的详情中。
-    - [智能体工作区] 文件夹的「打开方式」菜单现在会列出系统中所有已注册可打开文件夹的应用并显示系统图标，而不再仅限内置编辑器和终端。
-    - [界面] 品牌图标、小程序标签、设置布局、帮助、技能控件和技能市场外观更加统一。
-    - [界面] 启动台和小程序图标采用统一的尺寸和圆角，并更新深色模式图片；文件树和列表的内嵌滚动条与面板边缘对齐。
-    - [诊断] 启用数据收集时，原生崩溃报告会自动上传到 Sentry。
-    - [数据升级] v1 用户需先通过 Cherry Studio 2.2.2 完成迁移；符合条件的安装支持一键安装迁移版本，其他情况保留匹配系统架构的直接下载。（需要操作）
+    - [设置] 打磨浮动菜单、开关和按钮，并统一各设置页面的标题、对齐、提示和内置工具布局。
+    - [模型] 移除服务商行菜单中的「模型备注」；已有备注仍会保留。
+    - [编辑器] 富文本格式工具栏成为单个 Tab 停靠点并支持方向键导航，键盘顺序会先到达 YAML 属性再到笔记正文。
+    - [对话] 话题列表中每个助手的「新建话题」按钮始终可见且更大。
+    - [用量] 在模型用量图中悬停某一天时，图例会按当天用量排序。
+    - [智能体] Cherry Support 会提示定时和无人值守运行无法执行 shell 命令，与权限模式无关。
 
     ⚡ 性能优化
-    - [智能体] 包含大量图片或子智能体的智能体会话大幅降低主进程内存和 CPU 占用；已完成的子智能体会被释放，Durable 历史改为增量读取。
-    - [智能体] 恢复大型 Claude Code 会话并加载历史时占用更少的主进程内存。
-    - [对话] 流式响应和会话历史加载减少了会话快照的复制。
-
+    - [对话] 切换会话时原地复用输入框和内容视图，保持最近 3 个会话活跃，并加快代码块布局。
+    - [数据] 较大的智能体历史升级更快；若数据库最初在本版本运行迁移 0042，恢复其备份需要本版本或更高版本。
+    - [数据] 拥有较长智能体会话历史的用户启动更快。
+    - [用量] 大型历史下，设置中的本地智能体用量加载更快。
     <!--LANG:END-->

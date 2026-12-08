@@ -18,7 +18,6 @@ describe('AgentSessionMessage schemas', () => {
     modelId: null,
     messageSnapshot: null,
     stats: null,
-    runtimeResumeToken: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z'
   }
@@ -48,13 +47,14 @@ describe('AgentSessionMessage schemas', () => {
     ).toBe(false)
   })
 
-  it('allows batch create without runtimeResumeToken', () => {
-    const parsed = CreateAgentSessionMessagesSchema.parse({
-      sessionId: 'session-1',
-      messages: [{ role: 'user', data: { parts: [{ type: 'text', text: 'hello' }] } }]
-    })
-
-    expect(parsed.runtimeResumeToken).toBeUndefined()
+  it('rejects deprecated runtimeResumeToken in batch create', () => {
+    expect(
+      CreateAgentSessionMessagesSchema.safeParse({
+        sessionId: 'session-1',
+        messages: [{ role: 'user', data: { parts: [{ type: 'text', text: 'hello' }] } }],
+        runtimeResumeToken: 'legacy-token'
+      }).success
+    ).toBe(false)
   })
 
   it('accepts messageId as a list pagination anchor', () => {

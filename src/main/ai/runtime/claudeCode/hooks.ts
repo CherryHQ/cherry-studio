@@ -21,7 +21,7 @@ import {
   resolveDelegationApproval,
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
-import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
+import { evaluateToolGuards, runsInSandbox } from '@main/ai/toolApproval/toolGuards'
 import { MOVE_TO_TRASH_TOOL_NAME } from '@main/ai/tools/moveToTrash'
 import { SAVE_ATTACHMENT_TOOL_NAME } from '@main/ai/tools/saveAttachment'
 import { rtkRewrite } from '@main/utils/rtk'
@@ -29,6 +29,7 @@ import { rtkRewrite } from '@main/utils/rtk'
 import { BASH_NO_PROGRESS_HARD_THRESHOLD, BASH_NO_PROGRESS_THRESHOLD, BASH_RUN_BREAK_TOOLS } from './bashNoProgress'
 import { CLAUDE_TOOL_GUARD_RULES } from './guardRules'
 import { createClaudeCodeIdentityHooks } from './identityHooks'
+import { sandboxEscapeGuidance } from './sandboxSettings'
 import { checkSkillRuntimeDependencies, SKILL_TOOL_NAME } from './skillDependencies'
 import type { ClaudeCodeSettings } from './types'
 
@@ -68,6 +69,8 @@ export interface ClaudeCodeHookContext {
   /** Loaded plugin directories by manifest name; indexed once per session. */
   pluginDirectories: ReadonlyMap<string, string>
   supportsImages: boolean
+  /** Whether this connection's Bash runs in a verified sandbox; fixed for the connection's lifetime. */
+  sandboxed: boolean
 }
 
 export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSettings['hooks'] {
@@ -98,6 +101,8 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
       signal: options?.signal,
       supportsImages: ctx.supportsImages,
       interaction,
+      fromSubagent: input.agent_id !== undefined,
+      sandboxed: ctx.sandboxed,
       isDisabled: (name) => snapshot?.isDisabled(name) ?? false,
       bashNoProgressRun: (command) => sessionState().getBashNoProgressRun(sessionId, command, input.agent_id)
     })
@@ -112,13 +117,13 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
       // Soft tier of the bash-repeat-no-progress guard (the hard deny is the guard rule): the
       // first call past the soft threshold is allowed with a one-shot warning so the model can
       // self-correct; exactly-at-threshold fires it once, before the run grows past it.
-      if (toolName === 'Bash' && typeof toolInput?.command === 'string') {
+      if ((toolName === 'Bash' || toolName === 'PowerShell') && typeof toolInput?.command === 'string') {
         const run = sessionState().getBashNoProgressRun(sessionId, toolInput.command, input.agent_id)
         if (run === BASH_NO_PROGRESS_THRESHOLD) {
           return {
             hookSpecificOutput: {
               hookEventName: 'PreToolUse',
-              additionalContext: `Loop warning: this exact Bash command has already run ${run} times in a row with byte-identical output, and is denied outright once the run reaches ${BASH_NO_PROGRESS_HARD_THRESHOLD}. If you are waiting for a change, make the edit first; if you are stuck, diagnose the cause or report the blocker instead of retrying.`
+              additionalContext: `Loop warning: this exact ${toolName} command has already run ${run} times in a row with byte-identical output, and is denied outright once the run reaches ${BASH_NO_PROGRESS_HARD_THRESHOLD}. If you are waiting for a change, make the edit first; if you are stuck, diagnose the cause or report the blocker instead of retrying.`
             }
           }
         }
@@ -200,7 +205,7 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
     }
     const agentId = input.agent_id
 
-    if (input.tool_name !== 'Bash') {
+    if (input.tool_name !== 'Bash' && input.tool_name !== 'PowerShell') {
       // A completed mutating tool changed the workspace: break the run so a verifier still printing
       // the same remaining errors is not misread as a stuck loop. Read-only tools do not break it —
       // an agent alternating Bash with Read is still looping.
@@ -236,6 +241,19 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
     return {}
   }
 
+  // A network denial alone does not lead every model to the escape, so the result says how to ask.
+  const sandboxEscapeGuidanceHook: HookCallback = async (input): Promise<HookJSONOutput> => {
+    if (!input || (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure')) {
+      return {}
+    }
+    const toolInput = input.tool_input as Record<string, unknown> | undefined
+    if (!runsInSandbox({ toolName: input.tool_name, input: toolInput, sandboxed: ctx.sandboxed })) return {}
+    const output =
+      input.hook_event_name === 'PostToolUseFailure' ? input.error : JSON.stringify(input.tool_response ?? '')
+    const guidance = sandboxEscapeGuidance(output)
+    return guidance ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: guidance } } : {}
+  }
+
   const postToolTimingHook: HookCallback = async (input): Promise<HookJSONOutput> => {
     if (!input || (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure')) {
       return {}
@@ -263,8 +281,8 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
   return {
     ...createClaudeCodeIdentityHooks(agentDataPath),
     PreToolUse: [{ hooks: [toolGuardHook, skillDependencyAdvisoryHook, rtkRewriteHook] }],
-    PostToolUse: [{ hooks: [postToolTimingHook, bashOutcomeHook] }],
-    PostToolUseFailure: [{ hooks: [postToolTimingHook, bashOutcomeHook] }],
+    PostToolUse: [{ hooks: [postToolTimingHook, bashOutcomeHook, sandboxEscapeGuidanceHook] }],
+    PostToolUseFailure: [{ hooks: [postToolTimingHook, bashOutcomeHook, sandboxEscapeGuidanceHook] }],
     PostToolBatch: [{ hooks: [bashRewriteCleanupHook] }],
     SubagentStop: [{ hooks: [subagentStopHook] }]
   }

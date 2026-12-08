@@ -5,7 +5,7 @@ sources:
   - src/main/ai/runtime
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/ai/runtime/claudeCode/identityHooks.ts
-  - src/main/ai/runtime/pi/identityExtension.ts
+  - src/main/ai/runtime/piDurable/durableDesktop.ts
   - src/main/ai/agents/bootstrap.ts
   - src/main/ai/mcp/servers/agentMemory.ts
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
@@ -21,7 +21,7 @@ Agent conversations combine several independently stored prompt sources. They ar
 |---:|---|---|---|
 | 1 | Platform and runtime safety constraints | Application and runtime code | Non-overridable runtime policy; materialized with the connection |
 | 2 | Agent System Prompt | `agent.instructions` in Agent configuration | Authoritative role, goals, capability scope, and behavioral constraints; applies from the next fresh model turn after save |
-| 3 | Workspace Instructions | `<workspace>/system.md` plus runtime-native `CLAUDE.md` / scoped `AGENTS.md` context | Workspace-local guidance; an explicit `system.md` replaces the runtime's native base, including when the file is empty |
+| 3 | Workspace Instructions | `<workspace>/system.md` plus runtime-native `CLAUDE.md` / scoped `AGENTS.md` context | For open Agents, an explicit `system.md` replaces the runtime's native base, including when the file is empty |
 | 4 | Agent Persona | `<agent-data>/SOUL.md` | Persistent name, personality, tone, and communication style across workspaces |
 
 Lower-priority guidance still applies when it does not conflict with a higher-priority source. `USER.md`, `memory/FACT.md`, journal entries, and retrieved knowledge are context rather than behavioral authority. This hierarchy is injected only when `agent.instructions` resolves to non-blank content. Agents without a configured System Prompt retain the legacy role-discovery and role-bearing `SOUL.md` fallback instead of receiving a hierarchy that points to a missing authority source.
@@ -44,8 +44,9 @@ precedence hierarchy is injected.
 
 ## Workspace Instructions
 
-An explicit `system.md` selects a custom base across runtimes; an empty file
-deliberately selects an empty custom base. Each driver maps the common
+For open Agents, an explicit `system.md` selects a custom base across runtimes,
+including an empty custom base when the file is empty. The common prompt builder
+skips the file lookup for sealed Agents. Each driver maps the common
 `{ base, append }` result into its SDK: Claude Code uses its preset/custom base,
 Pi uses system/append overrides. Runtime-
 native workspace context can still load according to that driver's trust
@@ -61,7 +62,9 @@ actual exposure: `tools.mcp__cherry_tools__…()` inside `codemode` while codemo
 is enabled; otherwise, on Pi Durable only, a direct call after `tool_search`
 loads the tool, because Durable defers MCP tools while Pi exposes them to
 codemode only and leaves `tool_search` inactive. With no path left, the
-guidance that names those tools is omitted.
+guidance that names those tools is omitted. The Inline UI section is the exception:
+`render_ui` carries the always-load key, so Pi Durable offers it upfront and the
+section names a direct call on every runtime. Scripts cannot call it.
 
 Pi and Pi Durable send the current workspace path in a `<cwd>` section.
 The Agent editor shows the workspace path as read-only. A preview opened from
@@ -139,8 +142,8 @@ not force a rebuild every turn.
 ## Implementation map
 
 - `src/main/ai/agents/prompt` owns shared precedence, variable materialization, and the `{ base, append }` contract.
-- Runtime drivers under `src/main/ai/runtime/{claudeCode,pi,piDurable}/` map that contract into their SDK/composition.
+- Runtime drivers under `src/main/ai/runtime/{claudeCode,piDurable}/` map that contract into their SDK/composition.
 - `src/main/ai/agents/prompt/promptContext.ts` owns workspace base selection and persona/memory context.
-- `src/main/ai/runtime/claudeCode/identityHooks.ts`, `src/main/ai/runtime/pi/identityExtension.ts` and `src/main/ai/runtime/piDurable/durableDesktop.ts` deliver live identity through native hooks or prompt sections.
+- `src/main/ai/runtime/claudeCode/identityHooks.ts` and `src/main/ai/runtime/piDurable/durableDesktop.ts` deliver live identity through native hooks or prompt sections.
 - `src/main/ai/agents/bootstrap.ts` owns first-run persona and user onboarding guidance.
 - `src/main/ai/agentSession/AgentSessionRuntimeService.ts` owns next-turn connection reconciliation.

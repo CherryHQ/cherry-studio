@@ -335,8 +335,7 @@ export async function incidentTranscript(incident: DoctorAgentIncident, maxEntri
     return { unavailable: `the ${agent?.type ?? 'unknown'} runtime keeps no readable transcript` }
   }
   const message = readIncidentMessage(incident) as AgentSessionMessageEntity | undefined
-  // The message's own token survives forks and edits; the session's latest one is the fallback.
-  const token = message?.runtimeResumeToken ?? agentSessionMessageService.getNativeSessionId(sessionId)
+  const token = agentSessionMessageService.getNativeSessionId(sessionId, message?.id)
   const events = token ? await driver.readTranscriptEvidence(token, maxEntries) : undefined
   if (!events) return { unavailable: 'no transcript for this session (Claude-login sessions keep theirs in ~/.claude)' }
   let kept = events

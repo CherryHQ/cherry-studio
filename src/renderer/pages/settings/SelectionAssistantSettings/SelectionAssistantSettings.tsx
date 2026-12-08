@@ -1,11 +1,11 @@
 import { Link } from '@tanstack/react-router'
-import { CircleCheck, CircleX, Edit2, TriangleAlert } from 'lucide-react'
+import { CircleCheck, CircleX, Edit2, ExternalLink, TriangleAlert } from 'lucide-react'
 import type React from 'react'
 import type { FC } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, RadioGroup, RadioGroupItem, Slider, Switch, Tooltip, HelpTooltip } from '@cherrystudio/ui'
+import { Button, ControlRow, RadioGroup, RadioGroupItem, Slider, Switch, Tooltip, HelpTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import SelectionToolbarView from '@renderer/components/selection/SelectionToolbarView'
 import {
@@ -106,34 +106,31 @@ const SelectionAssistantSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={theme}>
+      <SettingsPageHeader
+        title={t('selection.name')}
+        description={t('selection.description')}
+        action={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={() => openExternalWebsite('https://github.com/CherryHQ/cherry-studio/issues/6505')}>
+            <span>{'FAQ & ' + t('settings.about.feedback.button')}</span>
+            <ExternalLink className="size-3.5" aria-hidden />
+          </Button>
+        }
+      />
       <SettingGroup theme={theme}>
-        <SettingsPageHeader
-          className="mb-0"
-          title={
-            <>
-              <span className="text-[15px] font-semibold">{t('selection.name')}</span>
-              <button
-                type="button"
-                className="cursor-pointer border-0 bg-transparent p-0 text-xs font-normal text-link hover:underline"
-                onClick={() => openExternalWebsite('https://github.com/CherryHQ/cherry-studio/issues/6505')}>
-                {'FAQ & ' + t('settings.about.feedback.button')}
-              </button>
-            </>
-          }
-          action={
-            <div
-              id="setting-selection-assistant-enable-selection-assistant"
-              className="flex scroll-mt-6 items-center gap-2">
-              <span className="text-xs font-normal text-muted-foreground">{t('selection.settings.enable.title')}</span>
-              <Switch
-                aria-label={t('selection.settings.enable.title')}
-                checked={isSupportedOS && selectionEnabled}
-                onCheckedChange={handleEnableCheckboxChange}
-                disabled={!isSupportedOS}
-              />
-            </div>
-          }
-        />
+        <SettingRow id="setting-selection-assistant-enable-selection-assistant" className="scroll-mt-6">
+          <SettingRowTitle>{t('selection.settings.enable.title')}</SettingRowTitle>
+          <Switch
+            aria-label={t('selection.settings.enable.title')}
+            checked={isSupportedOS && selectionEnabled}
+            onCheckedChange={handleEnableCheckboxChange}
+            disabled={!isSupportedOS}
+          />
+        </SettingRow>
         {(!selectionEnabled || !isSupportedOS || (showWaylandHint && linuxEnvInfo)) && (
           <>
             <SettingDivider />
@@ -223,17 +220,15 @@ const SelectionAssistantSettings: FC = () => {
                 onValueChange={(value) => setTriggerMode(value as SelectionTriggerMode)}
                 className="flex flex-wrap gap-3">
                 <Tooltip content={t('selection.settings.toolbar.trigger_mode.selected_note')}>
-                  <label className="flex cursor-pointer items-center gap-2 text-sm">
-                    <RadioGroupItem size="sm" value="selected" />
+                  <ControlRow control={<RadioGroupItem size="sm" value="selected" />}>
                     <span>{t('selection.settings.toolbar.trigger_mode.selected')}</span>
-                  </label>
+                  </ControlRow>
                 </Tooltip>
                 {isWin && (
                   <Tooltip content={t('selection.settings.toolbar.trigger_mode.ctrlkey_note')}>
-                    <label className="flex cursor-pointer items-center gap-2 text-sm">
-                      <RadioGroupItem size="sm" value="ctrlkey" />
+                    <ControlRow control={<RadioGroupItem size="sm" value="ctrlkey" />}>
                       <span>{t('selection.settings.toolbar.trigger_mode.ctrlkey')}</span>
-                    </label>
+                    </ControlRow>
                   </Tooltip>
                 )}
                 <Tooltip
@@ -246,10 +241,9 @@ const SelectionAssistantSettings: FC = () => {
                       </Link>
                     </div>
                   }>
-                  <label className="flex cursor-pointer items-center gap-2 text-sm">
-                    <RadioGroupItem size="sm" value="shortcut" />
+                  <ControlRow control={<RadioGroupItem size="sm" value="shortcut" />}>
                     <span>{t('selection.settings.toolbar.trigger_mode.shortcut')}</span>
-                  </label>
+                  </ControlRow>
                 </Tooltip>
               </RadioGroup>
             </SettingRow>
@@ -342,18 +336,15 @@ const SelectionAssistantSettings: FC = () => {
                   value={filterMode ?? 'default'}
                   onValueChange={(value) => setFilterMode(value as SelectionFilterMode)}
                   className="flex flex-wrap gap-3">
-                  <label className="flex cursor-pointer items-center gap-2 text-sm">
-                    <RadioGroupItem size="sm" value="default" />
+                  <ControlRow control={<RadioGroupItem size="sm" value="default" />}>
                     <span>{t('selection.settings.advanced.filter_mode.default')}</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-sm">
-                    <RadioGroupItem size="sm" value="whitelist" />
+                  </ControlRow>
+                  <ControlRow control={<RadioGroupItem size="sm" value="whitelist" />}>
                     <span>{t('selection.settings.advanced.filter_mode.whitelist')}</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-sm">
-                    <RadioGroupItem size="sm" value="blacklist" />
+                  </ControlRow>
+                  <ControlRow control={<RadioGroupItem size="sm" value="blacklist" />}>
                     <span>{t('selection.settings.advanced.filter_mode.blacklist')}</span>
-                  </label>
+                  </ControlRow>
                 </RadioGroup>
               </SettingRow>
               {filterMode && filterMode !== 'default' && (

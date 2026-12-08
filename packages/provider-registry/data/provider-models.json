@@ -4920,6 +4920,308 @@
       "providerId": "dashscope"
     },
     {
+      "apiModelId": "qwen-image-2.0",
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 3,
+            "supports": {
+              "addWatermark": {
+                "default": false,
+                "type": "switch"
+              },
+              "negativePrompt": {
+                "multiline": true,
+                "type": "text"
+              },
+              "numImages": {
+                "default": 1,
+                "max": 6,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "default": true,
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "options": ["2048x2048", "2688x1536", "1536x2688", "2368x1728", "1728x2368"],
+                "render": "chips",
+                "type": "enum"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          },
+          "generate": {
+            "supports": {
+              "addWatermark": {
+                "default": false,
+                "type": "switch"
+              },
+              "negativePrompt": {
+                "multiline": true,
+                "type": "text"
+              },
+              "numImages": {
+                "default": 1,
+                "max": 6,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "default": true,
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "2048x2048",
+                "options": ["2048x2048", "2688x1536", "1536x2688", "2368x1728", "1728x2368"],
+                "render": "chips",
+                "type": "enum"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          }
+        }
+      },
+      "modelId": "qwen-image-2-0",
+      "providerId": "dashscope"
+    },
+    {
+      "apiModelId": "qwen-image-2.0-pro",
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 3,
+            "supports": {
+              "addWatermark": {
+                "default": false,
+                "type": "switch"
+              },
+              "negativePrompt": {
+                "multiline": true,
+                "type": "text"
+              },
+              "numImages": {
+                "default": 1,
+                "max": 6,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "default": true,
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "options": ["2048x2048", "2688x1536", "1536x2688", "2368x1728", "1728x2368"],
+                "render": "chips",
+                "type": "enum"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          },
+          "generate": {
+            "supports": {
+              "addWatermark": {
+                "default": false,
+                "type": "switch"
+              },
+              "negativePrompt": {
+                "multiline": true,
+                "type": "text"
+              },
+              "numImages": {
+                "default": 1,
+                "max": 6,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "default": true,
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "2048x2048",
+                "options": ["2048x2048", "2688x1536", "1536x2688", "2368x1728", "1728x2368"],
+                "render": "chips",
+                "type": "enum"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          }
+        }
+      },
+      "modelId": "qwen-image-2-0-pro",
+      "providerId": "dashscope"
+    },
+    {
+      "apiModelId": "qwen-image-2.1-pro",
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 10,
+            "supports": {
+              "addWatermark": {
+                "default": false,
+                "type": "switch"
+              },
+              "numImages": {
+                "default": 1,
+                "max": 6,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "default": true,
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "auto",
+                "options": ["auto", "1024x1024", "2048x2048", "2688x1536", "1536x2688", "2368x1728", "1728x2368"],
+                "render": "chips",
+                "type": "enum"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          },
+          "generate": {
+            "supports": {
+              "addWatermark": {
+                "default": false,
+                "type": "switch"
+              },
+              "numImages": {
+                "default": 1,
+                "max": 6,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "default": true,
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "auto",
+                "options": ["auto", "1024x1024", "2048x2048", "2688x1536", "1536x2688", "2368x1728", "1728x2368"],
+                "render": "chips",
+                "type": "enum"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          }
+        }
+      },
+      "modelId": "qwen-image-2-1-pro",
+      "providerId": "dashscope"
+    },
+    {
+      "apiModelId": "qwen-image-2.1-turbo",
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 10,
+            "supports": {
+              "addWatermark": {
+                "default": false,
+                "type": "switch"
+              },
+              "numImages": {
+                "default": 1,
+                "max": 6,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "default": true,
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "auto",
+                "options": ["auto", "1024x1024", "2048x2048", "2688x1536", "1536x2688", "2368x1728", "1728x2368"],
+                "render": "chips",
+                "type": "enum"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          },
+          "generate": {
+            "supports": {
+              "addWatermark": {
+                "default": false,
+                "type": "switch"
+              },
+              "numImages": {
+                "default": 1,
+                "max": 6,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "default": true,
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "auto",
+                "options": ["auto", "1024x1024", "2048x2048", "2688x1536", "1536x2688", "2368x1728", "1728x2368"],
+                "render": "chips",
+                "type": "enum"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          }
+        }
+      },
+      "modelId": "qwen-image-2-1-turbo",
+      "providerId": "dashscope"
+    },
+    {
       "apiModelId": "qwen-image-3.0",
       "imageGeneration": {
         "modes": {
@@ -5103,6 +5405,174 @@
         }
       },
       "modelId": "qwen-image-edit",
+      "providerId": "dashscope"
+    },
+    {
+      "apiModelId": "qwen-image-edit-max",
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "supports": {
+              "addWatermark": {
+                "default": false,
+                "type": "switch"
+              },
+              "negativePrompt": {
+                "multiline": true,
+                "type": "text"
+              },
+              "numImages": {
+                "default": 1,
+                "max": 6,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "default": true,
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "options": ["1024x1024", "2048x2048", "2688x1536", "1536x2688", "2368x1728", "1728x2368"],
+                "render": "chips",
+                "type": "enum"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          }
+        }
+      },
+      "modelId": "qwen-image-edit-max",
+      "providerId": "dashscope"
+    },
+    {
+      "apiModelId": "qwen-image-edit-plus",
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "supports": {
+              "addWatermark": {
+                "default": false,
+                "type": "switch"
+              },
+              "negativePrompt": {
+                "multiline": true,
+                "type": "text"
+              },
+              "numImages": {
+                "default": 1,
+                "max": 6,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "default": true,
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "options": ["1024x1024", "2048x2048", "2688x1536", "1536x2688", "2368x1728", "1728x2368"],
+                "render": "chips",
+                "type": "enum"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          }
+        }
+      },
+      "modelId": "qwen-image-edit-plus",
+      "providerId": "dashscope"
+    },
+    {
+      "apiModelId": "qwen-image-max",
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "supports": {
+              "addWatermark": {
+                "default": false,
+                "type": "switch"
+              },
+              "negativePrompt": {
+                "multiline": true,
+                "type": "text"
+              },
+              "numImages": {
+                "default": 1,
+                "max": 1,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "default": true,
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "type": "text"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          }
+        }
+      },
+      "modelId": "qwen-image-max",
+      "providerId": "dashscope"
+    },
+    {
+      "apiModelId": "qwen-image-plus",
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "supports": {
+              "addWatermark": {
+                "default": false,
+                "type": "switch"
+              },
+              "negativePrompt": {
+                "multiline": true,
+                "type": "text"
+              },
+              "numImages": {
+                "default": 1,
+                "max": 1,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "default": true,
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "type": "text"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          }
+        }
+      },
+      "modelId": "qwen-image-plus",
       "providerId": "dashscope"
     },
     {
@@ -8905,6 +9375,38 @@
       "providerId": "dashscope"
     },
     {
+      "apiModelId": "z-image-turbo",
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 1,
+                "min": 1,
+                "type": "range"
+              },
+              "promptExtend": {
+                "type": "switch"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "type": "text"
+              }
+            },
+            "vendorTransport": {
+              "endpoint": "/api/v1/services/aigc/multimodal-generation/generation",
+              "isSync": true
+            }
+          }
+        }
+      },
+      "modelId": "z-image-turbo",
+      "providerId": "dashscope"
+    },
+    {
       "endpointTypes": ["openai-responses", "openai-chat-completions", "anthropic-messages"],
       "modelId": "deepseek-flash",
       "pricing": {
@@ -11545,6 +12047,44 @@
       "providerId": "fireworks"
     },
     {
+      "apiModelId": "accounts/fireworks/models/inkling-2-mini",
+      "modelId": "inkling-2-mini",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.015
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.5
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/models/inkling-2-small",
+      "modelId": "inkling-2-small",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.03
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
       "apiModelId": "accounts/fireworks/models/kimi-k2p6",
       "endpointTypes": ["openai-responses", "anthropic-messages", "openai-chat-completions"],
       "modelId": "kimi-k2-6",
@@ -12091,6 +12631,21 @@
         }
       },
       "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "reflection/beam",
+      "modelId": "beam",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "gateway"
     },
     {
       "apiModelId": "anthropic/claude-3-haiku",
@@ -12711,8 +13266,61 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "recursive/flint-v1.0",
+      "modelId": "flint-v1-0",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "sakana/fugu-max",
+      "modelId": "fugu-max",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.25
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 6
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "sakana/fugu-ultra",
       "modelId": "fugu-ultra",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.5
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 30
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "sakana/fugu-ultra-v2",
+      "modelId": "fugu-ultra-v2",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
@@ -13427,6 +14035,25 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.5
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "zai/glm-5.4",
+      "modelId": "glm-5-4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.14
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.4
         }
       },
       "providerId": "gateway"
@@ -14684,6 +15311,44 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "thinkingmachines/inkling-2-mini",
+      "modelId": "inkling-2-mini",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.015
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "thinkingmachines/inkling-2-small",
+      "modelId": "inkling-2-small",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.03
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "thinkingmachines/inkling-small",
       "modelId": "inkling-small",
       "pricing": {
@@ -14693,7 +15358,7 @@
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.5
+          "perMillionTokens": 0.45
         },
         "output": {
           "currency": "USD",
@@ -16515,6 +17180,36 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "scaledown/scaledown-extract-1",
+      "modelId": "scaledown-extract-1",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.05
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "scaledown/scaledown-summarize-1",
+      "modelId": "scaledown-summarize-1",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.05
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "bytedance/seed-1.6",
       "modelId": "seed-1-6",
       "pricing": {
@@ -16586,6 +17281,25 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 1.15
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "stepfun/step-5",
+      "modelId": "step-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.7
         }
       },
       "providerId": "gateway"
@@ -16789,6 +17503,36 @@
       },
       "modelId": "grok-imagine-image-quality",
       "providerId": "grok"
+    },
+    {
+      "apiModelId": "grok-composer-2.5-fast",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "description": "Cursor's Composer 2.5 Fast is available through the SuperGrok subscription via the Grok CLI proxy.",
+      "endpointTypes": ["openai-responses"],
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 30000
+      },
+      "modelId": "composer-2-5-fast",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.5
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 3
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 15
+        }
+      },
+      "providerId": "grok-cli"
     },
     {
       "apiModelId": "grok-4.20-0309-non-reasoning",
@@ -17046,39 +17790,6 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 2
-        }
-      },
-      "providerId": "grok-cli"
-    },
-    {
-      "apiModelId": "grok-composer-2.5-fast",
-      "capabilities": {
-        "force": ["function-call", "image-recognition"]
-      },
-      "description": "Composer 2.5 Fast is xAI's fast coding model, available through the SuperGrok subscription via the Grok CLI proxy.",
-      "endpointTypes": ["openai-responses"],
-      "family": "grok",
-      "inputModalities": ["text", "image"],
-      "limits": {
-        "contextWindow": 200000,
-        "maxOutputTokens": 30000
-      },
-      "modelId": "grok-composer-2-5-fast",
-      "name": "Composer 2.5 Fast",
-      "outputModalities": ["text"],
-      "ownedBy": "xai",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.5
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 3
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 15
         }
       },
       "providerId": "grok-cli"
@@ -17654,12 +18365,42 @@
       "providerId": "huggingface"
     },
     {
+      "apiModelId": "thinkingmachines/Inkling-2-Mini",
+      "modelId": "inkling-2-mini",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        }
+      },
+      "providerId": "huggingface"
+    },
+    {
+      "apiModelId": "thinkingmachines/Inkling-2-Small",
+      "modelId": "inkling-2-small",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.5
+        }
+      },
+      "providerId": "huggingface"
+    },
+    {
       "apiModelId": "thinkingmachines/Inkling-Small",
       "modelId": "inkling-small",
       "pricing": {
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.5
+          "perMillionTokens": 0.45
         },
         "output": {
           "currency": "USD",
@@ -19143,6 +19884,12 @@
       "providerId": "minimax"
     },
     {
+      "apiModelId": "MiniMax-H3-Image",
+      "endpointTypes": ["openai-image-generation", "openai-image-edit"],
+      "modelId": "minimax-h3-image",
+      "providerId": "minimax"
+    },
+    {
       "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
       "modelId": "minimax-m3",
       "providerId": "minimax"
@@ -19159,6 +19906,70 @@
               "operations": [
                 {
                   "target": "effort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "MiniMax-M4",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "minimax-m4",
+      "parameterSupport": {
+        "frequencyPenalty": false,
+        "presencePenalty": false,
+        "stopSequences": false,
+        "temperature": {
+          "supported": false
+        },
+        "topK": {
+          "supported": false
+        },
+        "topP": {
+          "supported": false
+        }
+      },
+      "pricing": {
+        "cacheRead": {
+          "currency": "CNY",
+          "perMillionTokens": 0.3
+        },
+        "input": {
+          "currency": "CNY",
+          "perMillionTokens": 5
+        },
+        "output": {
+          "currency": "CNY",
+          "perMillionTokens": 20
+        }
+      },
+      "providerId": "minimax",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "effort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "openai-chat-completions": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "reasoningEffort",
                   "value": {
                     "source": "effort"
                   }
@@ -19346,6 +20157,12 @@
       "providerId": "minimax-global"
     },
     {
+      "apiModelId": "MiniMax-H3-Image",
+      "endpointTypes": ["openai-image-generation", "openai-image-edit"],
+      "modelId": "minimax-h3-image",
+      "providerId": "minimax-global"
+    },
+    {
       "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
       "modelId": "minimax-m3",
       "providerId": "minimax-global"
@@ -19362,6 +20179,70 @@
               "operations": [
                 {
                   "target": "effort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "MiniMax-M4",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "minimax-m4",
+      "parameterSupport": {
+        "frequencyPenalty": false,
+        "presencePenalty": false,
+        "stopSequences": false,
+        "temperature": {
+          "supported": false
+        },
+        "topK": {
+          "supported": false
+        },
+        "topP": {
+          "supported": false
+        }
+      },
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.05
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.8
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.1
+        }
+      },
+      "providerId": "minimax-global",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "effort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "openai-chat-completions": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "reasoningEffort",
                   "value": {
                     "source": "effort"
                   }
@@ -22935,6 +23816,40 @@
       }
     },
     {
+      "apiModelId": "glm-5.4",
+      "endpointTypes": ["openai-chat-completions"],
+      "modelId": "glm-5-4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.26
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.4
+        }
+      },
+      "providerId": "opencode",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ],
+            "defaultEffort": "max"
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "gpt-5.6-luna",
       "endpointTypes": ["openai-responses"],
       "modelId": "gpt-5-6-luna",
@@ -24165,6 +25080,26 @@
           }
         }
       }
+    },
+    {
+      "apiModelId": "step-5",
+      "endpointTypes": ["openai-chat-completions"],
+      "modelId": "step-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.7
+        }
+      },
+      "providerId": "opencode"
     },
     {
       "apiModelId": "aion-labs/aion-2.0",
@@ -27834,6 +28769,40 @@
       }
     },
     {
+      "apiModelId": "z-ai/glm-5.4",
+      "modelId": "glm-5-4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.26
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.4
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["max", "high", "low"]
+              }
+            ],
+            "defaultEffort": "max",
+            "supportedEfforts": ["max", "high", "low"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "z-ai/glm-5-turbo",
       "modelId": "glm-5-turbo",
       "pricing": {
@@ -30732,16 +31701,20 @@
       }
     },
     {
-      "apiModelId": "thinkingmachines/inkling:free",
+      "apiModelId": "thinkingmachines/inkling",
       "modelId": "inkling",
       "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.17
+        },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0
+          "perMillionTokens": 1
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0
+          "perMillionTokens": 4.05
         }
       },
       "providerId": "openrouter",
@@ -30761,6 +31734,78 @@
             ],
             "defaultEffort": "high",
             "supportedEfforts": ["max", "high", "medium", "low", "minimal", "none"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "thinkingmachines/inkling-2-mini",
+      "modelId": "inkling-2-mini",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.015
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["max", "high", "medium", "low", "minimal", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["max", "high", "medium", "low", "minimal", "none"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "thinkingmachines/inkling-2-small",
+      "modelId": "inkling-2-small",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.03
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["max", "high", "medium", "low", "minimal"]
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["max", "high", "medium", "low", "minimal"]
           }
         }
       }
@@ -31814,6 +32859,110 @@
       "providerId": "openrouter"
     },
     {
+      "apiModelId": "microsoft/mai-image-2.7",
+      "capabilities": {
+        "add": ["image-generation"]
+      },
+      "endpointTypes": ["openai-image-generation"],
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 5,
+            "supports": {
+              "aspectRatio": {
+                "options": ["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "auto"],
+                "type": "enum"
+              },
+              "background": {
+                "options": ["opaque", "transparent"],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 1,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "aspectRatio": {
+                "options": ["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "auto"],
+                "type": "enum"
+              },
+              "background": {
+                "options": ["opaque", "transparent"],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 1,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "mai-image-2-7",
+      "outputModalities": ["image"],
+      "providerId": "openrouter"
+    },
+    {
+      "apiModelId": "microsoft/mai-image-2.7-flash",
+      "capabilities": {
+        "add": ["image-generation"]
+      },
+      "endpointTypes": ["openai-image-generation"],
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 5,
+            "supports": {
+              "aspectRatio": {
+                "options": ["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "auto"],
+                "type": "enum"
+              },
+              "background": {
+                "options": ["opaque", "transparent"],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 1,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "aspectRatio": {
+                "options": ["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "auto"],
+                "type": "enum"
+              },
+              "background": {
+                "options": ["opaque", "transparent"],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 1,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "mai-image-2-7-flash",
+      "outputModalities": ["image"],
+      "providerId": "openrouter"
+    },
+    {
       "apiModelId": "inception/mercury-2",
       "modelId": "mercury-2",
       "pricing": {
@@ -32057,6 +33206,116 @@
           "perMillionTokens": 1.1
         }
       },
+      "providerId": "openrouter"
+    },
+    {
+      "apiModelId": "minimax/minimax-h3-image",
+      "capabilities": {
+        "add": ["image-generation"]
+      },
+      "endpointTypes": ["openai-image-generation"],
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 16,
+            "supports": {
+              "aspectRatio": {
+                "options": [
+                  "1:1",
+                  "1:2",
+                  "1:3",
+                  "2:1",
+                  "2:3",
+                  "3:1",
+                  "2.35:1",
+                  "3:2",
+                  "3:4",
+                  "4:3",
+                  "4:5",
+                  "5:2",
+                  "5:4",
+                  "5:7",
+                  "7:5",
+                  "9:16",
+                  "16:9",
+                  "9:19.5",
+                  "19.5:9",
+                  "9:20",
+                  "20:9",
+                  "9:21",
+                  "21:9",
+                  "auto"
+                ],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 10,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              },
+              "outputFormat": {
+                "options": ["jpeg", "png", "webp"],
+                "type": "enum"
+              },
+              "resolution": {
+                "options": ["1K", "2K", "4K"],
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "aspectRatio": {
+                "options": [
+                  "1:1",
+                  "1:2",
+                  "1:3",
+                  "2:1",
+                  "2:3",
+                  "3:1",
+                  "2.35:1",
+                  "3:2",
+                  "3:4",
+                  "4:3",
+                  "4:5",
+                  "5:2",
+                  "5:4",
+                  "5:7",
+                  "7:5",
+                  "9:16",
+                  "16:9",
+                  "9:19.5",
+                  "19.5:9",
+                  "9:20",
+                  "20:9",
+                  "9:21",
+                  "21:9",
+                  "auto"
+                ],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 10,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              },
+              "outputFormat": {
+                "options": ["jpeg", "png", "webp"],
+                "type": "enum"
+              },
+              "resolution": {
+                "options": ["1K", "2K", "4K"],
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "minimax-h3-image",
+      "outputModalities": ["image"],
       "providerId": "openrouter"
     },
     {
@@ -32659,16 +33918,104 @@
       "endpointTypes": ["openai-image-generation"],
       "imageGeneration": {
         "modes": {
+          "edit": {
+            "maxInputImages": 10,
+            "supports": {
+              "aspectRatio": {
+                "options": [
+                  "1:1",
+                  "1:2",
+                  "1:3",
+                  "1:4",
+                  "1:8",
+                  "2:1",
+                  "2:3",
+                  "3:1",
+                  "2.35:1",
+                  "3:2",
+                  "3:4",
+                  "4:1",
+                  "4:3",
+                  "4:5",
+                  "5:2",
+                  "5:4",
+                  "5:7",
+                  "7:5",
+                  "8:1",
+                  "9:16",
+                  "16:9",
+                  "9:19.5",
+                  "19.5:9",
+                  "9:20",
+                  "20:9",
+                  "9:21",
+                  "21:9"
+                ],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 10,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              },
+              "outputFormat": {
+                "options": ["png", "jpeg", "webp"],
+                "type": "enum"
+              }
+            }
+          },
           "generate": {
-            "supports": {}
+            "supports": {
+              "aspectRatio": {
+                "options": [
+                  "1:1",
+                  "1:2",
+                  "1:3",
+                  "1:4",
+                  "1:8",
+                  "2:1",
+                  "2:3",
+                  "3:1",
+                  "2.35:1",
+                  "3:2",
+                  "3:4",
+                  "4:1",
+                  "4:3",
+                  "4:5",
+                  "5:2",
+                  "5:4",
+                  "5:7",
+                  "7:5",
+                  "8:1",
+                  "9:16",
+                  "16:9",
+                  "9:19.5",
+                  "19.5:9",
+                  "9:20",
+                  "20:9",
+                  "9:21",
+                  "21:9"
+                ],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 10,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              },
+              "outputFormat": {
+                "options": ["png", "jpeg", "webp"],
+                "type": "enum"
+              }
+            }
           }
         }
       },
       "inputModalities": ["text", "image"],
       "modelId": "muse-image",
-      "name": "Meta: Muse Image",
       "outputModalities": ["image"],
-      "ownedBy": "meta",
       "providerId": "openrouter"
     },
     {
@@ -36603,6 +37950,40 @@
       }
     },
     {
+      "apiModelId": "stepfun/step-5",
+      "modelId": "step-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.7
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["max", "xhigh", "high", "medium", "low"]
+              }
+            ],
+            "defaultEffort": "max",
+            "supportedEfforts": ["max", "xhigh", "high", "medium", "low"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "arcee-ai/trinity-large-thinking",
       "modelId": "trinity-large",
       "pricing": {
@@ -38994,6 +40375,7 @@
       "imageGeneration": {
         "modes": {
           "edit": {
+            "maxInputImages": 3,
             "supports": {
               "addWatermark": {
                 "default": false,
@@ -39079,6 +40461,7 @@
       "imageGeneration": {
         "modes": {
           "edit": {
+            "maxInputImages": 3,
             "supports": {
               "addWatermark": {
                 "default": false,
@@ -40746,38 +42129,153 @@
       "providerId": "qwencloud"
     },
     {
+      "apiModelId": "DeepSeek-V4.1-Flash",
+      "modelId": "deepseek-v4-1-flash",
+      "providerId": "radeon-cloud"
+    },
+    {
       "apiModelId": "DeepSeek-V4-Flash",
       "modelId": "deepseek-v4-flash",
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "DeepSeek-V4-Pro",
-      "modelId": "deepseek-v4-pro",
+      "apiModelId": "Gemma-4-31B-IT",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "gemma-4-31b-it",
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "GLM-5.1",
-      "modelId": "glm-5-1",
+      "apiModelId": "GLM-5.3-Flash",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "glm-5-3-flash",
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "GLM-5.2",
-      "modelId": "glm-5-2",
+      "apiModelId": "Hy4-flash",
+      "limits": {
+        "contextWindow": 1048320
+      },
+      "modelId": "hy4-flash",
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "gpt-oss-120b",
-      "modelId": "gpt-oss-120b",
+      "apiModelId": "Inkling-2-Mini",
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "inkling-2-mini",
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "Kimi-K2.6",
-      "modelId": "kimi-k2-6",
+      "apiModelId": "MiMo-V2.6-Flash",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "mimo-v2-6-flash",
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "Qwen3.6-35B-A3B",
-      "modelId": "qwen3-6-35b-a3b",
+      "apiModelId": "MiniCPM-V-4.7-1B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "family": "minicpm",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "minicpm-v-4-7-1b",
+      "name": "MiniCPM-V 4.7 1B",
+      "outputModalities": ["text"],
+      "ownedBy": "openbmb",
+      "providerId": "radeon-cloud"
+    },
+    {
+      "apiModelId": "MiniCPM-V-4.7-35B-A3B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "family": "minicpm",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "minicpm-v-4-7-35b-a3b",
+      "name": "MiniCPM-V 4.7 35B A3B",
+      "outputModalities": ["text"],
+      "ownedBy": "openbmb",
+      "providerId": "radeon-cloud"
+    },
+    {
+      "apiModelId": "MiniCPM5-2B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "structured-output"]
+      },
+      "family": "minicpm",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "minicpm5-2b",
+      "name": "MiniCPM5 2B",
+      "outputModalities": ["text"],
+      "ownedBy": "openbmb",
+      "providerId": "radeon-cloud"
+    },
+    {
+      "apiModelId": "Qwen3.8-27B",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "qwen3-8-27b",
+      "providerId": "radeon-cloud"
+    },
+    {
+      "apiModelId": "Qwen3.8-Flash-Next",
+      "capabilities": {
+        "remove": ["image-recognition", "video-recognition"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144
+      },
+      "modelId": "qwen3-8-flash-next",
+      "providerId": "radeon-cloud"
+    },
+    {
+      "apiModelId": "Qwen4-35B-A3B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "family": "qwen",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576
+      },
+      "modelId": "qwen4-35b-a3b",
+      "name": "Qwen4 35B-A3B",
+      "outputModalities": ["text"],
+      "ownedBy": "alibaba",
       "providerId": "radeon-cloud"
     },
     {
@@ -43175,6 +44673,11 @@
       "providerId": "sophnet"
     },
     {
+      "apiModelId": "step-5",
+      "modelId": "step-5",
+      "providerId": "stepfun"
+    },
+    {
       "apiModelId": "deepseek-ai/DeepSeek-V4-Pro",
       "modelId": "deepseek-v4-pro",
       "providerId": "together",
@@ -45112,6 +46615,27 @@
       "providerId": "zai"
     },
     {
+      "apiModelId": "glm-5.4",
+      "modelId": "glm-5-4",
+      "parameterSupport": {
+        "temperature": {
+          "range": {
+            "max": 1,
+            "min": 0
+          },
+          "supported": true
+        },
+        "topP": {
+          "range": {
+            "max": 1,
+            "min": 0.01
+          },
+          "supported": true
+        }
+      },
+      "providerId": "zai"
+    },
+    {
       "imageGeneration": {
         "modes": {
           "generate": {
@@ -45416,6 +46940,53 @@
       }
     },
     {
+      "apiModelId": "glm-5.4",
+      "modelId": "glm-5-4",
+      "parameterSupport": {
+        "temperature": {
+          "range": {
+            "max": 1,
+            "min": 0
+          },
+          "supported": true
+        },
+        "topP": {
+          "range": {
+            "max": 1,
+            "min": 0.01
+          },
+          "supported": true
+        }
+      },
+      "providerId": "zhipu",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "defaultEffort": "max"
+          },
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "enabled"
+                  }
+                },
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
       "imageGeneration": {
         "modes": {
           "generate": {
@@ -45453,5 +47024,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "e8360f1a909d294d"
+  "version": "a27eebdf969750ff"
 }

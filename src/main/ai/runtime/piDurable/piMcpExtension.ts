@@ -1,0 +1,53 @@
+import { createHash } from 'node:crypto'
+
+import { CHERRY_MCP_SERVER, toCherryBuiltinRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
+import { t } from '@main/i18n'
+import { KB_LIST_TOOL_NAME, KB_READ_TOOL_NAME, KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
+import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
+import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
+import { buildFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
+
+export function resolvePiDisabledTools(
+  disabledTools: readonly string[],
+  catalog: ReadonlyMap<string, { serverName: string; name: string; serverId?: string }>
+): Set<string> {
+  const disabled = new Set(disabledTools.map(normalizePiDisabledToolId))
+  for (const marker of disabledTools.filter((name) => name.startsWith(LEGACY_DSH_TOOL_PREFIX))) {
+    const restriction = new Set([marker])
+    const matches = [...catalog].filter(([name, tool]) => isPiToolDisabled(restriction, name, tool))
+    if (matches.length !== 1) throw new Error(t('agent.session.pi.legacy_tool_policy_unresolved'))
+    disabled.add(matches[0][0])
+  }
+  return disabled
+}
+
+/** Match Pi's native MCP identifiers for policy and stored disabled-tool lookups. */
+export function buildPiMcpToolName(serverName: string, toolName: string, collides = false): string {
+  const name = `mcp__${serverName}__${toolName}`.replace(/[^A-Za-z0-9_]/g, '_')
+  if (name.length <= 64 && !collides) return name
+  const hash = createHash('sha256').update(`${serverName}\0${toolName}`).digest('hex').slice(0, 8)
+  return `${name.slice(0, 55)}_${hash}`
+}
+
+export function isPiToolDisabled(
+  disabledTools: ReadonlySet<string>,
+  runtimeName: string,
+  tool?: { serverName: string; name: string; serverId?: string }
+): boolean {
+  if (disabledTools.has(runtimeName) || disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${runtimeName}`)) return true
+  if (!tool) return false
+  const serverId = tool.serverId ?? tool.serverName
+  const functionCallName = buildFunctionCallToolName(tool.serverName, tool.name)
+  const serverToolName = `mcp__${serverId}__${tool.name}`
+  const serverNamedTool = `mcp__${tool.serverName}__${tool.name}`
+  return (
+    disabledTools.has(functionCallName) ||
+    disabledTools.has(serverToolName) ||
+    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${functionCallName}`) ||
+    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverToolName}`) ||
+    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`) ||
+    (serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS &&
+      (tool.name === KB_LIST_TOOL_NAME || tool.name === KB_READ_TOOL_NAME) &&
+      disabledTools.has(toCherryBuiltinRuntimeName(KB_SEARCH_TOOL_NAME)))
+  )
+}

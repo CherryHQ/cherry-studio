@@ -8,14 +8,18 @@ import {
 } from '@tanstack/react-virtual'
 import type { EditorState } from '@uiw/react-codemirror'
 import { debounce } from 'es-toolkit/compat'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
 import type { CodeBlockHighlightResult as HighlightResult, CodeBlockToken } from '@cherrystudio/ui/code-block'
 import { readCodeBlockState } from '@cherrystudio/ui/code-block'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { useCodeHighlight } from '@renderer/hooks/useCodeHighlight'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
+import { jsonIndentColumns, useJsonCodeFolds } from '@renderer/hooks/useJsonCodeFolds'
 import { useIsScrollViewportOwned } from '@renderer/hooks/useScrollViewportOwnership'
 import { codeViewerSelectionManager } from '@renderer/services/CodeViewerSelectionManager'
 import { ImageCaptureEvent } from '@renderer/utils/image'
@@ -137,6 +141,7 @@ const CodeViewer = ({
   onRequestExpand,
   autoScrollToBottom = false
 }: CodeViewerProps) => {
+  const { t } = useTranslation()
   const [_lineNumbers] = usePreference('chat.code.show_line_numbers')
   const [_fontSize] = usePreference('chat.message.font_size')
   const { codeBlockStyle, isCodeThemeDark, highlightRange, cleanupTokenizers } = useCodeStyle()
@@ -172,10 +177,44 @@ const CodeViewer = ({
   const highlight = options?.highlight ?? true
 
   const rawLines = useMemo(() => (typeof value === 'string' ? value.split('\n') : []), [value])
+  const json = useJsonCodeFolds(value, language, rawLines)
+  const [folds, setFolds] = useState<{ value: string; lines: Set<number> } | null>(null)
+  const foldedLines = folds?.value === value ? folds.lines : null
+  const visibleLines = useMemo(() => {
+    if (!json || !foldedLines?.size) return null
+    const lines: number[] = []
+    for (let line = 0; line < rawLines.length; line++) {
+      lines.push(line)
+      const closingLine = json.ranges.get(line)
+      if (closingLine !== undefined && foldedLines.has(line)) line = closingLine - 1
+    }
+    return lines
+  }, [foldedLines, json, rawLines.length])
+  const visibleCount = visibleLines?.length ?? rawLines.length
+  const toggleFold = useCallback(
+    (line: number) => {
+      setFolds((previous) => {
+        const lines = new Set(previous?.value === value ? previous.lines : undefined)
+        if (!lines.delete(line)) lines.add(line)
+        return { value, lines }
+      })
+    },
+    [value]
+  )
 
   useLayoutEffect(() => {
     const root = shikiThemeRef.current
     if (!root) return
+    const isCurrentRoot = () => shikiThemeRef.current === root
+    const commitCapture = (nextCapture: typeof capture) =>
+      new Promise<void>((resolve) => {
+        captureCommitRef.current = resolve
+        setCapture(nextCapture)
+      })
+    const restoreScroll = (scrollTop: number) => {
+      const scroller = scrollerRef.current
+      if (scroller) scroller.scrollTop = scrollTop
+    }
     const prepare = async () => {
       const captureId = `${callerId}-capture`
       let captureTokens: HighlightResult | null = null
@@ -185,19 +224,13 @@ const CodeViewer = ({
       } finally {
         if (highlight) cleanupTokenizers(captureId)
       }
-      if (shikiThemeRef.current !== root) return () => {}
+      if (!isCurrentRoot()) return () => {}
       const scrollTop = scrollerRef.current?.scrollTop ?? 0
-      await new Promise<void>((resolve) => {
-        captureCommitRef.current = resolve
-        setCapture({ lines: rawLines, tokens: captureTokens })
-      })
+      await commitCapture({ lines: rawLines, tokens: captureTokens })
       return async () => {
-        if (shikiThemeRef.current !== root) return
-        await new Promise<void>((resolve) => {
-          captureCommitRef.current = resolve
-          setCapture(null)
-        })
-        if (scrollerRef.current) scrollerRef.current.scrollTop = scrollTop
+        if (!isCurrentRoot()) return
+        await commitCapture(null)
+        restoreScroll(scrollTop)
       }
     }
     const onPrepare = (event: Event) => {
@@ -239,36 +272,19 @@ const CodeViewer = ({
 
     // 查找选区起始和结束位置对应的行号
     const findLineAndOffset = (node: Node, offset: number): { line: number; offset: number } | null => {
-      // 向上查找包含 data-index 属性的元素
-      let element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement
-
-      // 跳过行号元素，找到实际的行内容
-      while (element) {
-        if (element.classList?.contains('line-number')) {
-          // 如果在行号上，移动到同级的 line-content
-          const lineContainer = element.parentElement
-          const lineContent = lineContainer?.querySelector('.line-content')
-          if (lineContent) {
-            element = lineContent
-            break
-          }
-        }
-        if (element.hasAttribute('data-index')) {
-          break
-        }
-        element = element.parentElement
-      }
-
-      if (!element || !element.hasAttribute('data-index')) {
-        logger.warn('Could not find data-index element', {
+      const element = node instanceof Element ? node : node.parentElement
+      const row = element?.closest('[data-source-line]')
+      const lineContent = row?.querySelector('.line-content')
+      if (!row || !lineContent) {
+        logger.warn('Could not find source line for selection', {
           nodeName: node.nodeName,
           nodeType: node.nodeType
         })
         return null
       }
 
-      const lineIndex = parseInt(element.getAttribute('data-index') || '0', 10)
-      const lineContent = element.querySelector('.line-content') || element
+      const lineIndex = Number(row.getAttribute('data-source-line'))
+      if (!lineContent.contains(node)) return { line: lineIndex, offset: 0 }
 
       const prefix = document.createRange()
       prefix.selectNodeContents(lineContent)
@@ -412,19 +428,50 @@ const CodeViewer = ({
   const listRef = useRef<HTMLDivElement>(null)
   const [scrollParent, setScrollParent] = useState<HTMLElement | null>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
+  const hasMeasuredScrollMarginRef = useRef(false)
+  const resolvedScrollParentRef = useRef<HTMLElement | null | undefined>(undefined)
   useLayoutEffect(() => {
     if (!expanded) {
+      hasMeasuredScrollMarginRef.current = false
+      resolvedScrollParentRef.current = undefined
       setScrollMargin(0)
       return
     }
-    let parent = scrollerRef.current?.parentElement ?? null
-    while (parent && !/(auto|scroll|overlay)/.test(getComputedStyle(parent).overflowY)) parent = parent.parentElement
-    if (parent === document.body || parent === document.documentElement) parent = null
+    let parent: HTMLElement | null
+    const cachedParent = resolvedScrollParentRef.current
+    if (
+      hasMeasuredScrollMarginRef.current &&
+      cachedParent !== undefined &&
+      (cachedParent === null
+        ? scrollerRef.current?.isConnected === true
+        : cachedParent.isConnected && Boolean(scrollerRef.current && cachedParent.contains(scrollerRef.current)))
+    ) {
+      parent = cachedParent
+    } else {
+      parent = null
+      for (
+        let candidate = scrollerRef.current?.parentElement ?? null;
+        candidate && candidate !== document.body && candidate !== document.documentElement;
+        candidate = candidate.parentElement
+      ) {
+        const overflowY =
+          candidate.dataset.slot === 'scroll-area-viewport' && candidate.style.overflowY
+            ? candidate.style.overflowY
+            : getComputedStyle(candidate).overflowY
+        if (/(auto|scroll|overlay)/.test(overflowY)) {
+          parent = candidate
+          break
+        }
+      }
+      resolvedScrollParentRef.current = parent
+    }
     setScrollParent(parent)
     let previousMargin: number | undefined
+    let marginRafId = 0
     const updateMargin = () => {
       const list = listRef.current
       if (!list) return
+      hasMeasuredScrollMarginRef.current = true
       const nextMargin =
         list.getBoundingClientRect().top -
         (parent?.getBoundingClientRect().top ?? 0) +
@@ -434,11 +481,22 @@ const CodeViewer = ({
       previousMargin = nextMargin
       setScrollMargin(nextMargin)
     }
-    updateMargin()
-    const resizeObserver = new ResizeObserver(updateMargin)
+    const scheduleUpdateMargin = () => {
+      if (marginRafId !== 0) return
+      marginRafId = requestAnimationFrame(() => {
+        marginRafId = 0
+        updateMargin()
+      })
+    }
+    if (hasMeasuredScrollMarginRef.current) {
+      scheduleUpdateMargin()
+    } else {
+      updateMargin()
+    }
+    const resizeObserver = new ResizeObserver(scheduleUpdateMargin)
     const mutationObserver = new MutationObserver((records) => {
       if (records.some((record) => record.type === 'childList')) observeLayout()
-      updateMargin()
+      scheduleUpdateMargin()
     })
     const observeLayout = () => {
       resizeObserver.disconnect()
@@ -459,13 +517,20 @@ const CodeViewer = ({
     const target = parent ?? window
     target.addEventListener('scroll', handleScroll, { passive: true })
     return () => {
+      if (marginRafId !== 0) {
+        cancelAnimationFrame(marginRafId)
+        marginRafId = 0
+      }
       resizeObserver.disconnect()
       mutationObserver.disconnect()
       target.removeEventListener('scroll', handleScroll)
     }
   }, [expanded, handleScroll])
   const getScrollElement = useCallback(() => (expanded ? scrollParent : scrollerRef.current), [expanded, scrollParent])
-  const getItemKey = useCallback((index: number) => `${callerId}-${index}`, [callerId])
+  const getItemKey = useCallback(
+    (index: number) => `${callerId}-${visibleLines?.[index] ?? index}`,
+    [callerId, visibleLines]
+  )
   // `line-height: 1.6` 为全局样式，但是为了避免测量误差在这里取整
   const lineHeight = useMemo(() => Math.round(fontSize * 1.6), [fontSize])
 
@@ -473,9 +538,9 @@ const CodeViewer = ({
     const scroller = scrollerRef.current
     if (!scroller || scroller.clientWidth <= 0) return 0
     const gutterPx = lineNumbers ? gutterDigits * fontSize * 0.6 + 16 : 0
-    const horizontalPadding = fontSize * 2
+    const horizontalPadding = fontSize * 2 + (json ? 16 : 0)
     return Math.max(1, scroller.clientWidth - gutterPx - horizontalPadding)
-  }, [fontSize, gutterDigits, lineNumbers])
+  }, [fontSize, gutterDigits, json, lineNumbers])
 
   const estimateWrappedVisualRows = useCallback(
     (line: string, contentWidth: number) => {
@@ -491,23 +556,25 @@ const CodeViewer = ({
   const estimateSize = useCallback(
     (index: number) => {
       const contentWidth = getWrapContentWidth()
-      const visualRows = estimateWrappedVisualRows(rawLines[index] ?? '', contentWidth)
+      const visualRows = estimateWrappedVisualRows(rawLines[visibleLines?.[index] ?? index] ?? '', contentWidth)
       return lineHeight * visualRows
     },
-    [estimateWrappedVisualRows, getWrapContentWidth, lineHeight, rawLines]
+    [estimateWrappedVisualRows, getWrapContentWidth, lineHeight, rawLines, visibleLines]
   )
 
   const isViewportOwned = useIsScrollViewportOwned()
 
   // 创建 virtualizer 实例
   const elementVirtualizer = useVirtualizer({
-    count: rawLines.length,
+    count: visibleCount,
     getScrollElement,
     getItemKey,
     estimateSize,
     overscan: 20,
     scrollMargin,
     enabled: !expanded || scrollParent !== null,
+    // Let code blocks sharing the message viewport commit in the same batch.
+    useFlushSync: !isViewportOwned(scrollParent),
     observeElementOffset: (instance, callback) => {
       const element = instance.scrollElement
       const onOffset = observeCodeViewportOffset(instance, callback)
@@ -521,7 +588,7 @@ const CodeViewer = ({
     }
   })
   const windowVirtualizer = useWindowVirtualizer({
-    count: rawLines.length,
+    count: visibleCount,
     getItemKey,
     estimateSize,
     overscan: 20,
@@ -580,11 +647,17 @@ const CodeViewer = ({
   const previousWrapLayoutSignatureRef = useRef<string | null>(null)
 
   useLayoutEffect(() => {
-    const signature = `${wrapped}:${lineNumbers}:${gutterDigits}:${fontSize}`
-    if (previousWrapLayoutSignatureRef.current === signature) return
+    const signature = `${wrapped}:${lineNumbers}:${gutterDigits}:${fontSize}:${Boolean(json)}`
+    if (previousWrapLayoutSignatureRef.current === null) {
+      previousWrapLayoutSignatureRef.current = signature
+      // Unwrapped rows share fixed rowHeight; skip synchronous initial remeasurement until wrap/layout changes.
+      if (!wrapped) return
+    } else if (previousWrapLayoutSignatureRef.current === signature) {
+      return
+    }
     previousWrapLayoutSignatureRef.current = signature
     remeasureRows()
-  }, [expanded, fontSize, gutterDigits, lineNumbers, remeasureRows, wrapped])
+  }, [expanded, fontSize, gutterDigits, json, lineNumbers, remeasureRows, wrapped])
 
   useLayoutEffect(() => {
     if (!wrapped) {
@@ -598,15 +671,18 @@ const CodeViewer = ({
 
     const scroller = scrollerRef.current
     for (const element of scroller?.querySelectorAll<HTMLElement>('[data-index]') ?? []) {
+      const sourceLine = Number(element.dataset.sourceLine)
       const index = Number(element.dataset.index)
-      if (previous[index] !== rawLines[index]) virtualizer.resizeItem(index, element.offsetHeight)
+      if (previous[sourceLine] !== rawLines[sourceLine]) virtualizer.resizeItem(index, element.offsetHeight)
     }
   }, [expanded, rawLines, virtualizer, wrapped])
 
   const outsideViewport = expanded && isOutsideCodeViewport(virtualizer)
   const virtualItems = outsideViewport ? [] : virtualizer.getVirtualItems()
-  const firstIndex = virtualItems[0]?.index
-  const lastIndex = virtualItems.at(-1)?.index
+  const firstItem = virtualItems[0]
+  const lastItem = virtualItems.at(-1)
+  const firstIndex = firstItem && (visibleLines?.[firstItem.index] ?? firstItem.index)
+  const lastIndex = lastItem && (visibleLines?.[lastItem.index] ?? lastItem.index)
   const totalSize = virtualizer.getTotalSize()
 
   // 使用代码高亮 Hook
@@ -748,7 +824,7 @@ const CodeViewer = ({
   // Report scrollHeight when it might change
   useLayoutEffect(() => {
     onHeightChange?.(scrollerRef.current?.scrollHeight ?? 0)
-  }, [rawLines.length, onHeightChange])
+  }, [visibleCount, onHeightChange])
 
   useLayoutEffect(() => {
     const scroller = scrollerRef.current
@@ -808,21 +884,34 @@ const CodeViewer = ({
                 ? undefined
                 : `translateY(${(virtualItems[0]?.start ?? scrollMargin) - scrollMargin}px)`
             }}>
-            {renderedItems.map((virtualItem) => (
-              <div
-                key={virtualItem.key}
-                data-index={virtualItem.index}
-                ref={capture ? undefined : virtualizer.measureElement}>
-                <VirtualizedRow
-                  rawLine={renderedLines[virtualItem.index]}
-                  tokenLine={highlight ? renderedTokens?.lines[virtualItem.index - renderedTokens.start] : undefined}
-                  showLineNumbers={lineNumbers}
-                  expanded={expanded}
-                  wrapped={wrapped}
-                  index={virtualItem.index}
-                />
-              </div>
-            ))}
+            {renderedItems.map((virtualItem) => {
+              const index = capture ? virtualItem.index : (visibleLines?.[virtualItem.index] ?? virtualItem.index)
+              const canFold = !capture && json?.ranges.has(index)
+              const folded = Boolean(canFold && foldedLines?.has(index))
+              return (
+                <div
+                  key={virtualItem.key}
+                  data-index={virtualItem.index}
+                  data-source-line={index}
+                  ref={capture ? undefined : virtualizer.measureElement}>
+                  <VirtualizedRow
+                    rawLine={renderedLines[index]}
+                    tokenLine={
+                      highlight && renderedTokens ? renderedTokens.lines[index - renderedTokens.start] : undefined
+                    }
+                    showLineNumbers={lineNumbers}
+                    expanded={expanded}
+                    wrapped={wrapped}
+                    index={index}
+                    jsonIndent={json?.indent}
+                    showFoldGutter={Boolean(json) && !capture}
+                    folded={folded}
+                    foldLabel={canFold ? t(folded ? 'common.expand' : 'common.collapse') : undefined}
+                    onToggleFold={canFold ? toggleFold : undefined}
+                  />
+                </div>
+              )
+            })}
           </div>
         </div>
       </div>
@@ -838,13 +927,30 @@ interface VirtualizedRowData {
   showLineNumbers: boolean
   expanded: boolean
   wrapped: boolean
+  jsonIndent?: number
+  showFoldGutter: boolean
+  folded: boolean
+  foldLabel?: string
+  onToggleFold?: (line: number) => void
 }
 
 /**
  * 单行代码渲染
  */
 const VirtualizedRow = memo(
-  ({ rawLine, tokenLine, showLineNumbers, expanded, wrapped, index }: VirtualizedRowData & { index: number }) => {
+  ({
+    rawLine,
+    tokenLine,
+    showLineNumbers,
+    expanded,
+    wrapped,
+    index,
+    jsonIndent,
+    showFoldGutter,
+    folded,
+    foldLabel,
+    onToggleFold
+  }: VirtualizedRowData & { index: number }) => {
     const completeTokenLine = useMemo(() => {
       const tokens = tokenLine ?? []
       const length = tokens.reduce((total, token) => total + token.content.length, 0)
@@ -852,10 +958,16 @@ const VirtualizedRow = memo(
         ? tokens
         : [...tokens, { content: rawLine.slice(length), offset: length }]
     }, [rawLine, tokenLine])
+    const indent = jsonIndent ? jsonIndentColumns(rawLine) : 0
+    // Keep most of the row available for text even when the JSON is deeply nested.
+    const guideWidth = wrapped ? `min(${indent}ch, 33cqi)` : `${indent}ch`
 
     return (
       <div
-        className="line flex min-h-[var(--line-height)] w-full items-start leading-[var(--line-height)]"
+        className={cn(
+          'line flex min-h-(--line-height) w-full items-start leading-[var(--line-height)]',
+          wrapped && indent > 0 && '@container'
+        )}
         style={{
           contain: wrapped ? 'content' : 'none',
           willChange: !wrapped && !expanded ? 'transform' : 'auto'
@@ -867,6 +979,21 @@ const VirtualizedRow = memo(
             {index + 1}
           </span>
         )}
+        {showFoldGutter &&
+          (onToggleFold ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={foldLabel}
+              aria-expanded={!folded}
+              className="h-[var(--line-height)] w-4 text-current opacity-65 select-none hover:opacity-100 focus-visible:opacity-100"
+              onClick={() => onToggleFold(index)}>
+              {folded ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
+            </Button>
+          ) : (
+            <span aria-hidden="true" className="w-4 shrink-0" />
+          ))}
         <span
           className={cn(
             // min-w-0 lets the flex item shrink below its min-content width so long
@@ -875,8 +1002,19 @@ const VirtualizedRow = memo(
             // (`.markdown pre span { white-space: pre }`) that would otherwise pin
             // token spans to `pre` and defeat wrapping inside chat code blocks.
             'line-content min-w-0 flex-1 pr-[1em] whitespace-pre',
+            folded && 'after:ml-1 after:opacity-65 after:content-["…"]',
             wrapped ? '[&_*]:break-words! [&_*]:whitespace-pre-wrap!' : '[&_*]:break-normal [&_*]:whitespace-pre'
-          )}>
+          )}
+          style={
+            indent > 0
+              ? {
+                  backgroundImage: `repeating-linear-gradient(to right, color-mix(in srgb, currentColor 24%, transparent) 0 1px, transparent 1px ${jsonIndent}ch)`,
+                  backgroundRepeat: 'no-repeat',
+                  backgroundSize: `${guideWidth} 100%`,
+                  ...(wrapped && { paddingLeft: guideWidth, textIndent: `calc(-1 * ${guideWidth})` })
+                }
+              : undefined
+          }>
           {completeTokenLine.map((token, tokenIndex) => (
             <span key={tokenIndex} className={token.className}>
               {token.content}

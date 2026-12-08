@@ -178,3 +178,12 @@ const noContainerPadding = {
 }
 
 export default { meta: { name: 'cherry-scroll-area' }, rules: { 'no-container-padding': noContainerPadding } }
+
+export const overrides = [
+  {
+    files: ['src/renderer/**/*.{ts,tsx}', 'packages/ui/src/**/*.{ts,tsx}', 'packages/file-preview/src/**/*.{ts,tsx}'],
+    rules: {
+      'cherry-scroll-area/no-container-padding': 'error'
+    }
+  }
+]
