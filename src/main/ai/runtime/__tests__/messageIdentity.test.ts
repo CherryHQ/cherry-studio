@@ -78,12 +78,12 @@ describe('ACP message identity', () => {
           'text',
           'dynamic-tool',
           'text',
-          'data-acp-content',
-          'data-acp-content',
+          'data-external-content',
+          'data-external-content',
           'text',
           'text',
           'text',
-          'data-acp-content'
+          'data-external-content'
         ])
         const textParts = parts.flatMap((part) => (part.type === 'text' || part.type === 'reasoning' ? [part] : []))
         expect(textParts.map((part) => [part.text, part.providerMetadata?.acp?.messageId, part.state])).toEqual([
@@ -96,7 +96,7 @@ describe('ACP message identity', () => {
           ['Tagged again', 'third', 'done'],
           ['Final without ID', undefined, 'done']
         ])
-        expect(parts.filter((part) => part.type === 'data-acp-content').map((part) => part.data)).toEqual([
+        expect(parts.filter((part) => part.type === 'data-external-content').map((part) => part.data)).toEqual([
           { content: { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' }, reasoning: false, messageId: 'third' },
           {
             content: { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' },

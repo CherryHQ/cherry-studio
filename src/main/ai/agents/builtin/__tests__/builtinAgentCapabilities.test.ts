@@ -3,7 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { AGENT_TYPES, type AgentType } from '@shared/data/api/schemas/agents'
 
-import { hostToolsEnabled, resolveAgentCapabilities, resolveMountedMcpServers } from '../builtinAgentCapabilities'
+import {
+  hostToolsEnabled,
+  resolveAgentCapabilities,
+  resolveAgentMcpToolExposure,
+  resolveMountedMcpServers
+} from '../builtinAgentCapabilities'
 
 const agentOf = (type: AgentType, builtinRole?: string) =>
   ({ type, configuration: builtinRole ? { builtin_role: builtinRole } : {} }) as never
@@ -30,6 +35,20 @@ describe('resolveAgentCapabilities', () => {
   })
 })
 
+describe('render_ui exposure', () => {
+  const offers = (agent: never, options: { channelLinked: boolean; genUiEnabled?: boolean }) =>
+    resolveAgentMcpToolExposure(agent, options).allowsTool('cherry-tools', 'render_ui')
+
+  // Catches render_ui reaching people who read only text, a headless Doctor, or a user who switched it off.
+  it.each(AGENT_TYPES)('offers render_ui only to unlinked sessions with the switch on, on %s', (type) => {
+    expect(offers(agentOf(type), { channelLinked: false, genUiEnabled: true })).toBe(true)
+    expect(offers(agentOf(type), { channelLinked: true, genUiEnabled: true })).toBe(false)
+    expect(offers(agentOf(type), { channelLinked: false, genUiEnabled: false })).toBe(false)
+    expect(offers(agentOf(type), { channelLinked: false })).toBe(false)
+    expect(offers(agentOf(type, BUILTIN_AGENT_ROLE.DOCTOR), { channelLinked: false, genUiEnabled: true })).toBe(false)
+  })
+})
+
 describe('hostToolsEnabled', () => {
   it.each(AGENT_TYPES)('keeps host tools off channel-linked Cherry Assistant sessions on %s', (type) => {
     expect(hostToolsEnabled(agentOf(type, BUILTIN_AGENT_ROLE.ASSISTANT), { channelLinked: false })).toBe(true)
@@ -40,7 +59,7 @@ describe('hostToolsEnabled', () => {
     for (const channelLinked of [false, true]) {
       expect(hostToolsEnabled(agentOf('claude-code', BUILTIN_AGENT_ROLE.SUPPORT), { channelLinked })).toBe(true)
       expect(hostToolsEnabled(agentOf('pi-durable', BUILTIN_AGENT_ROLE.SUPPORT), { channelLinked })).toBe(true)
-      expect(hostToolsEnabled(agentOf('pi', BUILTIN_AGENT_ROLE.SUPPORT), { channelLinked })).toBe(false)
+      expect(hostToolsEnabled(agentOf('local', BUILTIN_AGENT_ROLE.SUPPORT), { channelLinked })).toBe(false)
     }
   })
 

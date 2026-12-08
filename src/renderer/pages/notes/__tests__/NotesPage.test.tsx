@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { addNote } from '@renderer/services/NotesService'
+import { addNote, addNoteInDirectory, HiddenNoteNameError } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
 import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
 
@@ -103,7 +103,15 @@ vi.mock('@cherrystudio/ui', async () => {
   const withoutDomOnlyProps = (props: Record<string, unknown>) => {
     const domProps = { ...props }
     delete domProps.active
+    delete domProps.align
+    delete domProps.asChild
+    delete domProps.inset
+    delete domProps.onCloseAutoFocus
     delete domProps.onOpenChange
+    delete domProps.onSelect
+    delete domProps.open
+    delete domProps.side
+    delete domProps.sideOffset
     return domProps
   }
   const passthrough =
@@ -118,6 +126,22 @@ vi.mock('@cherrystudio/ui', async () => {
     BreadcrumbSeparator: passthrough('span'),
     Button: ({ children, onPress, ...props }: any) =>
       React.createElement('button', { ...withoutDomOnlyProps(props), onClick: onPress ?? props.onClick }, children),
+    DropdownMenu: passthrough('div'),
+    DropdownMenuContent: passthrough('div'),
+    DropdownMenuItem: ({ children, onClick, onSelect, ...props }: any) =>
+      React.createElement(
+        'button',
+        { ...withoutDomOnlyProps(props), type: 'button', role: 'menuitem', onClick: onSelect ?? onClick },
+        children
+      ),
+    DropdownMenuPortal: ({ children }: any) => children,
+    DropdownMenuSeparator: (props: any) => React.createElement('hr', withoutDomOnlyProps(props)),
+    DropdownMenuShortcut: passthrough('span'),
+    DropdownMenuSub: passthrough('div'),
+    DropdownMenuSubContent: passthrough('div'),
+    DropdownMenuSubTrigger: passthrough('div'),
+    DropdownMenuTrigger: ({ children }: any) =>
+      React.createElement('div', { 'data-testid': 'dropdown-menu-trigger' }, children),
     Input: ({ ref, ...props }: any & { ref?: React.RefObject<HTMLInputElement | null> }) =>
       React.createElement('input', { ...props, ref }),
     MenuDivider: (props: any) => React.createElement('hr', props),
@@ -264,11 +288,14 @@ vi.mock('@renderer/hooks/useFileEditSession', () => ({
   })
 }))
 
-vi.mock('@renderer/services/NotesService', () => ({
+vi.mock('@renderer/services/NotesService', async (importOriginal) => ({
+  HiddenNoteNameError: (await importOriginal<{ HiddenNoteNameError: typeof HiddenNoteNameError }>())
+    .HiddenNoteNameError,
   projectNotesTree: vi.fn(() => mocks.projectedNodes),
   sortTree: mocks.sortTree,
   addDir: vi.fn(),
   addNote: vi.fn(),
+  addNoteInDirectory: vi.fn(),
   delNode: vi.fn(),
   renameNode: mocks.renameEntry,
   resolveNotesPath: vi.fn(async (path: string) => ({ path, isFallback: false })),
@@ -347,12 +374,18 @@ vi.mock('../NotesSettings', () => ({
 
 vi.mock('../NotesSidebar', () => ({
   default: ({
+    notesTree,
+    selectedFolderId,
+    onCreateNote,
     onSelectNode,
     onRenameNode,
     onMoveNode,
     onLocateNoteLine
   }: {
-    onSelectNode: (node: typeof mocks.noteNode) => void
+    notesTree: NotesTreeNode[]
+    selectedFolderId: string | null
+    onCreateNote: (name: string) => void
+    onSelectNode: (node: NotesTreeNode) => void
     onRenameNode: RenameNote
     onMoveNode: NonNullable<typeof mocks.moveNote>
     onLocateNoteLine: (noteId: string, match: { lineNumber: number; lineContent: string }) => void
@@ -361,6 +394,21 @@ vi.mock('../NotesSidebar', () => ({
     mocks.moveNote = onMoveNode
     return (
       <>
+        <button type="button" onClick={() => onCreateNote('notes.untitled_note')}>
+          sidebar new note
+        </button>
+        {notesTree
+          .filter((node) => node.type === 'folder')
+          .map((folder) => (
+            <button
+              key={folder.id}
+              type="button"
+              aria-expanded={folder.expanded}
+              aria-pressed={selectedFolderId === folder.id}
+              onClick={() => onSelectNode(folder)}>
+              {folder.name}
+            </button>
+          ))}
         <button type="button" onClick={() => onSelectNode(mocks.noteNode)}>
           select current note
         </button>
@@ -404,6 +452,7 @@ async function renderReadyNotesPage() {
 describe('NotesPage print payloads', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(addNoteInDirectory).mockReset()
     mocks.finishMutation.mockReset().mockResolvedValue(undefined)
     mocks.prepareMutation.mockReset().mockImplementation(async () => ({ finish: mocks.finishMutation }))
     mocks.renameEntry.mockReset().mockResolvedValue({ path: '/notes/Roadmap.md', name: 'Roadmap' })
@@ -433,6 +482,7 @@ describe('NotesPage print payloads', () => {
     mocks.treeVersion = 0
     mocks.treeIsLoading = false
     mocks.projectedNodes = [mocks.noteNode]
+    mocks.noteByPath.clear()
     mocks.activeFilePath = '/notes/note.md'
 
     Object.assign(window, {
@@ -456,8 +506,8 @@ describe('NotesPage print payloads', () => {
   ])('uses current source editor content for %s', async (label, route) => {
     await renderReadyNotesPage()
 
-    fireEvent.click(screen.getByTestId('popover-trigger'))
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label}`) }))
+    fireEvent.click(screen.getByTestId('dropdown-menu-trigger'))
+    fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${label}`) }))
 
     await waitFor(() => {
       expect(mocks.ipcRequest).toHaveBeenCalledWith(route, {
@@ -537,8 +587,8 @@ describe('NotesPage print payloads', () => {
       await renderReadyNotesPage()
 
       mocks.richEditorContent = editedRichContent
-      fireEvent.click(screen.getByTestId('popover-trigger'))
-      fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label}`) }))
+      fireEvent.click(screen.getByTestId('dropdown-menu-trigger'))
+      fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${label}`) }))
 
       await waitFor(() => {
         expect(mocks.ipcRequest).toHaveBeenCalledWith(route, {
@@ -564,8 +614,8 @@ describe('NotesPage print payloads', () => {
     await renderReadyNotesPage()
 
     mocks.richEditorContent = ''
-    fireEvent.click(screen.getByTestId('popover-trigger'))
-    fireEvent.click(screen.getByRole('button', { name: 'notes.exportToPDF' }))
+    fireEvent.click(screen.getByTestId('dropdown-menu-trigger'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'notes.exportToPDF' }))
 
     await waitFor(() => {
       expect(toast.warning).toHaveBeenCalledWith('notes.no_content_to_export')
@@ -585,8 +635,8 @@ describe('NotesPage print payloads', () => {
     rerender(<NotesPage />)
     await waitFor(() => expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-current-content', ''))
 
-    fireEvent.click(screen.getByTestId('popover-trigger'))
-    fireEvent.click(screen.getByRole('button', { name: 'notes.exportToPDF' }))
+    fireEvent.click(screen.getByTestId('dropdown-menu-trigger'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'notes.exportToPDF' }))
 
     await waitFor(() => {
       expect(toast.warning).toHaveBeenCalledWith('notes.no_content_to_export')
@@ -813,6 +863,73 @@ describe('NotesPage print payloads', () => {
     })
   })
 
+  const projectsFolder: NotesTreeNode = {
+    ...mocks.noteNode,
+    id: '/notes/Projects',
+    name: 'Projects',
+    type: 'folder',
+    treePath: '/Projects',
+    externalPath: '/notes/Projects',
+    children: []
+  }
+
+  async function selectProjectsFolder() {
+    mocks.showWorkspace = true
+    mocks.projectedNodes = [mocks.noteNode, projectsFolder]
+    mocks.noteByPath.set(projectsFolder.externalPath, { isExpanded: true })
+    mocks.patchNode.mockResolvedValue(undefined)
+    vi.mocked(addNote).mockResolvedValue({ path: '/notes/Untitled Note.md', name: 'Untitled Note' })
+    const user = userEvent.setup()
+    const view = await renderReadyNotesPage()
+    const folderButton = await screen.findByRole('button', { name: 'Projects' })
+    await user.click(folderButton)
+    expect(folderButton).toHaveAttribute('aria-pressed', 'true')
+    return { ...view, user, folderButton }
+  }
+
+  it('creates a note inside the selected folder and opens it', async () => {
+    const notePath = '/notes/Projects/Untitled Note.md'
+    vi.mocked(addNoteInDirectory).mockResolvedValueOnce({ path: notePath, name: 'Untitled Note' })
+    const { user, folderButton } = await selectProjectsFolder()
+    expect(folderButton).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(screen.getByRole('button', { name: 'sidebar new note' }))
+
+    expect(addNoteInDirectory).toHaveBeenCalledWith('notes.untitled_note', '', projectsFolder.externalPath)
+    expect(addNote).not.toHaveBeenCalled()
+    expect(folderButton).toHaveAttribute('aria-expanded', 'true')
+    expect(mocks.setActiveFilePath).toHaveBeenCalledWith(notePath)
+    expect(folderButton).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('shows a failure when writing to the selected folder fails', async () => {
+    vi.mocked(addNoteInDirectory).mockRejectedValueOnce(new Error('Permission denied'))
+    const { user, folderButton } = await selectProjectsFolder()
+
+    await user.click(screen.getByRole('button', { name: 'sidebar new note' }))
+
+    expect(addNoteInDirectory).toHaveBeenCalledWith('notes.untitled_note', '', projectsFolder.externalPath)
+    expect(toast.error).toHaveBeenCalledWith('notes.create_note_failed')
+    expect(addNote).not.toHaveBeenCalled()
+    expect(mocks.setActiveFilePath).not.toHaveBeenCalled()
+    expect(folderButton).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('shows a failure when the selected folder disappears after a tree refresh', async () => {
+    const { user, rerender } = await selectProjectsFolder()
+    mocks.projectedNodes = [mocks.noteNode]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+    expect(screen.queryByRole('button', { name: 'Projects' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'sidebar new note' }))
+
+    expect(toast.error).toHaveBeenCalledWith('notes.create_note_failed')
+    expect(addNoteInDirectory).not.toHaveBeenCalled()
+    expect(addNote).not.toHaveBeenCalled()
+    expect(mocks.setActiveFilePath).not.toHaveBeenCalled()
+  })
+
   // Exercise the page callback itself so failures cannot be hidden by the entry-point hooks.
   async function rename(newName = 'Roadmap', nodeId = mocks.noteNode.id) {
     mocks.showWorkspace = true
@@ -823,6 +940,13 @@ describe('NotesPage print payloads', () => {
     })
     return outcome
   }
+
+  it('explains why the requested title would disappear from Notes', async () => {
+    mocks.renameEntry.mockRejectedValue(new HiddenNoteNameError())
+    expect(await rename('.NET')).toEqual({ ok: false, reason: 'failed' })
+    expect(toast.error).toHaveBeenCalledWith('notes.rename_hidden_name')
+    expect(mocks.rewritePath).not.toHaveBeenCalled()
+  })
 
   it('returns the actual renamed stem only after cleanup and active-path updates settle', async () => {
     mocks.showWorkspace = true
@@ -884,6 +1008,34 @@ describe('NotesPage print payloads', () => {
       await waitFor(() => expect(mocks.setActiveFilePath).toHaveBeenCalledWith(undefined))
     }
   )
+
+  it.each(['file', 'folder'] as const)('leaves a %s in place when dropped onto its current folder', async (type) => {
+    const path = type === 'file' ? '/notes/projects/weekly.md' : '/notes/projects/weekly'
+    const source = {
+      ...mocks.noteNode,
+      id: path,
+      externalPath: path,
+      treePath: '/projects/weekly',
+      name: 'weekly',
+      type
+    }
+    const parent = {
+      ...mocks.noteNode,
+      id: '/notes/projects',
+      externalPath: '/notes/projects',
+      treePath: '/projects',
+      name: 'projects',
+      type: 'folder' as const,
+      children: [source]
+    }
+    mocks.projectedNodes = [parent, mocks.noteNode]
+    mocks.showWorkspace = true
+    await renderReadyNotesPage()
+
+    await act(async () => mocks.moveNote!(source.id, parent.id, 'inside'))
+    expect(window.api.file.checkFileName).not.toHaveBeenCalled()
+    expect(mocks.prepareMutation).not.toHaveBeenCalled()
+  })
 
   it('keeps the moved note selected until the tree projects its new path', async () => {
     const folder = {

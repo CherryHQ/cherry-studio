@@ -139,7 +139,7 @@ const NpxSearch: FC = () => {
         </Center>
       )}
       {!searchLoading && (
-        <div className="mx-auto flex w-full max-w-300 flex-1 flex-col gap-2 pr-1">
+        <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-2 pr-1">
           {searchResults?.map((record) => {
             const isInstalled = mcpServers.some((server) => server.name === record.name)
             return (
@@ -178,6 +178,7 @@ const NpxSearch: FC = () => {
                           toast.error(t('settings.mcp.addError'))
                         }
                       }}
+                      aria-label={isInstalled ? t('settings.mcp.npx_list.installed') : t('common.add')}
                       disabled={isInstalled}>
                       {isInstalled ? <Check size={14} className="text-primary" /> : <Plus size={14} />}
                     </Button>

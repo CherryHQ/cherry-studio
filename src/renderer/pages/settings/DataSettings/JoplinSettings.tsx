@@ -9,7 +9,7 @@ import {
   SettingGroup,
   SettingRow,
   SettingRowTitle,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
@@ -79,58 +79,59 @@ const JoplinSettings: FC = () => {
   }
 
   return (
-    <SettingGroup theme={theme}>
-      <SettingTitle>{t('settings.data.joplin.title')}</SettingTitle>
-      <SettingDivider />
-      <SettingRow id="setting-data-joplin-url" className="scroll-mt-6">
-        <SettingRowTitle>{t('settings.data.joplin.url')}</SettingRowTitle>
-        <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
-          <Input
-            type="text"
-            value={joplinUrl || ''}
-            onChange={handleJoplinUrlChange}
-            onBlur={handleJoplinUrlBlur}
-            className={settingsControlClasses.text}
-            placeholder={t('settings.data.joplin.url_placeholder')}
-          />
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow id="setting-data-joplin-token" className="scroll-mt-6">
-        <SettingRowTitle className="flex items-center gap-1.5">
-          <span>{t('settings.data.joplin.token')}</span>
-          <HelpTooltip
-            content={t('settings.data.joplin.help')}
-            placement="left"
-            iconProps={{ className: 'text-text-2 cursor-pointer' }}
-            onClick={handleJoplinHelpClick}
-          />
-        </SettingRowTitle>
-        <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
-          <RowFlex className="w-full min-w-0 items-center gap-2">
+    <>
+      <SettingsPageHeader title={t('settings.data.joplin.title')} />
+      <SettingGroup theme={theme}>
+        <SettingRow id="setting-data-joplin-url" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.data.joplin.url')}</SettingRowTitle>
+          <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
             <Input
-              type="password"
-              value={joplinToken || ''}
-              onChange={handleJoplinTokenChange}
-              onBlur={handleJoplinTokenChange}
-              placeholder={t('settings.data.joplin.token_placeholder')}
-              style={{ width: '100%' }}
+              type="text"
+              value={joplinUrl || ''}
+              onChange={handleJoplinUrlChange}
+              onBlur={handleJoplinUrlBlur}
+              className={settingsControlClasses.text}
+              placeholder={t('settings.data.joplin.url_placeholder')}
             />
-            <Button onClick={handleJoplinConnectionCheck} variant="outline" className="h-9 shrink-0">
-              {t('settings.data.joplin.check.button')}
-            </Button>
           </RowFlex>
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow>
-        <SettingRowTitle className="flex items-center gap-1.5">
-          {t('settings.data.joplin.export_reasoning.title')}{' '}
-          <HelpTooltip content={t('settings.data.joplin.export_reasoning.help')} />
-        </SettingRowTitle>
-        <Switch checked={joplinExportReasoning} onCheckedChange={handleToggleJoplinExportReasoning} />
-      </SettingRow>
-    </SettingGroup>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow id="setting-data-joplin-token" className="scroll-mt-6">
+          <SettingRowTitle className="flex items-center gap-1.5">
+            <span>{t('settings.data.joplin.token')}</span>
+            <HelpTooltip
+              content={t('settings.data.joplin.help')}
+              placement="left"
+              iconProps={{ className: 'text-text-2 cursor-pointer' }}
+              onClick={handleJoplinHelpClick}
+            />
+          </SettingRowTitle>
+          <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
+            <RowFlex className="w-full min-w-0 items-center gap-2">
+              <Input
+                type="password"
+                value={joplinToken || ''}
+                onChange={handleJoplinTokenChange}
+                onBlur={handleJoplinTokenChange}
+                placeholder={t('settings.data.joplin.token_placeholder')}
+                style={{ width: '100%' }}
+              />
+              <Button onClick={handleJoplinConnectionCheck} variant="outline" className="h-9 shrink-0">
+                {t('settings.data.joplin.check.button')}
+              </Button>
+            </RowFlex>
+          </RowFlex>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow>
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.joplin.export_reasoning.title')}{' '}
+            <HelpTooltip content={t('settings.data.joplin.export_reasoning.help')} />
+          </SettingRowTitle>
+          <Switch checked={joplinExportReasoning} onCheckedChange={handleToggleJoplinExportReasoning} />
+        </SettingRow>
+      </SettingGroup>
+    </>
   )
 }
 

@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 
+import type { BrowserWindow } from 'electron'
 import { vi } from 'vitest'
 
 import type { NotificationRecord, TaskResultNotificationInput } from '@shared/data/types/notification'
@@ -127,7 +128,6 @@ export const defaultServiceInstances = {
   FileManager: MockMainFileManagerExport.fileManager,
   FileIntakeService: mockFileIntakeService,
   AttachmentPresenceService: mockAttachmentPresenceService,
-  DesktopRegionService: { getEdition: vi.fn(() => 'global' as const) },
   MainWindowService: mockMainWindowService,
   WindowManager: mockWindowManager,
   IpcApiService: mockIpcApiService,
@@ -141,7 +141,12 @@ export const defaultServiceInstances = {
   },
   LocalAgentInstallService: { isUninstalling: vi.fn(() => false) },
   AgentDelegationService: { cancelOwnedBy: vi.fn(async () => {}) },
-  AgentSessionRuntimeService: { closeIdleSessions: vi.fn(async () => true) },
+  AgentSessionRuntimeService: {
+    closeIdleSessions: vi.fn(async () => true),
+    listClaimedResumeTokens: vi.fn(() => new Set<string>()),
+    assertSessionEditable: vi.fn(),
+    closeSessionForArchive: vi.fn(async () => {})
+  },
   ComposerFollowupQueueService: { hasQueuedItemsForSession: vi.fn(() => false) },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },
   AgentImportService: {
@@ -216,6 +221,12 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     ),
     registerAll: vi.fn(),
     initPathRegistry: vi.fn(),
+    get startupPanel(): BrowserWindow | undefined {
+      return undefined
+    },
+    remainingStartupFeedbackMs: 0,
+    showStartupPanel: vi.fn(),
+    dismissStartupPanel: vi.fn(),
     bootstrap: vi.fn().mockResolvedValue(undefined),
     isReady: vi.fn(() => true),
     shutdown: vi.fn().mockResolvedValue(undefined),
@@ -224,6 +235,7 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     // Graceful quit entry point (real Application.quit()). Tests can assert it was called.
     quit: vi.fn(),
     markQuitting: vi.fn(),
+    preventQuit: vi.fn(() => ({ dispose: vi.fn() })),
     // Tests can mutate `application.isQuitting = true` to exercise quit-aware code paths.
     isQuitting: false
   }

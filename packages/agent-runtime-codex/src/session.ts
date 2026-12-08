@@ -43,6 +43,7 @@ import { subtractTokens, tokenUsageUpdate, turnUsage, type TokenCounts } from '.
 export { codexCommandCatalog } from './commands'
 
 type ItemText = { itemId: string; phase?: string; kind: 'agentMessage' | 'plan' }
+export type CodexSubagentStatus = 'running' | 'completed' | 'failed' | 'interrupted'
 export type CodexSessionEvent =
   | { type: 'thread-changed'; threadId: string }
   | { type: 'goal-status'; goal: CodexThreadGoal | null }
@@ -53,7 +54,20 @@ export type CodexSessionEvent =
   | { type: 'native-finish' }
   | { type: 'steer-boundary'; inputIds: string[] }
   | { type: 'tool'; itemId: string; name: string; input: unknown }
+  | { type: 'tool-output-delta'; itemId: string; delta: string }
   | { type: 'tool-result'; itemId: string; output: unknown; failed: boolean }
+  | {
+      type: 'subagent-update'
+      threadId: string
+      parentToolCallId?: string
+      title?: string
+      prompt?: string
+      model?: string
+      status: CodexSubagentStatus
+      message?: string
+    }
+  | { type: 'subagent-item'; threadId: string; item: Record<string, unknown>; complete: boolean }
+  | { type: 'subagent-text-delta'; threadId: string; itemId: string; kind: 'agentMessage' | 'reasoning'; delta: string }
   | { type: 'finished'; error?: Error; reason: 'stop' | 'cancelled' }
   | { type: 'disconnected'; error: Error }
   | { type: 'options-changed' }
@@ -93,6 +107,7 @@ type ActiveTurn = {
   unattendedDenial?: Error
   usageBaseline?: TokenCounts
   approvalItems: Map<string, Record<string, unknown>>
+  runningCommands?: Map<string, Record<string, unknown>>
 }
 
 const nativeItem = z.looseObject({ id: z.string(), type: z.string() })
@@ -101,9 +116,51 @@ const completedTurn = z.object({
   status: z.string(),
   error: z.object({ message: z.string() }).nullish()
 })
+const CODEX_TOOL_ITEM_TYPES = new Set([
+  'commandExecution',
+  'fileChange',
+  'mcpToolCall',
+  'dynamicToolCall',
+  'webSearch',
+  'imageView',
+  'collabAgentToolCall'
+])
+const SUBAGENT_POLL_INTERVAL_MS = 900
+
+type ChildThreadState = {
+  threadId: string
+  parentToolCallId?: string
+  ownedByActivityTool?: boolean
+  activityToolCompleted?: boolean
+  title?: string
+  prompt?: string
+  model?: string
+  status: CodexSubagentStatus
+  message?: string
+  seenItems: Map<string, string>
+  polling?: ReturnType<typeof setInterval>
+  reading?: boolean
+}
+
+function mapCollabAgentStatus(status: unknown): CodexSubagentStatus {
+  switch (status) {
+    case 'completed':
+    case 'shutdown':
+      return 'completed'
+    case 'interrupted':
+      return 'interrupted'
+    case 'errored':
+    case 'notFound':
+      return 'failed'
+    default:
+      return 'running'
+  }
+}
 
 export class CodexSession {
   private readonly requests = new Map<string | number, AbortController>()
+  private readonly childThreads = new Map<string, ChildThreadState>()
+  private readonly detachedCommands = new Map<string, Record<string, unknown>>()
   private turn?: ActiveTurn
   private lastUsage?: TokenCounts
   private modeOverride?: CodexMode
@@ -189,6 +246,8 @@ export class CodexSession {
   }
 
   close() {
+    this.clearChildThreads()
+    this.detachedCommands.clear()
     this.finish(undefined, 'stop', false)
     return this.closeTransport()
   }
@@ -229,7 +288,7 @@ export class CodexSession {
     const skills = await this.skills.list(refresh)
     const commands: CodexCommand[] = []
     for (const { name, description } of skills.values()) {
-      if (!this.command(name)) commands.push({ name, description, argumentHint: '', builtin: false })
+      if (!this.command(name)) commands.push({ name, description, argumentHint: '', builtin: false, skill: true })
     }
     return commands
   }
@@ -300,6 +359,10 @@ export class CodexSession {
         })
       return
     }
+    if (typeof params.threadId === 'string' && this.childThreads.has(params.threadId)) {
+      this.notifyChildThread(params.threadId, method, params)
+      return
+    }
     if (params.threadId !== undefined && params.threadId !== this.id) return
     if (method === 'thread/goal/updated' || method === 'thread/goal/cleared') {
       if (params.threadId !== this.id || !this.controls.goals || this.options.signal.aborted) return
@@ -332,6 +395,25 @@ export class CodexSession {
       } else if (this.turn && !this.turn.id) this.bindTurn(this.turn, id)
       return
     }
+    if (method === 'item/commandExecution/outputDelta') {
+      if (
+        typeof params.itemId === 'string' &&
+        typeof params.delta === 'string' &&
+        params.delta &&
+        this.detachedCommands.has(params.itemId)
+      ) {
+        this.host.emit({ type: 'tool-output-delta', itemId: params.itemId, delta: params.delta })
+        return
+      }
+    }
+    if (method === 'item/completed') {
+      const parsed = nativeItem.safeParse(params.item)
+      if (parsed.success && parsed.data.type === 'commandExecution' && this.detachedCommands.delete(parsed.data.id)) {
+        const failed = parsed.data.status === 'failed' || parsed.data.status === 'declined'
+        this.host.emit({ type: 'tool-result', itemId: parsed.data.id, output: parsed.data, failed })
+        return
+      }
+    }
     const turn = this.turn
     if (!turn || (params.turnId !== undefined && params.turnId !== turn.id)) return
     if (turn.manualCompaction) {
@@ -348,6 +430,11 @@ export class CodexSession {
             kind: method === 'item/plan/delta' ? 'plan' : 'agentMessage',
             text: params.delta
           })
+        break
+      case 'item/commandExecution/outputDelta':
+      case 'item/fileChange/outputDelta':
+        if (typeof params.itemId === 'string' && typeof params.delta === 'string' && params.delta)
+          this.host.emit({ type: 'tool-output-delta', itemId: params.itemId, delta: params.delta })
         break
       case 'turn/plan/updated': {
         const plan = z
@@ -414,10 +501,21 @@ export class CodexSession {
           if (complete) this.host.emit({ type: 'text', text: 'Conversation context compacted.' })
           return
         }
+        if (item.type === 'subAgentActivity') {
+          this.observeSubAgentActivity(item)
+          return
+        }
         if (complete) turn.approvalItems.delete(item.id)
         else if (item.type === 'commandExecution' || item.type === 'fileChange') turn.approvalItems.set(item.id, item)
-        if (!['commandExecution', 'fileChange', 'mcpToolCall', 'webSearch'].includes(item.type)) return
-        const failed = item.status === 'failed' || item.status === 'declined'
+        if (item.type === 'commandExecution') {
+          if (complete) turn.runningCommands?.delete(item.id)
+          else (turn.runningCommands ??= new Map()).set(item.id, item)
+        }
+        if (!CODEX_TOOL_ITEM_TYPES.has(item.type)) return
+        const failed =
+          item.status === 'failed' ||
+          item.status === 'declined' ||
+          (item.type === 'dynamicToolCall' && item.success === false)
         const mcp = this.options.mcp
         if (
           mcp &&
@@ -438,6 +536,7 @@ export class CodexSession {
             })
         } else {
           this.host.emit({ type: 'tool', itemId: item.id, name: item.type, input: item })
+          if (item.type === 'collabAgentToolCall') this.observeCollabToolCall(item)
           if (complete) this.host.emit({ type: 'tool-result', itemId: item.id, output: item, failed })
         }
         break
@@ -463,6 +562,218 @@ export class CodexSession {
     }
   }
 
+  private notifyChildThread(threadId: string, method: string, params: Record<string, unknown>) {
+    const child = this.childThreads.get(threadId)
+    if (!child) return
+    if (
+      method === 'item/agentMessage/delta' ||
+      method === 'item/reasoning/summaryTextDelta' ||
+      method === 'item/reasoning/textDelta'
+    ) {
+      if (typeof params.itemId === 'string' && typeof params.delta === 'string' && params.delta) {
+        this.host.emit({
+          type: 'subagent-text-delta',
+          threadId,
+          itemId: params.itemId,
+          kind: method === 'item/agentMessage/delta' ? 'agentMessage' : 'reasoning',
+          delta: params.delta
+        })
+      }
+      return
+    }
+    if (method === 'item/started' || method === 'item/completed') {
+      const parsed = nativeItem.safeParse(params.item)
+      if (!parsed.success) return
+      const complete = method === 'item/completed'
+      const snapshot = `${complete ? 'done' : 'live'}:${JSON.stringify(parsed.data)}`
+      if (child.seenItems.get(parsed.data.id) === snapshot) return
+      child.seenItems.set(parsed.data.id, snapshot)
+      this.host.emit({ type: 'subagent-item', threadId, item: parsed.data, complete })
+      return
+    }
+    if (method === 'turn/completed') {
+      void this.hydrateChildThread(threadId)
+    }
+  }
+
+  private ensureChildThread(threadId: string): ChildThreadState {
+    let child = this.childThreads.get(threadId)
+    if (!child) {
+      child = { threadId, status: 'running', seenItems: new Map() }
+      this.childThreads.set(threadId, child)
+    }
+    return child
+  }
+
+  private startChildThreadPolling(child: ChildThreadState) {
+    if (child.status !== 'running') {
+      if (child.polling) {
+        clearInterval(child.polling)
+        child.polling = undefined
+      }
+      void this.hydrateChildThread(child.threadId)
+      return
+    }
+    if (!child.polling && !this.options.signal.aborted) {
+      child.polling = setInterval(() => {
+        void this.hydrateChildThread(child.threadId)
+      }, SUBAGENT_POLL_INTERVAL_MS)
+      child.polling.unref?.()
+    }
+    void this.hydrateChildThread(child.threadId)
+  }
+
+  private async hydrateChildThread(threadId: string) {
+    const child = this.childThreads.get(threadId)
+    if (!child || child.reading || this.options.signal.aborted) return
+    child.reading = true
+    try {
+      const { thread } = await this.client.request('thread/read', { threadId, includeTurns: true })
+      if (this.options.signal.aborted || this.childThreads.get(threadId) !== child) return
+      for (const turn of thread.turns) {
+        const turnDone = turn.status !== undefined && turn.status !== 'inProgress'
+        for (const item of turn.items) {
+          const itemStatus = typeof item.status === 'string' ? item.status : undefined
+          const complete = turnDone || (itemStatus !== undefined && itemStatus !== 'inProgress')
+          const snapshot = `${complete ? 'done' : 'live'}:${JSON.stringify(item)}`
+          if (child.seenItems.get(item.id) === snapshot) continue
+          child.seenItems.set(item.id, snapshot)
+          this.host.emit({ type: 'subagent-item', threadId, item, complete })
+        }
+      }
+    } catch {
+      // Child threads may not have materialized a rollout immediately on creation.
+    } finally {
+      child.reading = false
+    }
+  }
+
+  private observeCollabToolCall(item: Record<string, unknown>) {
+    const tool = typeof item.tool === 'string' ? item.tool : undefined
+    const prompt = typeof item.prompt === 'string' && item.prompt.trim() ? item.prompt.trim() : undefined
+    const model = typeof item.model === 'string' && item.model.trim() ? item.model.trim() : undefined
+    const receiverIds = Array.isArray(item.receiverThreadIds)
+      ? item.receiverThreadIds.filter((value): value is string => typeof value === 'string' && value.length > 0)
+      : []
+    const states =
+      item.agentsStates && typeof item.agentsStates === 'object' && !Array.isArray(item.agentsStates)
+        ? (item.agentsStates as Record<string, unknown>)
+        : {}
+    const targets = new Set([...receiverIds, ...Object.keys(states)])
+    for (const threadId of targets) {
+      if (threadId === this.id) continue
+      const child = this.ensureChildThread(threadId)
+      if (
+        !child.parentToolCallId ||
+        (!child.ownedByActivityTool && (child.parentToolCallId.startsWith('subagent:') || tool === 'spawnAgent'))
+      ) {
+        child.parentToolCallId = String(item.id)
+      }
+      if (prompt && !child.prompt) child.prompt = prompt
+      if (model && !child.model) child.model = model
+      const state = states[threadId]
+      if (state && typeof state === 'object' && !Array.isArray(state)) {
+        const record = state as { status?: unknown; message?: unknown }
+        if (record.status !== undefined) child.status = mapCollabAgentStatus(record.status)
+        if (typeof record.message === 'string' && record.message.trim()) child.message = record.message.trim()
+      }
+      this.host.emit({
+        type: 'subagent-update',
+        threadId,
+        ...(child.parentToolCallId && { parentToolCallId: child.parentToolCallId }),
+        ...(child.title && { title: child.title }),
+        ...(child.prompt && { prompt: child.prompt }),
+        ...(child.model && { model: child.model }),
+        status: child.status,
+        ...(child.message && { message: child.message })
+      })
+      this.startChildThreadPolling(child)
+    }
+  }
+
+  private observeSubAgentActivity(item: Record<string, unknown>) {
+    const threadId = typeof item.agentThreadId === 'string' ? item.agentThreadId : undefined
+    if (!threadId || threadId === this.id) return
+    const child = this.ensureChildThread(threadId)
+    const itemId = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : undefined
+    const agentPath = typeof item.agentPath === 'string' ? item.agentPath.trim() : undefined
+    const pathTitle = agentPath ? agentPath.split('/').filter(Boolean).pop() || agentPath : undefined
+    if (pathTitle) child.title = pathTitle
+    if (typeof item.model === 'string' && item.model.trim()) child.model = item.model.trim()
+    switch (item.kind) {
+      case 'completed':
+        child.status = 'completed'
+        break
+      case 'interrupted':
+        child.status = 'interrupted'
+        break
+      case 'started':
+        if (itemId && !child.ownedByActivityTool && child.parentToolCallId?.startsWith('subagent:')) {
+          child.parentToolCallId = itemId
+        }
+        if (child.status !== 'completed' && child.status !== 'failed') child.status = 'running'
+        break
+      case 'interacted':
+        if (child.status !== 'completed' && child.status !== 'failed') child.status = 'running'
+        break
+    }
+    const ownerId = itemId ?? `subagent:${threadId}`
+    if (!child.parentToolCallId) {
+      child.parentToolCallId = ownerId
+      child.ownedByActivityTool = true
+      this.host.emit({
+        type: 'tool',
+        itemId: ownerId,
+        name: 'subAgentActivity',
+        input: { ...item, id: ownerId }
+      })
+    }
+    this.host.emit({
+      type: 'subagent-update',
+      threadId,
+      ...(child.parentToolCallId && { parentToolCallId: child.parentToolCallId }),
+      ...(child.title && { title: child.title }),
+      ...(child.prompt && { prompt: child.prompt }),
+      ...(child.model && { model: child.model }),
+      status: child.status,
+      ...(child.message && { message: child.message })
+    })
+    if (
+      child.ownedByActivityTool &&
+      !child.activityToolCompleted &&
+      (item.kind === 'completed' || item.kind === 'interrupted')
+    ) {
+      child.activityToolCompleted = true
+      this.host.emit({
+        type: 'tool-result',
+        itemId: child.parentToolCallId,
+        output: {
+          ...item,
+          id: child.parentToolCallId,
+          ...(child.title && { title: child.title }),
+          ...(child.model && { model: child.model }),
+          status: child.status
+        },
+        failed: item.kind === 'interrupted'
+      })
+    }
+    this.startChildThreadPolling(child)
+  }
+
+  private stopChildPolling() {
+    for (const child of this.childThreads.values()) {
+      if (child.polling) {
+        clearInterval(child.polling)
+        child.polling = undefined
+      }
+    }
+  }
+
+  private clearChildThreads() {
+    this.stopChildPolling()
+    this.childThreads.clear()
+  }
+
   private compaction(turn: ActiveTurn, active: boolean) {
     if (turn.compacting === active) return
     turn.compacting = active
@@ -473,7 +784,14 @@ export class CodexSession {
     const turn = this.turn
     if (!turn) return
     this.turn = undefined
+    this.stopChildPolling()
     if (reason === 'cancelled') turn.interruptRequested = true
+    if (turn.runningCommands?.size) {
+      if (reason !== 'cancelled' && !this.options.signal.aborted) {
+        for (const [itemId, item] of turn.runningCommands) this.detachedCommands.set(itemId, item)
+      }
+      turn.runningCommands.clear()
+    }
     for (const [inputId, steer] of turn.steers ?? [])
       steer.settle(
         steer.dispatched
@@ -508,6 +826,8 @@ export class CodexSession {
 
   private switchThread(turn: ActiveTurn, threadId: string, text: string) {
     turn.controller.signal.throwIfAborted()
+    this.clearChildThreads()
+    this.detachedCommands.clear()
     this.thread.id = threadId
     this.thread.collaboration = undefined
     const collaboration = this.controls.collaboration
@@ -751,6 +1071,9 @@ export class CodexSession {
       turn.expectsStart = true
       const effort = this.thread.info.thoughtLevel?.currentValue
       const mode = this.controls.collaboration === 'plan' ? 'readOnly' : this.modeOverride
+      // The legacy workspace mode inherits Codex's startup reviewer after an explicit override.
+      const approvalsReviewer =
+        mode === 'workspace' && !this.options.headless ? this.thread.nativeApprovalsReviewer : undefined
       await this.client.request(
         'turn/start',
         {
@@ -762,6 +1085,7 @@ export class CodexSession {
           threadId: this.id,
           input,
           ...(this.options.headless ? UNATTENDED_TURN_MODE : mode ? CODEX_TURN_MODE_PARAMS[mode] : {}),
+          ...(approvalsReviewer && { approvalsReviewer }),
           ...(this.effortOverride && { effort: this.effortOverride })
         },
         ({ turn: native }) => this.bindTurn(turn, native.id)
@@ -849,6 +1173,7 @@ export class CodexSession {
       name: 'init',
       description: 'Create an AGENTS.md file with instructions for Codex',
       argumentHint: '[instructions]',
+      submitAsMessage: true,
       run: (_session, _turn, args) => ({
         prompt:
           `Create or update an AGENTS.md file with project architecture, build/test commands, and conventions. ${args}`.trim()
@@ -966,13 +1291,14 @@ export class CodexSession {
   static listBuiltinCommands(session?: CodexSession): CodexCommand[] {
     return CodexSession.registry
       .filter((cmd) => !cmd.available || (session && cmd.available(session)))
-      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus }) => ({
+      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus, submitAsMessage }) => ({
         name,
         description,
         argumentHint: argumentHint ?? '',
         ...(aliases && { aliases: [...aliases] }),
         ...(subcommands && { subcommands: [...subcommands] }),
         ...(goalStatus && { goalStatus }),
+        ...(submitAsMessage && { submitAsMessage }),
         builtin: true
       }))
   }

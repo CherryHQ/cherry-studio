@@ -16,6 +16,7 @@ sources:
   - packages/sandbox/src/cli/lab.ts
   - src/main/services/SandboxService.ts
   - src/main/services/SandboxDiagnosticsService.ts
+  - src/main/ai/runtime/piDurable/durableSandbox.ts
   - src/shared/ipc/schemas/sandbox.ts
   - src/renderer/components/sandbox/SandboxDialog.tsx
 ---
@@ -24,7 +25,7 @@ sources:
 
 本文描述当前实际代码：**Cherry 管理实例、权限映射、生命周期和双向 RPC；MXC 负责操作系统隔离。** 独立包 `@cherrystudio/sandbox` 已接通 macOS Seatbelt 和 Windows ProcessContainer，CLI 与程序调用使用同一实现。Windows 不接受上游尚未可靠执行的显式 deny 覆盖策略。自研 Seatbelt 后端、C supervisor 和对应构建脚本已删除。
 
-包仍为 private `0.0.1`，已由 Cherry Electron 主进程的无头 `SandboxService`（无 `WindowManager` 依赖，统一拥有 `MXC_FFI_DIR`、`SandboxManager` 与运行时 spec 构造）托管；设置 → 关于中的沙箱诊断入口由 `SandboxDiagnosticsService`（`@DependsOn(['SandboxService', 'WindowManager'])`）通过类型化 IPC 提供环境检测、JavaScript 执行、固定诊断与停止。Electron 45.2.2 内置 Node 24，满足 Windows 标准流要求。本文是当前实现说明；[design](./design.md)、[api](./api.md)保留更完整的设计目标，不代表这些目标已经实现。运行命令与示例见[包 README](../../packages/sandbox/README.md)。
+包仍为 private `0.0.1`，已由 Cherry Electron 主进程的无头 `SandboxService`（无 `WindowManager` 依赖，统一拥有 `MXC_FFI_DIR`、`SandboxManager` 与运行时 spec 构造）托管；设置 → 关于中的沙箱诊断入口由 `SandboxDiagnosticsService`（`@DependsOn(['SandboxService', 'WindowManager'])`）通过类型化 IPC 提供环境检测、JavaScript 执行、固定诊断与停止。Pi Durable 上声明了沙箱 overlay 的 Agent（目前是 Cherry Support）通过服务的 `probe(spec)` / `start(spec)` 在沙箱中逐条执行 Bash 命令，策略见 [tool-approval](../dev/references/ai/tool-approval.md#shell-sandbox)。Electron 45.2.2 内置 Node 24，满足 Windows 标准流要求。本文是当前实现说明；[design](./design.md)、[api](./api.md)保留更完整的设计目标，不代表这些目标已经实现。运行命令与示例见[包 README](../../packages/sandbox/README.md)。
 
 脚本执行 IPC 固定使用内置 Electron 的 Node 模式，禁止网络，只授予运行时文件读取和单次临时目录写入，限制 30 秒及 64 KiB 输出。调用窗口身份来自主进程，不接受 renderer 指定权限、命令或 owner。每个窗口最多一个操作，最多四个窗口同时运行；停止、窗口销毁和应用退出均会取消运行。源码写入单次临时目录中的 CommonJS 文件后执行，避免有效的 32,768 字符脚本超过 Windows 命令行长度限制。后端完成清理后删除脚本和临时目录，状态未知时保留并记录日志。当前后端不执行内存和进程数配额。SDK 与 Koffi 在打包时解包，通过 `MXC_FFI_DIR` 指向真实原生库目录。应用入口不提供 Python 执行；固定功能诊断通过独立包的双向 RPC 调用沙盒 guest。
 

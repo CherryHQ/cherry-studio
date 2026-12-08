@@ -235,7 +235,6 @@ export default defineConfig({
       ...[
         ['agent-behavior', 'tests'],
         ['agent-runtime', 'tests'],
-        ['agent-runtime-pi', 'tests'],
         ['agent-runtime-pi-acp', 'tests'],
         ['agent-runtime-pi-durable', 'tests'],
         ['agent-runtime-acp', 'tests'],
@@ -244,7 +243,8 @@ export default defineConfig({
         ['agent-runtime-claude-code', 'tests'],
         ['ai-sdk-provider', 'src'],
         ['remote-protocol', 'tests'],
-        ['remote-transport', 'tests']
+        ['remote-transport', 'tests'],
+        ['gen-ui-protocol', 'tests']
       ].map(([name, directory]) => ({
         extends: true as const,
         test: {

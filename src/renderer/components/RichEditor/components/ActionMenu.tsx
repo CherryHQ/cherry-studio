@@ -1,8 +1,7 @@
 import type { FC } from 'react'
-import React, { useCallback, useEffect, useMemo, useRef } from 'react'
-import { createPortal } from 'react-dom'
+import React, { useCallback, useEffect, useRef } from 'react'
 
-import { MenuList } from '@cherrystudio/ui'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
 
 export interface ActionMenuItem {
   key: string
@@ -20,71 +19,57 @@ export interface ActionMenuProps {
   minWidth?: number
 }
 
+/**
+ * Menu opened at pointer coordinates (table row/column handles). It is a regular DropdownMenu anchored to an
+ * invisible fixed point, so it gets menu roles, arrow-key navigation and Escape handling from the primitive.
+ */
 export const ActionMenu: FC<ActionMenuProps> = ({ show, position, items, onClose, minWidth = 168 }) => {
-  const ref = useRef<HTMLDivElement | null>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
-    if (!show) return
-    const onDocMouseDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        onClose()
-      }
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    document.addEventListener('mousedown', onDocMouseDown)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('mousedown', onDocMouseDown)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [show, onClose])
+    if (show) returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  }, [show])
 
-  const menuItems = useMemo(() => items.map((it) => ({ ...it })), [items])
+  // The anchor is an invisible point, so there is nothing to return focus to. Put focus back on whatever had it
+  // before the menu opened, unless a menu action already moved it somewhere.
+  const handleCloseAutoFocus = useCallback((e: Event) => {
+    e.preventDefault()
+    const previous = returnFocusRef.current
+    const active = document.activeElement
+    if (previous?.isConnected && (!active || active === document.body)) previous.focus()
+  }, [])
 
-  const onMenuClick = useCallback(
-    (key: string) => {
-      const found = items.find((i) => i.key === key)
-      if (found) found.onClick()
-      onClose()
+  const handleOpenChange = useCallback(
+    (open: boolean) => {
+      if (!open) onClose()
     },
-    [items, onClose]
+    [onClose]
   )
 
-  if (!show) return null
-
-  const node = (
-    <div
-      ref={ref}
-      style={{
-        position: 'fixed',
-        left: position.x,
-        top: position.y,
-        zIndex: 2000,
-        background: 'var(--background)',
-        border: '1px solid var(--border)',
-        borderRadius: 6,
-        boxShadow: '0 6px 16px rgba(0,0,0,0.12)',
-        overflow: 'hidden',
-        minWidth
-      }}>
-      <MenuList className="gap-0 p-1">
-        {menuItems.map((item) => (
-          <button
+  return (
+    <DropdownMenu modal={false} open={show} onOpenChange={handleOpenChange}>
+      <DropdownMenuTrigger asChild>
+        <span
+          aria-hidden="true"
+          style={{ position: 'fixed', left: position.x, top: position.y, width: 0, height: 0, pointerEvents: 'none' }}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        side="bottom"
+        sideOffset={0}
+        style={{ minWidth }}
+        onCloseAutoFocus={handleCloseAutoFocus}>
+        {items.map((item) => (
+          <DropdownMenuItem
             key={item.key}
-            type="button"
-            className={`flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-hidden transition-[color] hover:bg-accent focus:bg-accent ${
-              item.danger ? 'text-destructive' : 'text-foreground'
-            }`}
-            onClick={() => onMenuClick(item.key)}>
+            variant={item.danger ? 'destructive' : 'default'}
+            onSelect={() => item.onClick()}>
             {item.icon ? <span className="flex shrink-0 items-center justify-center">{item.icon}</span> : null}
             <span className="min-w-0 flex-1 truncate">{item.label}</span>
-          </button>
+          </DropdownMenuItem>
         ))}
-      </MenuList>
-    </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
-
-  return createPortal(node, document.body)
 }

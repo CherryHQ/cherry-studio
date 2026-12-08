@@ -9,6 +9,7 @@ const iconClass = 'lucide-custom size-3.5'
 export function AgentWebUiControl({
   disabled,
   running,
+  hasOwnedProcess = false,
   pending,
   onStart,
   onStop,
@@ -16,17 +17,19 @@ export function AgentWebUiControl({
 }: {
   disabled: boolean
   running: boolean
+  hasOwnedProcess?: boolean
   pending: boolean
   onStart: () => void
   onStop?: () => void
   onOpen: () => void
 }) {
   const { t } = useTranslation()
-  const actionLabel = t(running ? 'code.web_ui.stop' : 'code.web_ui.start')
-  const actionIconClass = `${iconClass} ${running ? 'text-destructive' : 'text-muted-foreground'}`
+  const shouldStop = running || hasOwnedProcess
+  const actionLabel = t(shouldStop ? 'code.web_ui.stop' : 'code.web_ui.start')
+  const actionIconClass = `${iconClass} ${shouldStop ? 'text-destructive' : 'text-muted-foreground'}`
   return (
     <div className="flex shrink-0 items-center gap-2" role="group" aria-label={t('code.web_ui.actions')}>
-      {(!running || onStop) && (
+      {(!shouldStop || onStop) && (
         <Tooltip content={actionLabel} asChild>
           <Button
             variant="outline"
@@ -34,12 +37,12 @@ export function AgentWebUiControl({
             className={`${buttonClass} size-8`}
             disabled={disabled || pending}
             aria-label={actionLabel}
-            aria-pressed={running}
+            aria-pressed={shouldStop}
             aria-busy={pending || undefined}
-            onClick={running ? onStop : onStart}>
+            onClick={shouldStop ? onStop : onStart}>
             {pending ? (
               <Loader2 className={`${actionIconClass} animate-spin`} />
-            ) : running ? (
+            ) : shouldStop ? (
               <Square className={actionIconClass} />
             ) : (
               <Play className={actionIconClass} />
