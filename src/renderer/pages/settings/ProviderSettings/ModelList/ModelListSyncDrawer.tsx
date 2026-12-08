@@ -3,7 +3,7 @@ import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Tooltip } from '@cherrystudio/ui'
-import { popup } from '@renderer/services/popup'
+import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -75,23 +75,30 @@ export default function ModelListSyncDrawer({
     : t('settings.models.manage.add_listed.label')
   const cleanStaleLabel = t('settings.models.manage.clean_stale_models')
 
+  // Only the unfiltered "all models" view (no search text, no type filter) gets the destructive
+  // confirmation: wiping the provider's whole catalogue at once is irreversible, while removing a
+  // searched or type-filtered subset stays the direct one-click action the issue preserves.
+  const isUnfilteredAllView = view.actualFilter === 'all' && view.searchText.trim().length === 0
+
   const handleBulkAction = useCallback(async () => {
     if (isAllFilteredInProvider) {
       if (removableFilteredModelIds.length === 0) {
         return
       }
-      // Bulk removal is destructive and irreversible: assistants, default models and other settings
-      // that reference these models lose them at once, so confirm with the count first.
-      const confirmed = await popup.confirm({
-        title: t('settings.models.manage.remove_listed_confirm_title'),
-        content: t('settings.models.manage.remove_listed_confirm_content', {
-          count: removableFilteredModelIds.length
-        }),
-        okText: t('settings.models.manage.remove_listed'),
-        okButtonProps: { danger: true },
-        centered: true
-      })
-      if (!confirmed) {
+      if (isUnfilteredAllView) {
+        // Bulk removal is destructive and irreversible: assistants, default models and other
+        // settings that reference these models lose them at once, so confirm with the count first.
+        // ConfirmActionPopup runs the deletion inside the dialog with an OK spinner; a failed
+        // write keeps the dialog open with a retry instead of closing on a half-removed list.
+        await ConfirmActionPopup.show({
+          title: t('settings.models.manage.remove_listed_confirm_title'),
+          content: t('settings.models.manage.remove_listed_confirm_content', {
+            count: removableFilteredModelIds.length
+          }),
+          okText: t('settings.models.manage.remove_listed'),
+          danger: true,
+          action: () => onRemoveModels(removableFilteredModelIds)
+        })
         return
       }
       void onRemoveModels(removableFilteredModelIds)
@@ -101,6 +108,7 @@ export default function ModelListSyncDrawer({
     void onAddModels(view.filteredModels.filter((model) => !localModelIds.has(model.id)))
   }, [
     isAllFilteredInProvider,
+    isUnfilteredAllView,
     localModelIds,
     onAddModels,
     onRemoveModels,

@@ -1,0 +1,61 @@
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+import { resolve } from 'node:path'
+import { defineConfig } from 'vite'
+const root = process.env.REPO_ROOT!
+const alias = {
+  '@renderer/ipc': resolve(root, '.capture/stubs/ipc.ts'),
+  '@renderer/hooks/useProvider': resolve(root, '.capture/stubs/useProvider.ts'),
+  '@renderer/services/oauth': resolve(root, '.capture/stubs/oauth.ts'),
+  '@renderer/services/website': resolve(root, '.capture/stubs/website.ts'),
+  '@renderer/services/popup': resolve(root, '.capture/stubs/popup.ts'),
+  '@renderer/services/toast': resolve(root, '.capture/stubs/toast.ts'),
+  '@renderer': resolve(root, 'src/renderer'),
+  '@shared': resolve(root, 'src/shared'),
+  '@logger': resolve(root, 'src/renderer/services/LoggerService'),
+  '@data': resolve(root, 'src/renderer/data'),
+  '@cherrystudio/ai-core/provider': resolve(root, 'packages/aiCore/src/core/providers'),
+  '@cherrystudio/ai-core/built-in/plugins': resolve(root, 'packages/aiCore/src/core/plugins/built-in'),
+  '@cherrystudio/ai-core': resolve(root, 'packages/aiCore/src'),
+  '@cherrystudio/extension-table-plus': resolve(root, 'packages/extension-table-plus/src'),
+  '@cherrystudio/ai-sdk-provider': resolve(root, 'packages/ai-sdk-provider/src'),
+  '@cherrystudio/provider-registry/data': resolve(root, 'packages/provider-registry/src/bundled-catalog'),
+  '@cherrystudio/provider-registry/node': resolve(root, 'packages/provider-registry/src/registry-loader'),
+  '@cherrystudio/provider-registry': resolve(root, 'packages/provider-registry/src'),
+  '@cherrystudio/web-search/catalog': resolve(root, 'packages/web-search/src/catalog.ts'),
+  '@cherrystudio/web-search/providers/zhipu': resolve(root, 'packages/web-search/src/providers/zhipu.ts'),
+  '@cherrystudio/web-search/providers/tavily': resolve(root, 'packages/web-search/src/providers/tavily.ts'),
+  '@cherrystudio/web-search/providers/searxng': resolve(root, 'packages/web-search/src/providers/searxng.ts'),
+  '@cherrystudio/web-search/providers/exa': resolve(root, 'packages/web-search/src/providers/exa.ts'),
+  '@cherrystudio/web-search/providers/exa-mcp': resolve(root, 'packages/web-search/src/providers/exaMcp.ts'),
+  '@cherrystudio/web-search/providers/bocha': resolve(root, 'packages/web-search/src/providers/bocha.ts'),
+  '@cherrystudio/web-search/providers/stepfun': resolve(root, 'packages/web-search/src/providers/stepfun.ts'),
+  '@cherrystudio/web-search/providers/querit': resolve(root, 'packages/web-search/src/providers/querit.ts'),
+  '@cherrystudio/web-search/providers/jina': resolve(root, 'packages/web-search/src/providers/jina.ts'),
+  '@cherrystudio/web-search/providers/firecrawl': resolve(root, 'packages/web-search/src/providers/firecrawl.ts'),
+  '@cherrystudio/web-search/providers/crawl4ai': resolve(root, 'packages/web-search/src/providers/crawl4ai.ts'),
+  '@cherrystudio/web-search/providers/parallel': resolve(root, 'packages/web-search/src/providers/parallel.ts'),
+  '@cherrystudio/web-search/providers/serply': resolve(root, 'packages/web-search/src/providers/serply.ts'),
+  '@cherrystudio/web-search/providers/deepseek': resolve(root, 'packages/web-search/src/providers/deepseek.ts'),
+  '@cherrystudio/web-search/providers/desearch': resolve(root, 'packages/web-search/src/providers/desearch.ts'),
+  '@cherrystudio/web-search/providers/searchapi': resolve(root, 'packages/web-search/src/providers/searchapi.ts'),
+  '@cherrystudio/web-search/providers/serpkite': resolve(root, 'packages/web-search/src/providers/serpkite.ts'),
+  '@cherrystudio/web-search/tools/config': resolve(root, 'packages/web-search/src/tools/config.ts'),
+  '@cherrystudio/web-search/tools/url-filter': resolve(root, 'packages/web-search/src/tools/urlFilter.ts'),
+  '@cherrystudio/web-search/tools/content': resolve(root, 'packages/web-search/src/tools/content.ts'),
+  '@cherrystudio/web-search': resolve(root, 'packages/web-search/src/index.ts'),
+  '@cherrystudio/file-preview/core': resolve(root, 'packages/file-preview/src/core.ts'),
+  '@cherrystudio/file-preview/react': resolve(root, 'packages/file-preview/src/react.ts'),
+  '@cherrystudio/ui/icons/providers': resolve(root, 'packages/ui/src/components/icons/providers'),
+  '@cherrystudio/ui/icons': resolve(root, 'packages/ui/src/components/icons'),
+  '@cherrystudio/ui': resolve(root, 'packages/ui/src'),
+  '@test-mocks': resolve(root, 'tests/__mocks__')
+}
+export default defineConfig({
+  root: resolve(root, '.capture'),
+  cacheDir: process.env.CACHE_DIR,
+  plugins: [tailwindcss(), react()],
+  define: { __APP_EDITION__: '"global"', __APP_RELEASE_VERSION__: '"0"', __APP_RELEASE_HISTORY__: '[]', __APP_RELEASE_NOTES__: '{}' },
+  resolve: { alias },
+  server: { port: Number(process.env.PORT), strictPort: true, fs: { strict: false } }
+})

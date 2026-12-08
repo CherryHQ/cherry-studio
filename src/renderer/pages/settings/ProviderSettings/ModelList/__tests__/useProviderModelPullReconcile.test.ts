@@ -462,15 +462,17 @@ describe('useProviderModelPullReconcile', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('shows an operation failure toast when removing models fails for a non-default error', async () => {
+  it('propagates a non-default remove failure so the caller can retry or toast it', async () => {
+    // The in-dialog bulk confirmation needs a rejection to keep the dialog open with a retry, so
+    // the hook rethrows instead of swallowing the failure into a toast.
     deleteModelsMock.mockRejectedValueOnce(new Error('delete failed'))
     const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
 
     await act(async () => {
-      await result.current.removeModels(['openai::local-model'])
+      await expect(result.current.removeModels(['openai::local-model'])).rejects.toThrow('delete failed')
     })
 
-    expect(toast.error).toHaveBeenCalledWith('settings.models.manage.operation_failed')
+    expect(toast.error).not.toHaveBeenCalledWith('settings.models.manage.operation_failed')
   })
 
   it('cleans stale models through reconcile', async () => {

@@ -1,0 +1,7 @@
+<!doctype html><html><head><meta charset="utf-8"/></head><body style="margin:0;background:#fff"><script>
+const noop=()=>{};const asyncNoop=async()=>undefined
+const deep=(t={})=>new Proxy(function(){},{get:(_,k)=>k==='then'?undefined:(k in t?t[k]:deep()),apply:()=>Promise.resolve(undefined)})
+window.electron={ipcRenderer:{on:()=>noop,once:noop,invoke:asyncNoop,send:noop,removeListener:noop,removeAllListeners:noop}}
+window.api=deep()
+window.process=window.process||{env:{},platform:'linux'}
+</script><div id="root" style="width:640px;padding:16px"></div><script type="module" src="./main.tsx"></script></body></html>
