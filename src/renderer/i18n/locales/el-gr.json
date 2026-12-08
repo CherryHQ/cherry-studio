@@ -3302,6 +3302,8 @@
   "message.tools.workflow.started": "Ξεκίνησε η ροή εργασίας",
   "message.tools.workflow.summary": "Περίληψη",
   "message.tools.workflow.workflow": "ροή εργασίας",
+  "message.video.error.local_file_missing": "Δεν ήταν δυνατή η αναπαραγωγή αυτού του βίντεο",
+  "message.video.error.unsupported_type": "Μη υποστηριζόμενος τύπος βίντεο",
   "message.warn.export.exporting": "Παρακαλώ περιμένετε την ολοκλήρωση της προηγούμενης εξαγωγής. Εκτελείται άλλη εξαγωγή.",
   "message.websearch.fetch_complete": "{{count}} αποτελέσματα αναζήτησης",
   "message.websearch.fetch_empty": "Δεν βρέθηκαν αποτελέσματα αναζήτησης",

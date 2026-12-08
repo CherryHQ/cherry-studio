@@ -3344,6 +3344,8 @@
   "message.tools.workflow.started": "Запущен рабочий процесс",
   "message.tools.workflow.summary": "Сводка",
   "message.tools.workflow.workflow": "рабочий процесс",
+  "message.video.error.local_file_missing": "Не удалось воспроизвести это видео",
+  "message.video.error.unsupported_type": "Неподдерживаемый тип видео",
   "message.warn.export.exporting": "Выполняется другая экспортация, подождите завершения предыдущей операции экспорта и повторите попытку",
   "message.websearch.fetch_complete": "{{count}} результатов поиска",
   "message.websearch.fetch_empty": "Результатов поиска не найдено",

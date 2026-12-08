@@ -3302,6 +3302,8 @@
   "message.tools.workflow.started": "İş akışı başlatıldı",
   "message.tools.workflow.summary": "Özet",
   "message.tools.workflow.workflow": "iş akışı",
+  "message.video.error.local_file_missing": "Bu video oynatılamadı",
+  "message.video.error.unsupported_type": "Desteklenmeyen video türü",
   "message.warn.export.exporting": "Başka bir dışa aktarma işlemi devam ediyor. Önceki dışa aktarma işleminin tamamlanmasını bekleyip tekrar deneyin.",
   "message.websearch.fetch_complete": "{{count}} arama sonucu",
   "message.websearch.fetch_empty": "Arama sonucu bulunamadı",

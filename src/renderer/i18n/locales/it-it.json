@@ -3302,6 +3302,8 @@
   "message.tools.workflow.started": "Flusso di lavoro avviato",
   "message.tools.workflow.summary": "Riepilogo",
   "message.tools.workflow.workflow": "flusso di lavoro",
+  "message.video.error.local_file_missing": "Impossibile riprodurre questo video",
+  "message.video.error.unsupported_type": "Tipo di video non supportato",
   "message.warn.export.exporting": "Un'altra esportazione è in corso. Attendi che termini e riprova.",
   "message.websearch.fetch_complete": "{{count}} risultati di ricerca",
   "message.websearch.fetch_empty": "Nessun risultato trovato",

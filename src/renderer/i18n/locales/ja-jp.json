@@ -3302,6 +3302,8 @@
   "message.tools.workflow.started": "ワークフローを開始しました",
   "message.tools.workflow.summary": "要約",
   "message.tools.workflow.workflow": "ワークフロー",
+  "message.video.error.local_file_missing": "この動画を再生できませんでした",
+  "message.video.error.unsupported_type": "サポートされていない動画形式",
   "message.warn.export.exporting": "他のエクスポートが実行中です。前のエクスポートが完了するまでお待ちください。",
   "message.websearch.fetch_complete": "{{count}}件の検索結果",
   "message.websearch.fetch_empty": "検索結果は見つかりませんでした",

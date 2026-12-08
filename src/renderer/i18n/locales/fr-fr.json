@@ -3302,6 +3302,8 @@
   "message.tools.workflow.started": "Démarré le flux de travail",
   "message.tools.workflow.summary": "Résumé",
   "message.tools.workflow.workflow": "flux de travail",
+  "message.video.error.local_file_missing": "Impossible de lire cette vidéo",
+  "message.video.error.unsupported_type": "Type de vidéo non pris en charge",
   "message.warn.export.exporting": "Une autre exportation est en cours, veuillez patienter jusqu'à la fin de l'exportation précédente pour réessayer.",
   "message.websearch.fetch_complete": "{{count}} résultats de recherche",
   "message.websearch.fetch_empty": "Aucun résultat de recherche trouvé",

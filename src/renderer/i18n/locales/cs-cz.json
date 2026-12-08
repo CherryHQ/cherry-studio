@@ -3306,6 +3306,8 @@
   "message.tools.workflow.started": "Pracovní postup spuštěn",
   "message.tools.workflow.summary": "Souhrn",
   "message.tools.workflow.workflow": "pracovní postup",
+  "message.video.error.local_file_missing": "Toto video nelze přehrát",
+  "message.video.error.unsupported_type": "Nepodporovaný typ videa",
   "message.warn.export.exporting": "Probíhá jiný export. Počkejte na dokončení předchozího exportu a zkuste to znovu.",
   "message.websearch.fetch_complete": "{{count}} výsledků hledání",
   "message.websearch.fetch_empty": "Nebyly nalezeny žádné výsledky hledání",

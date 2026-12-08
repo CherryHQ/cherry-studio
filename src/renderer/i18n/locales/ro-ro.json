@@ -3306,6 +3306,8 @@
   "message.tools.workflow.started": "S-a pornit fluxul de lucru",
   "message.tools.workflow.summary": "Rezumat",
   "message.tools.workflow.workflow": "flux de lucru",
+  "message.video.error.local_file_missing": "Nu s-a putut reda acest videoclip",
+  "message.video.error.unsupported_type": "Tip de videoclip neacceptat",
   "message.warn.export.exporting": "Un alt export este în curs. Te rugăm să aștepți finalizarea exportului anterior și apoi să încerci din nou.",
   "message.websearch.fetch_complete": "{{count}} rezultat(e) căutare",
   "message.websearch.fetch_empty": "Nu au fost găsite rezultate de căutare",

@@ -3302,6 +3302,8 @@
   "message.tools.workflow.started": "Iniciou fluxo de trabalho",
   "message.tools.workflow.summary": "Resumo",
   "message.tools.workflow.workflow": "fluxo de trabalho",
+  "message.video.error.local_file_missing": "Não foi possível reproduzir este vídeo",
+  "message.video.error.unsupported_type": "Tipo de vídeo não suportado",
   "message.warn.export.exporting": "A exportação de outros ficheiros está em andamento, aguarde a conclusão da exportação anterior e tente novamente.",
   "message.websearch.fetch_complete": "{{count}} resultados da pesquisa",
   "message.websearch.fetch_empty": "Nenhum resultado de pesquisa encontrado",

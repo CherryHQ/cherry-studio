@@ -3302,6 +3302,8 @@
   "message.tools.workflow.started": "已启动工作流",
   "message.tools.workflow.summary": "摘要",
   "message.tools.workflow.workflow": "工作流",
+  "message.video.error.local_file_missing": "无法播放此视频",
+  "message.video.error.unsupported_type": "不支持的视频类型",
   "message.warn.export.exporting": "正在进行其他导出，请等待上一导出完成后重试",
   "message.websearch.fetch_complete": "{{count}} 个搜索结果",
   "message.websearch.fetch_empty": "未找到搜索结果",

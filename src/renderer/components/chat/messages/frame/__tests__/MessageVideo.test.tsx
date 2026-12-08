@@ -1,5 +1,9 @@
-import { render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import zhCN from '@renderer/i18n/locales/zh-cn.json'
+import i18n from '@renderer/i18n/resolver'
 
 const mocks = vi.hoisted(() => ({
   warn: vi.fn()
@@ -7,23 +11,23 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@renderer/services/LoggerService', () => ({
   loggerService: {
-    withContext: () => ({ debug: vi.fn(), warn: mocks.warn })
+    withContext: () => ({ debug: vi.fn(), warn: mocks.warn, error: vi.fn() })
   }
 }))
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key })
-}))
-
 vi.mock('react-player', () => ({
-  default: ({ src, controls }: { src: string; controls: boolean }) => (
-    <video data-testid="video-player" data-src={src} controls={controls} />
+  default: ({ src, controls, onError }: Pick<ComponentProps<'video'>, 'src' | 'controls' | 'onError'>) => (
+    <video data-testid="video-player" data-src={src} controls={controls} onError={onError} />
   )
 }))
 
 const { default: MessageVideo } = await import('../MessageVideo')
 
 describe('MessageVideo', () => {
+  beforeAll(() => {
+    expect(i18n.language).toBe('zh-CN')
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -49,7 +53,23 @@ describe('MessageVideo', () => {
     render(<MessageVideo url="ftp://example.com/result.mp4" />)
 
     expect(screen.queryByTestId('video-player')).not.toBeInTheDocument()
-    expect(screen.getByText('message.video.error.unsupported_type')).toBeInTheDocument()
+    expect(screen.getByText(zhCN['message.video.error.unsupported_type'])).toBeInTheDocument()
     expect(mocks.warn).toHaveBeenCalledOnce()
+  })
+
+  it('shows a local playback error and tries again when the local source changes', () => {
+    const url = 'https://cdn.example.com/fallback.mp4'
+    const { rerender } = render(<MessageVideo filePath="/tmp/missing.mp4" url={url} />)
+    const player = screen.getByTestId('video-player')
+    expect(player).toHaveAttribute('data-src', 'file:///tmp/missing.mp4')
+
+    fireEvent.error(player)
+
+    expect(screen.getByText(zhCN['message.video.error.local_file_missing'])).toBeInTheDocument()
+    expect(screen.queryByTestId('video-player')).not.toBeInTheDocument()
+
+    rerender(<MessageVideo filePath="/tmp/next.mp4" url={url} />)
+
+    expect(screen.getByTestId('video-player')).toHaveAttribute('data-src', 'file:///tmp/next.mp4')
   })
 })
