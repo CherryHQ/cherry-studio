@@ -7,9 +7,13 @@ import type { Model } from '@shared/data/types/model'
 import type { CherryCloudAccountReceipt, CherryCloudModelSyncResult } from '@shared/ipc/schemas/cherryCloud'
 
 import { useCherryCloudModelAvailability } from '../useCherryCloudModelAvailability'
+import { useCherryCloudQuotaExhaustion } from '../useCherryCloudQuotaExhaustion'
 
 const mocks = vi.hoisted(() => ({
   ipcRequest: vi.fn(),
+  phase: 'signed-in' as CherryCloudAccountReceipt['status']['phase'],
+  broadcastSyncFailure: true,
+  publishModels: undefined as ((value: CherryCloudModelSyncResult) => void) | undefined,
   receipt: undefined as CherryCloudAccountReceipt | undefined,
   revision: 0,
   scope: 0,
@@ -22,8 +26,8 @@ vi.mock('@renderer/ipc', async () => {
   function empty() {
     return {
       status: {
-        phase: 'signed-in' as const,
-        accountId: 'a',
+        phase: mocks.phase,
+        accountId: mocks.phase === 'signed-in' ? 'a' : null,
         displayName: null,
         scopeId: String(mocks.scope),
         revision: ++mocks.revision
@@ -34,6 +38,13 @@ vi.mock('@renderer/ipc', async () => {
       plans: { freshness: 'unknown' as const, error: null }
     }
   }
+  const publishModels = (value: CherryCloudModelSyncResult) => {
+    const next = { ...empty(), models: { freshness: 'fresh' as const, value, observedRevision: mocks.revision } }
+    mocks.receipt = next
+    listeners.forEach((listener) => listener(next))
+  }
+  mocks.publishModels = publishModels
+
   return {
     ipcApi: {
       request: async (route: string) => {
@@ -42,12 +53,10 @@ vi.mock('@renderer/ipc', async () => {
         try {
           const value = await mocks.ipcRequest(route)
           if (scope !== mocks.scope) throw new DOMException('superseded', 'AbortError')
-          const next = { ...empty(), models: { freshness: 'fresh' as const, value, observedRevision: mocks.revision } }
-          mocks.receipt = next
-          listeners.forEach((listener) => listener(next))
+          publishModels(value)
           return value
         } catch (error) {
-          if (scope === mocks.scope) {
+          if (scope === mocks.scope && mocks.broadcastSyncFailure) {
             const previous = mocks.receipt?.models
             const next = {
               ...empty(),
@@ -128,6 +137,8 @@ function wrapper() {
 describe('useCherryCloudModelAvailability', () => {
   beforeEach(() => {
     mocks.ipcRequest.mockReset()
+    mocks.phase = 'signed-in'
+    mocks.broadcastSyncFailure = true
     mocks.statusChanged = undefined
     mocks.receipt = undefined
     mocks.scope += 1
@@ -161,6 +172,49 @@ describe('useCherryCloudModelAvailability', () => {
     expect(result.current.isAvailabilityReady).toBe(false)
     expect(result.current.isAvailabilityLoading).toBe(false)
     expect(result.current.isModelHidden(cloud('deepseek-go'), true)).toBe(true)
+  })
+
+  it('surfaces a signed-out sync rejection without a receipt update and recovers on fresh receipts', async () => {
+    const paidModel = cloud('paid')
+    const failure = new Error('sync rejected without a receipt update')
+    const pending = Promise.withResolvers<CherryCloudModelSyncResult>()
+    mocks.phase = 'signed-out'
+    mocks.broadcastSyncFailure = false
+    mocks.ipcRequest.mockReturnValueOnce(pending.promise)
+
+    const { result } = renderHook(
+      () => ({
+        availability: useCherryCloudModelAvailability(),
+        exhaustion: useCherryCloudQuotaExhaustion(paidModel)
+      }),
+      { wrapper: wrapper() }
+    )
+
+    await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('cherry_cloud.models.sync'))
+    expect(result.current.exhaustion).toMatchObject({ reason: 'unknown', state: 'loading' })
+    await act(async () => pending.reject(failure))
+
+    expect(mocks.receipt?.models).toEqual({ freshness: 'unknown', error: null })
+    expect(result.current.availability.isAvailabilityLoading).toBe(false)
+    expect(result.current.availability.isAvailabilityReady).toBe(false)
+    expect.soft(result.current.availability.availabilityError).toBe(failure)
+    expect.soft(result.current.exhaustion).toMatchObject({ reason: 'unknown', state: 'error' })
+
+    await act(async () => mocks.publishModels?.(snapshot({ catalogModelIds: [paidModel.id] })))
+    expect(result.current.availability.availabilityError).toBeUndefined()
+    expect(result.current.availability.isAvailabilityReady).toBe(true)
+    expect(result.current.exhaustion).toMatchObject({ reason: 'sign_in_required' })
+
+    await act(async () =>
+      mocks.publishModels?.(
+        snapshot({
+          catalogModelIds: [paidModel.id],
+          entitledModelIds: [paidModel.id],
+          availableModelIds: { agent: [], general: [paidModel.id] }
+        })
+      )
+    )
+    expect(result.current.exhaustion).toBeNull()
   })
 
   it('hides Cloud models until the first snapshot arrives', () => {

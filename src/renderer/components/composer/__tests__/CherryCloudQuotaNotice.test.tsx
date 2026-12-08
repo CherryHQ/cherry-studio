@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -111,10 +111,27 @@ it('offers no purchase or login while quota subscription facts are unknown', () 
 })
 
 it.each(['loading', 'error', 'stale'] as const)('keeps %s session/plan facts neutral', (state) => {
-  render(
+  const { container } = render(
     <CherryCloudQuotaNotice exhaustion={{ reason: 'unknown', state, isFreeModel: false, isSubscribed: undefined }} />
   )
   expect(screen.queryByRole('button', { name: '登录' })).toBeNull()
   expect(screen.queryByRole('button', { name: '去订阅' })).toBeNull()
   expect(screen.queryByText('当前套餐不包含该模型')).toBeNull()
+
+  if (state === 'stale') {
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(container.querySelector('[data-ui="chat.composer.quota-notice"]')).toBeNull()
+    expect(screen.queryByText('加载中...')).toBeNull()
+    return
+  }
+
+  const notice = screen.getByRole('status')
+  expect(notice).toHaveAttribute('data-ui', 'chat.composer.quota-notice')
+  expect(within(notice).getByRole('button', { name: '切换模型' })).toBeInTheDocument()
+  if (state === 'loading') {
+    expect(within(notice).getByText('加载中...')).toBeInTheDocument()
+  } else {
+    expect(within(notice).getByText('未知错误')).toBeInTheDocument()
+    expect(within(notice).queryByText('加载中...')).toBeNull()
+  }
 })
