@@ -149,6 +149,7 @@ export async function installArtifact(
           streamToFileVerified(url, tarballPath, {
             sha256: item.tarballSha256,
             signal,
+            sizeBytes: item.downloadBytes,
             onProgress: (fraction) => onProgress?.((completed + fraction * size) / total)
           })
         )

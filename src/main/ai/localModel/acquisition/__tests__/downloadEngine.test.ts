@@ -5,7 +5,13 @@ import path from 'node:path'
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fetchTextVerified, streamToFileVerified, withMirrorFallback, writeFileAtomic } from '../downloadEngine'
+import {
+  fetchTextVerified,
+  rankMirrorsBySpeed,
+  streamToFileVerified,
+  withMirrorFallback,
+  writeFileAtomic
+} from '../downloadEngine'
 
 const PAYLOAD = Buffer.from('local-model-download-engine-fixture')
 // printf 'local-model-download-engine-fixture' | shasum -a 256
@@ -213,5 +219,222 @@ describe('writeFileAtomic', () => {
 
     expect(readFileSync(dest, 'utf8')).toBe('entries')
     expect(atomicTempFilesFor(dest)).toEqual([])
+  })
+})
+
+describe('parallel Range downloads', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    workDir = mkdtempSync(path.join(tmpdir(), 'download-engine-range-test-'))
+  })
+
+  afterEach(() => rmSync(workDir, { recursive: true, force: true }))
+
+  async function sha256Of(buf: Buffer): Promise<string> {
+    const { createHash } = await import('node:crypto')
+    return createHash('sha256').update(buf).digest('hex')
+  }
+
+  function partialResponse(data: Buffer, start: number, end: number, total: number, delayMs = 0) {
+    const slice = data.subarray(start, end + 1)
+    return {
+      ok: true,
+      status: 206,
+      headers: {
+        get: (h: string) => {
+          if (h.toLowerCase() === 'content-range') return `bytes ${start}-${end}/${total}`
+          if (h.toLowerCase() === 'content-length') return String(slice.length)
+          return null
+        }
+      },
+      body: new ReadableStream<Uint8Array>({
+        async start(controller) {
+          if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs))
+          controller.enqueue(slice)
+          controller.close()
+        }
+      })
+    }
+  }
+
+  it('downloads 206 Range chunks concurrently out-of-order, verifies sha256, and leaves no tmp files', async () => {
+    const big = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ')
+    const digest = await sha256Of(big)
+    const rangeHeaders: string[] = []
+
+    vi.mocked(net.fetch).mockImplementation((async (_input: unknown, init?: RequestInit) => {
+      const range = (init?.headers as Record<string, string>)?.Range ?? ''
+      rangeHeaders.push(range)
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range)!
+      const start = Number(m[1])
+      const end = Number(m[2])
+      // Delay earlier middle chunk so later chunks finish out-of-order.
+      const delayMs = start === 16 ? 25 : 0
+      return partialResponse(big, start, end, big.length, delayMs)
+    }) as unknown as typeof net.fetch)
+
+    const dest = path.join(workDir, 'model.gguf')
+    const fractions: number[] = []
+    await streamToFileVerified('https://mirror/model.gguf', dest, {
+      sha256: digest,
+      sizeBytes: big.length,
+      signal: new AbortController().signal,
+      rangeOptions: { minBytes: 32, chunkBytes: 16, concurrency: 3 },
+      onProgress: (f) => fractions.push(f)
+    })
+
+    expect(rangeHeaders[0]).toBe('bytes=0-15')
+    expect(rangeHeaders.length).toBeGreaterThan(1)
+    expect(readFileSync(dest)).toEqual(big)
+    expect(atomicTempFilesFor(dest)).toEqual([])
+    expect(fractions).toEqual([...fractions].sort((a, b) => a - b))
+    expect(fractions.at(-1)).toBe(1)
+  })
+
+  it('falls back seamlessly to a single stream on 200 OK with only one request', async () => {
+    const big = Buffer.from('server-ignores-range-header-payload-1234567890')
+    const digest = await sha256Of(big)
+
+    vi.mocked(net.fetch).mockImplementation((async () => ({
+      ...streamResponse(big),
+      status: 200
+    })) as unknown as typeof net.fetch)
+
+    const dest = path.join(workDir, 'fallback.gguf')
+    await streamToFileVerified('https://mirror/fallback.gguf', dest, {
+      sha256: digest,
+      sizeBytes: big.length,
+      signal: new AbortController().signal,
+      rangeOptions: { minBytes: 16, chunkBytes: 8, concurrency: 3 }
+    })
+
+    expect(net.fetch).toHaveBeenCalledTimes(1)
+    expect(readFileSync(dest)).toEqual(big)
+    expect(atomicTempFilesFor(dest)).toEqual([])
+  })
+
+  it('retries a failed Range chunk without failing the whole download', async () => {
+    const big = Buffer.from('chunk-retry-fixture-data-0123456789abcdef')
+    const digest = await sha256Of(big)
+    let failedSecondChunkOnce = false
+
+    vi.mocked(net.fetch).mockImplementation((async (_input: unknown, init?: RequestInit) => {
+      const range = (init?.headers as Record<string, string>)?.Range ?? ''
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range)!
+      const start = Number(m[1])
+      const end = Number(m[2])
+      if (start === 10 && !failedSecondChunkOnce) {
+        failedSecondChunkOnce = true
+        return { ok: false, status: 503, body: null, headers: { get: () => null } }
+      }
+      return partialResponse(big, start, end, big.length)
+    }) as unknown as typeof net.fetch)
+
+    const dest = path.join(workDir, 'retry.gguf')
+    await streamToFileVerified('https://mirror/retry.gguf', dest, {
+      sha256: digest,
+      sizeBytes: big.length,
+      signal: new AbortController().signal,
+      rangeOptions: { minBytes: 16, chunkBytes: 10, concurrency: 2, maxChunkRetries: 2 }
+    })
+
+    expect(failedSecondChunkOnce).toBe(true)
+    expect(readFileSync(dest)).toEqual(big)
+  })
+
+  it('rejects a corrupted parallel Range payload and removes temp artifacts', async () => {
+    const big = Buffer.from('corrupted-range-payload-fixture-0123456789')
+    vi.mocked(net.fetch).mockImplementation((async (_input: unknown, init?: RequestInit) => {
+      const range = (init?.headers as Record<string, string>)?.Range ?? ''
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range)!
+      return partialResponse(big, Number(m[1]), Number(m[2]), big.length)
+    }) as unknown as typeof net.fetch)
+
+    const dest = path.join(workDir, 'corrupt.gguf')
+    await expect(
+      streamToFileVerified('https://mirror/corrupt.gguf', dest, {
+        sha256: '0'.repeat(64),
+        sizeBytes: big.length,
+        signal: new AbortController().signal,
+        rangeOptions: { minBytes: 16, chunkBytes: 10, concurrency: 2 }
+      })
+    ).rejects.toThrow('sha256 mismatch')
+
+    expect(existsSync(dest)).toBe(false)
+    expect(atomicTempFilesFor(dest)).toEqual([])
+  })
+
+  it('cleans up temp artifacts immediately when aborted mid-Range download', async () => {
+    const big = Buffer.from('abort-range-download-fixture-0123456789')
+    const digest = await sha256Of(big)
+    const controller = new AbortController()
+
+    vi.mocked(net.fetch).mockImplementation((async (_input: unknown, init?: RequestInit) => {
+      const range = (init?.headers as Record<string, string>)?.Range ?? ''
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range)!
+      const start = Number(m[1])
+      const end = Number(m[2])
+      if (start > 0) {
+        controller.abort(new Error('user cancelled'))
+        throw new Error('user cancelled')
+      }
+      return partialResponse(big, start, end, big.length)
+    }) as unknown as typeof net.fetch)
+
+    const dest = path.join(workDir, 'aborted.gguf')
+    await expect(
+      streamToFileVerified('https://mirror/aborted.gguf', dest, {
+        sha256: digest,
+        sizeBytes: big.length,
+        signal: controller.signal,
+        rangeOptions: { minBytes: 16, chunkBytes: 10, concurrency: 2 }
+      })
+    ).rejects.toThrow('user cancelled')
+
+    expect(existsSync(dest)).toBe(false)
+    expect(atomicTempFilesFor(dest)).toEqual([])
+  })
+})
+
+describe('rankMirrorsBySpeed', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('ranks faster healthy mirrors first and keeps failed mirrors at the end', async () => {
+    vi.mocked(net.fetch).mockImplementation((async (input: unknown) => {
+      const url = String(input)
+      if (url.includes('dead')) throw new Error('ECONNREFUSED')
+      const delayMs = url.includes('slow') ? 45 : 2
+      return {
+        ok: true,
+        status: 206,
+        headers: { get: () => null },
+        body: new ReadableStream<Uint8Array>({
+          async start(controller) {
+            await new Promise((r) => setTimeout(r, delayMs))
+            controller.enqueue(new Uint8Array(256))
+            controller.close()
+          }
+        })
+      }
+    }) as unknown as typeof net.fetch)
+
+    const ranked = await rankMirrorsBySpeed(
+      ['https://dead.example/f', 'https://slow.example/f', 'https://fast.example/f'],
+      new AbortController().signal,
+      { probeBytes: 256, timeoutMs: 2000, graceMs: 1000 }
+    )
+
+    expect(ranked[0]).toBe('https://fast.example/f')
+    expect(ranked[1]).toBe('https://slow.example/f')
+    expect(ranked[2]).toBe('https://dead.example/f')
+  })
+
+  it('propagates caller abort without returning stale mirror ordering', async () => {
+    const controller = new AbortController()
+    controller.abort(new Error('cancelled'))
+
+    await expect(rankMirrorsBySpeed(['https://a.example/f', 'https://b.example/f'], controller.signal)).rejects.toThrow(
+      'cancelled'
+    )
   })
 })
