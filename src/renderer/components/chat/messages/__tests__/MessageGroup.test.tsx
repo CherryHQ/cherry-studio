@@ -1,5 +1,5 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -20,7 +20,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const actual = await importOriginal<typeof CherryUi>()
   return {
     ...actual,
-    PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>
+    PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+    Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>
   }
 })
 vi.mock('@renderer/components/SelectionContextMenu', () => ({
@@ -1274,7 +1275,12 @@ describe('MessageGroup', () => {
     expect(container.querySelector('#message-user-bubble-editing-1 .message-menubar')).toBeNull()
   })
 
-  it('shows delivery attribution for bubble-style user messages', () => {
+  it('renders delivered user messages as left-aligned collapsible IncomingAgentMessage in bubble mode', () => {
+    const navigateToRoute = vi.fn()
+    mocks.messageListActions.mockReturnValue({
+      navigateToRoute,
+      updateMessageUiState: vi.fn()
+    })
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'vertical',
       gridColumns: 2,
@@ -1307,7 +1313,57 @@ describe('MessageGroup', () => {
 
     render(<MessageGroup messages={[message]} />)
 
-    expect(screen.getByTestId('agent-session-delivery-badge')).toHaveTextContent('consumed')
+    const card = screen.getByTestId('delivered-agent-message')
+    expect(screen.queryByTestId('agent-session-delivery-badge')).not.toBeInTheDocument()
+    const trigger = within(card).getByRole('button', { expanded: false })
+    expect(trigger).toHaveTextContent('agent.session_delivery.from')
+    expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
+
+    fireEvent.click(within(card).getByRole('button', { name: 'message.tools.sessionCreate.open' }))
+    expect(navigateToRoute).toHaveBeenCalledWith({ path: '/app/agents', query: { sessionId: 'sender' } })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('message-parts-content')).toBeVisible()
+  })
+
+  it('starts failed delivered agent messages expanded with failed badge', () => {
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const message = {
+      ...createMessage('delivered-user-failed', 0, 'vertical'),
+      role: 'user',
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'sender-2' },
+        receiver: { agentId: 'agent-b', sessionId: 'target' },
+        senderSnapshot: { agentName: 'Agent A', sessionName: 'Sender' },
+        receiverSnapshot: { agentName: 'Agent B', sessionName: 'Target' },
+        replyPolicy: 'none',
+        turnRef: null,
+        sourceMessageId: null,
+        outcome: 'failed',
+        error: { message: 'Delivery timed out' },
+        statusAt: new Date().toISOString(),
+        status: 'failed',
+        inReplyTo: null
+      }
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    render(<MessageGroup messages={[message]} />)
+
+    const card = screen.getByTestId('delivered-agent-message')
+    const trigger = within(card).getByRole('button', { expanded: true })
+    expect(within(trigger).getByText('agent.session_delivery.status.failed')).toBeVisible()
+    expect(screen.getByTestId('message-parts-content')).toBeVisible()
   })
 
   it('selects a message when clicking message content in multi-select mode', () => {
