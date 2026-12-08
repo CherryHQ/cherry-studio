@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-13-cherry-miniapp-skill.md
+2026-11-13-cherry-miniapp-skill.md: 7458f94f73c7f76c59c8f4514bd4ab6da63394ff
+2026-11-13-cherry-miniapp-skill.zh.md: 6e49b2beb49f266e916b043f30c0b7e63367c74a
