@@ -3821,7 +3821,8 @@ describe('buildClaudeCodeSessionSettings', () => {
         enabled: true,
         failIfUnavailable: true,
         autoAllowBashIfSandboxed: true,
-        network: { strictAllowlist: true, allowedDomains: [] }
+        network: { strictAllowlist: true, allowedDomains: [] },
+        filesystem: { denyRead: ['/app/sys.home'], allowRead: expect.arrayContaining(['/app/sys.home/.gitconfig']) }
       })
       // Relative PATH entries must resolve in the probe as they will for the CLI.
       expect(mocks.sandboxAvailability).toHaveBeenCalledWith(expect.any(String), expect.any(Object), settings.cwd)

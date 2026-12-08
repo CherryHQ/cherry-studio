@@ -80,8 +80,8 @@ const prepare = (shellPath = '/usr/bin:/bin', overlay: { overlay?: object } = { 
     shellEnv: { PATH: shellPath, HOME: mocks.paths['sys.home'], LC_ALL: 'en_US.UTF-8', GITHUB_TOKEN: 'ghp_sentinel' }
   })
 
-function executionApi(onOutput: (text: string) => void = () => {}) {
-  const env = new NodeExecutionEnv({ cwd: workspace })
+function executionApi(onOutput: (text: string) => void = () => {}, cwd = workspace) {
+  const env = new NodeExecutionEnv({ cwd })
   let output = ''
   const unused = (): never => {
     throw new Error('Unexpected shell API access')
@@ -294,8 +294,8 @@ describe.runIf(process.platform === 'darwin')('the real MXC sandbox on macOS', {
     hits = 0
   })
 
-  const run = async (sandbox: NonNullable<Awaited<ReturnType<typeof prepare>>>, args: object) => {
-    const { api, env } = executionApi()
+  const run = async (sandbox: NonNullable<Awaited<ReturnType<typeof prepare>>>, args: object, cwd = workspace) => {
+    const { api, env } = executionApi(undefined, cwd)
     try {
       return await sandbox
         .wrapBash(createBashTool())
@@ -340,6 +340,56 @@ describe.runIf(process.platform === 'darwin')('the real MXC sandbox on macOS', {
       expect(output(git)).toContain('git version')
     } finally {
       await sandbox?.close()
+    }
+  }, 60_000)
+
+  // Catches the home read rule differing from Claude Code's, or git and home PATH binaries failing under it.
+  it('reads under home only the granted paths and runs git and a home PATH binary, and an escape reads the rest', async () => {
+    const homeRoot = path.join(outside, 'session')
+    for (const dir of ['work', 'data', 'logs', 'bin']) await mkdir(path.join(homeRoot, dir), { recursive: true })
+    await writeFile(path.join(homeRoot, 'work', 'file.txt'), 'WORK_CONTENT')
+    await writeFile(path.join(homeRoot, 'data', 'file.txt'), 'DATA_CONTENT')
+    await writeFile(path.join(homeRoot, 'logs', 'main.log'), 'LOG_CONTENT')
+    await writeFile(path.join(homeRoot, 'bin', 'cherry-home-probe'), '#!/bin/sh\necho HOME_BIN_OK\n', { mode: 0o755 })
+    mocks.paths['app.logs'] = path.join(homeRoot, 'logs')
+    const sandbox = (await prepareDurableSandbox({
+      overlay: {},
+      sessionId: 'session',
+      cwd: path.join(homeRoot, 'work'),
+      agentDataPath: path.join(homeRoot, 'data'),
+      shellEnv: { PATH: [path.join(homeRoot, 'bin'), '/usr/bin', '/bin'].join(':'), HOME: process.env.HOME! }
+    }))!
+    try {
+      const reads = { SECRET: '../secret.txt', WORK: 'work/file.txt', DATA: 'data/file.txt', LOG: 'logs/main.log' }
+      const command = [
+        'git init -q',
+        ...Object.entries(reads).map(([name, file]) => `cat '${path.join(homeRoot, file)}' && echo ${name}_READ_OK`),
+        'git --version && echo GIT_VERSION_OK',
+        'git status && echo GIT_STATUS_OK',
+        'cherry-home-probe'
+      ].join('; ')
+      const text = output(await run(sandbox, { command }, path.join(homeRoot, 'work')))
+
+      expect(text).not.toContain('c3a1-private-value')
+      expect(text).not.toContain('SECRET_READ_OK')
+      for (const marker of [
+        'WORK_READ_OK',
+        'DATA_READ_OK',
+        'LOG_READ_OK',
+        'GIT_VERSION_OK',
+        'GIT_STATUS_OK',
+        'HOME_BIN_OK'
+      ]) {
+        expect(text).toContain(marker)
+      }
+
+      const escaped = await run(sandbox, {
+        command: `cat "${path.join(outside, 'secret.txt')}"`,
+        dangerouslyDisableSandbox: true
+      })
+      expect(output(escaped)).toContain('c3a1-private-value')
+    } finally {
+      await sandbox.close()
     }
   }, 60_000)
 

@@ -224,12 +224,18 @@ directory, an overlay's writable paths or the CLI's sandbox temp directories
 (`claudeCodeSandboxTempRoots`); the probes run with that `PATH`, and a sandboxed CLI gets the same one. Each probe settles
 within 5 seconds, killing its process group on timeout. Any failure, including creating or removing
 the throwaway directory or finding no trusted dependency, reports the sandbox unavailable.
-`resolveSandboxPolicy` merges the overlay into the base policy only when the sandbox is available,
-so a machine without one (Linux without bubblewrap or socat, Ubuntu with that profile loaded,
-native Windows) keeps the per-call
-shell approval and the reason is logged. The Claude Code adapter turns the policy into the SDK `sandbox`
-option: writes stay in the workspace, Agent data and temp directories, the network allowlist is
-strict and empty, and sandboxed Bash runs without a card.
+`resolveSandbox` merges the overlay into the base policy and returns it with the trusted `PATH`; each
+runtime drops the policy when its sandbox is unavailable, so a machine without one (Linux without
+bubblewrap or socat, Ubuntu with that profile loaded, native Windows) keeps the per-call
+shell approval and the reason is logged. The policy's `readablePaths` are the session's own and the
+overlay's writable paths, Cherry's logs, the trusted `PATH` entries, git's global config files and the
+overlay's readable paths without relative entries, the home directory or its ancestors; under the home
+directory a contained command reads nothing else on either runtime. Each adapter destructures every
+policy field and asserts nothing is left, so a new field fails type checking until both translate it.
+The Claude Code adapter turns the policy into the SDK `sandbox` option: writes stay in the workspace,
+Agent data and temp directories, the network allowlist is strict and empty, reads are denied under the
+home directory except the readable paths inside it (`denyRead` and `allowRead`), and sandboxed Bash
+runs without a card.
 
 Before a sandboxed connection submits any input, a new turn or a steer into the running one, the
 driver reads the settings the running CLI loaded through `claude.settings()` (the CLI's
@@ -261,9 +267,9 @@ On Pi Durable, `prepareDurableSandbox` gives an Agent with an overlay the MXC sa
 anything but `ready`, and native Windows, keeps per-call approval and logs the reason. The wrapped
 `bash` tool runs each call without the escape as one MXC instance: `/bin/bash -c` in the workspace,
 `network: deny`, writes to the workspace, the Agent data directory, a temporary directory owned by
-the connection and the overlay's writable paths, and reads only to Cherry's logs, the trusted `PATH`,
-the macOS developer tools that `xcode-select -p` selects and git's global config files. A path
-granted both ways would stay read-only, so writable paths are granted once. The instance gets only
+the connection and the overlay's writable paths, and reads only to the policy's readable paths and
+the macOS developer tools that `xcode-select -p` selects (`toMxcGrants`). A path granted both ways
+would stay read-only, so writable paths are granted once. The instance gets only
 allowlisted variables of the session environment (no tokens), the trusted `PATH` and its own temporary
 directory; output streams as it arrives, past the tool's retention limit it also spills to a host
 temporary file the result names, and the tool timeout and abort stop the instance. The tool description states the limits,

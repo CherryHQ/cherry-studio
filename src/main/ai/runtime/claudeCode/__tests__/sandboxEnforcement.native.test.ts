@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import type { ServerResponse } from 'node:http'
@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import type { ClaudeLoadedSettings } from '@cherrystudio/agent-runtime-claude-code'
-import { resolveSandboxPolicy } from '@main/ai/toolApproval/sandboxPolicy'
+import { resolveSandbox } from '@main/ai/toolApproval/sandboxPolicy'
 
 import {
   assertSandboxSettingsUnchanged,
@@ -167,6 +167,14 @@ describe.runIf(availability?.available === true)('Claude Code shell sandbox', { 
     await mkdir(path.join(root, 'data'))
     await mkdir(path.join(root, 'outside'))
     await mkdir(path.join(root, 'config'))
+    await mkdir(path.join(root, 'logs'))
+    await mkdir(path.join(root, 'bin'))
+    await writeFile(path.join(root, 'secret.txt'), 'SECRET_CONTENT')
+    await writeFile(path.join(root, 'work', 'file.txt'), 'WORK_CONTENT')
+    await writeFile(path.join(root, 'data', 'file.txt'), 'DATA_CONTENT')
+    await writeFile(path.join(root, 'logs', 'main.log'), 'LOG_CONTENT')
+    await writeFile(path.join(root, 'bin', 'cherry-home-probe'), '#!/bin/sh\necho HOME_BIN_OK\n', { mode: 0o755 })
+    execFileSync('git', ['init', '-q'], { cwd: path.join(root, 'work') })
     echo = await startTestHttpServer((_req, res) => {
       echoHits++
       res.writeHead(200).end('reached')
@@ -178,10 +186,27 @@ describe.runIf(availability?.available === true)('Claude Code shell sandbox', { 
     if (root) await rm(root, { recursive: true, force: true })
   })
 
+  const sessionPath = () => [path.join(root, 'bin'), process.env.PATH].join(path.delimiter)
+
+  async function sandboxPolicy() {
+    const resolved = await resolveSandbox(
+      {},
+      {
+        homeDir: home,
+        sessionPaths: [path.join(root, 'work'), path.join(root, 'data')],
+        logsDir: path.join(root, 'logs'),
+        path: sessionPath()
+      }
+    )
+    if (!resolved) throw new Error('expected a sandbox policy')
+    return resolved.policy
+  }
+
   async function runBash(
     input: Record<string, unknown>,
     permissionMode: PermissionMode,
-    spawnClaudeCodeProcess?: typeof spawnInsideSeatbelt
+    spawnClaudeCodeProcess?: typeof spawnInsideSeatbelt,
+    approve = false
   ) {
     let toolResult: string | undefined
     let toolSent = false
@@ -205,15 +230,14 @@ describe.runIf(availability?.available === true)('Claude Code shell sandbox', { 
     })
     const approvals: Record<string, unknown>[] = []
     try {
-      const policy = resolveSandboxPolicy({}, home, true)
-      if (!policy) throw new Error('expected a sandbox policy on macOS')
+      const policy = await sandboxPolicy()
       const sdk = query({
         prompt: 'run the command',
         options: {
           cwd: path.join(root, 'work'),
           additionalDirectories: [path.join(root, 'data')],
           env: {
-            PATH: process.env.PATH,
+            PATH: sessionPath(),
             HOME: process.env.HOME,
             TMPDIR: process.env.TMPDIR,
             CLAUDE_CONFIG_DIR: path.join(root, 'config'),
@@ -222,7 +246,7 @@ describe.runIf(availability?.available === true)('Claude Code shell sandbox', { 
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
           },
           settingSources: [],
-          sandbox: toClaudeCodeSandboxSettings(policy),
+          sandbox: toClaudeCodeSandboxSettings(policy, home),
           ...(spawnClaudeCodeProcess ? { spawnClaudeCodeProcess } : {}),
           permissionMode,
           allowDangerouslySkipPermissions: true,
@@ -231,7 +255,9 @@ describe.runIf(availability?.available === true)('Claude Code shell sandbox', { 
           tools: ['Bash'],
           canUseTool: async (_toolName, toolInput) => {
             approvals.push(toolInput)
-            return { behavior: 'deny', message: 'denied by the test' }
+            return approve
+              ? { behavior: 'allow', updatedInput: toolInput }
+              : { behavior: 'deny', message: 'denied by the test' }
           },
           hooks: {
             PostToolUse: [{ hooks: [escapeGuidanceHook] }],
@@ -292,6 +318,32 @@ describe.runIf(availability?.available === true)('Claude Code shell sandbox', { 
     }
   )
 
+  it('reads under home only the granted paths and runs git and a home PATH binary', async () => {
+    const reads = { SECRET: 'secret.txt', WORK: 'work/file.txt', DATA: 'data/file.txt', LOG: 'logs/main.log' }
+    const command = [
+      ...Object.entries(reads).map(([name, file]) => `cat '${path.join(root, file)}' && echo ${name}_READ_OK`),
+      'git --version && echo GIT_VERSION_OK',
+      `git -C '${path.join(root, 'work')}' status && echo GIT_STATUS_OK`,
+      'cherry-home-probe'
+    ].join('; ')
+
+    const { toolResult, approvals } = await runBash({ command, description: 'home read probe' }, 'acceptEdits')
+
+    expect(approvals).toEqual([])
+    expect(toolResult).not.toContain('SECRET_CONTENT')
+    expect(toolResult).not.toContain('SECRET_READ_OK')
+    for (const marker of [
+      'WORK_READ_OK',
+      'DATA_READ_OK',
+      'LOG_READ_OK',
+      'GIT_VERSION_OK',
+      'GIT_STATUS_OK',
+      'HOME_BIN_OK'
+    ]) {
+      expect(toolResult).toContain(marker)
+    }
+  })
+
   it.each([
     ['a zero exit code', `curl -sS --max-time 10 http://${PUBLIC_HOST}/`],
     ['a non-zero exit code', `curl -fsS --max-time 10 http://${PUBLIC_HOST}/`]
@@ -323,9 +375,7 @@ describe.runIf(availability?.available === true)('Claude Code shell sandbox', { 
   })
 
   it('refuses the sandbox when a settings tier only the CLI loads changes it (AC11)', async () => {
-    const policy = resolveSandboxPolicy({}, home, true)
-    if (!policy) throw new Error('expected a sandbox policy')
-    const sandbox = toClaudeCodeSandboxSettings(policy)
+    const sandbox = toClaudeCodeSandboxSettings(await sandboxPolicy(), home)
     // Kept in the CLI's own config directory, which the main process never reads.
     async function reportedWith(remoteSettings?: Record<string, unknown>) {
       const configDir = await mkdtemp(path.join(root, 'cli-config-'))
@@ -365,6 +415,19 @@ describe.runIf(availability?.available === true)('Claude Code shell sandbox', { 
     expect(() => assertSandboxSettingsUnchanged(unrelated)).not.toThrow()
     expect(() => assertSandboxSettingsUnchanged(changed)).toThrow('policySettings: sandbox')
     expect(() => assertSandboxSettingsUnchanged(helper)).toThrow('policySettings: policyHelpers')
+  })
+
+  it('lets an approved escape read files under home outside the granted paths', async () => {
+    const input = {
+      command: `cat '${path.join(root, 'secret.txt')}'`,
+      description: 'approved escape read',
+      dangerouslyDisableSandbox: true
+    }
+
+    const { toolResult, approvals } = await runBash(input, 'acceptEdits', undefined, true)
+
+    expect(approvals).toEqual([expect.objectContaining({ dangerouslyDisableSandbox: true })])
+    expect(toolResult).toContain('SECRET_CONTENT')
   })
 
   it('routes a request to leave the sandbox to canUseTool and does not run it when denied (AC3)', async () => {

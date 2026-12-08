@@ -6,7 +6,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { resolveSandboxPolicy, type SandboxOverlay, trustedSandboxPath } from '@main/ai/toolApproval/sandboxPolicy'
+import { resolveSandbox, type SandboxOverlay, trustedSandboxPath } from '@main/ai/toolApproval/sandboxPolicy'
 
 import {
   assertSandboxSettingsUnchanged,
@@ -18,6 +18,7 @@ import {
 const mocks = vi.hoisted(() => ({ isWin: false, isLinux: false }))
 
 vi.mock('@main/core/platform', () => ({
+  isMac: false,
   get isWin() {
     return mocks.isWin
   },
@@ -33,19 +34,31 @@ beforeEach(() => {
   mocks.isLinux = false
 })
 
-function settingsFor(overlay: SandboxOverlay) {
-  const policy = resolveSandboxPolicy(overlay, home, true)
-  if (!policy) throw new Error('expected a sandbox policy when the sandbox is available')
-  return toClaudeCodeSandboxSettings(policy)
+async function settingsFor(overlay: SandboxOverlay) {
+  const resolved = await resolveSandbox(overlay, {
+    homeDir: home,
+    sessionPaths: [`${home}/work`],
+    logsDir: `${home}/Library/Logs/CherryStudio`,
+    path: '/usr/bin'
+  })
+  if (!resolved) throw new Error('expected a sandbox policy for an overlay')
+  return toClaudeCodeSandboxSettings(resolved.policy, home)
 }
 
-describe('resolveSandboxPolicy', () => {
-  it('gives no sandbox to an Agent without an overlay', () => {
-    expect(resolveSandboxPolicy(undefined, home, true)).toBeUndefined()
-  })
+describe('toClaudeCodeSandboxSettings', () => {
+  it('denies reads under home except the resolved readable paths inside it', async () => {
+    const settings = await settingsFor({ readablePaths: ['/opt/data', '~/docs'] })
 
-  it('gives no sandbox when the runtime reports none on this machine (AC6)', () => {
-    expect(resolveSandboxPolicy({}, home, false)).toBeUndefined()
+    expect(settings.filesystem?.denyRead).toEqual([home])
+    expect(settings.filesystem?.allowRead).toEqual([
+      `${home}/work`,
+      `${home}/Library/Logs/CherryStudio`,
+      `${home}/.gitconfig`,
+      `${home}/.config/git/config`,
+      `${home}/.config/git/ignore`,
+      `${home}/.config/git/attributes`,
+      `${home}/docs`
+    ])
   })
 })
 
@@ -278,7 +291,7 @@ describe('checkClaudeCodeSandboxAvailability', () => {
 })
 
 describe('base sandbox invariants (AC9)', () => {
-  it('keeps strict network, escapes and blocked escape hatches when an overlay tries to change them', () => {
+  it('keeps strict network, escapes and blocked escape hatches when an overlay tries to change them', async () => {
     const hostile = {
       strictAllowlist: false,
       allowUnsandboxedCommands: false,
@@ -289,7 +302,7 @@ describe('base sandbox invariants (AC9)', () => {
       network: { strictAllowlist: false, allowAllUnixSockets: true, allowUnixSockets: ['/var/run/docker.sock'] }
     } as unknown as SandboxOverlay
 
-    const settings = settingsFor(hostile)
+    const settings = await settingsFor(hostile)
 
     expect(settings.network?.strictAllowlist).toBe(true)
     expect(settings.network?.allowedDomains).toEqual([])
@@ -309,14 +322,14 @@ describe('base sandbox invariants (AC9)', () => {
     ['a zsh startup file', '~/.zshrc'],
     ['a bash startup file by absolute path', '/Users/probe/.bashrc'],
     ['a relative path', 'scratch']
-  ])('drops a writable path covering %s', (_label, entry) => {
-    expect(settingsFor({ writablePaths: [entry] }).filesystem?.allowWrite).toEqual([])
+  ])('drops a writable path covering %s', async (_label, entry) => {
+    expect((await settingsFor({ writablePaths: [entry] })).filesystem?.allowWrite).toEqual([])
   })
 })
 
 describe('overlay merge (AC10)', () => {
-  it('passes added domains and writable paths through to the Claude Code options', () => {
-    const settings = settingsFor({
+  it('passes added domains and writable paths through to the Claude Code options', async () => {
+    const settings = await settingsFor({
       allowedDomains: ['registry.npmjs.org', '*.pythonhosted.org', 'registry.npmjs.org'],
       writablePaths: ['~/Library/Caches/npm', '/Users/probe/.zshrc.d/local.zsh']
     })
@@ -328,8 +341,11 @@ describe('overlay merge (AC10)', () => {
     ])
   })
 
-  it('keeps a domain denied even when the same overlay allows it', () => {
-    const settings = settingsFor({ allowedDomains: ['example.com', 'github.com'], deniedDomains: ['example.com'] })
+  it('keeps a domain denied even when the same overlay allows it', async () => {
+    const settings = await settingsFor({
+      allowedDomains: ['example.com', 'github.com'],
+      deniedDomains: ['example.com']
+    })
 
     expect(settings.network?.allowedDomains).toEqual(['github.com'])
     expect(settings.network?.deniedDomains).toEqual(['example.com'])

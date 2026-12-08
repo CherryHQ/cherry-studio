@@ -56,7 +56,7 @@ import {
 } from '@main/ai/toolApproval/builtinToolPolicy'
 import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall } from '@main/ai/toolApproval/dependencyGuard'
-import { resolveSandboxPolicy, trustedSandboxPath } from '@main/ai/toolApproval/sandboxPolicy'
+import { resolveSandbox } from '@main/ai/toolApproval/sandboxPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
@@ -217,20 +217,16 @@ export async function buildClaudeCodeSessionSettings(
     buildEnvironment(provider, agent),
     discoverPlugins(cwd, agent.id)
   ])
+  const homeDir = application.getPath('sys.home')
+  const resolvedSandbox = await resolveSandbox(capabilities.sandbox, {
+    homeDir,
+    sessionPaths: [cwd, agentDataPath, ...claudeCodeSandboxTempRoots(env)],
+    logsDir: application.getPath('app.logs'),
+    path: env.PATH
+  })
   // The probe and a sandboxed CLI must find the same `bwrap` and `socat`.
-  const sandboxEnv =
-    capabilities.sandbox && isLinux
-      ? {
-          ...env,
-          PATH: await trustedSandboxPath(env.PATH, [
-            cwd,
-            agentDataPath,
-            ...claudeCodeSandboxTempRoots(env),
-            ...(resolveSandboxPolicy(capabilities.sandbox, application.getPath('sys.home'), true)?.writablePaths ?? [])
-          ])
-        }
-      : env
-  const sandboxAvailability = capabilities.sandbox
+  const sandboxEnv = resolvedSandbox && isLinux ? { ...env, PATH: resolvedSandbox.trustedPath } : env
+  const sandboxAvailability = resolvedSandbox
     ? await checkClaudeCodeSandboxAvailability(resolveClaudeExecutablePath(), sandboxEnv, cwd)
     : undefined
   if (sandboxAvailability?.available === true) env.PATH = sandboxEnv.PATH
@@ -240,11 +236,7 @@ export async function buildClaudeCodeSessionSettings(
       reason: sandboxAvailability.reason
     })
   }
-  const sandboxPolicy = resolveSandboxPolicy(
-    capabilities.sandbox,
-    application.getPath('sys.home'),
-    sandboxAvailability?.available === true
-  )
+  const sandboxPolicy = sandboxAvailability?.available === true ? resolvedSandbox?.policy : undefined
   const mcpWarm = await mcpWarmPromise
   const needsPrivateSkillPlugin = isExternalCliProvider(provider) || Boolean(builtinRole)
   const localPlugin = (pluginPath: string) => ({ type: 'local' as const, path: pluginPath, skipMcpDiscovery: true })
@@ -386,7 +378,7 @@ export async function buildClaudeCodeSessionSettings(
     pathToClaudeCodeExecutable: resolveClaudeExecutablePath(),
     systemPrompt,
     settingSources,
-    ...(sandboxPolicy ? { sandbox: toClaudeCodeSandboxSettings(sandboxPolicy) } : {}),
+    ...(sandboxPolicy ? { sandbox: toClaudeCodeSandboxSettings(sandboxPolicy, homeDir) } : {}),
     settings: {
       autoCompactEnabled: true,
       cleanupPeriodDays: CLAUDE_SESSION_RETENTION_DAYS,
