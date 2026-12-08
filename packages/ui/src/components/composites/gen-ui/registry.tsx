@@ -310,15 +310,29 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     Chart: ({ props }) => {
       const className = cn('w-full', CHART_HEIGHT[props.height])
       const ariaLabel = props.title ?? props.type
-      const chart =
-        props.type === 'pie' ? (
-          <Chart
-            type="pie"
-            ariaLabel={ariaLabel}
-            className={className}
-            data={props.categories.map((name, index) => ({ name, value: props.series[0]?.values[index] ?? 0 }))}
-          />
-        ) : (
+      let chart: ReactNode
+      if (props.type === 'pie') {
+        const values = props.series[0]?.values
+        chart =
+          values !== undefined && values.length === props.categories.length && values.every((v) => v === 0) ? (
+            <dl className={cn(className, 'min-w-0 space-y-1 overflow-y-auto text-sm')}>
+              {props.categories.map((category, index) => (
+                <div key={index} className="flex min-w-0 justify-between gap-2">
+                  <dt className="min-w-0 wrap-anywhere">{category}</dt>
+                  <dd className="shrink-0 tabular-nums">{values[index]}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <Chart
+              type="pie"
+              ariaLabel={ariaLabel}
+              className={className}
+              data={props.categories.map((name, index) => ({ name, value: props.series[0]?.values[index] ?? 0 }))}
+            />
+          )
+      } else {
+        chart = (
           <Chart
             type={props.type}
             ariaLabel={ariaLabel}
@@ -329,6 +343,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             stack={props.stacked ? 'total' : undefined}
           />
         )
+      }
       return (
         <figure className="flex min-w-0 flex-col gap-2">
           {props.title && <figcaption className="text-sm font-medium wrap-anywhere">{props.title}</figcaption>}
