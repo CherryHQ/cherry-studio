@@ -4796,6 +4796,53 @@ describe('AgentSessionRuntimeService', () => {
     await expect(service.drainInFlight({ timeoutMs: 1_000 })).resolves.toEqual({ stragglerIds: [] })
   })
 
+  // Catches a Pi Durable reconnect opening while the service still records the old owner's close as failed.
+  it('keeps a Pi Durable session from reconnecting until its failed close succeeds', async () => {
+    const first = { ...createAsyncQueue<any>(), send: vi.fn() }
+    first.close.mockRejectedValueOnce(new Error('release failed')).mockRejectedValueOnce(new Error('release failed'))
+    const second = { ...createAsyncQueue<any>(), send: vi.fn() }
+    const connect = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+    runtimeDriverRegistry.register({ type: 'pi-durable', connect, validateSession: vi.fn() })
+    const service = new AgentSessionRuntimeService()
+    const turn = async (assistantMessageId: string, user: string) => {
+      const handle = service.beginTurn({
+        ...baseTurnInput,
+        agentType: 'pi-durable',
+        assistantMessageId,
+        userMessage: userMessage(user)
+      })
+      const reader = openChunkStream(service, {
+        sessionId: 'session-1',
+        turnId: handle.turnId,
+        signal: new AbortController().signal
+      }).getReader()
+      await reader.read()
+      return { handle, reader }
+    }
+    const firstTurn = await turn('assistant-1', 'user-1')
+    await vi.waitFor(() => expect(first.send).toHaveBeenCalled())
+    first.push({ type: 'turn-complete' })
+    await expect(firstTurn.reader.read()).resolves.toMatchObject({ done: true })
+    void terminalListener(firstTurn.handle).onDone({ status: 'success', isTopicDone: true })
+    first.end()
+    await vi.waitFor(() => expect(() => service.assertSessionEditable('session-1')).toThrow('close_failed'))
+
+    const refused = await turn('assistant-2', 'user-2')
+    await vi.waitFor(() => expect(first.close).toHaveBeenCalledTimes(2))
+    await expect(refused.reader.read()).rejects.toThrow('close_failed')
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(() => service.assertSessionEditable('session-1')).toThrow('close_failed')
+    void terminalListener(refused.handle).onDone({ status: 'error', isTopicDone: true })
+
+    await turn('assistant-3', 'user-3')
+    await vi.waitFor(() => expect(second.send).toHaveBeenCalled())
+    expect(first.close).toHaveBeenCalledTimes(3)
+    await service.closeSession('session-1')
+
+    expect(() => service.assertSessionEditable('session-1')).not.toThrow()
+    await expect(service.drainInFlight({ timeoutMs: 1_000 })).resolves.toEqual({ stragglerIds: [] })
+  })
+
   it('blocks history rewrites after the close deadline and allows them once native teardown completes', async () => {
     vi.useFakeTimers()
     const activities = new Set<symbol>()

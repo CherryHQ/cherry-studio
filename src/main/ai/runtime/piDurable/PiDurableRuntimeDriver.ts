@@ -261,21 +261,29 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     const storeId = context.durableStoreId
     if (!storeId) throw new Error('Pi Durable context requires durableStoreId')
     for (;;) {
-      const opened = await this.operations.queue(storeId, () => {
-        const slot = this.slot(storeId)
-        const existing = slot.connections.get(context.id)
-        // A release that stopped the owner and then failed keeps its connection and that owner in the slot.
-        const retryClose = existing?.isClosing
-          ? existing
-          : slot.owner?.isStopping
-            ? [...slot.connections.values()].find((connection) => connection.isClosing)
-            : undefined
-        return retryClose ? { retryClose } : this.open(slot, input, context)
-      })
+      const opened = await this.operations.queue(
+        storeId,
+        async (): Promise<
+          | PiDurableRuntimeConnection
+          | ReturnType<typeof unavailableNativeContext>
+          | { retryClose: PiDurableRuntimeConnection }
+        > => {
+          const slot = this.slot(storeId)
+          const existing = slot.connections.get(context.id)
+          // A release that stopped the owner and then failed keeps its connection and that owner in the slot.
+          const retryClose = existing?.isClosing
+            ? existing
+            : slot.owner?.isStopping
+              ? [...slot.connections.values()].find((connection) => connection.isClosing)
+              : undefined
+          return retryClose ? { retryClose } : this.open(slot, input, context)
+        }
+      )
       if (!('retryClose' in opened)) return opened
+      const { retryClose } = opened
       // Release queues on this store, so retry outside it. The first call can join the release that just
       // failed; the second one is the retry.
-      await opened.retryClose.close().catch(() => opened.retryClose.close())
+      await retryClose.close().catch(() => retryClose.close())
     }
   }
 

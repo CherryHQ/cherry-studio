@@ -2797,9 +2797,10 @@ export class AgentSessionRuntimeService extends BaseService {
     const driver = runtimeDriverRegistry.getAgentSessionDriver(entry.agentType)
     if (!driver) throw new Error(`Unsupported agent runtime type: ${entry.agentType}`)
 
-    // A driver may retry an earlier failed close on reconnect; retry it here so the close_failed gate sees it.
+    // Retry earlier failed closes here so the close_failed gate observes the result. Pi Durable reconnects
+    // to the old owner, so it must not connect while that owner's close still fails.
     for (const failed of [...(this.failedClosures.get(entry.sessionId) ?? [])]) {
-      await this.closeRuntimeConnection(failed, entry.sessionId)
+      await this.closeRuntimeConnection(failed, entry.sessionId, entry.agentType === 'pi-durable')
     }
     this.hydrateResumeToken(entry)
     if (!this.isCurrentEntry(entry)) return false
