@@ -32,6 +32,8 @@ interface DurablePromptOptions {
   mcpInstructions?: string
   /** Preview only; see `BuildAgentPromptOptions.instructionsSlot`. */
   instructionsSlot?: string
+  /** Pre-collected plugin context (`null` means none); when omitted, `collectAgentPluginContext` runs. */
+  pluginContext?: string | null
 }
 
 /** Cherry's part of a Pi Durable system prompt, shared by the runtime and the prompt preview. */
@@ -48,7 +50,8 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     channelLinked: options.channelLinked,
     toolSearchLoadsMcp: true,
     disabledTools: options.disabledTools,
-    knowledgeBaseScope: options.knowledgeBaseScope
+    knowledgeBaseScope: options.knowledgeBaseScope,
+    pluginContext: options.pluginContext
   })
   const agentDir = application.getPath('feature.agents.pi.root')
   const sealed = resolveAgentCapabilities(agent).environment === 'sealed'

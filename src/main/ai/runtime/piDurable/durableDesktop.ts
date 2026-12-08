@@ -3,6 +3,7 @@ import type { AgentChange } from '@earendil-works/pi-durable'
 import { application } from '@application'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
@@ -92,6 +93,7 @@ export async function prepareDurableDesktop(
     skillPaths: snapshot.additionalSkillPaths,
     mcpInstructions: snapshot.mcpInstructions
   })
+  let pluginContext = prompt.blocks.find((block) => block.key === 'plugin_context')?.text
   const mcp = await createDurableMcp(
     buildAgentMcpServers(
       session,
@@ -186,7 +188,29 @@ export async function prepareDurableDesktop(
         permissionMode = mode
         const names = (current.agent.disabledTools ?? []).map(normalizePiDisabledToolId)
         disabled = active ? new Set([...disabled, ...names]) : new Set(names)
-        return { signature: current.signature, permissionChanged }
+        let instructions: string | undefined
+        if (!active && current.signature === snapshot.signature) {
+          const nextPluginContext = await collectAgentPluginContext(cwd)
+          if (nextPluginContext !== pluginContext) {
+            const refreshed = await buildDurablePrompt(pi, {
+              agent: current.agent,
+              cwd,
+              agentDataPath,
+              effectiveLanguage: current.effectiveLanguage,
+              modelName: current.model.name ?? current.model.id,
+              channelLinked: current.linkedChannel !== null,
+              disabledTools: disabled,
+              knowledgeBaseScope: resolveKnowledgeBaseScope(current.agent.knowledgeBaseIds, next.knowledgeBaseIds),
+              skillPaths: current.additionalSkillPaths,
+              mcpInstructions: current.mcpInstructions,
+              pluginContext: nextPluginContext ?? null
+            })
+            pluginContext = nextPluginContext
+            agentConfig.instructions = refreshed.instructions
+            instructions = refreshed.instructions
+          }
+        }
+        return { signature: current.signature, permissionChanged, instructions }
       },
       async close() {
         await mcp.close()
