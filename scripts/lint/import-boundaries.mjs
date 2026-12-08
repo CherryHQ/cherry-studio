@@ -236,6 +236,14 @@ const UTILITY_CHILD_ZONE = {
   message:
     'Utility-process child code runs without the main process singletons. Use the child runtime (serveUtilityProcess) and the protocol layer instead; keep host-only code out of the entry graph.'
 }
+const MAIN_DATA_TEST_FILES = ['src/main/data/**/*.test.*', 'src/main/data/**/__tests__/**']
+const DATA_AI_DEVIATION_FILE = 'src/main/data/api/handlers/agentSessionMessages.ts'
+const DATA_BELOW_AI_ZONE = {
+  target: 'src/main/data',
+  from: 'src/main/ai',
+  message:
+    'data/ sits below ai/ and must not import it; move the module down into data/, utils/ or @shared. architecture/main-process.md §3.'
+}
 // Resolved against the node project: tsconfig.web.json maps @logger / @data/* to renderer files.
 const mainBoundarySettings = {
   'import-x/resolver-next': [
@@ -307,6 +315,23 @@ export const overrides = [
     rules: {
       'eslint/no-restricted-imports': ['error', { patterns: utilityImportPatterns }],
       'import-boundaries/no-restricted-paths': ['error', { basePath: ROOT_DIR, zones: [UTILITY_CHILD_ZONE] }]
+    }
+  },
+  {
+    files: ['src/main/data/**/*.{ts,tsx,js,jsx}'],
+    excludeFiles: [...MAIN_DATA_TEST_FILES, DATA_AI_DEVIATION_FILE],
+    rules: {
+      'import-boundaries/no-restricted-paths': ['error', { basePath: ROOT_DIR, zones: [DATA_BELOW_AI_ZONE] }]
+    }
+  },
+  {
+    // Tracked deviation (architecture/main-process.md §7): history-action eligibility needs the runtime driver registry.
+    files: [DATA_AI_DEVIATION_FILE],
+    rules: {
+      'import-boundaries/no-restricted-paths': [
+        'error',
+        { basePath: ROOT_DIR, zones: [{ ...DATA_BELOW_AI_ZONE, except: ['./agentSession/fork'] }] }
+      ]
     }
   },
   {
