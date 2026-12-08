@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { detectBuiltinDestructiveCommand } from '../builtinDestructiveDetector'
 import bundled from '../command-policy.json'
 import { type CommandDialect, parseCommand } from '../commandParser'
-import { evaluateCommandPolicy } from '../policyEvaluator'
+import { evaluateCommandPolicy, resolveInvocationCommands } from '../policyEvaluator'
 import { commandPolicySchema } from '../policySchema'
 
 const evaluate = (command: string, builtinRole?: string, dialect: CommandDialect = 'bash') =>
@@ -370,5 +370,37 @@ describe('structured command policy', () => {
     expect((await evaluate("echo ignored <<'EOF' | bash\nrm file\nEOF", 'assistant')).effect).toBe('ask')
     expect((await evaluate("cat <<'EOF' | cat | bash\nrm file\nEOF", 'assistant')).effect).toBe('deny')
     expect((await evaluate("cat file <<'EOF' | bash\nrm file\nEOF", 'assistant')).effect).toBe('ask')
+  })
+
+  it.each([
+    "sh >/dev/null <<< 'rm file'",
+    "sh >/dev/null 0<<< 'rm file'",
+    "bash 2>&1 <<< 'rm file'",
+    "sh <<< 'echo ok' <<< 'rm file'",
+    "sh <<'EOF' <<< 'rm file'\necho ok\nEOF",
+    "cat <<'EOF' | sh <<< 'rm file'\necho ok\nEOF",
+    "sh < /dev/null <<< 'rm file'",
+    'sh <<< "$CMD" <<< \'rm file\'',
+    'sqlite3 app.db >/dev/null <<< "DROP TABLE users"'
+  ])('inspects shell herestrings alongside other redirections and heredocs: %s', async (command) => {
+    expect((await evaluate(command, 'assistant')).effect).toBe('deny')
+  })
+
+  it.each([
+    "sh <<< 'echo ok' < script.sh",
+    'sh <<< \'echo ok\' <<< "$CMD"',
+    'sh >/dev/null <<< "$CMD"',
+    'sh >/dev/null << < file',
+    "sh <<'EOF' < script.sh\necho ok\nEOF",
+    "sh < /dev/null <<< 'rm file'"
+  ])('flags unresolved input redirections even when a herestring or heredoc is also present: %s', async (command) => {
+    expect((await resolveInvocationCommands(command, 'bash')).complete).toBe(false)
+  })
+
+  it('keeps pure output redirections complete and does not treat stdin of -c shells as code', async () => {
+    expect((await resolveInvocationCommands("sh >/dev/null <<< 'echo ok'", 'bash')).complete).toBe(true)
+    expect((await resolveInvocationCommands("bash 2>&1 <<< 'echo ok'", 'bash')).complete).toBe(true)
+    expect((await resolveInvocationCommands("sh >/dev/null <<'EOF'\necho ok\nEOF", 'bash')).complete).toBe(true)
+    expect((await evaluate("sh -c 'echo ok' <<< 'rm file'", 'assistant')).effect).toBe('ask')
   })
 })
