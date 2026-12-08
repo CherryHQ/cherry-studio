@@ -5712,6 +5712,7 @@
   "settings.mcp.noDescriptionAvailable": "説明がありません",
   "settings.mcp.noLogs": "ログはまだありません",
   "settings.mcp.noServers": "サーバーが設定されていません",
+  "settings.mcp.npx_list.installed": "インストール済み",
   "settings.mcp.npx_list.no_packages": "パッケージが見つかりません",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "npm スコープを入力 (例: @your-org)",

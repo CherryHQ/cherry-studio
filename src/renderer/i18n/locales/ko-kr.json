@@ -5712,6 +5712,7 @@
   "settings.mcp.noDescriptionAvailable": "설명이 없습니다",
   "settings.mcp.noLogs": "아직 로그가 없습니다",
   "settings.mcp.noServers": "설정된 서버가 없습니다",
+  "settings.mcp.npx_list.installed": "설치됨",
   "settings.mcp.npx_list.no_packages": "패키지를 찾을 수 없습니다",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "npm 스코프 입력(예: @your-org)",

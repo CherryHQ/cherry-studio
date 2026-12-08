@@ -5712,6 +5712,7 @@
   "settings.mcp.noDescriptionAvailable": "Không có mô tả nào",
   "settings.mcp.noLogs": "Chưa có nhật ký nào",
   "settings.mcp.noServers": "Không có máy chủ nào được cấu hình",
+  "settings.mcp.npx_list.installed": "Đã cài đặt",
   "settings.mcp.npx_list.no_packages": "Không tìm thấy gói nào",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "Nhập phạm vi npm (ví dụ: @tổ-chức-của-bạn)",

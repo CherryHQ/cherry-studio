@@ -5712,6 +5712,7 @@
   "settings.mcp.noDescriptionAvailable": "ไม่มีคำอธิบาย",
   "settings.mcp.noLogs": "ยังไม่มี log",
   "settings.mcp.noServers": "ไม่มีเซิร์ฟเวอร์ที่กำหนดค่า",
+  "settings.mcp.npx_list.installed": "ติดตั้งแล้ว",
   "settings.mcp.npx_list.no_packages": "ไม่พบแพ็กเกจ",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "ป้อน npm scope (เช่น @your-org)",

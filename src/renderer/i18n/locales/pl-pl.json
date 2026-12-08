@@ -5784,6 +5784,7 @@
   "settings.mcp.noDescriptionAvailable": "Brak dostępnego opisu",
   "settings.mcp.noLogs": "Brak logów",
   "settings.mcp.noServers": "Brak skonfigurowanych serwerów",
+  "settings.mcp.npx_list.installed": "Zainstalowano",
   "settings.mcp.npx_list.no_packages": "Nie znaleziono pakietów",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "Wprowadź zakres npm (np. @twoja-org)",

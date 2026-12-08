@@ -5712,6 +5712,7 @@
   "settings.mcp.noDescriptionAvailable": "Açıklama mevcut değil",
   "settings.mcp.noLogs": "Henüz günlük yok",
   "settings.mcp.noServers": "Yapılandırılmış sunucu yok",
+  "settings.mcp.npx_list.installed": "Yüklü",
   "settings.mcp.npx_list.no_packages": "Paket bulunamadı",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "npm kapsamını girin (ör. @your-org)",

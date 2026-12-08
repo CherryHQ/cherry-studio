@@ -5712,6 +5712,7 @@
   "settings.mcp.noDescriptionAvailable": "Sin descripción disponible por ahora",
   "settings.mcp.noLogs": "Aún no hay registros",
   "settings.mcp.noServers": "No se han configurado servidores",
+  "settings.mcp.npx_list.installed": "Instalado",
   "settings.mcp.npx_list.no_packages": "No se encontraron paquetes",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "Ingrese el ámbito npm (por ejemplo @your-org)",

@@ -5712,6 +5712,7 @@
   "settings.mcp.noDescriptionAvailable": "Δεν υπάρχει διαθέσιμη περιγραφή",
   "settings.mcp.noLogs": "Δεν υπάρχουν αρχεία καταγραφής ακόμα",
   "settings.mcp.noServers": "Δεν έχουν ρυθμιστεί διακομιστές",
+  "settings.mcp.npx_list.installed": "Εγκατεστημένο",
   "settings.mcp.npx_list.no_packages": "Δεν βρέθηκαν πακέτα",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "Εισαγάγετε το σκοπό του npm (π.χ. @your-org)",

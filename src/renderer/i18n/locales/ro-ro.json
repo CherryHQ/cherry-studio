@@ -5716,6 +5716,7 @@
   "settings.mcp.noDescriptionAvailable": "Nicio descriere disponibilă",
   "settings.mcp.noLogs": "Niciun jurnal încă",
   "settings.mcp.noServers": "Niciun server configurat",
+  "settings.mcp.npx_list.installed": "Instalat",
   "settings.mcp.npx_list.no_packages": "Nu s-au găsit pachete",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "Introdu domeniul npm (de ex. @organizatia-ta)",

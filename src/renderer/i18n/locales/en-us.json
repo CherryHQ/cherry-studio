@@ -5712,6 +5712,7 @@
   "settings.mcp.noDescriptionAvailable": "No description available",
   "settings.mcp.noLogs": "No logs yet",
   "settings.mcp.noServers": "No servers configured",
+  "settings.mcp.npx_list.installed": "Installed",
   "settings.mcp.npx_list.no_packages": "No packages found",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "Enter npm scope (e.g. @your-org)",

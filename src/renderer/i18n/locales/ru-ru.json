@@ -5784,6 +5784,7 @@
   "settings.mcp.noDescriptionAvailable": "Описание отсутствует",
   "settings.mcp.noLogs": "Логов пока нет",
   "settings.mcp.noServers": "Серверы не настроены",
+  "settings.mcp.npx_list.installed": "Установлено",
   "settings.mcp.npx_list.no_packages": "Ничего не найдено",
   "settings.mcp.npx_list.npm": "NPM",
   "settings.mcp.npx_list.scope_placeholder": "Введите область npm (например, @your-org)",
