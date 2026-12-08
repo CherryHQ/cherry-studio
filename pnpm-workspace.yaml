@@ -136,6 +136,10 @@ patchedDependencies:
   # Version-pinned: hunk targets a content-hashed dist chunk; bumps hard-fail install until key+hunk are re-derived.
   streamdown@2.5.0: patches/streamdown@2.5.0.patch
   app-builder-lib@26.15.6: patches/app-builder-lib@26.15.6.patch
+  builder-util@26.15.3: patches/builder-util@26.15.3.patch
+  "@electron/asar@3.4.1": patches/@electron__asar@3.4.1.patch
+  "@electron/notarize@2.5.0": patches/@electron__notarize@2.5.0.patch
+  "@electron/osx-sign@1.3.3": patches/@electron__osx-sign@1.3.3.patch
   # Preserve Cherry's reasoning replay and gateway object transports.
   "@earendil-works/pi-ai@1.7.0": patches/@earendil-works__pi-ai@1.7.0.patch
   # #20329: preserve current animation targets when React Activity reconnects.

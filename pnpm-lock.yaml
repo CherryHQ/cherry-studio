@@ -263,6 +263,9 @@ patchedDependencies:
   '@earendil-works/pi-ai@1.7.0': 7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e
   '@earendil-works/pi-coding-agent@1.7.0': 086be50f8961ae08f5a9a4cf6831bafe9c779ebea0261a75e583dafd28c7b0b4
   '@earendil-works/pi-durable@1.7.0': 85c4a2398af0dbf99b19ca6f898ed20b27d0b60de98aaf3e74a16ff88c127641
+  '@electron/asar@3.4.1': 47d36f3bd4b2f543b9d6e194660ab397f6269ba7b41b4ab0f3ea7599d6255119
+  '@electron/notarize@2.5.0': 97dbb1838ae8177cc5b2c4da31777c02b3e83a14ea3d95753b4713289871c69b
+  '@electron/osx-sign@1.3.3': 719d95d25ac188cdd8d6e65432cdf944eff59e4e71150d8055616186535bc245
   '@elysia/node@1.4.6': ceae4c188748b0ccfb825739bdbbe02486930f53b0fb1068e21de26527488ad2
   '@larksuiteoapi/node-sdk@1.73.0': dacfb70d41f69a0d7b682b9270395fb5782898872666519f2d5181bea275bfec
   '@napi-rs/system-ocr@1.2.0': 72d651f33c307945c636ea0a25b97b48018cab99b440ca02d8ea2dac222033d0
@@ -278,8 +281,9 @@ patchedDependencies:
   '@tiptap/markdown@3.26.1': 040402bfe04cac716a5a9becf021732decb788b421036a01eb8244b30885ffab
   ai-retry@1.11.1: dd62d80fe89f038df2cd7a491bd7c2a3196ec9a03c009d1ebc5805cb9cc5c2ce
   ai@6.0.185: b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c
-  app-builder-lib@26.15.6: 0c97462468a75262cf0a035c308cc8fdf186541f4dfc637e87952fb2a2850181
+  app-builder-lib@26.15.6: f41e3e0805be0917acb61301b73588c162fbeceb54a72b11b000a30896894bb6
   bonjour-service@1.3.0: ce76684812d05a0ac063923cfea7b96c9281e5ac059b6684fd8f13675aaa4d49
+  builder-util@26.15.3: 6e50705d222cb2449f7a1bc9351d874dc5d32af75d4feb4acf8abea34c20d0d8
   dingtalk-stream@2.1.7-beta.1: b81b5999ab52fb82bc76c6c7599eb74137cf8c6304b84aa5e8d3c3c562049172
   docx-preview@0.3.7: a4ddb31889f15efd1fd474526fc3a2dbca5e4c57418e0b19e129e4fc5cc90244
   electron-updater@6.7.0: 53f7dc3250a3610f90f538a7daa71d2eea5b5efef44e0eb22deb0921a40df522
@@ -727,13 +731,13 @@ importers:
         version: 3.0.0(electron@45.2.2(supports-color@8.1.1))
       '@electron/asar':
         specifier: 3.4.1
-        version: 3.4.1
+        version: 3.4.1(patch_hash=47d36f3bd4b2f543b9d6e194660ab397f6269ba7b41b4ab0f3ea7599d6255119)
       '@electron/notarize':
         specifier: ^2.5.0
-        version: 2.5.0(supports-color@8.1.1)
+        version: 2.5.0(patch_hash=97dbb1838ae8177cc5b2c4da31777c02b3e83a14ea3d95753b4713289871c69b)(supports-color@8.1.1)
       '@electron/osx-sign':
         specifier: 1.3.3
-        version: 1.3.3(supports-color@8.1.1)
+        version: 1.3.3(patch_hash=719d95d25ac188cdd8d6e65432cdf944eff59e4e71150d8055616186535bc245)(supports-color@8.1.1)
       '@electron/rebuild':
         specifier: ^4.0.4
         version: 4.2.0(supports-color@8.1.1)
@@ -19176,7 +19180,7 @@ snapshots:
     dependencies:
       electron: 45.2.2(supports-color@8.1.1)
 
-  '@electron/asar@3.4.1':
+  '@electron/asar@3.4.1(patch_hash=47d36f3bd4b2f543b9d6e194660ab397f6269ba7b41b4ab0f3ea7599d6255119)':
     dependencies:
       commander: 5.1.0
       glob: 7.2.3
@@ -19215,7 +19219,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@electron/notarize@2.5.0(supports-color@8.1.1)':
+  '@electron/notarize@2.5.0(patch_hash=97dbb1838ae8177cc5b2c4da31777c02b3e83a14ea3d95753b4713289871c69b)(supports-color@8.1.1)':
     dependencies:
       debug: 4.4.3(supports-color@8.1.1)
       fs-extra: 9.1.0
@@ -19223,7 +19227,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@electron/osx-sign@1.3.3(supports-color@8.1.1)':
+  '@electron/osx-sign@1.3.3(patch_hash=719d95d25ac188cdd8d6e65432cdf944eff59e4e71150d8055616186535bc245)(supports-color@8.1.1)':
     dependencies:
       compare-version: 0.1.2
       debug: 4.4.3(supports-color@8.1.1)
@@ -19247,7 +19251,7 @@ snapshots:
 
   '@electron/universal@2.0.3(supports-color@8.1.1)':
     dependencies:
-      '@electron/asar': 3.4.1
+      '@electron/asar': 3.4.1(patch_hash=47d36f3bd4b2f543b9d6e194660ab397f6269ba7b41b4ab0f3ea7599d6255119)
       '@malept/cross-spawn-promise': 2.0.0
       debug: 4.4.3(supports-color@8.1.1)
       dir-compare: 4.2.0
@@ -25448,13 +25452,13 @@ snapshots:
 
   anynum@1.0.1: {}
 
-  app-builder-lib@26.15.6(patch_hash=0c97462468a75262cf0a035c308cc8fdf186541f4dfc637e87952fb2a2850181)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1):
+  app-builder-lib@26.15.6(patch_hash=f41e3e0805be0917acb61301b73588c162fbeceb54a72b11b000a30896894bb6)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1):
     dependencies:
-      '@electron/asar': 3.4.1
+      '@electron/asar': 3.4.1(patch_hash=47d36f3bd4b2f543b9d6e194660ab397f6269ba7b41b4ab0f3ea7599d6255119)
       '@electron/fuses': 1.8.0
       '@electron/get': 3.1.0(supports-color@8.1.1)
-      '@electron/notarize': 2.5.0(supports-color@8.1.1)
-      '@electron/osx-sign': 1.3.3(supports-color@8.1.1)
+      '@electron/notarize': 2.5.0(patch_hash=97dbb1838ae8177cc5b2c4da31777c02b3e83a14ea3d95753b4713289871c69b)(supports-color@8.1.1)
+      '@electron/osx-sign': 1.3.3(patch_hash=719d95d25ac188cdd8d6e65432cdf944eff59e4e71150d8055616186535bc245)(supports-color@8.1.1)
       '@electron/rebuild': 4.2.0(supports-color@8.1.1)
       '@electron/universal': 2.0.3(supports-color@8.1.1)
       '@malept/flatpak-bundler': 0.4.0(supports-color@8.1.1)
@@ -25464,7 +25468,7 @@ snapshots:
       ajv: 8.20.0
       asn1js: 3.0.10
       async-exit-hook: 2.0.1
-      builder-util: 26.15.3(supports-color@8.1.1)
+      builder-util: 26.15.3(patch_hash=6e50705d222cb2449f7a1bc9351d874dc5d32af75d4feb4acf8abea34c20d0d8)(supports-color@8.1.1)
       builder-util-runtime: 9.7.0(supports-color@8.1.1)
       chromium-pickle-js: 0.2.0
       ci-info: 4.3.1
@@ -25803,7 +25807,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  builder-util@26.15.3(supports-color@8.1.1):
+  builder-util@26.15.3(patch_hash=6e50705d222cb2449f7a1bc9351d874dc5d32af75d4feb4acf8abea34c20d0d8)(supports-color@8.1.1):
     dependencies:
       '@types/debug': 4.1.13
       builder-util-runtime: 9.7.0(supports-color@8.1.1)
@@ -26661,8 +26665,8 @@ snapshots:
 
   dmg-builder@26.15.6(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1):
     dependencies:
-      app-builder-lib: 26.15.6(patch_hash=0c97462468a75262cf0a035c308cc8fdf186541f4dfc637e87952fb2a2850181)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
-      builder-util: 26.15.3(supports-color@8.1.1)
+      app-builder-lib: 26.15.6(patch_hash=f41e3e0805be0917acb61301b73588c162fbeceb54a72b11b000a30896894bb6)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
+      builder-util: 26.15.3(patch_hash=6e50705d222cb2449f7a1bc9351d874dc5d32af75d4feb4acf8abea34c20d0d8)(supports-color@8.1.1)
       fs-extra: 10.1.0
       js-yaml: 4.3.0
     transitivePeerDependencies:
@@ -26802,8 +26806,8 @@ snapshots:
 
   electron-builder-squirrel-windows@26.15.6(dmg-builder@26.15.6)(supports-color@8.1.1):
     dependencies:
-      app-builder-lib: 26.15.6(patch_hash=0c97462468a75262cf0a035c308cc8fdf186541f4dfc637e87952fb2a2850181)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
-      builder-util: 26.15.3(supports-color@8.1.1)
+      app-builder-lib: 26.15.6(patch_hash=f41e3e0805be0917acb61301b73588c162fbeceb54a72b11b000a30896894bb6)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
+      builder-util: 26.15.3(patch_hash=6e50705d222cb2449f7a1bc9351d874dc5d32af75d4feb4acf8abea34c20d0d8)(supports-color@8.1.1)
       electron-winstaller: 5.4.0(supports-color@8.1.1)
     transitivePeerDependencies:
       - dmg-builder
@@ -26811,8 +26815,8 @@ snapshots:
 
   electron-builder@26.15.6(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1):
     dependencies:
-      app-builder-lib: 26.15.6(patch_hash=0c97462468a75262cf0a035c308cc8fdf186541f4dfc637e87952fb2a2850181)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
-      builder-util: 26.15.3(supports-color@8.1.1)
+      app-builder-lib: 26.15.6(patch_hash=f41e3e0805be0917acb61301b73588c162fbeceb54a72b11b000a30896894bb6)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
+      builder-util: 26.15.3(patch_hash=6e50705d222cb2449f7a1bc9351d874dc5d32af75d4feb4acf8abea34c20d0d8)(supports-color@8.1.1)
       builder-util-runtime: 9.7.0(supports-color@8.1.1)
       chalk: 4.1.2
       ci-info: 4.3.1
@@ -26836,7 +26840,7 @@ snapshots:
     dependencies:
       '@types/fs-extra': 9.0.13
       aws4: 1.13.2
-      builder-util: 26.15.3(supports-color@8.1.1)
+      builder-util: 26.15.3(patch_hash=6e50705d222cb2449f7a1bc9351d874dc5d32af75d4feb4acf8abea34c20d0d8)(supports-color@8.1.1)
       builder-util-runtime: 9.7.0(supports-color@8.1.1)
       chalk: 4.1.2
       form-data: 4.0.6
@@ -26881,7 +26885,7 @@ snapshots:
 
   electron-winstaller@5.4.0(supports-color@8.1.1):
     dependencies:
-      '@electron/asar': 3.4.1
+      '@electron/asar': 3.4.1(patch_hash=47d36f3bd4b2f543b9d6e194660ab397f6269ba7b41b4ab0f3ea7599d6255119)
       debug: 4.4.3(supports-color@8.1.1)
       fs-extra: 7.0.1
       lodash: 4.18.1
