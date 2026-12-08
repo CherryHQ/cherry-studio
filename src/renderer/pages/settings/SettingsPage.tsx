@@ -68,9 +68,9 @@ const SettingsPage: FC = () => {
           <div
             data-ui="settings.navigation"
             className="flex min-h-0 w-(--settings-width) min-w-(--settings-width) flex-col border-r-[0.5px] border-border">
-            <div className={settingsSubmenuHeaderClassName}>
+            <div className={cn(settingsSubmenuHeaderClassName, 'h-10 border-b-0')}>
               {searchOpen ? (
-                <div className="flex h-8 w-full items-center px-2.5">
+                <div className="flex h-8 w-full items-center self-end px-2.5">
                   <SettingsSearchBox onCollapse={() => setSearchOpen(false)} />
                 </div>
               ) : (
@@ -90,7 +90,7 @@ const SettingsPage: FC = () => {
               )}
             </div>
             <ScrollArea className="min-h-0 flex-1 select-none">
-              <MenuList className={settingsSubmenuListClassName}>
+              <MenuList className={cn(settingsSubmenuListClassName, !searchOpen && 'pt-0')}>
                 {settingsMenu.map((item, index) => {
                   if (item.groupKey === BUILTIN_TOOLS_GROUP_KEY) {
                     if (item !== builtinTools[0]) return null

@@ -25,12 +25,14 @@ export function SubscriptionSettings() {
   const header = (
     <div className="flex items-center justify-between gap-4">
       <h3 className="text-[15px] font-semibold">{t('settings.subscription.title')}</h3>
-      <button
+      <Button
         type="button"
-        className="cursor-pointer border-0 bg-transparent p-0 text-[13px] text-link hover:underline"
+        variant="link"
+        size="sm"
+        className="px-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground"
         onClick={() => void openCherryCloudFaq()}>
         {t('settings.subscription.faq')}
-      </button>
+      </Button>
     </div>
   )
 
