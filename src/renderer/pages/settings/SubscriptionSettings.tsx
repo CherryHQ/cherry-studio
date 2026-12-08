@@ -12,7 +12,7 @@ import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubs
 export function SubscriptionSettings() {
   const { t } = useTranslation()
   const {
-    session: { status, loadState, login, cancelLogin, isAuthorizing, isCancellingLogin },
+    session: { status, loadState, reload, login, cancelLogin, isAuthorizing, isCancellingLogin },
     plansQuery: { data: plans, error, isLoading: loading, mutate },
     activePaid,
     upcomingPaid,
@@ -37,6 +37,9 @@ export function SubscriptionSettings() {
   if (status?.phase !== 'signed-in') {
     // Placeholders until the first status arrives, so a signed-in user never sees the sign-in prompt flash.
     const statusPending = !status && loadState === 'loading'
+    // A failed status request is not a signed-out state: offer a retry and keep the signed-in
+    // context instead of pushing the user to sign in again.
+    const statusFailed = !status && loadState === 'error'
     return (
       <div className="space-y-6">
         {header}
@@ -53,6 +56,21 @@ export function SubscriptionSettings() {
                   </div>
                 </div>
                 <Skeleton className="h-7 w-16" />
+              </>
+            ) : statusFailed ? (
+              <>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-destructive">
+                    {t('settings.subscription.status_load_failed')}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {t('settings.subscription.status_load_failed_hint')}
+                  </p>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => void reload()}>
+                  <RefreshCw />
+                  {t('common.retry')}
+                </Button>
               </>
             ) : (
               <>
@@ -79,7 +97,13 @@ export function SubscriptionSettings() {
           <SettingGroup className="mt-0">
             <div className="flex items-center justify-center py-6">
               <div className="flex h-5 items-center text-sm text-muted-foreground">
-                {statusPending ? <Skeleton className="h-3 w-36" /> : t('settings.subscription.sign_in_usage')}
+                {statusPending ? (
+                  <Skeleton className="h-3 w-36" />
+                ) : statusFailed ? (
+                  <span className="text-destructive">{t('settings.subscription.status_load_failed')}</span>
+                ) : (
+                  t('settings.subscription.sign_in_usage')
+                )}
               </div>
             </div>
           </SettingGroup>

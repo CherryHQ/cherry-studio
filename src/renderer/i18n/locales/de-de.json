@@ -6681,6 +6681,8 @@
   "settings.subscription.sign_in_hint": "Melde dich mit einem Cherry-Konto an, um einen Tarif zu abonnieren und hier deine Nutzung zu sehen",
   "settings.subscription.sign_in_usage": "Melde dich an, um deine Nutzung zu sehen",
   "settings.subscription.signed_out": "Nicht angemeldet",
+  "settings.subscription.status_load_failed": "Kontostatus konnte nicht geladen werden",
+  "settings.subscription.status_load_failed_hint": "Sie bleiben angemeldet. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
   "settings.subscription.subscribe": "Abonnieren",
   "settings.subscription.subscribe_hint": "Schließe ein bezahltes Abo ab, um die Kontingentnutzung zu sehen.",
   "settings.subscription.subscription_month_ends": "Der aktuelle Zeitraum endet am {{time}}; das nächste Kontingent erfordert eine bestätigte Verlängerungszahlung.",

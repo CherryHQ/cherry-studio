@@ -6681,6 +6681,8 @@
   "settings.subscription.sign_in_hint": "Συνδεθείτε με λογαριασμό Cherry για να εγγραφείτε σε ένα πρόγραμμα και να βλέπετε εδώ τη χρήση σας",
   "settings.subscription.sign_in_usage": "Συνδεθείτε για να δείτε τη χρήση",
   "settings.subscription.signed_out": "Δεν έχετε συνδεθεί",
+  "settings.subscription.status_load_failed": "Δεν ήταν δυνατή η φόρτωση της κατάστασης λογαριασμού",
+  "settings.subscription.status_load_failed_hint": "Παραμένετε συνδεδεμένοι. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά.",
   "settings.subscription.subscribe": "Εγγραφή",
   "settings.subscription.subscribe_hint": "Εγγραφείτε σε ένα επί πληρωμή πρόγραμμα για να δείτε τη χρήση του ορίου.",
   "settings.subscription.subscription_month_ends": "Η τρέχουσα περίοδος λήγει στις {{time}}· το επόμενο όριο απαιτεί επιβεβαιωμένη πληρωμή ανανέωσης.",

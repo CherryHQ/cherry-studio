@@ -6681,6 +6681,8 @@
   "settings.subscription.sign_in_hint": "Inicie sessão com uma conta Cherry para subscrever um plano e ver aqui a sua utilização",
   "settings.subscription.sign_in_usage": "Inicie sessão para ver a sua utilização",
   "settings.subscription.signed_out": "Sessão não iniciada",
+  "settings.subscription.status_load_failed": "Não foi possível carregar o estado da conta",
+  "settings.subscription.status_load_failed_hint": "A sua sessão continua iniciada. Verifique a ligação e tente novamente.",
   "settings.subscription.subscribe": "Subscrever",
   "settings.subscription.subscribe_hint": "Subscreva um plano pago para ver a utilização da quota.",
   "settings.subscription.subscription_month_ends": "O período atual termina a {{time}}; a próxima quota requer um pagamento de renovação verificado.",

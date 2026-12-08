@@ -6681,6 +6681,8 @@
   "settings.subscription.sign_in_hint": "Đăng nhập bằng tài khoản Cherry để đăng ký gói và xem mức sử dụng tại đây",
   "settings.subscription.sign_in_usage": "Đăng nhập để xem mức sử dụng",
   "settings.subscription.signed_out": "Chưa đăng nhập",
+  "settings.subscription.status_load_failed": "Không thể tải trạng thái tài khoản",
+  "settings.subscription.status_load_failed_hint": "Bạn vẫn đang đăng nhập. Kiểm tra kết nối rồi thử lại.",
   "settings.subscription.subscribe": "Đăng ký",
   "settings.subscription.subscribe_hint": "Đăng ký gói trả phí để xem mức sử dụng hạn mức.",
   "settings.subscription.subscription_month_ends": "Kỳ hiện tại kết thúc vào {{time}}; hạn mức tiếp theo cần khoản thanh toán gia hạn đã xác minh.",

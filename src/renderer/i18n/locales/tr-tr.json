@@ -6681,6 +6681,8 @@
   "settings.subscription.sign_in_hint": "Bir plana abone olmak ve kullanımınızı burada görmek için Cherry hesabıyla giriş yapın",
   "settings.subscription.sign_in_usage": "Kullanımı görmek için giriş yapın",
   "settings.subscription.signed_out": "Giriş yapılmadı",
+  "settings.subscription.status_load_failed": "Hesap durumu yüklenemedi",
+  "settings.subscription.status_load_failed_hint": "Oturumunuz açık kalır. Bağlantınızı kontrol edip tekrar deneyin.",
   "settings.subscription.subscribe": "Abone ol",
   "settings.subscription.subscribe_hint": "Kota kullanımını görmek için ücretli bir plana abone olun.",
   "settings.subscription.subscription_month_ends": "Geçerli dönem {{time}} tarihinde sona erer; sonraki kota doğrulanmış bir yenileme ödemesi gerektirir.",

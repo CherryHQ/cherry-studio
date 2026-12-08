@@ -6681,6 +6681,8 @@
   "settings.subscription.sign_in_hint": "Inicia sesión con una cuenta de Cherry para suscribirte a un plan y ver aquí tu uso",
   "settings.subscription.sign_in_usage": "Inicia sesión para ver tu uso",
   "settings.subscription.signed_out": "Sin iniciar sesión",
+  "settings.subscription.status_load_failed": "No se pudo cargar el estado de la cuenta",
+  "settings.subscription.status_load_failed_hint": "Sigues con la sesión iniciada. Comprueba tu conexión e inténtalo de nuevo.",
   "settings.subscription.subscribe": "Suscribirse",
   "settings.subscription.subscribe_hint": "Suscríbete a un plan de pago para ver el uso de la cuota.",
   "settings.subscription.subscription_month_ends": "El periodo actual termina el {{time}}; la siguiente asignación requiere un pago de renovación verificado.",

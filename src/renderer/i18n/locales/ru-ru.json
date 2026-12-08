@@ -6761,6 +6761,8 @@
   "settings.subscription.sign_in_hint": "Войдите в аккаунт Cherry, чтобы оформить подписку и видеть здесь использование",
   "settings.subscription.sign_in_usage": "Войдите, чтобы увидеть использование",
   "settings.subscription.signed_out": "Вход не выполнен",
+  "settings.subscription.status_load_failed": "Не удалось загрузить состояние аккаунта",
+  "settings.subscription.status_load_failed_hint": "Вы остаетесь в системе. Проверьте подключение и повторите попытку.",
   "settings.subscription.subscribe": "Подписаться",
   "settings.subscription.subscribe_hint": "Оформите платный тариф, чтобы видеть использование квоты.",
   "settings.subscription.subscription_month_ends": "Текущий период заканчивается {{time}}; следующая квота начисляется после подтверждённой оплаты продления.",

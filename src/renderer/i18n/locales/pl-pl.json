@@ -6761,6 +6761,8 @@
   "settings.subscription.sign_in_hint": "Zaloguj się na konto Cherry, aby subskrybować plan i przeglądać tutaj swoje zużycie",
   "settings.subscription.sign_in_usage": "Zaloguj się, aby wyświetlić zużycie",
   "settings.subscription.signed_out": "Nie zalogowano",
+  "settings.subscription.status_load_failed": "Nie udało się załadować stanu konta",
+  "settings.subscription.status_load_failed_hint": "Pozostajesz zalogowany. Sprawdź połączenie i spróbuj ponownie.",
   "settings.subscription.subscribe": "Subskrybuj",
   "settings.subscription.subscribe_hint": "Subskrybuj płatny plan, aby wyświetlić wykorzystanie limitu.",
   "settings.subscription.subscription_month_ends": "Bieżący okres kończy się {{time}}; kolejny przydział wymaga potwierdzonej płatności za odnowienie.",

@@ -6685,6 +6685,8 @@
   "settings.subscription.sign_in_hint": "Conectează-te cu un cont Cherry pentru a te abona la un plan și a vedea aici utilizarea",
   "settings.subscription.sign_in_usage": "Conectează-te pentru a vedea utilizarea",
   "settings.subscription.signed_out": "Neconectat",
+  "settings.subscription.status_load_failed": "Starea contului nu a putut fi încărcată",
+  "settings.subscription.status_load_failed_hint": "Rămâneți conectat. Verificați conexiunea și încercați din nou.",
   "settings.subscription.subscribe": "Abonează-te",
   "settings.subscription.subscribe_hint": "Abonează-te la un plan plătit pentru a vedea utilizarea cotei.",
   "settings.subscription.subscription_month_ends": "Perioada curentă se încheie pe {{time}}; următoarea cotă necesită o plată de reînnoire confirmată.",

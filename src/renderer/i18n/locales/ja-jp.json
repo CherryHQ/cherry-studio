@@ -6681,6 +6681,8 @@
   "settings.subscription.sign_in_hint": "Cherry アカウントでログインすると、プランを購読してここで使用量を確認できます",
   "settings.subscription.sign_in_usage": "ログインすると使用量を確認できます",
   "settings.subscription.signed_out": "未ログイン",
+  "settings.subscription.status_load_failed": "アカウント状態を読み込めませんでした",
+  "settings.subscription.status_load_failed_hint": "サインイン状態は維持されます。接続を確認してもう一度お試しください。",
   "settings.subscription.subscribe": "登録",
   "settings.subscription.subscribe_hint": "有料プランに登録すると利用枠の使用状況を確認できます。",
   "settings.subscription.subscription_month_ends": "現在の期間は {{time}} に終了します。次の枠は更新の支払い確認後に付与されます。",

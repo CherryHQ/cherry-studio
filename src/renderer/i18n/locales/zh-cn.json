@@ -6681,6 +6681,8 @@
   "settings.subscription.sign_in_hint": "登录 Cherry 账号后可订阅套餐，并在这里查看用量",
   "settings.subscription.sign_in_usage": "登录后可查看用量",
   "settings.subscription.signed_out": "未登录",
+  "settings.subscription.status_load_failed": "无法加载账户状态",
+  "settings.subscription.status_load_failed_hint": "您仍处于登录状态，请检查网络后重试。",
   "settings.subscription.subscribe": "订阅",
   "settings.subscription.subscribe_hint": "订阅付费套餐后可查看额度用量。",
   "settings.subscription.subscription_month_ends": "本期至 {{time}}；下期付款确认后获得新额度。",

@@ -6681,6 +6681,8 @@
   "settings.subscription.sign_in_hint": "เข้าสู่ระบบด้วยบัญชี Cherry เพื่อสมัครแพ็กเกจและดูการใช้งานได้ที่นี่",
   "settings.subscription.sign_in_usage": "เข้าสู่ระบบเพื่อดูการใช้งาน",
   "settings.subscription.signed_out": "ยังไม่ได้เข้าสู่ระบบ",
+  "settings.subscription.status_load_failed": "ไม่สามารถโหลดสถานะบัญชีได้",
+  "settings.subscription.status_load_failed_hint": "คุณยังคงลงชื่อเข้าใช้อยู่ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",
   "settings.subscription.subscribe": "สมัครสมาชิก",
   "settings.subscription.subscribe_hint": "สมัครแพ็กเกจแบบเสียเงินเพื่อดูการใช้โควตา",
   "settings.subscription.subscription_month_ends": "รอบปัจจุบันสิ้นสุด {{time}} โควตาถัดไปจะได้รับหลังยืนยันการชำระเงินต่ออายุ",

@@ -21,7 +21,8 @@ const { requestMock, session, receiptFixture } = vi.hoisted(() => ({
     status: null as CherryCloudStatus | null,
     loadState: 'ready',
     login: vi.fn(),
-    cancelLogin: vi.fn()
+    cancelLogin: vi.fn(),
+    reload: vi.fn()
   }
 }))
 
@@ -31,6 +32,7 @@ vi.mock('@renderer/hooks/useCherryAccountSession', () => ({
     loadState: session.loadState,
     login: session.login,
     cancelLogin: session.cancelLogin,
+    reload: session.reload,
     isAuthorizing: session.status?.phase === 'authorizing',
     isCancellingLogin: false
   })
@@ -267,6 +269,21 @@ describe('SubscriptionSettings', () => {
     expect(await screen.findByText('settings.subscription.load_failed')).toBeInTheDocument()
     expect(screen.queryByText('settings.subscription.no_plan')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'settings.subscription.subscribe' })).not.toBeInTheDocument()
+  })
+
+  it('shows a retryable error, not the signed-out state, when the account status fails to load', async () => {
+    session.status = null
+    session.loadState = 'error'
+    renderSettings()
+
+    expect(screen.getAllByText('settings.subscription.status_load_failed')).toHaveLength(2)
+    expect(screen.queryByText('settings.subscription.signed_out')).not.toBeInTheDocument()
+    expect(screen.queryByText('settings.subscription.sign_in_hint')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'settings.subscription.sign_in' })).not.toBeInTheDocument()
+    expect(screen.queryByText('settings.subscription.sign_in_usage')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(session.reload).toHaveBeenCalledTimes(1)
   })
 
   it('does not offer sign-in before the session status is known', () => {

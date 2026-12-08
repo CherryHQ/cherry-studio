@@ -6681,6 +6681,8 @@
   "settings.subscription.sign_in_hint": "Cherry 계정으로 로그인하여 요금제를 구독하고 여기서 사용량을 확인하세요",
   "settings.subscription.sign_in_usage": "사용량을 보려면 로그인하세요",
   "settings.subscription.signed_out": "로그인되지 않음",
+  "settings.subscription.status_load_failed": "계정 상태를 불러오지 못했습니다",
+  "settings.subscription.status_load_failed_hint": "로그인 상태는 유지됩니다. 연결을 확인하고 다시 시도하세요.",
   "settings.subscription.subscribe": "구독",
   "settings.subscription.subscribe_hint": "할당량 사용량을 보려면 유료 요금제를 구독하세요.",
   "settings.subscription.subscription_month_ends": "현재 기간은 {{time}}에 종료됩니다. 다음 할당량을 받으려면 갱신 결제가 확인되어야 합니다.",

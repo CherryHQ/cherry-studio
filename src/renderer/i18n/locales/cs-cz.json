@@ -6685,6 +6685,8 @@
   "settings.subscription.sign_in_hint": "Přihlaste se k účtu Cherry a můžete si předplatit tarif a zobrazit zde své využití",
   "settings.subscription.sign_in_usage": "Pro zobrazení využití se přihlaste",
   "settings.subscription.signed_out": "Nepřihlášeno",
+  "settings.subscription.status_load_failed": "Nepodařilo se načíst stav účtu",
+  "settings.subscription.status_load_failed_hint": "Zůstáváte přihlášeni. Zkontrolujte připojení a zkuste to znovu.",
   "settings.subscription.subscribe": "Předplatit",
   "settings.subscription.subscribe_hint": "Předplaťte si placený tarif a zobrazte využití kvóty.",
   "settings.subscription.subscription_month_ends": "Aktuální období končí {{time}}; nová kvóta vyžaduje ověřenou platbu za obnovení.",

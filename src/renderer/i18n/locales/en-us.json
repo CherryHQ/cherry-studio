@@ -6681,6 +6681,8 @@
   "settings.subscription.sign_in_hint": "Sign in with a Cherry account to subscribe to a plan and see your usage here",
   "settings.subscription.sign_in_usage": "Sign in to view usage",
   "settings.subscription.signed_out": "Not signed in",
+  "settings.subscription.status_load_failed": "Unable to load account status",
+  "settings.subscription.status_load_failed_hint": "You stay signed in. Check your connection and try again.",
   "settings.subscription.subscribe": "Subscribe",
   "settings.subscription.subscribe_hint": "Subscribe to a paid plan to view quota usage.",
   "settings.subscription.subscription_month_ends": "Current period ends {{time}}; the next allowance requires a verified renewal payment.",

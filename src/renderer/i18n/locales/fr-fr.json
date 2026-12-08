@@ -6681,6 +6681,8 @@
   "settings.subscription.sign_in_hint": "Connectez-vous avec un compte Cherry pour souscrire un forfait et consulter votre utilisation ici",
   "settings.subscription.sign_in_usage": "Connectez-vous pour consulter votre utilisation",
   "settings.subscription.signed_out": "Non connecté",
+  "settings.subscription.status_load_failed": "Impossible de charger l'état du compte",
+  "settings.subscription.status_load_failed_hint": "Vous restez connecté. Vérifiez votre connexion et réessayez.",
   "settings.subscription.subscribe": "S’abonner",
   "settings.subscription.subscribe_hint": "Abonnez-vous à une offre payante pour voir l’utilisation du quota.",
   "settings.subscription.subscription_month_ends": "La période en cours se termine le {{time}} ; le prochain quota nécessite un paiement de renouvellement vérifié.",
