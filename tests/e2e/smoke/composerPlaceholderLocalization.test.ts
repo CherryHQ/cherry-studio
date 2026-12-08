@@ -1,5 +1,6 @@
 import enUs from '../../../src/renderer/i18n/locales/en-us.json'
 import zhCn from '../../../src/renderer/i18n/locales/zh-cn.json'
+import { CHERRY_SUPPORT_AGENT_ID } from '../../../src/shared/ai/builtinAgent'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { selectSidebarApp } from '../regression/navigation'
 import { expect, test } from './fixtures/electron.fixture'
@@ -13,6 +14,7 @@ test('localizes the empty Cherry Support composer after returning from Settings 
     await window.api.preference.set('app.privacy.policy_version', policyVersion)
     await window.api.preference.set('app.onboarding.provider_setup.status', 'skipped')
     await window.api.preference.set('app.language', 'en-US')
+    await window.api.preference.set('agent.session.position', 'right')
   }, LATEST_PRIVACY_POLICY_VERSION)
   await page.reload()
 
@@ -25,12 +27,11 @@ test('localizes the empty Cherry Support composer after returning from Settings 
   const key = 'agent.input.placeholder'
 
   await selectSidebarApp(page, 'Work')
-  const supportTab = activeTab.and(tabBar.getByRole('button', { name: 'Cherry Support', exact: true }))
-  if (!(await supportTab.isVisible())) {
-    await agentView.getByTestId('resource-entity-rail-row').getByText('Cherry Support', { exact: true }).click()
-  }
-  await expect(supportTab).toBeVisible()
-  const tabId = await supportTab.getAttribute('data-tab-id')
+  const supportRow = agentView.locator(`#resource-list-option-${CHERRY_SUPPORT_AGENT_ID}`)
+  if ((await supportRow.getAttribute('aria-selected')) !== 'true') await supportRow.click()
+  await expect(supportRow).toHaveAttribute('aria-selected', 'true')
+  await expect(activeTab).toBeVisible()
+  const tabId = await activeTab.getAttribute('data-tab-id')
   if (!tabId) throw new Error('Cherry Support tab is missing its ID')
   await expect(placeholder).toHaveAttribute('data-placeholder', enUs[key])
 
@@ -46,7 +47,7 @@ test('localizes the empty Cherry Support composer after returning from Settings 
     await expect(back).toBeVisible()
     await back.click()
 
-    await expect(supportTab).toHaveAttribute('data-tab-id', tabId)
+    await expect(activeTab).toHaveAttribute('data-tab-id', tabId)
     await expect(placeholder).toHaveAttribute('data-placeholder', catalog[key])
     const screenshot = testInfo.outputPath(`composer-placeholder-${language}.png`)
     await page.screenshot({ path: screenshot })
