@@ -864,6 +864,37 @@ describe('listModels — openAIFetcher (official OpenAI provider, audio/video fi
   })
 })
 
+describe('listModels — TopxAI chat discovery', () => {
+  it.each([{ id: 'topxai' }, { id: 'copied-provider', presetProviderId: 'topxai' }])(
+    'omits models restricted to other APIs for $id',
+    async (identity) => {
+      const provider = makeProvider({
+        ...identity,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.topxai.xyz/v1' }
+        }
+      })
+      aiSdkGetFromApiMock.mockResolvedValue({
+        value: {
+          data: [
+            { id: 'topx-preview', supported_endpoint_types: ['openai', 'openai-response', 'anthropic'] },
+            { id: 'topx-arc', supported_endpoint_types: ['anthropic', 'openai'] },
+            { id: 'topx-decision', supported_endpoint_types: ['systemone'] },
+            { id: 'topx-image', supported_endpoint_types: ['image-generation', 'image-edit', 'openai'] },
+            { id: 'topx-image-fast', supported_endpoint_types: ['openai', 'image-edit', 'image-generation'] },
+            { id: 'topx-video', supported_endpoint_types: ['video-generation'] },
+            { id: 'legacy-model' }
+          ]
+        }
+      })
+
+      const { models } = await listModels(provider)
+
+      expect(models.map((model) => model.apiModelId)).toEqual(['topx-preview', 'topx-arc', 'legacy-model'])
+    }
+  )
+})
+
 describe('listModels — anthropicFetcher (x-api-key + anthropic-version transport)', () => {
   function makeAnthropicProvider() {
     return makeProvider({

@@ -898,8 +898,8 @@
     }
   ],
   "providers": {
-    "version": "838dd44dfad6e333",
-    "count": 69,
+    "version": "7593e43c29f80b08",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -1084,6 +1084,10 @@
       {
         "id": "together",
         "name": "Together"
+      },
+      {
+        "id": "topxai",
+        "name": "TopxAI"
       },
       {
         "id": "fireworks",
