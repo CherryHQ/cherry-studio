@@ -432,7 +432,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       const message = composeGenUiMessage(props.message, form.fields, form.valueOf)
       return (
         <Button
-          className="w-fit"
+          className="w-fit shrink whitespace-normal"
           variant={BUTTON_VARIANT[props.variant]}
           disabled={!form.interactive || message === undefined}
           onClick={() => message !== undefined && form.send(message)}>
