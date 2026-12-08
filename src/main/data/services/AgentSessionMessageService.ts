@@ -74,7 +74,7 @@ import {
   type AgentSessionDeliveryStatus
 } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import { normalizeStoredMessagePart } from '@shared/ai/legacyPartNormalizer'
+import { normalizeStoredMessageParts } from '@shared/ai/legacyPartNormalizer'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
@@ -1155,7 +1155,7 @@ export class AgentSessionMessageService {
         .all()
       for (const part of parts) {
         const message = page.get(part.messageId)!
-        message.parts.push(normalizeStoredMessagePart(part.payload))
+        message.parts.push(part.payload)
         message.partIds.push(part.id)
       }
     }
@@ -2412,15 +2412,19 @@ export class AgentSessionMessageService {
     const hydratedRows = deferToolOutputs ? storedRows : hydrateAgentSessionMessageRowsTx(database, storedRows)
     return hydratedRows.map((row) => {
       const entity = this.rowToEntity(row)
-      if (deferToolOutputs && entity.role === 'assistant' && entity.data.parts) {
+      if (deferToolOutputs && entity.data.parts) {
+        const projected =
+          entity.role === 'assistant'
+            ? projectMessagePartsForRenderer(
+                entity.data.parts,
+                buildAgentSessionTopicId(sessionId),
+                entity.id,
+                row.partIds
+              )
+            : entity.data.parts
         entity.data = {
           ...entity.data,
-          parts: projectMessagePartsForRenderer(
-            entity.data.parts,
-            buildAgentSessionTopicId(sessionId),
-            entity.id,
-            row.partIds
-          )
+          parts: normalizeStoredMessageParts(projected)
         }
       }
       return {
@@ -2575,12 +2579,11 @@ export class AgentSessionMessageService {
   }
 
   private bindStoredPart(
-    rawPart: CherryMessagePart,
+    part: CherryMessagePart,
     topicId: string,
     messageId: string,
     partId: string
   ): CherryMessagePart {
-    const part = normalizeStoredMessagePart(rawPart)
     return isToolUIPart(part) &&
       (part.state === 'output-available' || part.state === 'output-error') &&
       isDeferredToolOutput(toolResultValue(part))

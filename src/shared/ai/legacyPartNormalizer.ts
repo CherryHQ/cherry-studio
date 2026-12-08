@@ -17,6 +17,7 @@ import {
 } from '@cherrystudio/agent-runtime/tools'
 import { projectBuiltinToolCall } from '@shared/ai/builtinToolAdapter'
 import { projectContentBlocksToStandardParts, projectContentBlockToStandardPart } from '@shared/ai/contentBlocks'
+import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { CherrySubagentMessageMeta } from '@shared/data/types/uiParts'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
@@ -186,6 +187,21 @@ function withCherryCallMeta(
   }
 }
 
+function omitOutput<T extends object>(value: T): T {
+  if (!('output' in value)) return value
+  const copy = { ...value }
+  delete (copy as { output?: unknown }).output
+  return copy
+}
+
+function stripRedundantCanonicalOutput(canonical: CanonicalToolCall): CanonicalToolCall {
+  const withoutOutput = omitOutput(canonical)
+  if (withoutOutput.kind === 'custom' && withoutOutput.fallback) {
+    return { ...withoutOutput, fallback: omitOutput(withoutOutput.fallback) }
+  }
+  return withoutOutput
+}
+
 function normalizeLegacyAcpContentPart<P>(record: Record<string, unknown>, original: P): P {
   if (!isPlainRecord(record.data)) return original
   const data = record.data
@@ -262,6 +278,7 @@ export function normalizeStoredMessagePart<P extends { type: string }>(part: P):
   const toolCallId = typeof record.toolCallId === 'string' ? record.toolCallId : 'tool'
   const state = typeof record.state === 'string' ? record.state : undefined
   const output = 'output' in record ? record.output : undefined
+  const safeOutput = isDeferredToolOutput(output) ? undefined : output
 
   // 1. Strip legacy localPermissionOptions from input into callProviderMetadata.cherry.approval
   let nextInput = record.input
@@ -283,8 +300,10 @@ export function normalizeStoredMessagePart<P extends { type: string }>(part: P):
   if (legacyAcp) {
     const status = legacyAcp.status ?? inferToolStatusFromPartState(state)
     const acpWithStatus: AcpToolCallState = { ...legacyAcp, ...(status && { status }) }
-    const effectiveOutput = output ?? (legacyAcp.resultField === 'content' ? legacyAcp.content : legacyAcp.rawOutput)
-    legacyCanonical = projectAcpToolCall(acpWithStatus, effectiveOutput)
+    const effectiveOutput =
+      safeOutput ?? (legacyAcp.resultField === 'content' ? legacyAcp.content : legacyAcp.rawOutput)
+    const projectedLegacy = projectAcpToolCall(acpWithStatus, effectiveOutput)
+    legacyCanonical = output !== undefined ? stripRedundantCanonicalOutput(projectedLegacy) : projectedLegacy
 
     if (legacyCanonical.kind === 'ask_user_question') {
       nextToolName = 'AskUserQuestion'
@@ -319,17 +338,20 @@ export function normalizeStoredMessagePart<P extends { type: string }>(part: P):
       rawName: 'Write',
       title: 'Write',
       filePath: nextInput.path,
-      content: nextInput.content,
-      ...(output !== undefined && { output })
+      content: nextInput.content
     }
   }
 
   // 3. Resolve or infer canonicalTool when not yet attached
   const existingCanonical = resolveExistingCanonicalTool(record)
+  const inferredCanonical =
+    existingCanonical || legacyCanonical
+      ? undefined
+      : inferCanonicalTool(toolCallId, nextToolName, state, nextInput, safeOutput, record.callProviderMetadata)
   const canonicalTool =
     existingCanonical ??
     legacyCanonical ??
-    inferCanonicalTool(toolCallId, nextToolName, state, nextInput, output, record.callProviderMetadata)
+    (inferredCanonical && output !== undefined ? stripRedundantCanonicalOutput(inferredCanonical) : inferredCanonical)
 
   const changedName = record.type === 'dynamic-tool' && nextToolName !== rawToolName
   const changedInput = nextInput !== record.input

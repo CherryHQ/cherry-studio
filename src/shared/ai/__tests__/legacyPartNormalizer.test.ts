@@ -245,6 +245,49 @@ describe('normalizeStoredMessagePart', () => {
     const second = normalizeStoredMessageParts([builtinPart as unknown as CherryMessagePart])
     expect(second[0]).toBe(builtinPart)
   })
+
+  it('never copies deferred or inline part.output into canonicalTool.output', () => {
+    const deferredRef = {
+      $deferredToolResult: {
+        topicId: 'agent-session:sess-1',
+        messageId: 'msg-1',
+        partId: 'part-1',
+        toolCallId: 'tc-deferred'
+      }
+    }
+    const deferredPart = normalizeStoredMessagePart({
+      type: 'dynamic-tool',
+      toolCallId: 'tc-deferred',
+      toolName: 'Read',
+      state: 'output-available',
+      input: { file_path: '/repo/large.txt' },
+      output: deferredRef
+    } as unknown as CherryMessagePart) as {
+      output: unknown
+      callProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } }
+    }
+    expect(deferredPart.output).toEqual(deferredRef)
+    expect(deferredPart.callProviderMetadata?.cherry?.canonicalTool).toMatchObject({
+      kind: 'read',
+      filePath: '/repo/large.txt'
+    })
+    expect(deferredPart.callProviderMetadata?.cherry?.canonicalTool).not.toHaveProperty('output')
+
+    const largeText = 'x'.repeat(40_000)
+    const oversizedPart = normalizeStoredMessagePart({
+      type: 'dynamic-tool',
+      toolCallId: 'tc-large',
+      toolName: 'Read',
+      state: 'output-available',
+      input: { file_path: '/repo/big.txt' },
+      output: { content: largeText }
+    } as unknown as CherryMessagePart) as {
+      output: unknown
+      callProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } }
+    }
+    expect(oversizedPart.output).toEqual({ content: largeText })
+    expect(oversizedPart.callProviderMetadata?.cherry?.canonicalTool).not.toHaveProperty('output')
+  })
 })
 
 describe('updatedPartValue part-tool-terminal', () => {

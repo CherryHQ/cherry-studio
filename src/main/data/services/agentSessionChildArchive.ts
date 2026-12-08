@@ -4,6 +4,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { projectMessagePartForRenderer } from '@main/utils/messageOutputProjection'
 import type { AgentChildView } from '@shared/ai/agentChildProjection'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { normalizeStoredMessageParts } from '@shared/ai/legacyPartNormalizer'
 import type { DeferredToolResultRef } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
@@ -51,8 +52,13 @@ export function readChildPage(context: NonNullable<ReturnType<typeof contexts.ch
     context.id,
     page.items.map((row) => row.id)
   )
+  const view = archiveView(context, page.items, composition, context.canSubmit, diagnostic)
   return {
-    ...archiveView(context, page.items, composition, context.canSubmit, diagnostic),
+    ...view,
+    messages: view.messages.map((message) => {
+      const parts = normalizeStoredMessageParts(message.parts)
+      return parts === message.parts ? message : { ...message, parts }
+    }),
     olderCursor: page.nextCursor
   }
 }

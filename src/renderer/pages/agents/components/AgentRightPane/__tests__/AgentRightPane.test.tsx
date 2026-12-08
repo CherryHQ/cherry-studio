@@ -30,6 +30,7 @@ import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
+import { normalizeStoredMessagePart } from '@shared/ai/legacyPartNormalizer'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { ComputerUseControl } from '@shared/ipc/schemas/computerUse'
 import type { EventPayload } from '@shared/ipc/types'
@@ -2922,7 +2923,7 @@ describe('AgentRightPane', () => {
   })
 
   it('shows a dsh todo_write snapshot in the floating task capsule', () => {
-    const todoPart = {
+    const todoPart = normalizeStoredMessagePart({
       type: 'dynamic-tool',
       toolCallId: 'dsh-todos-1',
       toolName: 'todo_write',
@@ -2936,7 +2937,7 @@ describe('AgentRightPane', () => {
       callProviderMetadata: {
         cherry: { transport: 'dsh-agent', tool: { type: 'builtin', name: 'todo_write' } }
       }
-    } as unknown as CherryMessagePart
+    } as unknown as CherryMessagePart)
     const messages = [
       { id: 'm1', role: 'assistant', parts: [todoPart], metadata: { status: 'pending' } }
     ] as CherryUIMessage[]

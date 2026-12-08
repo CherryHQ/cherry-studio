@@ -1,3 +1,4 @@
+import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import type { DynamicToolUIPart, ProviderMetadata, ToolUIPart, UIDataTypes, UIMessagePart, UITools } from 'ai'
 import { getToolName, isToolUIPart } from 'ai'
 
@@ -300,6 +301,8 @@ function hasCherryTransport(metadata: ProviderMetadata | undefined): boolean {
 function resolveToolType(part: ToolResponsePart, toolName: string, metadata?: ToolMetadata): ToolType {
   if (isMetaToolName(toolName)) return 'builtin'
   if (metadata?.type === 'mcp') return 'mcp'
+  if (metadata?.type === 'provider') return 'provider'
+  if (parseFunctionCallToolName(toolName)) return 'mcp'
   if (toolPartWasProviderExecuted(part)) return 'provider'
   if (
     toolName === WEB_SEARCH_TOOL_NAME ||
@@ -311,7 +314,6 @@ function resolveToolType(part: ToolResponsePart, toolName: string, metadata?: To
   const canonical = extractCanonicalTool(part)
   if (canonical && canonical.kind !== 'custom') return 'provider'
   if (canonical) return 'builtin'
-  if (parseFunctionCallToolName(toolName)) return 'mcp'
   if (hasProviderMetadata(part, 'claude-code') || hasCherryTransport(part.callProviderMetadata)) return 'provider'
   if (metadata?.type) return metadata.type
   if (part.type === 'dynamic-tool' && isLegacyAgentToolName(toolName)) return 'provider'
@@ -400,13 +402,23 @@ export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: 
       : undefined
 
   if (toolType === 'mcp') {
+    const piResult = toolPart.state === 'output-error' ? toolPart.resultProviderMetadata?.pi?.result : toolPart.output
+    const isPi = toolPart.callProviderMetadata?.cherry?.transport === 'pi-agent' || hasProviderMetadata(toolPart, 'pi')
+    // Pi stores results with non-text blocks (e.g. a QR image) as a bare content array.
+    const mcpResult = CallToolResultSchema.safeParse(
+      isPi && isRecord(piResult)
+        ? piResult.structuredContent
+        : isPi && Array.isArray(piResult)
+          ? { content: piResult }
+          : undefined
+    )
     const tool = buildMcpToolDescriptor(toolName, metadata)
     const mcpResponse: McpToolResponse = {
       id: toolCallId,
       tool,
       arguments: (canonicalAskArgs ?? toolPart.input) as McpToolResponse['arguments'],
       status,
-      response,
+      response: mcpResult.success ? mcpResult.data : response,
       ...(approval ? { approval } : {}),
       ...(canonicalTool ? { canonicalTool } : {}),
       ...(approvalPrompt ? { approvalPrompt } : {}),

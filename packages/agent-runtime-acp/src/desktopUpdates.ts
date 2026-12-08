@@ -312,10 +312,10 @@ export function bindDesktopUpdates(
           ...(content != null && { content }),
           ...(locations != null && { locations }),
           ...(rawInput != null && { rawInput }),
-          ...(rawOutput != null && { rawOutput }),
-          ...(_meta != null && { _meta })
+          ...(rawOutput != null && { rawOutput })
         }
         const hasTimelineFields = Object.keys(patch).length > 0
+        if (_meta != null) patch._meta = _meta
         if (update.sessionUpdate === 'tool_call' || hasTimelineFields) {
           if (status === 'completed' || status === 'failed') trackedTools.delete(update.toolCallId)
           else if (activeTurn) trackedTools.add(update.toolCallId)
