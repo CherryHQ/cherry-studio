@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-09-gateway-mcp-readonly.md
+2026-12-09-gateway-mcp-readonly.md: 5855ebb87902ce46d4a606749599b8c33f9e75f4
+2026-12-09-gateway-mcp-readonly.zh.md: f6a65f920e258efd6054438fa4cdba03611c0e7b
