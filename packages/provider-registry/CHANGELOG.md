@@ -1,5 +1,13 @@
 # @cherrystudio/provider-registry
 
+## 0.10.1
+
+### Patch Changes
+
+- [#26854](https://github.com/CherryHQ/cherry-studio/pull/26854) [`dad6ff5`](https://github.com/CherryHQ/cherry-studio/commit/dad6ff57e7609ddfe1cda2677743fb7304100994) Thanks [@JoursBleu](https://github.com/JoursBleu)! - Point the AMD GPU Cloud API key and model list links at AMD's sign-in page with the Cherry Studio channel code, so new accounts are attributed to Cherry Studio.
+
+- [#26873](https://github.com/CherryHQ/cherry-studio/pull/26873) [`ef03304`](https://github.com/CherryHQ/cherry-studio/commit/ef033047ef4793510d921b3bb6fb7f922c712abc) Thanks [@JoursBleu](https://github.com/JoursBleu)! - Describe AMD GPU Cloud models by the context windows, output limits and input types of AMD's deployments, add Qwen4 35B-A3B and three MiniCPM models, and drop mappings for models AMD no longer serves.
+
 ## 0.10.0
 
 ### Minor Changes
