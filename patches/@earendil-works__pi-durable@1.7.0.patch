@@ -27,10 +27,32 @@ index 63eaa89..376e586 100644
  //# sourceMappingURL=entries.d.ts.map
 \ No newline at end of file
 diff --git a/dist/harness/agent.js b/dist/harness/agent.js
-index a7c25db..8f27884 100644
+index a7c25db..29be829 100644
 --- a/dist/harness/agent.js
 +++ b/dist/harness/agent.js
-@@ -243,6 +243,12 @@ report) {
+@@ -150,7 +150,7 @@ function compactionSettings(settings) {
+     return { ...compactionFields(policy), modelOverrides: Object.fromEntries(overrides) };
+ }
+ const TOKEN_FIELDS = ["reserveTokens", "keepRecentTokens", "backgroundTokens"];
+-/** The set fields of `policy`; throws a `RangeError` for a token count that is not an integer `0` or more. */
++/** The set fields of `policy`; throws a `RangeError` for an invalid token count or percentage. */
+ function compactionFields(policy) {
+     const fields = policy.enabled === undefined ? {} : { enabled: policy.enabled };
+     for (const key of TOKEN_FIELDS) {
+@@ -162,6 +162,12 @@ function compactionFields(policy) {
+         }
+         fields[key] = value;
+     }
++    const value = policy.thresholdPercent;
++    if (value !== undefined) {
++        if (!(Number.isSafeInteger(value) && value >= 20 && value <= 100))
++            throw new RangeError(`compaction.thresholdPercent must be an integer 20 to 100, got ${String(value)}`);
++        fields.thresholdPercent = value;
++    }
+     return fields;
+ }
+ function isList(value) {
+@@ -243,6 +249,12 @@ report) {
                  applyWrap(sections, wrap.section, (section) => wrap.wrap(section), (section) => section.key, wrapReport);
          }
      }
@@ -44,7 +66,7 @@ index a7c25db..8f27884 100644
      const callableBy = (caller) => (tool) => tool.callers === undefined || tool.callers.includes(caller);
      const modelCallable = enabled.filter(callableBy("model"));
 diff --git a/dist/harness/compaction.d.ts b/dist/harness/compaction.d.ts
-index 02d9e3d..3f60647 100644
+index 02d9e3d..b7fc027 100644
 --- a/dist/harness/compaction.d.ts
 +++ b/dist/harness/compaction.d.ts
 @@ -4,6 +4,8 @@ import type { CompactionHooks, CompactionPolicy, CompactionReason, CompactionRes
@@ -56,11 +78,44 @@ index 02d9e3d..3f60647 100644
  };
  /** The pinned summarization request. */
  export type SummaryRequest = {
+@@ -43,6 +45,12 @@ export declare function createCompaction(tx: Tx, conversationId: ConversationId,
+  * beats the harness's model override, since turning compaction off for a conversation does not depend on the model.
+  */
+ export declare function compactionPolicy(settings: Settings, model: ModelRef, conversation: CompactionSettings | undefined): CompactionPolicy;
++export declare function compactionThresholds(contextWindow: number, policy: CompactionPolicy): {
++    readonly blocking: number;
++    readonly backgroundLead: number;
++    readonly keepRecent: number;
++    readonly displayedThreshold: number;
++};
+ /**
+  * Index in `view.entries` of the first entry a summary keeps, or `undefined` when there is nothing to compact
+  * (spec §8.7). Walks back from the tail until `keepRecentTokens` are kept, then cuts at the first candidate at or after
+@@ -57,6 +65,10 @@ export declare function summarizedMessages(view: ContextView, cut: number): Mess
+  * head marker, whose request included the marker, plus estimates of the messages after it; without one, estimates of
+  * every message.
+  */
++export declare function measureContext(view: ContextView, extra: readonly Message[]): {
++    readonly tokens: number;
++    readonly precision: "reported" | "estimated";
++};
+ export declare function estimateContext(view: ContextView, extra: readonly Message[]): number;
+ /**
+  * Messages as plain text, so the summarizer reads a transcript instead of continuing it. System messages are omitted.
 diff --git a/dist/harness/compaction.js b/dist/harness/compaction.js
-index c403297..dee66cf 100644
+index c403297..14c11d9 100644
 --- a/dist/harness/compaction.js
 +++ b/dist/harness/compaction.js
-@@ -75,6 +75,7 @@ export const CompactionTask = defineTask({
+@@ -68,13 +68,15 @@ export const CompactionTask = defineTask({
+                 return failNoModel(runtime, ref, context);
+             const policy = compactionPolicy(settings, ref, agent.compaction);
+             const view = await runtime.context(conversationId, context);
+-            const cut = selectCut(view, policy.keepRecentTokens);
++            const keepRecent = task.input.reason === "threshold" ? compactionThresholds(model.contextWindow, policy).keepRecent : policy.keepRecentTokens;
++            const cut = selectCut(view, keepRecent);
+             if (cut === undefined)
+                 return complete(runtime, context);
+             const firstKept = view.entries[cut].id;
              const { reason, instructions } = task.input;
              const compaction = {
                  reason,
@@ -68,7 +123,7 @@ index c403297..dee66cf 100644
                  entries: view.entries.slice(0, cut),
                  messages: summarizedMessages(view, cut),
                  firstKept,
-@@ -88,7 +89,7 @@ export const CompactionTask = defineTask({
+@@ -88,7 +90,7 @@ export const CompactionTask = defineTask({
              if (decision?.kind === "decline")
                  return complete(runtime, context);
              if (decision?.kind === "summary")
@@ -77,7 +132,7 @@ index c403297..dee66cf 100644
              const request = {
                  attempt: 1,
                  model: ref,
-@@ -130,6 +131,24 @@ export const CompactionTask = defineTask({
+@@ -130,6 +132,24 @@ export const CompactionTask = defineTask({
                  sessionId: await ensureProviderSessionId(runtime, context),
                  ...(thinkingLevel === "off" ? {} : { reasoning: thinkingLevel }),
              };
@@ -102,7 +157,7 @@ index c403297..dee66cf 100644
              const message = await runtime.models.completeSimple(model, { messages }, options);
              // An abort mark or close: the abort invocation or the reopened task handles the committed state.
              runtime.signal.throwIfAborted();
-@@ -140,8 +159,12 @@ export const CompactionTask = defineTask({
+@@ -140,8 +160,12 @@ export const CompactionTask = defineTask({
                  policy.enabled &&
                  attempt <= policy.maxRetries;
              const until = retry ? runtime.now() + retryDelayMs(policy, attempt) : 0;
@@ -115,7 +170,7 @@ index c403297..dee66cf 100644
                  const live = await tx.doc(LiveDoc, runtime.conversationId);
                  if (summary !== undefined)
                      return placeSummary(tx, runtime, current, live, firstKept, summary);
-@@ -192,9 +215,10 @@ export const CompactionTask = defineTask({
+@@ -192,9 +216,10 @@ export const CompactionTask = defineTask({
  export async function createCompaction(tx, conversationId, input, owner) {
      const ownership = owner === undefined ? { kind: "conversation" } : { kind: "task", taskId: owner };
      const background = owner === undefined && input.reason !== "manual";
@@ -128,7 +183,86 @@ index c403297..dee66cf 100644
      return taskId;
  }
  /**
-@@ -377,8 +401,8 @@ function truncate(text, maxChars) {
+@@ -203,6 +228,13 @@ export async function createCompaction(tx, conversationId, input, owner) {
+  * and the conversation beats the harness at the same level. The exception: the conversation's own `enabled: false` also
+  * beats the harness's model override, since turning compaction off for a conversation does not depend on the model.
+  */
++function validateThresholdPercent(value) {
++    if (value === undefined)
++        return undefined;
++    if (!(Number.isSafeInteger(value) && value >= 20 && value <= 100))
++        throw new RangeError(`compaction.thresholdPercent must be an integer 20 to 100, got ${String(value)}`);
++    return value;
++}
+ export function compactionPolicy(settings, model, conversation) {
+     const key = `${model.provider}/${model.modelId}`;
+     const { modelOverrides, ...harness } = settings.compaction;
+@@ -213,11 +245,31 @@ export function compactionPolicy(settings, model, conversation) {
+         conversation,
+     ];
+     const field = (name) => layers.find((layer) => layer?.[name] !== undefined)?.[name] ?? harness[name];
++    const thresholdPercent = validateThresholdPercent(field("thresholdPercent"));
+     return {
+         enabled: conversationModel?.enabled ?? (conversation?.enabled === false ? false : field("enabled")),
+         reserveTokens: field("reserveTokens"),
+         keepRecentTokens: field("keepRecentTokens"),
+         backgroundTokens: field("backgroundTokens"),
++        ...(thresholdPercent === undefined ? {} : { thresholdPercent }),
++    };
++}
++export function compactionThresholds(contextWindow, policy) {
++    const reserveBlocking = contextWindow - policy.reserveTokens;
++    if (policy.thresholdPercent === undefined || contextWindow <= policy.reserveTokens) {
++        return {
++            blocking: reserveBlocking,
++            backgroundLead: policy.backgroundTokens,
++            keepRecent: policy.keepRecentTokens,
++            displayedThreshold: Math.max(0, reserveBlocking),
++        };
++    }
++    const blocking = Math.min(Math.floor((contextWindow * policy.thresholdPercent) / 100), reserveBlocking);
++    return {
++        blocking,
++        backgroundLead: Math.min(policy.backgroundTokens, Math.floor(blocking / 10)),
++        keepRecent: Math.min(policy.keepRecentTokens, Math.floor(blocking / 2)),
++        displayedThreshold: Math.max(0, blocking),
+     };
+ }
+ /**
+@@ -287,7 +339,7 @@ export function summarizedMessages(view, cut) {
+  * head marker, whose request included the marker, plus estimates of the messages after it; without one, estimates of
+  * every message.
+  */
+-export function estimateContext(view, extra) {
++export function measureContext(view, extra) {
+     let measured;
+     const after = view.head?.id ?? Number.NEGATIVE_INFINITY;
+     for (let index = view.entries.length - 1; index >= 0 && measured === undefined; index--) {
+@@ -295,13 +347,20 @@ export function estimateContext(view, extra) {
+             continue;
+         measured = view.contributions[index].findLast((message) => message.role === "assistant" && calculateContextTokens(message.usage) > 0);
+     }
+-    const from = measured === undefined ? 0 : view.messages.lastIndexOf(measured) + 1;
+-    let tokens = measured === undefined ? 0 : calculateContextTokens(measured.usage);
++    const measuredIndex = measured === undefined ? -1 : view.messages.lastIndexOf(measured);
++    const from = measuredIndex < 0 ? 0 : measuredIndex + 1;
++    let tokens = measuredIndex < 0 ? 0 : calculateContextTokens(measured.usage);
+     for (const message of view.messages.slice(from))
+         tokens += estimateMessageTokens(message);
+     for (const message of extra)
+         tokens += estimateMessageTokens(message);
+-    return tokens;
++    return {
++        tokens,
++        precision: measuredIndex >= 0 && from === view.messages.length && extra.length === 0 ? "reported" : "estimated",
++    };
++}
++export function estimateContext(view, extra) {
++    return measureContext(view, extra).tokens;
+ }
+ /** The summary of a clean `stop` with text and no tool call; anything else is not a summary. */
+ function summaryText(message) {
+@@ -377,8 +436,8 @@ function truncate(text, maxChars) {
      return `${text.slice(0, maxChars)}\n\n[... ${text.length - maxChars} more characters truncated]`;
  }
  /** Place a summary supplied by a hook in its own commit. */
@@ -139,7 +273,7 @@ index c403297..dee66cf 100644
  }
  /**
   * Place the summary entry and complete (spec §8.7). A blocking compaction, owned by its generation, appends it: the
-@@ -386,7 +410,7 @@ async function place(runtime, firstKept, summary, context) {
+@@ -386,7 +445,7 @@ async function place(runtime, firstKept, summary, context) {
   * idle, otherwise at the next boundary, or settled `stale`.
   * REMINDER: nothing else may append to a busy conversation, so every non-blocking summary goes through admission.
   */
@@ -148,7 +282,7 @@ index c403297..dee66cf 100644
      removeCompactionStatus(live, runtime.taskId);
      delete live.compactionFailure;
      const text = `${SUMMARY_PREFIX}${summary}${SUMMARY_SUFFIX}`;
-@@ -394,7 +418,7 @@ async function placeSummary(tx, runtime, current, live, firstKept, summary) {
+@@ -394,7 +453,7 @@ async function placeSummary(tx, runtime, current, live, firstKept, summary) {
          kind: CompactionEntry.kind,
          head: firstKept,
          model: [{ role: "user", content: [{ type: "text", text }], timestamp: runtime.now() }],
@@ -192,9 +326,18 @@ index ed1f22b..ad46d12 100644
      until: number;
      /**
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index cb9461c..d9121e5 100644
+index cb9461c..bc7d6fb 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
+@@ -5,7 +5,7 @@ import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
+ import { AssistantEntry, ResetEntry, SystemEntry, UserEntry } from "../entries.js";
+ import { defineTask } from "../tasks.js";
+ import { addTools, agentHooks, sectionExtension } from "./agent.js";
+-import { compactionPolicy, createCompaction, estimateContext, selectCut } from "./compaction.js";
++import { compactionPolicy, compactionThresholds, createCompaction, estimateContext, selectCut } from "./compaction.js";
+ import { applyBoundary, hasQueuedReset, prepareBoundary, withdrawQueuedInputs } from "./inbox.js";
+ import { cutOffCount, cutOffTooOften, endRun, LiveDoc, PROGRESS_COMMIT, salvageable, } from "./live.js";
+ import { PartialChanges } from "./partial-changes.js";
 @@ -48,7 +48,7 @@ export const GenerationTask = defineTask({
              const resolved = model === undefined ? undefined : runtime.models.getModel(model.provider, model.modelId);
              if (model === undefined || resolved === undefined)
@@ -267,6 +410,29 @@ index cb9461c..d9121e5 100644
              }, context);
          },
          /** After the sleep until `pollAt`; a run before it (an early wake, or a record of an earlier version) sleeps again. */
+@@ -345,17 +347,17 @@ function createToolTask(tx, runtime, assistant, callId, unoffered) {
+ }
+ /**
+  * Which threshold compaction preparation starts before its request (spec §8.3): `blocking` above
+- * `contextWindow - reserveTokens`, `background` above the background threshold, and only when range selection finds a
++ * the blocking threshold, `background` above the background threshold, and only when range selection finds a
+  * cut. The caller starts a background one only while no compaction is listed.
+  */
+ function thresholdCompaction(view, planned, contextWindow, policy) {
+     if (!policy.enabled || contextWindow <= 0)
+         return undefined;
+     const tokens = estimateContext(view, planned.flatMap((entry) => entry.model ?? []));
+-    const blocking = contextWindow - policy.reserveTokens;
+-    const background = blocking - policy.backgroundTokens;
+-    const over = tokens > blocking ? "blocking" : policy.backgroundTokens > 0 && tokens > background ? "background" : undefined;
+-    if (over === undefined || selectCut(view, policy.keepRecentTokens) === undefined)
++    const { blocking, backgroundLead, keepRecent } = compactionThresholds(contextWindow, policy);
++    const background = blocking - backgroundLead;
++    const over = tokens > blocking ? "blocking" : backgroundLead > 0 && tokens > background ? "background" : undefined;
++    if (over === undefined || selectCut(view, keepRecent) === undefined)
+         return undefined;
+     return over;
+ }
 @@ -391,7 +393,7 @@ async function failModelError(runtime, text, context) {
  async function interrupted(runtime, checkpoint, context) {
      const { attempt, compacted } = checkpoint;
@@ -397,7 +563,7 @@ index cb9461c..d9121e5 100644
  //# sourceMappingURL=generation.js.map
 \ No newline at end of file
 diff --git a/dist/harness/harness.js b/dist/harness/harness.js
-index 0d2d784..b861192 100644
+index 0d2d784..6f55f9a 100644
 --- a/dist/harness/harness.js
 +++ b/dist/harness/harness.js
 @@ -1,3 +1,4 @@
@@ -411,7 +577,7 @@ index 0d2d784..b861192 100644
  import { AgentDoc, configure, createAgent, resolveAgent, resolveSettings } from "./agent.js";
 -import { createCompaction } from "./compaction.js";
 -import { readContext } from "./context.js";
-+import { compactionPolicy, createCompaction, estimateContext } from "./compaction.js";
++import { compactionPolicy, compactionThresholds, createCompaction, measureContext } from "./compaction.js";
 +import { readContext, readContextFrom } from "./context.js";
  import { InboxDoc, withdrawAbortedInputs } from "./inbox.js";
  import { LIMITS_RESTARTS, LiveDoc, settleSchedulerOutcome } from "./live.js";
@@ -436,7 +602,7 @@ index 0d2d784..b861192 100644
      }
      async reset(handoff, context) {
          const model = handoff === undefined
-@@ -63,6 +68,35 @@ class ConversationImpl {
+@@ -63,6 +68,37 @@ class ConversationImpl {
      context(context, options) {
          return readContext(this.#host.harness, this.#host.storage, this.id, context, options?.at);
      }
@@ -459,12 +625,14 @@ index 0d2d784..b861192 100644
 +        if (JSON.stringify(before) !== JSON.stringify(after)) return undefined;
 +        this.#contextRange = range;
 +        const policy = compactionPolicy(this.#host.settings(), before.model, before.compaction);
++        const { tokens, precision } = measureContext(view, []);
 +        return {
 +            model: before.model,
 +            revision: JSON.stringify([range?.bounds.head?.id, range?.bounds.tail, before, policy]),
 +            contextWindow: model.contextWindow,
-+            tokens: estimateContext(view, []),
-+            ...(policy.enabled ? { compactionThreshold: Math.max(0, model.contextWindow - policy.reserveTokens) } : {}),
++            tokens,
++            precision,
++            ...(policy.enabled ? { compactionThreshold: compactionThresholds(model.contextWindow, policy).displayedThreshold } : {}),
 +            messages: view.messages,
 +            deferred: [...before.deferred, ...before.callable.filter(tool => !before.tools.some(loaded => loaded.name === tool.name) && !before.deferred.some(deferred => deferred.name === tool.name))],
 +        };
@@ -472,7 +640,7 @@ index 0d2d784..b861192 100644
      entries(query, limit, cursor, context) {
          const scan = conversationEntries(this.id, query);
          return this.#host.harness.readOnLine((storage) => storage.scanEntries(scan, limit, cursor, context));
-@@ -70,6 +104,12 @@ class ConversationImpl {
+@@ -70,6 +106,12 @@ class ConversationImpl {
      fork(at, options, context) {
          return this.#host.create({ kind: "fork", parentId: this.id, at, ownership: options.ownership }, options, context);
      }
@@ -485,7 +653,7 @@ index 0d2d784..b861192 100644
      async abort(context, options) {
          this.#host.tasks.resume();
          return this.#host.tasks.abortConversation(this.id, options?.background === true, context);
-@@ -120,12 +160,13 @@ class HarnessImpl extends SessionImpl {
+@@ -120,12 +162,13 @@ class HarnessImpl extends SessionImpl {
          this.#report = report;
          this.#hostSettings = hostSettings;
          const settings = () => resolveSettings(hostSettings());
@@ -500,7 +668,7 @@ index 0d2d784..b861192 100644
              agent: (id, snapshot, callContext) => this.resolveAgent(id, snapshot, callContext),
              settings,
              env: (id, callContext) => this.buildEnv(id, callContext),
-@@ -157,6 +198,8 @@ class HarnessImpl extends SessionImpl {
+@@ -157,6 +200,8 @@ class HarnessImpl extends SessionImpl {
              tasks: this.#tasks,
              submissions: this.#submissions,
              views: new ConversationViews(this),
@@ -531,9 +699,17 @@ index b263cfb..90dd244 100644
  };
  export declare const InboxDoc: import("../types.ts").ConversationDocToken<InboxState>;
 diff --git a/dist/harness/inbox.js b/dist/harness/inbox.js
-index 35d2c0b..5812ab0 100644
+index 35d2c0b..6e2c927 100644
 --- a/dist/harness/inbox.js
 +++ b/dist/harness/inbox.js
+@@ -1,6 +1,6 @@
+ import { copyJson } from "@earendil-works/chord/json";
+ import { defineDoc } from "../documents.js";
+-import { UserEntry } from "../entries.js";
++import { CompactionEntry, UserEntry } from "../entries.js";
+ export const InboxDoc = defineDoc({
+     kind: "pi.inbox",
+     version: 1,
 @@ -38,11 +38,25 @@ export async function applyBoundary(tx, boundary, at, now) {
      const reset = hasQueuedReset(items);
      const final = at === "final" || reset;
@@ -563,7 +739,19 @@ index 35d2c0b..5812ab0 100644
      users.sort((a, b) => a - b);
      // `appendEntry()` copies the drafts' values; the items are removed only afterwards.
      let first;
-@@ -101,10 +115,13 @@ export function isStale(boundary, entry) {
+@@ -95,16 +109,23 @@ export function isDisplayOnly(entry) {
+ export function hasQueuedReset(items) {
+     return items.some((item) => item.mode === "write" && item.entry.head === "self");
+ }
+-/** Whether a head write targets an entry before the active range, so placing it would bring back cut history. */
++/** Whether a head write targets an entry before the active range, or a threshold compaction duplicates the active cut. */
+ export function isStale(boundary, entry) {
+-    return typeof entry.head === "number" && boundary.head !== undefined && entry.head < boundary.head;
++    if (typeof entry.head !== "number" || boundary.head === undefined)
++        return false;
++    if (entry.head < boundary.head)
++        return true;
++    return entry.head === boundary.head && CompactionEntry.is(entry) && entry.data?.reason === "threshold";
  }
  /** Remove a withdrawn submission's item; the caller settles the submission. */
  export async function removeInboxItem(tx, conversationId, id) {
@@ -578,7 +766,7 @@ index 35d2c0b..5812ab0 100644
  }
  /**
   * Withdraw the queued inputs of a conversation as `Conversation.abort()` and abort cascades do: each settles
-@@ -123,10 +140,10 @@ export function withdrawQueuedInputs(tx, conversationId, reason) {
+@@ -123,10 +144,10 @@ export function withdrawQueuedInputs(tx, conversationId, reason) {
  }
  /** Settle and remove the queued inputs `withdraws` selects, keeping the order of the items that stay. */
  async function withdrawInputs(tx, conversationId, reason, withdraws) {
@@ -853,7 +1041,7 @@ index 83571ac..3665eea 100644
          toolName: call.name,
          content,
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index b122613..40473a7 100644
+index b122613..408e283 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
 @@ -1,3 +1,4 @@
@@ -946,7 +1134,16 @@ index b122613..40473a7 100644
      maxRetries: number;
      baseDelayMs: number;
      maxAgentDelayMs?: number;
-@@ -848,8 +868,20 @@ export type ContextView = {
+@@ -613,6 +633,8 @@ export type CompactionPolicy = {
+     keepRecentTokens: number;
+     /** Background compaction starts `backgroundTokens` below the blocking threshold; `0` disables it. */
+     backgroundTokens: number;
++    /** Integer 20–100, capping the blocking threshold at `floor(contextWindow * thresholdPercent / 100)`. */
++    thresholdPercent?: number;
+ };
+ /**
+  * Compaction settings of the harness (`HarnessSettings.compaction`) or of one conversation (`AgentState.compaction`).
+@@ -848,8 +870,21 @@ export type ContextView = {
      readonly messages: readonly Message[];
  };
  /** Stateless handle for one conversation, bound to the Harness that returned it. Compare handles by `id`. */
@@ -955,6 +1152,7 @@ index b122613..40473a7 100644
 +    readonly revision: string;
 +    readonly contextWindow: number;
 +    readonly tokens: number;
++    readonly precision: "reported" | "estimated";
 +    readonly compactionThreshold?: number;
 +    readonly deferred: readonly ToolRegistration[];
 +    readonly messages: readonly Message[];
@@ -967,7 +1165,7 @@ index b122613..40473a7 100644
      /** Resolved with the current registry snapshot and settings. */
      agent(context: Context): Promise<Agent>;
      /** `configure()` in its own commit. */
-@@ -896,6 +928,10 @@ export interface Conversation {
+@@ -896,6 +931,10 @@ export interface Conversation {
      /** Fork-aware history of this conversation, newest first unless `query.order` is `ascending`. */
      entries(query: Omit<EntryQuery, "conversationId">, limit: number, cursor: Cursor | undefined, context: Context): Promise<Page<EntryRecord, Cursor>>;
      fork(at: EntryId, options: ConversationCreateOptions, context: Context): Promise<Conversation>;
@@ -978,7 +1176,7 @@ index b122613..40473a7 100644
      /**
       * Withdraw queued inputs (queued writes stay), mark every live non-background task of the ordinary ownership scope,
       * signal them, and resolve once the scope is idle. Background subtrees survive unless `background` is set.
-@@ -1124,6 +1160,10 @@ export interface ToolHooks {
+@@ -1124,6 +1163,10 @@ export interface ToolHooks {
  }
  /** Hooks of the built-in compaction task. */
  export interface CompactionHooks {
@@ -989,7 +1187,7 @@ index b122613..40473a7 100644
      /**
       * After range selection, before summarizing; the first decision wins. `entries` are the active entries the summary
       * replaces, the head marker first, and `messages` their model context, the summarizer's source; `firstKept` is the
-@@ -1131,6 +1171,7 @@ export interface CompactionHooks {
+@@ -1131,6 +1174,7 @@ export interface CompactionHooks {
       */
      beforeCompact(compaction: {
          readonly reason: CompactionReason;
@@ -997,7 +1195,7 @@ index b122613..40473a7 100644
          readonly entries: readonly EntryRecord[];
          readonly messages: readonly Message[];
          readonly firstKept: EntryId;
-@@ -1140,6 +1181,8 @@ export interface CompactionHooks {
+@@ -1140,6 +1184,8 @@ export interface CompactionHooks {
      } | {
          readonly kind: "summary";
          readonly summary: string;

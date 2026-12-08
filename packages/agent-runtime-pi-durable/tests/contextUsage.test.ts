@@ -1,7 +1,19 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
-import { createModels, fauxProvider } from '@earendil-works/pi-ai'
-import { Harness, MemoryStorage, createRegistry, type CompactionSettings } from '@earendil-works/pi-durable'
-import { expect, it } from 'vitest'
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai'
+import {
+  CompactionEntry,
+  Harness,
+  MemoryStorage,
+  createRegistry,
+  type CompactionSettings,
+  type ConversationId
+} from '@earendil-works/pi-durable'
+import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
+import { expect, it, onTestFinished } from 'vitest'
 
 import { readContextUsage } from '../src/contextUsage'
 
@@ -193,5 +205,106 @@ it('reflects conversation compaction overrides without changing sibling policies
     expect((await root.contextUsage(context))?.compactionThreshold).toBe(118_000)
   } finally {
     await native.close(context)
+  }
+})
+
+it('reports the latest tool-loop usage across SQLite reopen and estimates when contributions trail it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'durable-context-usage-'))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
+  const models = createModels()
+  models.setProvider(fauxProvider({ models: [{ id: 'faux-1', contextWindow: 1_048_576 }] }).provider)
+  const open = async () =>
+    Harness.open(
+      await openNodeSqliteStorage(join(dir, 'durable.db')),
+      {
+        models,
+        registry: createRegistry()
+      },
+      context
+    )
+  const measured = (totalTokens: number, tool = false) => {
+    const answer = fauxAssistantMessage(tool ? fauxToolCall('fixture', {}, { id: 'fixture' }) : 'Answer', {
+      stopReason: tool ? 'toolUse' : 'stop'
+    })
+    return { ...answer, usage: { ...answer.usage, totalTokens } }
+  }
+  const assertReported = { status: 'confirmed', value: { used: { tokens: 136_254, precision: 'reported' } } }
+  const native = await open()
+  let id: ConversationId
+  try {
+    const root = await native.createConversation(
+      {
+        ownership: { kind: 'ownerless' },
+        agent: { model: { provider: 'faux', modelId: 'faux-1' } }
+      },
+      context
+    )
+    id = root.id
+    await root.commit(async (tx) => {
+      await tx.appendEntry(root.id, { kind: 'pi.assistant', model: [measured(588_934, true)] })
+      await tx.appendEntry(root.id, {
+        kind: 'pi.tool-result',
+        model: [
+          {
+            role: 'toolResult',
+            toolCallId: 'fixture',
+            toolName: 'fixture',
+            isError: false,
+            timestamp: 1,
+            content: [{ type: 'text', text: 'result' }]
+          }
+        ]
+      })
+      await tx.appendEntry(root.id, { kind: 'pi.assistant', model: [measured(136_254)] })
+    }, context)
+    expect((await root.contextUsage(context))?.tokens).toBe(136_254)
+    expect(await readContextUsage(root)).toMatchObject(assertReported)
+  } finally {
+    await native.close(context)
+  }
+  const reopened = await open()
+  try {
+    const root = (await reopened.conversation(id, context))!
+    expect(await readContextUsage(root)).toMatchObject(assertReported)
+
+    const estimated = { status: 'confirmed', value: { used: { precision: 'estimated' } } }
+    await root.commit(async (tx) => {
+      await tx.appendEntry(root.id, { kind: 'pi.assistant', model: [measured(136_254, true)] })
+      await tx.appendEntry(root.id, {
+        kind: 'pi.tool-result',
+        model: [
+          {
+            role: 'toolResult',
+            toolCallId: 'fixture',
+            toolName: 'fixture',
+            isError: false,
+            timestamp: 3,
+            content: [{ type: 'text', text: 'Late tool result' }]
+          }
+        ]
+      })
+    }, context)
+    expect(await readContextUsage(root)).toMatchObject(estimated)
+    const kept = await root.commit(
+      (tx) =>
+        tx.appendEntry(root.id, { kind: 'pi.user', model: [{ role: 'user', content: 'Continue', timestamp: 2 }] }),
+      context
+    )
+    expect(await readContextUsage(root)).toMatchObject(estimated)
+    await root.commit(
+      (tx) =>
+        tx.appendEntry(root.id, {
+          kind: CompactionEntry.kind,
+          head: kept.id,
+          data: { reason: 'manual' },
+          model: [{ role: 'user', content: 'Compacted history', timestamp: 3 }]
+        }),
+      context
+    )
+    expect(await readContextUsage(root)).toMatchObject(estimated)
+    await root.commit((tx) => tx.appendEntry(root.id, { kind: 'pi.assistant', model: [measured(0)] }), context)
+    expect(await readContextUsage(root)).toMatchObject(estimated)
+  } finally {
+    await reopened.close(context)
   }
 })

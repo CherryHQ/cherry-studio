@@ -1,4 +1,5 @@
 import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai'
+import { CompactionEntry } from '@earendil-works/pi-durable'
 import type {
   ConversationId,
   ConversationView,
@@ -1000,4 +1001,46 @@ it('retains exact input answer positions while another native Run remains active
   })
   await vi.waitFor(() => expect(reopened[0]?.answers).toEqual([{ inputId, entryId: '11' }]))
   await reattached.stop()
+})
+
+it('omits a native mid-turn compaction summary from the projected conversation', () => {
+  const inputId = runtimeId<'input'>('question')
+  const { projection } = setup(
+    view([
+      {
+        ...entry(1, ''),
+        kind: 'pi.user',
+        data: { cherryInputId: inputId },
+        model: [{ role: 'user', content: 'Question', timestamp: 1 }]
+      },
+      { ...entry(2, ''), model: [fauxAssistantMessage(fauxToolCall('read', {}, { id: 'page' }))] },
+      {
+        ...entry(3, ''),
+        kind: 'pi.tool-result',
+        model: [
+          {
+            role: 'toolResult',
+            toolCallId: 'page',
+            toolName: 'read',
+            isError: false,
+            timestamp: 3,
+            content: [{ type: 'text', text: 'Page' }]
+          }
+        ]
+      },
+      {
+        ...entry(4, ''),
+        kind: CompactionEntry.kind,
+        head: 2 as EntryId,
+        data: { reason: 'threshold' },
+        model: [{ role: 'user', content: 'Internal summary', timestamp: 4 }]
+      },
+      entry(5, 'Final answer')
+    ])
+  )
+  expect(projection.feed.snapshot.messages.map((message) => message.id)).toEqual([
+    'entry:1:0',
+    'entry:2:0',
+    'entry:5:0'
+  ])
 })

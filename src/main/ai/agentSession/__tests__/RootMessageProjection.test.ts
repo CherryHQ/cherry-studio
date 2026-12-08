@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
 
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai'
+import { CompactionEntry, MemoryStorage, createRegistry, type ConversationId } from '@earendil-works/pi-durable'
 import { setupTestDatabase } from '@test-helpers/db'
 import { isToolUIPart } from 'ai'
 import { eq } from 'drizzle-orm'
@@ -7,6 +10,7 @@ import { expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
+import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -1476,4 +1480,88 @@ it('restores checkpoints with coexisting legacy/canonical sources or overlapping
     { type: 'text', text: 'Overlap', state: 'done' },
     { type: 'text', text: 'Updated B1', state: 'done' }
   ])
+})
+
+it('restores a post-compaction answer to its input from a settled native snapshot', async () => {
+  const f = fixture()
+  const reply = f.reply()
+  const models = createModels()
+  models.setProvider(fauxProvider().provider)
+  const errors: unknown[] = []
+  const result = await createPiDurableRuntime({
+    onError: (error) => errors.push(error),
+    backendId: runtimeId('projection-reopen'),
+    openStorage: async () => new MemoryStorage(),
+    harness: { models, registry: createRegistry() }
+  })
+  if (result.status !== 'confirmed') throw new Error('Could not open native runtime')
+  const native = result.value
+  try {
+    const created = await native.create({
+      ownership: { kind: 'ownerless' },
+      agent: { model: { provider: 'faux', modelId: 'faux-1' } }
+    })
+    if (created.status !== 'confirmed') throw new Error('Could not create native conversation')
+    const { thread } = created.value
+    await created.value.release()
+    const id = Number(thread.id) as ConversationId
+    await native.durable.commit(async (tx) => {
+      await tx.appendEntry(id, {
+        kind: 'pi.user',
+        data: { cherryInputId: 'question' },
+        model: [{ role: 'user', content: 'Question', timestamp: 1 }]
+      })
+      const kept = await tx.appendEntry(id, {
+        kind: 'pi.assistant',
+        data: { runId: 1 },
+        model: [fauxAssistantMessage(fauxToolCall('read', {}, { id: 'page' }))]
+      })
+      await tx.appendEntry(id, {
+        kind: 'pi.tool-result',
+        data: { diagnostics: [] },
+        model: [
+          {
+            role: 'toolResult',
+            toolCallId: 'page',
+            toolName: 'read',
+            isError: false,
+            timestamp: 3,
+            content: [{ type: 'text', text: 'Page' }]
+          }
+        ]
+      })
+      await tx.appendEntry(id, {
+        kind: CompactionEntry.kind,
+        head: kept.id,
+        data: { reason: 'threshold' },
+        model: [{ role: 'user', content: 'Internal summary', timestamp: 4 }]
+      })
+      await tx.appendEntry(id, {
+        kind: 'pi.assistant',
+        data: { runId: 1 },
+        model: [fauxAssistantMessage('Final answer')]
+      })
+    }, BACKGROUND_CONTEXT)
+    const reopened = await native.open(thread)
+    if (reopened.status !== 'confirmed')
+      throw new Error('Could not reopen native conversation', { cause: errors.at(-1) ?? reopened.error })
+    const projection = new RootMessageProjection(f.context.id, { lastPos: 0 }, (id) =>
+      id === 'question' ? reply : undefined
+    )
+    const update = new ThreadProjection(thread, f.context.id, (update) => {
+      expect(update.live).toEqual([])
+      projection.accept(update)
+    })
+    const archived = await reopened.value.archive()
+    if (archived.status !== 'confirmed') throw new Error('Could not read the native archive')
+    update.accept({
+      events: [{ type: 'snapshot', messages: archived.value.messages, activity: { state: 'idle' }, inputs: [] }],
+      live: [],
+      aliases: {}
+    })
+    expect(projection.parts(reply)).toContainEqual({ type: 'text', text: 'Final answer', state: 'done' })
+    await reopened.value.release()
+  } finally {
+    await native.shutdown()
+  }
 })
