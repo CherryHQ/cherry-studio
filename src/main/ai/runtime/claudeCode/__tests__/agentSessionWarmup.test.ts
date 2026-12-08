@@ -1882,6 +1882,21 @@ describe('deriveConnectionConfig', () => {
     ).toEqual(['language'])
   })
 
+  // Catches a warm connection that keeps offering, or keeps hiding, render_ui after the switch flips.
+  it('changes the rebuild signature when the inline UI switch changes', async () => {
+    mocks.preferenceGet.mockImplementation((key: string) => (key === 'chat.gen_ui.enabled' ? true : undefined))
+    const on = await deriveSignature()
+
+    mocks.preferenceGet.mockImplementation((key: string) => (key === 'chat.gen_ui.enabled' ? false : undefined))
+    const off = await deriveSignature()
+
+    expect(
+      Object.keys(on.rebuildFactFingerprints).filter(
+        (name) => on.rebuildFactFingerprints[name] !== off.rebuildFactFingerprints[name]
+      )
+    ).toEqual(['genUiEnabled'])
+  })
+
   it('picks up a lower task threshold on the next warm connection reconcile', async () => {
     mocks.getSessionById.mockReturnValue({ ...sessionWithWorkspace, isTaskReuseTarget: true })
     let percent = 80

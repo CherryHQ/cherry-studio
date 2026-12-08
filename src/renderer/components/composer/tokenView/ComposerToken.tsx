@@ -522,7 +522,9 @@ function FileTokenPreviewCard({
 
   if (previewUrl) {
     return (
-      <div className="flex max-h-48 max-w-60 overflow-hidden bg-muted text-left" data-file-token-image-preview="">
+      <div
+        className="flex max-h-48 max-w-60 overflow-hidden rounded-lg bg-muted text-left shadow-lg dark:shadow-2xl"
+        data-file-token-image-preview="">
         <img
           src={previewUrl}
           alt={label}
@@ -536,7 +538,7 @@ function FileTokenPreviewCard({
   if (hasFailedPreview) {
     return (
       <div
-        className="bg-muted px-5 py-4 text-center text-sm text-muted-foreground"
+        className="rounded-lg bg-muted px-5 py-4 text-center text-sm text-muted-foreground shadow-lg dark:shadow-2xl"
         data-file-token-image-preview-error="">
         {t('chat.input.image_preview_failed')}
       </div>
@@ -581,7 +583,7 @@ interface ComposerTokenHoverPopoverProps {
   trigger: ReactNode
   content: ReactNode | ((controls: { closePopover: () => void }) => ReactNode)
   ariaLabel: string
-  contentClassName?: string
+  surface?: 'default' | 'bare'
   onActivate?: () => void
 }
 
@@ -589,7 +591,7 @@ function ComposerTokenHoverPopover({
   trigger,
   content,
   ariaLabel,
-  contentClassName,
+  surface = 'default',
   onActivate
 }: ComposerTokenHoverPopoverProps) {
   const [popoverOpen, setPopoverOpen] = useState(false)
@@ -767,10 +769,15 @@ function ComposerTokenHoverPopover({
       <PopoverTrigger asChild>{tokenElement}</PopoverTrigger>
       <PopoverContent
         ref={contentRef}
+        surface={surface}
         side="top"
         align="start"
         sideOffset={8}
-        className={cn('w-fit max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl p-0 shadow-xl', contentClassName)}
+        className={
+          surface === 'bare'
+            ? 'w-fit max-w-[calc(100vw-24px)] overflow-visible'
+            : 'w-fit max-w-[calc(100vw-24px)] overflow-hidden p-0'
+        }
         onMouseEnter={openPointerPopover}
         onMouseLeave={scheduleClosePopover}
         onFocus={clearCloseTimer}
@@ -1006,7 +1013,7 @@ export function FileComposerToken(props: FileComposerTokenProps) {
     <ComposerTokenHoverPopover
       trigger={chipElement}
       ariaLabel={accessibleTitle}
-      contentClassName={presentation.previewUrl ? 'rounded-lg border-0 bg-transparent' : undefined}
+      surface={presentation.previewUrl ? 'bare' : 'default'}
       onActivate={
         readOnlyFilePreviewActivation ??
         (canOpenFilePreview ? openFilePreview : presentation.previewUrl ? openImagePreview : undefined)

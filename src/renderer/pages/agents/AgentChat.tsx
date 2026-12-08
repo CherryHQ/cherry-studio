@@ -730,6 +730,8 @@ const AgentChatSessionCenter = ({
   const isActiveTab = useIsActiveTab()
   const sessionId = session.id
   const workspacePath = session.workspace?.path
+  const { sendMessage } = runtime
+  const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
   const usesSessionLease = localRuntime?.enabled === true && localCapabilities?.requiresActiveSessionLease === true
   const canActivateRuntime =
     (!tabId || isActiveTab) &&
@@ -825,6 +827,7 @@ const AgentChatSessionCenter = ({
       selectAllPagination={runtime.selectAllPagination}
       onOpenCitationsPanel={onOpenCitationsPanel}
       openDiagnosticReport={openDiagnosticReport}
+      sendMessage={sendText}
       getMessageSiblings={runtime.getMessageSiblings}
       setActiveBranch={runtime.setActiveBranch}
       deleteMessage={runtime.deleteMessage}

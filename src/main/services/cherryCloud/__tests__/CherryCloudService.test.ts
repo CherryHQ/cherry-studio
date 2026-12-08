@@ -93,17 +93,20 @@ vi.mock('@application', async () => {
     ApiGatewayService: { start: mocks.gatewayStart },
     IpcApiService: { broadcast: mocks.broadcast },
     MainWindowService: { showMainWindow: mocks.showMainWindow },
-    WindowManager: { getWindow: mocks.windowLookup },
-    DesktopRegionService: {
-      getEdition: () => mocks.appEdition,
-      setEdition: mocks.setEdition,
-      resetToSystemEdition: mocks.resetToSystemEdition,
-      takeStartupCredentials: mocks.takeStartupCredentials,
-      resolveLoginEdition: mocks.resolveLoginEdition
-    }
+    WindowManager: { getWindow: mocks.windowLookup }
   }
   return mockApplicationFactory(overrides)
 })
+
+vi.mock('@main/services/DesktopRegionService', () => ({
+  desktopRegionService: {
+    getEdition: () => mocks.appEdition,
+    setEdition: mocks.setEdition,
+    resetToSystemEdition: mocks.resetToSystemEdition,
+    takeStartupCredentials: mocks.takeStartupCredentials,
+    resolveLoginEdition: mocks.resolveLoginEdition
+  }
+}))
 
 vi.mock('electron', () => ({
   app: {

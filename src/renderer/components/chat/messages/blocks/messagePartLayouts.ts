@@ -12,6 +12,7 @@ import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import { agentInlineResultPresentationRegistry } from '../tools/agent'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
+import { isGenUiResultPart } from '../tools/genUi/genUiToolParts'
 import { isGeneratedImageResultPart } from '../tools/painting/generateImageTool'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
 import { getCanonicalToolName } from '../tools/toolResponse'
@@ -136,7 +137,8 @@ function isInlineResultToolPart(part: CherryMessagePart): boolean {
   return (
     isChannelAuthQrPart(part) ||
     agentInlineResultPresentationRegistry.isResultPart(part) ||
-    isGeneratedImageResultPart(part)
+    isGeneratedImageResultPart(part) ||
+    isGenUiResultPart(part)
   )
 }
 

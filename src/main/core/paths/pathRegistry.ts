@@ -412,6 +412,7 @@ export function buildPathRegistry() {
       ? path.join(process.env.LOCALAPPDATA || path.join(sysHome, 'AppData', 'Local'), 'agy', 'bin', 'agy.exe')
       : path.join(sysHome, '.local', 'bin', 'agy'),
     'external.antigravity.conversations': path.join(sysHome, '.gemini', 'antigravity-cli', 'conversations'),
+    'external.antigravity.brain': path.join(sysHome, '.gemini', 'antigravity-cli', 'brain'),
     'external.xdg.config': path.join(sysHome, '.config'),
     'external.windows.roaming': path.join(sysHome, 'AppData', 'Roaming'),
     'external.omp.config': path.join(sysHome, '.omp'),
@@ -484,6 +485,8 @@ export function buildPathRegistry() {
         ? path.join(process.env.APPDATA || path.join(sysHome, 'AppData/Roaming'), 'Mozilla/Firefox/Profiles')
         : path.join(sysHome, '.mozilla/firefox'),
     'external.openclaw.config': path.join(sysHome, '.openclaw'),
+    'external.kimi.home': path.join(sysHome, '.kimi-code'),
+    'external.qwen.projects': path.join(sysHome, '.qwen', 'projects'),
     'external.deepseek_harness.config': path.join(sysHome, '.dsh'),
     'external.pi.settings_file': path.join(sysHome, '.pi', 'agent', 'settings.json'),
     'external.grok.version_file': path.join(sysHome, '.grok', 'version.json'),

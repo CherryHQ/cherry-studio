@@ -1754,4 +1754,58 @@ describe('agent right pane projections', () => {
       expect.objectContaining({ id: 'c-yes', canStop: true })
     ])
   })
+
+  it('projects clickable detached subagent flows when only task events and parented child parts exist', () => {
+    const parts = [
+      {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'started',
+          taskId: 'child-arch-1',
+          toolUseId: 'call_spawn_1',
+          taskType: 'subagent',
+          subagentType: 'gpt-6.2-sol',
+          title: 'architecture',
+          status: 'in_progress'
+        }
+      },
+      {
+        type: 'data-agent-session-message',
+        data: {
+          messageId: 'child-user-1',
+          senderSessionId: 'root-thread',
+          recipientSessionId: 'child-arch-1',
+          content: [{ type: 'text', text: 'Inspect main/renderer layout' }],
+          parentToolCallId: 'call_spawn_1'
+        }
+      },
+      toolPart('child-cmd-1', 'commandExecution', 'call_spawn_1', 'output-available', {
+        externalTool: { title: 'ls src/main', kind: 'execute', status: 'completed' }
+      }),
+      {
+        type: 'text',
+        text: 'Main process lives under src/main.',
+        providerMetadata: { cherry: { parentToolCallId: 'call_spawn_1' } }
+      }
+    ] as unknown as CherryMessagePart[]
+
+    const status = buildAgentRightPaneStatus([message('m1', parts)], { m1: parts })
+    expect(status.runTasks).toEqual([
+      expect.objectContaining({
+        id: 'child-arch-1',
+        toolUseId: 'call_spawn_1',
+        title: 'architecture',
+        subagentType: 'gpt-6.2-sol',
+        activeText: undefined,
+        status: 'in_progress'
+      })
+    ])
+
+    const flow = buildAgentToolFlowProjection([message('m1', parts)], { m1: parts }, 'call_spawn_1')
+    expect(flow.messages.map((item) => item.role)).toEqual(['user', 'assistant'])
+    expect(flow.partsByMessageId['call_spawn_1:agent-flow-prompt']).toEqual([
+      { type: 'text', text: 'Inspect main/renderer layout' }
+    ])
+    expect(flow.partsByMessageId['call_spawn_1:agent-flow-assistant']).toHaveLength(2)
+  })
 })

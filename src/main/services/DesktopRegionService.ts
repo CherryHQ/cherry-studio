@@ -5,7 +5,6 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { AppEdition } from '@shared/types/appEdition'
 
 import { type CherryAccountCredentials, cherryAccountCredentialStore } from './cherryCloud/CherryAccountCredentialStore'
@@ -48,18 +47,15 @@ function getSystemEdition(): AppEdition {
   )
 }
 
-@Injectable('DesktopRegionService')
-@ServicePhase(Phase.WhenReady)
-@DependsOn(['ProxyService'])
-export class DesktopRegionService extends BaseService {
+export class DesktopRegionService {
+  private initialized = false
   private edition: AppEdition = 'global'
   private startupCredentials: CherryAccountCredentials | null | undefined
 
-  protected onInit(): void {
+  private ensureInitialized(): void {
+    if (this.initialized) return
+    this.initialized = true
     this.startupCredentials = cherryAccountCredentialStore.get()
-    this.registerDisposable(() => {
-      this.startupCredentials = undefined
-    })
     const session = this.startupCredentials?.session
     const origin =
       session && session.sessionExpiresAt > Date.now() ? getTrustedStoredCloudOrigin(session.apiOrigin) : undefined
@@ -67,6 +63,7 @@ export class DesktopRegionService extends BaseService {
   }
 
   takeStartupCredentials(): CherryAccountCredentials | null {
+    this.ensureInitialized()
     const stored = this.startupCredentials
     this.startupCredentials = undefined
     return stored === undefined ? cherryAccountCredentialStore.get() : stored
@@ -79,10 +76,12 @@ export class DesktopRegionService extends BaseService {
   }
 
   getEdition(): AppEdition {
+    this.ensureInitialized()
     return this.edition
   }
 
   setEdition(edition: AppEdition): void {
+    this.ensureInitialized()
     if (this.edition === edition) return
     this.edition = edition
     application.get('IpcApiService').broadcast('app.edition_changed', edition)
@@ -141,3 +140,5 @@ export class DesktopRegionService extends BaseService {
     }
   }
 }
+
+export const desktopRegionService = new DesktopRegionService()

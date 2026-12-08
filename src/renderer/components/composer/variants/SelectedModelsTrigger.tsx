@@ -308,7 +308,7 @@ export const SelectedModelsTrigger = ({
           align="start"
           side="bottom"
           sideOffset={6}
-          className="w-auto max-w-none overflow-hidden rounded-lg border-border bg-popover p-0 text-popover-foreground shadow-lg"
+          className="w-auto max-w-none overflow-hidden p-0"
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
           onPointerEnter={clearCloseTimer}

@@ -438,6 +438,28 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     }
   })
 
+  // Catches an isolated child task drawing UI that its parent, which reads only the child's final text, never sees.
+  it('removes render_ui from isolated child tasks and keeps it for the session', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
+    const agent = agentService.createAgentWithId('gen-ui-agent', { type: 'pi-durable', name: 'UI agent', model: MODEL })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    try {
+      const removesRenderUi = {
+        remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__cherry_tools__render_ui' })])
+      }
+      expect(desktop.agentConfig.tools).not.toMatchObject(removesRenderUi)
+      expect(desktop.childAgentConfig.tools).toMatchObject(removesRenderUi)
+    } finally {
+      await desktop.close()
+    }
+  })
+
   it('requires reconfiguration for an unresolved migrated MCP exclusion before opening a desktop', async () => {
     const agent = agentService.createAgentWithId('migrated-agent', {
       type: 'pi-durable',
@@ -564,6 +586,58 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(agentService.getAgent(agent.id)?.description).toBe('Writes weekly reports')
     } finally {
       await native.close(BACKGROUND_CONTEXT)
+      await desktop.close()
+    }
+  })
+
+  it('builds an isolated childAgentConfig with only workspace context and cwd', async () => {
+    const workspaceDir = path.join(root, 'workspace')
+    fs.mkdirSync(workspaceDir, { recursive: true })
+    fs.writeFileSync(path.join(workspaceDir, 'AGENTS.md'), 'Workspace guidance marker.')
+    const agent = agentService.createAgentWithId('prompt-split-agent', {
+      type: 'pi-durable',
+      name: 'Prompt split agent',
+      instructions: 'Introduce yourself to the user and clarify requirements.',
+      model: MODEL
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(workspaceDir)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const desktop = await prepareDurableDesktop(
+      { sessionId: session.id, agentId: agent.id, modelId: MODEL },
+      () => {},
+      { contextId: 'ctx-1', namespace: 'ns-1' }
+    )
+    try {
+      const rootExtensions = desktop.agentConfig.extensions as Array<{
+        name: string
+        sections?: Array<{ key: string }>
+      }>
+      const childExtensions = desktop.childAgentConfig.extensions as Array<{
+        name: string
+        sections?: Array<{ key: string }>
+      }>
+      const rootDesktop = rootExtensions.find((extension) => extension.name === 'ns-1/cherry.desktop')
+      const childDesktop = childExtensions.find((extension) => extension.name === 'ns-1/cherry.desktop-child')
+
+      expect(rootDesktop?.sections?.map((section) => section.key)).toEqual([
+        'agent_identity',
+        'project_context',
+        'skills',
+        'mcp_instructions',
+        'cwd'
+      ])
+      expect(rootExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop-child')
+      expect(desktop.agentConfig.instructions).toContain('Introduce yourself to the user')
+
+      expect(childDesktop?.sections?.map((section) => section.key)).toEqual(['project_context', 'cwd'])
+      expect(childExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop')
+      expect(desktop.childAgentConfig.instructions).toBeNull()
+      expect(desktop.childAgentConfig.cwd).toBe(workspaceDir)
+    } finally {
       await desktop.close()
     }
   })

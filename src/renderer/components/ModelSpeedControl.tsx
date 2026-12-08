@@ -491,11 +491,7 @@ export function ModelSpeedControl({
           <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        side={side}
-        align="end"
-        sideOffset={8}
-        className="w-72 rounded-lg border-frame-border p-3 text-xs shadow-xl">
+      <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
         {supportsReasoning || supportsFast ? (
           <ReasoningEffortSection
             supportsReasoning={supportsReasoning}
@@ -689,11 +685,7 @@ export function ReasoningEffortControl({
           <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        side={side}
-        align="end"
-        sideOffset={8}
-        className="w-72 rounded-lg border-frame-border p-3 text-xs shadow-xl">
+      <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
         <ReasoningEffortSection
           supportsReasoning
           showEffortSlider={showEffortSlider}

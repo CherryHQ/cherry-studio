@@ -1782,4 +1782,19 @@ describe('release workflow gates', () => {
       ])
     }
   )
+
+  it.each([
+    ['release-target.yml', 'package'],
+    ['nightly-build.yml', 'nightly-build'],
+    ['preview-release.yml', 'build']
+  ])('runs apt-get update before apt-get install in %s Build Linux step', (workflowFile, jobName) => {
+    const workflow = parse(fs.readFileSync(path.join(workflowRoot, workflowFile), 'utf8'))
+    const buildLinuxStep = workflow.jobs[jobName].steps.find((step: { name?: string }) => step.name === 'Build Linux')
+
+    expect(buildLinuxStep?.run).toBeDefined()
+    const updateIndex = buildLinuxStep.run.indexOf('apt-get update')
+    const installIndex = buildLinuxStep.run.indexOf('apt-get install')
+    expect(updateIndex).toBeGreaterThanOrEqual(0)
+    expect(installIndex).toBeGreaterThan(updateIndex)
+  })
 })
