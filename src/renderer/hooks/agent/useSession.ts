@@ -473,6 +473,7 @@ export const useSessions = (
   const { trigger: reorderTrigger } = useMutation('PATCH', '/agent-sessions/:id/order', {
     refresh: ['/agent-sessions']
   })
+  const { trigger: moveTrigger } = useMutation('POST', '/agent-sessions/:sessionId/move')
   const reorderSession = useCallback(
     async (id: string, anchor: OrderRequest): Promise<boolean> => {
       try {
@@ -484,6 +485,29 @@ export const useSessions = (
       }
     },
     [reorderTrigger, t]
+  )
+  const moveSession = useCallback(
+    async (id: string, { groupId, anchor }: { groupId?: string | null; anchor: OrderRequest }): Promise<boolean> => {
+      if (groupId === undefined) {
+        return reorderSession(id, anchor)
+      }
+
+      try {
+        const session = await moveTrigger({ params: { sessionId: id }, body: { groupId, order: anchor } })
+        await writeCache(`/agent-sessions/${id}`, session)
+        await invalidate(['/agent-sessions', `/agent-sessions/${id}`])
+        return true
+      } catch (error) {
+        try {
+          await invalidate(['/agent-sessions', `/agent-sessions/${id}`])
+        } catch (refreshError) {
+          logger.warn('Failed to refresh sessions after session move error', refreshError as Error, { sessionId: id })
+        }
+        toast.error(formatErrorMessageWithPrefix(error, t('agent.session.reorder.error.failed')))
+        return false
+      }
+    },
+    [invalidate, moveTrigger, reorderSession, t, writeCache]
   )
 
   // Server returns pinned-first via the two-section cursor in
@@ -527,6 +551,7 @@ export const useSessions = (
     deleteSessions,
     readSessionListItems,
     restoreSession,
+    moveSession,
     reorderSession,
     reorderSessions,
     togglePin,

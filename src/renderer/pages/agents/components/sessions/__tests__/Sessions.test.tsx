@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
+import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import { dataApiService } from '@renderer/data/DataApiService'
 import type * as AgentHooks from '@renderer/hooks/agent/useAgent'
 import type * as TabHooks from '@renderer/hooks/tab'
@@ -163,6 +164,7 @@ const sessionDataMocks = vi.hoisted(() => ({
   deleteSession: vi.fn().mockResolvedValue(true),
   deleteSessionWithOutcome: vi.fn().mockResolvedValue({ status: 'succeeded' as const }),
   deleteSessions: vi.fn().mockResolvedValue({ deletedIds: [] as string[] }),
+  moveSession: vi.fn().mockResolvedValue(true),
   reload: vi.fn().mockResolvedValue(undefined),
   reorderSession: vi.fn().mockResolvedValue(true),
   restoreSession: vi.fn().mockResolvedValue(undefined),
@@ -216,10 +218,27 @@ const windowFrameMocks = vi.hoisted(() => ({ mode: 'embedded' as 'embedded' | 'w
 
 const dataApiMocks = vi.hoisted(() => ({
   agentRows: undefined as AgentEntity[] | undefined,
+  createGroup: vi.fn().mockResolvedValue({
+    id: 'group-session-created',
+    entityType: 'session',
+    name: 'New Session Group',
+    orderKey: 'z0',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  }),
   dataChangeSubscriptions: [] as Array<{ endpoints: string[]; listener: () => void }>,
   deleteAgent: vi.fn().mockResolvedValue(undefined),
   deleteAgentSessions: vi.fn().mockResolvedValue({ deletedIds: [] as string[] }),
+  deleteGroup: vi.fn().mockResolvedValue(undefined),
   deleteWorkspace: vi.fn().mockResolvedValue({ deletedIds: [] as string[] }),
+  groups: [] as Array<{
+    id: string
+    entityType: 'session' | 'topic' | 'assistant' | 'knowledge'
+    name: string
+    orderKey: string
+    createdAt: string
+    updatedAt: string
+  }>,
   invalidate: vi.fn().mockResolvedValue(undefined),
   ipcRequest: vi.fn(),
   findOrCreateWorkspace: vi.fn(async ({ body }: { body: { path: string } }) => {
@@ -229,10 +248,13 @@ const dataApiMocks = vi.hoisted(() => ({
   refetchWorkspaces: vi.fn().mockResolvedValue(undefined),
   refetchAgents: vi.fn().mockResolvedValue(undefined),
   refetchChannels: vi.fn().mockResolvedValue(undefined),
+  refetchGroups: vi.fn().mockResolvedValue(undefined),
   reorderAgent: vi.fn().mockResolvedValue(undefined),
+  reorderGroup: vi.fn().mockResolvedValue(undefined),
   reorderPin: vi.fn().mockResolvedValue(undefined),
   reorderWorkspace: vi.fn().mockResolvedValue(undefined),
   restoreAgent: vi.fn().mockResolvedValue(undefined),
+  updateGroup: vi.fn().mockResolvedValue(undefined),
   updateWorkspace: vi.fn().mockResolvedValue(undefined),
   useQuery: vi.fn(),
   mutationOptions: new Map<string, { refresh?: string[] }>(),
@@ -494,6 +516,17 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
       }
     }
 
+    if (path === '/groups') {
+      return {
+        data: dataApiMocks.groups,
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        refetch: dataApiMocks.refetchGroups,
+        mutate: vi.fn()
+      }
+    }
+
     return {
       data: [],
       isLoading: false,
@@ -515,13 +548,21 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
               ? dataApiMocks.updateWorkspace
               : method === 'PATCH' && path === '/pins/:id/order'
                 ? dataApiMocks.reorderPin
-                : method === 'DELETE' && path === '/agent-workspaces/:workspaceId'
-                  ? dataApiMocks.deleteWorkspace
-                  : method === 'DELETE' && path === '/agents/:agentId'
-                    ? dataApiMocks.deleteAgent
-                    : method === 'DELETE' && path === '/agents/:agentId/sessions'
-                      ? dataApiMocks.deleteAgentSessions
-                      : dataApiMocks.findOrCreateWorkspace,
+                : method === 'POST' && path === '/groups'
+                  ? dataApiMocks.createGroup
+                  : method === 'PATCH' && path === '/groups/:id'
+                    ? dataApiMocks.updateGroup
+                    : method === 'DELETE' && path === '/groups/:id'
+                      ? dataApiMocks.deleteGroup
+                      : method === 'PATCH' && path === '/groups/:id/order'
+                        ? dataApiMocks.reorderGroup
+                        : method === 'DELETE' && path === '/agent-workspaces/:workspaceId'
+                          ? dataApiMocks.deleteWorkspace
+                          : method === 'DELETE' && path === '/agents/:agentId'
+                            ? dataApiMocks.deleteAgent
+                            : method === 'DELETE' && path === '/agents/:agentId/sessions'
+                              ? dataApiMocks.deleteAgentSessions
+                              : dataApiMocks.findOrCreateWorkspace,
       isLoading: false,
       error: undefined
     }
@@ -559,7 +600,18 @@ vi.mock('react-i18next', () => ({
         'agent.session.display.agent': 'Agent',
         'agent.session.display.time': 'Time',
         'agent.session.display.title': 'Group by',
+        'assistants.groups.create': 'New Group',
+        'common.add': 'Add',
+        'common.group.create': 'New Group',
         'chat.list.options': 'List options',
+        'chat.list.custom_groups.section_title': 'Custom Groups',
+        'chat.list.custom_groups.move_to': 'Move to Group',
+        'chat.list.custom_groups.remove_from_group': 'Remove from Group',
+        'chat.list.custom_groups.rename': 'Rename',
+        'chat.list.custom_groups.rename_title': 'Rename Group',
+        'chat.list.custom_groups.delete': 'Delete Group',
+        'chat.list.custom_groups.delete_confirm_title': 'Delete Group?',
+        'chat.list.custom_groups.delete_confirm_description': 'Conversations in this group will not be deleted.',
         'agent.session.display.workdir': 'Work directory',
         'agent.session.empty.description': 'Tasks will appear here after you start one.',
         'agent.session.empty.title': 'No tasks',
@@ -818,6 +870,7 @@ function setupSessions(overrides: Record<string, unknown> = {}) {
     isValidating: false,
     readSessionListItems,
     reload: sessionDataMocks.reload,
+    moveSession: sessionDataMocks.moveSession,
     reorderSession: sessionDataMocks.reorderSession,
     togglePin: sessionDataMocks.togglePin,
     ...overrides
@@ -858,6 +911,7 @@ describe('Sessions', () => {
     dataApiMocks.workspacesError = undefined
     dataApiMocks.workspacesLoading = false
     dataApiMocks.workspacesRefreshing = false
+    dataApiMocks.groups = []
     dataApiMocks.dataChangeSubscriptions.length = 0
     dataApiMocks.deleteAgent.mockResolvedValue({ deleted: true, deletedSessionIds: [] })
     deleteAgentPermanentlyMock.mockReset()
@@ -4578,5 +4632,319 @@ describe('Sessions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
     expect(sessionDataMocks.reload).toHaveBeenCalled()
+  })
+
+  describe('custom groups', () => {
+    const SESSION_GROUP_A = {
+      id: 'session-group-a',
+      entityType: 'session' as const,
+      name: 'Priority Group',
+      orderKey: 'a0',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    }
+    const SESSION_GROUP_B = {
+      id: 'session-group-b',
+      entityType: 'session' as const,
+      name: 'Backlog Group',
+      orderKey: 'a1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    }
+
+    it.each(['time', 'workdir', 'agent'] as const)(
+      'renders custom groups (including empty ones) below Pinned and above regular groups exclusively in %s mode',
+      (mode) => {
+        preferenceMocks.values.set('agent.session.display_mode', mode)
+        dataApiMocks.groups = [SESSION_GROUP_A, SESSION_GROUP_B]
+        setupSessions({
+          sessions: [
+            createSession({
+              id: 'session-pin',
+              name: 'Pinned session',
+              agentId: 'agent-a',
+              groupId: SESSION_GROUP_A.id,
+              orderKey: 'a0'
+            }),
+            createSession({
+              id: 'session-grouped',
+              name: 'Grouped session',
+              agentId: 'agent-a',
+              groupId: SESSION_GROUP_A.id,
+              orderKey: 'a1'
+            }),
+            createSession({
+              id: 'session-regular',
+              name: 'Regular session',
+              agentId: 'agent-a',
+              orderKey: 'a2'
+            })
+          ],
+          pinIdBySessionId: new Map([['session-pin', 'pin-1']])
+        })
+
+        render(<SessionsForTest />)
+
+        const pinnedItem = screen.getByText('Pinned session')
+        const priorityHeader = screen.getByRole('button', { name: 'Priority Group' })
+        const groupedItem = screen.getByText('Grouped session')
+        const emptyHeader = screen.getByRole('button', { name: 'Backlog Group' })
+        const regularItem = screen.getByText('Regular session')
+
+        expect(pinnedItem.compareDocumentPosition(priorityHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(priorityHeader.compareDocumentPosition(groupedItem) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(groupedItem.compareDocumentPosition(emptyHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(emptyHeader.compareDocumentPosition(regularItem) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(screen.getAllByText('Grouped session')).toHaveLength(1)
+      }
+    )
+
+    it('creates, renames, deletes custom groups, and moves sessions via context menu', async () => {
+      const user = userEvent.setup()
+      preferenceMocks.values.set('agent.session.display_mode', 'time')
+      dataApiMocks.groups = [SESSION_GROUP_A]
+      const confirmSpy = vi.spyOn(ConfirmActionPopup, 'show').mockImplementation(async ({ action }) => {
+        await action()
+        return true
+      })
+      try {
+        setupSessions({
+          sessions: [
+            createSession({
+              id: 'session-grouped',
+              name: 'Grouped session',
+              groupId: SESSION_GROUP_A.id,
+              orderKey: 'a0'
+            }),
+            createSession({
+              id: 'session-regular',
+              name: 'Regular session',
+              orderKey: 'a1'
+            })
+          ]
+        })
+
+        render(<SessionsForTest />)
+
+        // Create via List options menu
+        await user.click(screen.getByRole('button', { name: 'List options' }))
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'New Group' }))
+        const createDialog = await screen.findByRole('dialog')
+        const createInput = within(createDialog).getByRole('textbox')
+        fireEvent.change(createInput, { target: { value: 'Important' } })
+        fireEvent.submit(createInput.closest('form')!)
+        await vi.waitFor(() =>
+          expect(dataApiMocks.createGroup).toHaveBeenCalledWith({
+            body: { entityType: 'session', name: 'Important' }
+          })
+        )
+        await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+        // Rename via custom group header More menu
+        const customGroupHeader = screen
+          .getAllByRole('button', { name: 'Priority Group' })
+          .find((el) => el.hasAttribute('aria-expanded'))!
+          .closest('div')!
+        await user.click(within(customGroupHeader).getByRole('button', { name: 'More' }))
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+        const renameDialog = await screen.findByRole('dialog')
+        const renameInput = within(renameDialog).getByRole('textbox')
+        await vi.waitFor(() => expect(renameInput).toHaveValue('Priority Group'))
+        fireEvent.change(renameInput, { target: { value: 'Top Priority' } })
+        fireEvent.submit(renameInput.closest('form')!)
+        await vi.waitFor(() =>
+          expect(dataApiMocks.updateGroup).toHaveBeenCalledWith({
+            params: { id: SESSION_GROUP_A.id },
+            body: { name: 'Top Priority' }
+          })
+        )
+        await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+        // Delete via custom group header More menu
+        await user.click(within(customGroupHeader).getByRole('button', { name: 'More' }))
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete Group' }))
+        await vi.waitFor(() =>
+          expect(dataApiMocks.deleteGroup).toHaveBeenCalledWith({
+            params: { id: SESSION_GROUP_A.id }
+          })
+        )
+
+        // Context menu Move to Group + Remove from Group
+        fireEvent.contextMenu(screen.getByText('Regular session'))
+        const regularMenuContent = screen
+          .getByText('Regular session')
+          .closest('[data-testid="context-menu"]')
+          ?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+        fireEvent.click(within(regularMenuContent).getByRole('menuitem', { name: 'Priority Group' }))
+        await vi.waitFor(() =>
+          expect(sessionDataMocks.updateSession).toHaveBeenCalledWith(
+            { id: 'session-regular', groupId: SESSION_GROUP_A.id },
+            { showSuccessToast: true }
+          )
+        )
+
+        fireEvent.contextMenu(screen.getByText('Grouped session'))
+        const groupedMenuContent = screen
+          .getByText('Grouped session')
+          .closest('[data-testid="context-menu"]')
+          ?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+        fireEvent.click(within(groupedMenuContent).getByRole('menuitem', { name: 'Remove from Group' }))
+        await vi.waitFor(() =>
+          expect(sessionDataMocks.updateSession).toHaveBeenCalledWith(
+            { id: 'session-grouped', groupId: null },
+            { showSuccessToast: true }
+          )
+        )
+      } finally {
+        confirmSpy.mockRestore()
+      }
+    })
+
+    it('supports custom group item DnD, empty custom group drops, header reorder, and time-mode pinned reorder', async () => {
+      preferenceMocks.values.set('agent.session.display_mode', 'time')
+      preferenceMocks.values.set('agent.session.sort', { by: 'lastActivityAt', direction: 'desc' })
+      dataApiMocks.groups = [SESSION_GROUP_A, SESSION_GROUP_B]
+      pinMocks.usePins.mockReturnValue({
+        isLoading: false,
+        isRefreshing: false,
+        isMutating: false,
+        error: undefined,
+        pinnedIds: ['session-pin-1', 'session-pin-2'],
+        pinIdByEntityId: new Map([
+          ['session-pin-1', 'pin-1'],
+          ['session-pin-2', 'pin-2']
+        ]),
+        refetch: vi.fn(),
+        togglePin: vi.fn()
+      })
+      setupSessions({
+        sessions: [
+          createSession({
+            id: 'session-a1',
+            name: 'Custom A1',
+            groupId: SESSION_GROUP_A.id,
+            lastActivityAt: CURRENT_SESSION_ISO,
+            orderKey: 'a0'
+          }),
+          createSession({
+            id: 'session-b1',
+            name: 'Custom B1',
+            groupId: SESSION_GROUP_B.id,
+            lastActivityAt: CURRENT_SESSION_ISO,
+            orderKey: 'a1'
+          }),
+          createSession({
+            id: 'session-reg',
+            name: 'Regular Session',
+            lastActivityAt: EARLIER_SESSION_ISO,
+            orderKey: 'a2'
+          })
+        ]
+      })
+
+      const view = render(<SessionsForTest />)
+
+      // Custom A1 -> Custom B1
+      await dragRow({
+        source: 'item:session-a1',
+        target: 'item:session-b1',
+        side: 'after'
+      })
+      await vi.waitFor(() =>
+        expect(sessionDataMocks.moveSession).toHaveBeenCalledWith('session-a1', {
+          groupId: SESSION_GROUP_B.id,
+          anchor: { after: 'session-b1' }
+        })
+      )
+      view.unmount()
+      sessionDataMocks.moveSession.mockClear()
+
+      // Remount cleanly before custom -> regular drop so previous optimistic mock state doesn't linger
+      const view2 = render(<SessionsForTest />)
+
+      // Custom A1 -> Regular item (clears groupId: null)
+      await dragRow({
+        source: 'item:session-a1',
+        target: 'item:session-reg',
+        side: 'before'
+      })
+      await vi.waitFor(() =>
+        expect(sessionDataMocks.moveSession).toHaveBeenCalledWith('session-a1', {
+          groupId: null,
+          anchor: { before: 'session-reg' }
+        })
+      )
+
+      // Custom group header reorder
+      await dragRow({
+        source: `group:session:custom:${SESSION_GROUP_A.id}`,
+        target: `group:session:custom:${SESSION_GROUP_B.id}`,
+        side: 'after'
+      })
+      await vi.waitFor(() =>
+        expect(dataApiMocks.reorderGroup).toHaveBeenCalledWith({
+          params: { id: SESSION_GROUP_A.id },
+          body: { after: SESSION_GROUP_B.id }
+        })
+      )
+      view2.unmount()
+      sessionDataMocks.moveSession.mockClear()
+
+      // Regular -> empty custom group B & Pinned <-> pinned reorder in time mode despite lastActivityAt sort
+      setupSessions({
+        sessions: [
+          createSession({
+            id: 'session-pin-1',
+            name: 'Pinned One',
+            lastActivityAt: CURRENT_SESSION_ISO,
+            orderKey: 'a0'
+          }),
+          createSession({
+            id: 'session-pin-2',
+            name: 'Pinned Two',
+            lastActivityAt: CURRENT_SESSION_ISO,
+            orderKey: 'a1'
+          }),
+          createSession({
+            id: 'session-reg',
+            name: 'Regular Session',
+            lastActivityAt: EARLIER_SESSION_ISO,
+            orderKey: 'a2'
+          })
+        ],
+        pinIdBySessionId: new Map([
+          ['session-pin-1', 'pin-1'],
+          ['session-pin-2', 'pin-2']
+        ])
+      })
+
+      render(<SessionsForTest />)
+
+      // Regular -> empty custom group B
+      await dragRow({
+        source: 'item:session-reg',
+        target: `group:session:custom:${SESSION_GROUP_B.id}`,
+        side: 'after'
+      })
+      await vi.waitFor(() =>
+        expect(sessionDataMocks.moveSession).toHaveBeenCalledWith('session-reg', {
+          groupId: SESSION_GROUP_B.id,
+          anchor: { position: 'last' }
+        })
+      )
+
+      // Pinned <-> pinned reorder in time mode despite lastActivityAt sort
+      await dragRow({
+        source: 'item:session-pin-1',
+        target: 'item:session-pin-2',
+        side: 'after'
+      })
+      await vi.waitFor(() =>
+        expect(dataApiMocks.reorderPin).toHaveBeenCalledWith({
+          params: { id: 'pin-1' },
+          body: { after: 'pin-2' }
+        })
+      )
+    })
   })
 })

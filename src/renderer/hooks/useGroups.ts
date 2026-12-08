@@ -1,18 +1,25 @@
 import { useCallback, useMemo } from 'react'
 
-import { useMutation, useQuery } from '@data/hooks/useDataApi'
+import { useDataChange, useMutation, useQuery } from '@data/hooks/useDataApi'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { UpdateGroupDto } from '@shared/data/api/schemas/groups'
 import type { ConcreteApiPaths } from '@shared/data/api/types'
 import type { EntityType } from '@shared/data/types/entityType'
 import type { Group } from '@shared/data/types/group'
 
+const EMPTY_GROUPS: Group[] = []
+
 export function useGroups(entityType: EntityType, options: { enabled?: boolean } = {}) {
+  const enabled = options.enabled ?? true
   const { data, isLoading, error, refetch } = useQuery('/groups', {
     ...(options.enabled !== undefined && { enabled: options.enabled }),
     query: { entityType }
   })
-  const groups = useMemo(() => data ?? [], [data])
+  useDataChange(enabled ? '/groups' : [], () => void refetch())
+  const groups = useMemo(() => {
+    const filtered = (data ?? []).filter((group) => group.entityType === entityType)
+    return filtered.length === 0 ? EMPTY_GROUPS : filtered
+  }, [data, entityType])
 
   return { groups, isLoading, error, refetch }
 }

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@data/hooks/useDataApi', () => ({
+  useDataChange: vi.fn(),
   useMutation: mocks.useMutation,
   useQuery: mocks.useQuery
 }))
