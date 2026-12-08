@@ -1234,3 +1234,22 @@ describe('statusless context-overflow classification (#24258)', () => {
     })
   })
 })
+
+describe.each([
+  [400, 'Invalid request'],
+  [403, 'Access denied'],
+  [429, 'Rate limit exceeded']
+])('opaque upstream %i provider failure', (statusCode, expected) => {
+  it.each(['openai', 'openai-responses'] as const)('keeps a client-error message in the %s stream frame', (format) => {
+    const frame = buildStreamErrorFrame(format, {
+      name: 'AI_APICallError',
+      // serializeError drops the opaque `NNN null` text, so the gateway sees an empty message with the status.
+      message: null,
+      statusCode,
+      responseBody: 'null',
+      isRetryable: false
+    })
+    expect(frame).toContain(expected)
+    expect(frame).not.toContain('Internal server error')
+  })
+})

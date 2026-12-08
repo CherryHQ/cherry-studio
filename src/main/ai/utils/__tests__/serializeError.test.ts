@@ -391,6 +391,14 @@ describe('serializeError', () => {
     expect(serialized.message).toBeNull()
   })
 
+  it('classifies a very long plain stream error in bounded time and keeps its cause', () => {
+    const message = `Input exceeds the context limit by 500 tokens. ${'x'.repeat(262_144)}`
+    const started = performance.now()
+    const serialized = serializeError({ message, code: null })
+    expect(performance.now() - started).toBeLessThan(500)
+    expect(serialized.providerErrorCategory).toBe('context_length')
+  })
+
   it('prefers an explicit "429 null" wrapper over an SDK-synthesized 500', () => {
     const serialized = serializeError({ message: '429 null', code: null, statusCode: 500 })
     expect(serialized.statusCode).toBe(429)

@@ -200,9 +200,20 @@ function extractError(error: unknown): {
  * dropped in `extractError`). Unexpected internal errors (no status) are gated
  * behind `isDev` so internal detail never ships to clients in production.
  */
+const CLIENT_ERROR_FALLBACKS: Record<number, string> = {
+  400: 'Invalid request',
+  401: 'Authentication failed',
+  403: 'Access denied',
+  404: 'Not found',
+  429: 'Rate limit exceeded'
+}
+
 function safeMessage(status: number | undefined, message: string | undefined): string {
   const fallback = 'Internal server error'
-  if (status !== undefined) return message && message.length > 0 ? message : fallback
+  // A provider failure whose own text was filtered as opaque (`400 null`) keeps a client-error message so
+  // clients do not read it as a server failure.
+  if (status !== undefined)
+    return message && message.length > 0 ? message : (CLIENT_ERROR_FALLBACKS[status] ?? fallback)
   return isDev && message && message.length > 0 ? message : fallback
 }
 

@@ -131,4 +131,23 @@ required service tier.`,
     expect(failure.message).toContain('String must not contain null bytes')
     expect(executionFailureSchema.safeParse(failure).success).toBe(true)
   })
+
+  it.each([
+    ['429 rate limit exceeded', 429],
+    ['429 [object Object]', 429],
+    ['API Error: 403 forbidden', 403],
+    ['400 null (request id: abc)', 400]
+  ])('keeps the explicit status of a plain error: %s', (message, statusCode) => {
+    const failure = toExecutionFailure({ name: 'Error', message, stack: null }).failure
+    expect(failure.context?.statusCode).toBe(statusCode)
+  })
+
+  it('does not read a token count in prose as a status', () => {
+    const failure = toExecutionFailure({
+      name: 'Error',
+      message: 'Input exceeds the context limit by 500 tokens',
+      stack: null
+    }).failure
+    expect(failure.context?.statusCode).toBeUndefined()
+  })
 })

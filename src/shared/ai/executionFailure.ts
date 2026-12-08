@@ -40,10 +40,12 @@ function safeText(value: unknown, limit: number): string | undefined {
  * `status code 500`, `API error (401)`). A bare number in prose ("exceeds the limit by 500 tokens") is not status evidence.
  */
 function explicitHttpStatus(text: string): number | undefined {
-  const leading = /^\s*(?:API Error:\s*)?([45]\d\d)(?::|\s+(?:null|undefined|\[object Object\])\b)/i.exec(text)
+  const leading =
+    /^\s*(?:API Error:\s*)?([45]\d\d)(?::|\s+(?:null|undefined|\[object Object\]|rate limit)(?=[\s(]|$))/i.exec(text)
   const labelled = /\b(?:http|status(?:\s*code)?)\s*[:=]?\s*([45]\d\d)\b/i.exec(text)
+  const prefixed = /\bAPI Error:\s*([45]\d\d)\b/i.exec(text)
   const parenthesized = /\b(?:Request rejected|API error) \(([45]\d\d)\)/i.exec(text)
-  const match = leading ?? labelled ?? parenthesized
+  const match = leading ?? labelled ?? prefixed ?? parenthesized
   return match ? Number(match[1]) : undefined
 }
 
