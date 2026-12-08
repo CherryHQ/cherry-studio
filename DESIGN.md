@@ -225,9 +225,10 @@ can hide focus and focus stays apart from the destructive red.
 
 Text-entry controls (text inputs, textareas, and editors) match `:focus-visible` on a click too, so their focus marks
 editing rather than keyboard navigation. They use `--input-ring`, the user's theme color with its lightness clamped
-to 3:1 contrast. The shared base layer sets `--ring` to `--input-ring` on text-entry elements, so their
-`focus-visible:border-ring` and halo follow it. A frame that shows focus for a text field sets it while the field has
-focus, for example `has-[input:focus-visible]:[--ring:var(--input-ring)]`.
+to 3:1 contrast. The shared base layer sets `--ring` to `--input-ring` on a text-entry element while it has focus, so
+its `focus-visible:border-ring` and halo follow it, and buttons or pickers inside an editor keep the blue `--ring`. A
+frame that shows focus for a text field sets it while the field has focus, for example
+`has-[input:focus-visible]:[--ring:var(--input-ring)]`.
 
 Pointer focus, an open popup, or a pressed control shows neither the halo nor a ring-colored border. Text-entry
 controls match `:focus-visible` on click, so they show both, in `--input-ring`, while editing. Persistent states such as selected,

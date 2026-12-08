@@ -42,7 +42,7 @@ Status: implemented
    - 鼠标点击消息列表不画外圈：`pointerdown` 时由原生焦点取代脚本聚焦，滚轮移动焦点时传入 `focusVisible: false`。
    - `TabsContent` 不再加 `outline-none`，也不再自带 Tab 停靠点。Chromium 因可滚动而使其可聚焦的面板，用 `rounded-lg` 显示外圈。
    - 可排序的行保留两个 Tab 停靠点，即行本身和它的拖拽包装层，包装层沿用行的圆角。
-10. 文本输入控件（文本输入框、多行文本框和 `contenteditable` 编辑器）在指针点击后也会匹配 `:focus-visible`，所以它们的焦点表示正在编辑，而不是键盘导航。它们不用蓝色的 `--ring`，改用 `--input-ring`：取用户主题色（`--primary`），亮色主题下把亮度上限压到 0.55，暗色主题下把亮度下限抬到 0.6。packages/ui 基础层在这些元素上把 `--ring` 设为 `--input-ring`，所以它们的边框和外圈无需改调用点就会跟着变。替文本框显示焦点的外框用 `has-[…:focus-visible]:[--ring:var(--input-ring)]` 设置它，包括输入组、搜索栏、提示词编辑器和 CodeMirror 外框。外圈仍是 40% 和 70% 透明度。
+10. 文本输入控件（文本输入框、多行文本框和 `contenteditable` 编辑器）在指针点击后也会匹配 `:focus-visible`，所以它们的焦点表示正在编辑，而不是键盘导航。它们不用蓝色的 `--ring`，改用 `--input-ring`：取用户主题色（`--primary`），亮色主题下把亮度上限压到 0.55，暗色主题下把亮度下限抬到 0.6。packages/ui 基础层在这些元素获得焦点时把 `--ring` 设为 `--input-ring`，所以它们的边框和外圈无需改调用点就会跟着变。只在获得焦点时设置，是为了让编辑器里的按钮和选择器（比如输入框标签的删除按钮、代码块的语言选择）保留蓝色 `--ring`，否则它们会继承这个值。替文本框显示焦点的外框用 `has-[…:focus-visible]:[--ring:var(--input-ring)]` 设置它，包括输入组、搜索栏、提示词编辑器和 CodeMirror 外框。外圈仍是 40% 和 70% 透明度。
 
 [#25682](https://github.com/CherryHQ/cherry-studio/pull/25682) 合入了 token、全局规则和 primitive，随后 main 回滚了它（e268ca7ece）。[#25706](https://github.com/CherryHQ/cherry-studio/pull/25706) 把它们连同渲染进程调用点和裁切修正一起重新合入。
 

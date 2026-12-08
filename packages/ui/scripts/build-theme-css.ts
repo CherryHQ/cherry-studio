@@ -176,12 +176,13 @@ ${sections.filter(Boolean).join('\n\n')}
     @apply outline-3 outline-offset-0;
   }
 
-  /* Text entry matches :focus-visible on click too, so its border and halo use the editing color. */
+  /* Text entry matches :focus-visible on click too, so its border and halo use --input-ring.
+     Scoped to the focused field: controls inside an editor would inherit it and lose the blue ring. */
   :where(
       input:not([type='button'], [type='checkbox'], [type='color'], [type='file'], [type='image'], [type='radio'], [type='range'], [type='reset'], [type='submit']),
       textarea,
       [contenteditable]:not([contenteditable='false'])
-    ) {
+    ):focus-visible {
     --ring: var(--input-ring);
   }
 
