@@ -1,5 +1,9 @@
 import type { PathKey } from '@main/core/paths/pathRegistry'
-import type { LocalModelBundleId, LocalModelCapability } from '@shared/data/presets/localModel'
+import type {
+  LocalModelBundleId,
+  LocalModelCapability,
+  LocalModelHardwareVendor
+} from '@shared/data/presets/localModel'
 
 /**
  * Vocabulary of the local-model catalog: *what* can be installed, *where* its
@@ -149,6 +153,9 @@ export interface ModelBundle {
     chat?: ChatModelRuntime
   }
   provenance?: CatalogProvenance
+  /** The GPU vendor a team measurement found this build faster on. Groups the model in
+   * Local Models; never affects its fit rating. */
+  tunedFor?: LocalModelHardwareVendor
 }
 
 /** How a local chat model runs: the context it may grow to and its publisher's recommended

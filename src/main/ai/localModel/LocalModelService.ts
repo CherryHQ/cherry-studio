@@ -16,9 +16,10 @@ import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 import {
   detectLlamaAcceleration,
   llamaBackendState,
-  readGpuName,
+  readGpu,
   readLlamaGpuMemory
 } from './acquisition/llamaAcceleration'
+import { readNpuName } from './acquisition/npuDetection'
 import { capabilityHooksFor } from './capabilities/capabilityHooks'
 import { type ChatModelHost, chatModelMemoryFit } from './capabilities/llm/memoryFit'
 import { ALL_MODEL_BUNDLE_IDS, defaultBundleForCapability, getModelBundle, getSharedArtifact } from './catalog/catalog'
@@ -137,7 +138,7 @@ export class LocalModelService extends BaseService {
       backend: process.platform === 'darwin' ? 'metal' : (acceleration ?? 'cpu')
     }
     const models = ALL_MODEL_BUNDLE_IDS.map((id) => {
-      const { capability, runtime, files, requires } = getModelBundle(id)
+      const { capability, runtime, files, requires, tunedFor } = getModelBundle(id)
       const weightBytes = files.every((file) => 'sizeBytes' in file)
         ? files.reduce((sum, file) => sum + file.sizeBytes, 0)
         : undefined
@@ -147,6 +148,7 @@ export class LocalModelService extends BaseService {
         id,
         capability,
         weightBytes,
+        tunedFor,
         memory: {
           bytes: chat.memoryBytes?.maxContext,
           contextSize: chat.maxContextSize,
@@ -156,9 +158,23 @@ export class LocalModelService extends BaseService {
     })
     // The same snapshot the fit ratings were computed from, so the page can explain them.
     const { cpu, totalBytes, availableBytes, backend } = host
-    const [gpu, diskFreeBytes] = await Promise.all([readGpuName(acceleration), freeBytesForChatModels()])
+    const [gpu, npu, diskFreeBytes] = await Promise.all([
+      readGpu(acceleration),
+      readNpuName(),
+      freeBytesForChatModels()
+    ])
     return {
-      host: { cpu, gpu, totalBytes, availableBytes, diskFreeBytes, backend, ...chatBackends(backend) },
+      host: {
+        cpu,
+        gpu: gpu?.name,
+        gpuVendor: gpu?.vendor,
+        npu,
+        totalBytes,
+        availableBytes,
+        diskFreeBytes,
+        backend,
+        ...chatBackends(backend)
+      },
       models
     }
   }

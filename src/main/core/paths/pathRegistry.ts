@@ -182,6 +182,9 @@ export function buildPathRegistry() {
     'feature.llm.qwen3_8_flash_next': path.join(appUserDataRuntime, 'models', 'qwen3.8-flash-next-iq4_nl'),
     'feature.llm.qwen3_5_4b': path.join(appUserDataRuntime, 'models', 'qwen3.5-4b-q4_k_m'),
     'feature.llm.qwen3_5_9b': path.join(appUserDataRuntime, 'models', 'qwen3.5-9b-q4_k_m'),
+    'feature.llm.qwen3_5_4b_q4_0': path.join(appUserDataRuntime, 'models', 'qwen3.5-4b-q4_0'),
+    'feature.llm.qwen3_5_9b_q4_0': path.join(appUserDataRuntime, 'models', 'qwen3.5-9b-q4_0'),
+    'feature.llm.qwen3_6_35b_a3b': path.join(appUserDataRuntime, 'models', 'qwen3.6-35b-a3b-iq4_xs'),
     'feature.tts.qwen3': path.join(appUserDataRuntime, 'models', 'qwen3-tts-0.6b-customvoice-8bit'),
     'feature.tts.kokoro': path.join(appUserDataRuntime, 'models', 'kokoro-multi-lang-v1.1'),
 

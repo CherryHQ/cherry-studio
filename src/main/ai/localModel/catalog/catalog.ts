@@ -296,6 +296,12 @@ function projector(
   }
 }
 
+// Thinking-mode general settings from the Qwen3.5 and Qwen3.6 model cards.
+const QWEN3_5_CHAT: ChatModelRuntime = {
+  maxContextSize: 65_536,
+  sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5 }
+}
+
 function ggufChatBundle(
   id: keyof typeof chatCandidateReleases,
   installDirKey: ModelBundle['installDirKey'],
@@ -909,6 +915,56 @@ export const LOCAL_MODEL_BUNDLES = {
         'ae90f0d1c1be2b9250b0ef68265615f6fe3c777b'
       )
     ]
+  },
+  // Measured on Radeon 890M (Vulkan): Q4_0 generates 8–10% faster than Q4_K_M.
+  'qwen3.5-4b-q4_0': {
+    ...ggufChatBundle(
+      'qwen3.5-4b-q4_0',
+      'feature.llm.qwen3_5_4b_q4_0',
+      QWEN3_5_CHAT,
+      projector(
+        'unsloth/Qwen3.5-4B-GGUF',
+        'e87f176479d0855a907a41277aca2f8ee7a09523',
+        'mmproj-F16.gguf',
+        672423616,
+        'cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864',
+        '167b4afc359863325cb4164418c715421b4e9118'
+      )
+    ),
+    tunedFor: 'amd'
+  },
+  'qwen3.5-9b-q4_0': {
+    ...ggufChatBundle(
+      'qwen3.5-9b-q4_0',
+      'feature.llm.qwen3_5_9b_q4_0',
+      QWEN3_5_CHAT,
+      projector(
+        'unsloth/Qwen3.5-9B-GGUF',
+        '3885219b6810b007914f3a7950a8d1b469d598a5',
+        'mmproj-F16.gguf',
+        918166080,
+        'f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f',
+        'ae90f0d1c1be2b9250b0ef68265615f6fe3c777b'
+      )
+    ),
+    tunedFor: 'amd'
+  },
+  // Measured at about 25 tok/s on Ryzen AI 9 HX 470 with Radeon 890M (Vulkan).
+  'qwen3.6-35b-a3b-iq4_xs': {
+    ...ggufChatBundle(
+      'qwen3.6-35b-a3b-iq4_xs',
+      'feature.llm.qwen3_6_35b_a3b',
+      QWEN3_5_CHAT,
+      projector(
+        'unsloth/Qwen3.6-35B-A3B-GGUF',
+        'a483e9e6cbd595906af30beda3187c2663a1118c',
+        'mmproj-F16.gguf',
+        899283680,
+        '8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f',
+        'a2a9fd3585d658243e64acd133f247980392f82b'
+      )
+    ),
+    tunedFor: 'amd'
   }
 } as const satisfies Record<LocalModelBundleId, ModelBundle>
 

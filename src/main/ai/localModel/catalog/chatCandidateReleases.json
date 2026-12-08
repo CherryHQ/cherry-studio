@@ -76,5 +76,59 @@
         "sizeBytes": 102037963584
       }
     ]
+  },
+  "qwen3.5-4b-q4_0": {
+    "repo": "unsloth/Qwen3.5-4B-GGUF",
+    "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+    "upstream": "Qwen/Qwen3.5-4B",
+    "upRevision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+    "license": {
+      "spdx": "Apache-2.0",
+      "url": "https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/LICENSE"
+    },
+    "files": [
+      {
+        "remoteFile": "Qwen3.5-4B-Q4_0.gguf",
+        "revisionModelscope": "167b4afc359863325cb4164418c715421b4e9118",
+        "sha256": "298fcb5fe7a77ccc79745ae24751560c5ac56874caff4bb39b1f2055bd72b8bb",
+        "sizeBytes": 2583221408
+      }
+    ]
+  },
+  "qwen3.5-9b-q4_0": {
+    "repo": "unsloth/Qwen3.5-9B-GGUF",
+    "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+    "upstream": "Qwen/Qwen3.5-9B",
+    "upRevision": "c202236235762e1c871ad0ccb60c8ee5ba337b9a",
+    "license": {
+      "spdx": "Apache-2.0",
+      "url": "https://huggingface.co/Qwen/Qwen3.5-9B/blob/c202236235762e1c871ad0ccb60c8ee5ba337b9a/LICENSE"
+    },
+    "files": [
+      {
+        "remoteFile": "Qwen3.5-9B-Q4_0.gguf",
+        "revisionModelscope": "ae90f0d1c1be2b9250b0ef68265615f6fe3c777b",
+        "sha256": "17670346b4260ddcb0173965145155885024f3c9a4a24389a3370751edbcde24",
+        "sizeBytes": 5379417312
+      }
+    ]
+  },
+  "qwen3.6-35b-a3b-iq4_xs": {
+    "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+    "revision": "a483e9e6cbd595906af30beda3187c2663a1118c",
+    "upstream": "Qwen/Qwen3.6-35B-A3B",
+    "upRevision": "345d467b117d1fd5eda9b879a5988de9ae5f47a7",
+    "license": {
+      "spdx": "Apache-2.0",
+      "url": "https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/345d467b117d1fd5eda9b879a5988de9ae5f47a7/LICENSE"
+    },
+    "files": [
+      {
+        "remoteFile": "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf",
+        "revisionModelscope": "05cf9eafdddff86866fc5aba71b47f65690d5159",
+        "sha256": "649d7508507b84638732c4f52c24c8b15843c6dca2f3ff793ae07c14a67ebbb3",
+        "sizeBytes": 17730509792
+      }
+    ]
   }
 }
