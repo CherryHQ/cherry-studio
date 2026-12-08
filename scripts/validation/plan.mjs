@@ -49,6 +49,7 @@ export const testProjects = [
   'ai-sdk-provider',
   'remote-protocol',
   'remote-transport',
+  'gen-ui-protocol',
   'system-speech',
   'sandbox'
 ]
@@ -97,6 +98,7 @@ export const checkTasks = {
   'types-agent-behavior': { group: 'types', args: ['--filter', '@cherrystudio/agent-behavior', 'typecheck'] },
   'types-remote-protocol': { group: 'types', args: ['--filter', '@cherrystudio/remote-protocol', 'typecheck'] },
   'types-remote-transport': { group: 'types', args: ['--filter', '@cherrystudio/remote-transport', 'typecheck'] },
+  'types-gen-ui-protocol': { group: 'types', args: ['--filter', '@cherrystudio/gen-ui-protocol', 'typecheck'] },
   'types-system-speech': { group: 'types', args: ['--filter', '@cherrystudio/system-speech', 'typecheck'] },
   'types-web-search': { group: 'types', args: ['--filter', '@cherrystudio/web-search', 'typecheck'] },
   'types-file-preview': { group: 'types', args: ['--filter', '@cherrystudio/file-preview', 'typecheck'] },
@@ -135,6 +137,7 @@ const consumers = {
   'extension-table-plus': ['renderer'],
   'remote-protocol': ['remote-protocol', 'remote-transport', 'shared', 'scripts', 'main', 'preload', 'renderer'],
   'remote-transport': ['remote-transport', 'main', 'preload', 'renderer'],
+  'gen-ui-protocol': ['gen-ui-protocol', 'ui', 'file-preview', 'renderer'],
   'system-speech': ['system-speech', 'main', 'preload'],
   sandbox: ['sandbox', 'main', 'preload'],
   scripts: ['scripts']
@@ -240,6 +243,7 @@ export function createPlan(files, fullReason) {
     if (affected.includes('agent-runtime')) add('types-agent-runtime', file)
     if (affected.includes('remote-protocol')) add('types-remote-protocol', file)
     if (affected.includes('remote-transport')) add('types-remote-transport', file)
+    if (affected.includes('gen-ui-protocol')) add('types-gen-ui-protocol', file)
     if (affected.includes('sandbox')) add('types-sandbox', file)
     if (affected.includes('system-speech')) add('types-system-speech', file)
     if (affected.includes('web-search')) add('types-web-search', file)

@@ -7,12 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { application } from '@application'
 
-import {
-  evaluateUserDataSqliteGuard,
-  isSameOrInsidePath,
-  tokenizeShellCommand,
-  USER_DATA_SQLITE_GUARD_REASON
-} from '../userDataSqliteGuard'
+import { evaluateUserDataSqliteGuard, isSameOrInsidePath, USER_DATA_SQLITE_GUARD_REASON } from '../userDataSqliteGuard'
 
 const DENIAL = {
   ruleId: 'user-data-sqlite-write',
@@ -25,6 +20,8 @@ const PI_UNICODE_SPACE_CASES = [
   (codePoint) =>
     [`U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`, String.fromCodePoint(codePoint)] as const
 )
+
+const defaultGetPath = vi.mocked(application.getPath).getMockImplementation()!
 
 let root: string
 let homePath: string
@@ -57,7 +54,8 @@ beforeEach(() => {
           ? databaseFile
           : key === 'sys.home'
             ? homePath
-            : `/mock/${key}`
+            : undefined
+    if (base === undefined) return defaultGetPath(key, filename)
     return filename ? path.join(base, filename) : base
   })
 })
@@ -278,10 +276,32 @@ describe('evaluateUserDataSqliteGuard', () => {
       )
     })
 
-    it('preserves a UNC prefix at the start of an option value', () => {
-      expect(tokenizeShellCommand(String.raw`sqlite3 --database="\\SERVER\Share\data.sqlite"`)).toContain(
-        String.raw`--database=\\SERVER\Share\data.sqlite`
-      )
+    it('checks redirection targets, assignments, and heredoc input', async () => {
+      for (const command of [
+        `echo x > "${databaseFile}-wal"`,
+        `DB="${databaseFile}" python app.py`,
+        `sqlite3 <<EOF\n.open "${databaseFile}"\nEOF`,
+        `python3 - <<'EOF'\nimport sqlite3\nsqlite3.connect('${databaseFile}')\nEOF`
+      ]) {
+        await expect(evaluate({ toolName: 'Bash', args: { command } })).resolves.toEqual(DENIAL)
+      }
+    })
+
+    it('decodes shell quoting and nested shells the way the shell executes them', async () => {
+      const stem = databaseFile.slice(0, -'lite'.length)
+      const cases = [
+        ['Bash', `sqlite3 $'${stem}\\x6cite'`],
+        ['Bash', `bash -c 'sqlite3 "${databaseFile}"'`],
+        ['PowerShell', `sqlite3 "${stem}\`lite"`]
+      ] as const
+      for (const [toolName, command] of cases) {
+        await expect(evaluate({ toolName, args: { command } })).resolves.toEqual(DENIAL)
+      }
+    })
+
+    it('scans input the parser could not analyze', async () => {
+      const command = `${'x'.repeat(65_536)}; sqlite3 "${databaseFile}"`
+      await expect(evaluate({ toolName: 'Bash', args: { command } })).resolves.toEqual(DENIAL)
     })
 
     it('does not strip query or fragment characters from ordinary paths', async () => {

@@ -1,6 +1,7 @@
 import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { mcpServerService } from '@data/services/McpServerService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
@@ -92,6 +93,7 @@ export async function prepareDurableDesktop(
     effectiveLanguage: snapshot.effectiveLanguage,
     modelName: snapshot.model.name ?? snapshot.model.id,
     channelLinked: snapshot.linkedChannel !== null,
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
     disabledTools: disabled,
     knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
     skillPaths: snapshot.additionalSkillPaths,
@@ -147,13 +149,22 @@ export async function prepareDurableDesktop(
     registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
     registry.install(createToolSearchExtension())
     registry.install(mcp.extension)
-    registry.install(native.defineExtension({ name: 'cherry.desktop', sections: prompt.sections }))
+    const desktopExtensionName = 'cherry.desktop'
+    const childDesktopExtensionName = 'cherry.desktop-child'
+    registry.install(native.defineExtension({ name: desktopExtensionName, sections: prompt.sections }))
+    registry.install(native.defineExtension({ name: childDesktopExtensionName, sections: prompt.childSections }))
     if (namespace) {
       for (const extension of registry.snapshot().installed()) {
         registry.uninstall(extension)
         registry.install(native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` }))
       }
     }
+    const installed = registry.snapshot().installed()
+    const rootDesktopName = namespace ? `${namespace}/${desktopExtensionName}` : desktopExtensionName
+    const childDesktopName = namespace ? `${namespace}/${childDesktopExtensionName}` : childDesktopExtensionName
+    const disabledTools = installed
+      .flatMap((extension) => extension.tools ?? [])
+      .filter((tool) => isDisabled(tool.name))
     const environment = new NodeExecutionEnv({
       cwd,
       shellPath: resolvePiShellPath(),
@@ -161,21 +172,32 @@ export async function prepareDurableDesktop(
       shellEnv: mergePiShellExecutionEnv(env)
     })
     const agentConfig: AgentChange = {
-      ...(namespace && { extensions: registry.snapshot().installed() }),
-      tools: {
-        remove: registry
-          .snapshot()
-          .installed()
-          .flatMap((extension) => extension.tools ?? [])
-          .filter((tool) => isDisabled(tool.name))
-      },
+      extensions: installed.filter((extension) => extension.name !== childDesktopName),
+      tools: { remove: disabledTools },
       cwd,
       instructions: prompt.instructions
+    }
+    const isGenUiTool = (name: string) => {
+      const tool = mcp.metadata.get(name)
+      return tool !== undefined && isGenUiToolName(tool.name, tool.serverId)
+    }
+    // An isolated child task's parent reads only its final text and never sees a drawn UI. A child that inherits
+    // the parent's config keeps the tool, and piApprovalFacts denies its call instead.
+    const childAgentConfig: AgentChange = {
+      extensions: installed.filter((extension) => extension.name !== rootDesktopName),
+      tools: {
+        remove: installed
+          .flatMap((extension) => extension.tools ?? [])
+          .filter((tool) => isDisabled(tool.name) || isGenUiTool(tool.name))
+      },
+      cwd,
+      instructions: null
     }
     return {
       snapshot,
       registry,
       agentConfig,
+      childAgentConfig,
       mcp,
       environment,
       approval: {

@@ -114,6 +114,7 @@ const SessionItem = ({
   } = useTopicStreamStatus(useAgentSessionStreamTopic(session.id))
   const channelIcon = getChannelTypeIcon(channelType)
   const isActive = rowState.selected
+  const canOpenInNewTab = Boolean(onOpenInNewTab && !active)
   const sessionName = !session.isNameManuallyEdited && !session.name.trim() ? t('agent.session.new') : session.name
   const nameAnimationClassName = isRenaming ? 'animation-shimmer' : isNewlyRenamed ? 'animation-reveal' : ''
   // The row truncates its title, so the hover card carries the full name, when the session
@@ -268,14 +269,32 @@ const SessionItem = ({
     [active, handleOpenInNewTab, onOpenInNewTab, onPress, rightPanelActions, rightPanelState?.maximized, session.id]
   )
 
+  // Cancel the press only on rows that open a new tab so Windows middle-click autoscroll works elsewhere.
+  const handleMiddleMouseDown = useCallback(
+    (event: MouseEvent) => {
+      if (event.button !== 1 || !canOpenInNewTab || rowState.renaming) return
+      event.preventDefault()
+    },
+    [canOpenInNewTab, rowState.renaming]
+  )
+
+  // Cancel the release to stop Blink's Linux PRIMARY-selection paste.
+  const handleMiddleMouseUp = useCallback(
+    (event: MouseEvent) => {
+      if (event.button !== 1 || rowState.renaming) return
+      event.preventDefault()
+    },
+    [rowState.renaming]
+  )
+
   const handleAuxClick = useCallback(
     (event: MouseEvent) => {
       // Middle-click opens in a new tab.
-      if (event.button !== 1 || !onOpenInNewTab || active) return
+      if (event.button !== 1 || !canOpenInNewTab || rowState.renaming) return
       event.preventDefault()
       handleOpenInNewTab()
     },
-    [active, handleOpenInNewTab, onOpenInNewTab]
+    [canOpenInNewTab, handleOpenInNewTab, rowState.renaming]
   )
 
   const handleTogglePinClick = useCallback(
@@ -298,6 +317,8 @@ const SessionItem = ({
       className="relative"
       style={{ cursor: 'pointer' }}
       onClick={handlePress}
+      onMouseDown={handleMiddleMouseDown}
+      onMouseUp={handleMiddleMouseUp}
       onAuxClick={handleAuxClick}>
       {showLeadingSlot && (
         <ResourceList.ItemLeadingSlot className={cn('relative', !rowState.renaming && channelIcon && 'rounded-sm')}>

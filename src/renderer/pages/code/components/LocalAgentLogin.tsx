@@ -119,7 +119,7 @@ export function LocalAgentLogin({
   canLogout?: boolean
   onLogout?: () => Promise<void>
   onTerminalMethodLogin?: (methodId: string) => Promise<void>
-  onTerminalLogin?: (provider?: string) => Promise<void>
+  onTerminalLogin?: (target?: string | { optionId: string }) => Promise<void>
   onConfigureCredentials?: () => void
   onAuthenticated: (config: LocalAgentConfiguration, account?: LocalAgentAccount) => Promise<void>
 }) {
@@ -376,6 +376,12 @@ export function LocalAgentLogin({
   const chooseCliOption = (option: CliAuthOption) => {
     setOpen(true)
     setError(undefined)
+    if (option.kind === 'terminal') {
+      void runTerminalAction('cli', async () => {
+        await onTerminalLogin?.({ optionId: option.id })
+      })
+      return
+    }
     if (option.kind === 'api-key') {
       setMethod(option.id)
       setApiKey('')
@@ -828,7 +834,13 @@ export function LocalAgentLogin({
                   className="h-auto justify-start gap-3 whitespace-normal px-3 py-2.5 text-left"
                   onClick={() => chooseCliOption(option)}>
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
-                    {option.kind === 'api-key' ? <KeyRound className="size-4" /> : <Globe className="size-4" />}
+                    {option.kind === 'api-key' ? (
+                      <KeyRound className="size-4" />
+                    ) : option.kind === 'terminal' ? (
+                      <Terminal className="size-4" />
+                    ) : (
+                      <Globe className="size-4" />
+                    )}
                   </span>
                   <span className="min-w-0 flex-1 space-y-0.5">
                     <span className="flex items-center gap-2 font-medium">
@@ -939,6 +951,7 @@ export function LocalAgentLogin({
             {hasFallbackTerminalLogin &&
               canAuthenticate &&
               !terminalMethods?.length &&
+              !cliOptions?.some((entry) => entry.kind === 'terminal') &&
               !method &&
               (busy || config.presetId !== 'opencode') && (
                 <Button

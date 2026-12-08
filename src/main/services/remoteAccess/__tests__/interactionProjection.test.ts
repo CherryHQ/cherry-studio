@@ -244,6 +244,37 @@ describe('remote interaction projection', () => {
     expect(form).toMatchObject({ presentation: 'sheet', subtitle: 'Scope' })
   })
 
+  it('omits customText and preserves option ids when allowCustomAnswer is false', () => {
+    const form = projectInteractionForm('AskUserQuestion', {
+      responseMode: 'native-request',
+      questions: [
+        {
+          id: 'interaction_1',
+          question: 'Choose target',
+          header: 'Question',
+          allowCustomAnswer: false,
+          options: [
+            { id: 'opt-a', label: 'Same' },
+            { id: 'opt-b', label: 'Same' }
+          ],
+          multiSelect: false
+        }
+      ]
+    })
+    expect(form?.formType).toBe('native-question')
+    if (!form?.fields?.length) throw new Error('Expected projected form fields')
+    const [field] = form.fields
+    expect(field).toMatchObject({
+      id: 'interaction_1',
+      kind: 'select',
+      options: [
+        { value: 'opt-a', label: 'Same' },
+        { value: 'opt-b', label: 'Same' }
+      ]
+    })
+    expect('customText' in field ? field.customText : undefined).toBeUndefined()
+  })
+
   it('returns classic answers and supplemental notes, and allows cancellation with empty fields', () => {
     const input = { questions: [firstQuestion, secondQuestion] }
     const form = projectInteractionForm('AskUserQuestion', input)

@@ -127,9 +127,10 @@ export const MockCherrystudioUI = {
     />
   ),
   Dialog: ({ children, open }: { children?: ReactNode; open?: boolean }) => (open ? <>{children}</> : null),
-  DialogContent: ({ children, closeOnOverlayClick, showCloseButton, ...props }: any) => {
+  DialogContent: ({ children, closeOnOverlayClick, showCloseButton, surface, ...props }: any) => {
     void closeOnOverlayClick
     void showCloseButton
+    void surface
     return (
       <div role="dialog" {...props}>
         {children}
@@ -147,6 +148,11 @@ export const MockCherrystudioUI = {
     </div>
   ),
   FieldError: ({ children, ...props }: { children?: ReactNode }) => <p {...props}>{children}</p>,
+  FloatingSurface: ({ children, ...props }: ComponentProps<'div'>) => (
+    <div data-slot="floating-surface" {...props}>
+      {children}
+    </div>
+  ),
   Input: (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
   Label: ({ children, ...props }: { children?: ReactNode }) => <label {...props}>{children}</label>,
   // Content deliberately dropped: a tooltip is not an accessible name, so a trigger that

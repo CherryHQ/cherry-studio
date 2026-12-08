@@ -1349,12 +1349,17 @@ export function LocalAgentDetails({
                               : undefined
                           }
                           onTerminalLogin={
-                            preset?.loginArgs
-                              ? async (provider) => {
+                            preset?.loginArgs || preset?.cliLogin?.some((option) => option.kind === 'terminal')
+                              ? async (target) => {
                                   const response = await ipcApi.request('ai.local_agents.open_terminal', {
                                     ...initial,
                                     ...(agent && { agentId: agent.id }),
-                                    login: provider ? { kind: 'provider', provider } : { kind: 'default' }
+                                    login:
+                                      typeof target === 'object'
+                                        ? { kind: 'cli-option', optionId: target.optionId }
+                                        : target
+                                          ? { kind: 'provider', provider: target }
+                                          : { kind: 'default' }
                                   })
                                   if (!response.success) throw new Error(response.message ?? t('common.error'))
                                 }
