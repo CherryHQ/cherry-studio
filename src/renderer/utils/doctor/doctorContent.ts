@@ -101,6 +101,7 @@ const errorCategoryKeys = new Map([
   ['rate_limit', 'settings.doctor.error_category.rate_limit'],
   ['region', 'settings.doctor.error_category.region'],
   ['server', 'settings.doctor.error_category.server'],
+  ['session', 'settings.doctor.error_category.session'],
   ['stream', 'settings.doctor.error_category.stream'],
   ['unknown', 'settings.doctor.error_category.unknown']
 ])
