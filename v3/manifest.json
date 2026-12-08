@@ -1,7 +1,7 @@
 {
   "minAppVersion": "2.1.4",
-  "sourceAppVersion": "2.2.6",
-  "revision": 140,
+  "sourceAppVersion": "2.2.7",
+  "revision": 141,
   "schemaVersion": 3,
   "files": {
     "models.json": "426e24c0ccb67ec0",
