@@ -49,6 +49,7 @@ import {
 } from '@cherrystudio/ui'
 
 import type {
+  AccountPullRequestDetail,
   GitHubRpcContract,
   PrMergeMethod,
   PullRequestCheck,
@@ -59,11 +60,15 @@ import type {
 import {
   dispatchGitHubWorkspaceRefresh,
   getSelectedGitHubPr,
+  isSelectedPrDifferentFromWorkspacePr,
+  resolveSelectedPrRepoScope,
+  type SelectedGitHubPr,
   setSelectedGitHubPr,
   subscribeGitHubWorkspaceRefresh,
   subscribeSelectedGitHubPr
 } from './events'
 import { buildAutofixPrompt, buildReviewAddressPrompt } from './gitActionsLogic'
+import { invalidatePrCaches, prDetailCacheKey } from './githubDataCache'
 
 function CheckStateIcon({ state }: { readonly state: PullRequestCheck['normalizedState'] }) {
   if (state === 'SUCCESS') return <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
@@ -99,8 +104,8 @@ export function GitHubPrRightPanel({
   const [loading, setLoading] = useState(false)
   const [pluginDisabled, setPluginDisabled] = useState(false)
   const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(null)
-  const [detail, setDetail] = useState<PullRequestDetail | null>(null)
-  const [selectedPrNumber, setSelectedPrNumber] = useState<number | null>(() => getSelectedGitHubPr(workspacePath))
+  const [detail, setDetail] = useState<PullRequestDetail | AccountPullRequestDetail | null>(null)
+  const [selectedPr, setSelectedPr] = useState<SelectedGitHubPr | null>(() => getSelectedGitHubPr(workspacePath))
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const [tab, setTab] = useState<'overview' | 'checks' | 'reviews'>('overview')
@@ -127,12 +132,17 @@ export function GitHubPrRightPanel({
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
 
   useEffect(() => {
-    setSelectedPrNumber(getSelectedGitHubPr(workspacePath))
-    return subscribeSelectedGitHubPr(workspacePath, setSelectedPrNumber)
+    setSelectedPr(getSelectedGitHubPr(workspacePath))
+    return subscribeSelectedGitHubPr(workspacePath, setSelectedPr)
   }, [workspacePath])
 
+  const repoScope = useMemo(
+    () => (selectedPr?.owner && selectedPr?.repo ? { owner: selectedPr.owner, repo: selectedPr.repo } : null),
+    [selectedPr]
+  )
+
   const loadData = useCallback(async () => {
-    if (!workspacePath) {
+    if (!workspacePath && !repoScope) {
       setStatus(null)
       setDetail(null)
       return
@@ -141,11 +151,19 @@ export function GitHubPrRightPanel({
     setErrorMsg(null)
     setPluginDisabled(false)
     try {
-      const nextStatus = await client.workspace.status({ workspacePath })
+      const nextStatus = workspacePath ? await client.workspace.status({ workspacePath }) : null
       setStatus(nextStatus)
-      const targetPrNumber = selectedPrNumber ?? nextStatus.pr?.number ?? null
-      if (nextStatus.isGitHubRepo && nextStatus.ghInstalled && nextStatus.ghAuthenticated && targetPrNumber !== null) {
-        const nextDetail = await client.pr.detail({ workspacePath, number: targetPrNumber })
+      const target = resolveSelectedPrRepoScope(selectedPr, nextStatus)
+      if (target?.mode === 'repo') {
+        const nextDetail = await client.inbox.detail({
+          owner: target.owner,
+          repo: target.repo,
+          number: target.number,
+          force: true
+        })
+        setDetail(nextDetail)
+      } else if (target?.mode === 'workspace' && workspacePath) {
+        const nextDetail = await client.pr.detail({ workspacePath, number: target.number })
         setDetail(nextDetail)
       } else {
         setDetail(null)
@@ -160,7 +178,7 @@ export function GitHubPrRightPanel({
     } finally {
       setLoading(false)
     }
-  }, [client, selectedPrNumber, workspacePath])
+  }, [client, repoScope, selectedPr, workspacePath])
 
   useEffect(() => {
     setShowCreatePrForm(false)
@@ -209,14 +227,19 @@ export function GitHubPrRightPanel({
   }
 
   const handleSubmitReview = async (event: 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES') => {
-    if (!workspacePath || !detail) return
+    if (!detail || (!workspacePath && !repoScope)) return
     setSubmitting(true)
     try {
-      await client.pr.review({ workspacePath, number: detail.number, event, body: reviewBody })
+      if (repoScope) {
+        await client.inbox.review({ ...repoScope, number: detail.number, event, body: reviewBody })
+        invalidatePrCaches(prDetailCacheKey(repoScope.owner, repoScope.repo, detail.number))
+      } else if (workspacePath) {
+        await client.pr.review({ workspacePath, number: detail.number, event, body: reviewBody })
+      }
       notify({ level: 'success', title: t('toast.review_submitted') })
       setReviewBody('')
       setReviewPopoverOpen(false)
-      dispatchGitHubWorkspaceRefresh(workspacePath)
+      if (workspacePath) dispatchGitHubWorkspaceRefresh(workspacePath)
       await loadData()
     } catch (err) {
       notify({
@@ -230,10 +253,15 @@ export function GitHubPrRightPanel({
   }
 
   const handleAddComment = async () => {
-    if (!workspacePath || !detail || !newComment.trim()) return
+    if (!detail || !newComment.trim() || (!workspacePath && !repoScope)) return
     setSubmitting(true)
     try {
-      await client.pr.comment({ workspacePath, number: detail.number, body: newComment.trim() })
+      if (repoScope) {
+        await client.inbox.comment({ ...repoScope, number: detail.number, body: newComment.trim() })
+        invalidatePrCaches(prDetailCacheKey(repoScope.owner, repoScope.repo, detail.number))
+      } else if (workspacePath) {
+        await client.pr.comment({ workspacePath, number: detail.number, body: newComment.trim() })
+      }
       setNewComment('')
       notify({ level: 'success', title: t('toast.comment_posted') })
       await loadData()
@@ -249,17 +277,29 @@ export function GitHubPrRightPanel({
   }
 
   const handleMerge = async (method: PrMergeMethod) => {
-    if (!workspacePath || !detail) return
+    if (!detail || (!workspacePath && !repoScope)) return
+    const isCrossRepoDetail = 'isCrossRepository' in detail && detail.isCrossRepository
     setSubmitting(true)
     try {
-      await client.pr.merge({
-        workspacePath,
-        number: detail.number,
-        method,
-        deleteBranch: deleteBranchOnMerge
-      })
+      if (repoScope) {
+        await client.inbox.merge({
+          ...repoScope,
+          number: detail.number,
+          method,
+          deleteBranch: !isCrossRepoDetail && deleteBranchOnMerge,
+          headRefName: detail.headRefName
+        })
+        invalidatePrCaches(prDetailCacheKey(repoScope.owner, repoScope.repo, detail.number))
+      } else if (workspacePath) {
+        await client.pr.merge({
+          workspacePath,
+          number: detail.number,
+          method,
+          deleteBranch: deleteBranchOnMerge
+        })
+      }
       notify({ level: 'success', title: t('toast.pr_merged', { number: detail.number }) })
-      dispatchGitHubWorkspaceRefresh(workspacePath)
+      if (workspacePath) dispatchGitHubWorkspaceRefresh(workspacePath)
       await loadData()
     } catch (err) {
       notify({
@@ -273,7 +313,7 @@ export function GitHubPrRightPanel({
   }
 
   const handleToggleCheckLog = async (check: PullRequestCheck) => {
-    if (!workspacePath || !check.runId) return
+    if (!check.runId || (!workspacePath && !repoScope)) return
     const existing = expandedLogs[check.id]
     if (existing) {
       setExpandedLogs((prev) => {
@@ -286,7 +326,7 @@ export function GitHubPrRightPanel({
     setExpandedLogs((prev) => ({ ...prev, [check.id]: { loading: true } }))
     try {
       const res = await client.pr.checkLog({
-        workspacePath,
+        ...(repoScope ? repoScope : { workspacePath: workspacePath! }),
         runId: check.runId,
         jobId: check.jobId,
         jobName: check.name
@@ -306,10 +346,10 @@ export function GitHubPrRightPanel({
   const handleAutofixCheck = async (check: PullRequestCheck) => {
     if (!detail) return
     let logExcerpt = expandedLogs[check.id]?.log
-    if (!logExcerpt && check.runId && workspacePath) {
+    if (!logExcerpt && check.runId && (workspacePath || repoScope)) {
       try {
         const res = await client.pr.checkLog({
-          workspacePath,
+          ...(repoScope ? repoScope : { workspacePath: workspacePath! }),
           runId: check.runId,
           jobId: check.jobId,
           jobName: check.name
@@ -330,12 +370,16 @@ export function GitHubPrRightPanel({
   }
 
   const handleReplyThread = async (threadId: string) => {
-    if (!workspacePath || !detail) return
+    if (!detail || (!workspacePath && !repoScope)) return
     const body = replyDrafts[threadId]?.trim()
     if (!body) return
     setSubmitting(true)
     try {
-      await client.pr.replyThread({ workspacePath, number: detail.number, threadId, body })
+      if (repoScope) {
+        await client.inbox.replyThread({ ...repoScope, number: detail.number, threadId, body })
+      } else if (workspacePath) {
+        await client.pr.replyThread({ workspacePath, number: detail.number, threadId, body })
+      }
       setReplyDrafts((prev) => ({ ...prev, [threadId]: '' }))
       await loadData()
     } catch (err) {
@@ -350,10 +394,14 @@ export function GitHubPrRightPanel({
   }
 
   const handleResolveThread = async (thread: PullRequestReviewThread) => {
-    if (!workspacePath) return
+    if (!workspacePath && !repoScope) return
     setSubmitting(true)
     try {
-      await client.pr.resolveThread({ workspacePath, threadId: thread.id, resolved: !thread.isResolved })
+      if (repoScope) {
+        await client.inbox.resolveThread({ threadId: thread.id, resolved: !thread.isResolved })
+      } else if (workspacePath) {
+        await client.pr.resolveThread({ workspacePath, threadId: thread.id, resolved: !thread.isResolved })
+      }
       await loadData()
     } catch (err) {
       notify({
@@ -397,7 +445,7 @@ export function GitHubPrRightPanel({
   }
 
   // State 1: Not a Git / GitHub repository
-  if (status && (!status.isGitRepo || !status.isGitHubRepo)) {
+  if (!detail && !repoScope && status && (!status.isGitRepo || !status.isGitHubRepo)) {
     return (
       <div
         data-testid="github-pr-panel"
@@ -416,7 +464,7 @@ export function GitHubPrRightPanel({
   }
 
   // State 2: gh CLI missing or unauthenticated
-  if (status && (!status.ghInstalled || !status.ghAuthenticated)) {
+  if (!detail && !repoScope && status && (!status.ghInstalled || !status.ghAuthenticated)) {
     return (
       <div data-testid="github-pr-panel" className="flex h-full flex-col gap-4 p-4">
         <div className="rounded-xl border border-border/80 bg-card/60 p-4">
@@ -453,10 +501,10 @@ export function GitHubPrRightPanel({
     )
   }
 
-  const targetPrNumber = selectedPrNumber ?? status?.pr?.number ?? null
+  const hasTargetPr = resolveSelectedPrRepoScope(selectedPr, status) !== null
 
   // Loading initial status or PR detail
-  if (loading && (!status || (targetPrNumber !== null && !detail))) {
+  if (loading && !detail && (!status || hasTargetPr)) {
     return (
       <div
         data-testid="github-pr-panel"
@@ -548,7 +596,7 @@ export function GitHubPrRightPanel({
               </Badge>
               <span className="font-mono text-xs text-muted-foreground">#{detail.number}</span>
               <span className="text-xs text-muted-foreground">@{detail.author}</span>
-              {selectedPrNumber !== null && status?.pr && selectedPrNumber !== status.pr.number && (
+              {isSelectedPrDifferentFromWorkspacePr(selectedPr, status) && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -655,7 +703,8 @@ export function GitHubPrRightPanel({
                 <div className="px-2 py-1.5">
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
                     <Checkbox
-                      checked={deleteBranchOnMerge}
+                      checked={'isCrossRepository' in detail && detail.isCrossRepository ? false : deleteBranchOnMerge}
+                      disabled={submitting || ('isCrossRepository' in detail && detail.isCrossRepository)}
                       onCheckedChange={(checked) => setDeleteBranchOnMerge(Boolean(checked))}
                     />
                     <span>{t('pr.merge.delete_branch')}</span>

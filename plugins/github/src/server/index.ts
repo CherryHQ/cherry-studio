@@ -46,7 +46,7 @@ export const githubServerPlugin = defineServerPlugin({
           adapter.getCheckLog(
             input.workspacePath,
             input.runId,
-            { jobId: input.jobId, jobName: input.jobName },
+            { jobId: input.jobId, jobName: input.jobName, owner: input.owner, repo: input.repo },
             context.signal
           )
         ),

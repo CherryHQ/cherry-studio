@@ -210,12 +210,34 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
 }
 
 export interface SessionOverviewPrEntry {
+  readonly owner?: string
+  readonly repo?: string
   readonly number: number
   readonly title: string
   readonly state: PullRequestSummary['state']
   readonly isDraft: boolean
   readonly checksFailed: number
   readonly reviewDecision: PullRequestSummary['reviewDecision']
+}
+
+export function sessionOverviewPrKey(entry: {
+  readonly owner?: string
+  readonly repo?: string
+  readonly number: number
+}): string {
+  return entry.owner && entry.repo ? `${entry.owner}/${entry.repo}#${entry.number}` : `#${entry.number}`
+}
+
+export function dedupeSessionOverviewPrEntries(entries: readonly SessionOverviewPrEntry[]): SessionOverviewPrEntry[] {
+  const seen = new Set<string>()
+  const result: SessionOverviewPrEntry[] = []
+  for (const entry of entries) {
+    const key = sessionOverviewPrKey(entry)
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(entry)
+  }
+  return result
 }
 
 export const authStatusCache = createSwrCache<GhAuthStatus>({
@@ -233,7 +255,7 @@ export const workspaceStatusCache = createSwrCache<WorkspaceGitHubStatus>({
 export const sessionPrListCache = createSwrCache<readonly SessionOverviewPrEntry[]>({
   staleTimeMs: 30_000,
   maxMemory: 50,
-  storageKey: 'cherry.plugin.github.sessionPrs.v1',
+  storageKey: 'cherry.plugin.github.sessionPrs.v2',
   maxPersisted: 25
 })
 

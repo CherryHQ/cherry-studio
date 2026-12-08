@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   createSwrCache,
+  dedupeSessionOverviewPrEntries,
   invalidatePrCaches,
+  sessionOverviewPrKey,
   sessionPrListCache,
   sessionPrListCacheKey,
   workspaceStatusCache
@@ -142,6 +144,8 @@ describe('createSwrCache', () => {
     const key = sessionPrListCacheKey('session-1', '/workspace')
     sessionPrListCache.set(key, [
       {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
         number: 26349,
         title: 'feat(agent-workspace-environment): add host workspace environments',
         state: 'OPEN',
@@ -153,6 +157,8 @@ describe('createSwrCache', () => {
     workspaceStatusCache.set('/workspace', {
       isGitRepo: true,
       isGitHubRepo: true,
+      owner: 'CherryHQ',
+      repo: 'cherry-studio',
       branch: 'pr/26349-feat-derived-workspace',
       defaultBranch: 'main',
       isDefaultBranch: false,
@@ -161,6 +167,7 @@ describe('createSwrCache', () => {
       behind: 0,
       dirtyCount: 0,
       workingTreeClean: true,
+      hasConflicts: false,
       ghInstalled: true,
       ghAuthenticated: true,
       pr: null
@@ -172,5 +179,43 @@ describe('createSwrCache', () => {
     invalidatePrCaches()
     expect(sessionPrListCache.get(key)).toBeNull()
     expect(workspaceStatusCache.get('/workspace')).toBeNull()
+  })
+
+  it('deduplicates overview PR entries by owner/repo#number without dropping cross-repo same-numbered PRs', () => {
+    const entries = dedupeSessionOverviewPrEntries([
+      {
+        owner: 'orgA',
+        repo: 'repoA',
+        number: 42,
+        title: 'Repo A PR',
+        state: 'OPEN',
+        isDraft: false,
+        checksFailed: 0,
+        reviewDecision: null
+      },
+      {
+        owner: 'orgB',
+        repo: 'repoB',
+        number: 42,
+        title: 'Repo B PR',
+        state: 'OPEN',
+        isDraft: false,
+        checksFailed: 1,
+        reviewDecision: null
+      },
+      {
+        owner: 'orgA',
+        repo: 'repoA',
+        number: 42,
+        title: 'Repo A PR duplicate',
+        state: 'OPEN',
+        isDraft: false,
+        checksFailed: 0,
+        reviewDecision: null
+      }
+    ])
+
+    expect(entries).toHaveLength(2)
+    expect(entries.map(sessionOverviewPrKey)).toEqual(['orgA/repoA#42', 'orgB/repoB#42'])
   })
 })

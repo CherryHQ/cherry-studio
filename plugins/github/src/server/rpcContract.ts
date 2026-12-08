@@ -431,7 +431,9 @@ export const githubRpcContract = {
     checkLog: oc
       .input(
         z.object({
-          workspacePath: z.string().min(1),
+          workspacePath: z.string().min(1).optional(),
+          owner: z.string().min(1).optional(),
+          repo: z.string().min(1).optional(),
           runId: z.string().min(1),
           jobId: z.string().min(1).optional(),
           jobName: z.string().optional()

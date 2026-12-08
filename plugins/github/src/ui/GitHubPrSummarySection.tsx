@@ -7,9 +7,11 @@ import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/pl
 import type { GitHubRpcContract } from '../server/rpcContract'
 import { setSelectedGitHubPr, subscribeGitHubWorkspaceRefresh } from './events'
 import {
+  dedupeSessionOverviewPrEntries,
   prDetailCache,
   prDetailCacheKey,
   type SessionOverviewPrEntry,
+  sessionOverviewPrKey,
   sessionPrListCache,
   sessionPrListCacheKey,
   workspaceStatusCache
@@ -82,7 +84,7 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
 
       try {
         const merged: SessionOverviewPrEntry[] = []
-        const seen = new Set<number>()
+        const seen = new Set<string>()
 
         if (workspacePath) {
           const status = await workspaceStatusCache.fetch(
@@ -91,22 +93,25 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
             { force: force || Boolean(cached?.isStale) }
           )
           if (status.isGitHubRepo && status.ghInstalled && status.ghAuthenticated && status.pr) {
-            seen.add(status.pr.number)
-            merged.push({
+            const entry: SessionOverviewPrEntry = {
+              owner: status.owner,
+              repo: status.repo,
               number: status.pr.number,
               title: status.pr.title,
               state: status.pr.state,
               isDraft: status.pr.isDraft,
               checksFailed: status.pr.checksFailed,
               reviewDecision: status.pr.reviewDecision
-            })
+            }
+            seen.add(sessionOverviewPrKey(entry))
+            merged.push(entry)
           }
         }
 
         if (boundPrRefs.length > 0) {
           const details = await Promise.all(
             boundPrRefs
-              .filter((ref) => !seen.has(ref.number))
+              .filter((ref) => !seen.has(sessionOverviewPrKey(ref)))
               .map((ref) =>
                 prDetailCache
                   .fetch(
@@ -127,12 +132,16 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
               )
           )
           for (const detail of details) {
-            if (!detail || seen.has(detail.number)) continue
-            seen.add(detail.number)
+            if (!detail) continue
+            const entryKey = sessionOverviewPrKey(detail)
+            if (seen.has(entryKey)) continue
+            seen.add(entryKey)
             const checksFailed = detail.checks.filter(
               (c) => c.normalizedState === 'FAILURE' || c.normalizedState === 'CANCELLED'
             ).length
             merged.push({
+              owner: detail.owner,
+              repo: detail.repo,
               number: detail.number,
               title: detail.title,
               state: detail.state,
@@ -143,8 +152,9 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
           }
         }
 
-        sessionPrListCache.set(cacheKey, merged)
-        setEntries(merged)
+        const deduped = dedupeSessionOverviewPrEntries(merged)
+        sessionPrListCache.set(cacheKey, deduped)
+        setEntries(deduped)
       } catch {
         if (!cached) setEntries([])
       }
@@ -172,11 +182,16 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
       <div className="space-y-0.5">
         {visibleEntries.map((entry) => (
           <button
-            key={entry.number}
+            key={sessionOverviewPrKey(entry)}
             type="button"
             title={`#${entry.number} ${entry.title}`}
             onClick={() => {
-              if (workspacePath) setSelectedGitHubPr({ workspacePath, number: entry.number })
+              setSelectedGitHubPr({
+                workspacePath,
+                owner: entry.owner,
+                repo: entry.repo,
+                number: entry.number
+              })
               openRightPanel(GITHUB_PR_PANEL_ID)
             }}
             className="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none">
