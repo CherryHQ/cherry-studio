@@ -345,11 +345,13 @@ function ReasoningEffortSection({
               className={cn(
                 'model-speed-effort-slider h-7',
                 isPeakEffort && 'model-speed-effort-slider-peak',
-                'cursor-pointer [&_[data-slot=slider-track]]:h-4 [&_[data-slot=slider-track]]:bg-muted',
+                'cursor-pointer [&_[data-slot=slider-track]]:h-6 [&_[data-slot=slider-track]]:bg-border [&_[data-slot=slider-track]]:ring-1 [&_[data-slot=slider-track]]:ring-border-subtle [&_[data-slot=slider-track]]:ring-inset',
+                '[&_[data-slot=slider-thumb]]:cursor-grab data-[dragging=true]:cursor-grabbing data-[dragging=true]:[&_[data-slot=slider-thumb]]:cursor-grabbing',
                 '[&_[data-slot=slider-range]]:bg-primary',
-                '[&_[data-slot=slider-thumb]]:z-20 [&_[data-slot=slider-thumb]]:size-[18px] [&_[data-slot=slider-thumb]]:rounded-full',
-                '[&_[data-slot=slider-thumb]]:border-0 [&_[data-slot=slider-thumb]]:bg-popover! [&_[data-slot=slider-thumb]]:shadow-xs',
-                '[&_[data-slot=slider-thumb]:hover]:ring-0'
+                '[&_[data-slot=slider-thumb]]:z-20 [&_[data-slot=slider-thumb]]:size-7 [&_[data-slot=slider-thumb]]:rounded-full',
+                '[&_[data-slot=slider-thumb]]:border-0 [&_[data-slot=slider-thumb]]:bg-popover [&_[data-slot=slider-thumb]]:shadow-xs dark:[&_[data-slot=slider-thumb]]:bg-foreground',
+                'not-dark:[&_[data-slot=slider-thumb]]:shadow-[0_0_3px] not-dark:[&_[data-slot=slider-thumb]]:shadow-foreground/25',
+                '[&_[data-slot=slider-thumb]:hover]:ring-0 [&_[data-slot=slider-thumb]:focus-visible]:ring-0 [&_[data-slot=slider-thumb]:focus-visible]:brightness-85 motion-safe:[&_[data-slot=slider-thumb]:hover]:scale-115'
               )}
               onValueChange={([index]) => onSliderValueChange(index)}
             />
@@ -362,14 +364,14 @@ function ReasoningEffortSection({
                 <span />
               </span>
             ) : null}
-            <div className="pointer-events-none absolute inset-x-[9px] top-1/2 z-10 h-0">
+            <div className="pointer-events-none absolute inset-x-3.5 top-1/2 z-10 h-0">
               {sliderOptions.map((option, index) => (
                 <span
                   key={option.value}
                   data-slot="model-speed-effort-step"
                   data-index={index}
                   className={cn(
-                    '-translate-x-1/2 -translate-y-1/2 absolute size-0.5 rounded-full bg-background transition-opacity duration-100 motion-reduce:transition-none',
+                    '-translate-x-1/2 -translate-y-1/2 absolute size-1 rounded-full bg-muted-foreground/40 transition-opacity duration-100 dark:bg-muted-foreground/60 motion-reduce:transition-none',
                     index === currentIndex && 'opacity-0'
                   )}
                   style={{ left: `${(index / (sliderOptions.length - 1)) * 100}%` }}
@@ -489,11 +491,7 @@ export function ModelSpeedControl({
           <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        side={side}
-        align="end"
-        sideOffset={8}
-        className="w-72 rounded-lg border-frame-border p-3 text-xs shadow-xl">
+      <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
         {supportsReasoning || supportsFast ? (
           <ReasoningEffortSection
             supportsReasoning={supportsReasoning}
@@ -687,11 +685,7 @@ export function ReasoningEffortControl({
           <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        side={side}
-        align="end"
-        sideOffset={8}
-        className="w-72 rounded-lg border-frame-border p-3 text-xs shadow-xl">
+      <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
         <ReasoningEffortSection
           supportsReasoning
           showEffortSlider={showEffortSlider}

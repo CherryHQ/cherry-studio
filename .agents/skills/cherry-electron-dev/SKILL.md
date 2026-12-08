@@ -35,8 +35,8 @@ control.
 2. Read the relevant code and nearby README files.
 3. Verify and reuse the tracked instance through the runtime reference.
 4. Reproduce or inspect the current behavior before editing when practical.
-   For a user-visible change, capture it now with the `capture-ui` skill;
-   editing destroys the "before" state.
+   For a user-visible change, follow [UI capture](../verification/references/ui-capture.md)
+   to collect the baseline before editing.
 5. Capture the smallest useful evidence: UI state, DOM, console/network output,
    main-process logs, persisted state, or performance metrics.
 6. Trace the responsible code path and make only the requested change.

@@ -128,13 +128,21 @@ describe('Session tree populated branch upgrade', () => {
     applyMigrations(dbh.db, resolveMigrationsPath())
     expect(readAgentSessionPath(dbh.db, 'flat').map((row) => row.id)).toEqual(['a', 'b'])
     for (const row of before) {
+      const expected = { ...(row as Record<string, unknown>) }
+      delete expected.runtime_resume_token
       expect(dbh.sqlite.prepare('SELECT * FROM agent_session_message WHERE id = ?').get(row.id)).toMatchObject(
-        row.session_id === 'flat' ? { ...row, data: '{}', parent_id: expect.any(String) } : { ...row, data: '{}' }
+        row.session_id === 'flat'
+          ? { ...expected, data: '{}', parent_id: expect.any(String) }
+          : { ...expected, data: '{}' }
       )
     }
+    expect(
+      dbh.sqlite.prepare("SELECT native_thread_id FROM agent_session_context WHERE session_id = 'flat'").all()
+    ).toEqual([])
     expect(dbh.sqlite.prepare("SELECT * FROM agent_session WHERE id = 'branched'").get()).toEqual({
       ...sessionBefore,
-      last_pos: 2
+      last_pos: 2,
+      local_model: null
     })
     expect(dbh.db.select().from(sessions).where(eq(sessions.id, 'flat')).get()).toMatchObject({
       createdAt: 10,

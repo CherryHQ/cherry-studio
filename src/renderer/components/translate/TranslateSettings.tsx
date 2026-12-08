@@ -574,7 +574,16 @@ const AddCustomLanguageForm: FC<{ languages: TranslateLanguage[]; onAdded?: () =
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Enter') {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      !(event.target instanceof HTMLElement) ||
+      !event.currentTarget.contains(event.target)
+    ) {
+      return
+    }
+
+    if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
       event.preventDefault()
       void handleAdd()
     } else if (event.key === 'Escape') {
@@ -678,7 +687,16 @@ const CustomLanguageRow: FC<{ language: TranslateLanguage }> = ({ language }) =>
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Enter') {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      !(event.target instanceof HTMLElement) ||
+      !event.currentTarget.contains(event.target)
+    ) {
+      return
+    }
+
+    if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
       event.preventDefault()
       void handleSave()
     } else if (event.key === 'Escape') {
@@ -781,10 +799,7 @@ const EmojiPicker: FC<{ value: string; onChange: (value: string) => void }> = ({
           <ChevronDown className={cn('size-2.5 text-muted-foreground transition-transform', open && 'rotate-180')} />
         </InputGroupButton>
       </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        sideOffset={4}
-        className="w-36 rounded-md border border-border bg-popover p-1 shadow-xl">
+      <PopoverContent align="start" sideOffset={4} className="w-36 p-1">
         <div className="grid grid-cols-4 gap-1">
           {EMOJI_OPTIONS.map((emoji) => (
             <button

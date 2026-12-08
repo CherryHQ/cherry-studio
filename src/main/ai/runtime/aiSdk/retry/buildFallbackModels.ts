@@ -15,8 +15,8 @@
  */
 import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
-import type { NativeFileSupport } from '@main/ai/messages/nativeFileSupport'
 import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
+import { needsPlainToolReasoning } from '@main/ai/replay/routePolicy'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { isAbortError } from '@main/utils/error'
@@ -30,6 +30,7 @@ import type { AiChatRequest, AppProviderSettingsMap } from '../../../types'
 import type { AgentOptions } from '../loop/types'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
+import type { NativeFileSupport } from '../params/nativeFileSupport'
 import type { FallbackCallOptions, FallbackResolver, RetryFallback } from './createRetryableWrap'
 import type { RetryPolicy } from './retryPolicy'
 
@@ -71,11 +72,11 @@ const FALLBACK_CALL_OPTION_KEYS = [
 ] as const satisfies readonly (keyof AgentOptions & keyof FallbackCallOptions)[]
 
 /** Lifts the per-fallback call-option overrides from a fallback's resolved `AgentOptions`. */
-function pickFallbackCallOptions(options: AgentOptions): FallbackCallOptions | undefined {
-  const entries = FALLBACK_CALL_OPTION_KEYS.flatMap((key) =>
-    options[key] === undefined ? [] : ([[key, options[key]]] as const)
-  )
-  return entries.length > 0 ? Object.fromEntries(entries) : undefined
+function pickFallbackCallOptions(options: AgentOptions): FallbackCallOptions {
+  return {
+    ...Object.fromEntries(FALLBACK_CALL_OPTION_KEYS.map((key) => [key, options[key]])),
+    providerOptions: options.providerOptions ?? {}
+  }
 }
 
 export function buildFallbackModels(args: BuildFallbackModelsArgs): FallbackResolver[] {
@@ -152,15 +153,16 @@ async function resolveFallback(
   }
 
   const repairUsagePlugins: { current?: AiPlugin[] } = {}
-  const { sdkConfig, replayRouteId, credentialReceipt, plugins, options, nativeFileSupport } = await buildAgentParams({
-    request: args.request,
-    signal: args.signal,
-    provider,
-    model,
-    assistant: args.assistant,
-    extraFeatures: args.extraFeatures,
-    getRepairUsagePlugins: () => repairUsagePlugins.current ?? []
-  })
+  const { sdkConfig, replayRouteId, endpointType, credentialReceipt, plugins, options, nativeFileSupport } =
+    await buildAgentParams({
+      request: args.request,
+      signal: args.signal,
+      provider,
+      model,
+      assistant: args.assistant,
+      extraFeatures: args.extraFeatures,
+      getRepairUsagePlugins: () => repairUsagePlugins.current ?? []
+    })
   const unsupportedNativeType = (Object.keys(required) as Array<keyof NativeFileSupport>).find(
     (type) => required[type] && !nativeFileSupport[type]
   )
@@ -183,6 +185,7 @@ async function resolveFallback(
   return {
     model: resolved,
     replayRouteId,
+    requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
     options: pickFallbackCallOptions(options),
     repairToolCall: options.repairToolCall
   }

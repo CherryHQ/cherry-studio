@@ -23,7 +23,6 @@ import type {
   RawContentBlockDeltaEvent,
   RawContentBlockStartEvent,
   RawContentBlockStopEvent,
-  RawMessageDeltaEvent,
   RawMessageStartEvent,
   RawMessageStopEvent,
   RawMessageStreamEvent,
@@ -59,11 +58,6 @@ const NULL_INFERENCE_GEO = null
 const NULL_SERVICE_TIER = null
 const NULL_CONTAINER = null
 
-type ThinkingUsage = { output_tokens_details?: { thinking_tokens: number } }
-type AnthropicStreamEvent =
-  | Exclude<RawMessageStreamEvent, RawMessageDeltaEvent>
-  | (Omit<RawMessageDeltaEvent, 'usage'> & { usage: MessageDeltaUsage & ThinkingUsage })
-
 /**
  * Adapter that converts AI SDK fullStream events to Anthropic SSE events
  *
@@ -73,7 +67,7 @@ type AnthropicStreamEvent =
  * const outputStream = adapter.transform(aiSdkStream)
  * ```
  */
-export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent> {
+export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent> {
   private readonly toClientToolName?: (toolName: string) => string
   private readonly captureReplay?: StreamAdapterOptions['captureReplay']
   /** Split cache writes from the cache-inclusive input total for Anthropic usage. */
@@ -97,6 +91,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
     const usage: Usage = {
       input_tokens: this.state.inputTokens,
       output_tokens: 0,
+      output_tokens_details: null,
       cache_creation: NULL_CACHE_CREATION,
       cache_creation_input_tokens: 0,
       cache_read_input_tokens: 0,
@@ -111,6 +106,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       role: 'assistant',
       content: [],
       container: NULL_CONTAINER,
+      diagnostics: null,
       model: this.state.model,
       stop_details: null,
       stop_reason: null,
@@ -535,14 +531,22 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
     for (const reasoningId of this.state.thinkingBlocks.keys()) {
       this.stopThinkingBlock(reasoningId)
     }
+    // Close any open tool_use blocks (e.g. truncated mid-arguments by max_tokens)
+    // without populating `toolInput`, so `buildNonStreamingResponse()` skips truncated JSON.
+    for (const index of this.state.toolBlocks.values()) {
+      const block = this.state.blocks.get(index)
+      if (block?.type === 'tool_use' && block.toolInput === undefined) {
+        this.emit({ type: 'content_block_stop', index })
+      }
+    }
+    this.state.toolBlocks.clear()
 
     // Emit message_delta with final stop reason and usage
     const inputUsage = this.splitAnthropicInputUsage()
-    const usage: MessageDeltaUsage & ThinkingUsage = {
+    const usage: MessageDeltaUsage = {
       output_tokens: this.state.outputTokens,
-      ...(this.state.reasoningTokens !== undefined
-        ? { output_tokens_details: { thinking_tokens: this.state.reasoningTokens } }
-        : {}),
+      output_tokens_details:
+        this.state.reasoningTokens !== undefined ? { thinking_tokens: this.state.reasoningTokens } : null,
       input_tokens: inputUsage.inputTokens,
       // The usage projection carries cache reads/writes on `inputTokenDetails`
       // (split above); there is no breakdown when the runtime reports totals only.
@@ -551,7 +555,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       server_tool_use: null
     }
 
-    const messageDeltaEvent: AnthropicStreamEvent = {
+    const messageDeltaEvent: RawMessageStreamEvent = {
       type: 'message_delta',
       delta: {
         container: NULL_CONTAINER,
@@ -621,6 +625,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       role: 'assistant',
       content,
       container: NULL_CONTAINER,
+      diagnostics: null,
       model: this.state.model,
       stop_details: null,
       stop_reason: (this.state.stopReason as StopReason) || 'end_turn',
@@ -628,9 +633,8 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       usage: {
         input_tokens: inputUsage.inputTokens,
         output_tokens: this.state.outputTokens,
-        ...(this.state.reasoningTokens !== undefined
-          ? { output_tokens_details: { thinking_tokens: this.state.reasoningTokens } }
-          : {}),
+        output_tokens_details:
+          this.state.reasoningTokens !== undefined ? { thinking_tokens: this.state.reasoningTokens } : null,
         cache_creation: NULL_CACHE_CREATION,
         cache_creation_input_tokens: inputUsage.cacheCreationInputTokens,
         cache_read_input_tokens: inputUsage.cacheReadInputTokens ?? 0,

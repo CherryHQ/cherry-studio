@@ -7,7 +7,9 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { ClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
+import { t } from '@main/i18n'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
@@ -200,6 +202,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
           this.toolPolicySnapshot?.setPermissionMode(fresh.live.toolPolicy.permissionMode ?? undefined)
         }
         await this.toolPolicySnapshot?.update(agent)
+        await toolApprovalRegistry.reevaluate(this.input.sessionId)
       } catch (error) {
         logger.warn('Live tool-policy apply failed during reconcile', { sessionId: this.input.sessionId, error })
         return 'failed'
@@ -237,7 +240,8 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     await application.get('ClaudeCodeBinaryService').ensureExecutable()
     const cwd = session.workspace?.path
     if (!cwd) {
-      throw new AgentSessionWorkspaceError(`Agent session ${session.id} has no workspace configured`)
+      logger.warn('Agent session has no workspace configured', { sessionId: session.id })
+      throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.not_configured'))
     }
     await prepareClaudeCodeWorkspaceDirectory(session)
   }

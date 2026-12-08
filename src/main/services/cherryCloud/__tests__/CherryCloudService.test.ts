@@ -5,7 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Model } from '@shared/data/types/model'
 
+import type * as AccountCredentialStore from '../CherryAccountCredentialStore'
+import { cherryAccountCredentialStore } from '../CherryAccountCredentialStore'
+
 const mocks = vi.hoisted(() => ({
+  setEdition: vi.fn(),
+  resetToSystemEdition: vi.fn(),
+  takeStartupCredentials: vi.fn(),
+  resolveLoginEdition: vi.fn(),
   appEdition: 'global' as 'cn' | 'global',
   appIsPackaged: false,
   broadcast: vi.fn(),
@@ -47,7 +54,8 @@ vi.mock('@data/services/ModelService', () => ({
   }
 }))
 
-vi.mock('../CherryAccountCredentialStore', () => ({
+vi.mock('../CherryAccountCredentialStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof AccountCredentialStore>()),
   cherryAccountCredentialStore: {
     get: () =>
       mocks.savedDevice
@@ -90,8 +98,14 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 
-vi.mock('@main/utils/appEdition', () => ({
-  getAppEdition: () => mocks.appEdition
+vi.mock('@main/services/DesktopRegionService', () => ({
+  desktopRegionService: {
+    getEdition: () => mocks.appEdition,
+    setEdition: mocks.setEdition,
+    resetToSystemEdition: mocks.resetToSystemEdition,
+    takeStartupCredentials: mocks.takeStartupCredentials,
+    resolveLoginEdition: mocks.resolveLoginEdition
+  }
 }))
 
 vi.mock('electron', () => ({
@@ -364,6 +378,8 @@ describe('CherryCloudService', () => {
     vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_API_ORIGIN', '')
     CherryCloudService.resetInstances()
     vi.clearAllMocks()
+    mocks.takeStartupCredentials.mockReset().mockImplementation(() => cherryAccountCredentialStore.get())
+    mocks.resolveLoginEdition.mockReset().mockImplementation(async () => mocks.appEdition)
     installCloudRouteFixture()
     mocks.appEdition = 'global'
     mocks.appIsPackaged = false
@@ -544,6 +560,97 @@ describe('CherryCloudService', () => {
 
     expect(await restarted.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
     expect((await restarted.authenticatedFetch('/v1/models')).status).toBe(401)
+    expect(mocks.netFetch).not.toHaveBeenCalled()
+  })
+
+  it.each(['cn', 'global'] as const)(
+    'restores a %s session and its paid subscription in the original region',
+    async (edition) => {
+      mocks.appEdition = edition
+      const origin = edition === 'cn' ? 'https://cloud.cherryai.com.cn' : 'https://cloud.cherryai.com'
+      const service = await createSignedInService()
+      await service._doStop()
+      mocks.takeStartupCredentials.mockReturnValueOnce(cherryAccountCredentialStore.get())
+      mocks.savedDevice = null
+      mocks.appEdition = edition === 'cn' ? 'global' : 'cn'
+      mockCloudRoute('/api/v1/product-sessions/refresh', jsonResponse(refreshedTokenSet()))
+      mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
+      CherryCloudService.resetInstances()
+
+      const restarted = await createService()
+
+      expect(await restarted.getStatus()).toMatchObject({ phase: 'signed-in', accountId })
+      await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
+      const entitlementId = '00000000-0000-4000-8000-000000000050'
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([entitlementId]))
+
+      await expect(
+        restarted.refreshAccount({ scopeId: restarted.getCurrentScopeId(), reason: 'initial' })
+      ).resolves.toMatchObject({
+        outcome: 'refreshed',
+        receipt: {
+          status: { phase: 'signed-in', accountId },
+          plans: {
+            freshness: 'fresh',
+            value: { entitlements: [{ id: entitlementId, state: 'active', plan: { is_free: false } }] }
+          },
+          models: {
+            freshness: 'fresh',
+            value: { entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'] }
+          }
+        }
+      })
+      expect(new Set(mocks.netFetch.mock.calls.map(([url]) => new URL(String(url)).origin))).toEqual(new Set([origin]))
+      expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1)
+      expect(mocks.savedSession?.apiOrigin).toBe(origin)
+    }
+  )
+
+  it('authorizes and restores a development session on the configured backend', async () => {
+    const origin = 'http://127.0.0.1:8084'
+    vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_API_ORIGIN', `${origin}/`)
+    const service = await createSignedInService()
+    expect(mocks.savedSession?.apiOrigin).toBe(origin)
+    await service._doStop()
+    CherryCloudService.resetInstances()
+    mockCloudRoute('/api/v1/product-sessions/refresh', jsonResponse(refreshedTokenSet()))
+    mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
+
+    const restarted = await createService()
+    expect(await restarted.getStatus()).toMatchObject({ phase: 'signed-in', accountId })
+    expect((await restarted.authenticatedFetch('/api/v1/account')).ok).toBe(true)
+    expect(requestCalls('/api/v1/product-sessions/refresh')[0]?.[0]).toBe(`${origin}/api/v1/product-sessions/refresh`)
+  })
+
+  it('uses the resolved region for login and resets it at sign-out', async () => {
+    mocks.appEdition = 'cn'
+    mocks.resolveLoginEdition.mockResolvedValueOnce('global')
+
+    const service = await createSignedInService()
+    expect(mocks.savedSession?.apiOrigin).toBe('https://cloud.cherryai.com')
+    expect(mocks.setEdition).toHaveBeenCalledWith('global')
+
+    mocks.setEdition.mockClear()
+    mockCloudRoute('/api/v1/product-sessions/current', new Response(null, { status: 204 }))
+    await service.revokeCurrentSession()
+    expect(mocks.savedSession).toBeNull()
+    expect(mocks.resetToSystemEdition).toHaveBeenCalledOnce()
+    expect(mocks.setEdition).not.toHaveBeenCalled()
+  })
+
+  it('requires sign-in when an upgraded session lacks a trusted origin', async () => {
+    mocks.appEdition = 'cn'
+    const previous = await createSignedInService()
+    await previous._doStop()
+    delete mocks.savedSession!.apiOrigin
+    mocks.appEdition = 'global'
+    CherryCloudService.resetInstances()
+
+    const unified = await createService()
+
+    expect(await unified.getStatus()).toMatchObject({ phase: 'signed-out' })
+    expect((await unified.authenticatedFetch('/v1/models')).status).toBe(401)
     expect(mocks.netFetch).not.toHaveBeenCalled()
   })
 

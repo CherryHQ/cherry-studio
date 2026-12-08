@@ -5,6 +5,13 @@ packages:
 engineStrict: true
 
 packageExtensions:
+  # Both generators run with 7.1.1-rc, whose prerelease tuple falls outside their published peer ranges.
+  "tsdown@0.23.8":
+    peerDependencies:
+      typescript: "^5.0.0 || ^6.0.0 || ^7.0.0 || 7.1.1-rc"
+  "rolldown-plugin-dts@0.30.4":
+    peerDependencies:
+      typescript: "^5.0.0 || ^6.0.0 || ~7.0.0 || ~7.1.0-0 || 7.1.1-rc"
   # Langium imports JSON-RPC 8 internals without declaring it; sandbox uses JSON-RPC 9.
   "langium@4.2.1":
     dependencies:
@@ -159,7 +166,12 @@ patchedDependencies:
   pi-acp@0.0.34: patches/pi-acp@0.0.34.patch
   "@radix-ui/react-collapsible@1.1.12": patches/@radix-ui__react-collapsible@1.1.12.patch
   "@radix-ui/react-presence@1.1.5": patches/@radix-ui__react-presence@1.1.5.patch
+  # Mount the tabbable edge focus guards only for modal popovers (radix-ui/primitives#4294).
+  # Remove when an upstream release includes radix-ui/primitives#4296 or an equivalent fix.
+  "@radix-ui/react-popover@1.1.19": patches/@radix-ui__react-popover@1.1.19.patch
   ai-retry@1.11.1: patches/ai-retry@1.11.1.patch
+  # Ignore XML processing instructions when locating EPUB container and package roots.
+  epub@2.1.1: patches/epub@2.1.1.patch
 
 allowBuilds:
   "@google/genai": false
@@ -239,3 +251,27 @@ minimumReleaseAgeExclude:
   - "@earendil-works/pi-schema@1.7.0"
   - "@earendil-works/pi-telemetry@1.7.0"
   - "@earendil-works/pi-tui@1.7.0"
+  - "@cherrystudio/relay-client@0.1.0"
+  - "@cherrystudio/relay-protocol@0.1.0"
+  - "@typescript/typescript-aix-ppc64@7.1.1-rc"
+  - "@typescript/typescript-android-arm64@7.1.1-rc"
+  - "@typescript/typescript-darwin-arm64@7.1.1-rc"
+  - "@typescript/typescript-darwin-x64@7.1.1-rc"
+  - "@typescript/typescript-freebsd-arm64@7.1.1-rc"
+  - "@typescript/typescript-freebsd-x64@7.1.1-rc"
+  - "@typescript/typescript-linux-arm64@7.1.1-rc"
+  - "@typescript/typescript-linux-arm@7.1.1-rc"
+  - "@typescript/typescript-linux-loong64@7.1.1-rc"
+  - "@typescript/typescript-linux-mips64el@7.1.1-rc"
+  - "@typescript/typescript-linux-ppc64@7.1.1-rc"
+  - "@typescript/typescript-linux-riscv64@7.1.1-rc"
+  - "@typescript/typescript-linux-s390x@7.1.1-rc"
+  - "@typescript/typescript-linux-x64@7.1.1-rc"
+  - "@typescript/typescript-netbsd-arm64@7.1.1-rc"
+  - "@typescript/typescript-netbsd-x64@7.1.1-rc"
+  - "@typescript/typescript-openbsd-arm64@7.1.1-rc"
+  - "@typescript/typescript-openbsd-x64@7.1.1-rc"
+  - "@typescript/typescript-sunos-x64@7.1.1-rc"
+  - "@typescript/typescript-win32-arm64@7.1.1-rc"
+  - "@typescript/typescript-win32-x64@7.1.1-rc"
+  - typescript@7.1.1-rc

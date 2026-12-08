@@ -46,6 +46,7 @@ export interface CommandHeredoc {
   range: CommandRange
 }
 export interface CommandAnalysis {
+  hasPowerShellAssignment?: boolean
   sources: { text: string; dialect?: CommandDialect; origin?: CommandRange }[]
   commands: ExecutableCommand[]
   redirections: CommandRedirection[]
@@ -149,6 +150,15 @@ function decodeWord(node: Node, dialect: CommandDialect, source: number): Comman
   return { raw, value, quoted, range }
 }
 
+function decodeAssignment(node: Node, dialect: CommandDialect, source: number): CommandWord {
+  const word = decodeWord(node, dialect, source)
+  const name = node.childForFieldName('name')
+  const valueNode = node.childForFieldName('value')
+  if (!name || !valueNode) return word
+  const { value, quoted } = decodeWord(valueNode, dialect, source)
+  return { ...word, quoted, value: value === undefined ? undefined : `${name.text}=${value}` }
+}
+
 /** Parses syntax without executing input. Call initializeCommandParser before the synchronous bridge. */
 export function parseCommandSyntax(text: string, dialect: CommandDialect, source = 0): CommandAnalysis {
   if (!languages) throw new Error('Command parser has not been initialized')
@@ -236,7 +246,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
             controls,
             assignments: children(node)
               .filter((part) => part.type === 'variable_assignment')
-              .map((part) => decodeWord(part, dialect, source)),
+              .map((part) => decodeAssignment(part, dialect, source)),
             ...(functionSource ? { functionSource } : {}),
             substitutions: descendants(node, (part) => part.type === 'command_substitution').map((part) =>
               part.text.startsWith('$(') ? part.text.slice(2, -1) : part.text.slice(1, -1)
@@ -279,7 +289,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
           })
         }
       }
-      // Script blocks and assignments are walked as ordinary commands; .NET calls stay opaque.
+      if (dialect === 'powershell' && node.type === 'assignment_expression') result.hasPowerShellAssignment = true
       if (dialect === 'powershell' && node.type === 'invokation_expression')
         diagnostic('dynamic-executable-input', range(node))
       for (const child of children(node)) walk(child, pipeline, controls, depth + 1, functionSource, heredocPipeline)

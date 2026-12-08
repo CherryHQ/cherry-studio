@@ -1,7 +1,4 @@
-import { antigravityCli } from '@cherrystudio/agent-runtime-antigravity-acp/cli'
-import { codeBuddyCli } from '@cherrystudio/agent-runtime-codebuddy-acp/cli'
-import { gooseCli } from '@cherrystudio/agent-runtime-goose-acp/cli'
-import { poolsideCli } from '@cherrystudio/agent-runtime-poolside-acp/cli'
+import { LOCAL_CLI_MODEL_ENDPOINTS } from '@shared/ai/localAgentModel'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { CodeCli } from '@shared/types/codeCli'
@@ -32,10 +29,10 @@ const hasResponses = (p: Provider): boolean => hasEndpoint(p, ENDPOINT_TYPE.OPEN
 const hasOpenAILike = (p: Provider): boolean => hasChat(p) || hasResponses(p)
 const hasGemini = (p: Provider): boolean => hasEndpoint(p, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
 const declaredEndpoints = new Map<ModelConfiguredCli | CodeCli, readonly EndpointType[]>([
-  [poolsideCli.modelConfig.tool, poolsideCli.modelEndpoints],
-  [codeBuddyCli.modelConfig.tool, codeBuddyCli.modelEndpoints],
-  [gooseCli.modelConfig.tool, gooseCli.modelEndpoints],
-  [CodeCli.ANTIGRAVITY_CLI, antigravityCli.modelEndpoints]
+  [LOCAL_CLI_MODEL_ENDPOINTS.poolsideTool, LOCAL_CLI_MODEL_ENDPOINTS.poolside],
+  [LOCAL_CLI_MODEL_ENDPOINTS.codebuddyTool, LOCAL_CLI_MODEL_ENDPOINTS.codebuddy],
+  [LOCAL_CLI_MODEL_ENDPOINTS.gooseTool, LOCAL_CLI_MODEL_ENDPOINTS.goose],
+  [CodeCli.ANTIGRAVITY_CLI, LOCAL_CLI_MODEL_ENDPOINTS.antigravity]
 ])
 
 function forEndpoints(endpoints: readonly EndpointType[]) {
@@ -69,7 +66,7 @@ const filterGeminiProviders = (providers: Provider[]): Provider[] =>
  * - Qoder CLI: provider-less (authenticate via CLI login).
  */
 export const CLI_TOOL_PROVIDER_MAP: Record<CodeCli | ModelConfiguredCli, (providers: Provider[]) => Provider[]> = {
-  [poolsideCli.modelConfig.tool]: forEndpoints(poolsideCli.modelEndpoints),
+  [LOCAL_CLI_MODEL_ENDPOINTS.poolsideTool]: forEndpoints(LOCAL_CLI_MODEL_ENDPOINTS.poolside),
   [CodeCli.CLAUDE_CODE]: (providers) => providers.filter(hasAnthropic),
   [CodeCli.OPENAI_CODEX]: (providers) => providers.filter(hasResponses),
   [CodeCli.OPEN_CODE]: (providers) => providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p) || hasGemini(p)),
@@ -83,7 +80,7 @@ export const CLI_TOOL_PROVIDER_MAP: Record<CodeCli | ModelConfiguredCli, (provid
         (resolveEndpointDialect(p, p.defaultChatEndpoint ?? undefined).developerRole || hasAnthropic(p))
     ),
   [CodeCli.ANTIGRAVITY_CLI]: filterGeminiProviders,
-  [codeBuddyCli.modelConfig.tool]: forEndpoints(codeBuddyCli.modelEndpoints),
+  [LOCAL_CLI_MODEL_ENDPOINTS.codebuddyTool]: forEndpoints(LOCAL_CLI_MODEL_ENDPOINTS.codebuddy),
   [CodeCli.QWEN_CODE]: (providers) => providers.filter(hasOpenAILike),
   [CodeCli.KIMI_CODE]: (providers) => providers.filter(hasOpenAILike),
   [CodeCli.QODER_CLI]: () => [],
@@ -96,7 +93,7 @@ export const CLI_TOOL_PROVIDER_MAP: Record<CodeCli | ModelConfiguredCli, (provid
   [CodeCli.MINIMAX_CODE]: (providers) => providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p)),
   'grok-build': (providers) => providers.filter(hasOpenAILike),
   omp: (providers) => providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p) || hasGemini(p)),
-  [gooseCli.modelConfig.tool]: forEndpoints(gooseCli.modelEndpoints),
+  [LOCAL_CLI_MODEL_ENDPOINTS.gooseTool]: forEndpoints(LOCAL_CLI_MODEL_ENDPOINTS.goose),
   cline: (providers) => providers.filter(hasChat),
   zcode: (providers) => providers.filter((p) => hasAnthropic(p) || hasChat(p)),
   snow: (providers) => providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p)),

@@ -51,6 +51,5 @@ export const cherryCloudHandlers: IpcHandlersFor<typeof cherryCloudRequestSchema
     application.get('CherryCloudService').openAccountPortal(input, ctx.senderId),
   'cherry_cloud.public_plans.get': async () => application.get('CherryCloudService').getPublicPlans(),
   'cherry_cloud.amd_status.get': async () => application.get('CherryCloudService').getAmdStatus(),
-  'cherry_cloud.notifications.active.get': async () =>
-    application.getOptional('CherryCloudNotificationService')?.isActive() ?? false
+  'cherry_cloud.notifications.active.get': async () => application.get('CherryCloudNotificationService').isActive()
 }

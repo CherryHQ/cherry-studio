@@ -505,7 +505,16 @@ diff --git a/dist/api/simple-options.js b/dist/api/simple-options.js
 index a119bf9..aadba47 100644
 --- a/dist/api/simple-options.js
 +++ b/dist/api/simple-options.js
-@@ -38,8 +38,12 @@ export function buildBaseOptions(model, context, options, apiKey) {
+@@ -31,15 +31,20 @@
+ export function buildBaseOptions(model, context, options, apiKey) {
+     const samplingParams = resolveSamplingParams(model, options?.reasoning ?? "off", options?.samplingParams);
++    const maxTokens = options?.maxTokens ?? (model.maxTokens > 0 ? model.maxTokens : undefined);
+     return {
+         temperature: options?.temperature,
+         samplingParams,
+-        maxTokens: clampMaxTokensToContext(model, context, options?.maxTokens ?? model.maxTokens),
++        maxTokens: maxTokens === undefined ? undefined : clampMaxTokensToContext(model, context, maxTokens),
+         signal: options?.signal,
          telemetry: options?.telemetry,
          apiKey: apiKey || options?.apiKey,
          fetch: options?.fetch,

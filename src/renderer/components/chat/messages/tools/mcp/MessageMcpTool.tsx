@@ -127,7 +127,8 @@ const MessageMcpTool: FC<Props> = ({ toolResponse }) => {
           <TitleContent>
             <ToolName className="min-w-0 items-center gap-1">
               <span className="truncate">
-                {tool.serverName} : {tool.name}
+                {/* A built-in tool such as a failed render_ui reaches this card without a server. */}
+                {tool.serverName ? `${tool.serverName} : ${tool.name}` : tool.name}
               </span>
             </ToolName>
             <TitleActions>
