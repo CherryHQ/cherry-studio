@@ -274,9 +274,9 @@ export interface GitHubAdapter {
     signal?: AbortSignal
   ): Promise<{ readonly path: string; readonly reused: boolean }>
   getCheckLog(
-    workspacePath: string,
+    workspacePath: string | undefined,
     runId: string,
-    opts?: { readonly jobId?: string; readonly jobName?: string },
+    opts?: { readonly jobId?: string; readonly jobName?: string; readonly owner?: string; readonly repo?: string },
     signal?: AbortSignal
   ): Promise<{ readonly log: string; readonly truncated: boolean; readonly scope: 'job' | 'run' }>
   runStackedAction(input: StackedActionInput, signal?: AbortSignal): Promise<StackedActionOutput>
@@ -1829,6 +1829,7 @@ export function createGhCliGitHubAdapter(
     return {
       vcs,
       root: repository.root,
+      isLinkedWorktree: repository.isLinkedWorktree,
       remote,
       branch,
       defaultBranch: targetBranch,
@@ -2192,10 +2193,27 @@ export function createGhCliGitHubAdapter(
 
     async getCheckLog(workspacePath, runId, opts, signal) {
       const settings = await getSettings()
-      const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
-      const host = repo?.remote?.host ?? settings.githubHost
-      const cwd = repo?.root ?? workspacePath
-      const runViewBase = ['run', 'view', runId, ...(repo?.remote ? ['-R', formatRepoSpec(repo.remote)] : [])]
+      let host = settings.githubHost
+      let cwd: string | undefined = workspacePath
+      let repoSpec: string | undefined
+
+      if (opts?.owner && opts?.repo) {
+        assertValidOwnerRepo(opts.owner, opts.repo)
+        repoSpec = formatRepoSpec({ host, owner: opts.owner, repo: opts.repo })
+      } else if (workspacePath) {
+        const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
+        host = repo?.remote?.host ?? settings.githubHost
+        cwd = repo?.root ?? workspacePath
+        if (repo?.remote) {
+          repoSpec = formatRepoSpec(repo.remote)
+        }
+      } else {
+        throw new PluginError('INVALID_ARGUMENT', 'workspacePath or owner/repo is required', {
+          outcome: 'response-received'
+        })
+      }
+
+      const runViewBase = ['run', 'view', runId, ...(repoSpec ? ['-R', repoSpec] : [])]
 
       const formatLogResult = (res: { stdout: string; stderr: string }, scope: 'job' | 'run') => {
         const rawLog = res.stdout.trim() || res.stderr.trim()
@@ -2484,8 +2502,8 @@ export function createGhCliGitHubAdapter(
         throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
       }
 
-      let inLinkedWorktree = false
-      if (deleteBranch) {
+      let inLinkedWorktree = repo.isLinkedWorktree
+      if (deleteBranch && !inLinkedWorktree) {
         const canonicalRoot = await realpath(repo.root).catch(() => path.resolve(repo.root))
         const worktrees = await repo.vcs.worktree.list(repo.root, { signal }).catch(() => [])
         for (const wt of worktrees) {

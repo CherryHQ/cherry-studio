@@ -1,35 +1,83 @@
+import type { WorkspaceGitHubStatus } from '../server/rpcContract'
+
 const GITHUB_REFRESH_EVENT = 'cherry:plugin-github:refresh'
 
 export interface SelectedGitHubPr {
-  readonly workspacePath: string
+  readonly workspacePath?: string
+  readonly owner?: string
+  readonly repo?: string
   readonly number: number
 }
 
+export type ResolvedRightPanelPrTarget =
+  | { readonly mode: 'repo'; readonly owner: string; readonly repo: string; readonly number: number }
+  | { readonly mode: 'workspace'; readonly number: number }
+
 let selectedPr: SelectedGitHubPr | null = null
 const selectedPrListeners = new Set<(next: SelectedGitHubPr | null) => void>()
+
+function matchesSelectedPrWorkspace(
+  selected: SelectedGitHubPr | null,
+  workspacePath: string | null | undefined
+): boolean {
+  if (!selected) return false
+  if (selected.workspacePath) {
+    return selected.workspacePath === workspacePath
+  }
+  return !workspacePath
+}
 
 export function setSelectedGitHubPr(next: SelectedGitHubPr | null): void {
   selectedPr = next
   for (const listener of selectedPrListeners) listener(next)
 }
 
-export function getSelectedGitHubPr(workspacePath: string | null | undefined): number | null {
-  if (!workspacePath || !selectedPr || selectedPr.workspacePath !== workspacePath) return null
-  return selectedPr.number
+export function getSelectedGitHubPr(workspacePath: string | null | undefined): SelectedGitHubPr | null {
+  return matchesSelectedPrWorkspace(selectedPr, workspacePath) ? selectedPr : null
 }
 
 export function subscribeSelectedGitHubPr(
   workspacePath: string | null | undefined,
-  onChange: (prNumber: number | null) => void
+  onChange: (pr: SelectedGitHubPr | null) => void
 ): () => void {
-  if (!workspacePath) return () => {}
   const listener = (next: SelectedGitHubPr | null) => {
-    onChange(next && next.workspacePath === workspacePath ? next.number : null)
+    onChange(matchesSelectedPrWorkspace(next, workspacePath) ? next : null)
   }
   selectedPrListeners.add(listener)
   return () => {
     selectedPrListeners.delete(listener)
   }
+}
+
+export function resolveSelectedPrRepoScope(
+  selected: SelectedGitHubPr | null,
+  status: WorkspaceGitHubStatus | null
+): ResolvedRightPanelPrTarget | null {
+  if (selected?.owner && selected?.repo) {
+    return { mode: 'repo', owner: selected.owner, repo: selected.repo, number: selected.number }
+  }
+  if (status?.isGitHubRepo && status.ghInstalled && status.ghAuthenticated) {
+    const number = selected?.number ?? status.pr?.number ?? null
+    if (number !== null) {
+      return { mode: 'workspace', number }
+    }
+  }
+  return null
+}
+
+export function isSelectedPrDifferentFromWorkspacePr(
+  selected: SelectedGitHubPr | null,
+  status: WorkspaceGitHubStatus | null
+): boolean {
+  if (!selected || !status?.pr) return false
+  if (selected.number !== status.pr.number) return true
+  if (selected.owner && selected.repo && status.owner && status.repo) {
+    return (
+      selected.owner.toLowerCase() !== status.owner.toLowerCase() ||
+      selected.repo.toLowerCase() !== status.repo.toLowerCase()
+    )
+  }
+  return false
 }
 
 export function dispatchGitHubWorkspaceRefresh(workspacePath: string): void {

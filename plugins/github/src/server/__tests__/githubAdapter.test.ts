@@ -1833,4 +1833,79 @@ describe('review workflow mutations', () => {
     expect(extractPrNumberFromBranch('main')).toBeNull()
     expect(extractPrNumberFromBranch(null)).toBeNull()
   })
+
+  it('merges fallback PR from an isolated PR worktree without deleting the pushed generated worktree branch', async () => {
+    const { provider } = createMockVcs({ branch: 'pr/26349-feat-derived-workspace' })
+    provider.detectRepository = vi.fn(async () => ({
+      root: '/repo-wt',
+      commonDir: '/repo/.git',
+      isLinkedWorktree: true,
+      remotes: [{ name: 'origin', url: 'git@github.com:CherryHQ/cherry-studio.git' }]
+    }))
+
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n' }
+      if (args[0] === 'auth') return { stdout: 'Logged in to github.com account dev\n' }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        if (!args.includes('26349')) {
+          return new CliCommandError(
+            'gh',
+            args,
+            1,
+            '',
+            'no pull requests found for branch "pr/26349-feat-derived-workspace"'
+          )
+        }
+        return {
+          stdout: JSON.stringify({
+            number: 26349,
+            title: 'Derived workspace PR',
+            state: 'MERGED',
+            isDraft: false,
+            url: 'https://github.com/CherryHQ/cherry-studio/pull/26349',
+            headRefName: 'feat/derived-workspace',
+            baseRefName: 'main',
+            isCrossRepository: false,
+            headRepository: { name: 'cherry-studio' },
+            headRepositoryOwner: { login: 'CherryHQ' },
+            statusCheckRollup: []
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    const status = await adapter.getWorkspaceStatus('/repo-wt')
+    expect(status.pr?.number).toBe(26349)
+
+    await adapter.mergePullRequest('/repo-wt', 26349, 'squash', true)
+    expect(calls).toContainEqual(['pr', 'merge', '26349', '-R', 'CherryHQ/cherry-studio', '--squash'])
+    expect(calls).toContainEqual([
+      'api',
+      '-X',
+      'DELETE',
+      'repos/CherryHQ/cherry-studio/git/refs/heads/feat/derived-workspace'
+    ])
+    expect(calls).not.toContainEqual([
+      'api',
+      '-X',
+      'DELETE',
+      'repos/CherryHQ/cherry-studio/git/refs/heads/pr/26349-feat-derived-workspace'
+    ])
+  })
+
+  it('fetches check logs using explicit owner/repo when workspacePath is absent or points to another repo', async () => {
+    const { provider } = createMockVcs()
+    const { runner, calls } = createMockGh(() => ({ stdout: 'repo A job log' }))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    const res = await adapter.getCheckLog(undefined, '555666', {
+      owner: 'orgA',
+      repo: 'repoA',
+      jobId: '777'
+    })
+    expect(res).toEqual({ log: 'repo A job log', truncated: false, scope: 'job' })
+    expect(calls[0]).toEqual(['run', 'view', '555666', '-R', 'orgA/repoA', '--job', '777', '--log-failed'])
+  })
 })
