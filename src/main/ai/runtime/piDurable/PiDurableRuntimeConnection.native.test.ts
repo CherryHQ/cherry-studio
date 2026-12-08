@@ -54,6 +54,8 @@ import type {
   DurableObservation,
   PiDurableThreadHandle
 } from '@cherrystudio/agent-runtime-pi-durable'
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
@@ -91,6 +93,7 @@ import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import * as commandResolver from '@main/utils/commandResolver'
 import { getShellEnv } from '@main/utils/shellEnv'
 // oxlint-disable-next-line no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
@@ -2744,6 +2747,46 @@ describe('desktop Pi Durable connection', () => {
     await done(events)
     expect(readFileSync(join(directory, 'desktop.txt'), 'utf8')).toBe('desktop')
     expect(agentService.getAgent(input.agentId)?.configuration?.permission_mode).toBe('bypassPermissions')
+  })
+
+  it('refreshes plugin_context before follow-up turns on the same connection when the branch changes', async () => {
+    const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')
+    mocks.prompt.mockImplementation(buildAgentPrompt)
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    const registry = new PluginRegistryService()
+    let branch = 'feat/branch-a'
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.git',
+        setup: (ctx) => {
+          ctx.hooks.tap(agentContextProviderHook, async () => ({
+            id: 'git',
+            content: `Current branch: ${branch}`
+          }))
+        }
+      }),
+      { builtin: true }
+    )
+    const originalGetExisting = vi.mocked(application.getExisting).getMockImplementation()!
+    vi.spyOn(application, 'getExisting').mockImplementation((name) =>
+      name === 'PluginRegistryService' ? registry : originalGetExisting(name)
+    )
+    setScript([assistantReply('Turn 1 reply'), assistantReply('Turn 2 reply')])
+
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Turn 1') })
+    await done(events)
+    expect(script.calls[0].systemPrompt).toContain('Current branch: feat/branch-a')
+
+    branch = 'feat/branch-b'
+    events.length = 0
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('patched')
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('current')
+    await connection.send({ message: message('Turn 2') })
+    await done(events)
+    expect(script.calls[1].systemPrompt).toContain('Current branch: feat/branch-b')
+    expect(script.calls[1].systemPrompt).not.toContain('Current branch: feat/branch-a')
   })
 
   // Catches a parked approval card outliving owner shutdown while reopen must still ask again.

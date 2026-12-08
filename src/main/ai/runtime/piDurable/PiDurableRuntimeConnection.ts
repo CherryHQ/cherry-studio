@@ -1110,6 +1110,12 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           Boolean(input.fastMode) !== Boolean(this.input.fastMode)
         )
           return 'rebuild'
+        if (next.instructions !== undefined) {
+          if (this.access) {
+            this.access.root.agent = { ...this.access.root.agent, instructions: next.instructions }
+          }
+          await this.handle!.durable.configure({ instructions: next.instructions })
+        }
         if (
           nextInput.permissionModeOverride !== this.input.permissionModeOverride ||
           nextInput.headless !== this.input.headless
@@ -1118,7 +1124,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           this.input.permissionModeOverride = nextInput.permissionModeOverride
           this.input.headless = nextInput.headless
         }
-        return next.permissionChanged ? 'patched' : 'current'
+        return next.permissionChanged || next.instructions !== undefined ? 'patched' : 'current'
       } catch (error) {
         if (error instanceof PiInvalidConnectionSnapshotError) return 'invalid'
         throw error

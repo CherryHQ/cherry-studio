@@ -5,6 +5,7 @@ import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { mcpServerService } from '@data/services/McpServerService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -102,6 +103,7 @@ export async function prepareDurableDesktop(
     skillPaths: snapshot.additionalSkillPaths,
     mcpInstructions: snapshot.mcpInstructions
   })
+  let pluginContext = prompt.blocks.find((block) => block.key === 'plugin_context')?.text
   const mcp = await createDurableMcp(
     buildAgentMcpServers(
       session,
@@ -185,7 +187,7 @@ export async function prepareDurableDesktop(
       // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
       shellEnv
     })
-    const agentConfig: AgentChange = {
+    let agentConfig: AgentChange = {
       extensions: installed.filter((extension) => extension.name !== childDesktopName),
       tools: { remove: disabledTools },
       cwd,
@@ -210,7 +212,9 @@ export async function prepareDurableDesktop(
     return {
       snapshot,
       registry,
-      agentConfig,
+      get agentConfig() {
+        return agentConfig
+      },
       childAgentConfig,
       mcp,
       environment,
@@ -269,7 +273,29 @@ export async function prepareDurableDesktop(
         const permissionChanged = mode !== permissionMode
         permissionMode = mode
         disabled = active ? new Set([...disabled, ...names]) : names
-        return { signature: current.signature, permissionChanged }
+        let instructions: string | undefined
+        if (!active && current.signature === snapshot.signature) {
+          const nextPluginContext = await collectAgentPluginContext(cwd)
+          if (nextPluginContext !== pluginContext) {
+            const refreshed = await buildDurablePrompt(pi, {
+              agent: current.agent,
+              cwd,
+              agentDataPath,
+              effectiveLanguage: current.effectiveLanguage,
+              modelName: current.model.name ?? current.model.id,
+              channelLinked: current.linkedChannel !== null,
+              disabledTools: disabled,
+              knowledgeBaseScope: resolveKnowledgeBaseScope(current.agent.knowledgeBaseIds, next.knowledgeBaseIds),
+              skillPaths: current.additionalSkillPaths,
+              mcpInstructions: current.mcpInstructions,
+              pluginContext: nextPluginContext ?? null
+            })
+            pluginContext = nextPluginContext
+            agentConfig = { ...agentConfig, instructions: refreshed.instructions }
+            instructions = refreshed.instructions
+          }
+        }
+        return { signature: current.signature, permissionChanged, instructions }
       },
       async close() {
         try {
