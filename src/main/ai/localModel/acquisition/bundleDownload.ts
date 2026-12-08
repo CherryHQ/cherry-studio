@@ -4,13 +4,19 @@ import type { BundleFile, ModelBundle } from '../catalog/types'
 import { applyDerivation } from './derivations'
 import {
   fetchTextVerified,
-  PARALLEL_RANGE_MIN_BYTES,
+  MIRROR_PROBE_MIN_BYTES,
   rankMirrorsBySpeed,
   streamToFileVerified,
   withMirrorFallback,
   writeFileAtomic
 } from './downloadEngine'
-import { type ModelSourceId, orderDownloadUrls, resolveModelFileUrl } from './modelSource'
+import {
+  applyGithubMirror,
+  type ModelSourceId,
+  orderDownloadUrls,
+  readInstallMirrorSettings,
+  resolveModelFileUrl
+} from './modelSource'
 
 /**
  * Fetching a bundle: mirror throughput race for large files, one weighted progress bar
@@ -43,12 +49,13 @@ export async function downloadBundleFiles(
   options: BundleDownloadOptions
 ): Promise<void> {
   const { sourceOrder, signal, installDir, onProgress, onSource } = options
+  const { githubMirror } = readInstallMirrorSettings()
   const totalWeight = files.reduce((sum, file) => sum + file.weight, 0)
   let doneWeight = 0
   let preferredHost: string | undefined
 
   for (const file of files) {
-    const rawUrls = file.urls
+    const baseUrls = file.urls
       ? orderDownloadUrls(file.urls, sourceOrder[0] === 'modelscope' ? 'china-first' : 'global-first')
       : file.sources
         ? sourceOrder.flatMap((id) =>
@@ -57,10 +64,11 @@ export async function downloadBundleFiles(
               .map((source) => resolveModelFileUrl(id, source.repo, source.remoteFile, source.revision))
           )
         : sourceOrder.map((id) => resolveModelFileUrl(id, file.repo, file.remoteFile))
+    const rawUrls = applyGithubMirror(baseUrls, githubMirror)
 
     const fileSizeBytes = 'sizeBytes' in file ? file.sizeBytes : undefined
     let urls = preferredHost ? prioritizeHost(rawUrls, preferredHost) : rawUrls
-    if (!preferredHost && rawUrls.length > 1 && (fileSizeBytes ?? 0) >= PARALLEL_RANGE_MIN_BYTES) {
+    if (!preferredHost && rawUrls.length > 1 && (fileSizeBytes ?? 0) >= MIRROR_PROBE_MIN_BYTES) {
       urls = await rankMirrorsBySpeed(rawUrls, signal)
     }
 
