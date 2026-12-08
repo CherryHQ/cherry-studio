@@ -139,6 +139,62 @@ describe('shared artifact acquisition', () => {
     expect(fs.readFileSync(path.join(toolchainDir, 'video', 'ffprobe'), 'utf8')).toBe('ffprobe')
   })
 
+  /** A gzipped tarball under `pkg/` holding `files`, plus `links` as real symlink entries. */
+  async function tarWithLinks(files: Record<string, string>, links: Record<string, string>): Promise<Buffer> {
+    const { create } = await vi.importActual<typeof Tar>('tar')
+    const src = mkdtempSync(path.join(tmpdir(), 'tar-links-src-'))
+    fs.mkdirSync(path.join(src, 'pkg'))
+    for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(src, 'pkg', name), content)
+    for (const [name, target] of Object.entries(links)) fs.symlinkSync(target, path.join(src, 'pkg', name))
+    const out = path.join(src, 'pkg.tar.gz')
+    await create({ gzip: true, cwd: src, file: out }, ['pkg'])
+    const bytes = fs.readFileSync(out)
+    rmSync(src, { recursive: true, force: true })
+    return bytes
+  }
+
+  async function installTar(bytes: Buffer, entryFile: string, supportFiles: string[]) {
+    const { extract } = await vi.importActual<typeof Tar>('tar')
+    extractMock.mockImplementationOnce(extract)
+    vi.mocked(net.fetch).mockResolvedValueOnce(tarballResponse(bytes) as unknown as Response)
+    const platform = {
+      ...FIXTURE_ARTIFACT.platforms['linux-x64'],
+      tarballPrefix: 'pkg/',
+      installSubdir: 'links',
+      entryFile,
+      supportFiles,
+      tarballSha256: createHash('sha256').update(bytes).digest('hex'),
+      tarballUrls: ['https://example.com/server.tar.gz']
+    }
+    await installArtifact(
+      { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': platform } },
+      new AbortController().signal,
+      undefined,
+      ['npmjs', 'npmmirror']
+    )
+  }
+
+  it('installs library names that link through another link, as llama.cpp release archives do', async () => {
+    const bytes = await tarWithLinks(
+      { 'llama-server': 'server', 'libggml-metal.1.1.1.dylib': 'metal' },
+      { 'libggml-metal.dylib': 'libggml-metal.1.dylib', 'libggml-metal.1.dylib': 'libggml-metal.1.1.1.dylib' }
+    )
+    await installTar(bytes, 'llama-server', [
+      'libggml-metal.1.1.1.dylib',
+      'libggml-metal.1.dylib',
+      'libggml-metal.dylib'
+    ])
+    const dir = path.join(toolchainDir, 'links')
+    expect(fs.readFileSync(path.join(dir, 'libggml-metal.dylib'), 'utf8')).toBe('metal')
+    expect(fs.lstatSync(path.join(dir, 'libggml-metal.dylib')).isSymbolicLink()).toBe(true)
+  })
+
+  it('refuses an archive link that points at a file the artifact does not declare', async () => {
+    const bytes = await tarWithLinks({ 'llama-server': 'server' }, { 'libggml.dylib': '../../outside.dylib' })
+    await expect(installTar(bytes, 'llama-server', ['libggml.dylib'])).rejects.toThrow(/points outside the artifact/)
+    expect(existsSync(path.join(toolchainDir, 'links', 'llama-server'))).toBe(false)
+  })
+
   it('installs only the declared files from a verified flat zip', async () => {
     const archive = new JSZip()
     archive.file('llama-server.exe', 'server')
