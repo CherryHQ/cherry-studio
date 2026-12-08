@@ -92,7 +92,7 @@ describe('Pi behavior host model lookup', () => {
       .run()
   })
 
-  async function createHost() {
+  async function createHost(emit: (event: AgentRuntimeEvent) => void = () => {}) {
     const rootModel = modelService.list({ enabled: true }).find((model) => model.id === 'anthropic::sonnet')!
     const binding = await createTestBinding({ stream: scriptedModel([]).model })
     return createPiBehaviorHost({
@@ -120,10 +120,47 @@ describe('Pi behavior host model lookup', () => {
       },
       usageSessionId: async () => 'usage',
       toolCallIdentity: async () => ({ toolCallId: 'call' }),
-      emit: () => {},
+      emit,
       observe: () => {}
     })
   }
+
+  it('asks for a running background child as its own message while the root streams a reply', async () => {
+    const events: AgentRuntimeEvent[] = []
+    const { host } = await createHost((event) => events.push(event))
+    const background = runtimeId<'thread'>('background-child')
+    const foreground = runtimeId<'thread'>('foreground-child')
+    const views = (status: 'running' | 'finished') => ({
+      type: 'subagents' as const,
+      thread: root,
+      views: [{ sessionId: background, parentToolCallId: 'launch', description: 'Probe', status }]
+    })
+    host.observation.emit(views('running'))
+    expect([root, foreground, background].map((thread) => host.settings.attendance(thread))).toEqual([
+      'stream',
+      'stream',
+      'message'
+    ])
+
+    const call = { thread: background, key: callKeyOf('1') }
+    const answer = host.approvals.ask(
+      {
+        call,
+        tool: { callId: 'c1', callKey: call.key, name: 'Write', args: { path: '/tmp/x', content: 'x' } },
+        presentation: 'message'
+      },
+      new AbortController().signal
+    )
+    await vi.waitFor(() => expect(events).toHaveLength(1))
+    const [event] = events
+    if (event.type !== 'tool-approval-request') throw new Error('Expected an approval request')
+    expect(event.request.presentation).toBe('message')
+    toolApprovalRegistry.dispatch(event.request.approvalId, { approved: true })
+    await expect(answer).resolves.toMatchObject({ kind: 'granted' })
+
+    host.observation.emit(views('finished'))
+    expect(host.settings.attendance(background)).toBe('stream')
+  })
 
   it('selects the provider-qualified model even when the parent uses another provider', async () => {
     const { host } = await createHost()

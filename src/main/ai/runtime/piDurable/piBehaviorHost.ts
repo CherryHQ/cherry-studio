@@ -36,8 +36,16 @@ type HostOptions = {
   toolCallIdentity(call: CallRef): Promise<{ toolCallId: string; parentToolCallId?: string }>
   emit(event: AgentRuntimeEvent): void
   observe(event: BehaviorEvent): void
+  /** Whether a child conversation is running in the background. */
+  backgroundChild?(thread: ThreadId): boolean
 }
 const recordSchema = z.record(z.string(), z.json())
+
+/** A background child's ask is its own message, never part of a reply the root happens to be streaming. */
+function attendanceOf(options: Pick<HostOptions, 'approval' | 'backgroundChild'>, thread: ThreadId) {
+  const response = options.approval.getInteractionState().userResponse
+  return response === 'stream' && options.backgroundChild?.(thread) ? 'message' : response
+}
 const answerSchema = z.object({
   answers: z.record(z.string(), z.string()),
   annotations: z.record(z.string(), z.object({ notes: z.string().optional() })).optional()
@@ -57,8 +65,11 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
   const models = new Map<string, Model>([[rootKey, options.model]])
   const bindings = new Map<string, Binding>([[rootKey, binding]])
   const threads = new Map<ThreadId, string>([[options.root(), rootKey]])
+  // Each `subagents` event lists the background children of one conversation, running or finished.
+  const background = new Set<ThreadId>()
+  const ports = { ...options, backgroundChild: (thread: ThreadId) => background.has(thread) }
   const host: HostPorts = {
-    ...createPiInteractionPorts(options),
+    ...createPiInteractionPorts(ports),
     models: {
       async find(query) {
         const candidates = modelService
@@ -126,12 +137,20 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
         return path
       }
     },
-    observation: { emit: options.observe },
+    observation: {
+      emit(event) {
+        if (event.type === 'subagents')
+          for (const view of event.views)
+            if (view.status === 'running') background.add(view.sessionId)
+            else background.delete(view.sessionId)
+        options.observe(event)
+      }
+    },
     settings: {
       goalDefaults: () => ({ maxGoalRounds: 100, maxGoalRoundsCeiling: 1000, blockedAfter: 3 }),
       autonomy: () => 'auto',
       permissionMode: () => approval.getPermissionMode() ?? 'default',
-      attendance: () => approval.getInteractionState().userResponse,
+      attendance: (thread) => attendanceOf(ports, thread),
       maxBackground: () => DEFAULT_MAX_BACKGROUND,
       offloadThreshold: () => 20_000
     }
@@ -171,7 +190,10 @@ async function readCurrentPiApprovalFacts(approval: PiApprovalContext, name: str
 }
 
 export function createPiInteractionPorts(
-  options: Pick<HostOptions, 'input' | 'root' | 'approval' | 'emit' | 'toolCallIdentity' | 'contextId'>
+  options: Pick<
+    HostOptions,
+    'input' | 'root' | 'approval' | 'emit' | 'toolCallIdentity' | 'contextId' | 'backgroundChild'
+  >
 ): Pick<HostPorts, 'approvals' | 'questions'> {
   const { input, approval } = options
   async function ask(
@@ -192,7 +214,7 @@ export function createPiInteractionPorts(
       const immediate = await modeReevaluation.reevaluate()
       if (immediate) return immediate
     }
-    const presentation = approval.getInteractionState().userResponse
+    const presentation = attendanceOf(options, call.thread)
     if (presentation === 'unavailable') return undefined
     const id = approvalId()
     const decision = await new Promise<DispatchDecision>((resolve) => {
