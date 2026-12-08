@@ -1,6 +1,7 @@
 import { prefetch } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/types/model'
+import type { PaintingMode } from '@shared/data/types/painting'
 
 import { type BaseConfigItem, isOptionsConfigItem } from '../form/baseConfigItem'
 import { controlValue, optionalParamNumber } from '../form/fieldValue'
@@ -46,36 +47,34 @@ export async function computeModelFieldReset(input: {
   oldModelId: string | undefined
   newModelId: string
   mode: ImageGenerationMode | undefined
+  /**
+   * Mode the painting was in before the switch, when it differs from `mode`
+   * (upscale → generate). Its fields are cleared too, alongside `mode`'s.
+   */
+  oldMode?: ImageGenerationMode
   currentValues?: Record<string, unknown>
 }): Promise<Record<string, unknown>> {
   const oldProvider = input.oldProviderId ?? input.providerId
   const newProvider = input.newProviderId ?? input.providerId
   if (!newProvider) return {}
-  const { oldModelId, newModelId, mode, currentValues = {} } = input
+  const { oldModelId, newModelId, mode, oldMode, currentValues = {} } = input
   // Same model on the same provider: nothing to diff. Note the same
   // `apiModelId` on a *different* provider intentionally falls through —
   // registry blocks can differ per provider, so diff them instead of
   // returning early.
   if (oldModelId && oldModelId === newModelId && oldProvider === newProvider) return {}
 
-  const fetchSupport = async (providerId: string, modelId: string): Promise<ImageGenerationSupport | undefined> => {
-    try {
-      const result = await prefetch('/providers/:providerId/models/:modelId*/image-generation-support', {
-        params: { providerId, modelId }
-      })
-      return result ?? undefined
-    } catch (error) {
-      logger.warn('Failed to prefetch image-generation-support', { providerId, modelId, error })
-      return undefined
-    }
-  }
-
   const [oldSupport, newSupport] = await Promise.all([
     oldModelId && oldProvider ? fetchSupport(oldProvider, oldModelId) : Promise.resolve(undefined),
     fetchSupport(newProvider, newModelId)
   ])
 
-  const oldItems = oldSupport ? imageGenerationToFields(oldSupport, { mode }) : []
+  const oldItems = oldSupport
+    ? [
+        ...imageGenerationToFields(oldSupport, { mode }),
+        ...(oldMode && oldMode !== mode ? imageGenerationToFields(oldSupport, { mode: oldMode }) : [])
+      ]
+    : []
   const newItems = newSupport ? imageGenerationToFields(newSupport, { mode }) : []
   if (newItems.length === 0) return {}
 
@@ -103,7 +102,31 @@ export async function computeModelFieldReset(input: {
     if (!newKeys.has(key)) patch[key] = undefined
   }
 
-  for (const item of newItems) {
+  return reconcileFieldValues(newItems, currentValues, patch)
+}
+
+async function fetchSupport(providerId: string, modelId: string): Promise<ImageGenerationSupport | undefined> {
+  try {
+    const result = await prefetch('/providers/:providerId/models/:modelId*/image-generation-support', {
+      params: { providerId, modelId }
+    })
+    return result ?? undefined
+  } catch (error) {
+    logger.warn('Failed to prefetch image-generation-support', { providerId, modelId, error })
+    return undefined
+  }
+}
+
+/**
+ * Seed registry defaults for fields the user never set and reset carried-over
+ * values the items no longer accept. Keys already in `patch` are left alone.
+ */
+function reconcileFieldValues(
+  items: BaseConfigItem[],
+  currentValues: Record<string, unknown>,
+  patch: Record<string, unknown> = {}
+): Record<string, unknown> {
+  for (const item of items) {
     if (!item.key) continue
     if (Object.prototype.hasOwnProperty.call(patch, item.key)) continue
 
@@ -139,4 +162,34 @@ export async function computeModelFieldReset(input: {
   }
 
   return patch
+}
+
+/**
+ * Patch for `painting.params` when the same model switches between its own modes
+ * (e.g. generate → upscale): seeds the target mode's defaults and resets values it
+ * rejects. Fields the target mode doesn't declare are kept so toggling back
+ * restores them; `canonicalGenerate` keeps them off the wire.
+ */
+export function computeModeSwitchPatch(
+  support: ImageGenerationSupport | undefined,
+  mode: ImageGenerationMode,
+  currentValues: Record<string, unknown> = {}
+): Record<string, unknown> {
+  if (!support?.modes?.[mode]) return {}
+  return reconcileFieldValues(imageGenerationToFields(support, { mode }), currentValues)
+}
+
+/**
+ * The painting mode to keep after switching to `modelId`. Only the upscale mode is
+ * model-specific in the composer, so it falls back to `generate` unless the target
+ * model positively declares `upscale`. Other modes pass through untouched.
+ */
+export async function resolvePaintingModeForModel(input: {
+  providerId: string
+  modelId: string
+  mode: PaintingMode
+}): Promise<PaintingMode> {
+  if (input.mode !== 'upscale') return input.mode
+  const support = await fetchSupport(input.providerId, input.modelId)
+  return support?.modes?.upscale ? 'upscale' : 'generate'
 }
