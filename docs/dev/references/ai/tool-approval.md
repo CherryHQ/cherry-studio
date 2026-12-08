@@ -209,10 +209,24 @@ disabled tools, install and role-specific guards can independently tighten the o
 
 ## Shell sandbox
 
-An Agent whose capabilities declare a `sandbox` overlay runs Claude Code Bash in the SDK's
-macOS sandbox; today only Cherry Support declares one, and it is empty. `resolveSandboxPolicy`
-merges the overlay into the base policy and returns nothing off macOS, so Linux and Windows keep
-the per-call shell approval. The Claude Code adapter turns the policy into the SDK `sandbox`
+An Agent whose capabilities declare a `sandbox` overlay runs Claude Code Bash in the CLI's
+sandbox; today only Cherry Support declares one, and it is empty. Before each such connection is
+built, `checkClaudeCodeSandboxAvailability` runs the bundled CLI's `claude sandbox status` with a
+throwaway config directory and treats the sandbox as available only for `statusVersion` 3,
+`supported` and `enabled` true and a null `unavailableReason`; native Windows is never asked.
+On Linux it then runs `bwrap --unshare-user … unshare --user --map-root-user true`, because the
+CLI's seccomp helper nests a user namespace that `status` does not try and that Ubuntu's stock
+`bwrap-userns-restrict` AppArmor profile forbids (anthropics/claude-code#43454).
+On Linux the CLI finds `bwrap` and `socat` through `PATH`, so `trustedSandboxPath` drops empty and
+relative entries and entries spelled inside or resolving into the workspace, the Agent data
+directory, an overlay's writable paths or the CLI's sandbox temp directories
+(`claudeCodeSandboxTempRoots`); the probes run with that `PATH`, and a sandboxed CLI gets the same one. Each probe settles
+within 5 seconds, killing its process group on timeout. Any failure, including creating or removing
+the throwaway directory or finding no trusted dependency, reports the sandbox unavailable.
+`resolveSandboxPolicy` merges the overlay into the base policy only when the sandbox is available,
+so a machine without one (Linux without bubblewrap or socat, Ubuntu with that profile loaded,
+native Windows) keeps the per-call
+shell approval and the reason is logged. The Claude Code adapter turns the policy into the SDK `sandbox`
 option: writes stay in the workspace, Agent data and temp directories, the network allowlist is
 strict and empty, and sandboxed Bash runs without a card.
 
