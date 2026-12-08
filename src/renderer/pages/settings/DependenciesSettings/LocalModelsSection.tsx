@@ -435,12 +435,12 @@ const ModelCard: FC<ModelCardProps> = ({
       <span className="flex min-w-0 items-center gap-1.5">
         <Check className="size-3.5 shrink-0 text-success" aria-hidden="true" />
         <span className="text-success-subtle-foreground">{t('settings.dependencies.localModels.status.ready')}</span>
-        {sizeText && <span className="truncate text-foreground-tertiary">· {sizeText}</span>}
+        {sizeText && <span className="truncate text-muted-foreground">· {sizeText}</span>}
       </span>
     )
   } else {
     const facts = [sizeText, memoryText].filter(Boolean)
-    footerStatus = facts.length > 0 && <span className="truncate text-foreground-tertiary">{facts.join(' · ')}</span>
+    footerStatus = facts.length > 0 && <span className="truncate text-muted-foreground">{facts.join(' · ')}</span>
   }
 
   let action: ReactNode = null
@@ -495,7 +495,7 @@ const ModelCard: FC<ModelCardProps> = ({
         </div>
         <div className="min-w-0 flex-1">
           <div className="truncate font-semibold text-foreground text-sm leading-5">{name}</div>
-          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-foreground-tertiary text-xs leading-5">
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs leading-5">
             {subtitle && <span className="truncate">{subtitle}</span>}
             {'quant' in card && <span className="shrink-0 font-mono text-[11px]">{card.quant}</span>}
             {fit && !ready && <FitBadge fit={fit} />}
@@ -594,7 +594,7 @@ const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ hos
   const total = formatFileSize(host.totalBytes)
   const row = (labelKey: string, value: ReactNode) => (
     <>
-      <dt className="text-foreground-tertiary">{t(labelKey)}</dt>
+      <dt className="text-muted-foreground">{t(labelKey)}</dt>
       <dd className="m-0 text-right text-foreground">{value}</dd>
     </>
   )
@@ -626,7 +626,7 @@ const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ hos
         </dl>
         <div className="space-y-2 border-border-subtle border-t pt-3">
           <div className="flex items-center justify-between gap-3">
-            <span className="text-foreground-tertiary">{t('settings.dependencies.localModels.machine.backend')}</span>
+            <span className="text-muted-foreground">{t('settings.dependencies.localModels.machine.backend')}</span>
             <span className="font-medium text-foreground">
               {t('settings.dependencies.localModels.machine.backendAuto', { name: BACKEND_LABELS[host.backend] })}
             </span>
@@ -674,7 +674,7 @@ const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ hos
               <Label htmlFor={accelerationId} className="font-normal text-foreground text-xs">
                 {t('settings.dependencies.localModels.acceleration.label')}
               </Label>
-              <p className="mt-0.5 text-[11px] text-foreground-tertiary leading-4">
+              <p className="mt-0.5 text-[11px] text-muted-foreground leading-4">
                 {t('settings.dependencies.localModels.acceleration.description')}
               </p>
             </div>
@@ -811,7 +811,7 @@ const LocalModelsSection: FC = () => {
     ))
 
   const revealRow = (hiddenCount > 0 || (showIncompatible && anyIncompatible && !normalizedQuery)) && (
-    <div className="mt-2 flex items-center justify-center gap-2 py-1 text-foreground-tertiary text-xs">
+    <div className="mt-2 flex items-center justify-center gap-2 py-1 text-muted-foreground text-xs">
       {hiddenCount > 0 && (
         <span>{t('settings.dependencies.localModels.hiddenIncompatible', { count: hiddenCount })}</span>
       )}
