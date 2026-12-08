@@ -192,6 +192,7 @@ describe('SubscriptionSettings', () => {
     requestMock.mockImplementation((route: string) => {
       if (route === 'cherry_cloud.status.get') return Promise.resolve(session.status)
       if (route === 'cherry_cloud.account_origin.get') return Promise.resolve('https://cloud.cherryai.com')
+      if (route === 'cherry_cloud.subscription.start') return Promise.resolve({ outcome: 'opened' })
       if (route === 'test.fixture.plans') {
         return Promise.resolve({ measured_at: '2026-09-21T00:00:00Z', entitlements: [], available_plans: [] })
       }

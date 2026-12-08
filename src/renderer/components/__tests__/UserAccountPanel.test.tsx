@@ -125,6 +125,7 @@ beforeEach(async () => {
     if (route === 'cherry_cloud.account.refresh')
       return { ok: true, data: { outcome: 'refreshed', receipt: receiptFor(session, plans) } }
     if (route === 'cherry_cloud.account_portal.open') return { ok: true, data: { outcome: 'opened' } }
+    if (route === 'cherry_cloud.subscription.start') return { ok: true, data: { outcome: 'opened' } }
     if (route === 'cherry_cloud.login.start') {
       session = { phase: 'authorizing', accountId: null, displayName: null }
       publishReceipt(receiptFor())

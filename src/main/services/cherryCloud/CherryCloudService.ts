@@ -39,6 +39,7 @@ import {
   type CherryCloudRefreshReason,
   type CherryCloudModelSyncResult,
   type CherryCloudPublicPlanCatalog,
+  type CherryCloudSubscriptionStartResult,
   cherryCloudPublicPlanCatalogSchema,
   type CherryCloudStatus
 } from '@shared/ipc/schemas/cherryCloud'
@@ -263,7 +264,7 @@ export class CherryCloudService extends BaseService {
   private lifecycleGeneration = 0
   private authorizationOperation: AuthorizationOperation | null = null
   private loginPromise: { operation: AuthorizationOperation; promise: Promise<CherryCloudLoginResult> } | null = null
-  private subscriptionPromise: Promise<void> | null = null
+  private subscriptionPromise: Promise<CherryCloudSubscriptionStartResult> | null = null
   private amdEntryPromise: Promise<void> | null = null
   private revision = 0
   private readonly accountRefreshQueue = new Sequencer()
@@ -898,7 +899,7 @@ export class CherryCloudService extends BaseService {
     }
   }
 
-  public async startSubscription(senderId: WindowId | null): Promise<void> {
+  public async startSubscription(senderId: WindowId | null): Promise<CherryCloudSubscriptionStartResult> {
     const generation = this.lifecycleGeneration
     const status = await this.getStatus()
     const sender = senderId ? application.get('WindowManager').getWindow(senderId) : undefined
@@ -908,7 +909,7 @@ export class CherryCloudService extends BaseService {
       generation !== this.lifecycleGeneration ||
       !this.isCurrentScope(status.scopeId)
     )
-      return
+      return { outcome: 'not-opened' }
     if (!this.subscriptionPromise) {
       const subscription = this.startSubscriptionOnce(senderId, status).finally(() => {
         if (this.subscriptionPromise === subscription) this.subscriptionPromise = null
@@ -918,14 +919,18 @@ export class CherryCloudService extends BaseService {
     return this.subscriptionPromise
   }
 
-  private async startSubscriptionOnce(senderId: WindowId | null, status: CherryCloudStatus): Promise<void> {
+  private async startSubscriptionOnce(
+    senderId: WindowId | null,
+    status: CherryCloudStatus
+  ): Promise<CherryCloudSubscriptionStartResult> {
     if (status.phase !== 'signed-in') {
       const result = await this.startLogin()
-      if (result.outcome !== 'signed-in') return
+      if (result.outcome !== 'signed-in') return { outcome: 'not-opened' }
       status = result.status
     }
     try {
-      await this.openAccountPortal({ scopeId: status.scopeId }, senderId)
+      const portal = await this.openAccountPortal({ scopeId: status.scopeId }, senderId)
+      return { outcome: portal.outcome === 'opened' ? 'opened' : 'not-opened' }
     } catch (error) {
       throw new CherryCloudPortalOpenError(error)
     }

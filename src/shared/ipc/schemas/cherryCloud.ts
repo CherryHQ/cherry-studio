@@ -146,6 +146,12 @@ const cherryCloudLoginResultSchema = z.strictObject({
 })
 export type CherryCloudLoginResult = z.infer<typeof cherryCloudLoginResultSchema>
 
+/** `opened` only when the plans portal was actually launched; every other end to the flow is `not-opened`. */
+const cherryCloudSubscriptionStartResultSchema = z.strictObject({
+  outcome: z.enum(['opened', 'not-opened'])
+})
+export type CherryCloudSubscriptionStartResult = z.infer<typeof cherryCloudSubscriptionStartResultSchema>
+
 function endpointFactSchema<TSchema extends z.ZodType>(value: TSchema) {
   return z.discriminatedUnion('freshness', [
     z.strictObject({ freshness: z.literal('unknown'), error: z.string().nullable() }),
@@ -193,7 +199,10 @@ export const cherryCloudRequestSchemas = {
   'cherry_cloud.status.get': defineRoute({ input: z.void(), output: cherryCloudStatusSchema }),
   'cherry_cloud.account_origin.get': defineRoute({ input: z.void(), output: z.url() }),
   'cherry_cloud.login.start': defineRoute({ input: z.void(), output: cherryCloudLoginResultSchema }),
-  'cherry_cloud.subscription.start': defineRoute({ input: z.void(), output: z.void() }),
+  'cherry_cloud.subscription.start': defineRoute({
+    input: z.void(),
+    output: cherryCloudSubscriptionStartResultSchema
+  }),
   'cherry_cloud.amd_entry.open': defineRoute({
     input: z.strictObject({ modelId: z.string().min(1).max(200) }),
     output: z.void()
