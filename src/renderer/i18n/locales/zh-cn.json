@@ -3969,6 +3969,7 @@
   "provider.ai-gateway": "Vercel AI Gateway",
   "provider.aihubmix": "AiHubMix",
   "provider.aionly": "唯一AI (AiOnly)",
+  "provider.megabrain": "MegaBrain",
   "provider.alayanew": "Alaya NeW",
   "provider.anthropic": "Anthropic",
   "provider.aws-bedrock": "AWS Bedrock",

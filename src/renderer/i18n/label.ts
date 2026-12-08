@@ -89,6 +89,7 @@ const providerKeyMap = {
   zhipu: 'provider.zhipu',
   poe: 'provider.poe',
   aionly: 'provider.aionly',
+  megabrain: 'provider.megabrain',
   longcat: 'provider.longcat',
   huggingface: 'provider.huggingface',
   sophnet: 'provider.sophnet',
