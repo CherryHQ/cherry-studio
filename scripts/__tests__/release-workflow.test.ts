@@ -1452,6 +1452,8 @@ describe('release workflow gates', () => {
     ['mac', 'arm64'],
     ['linux', 'x64'],
     ['linux', 'arm64'],
+    ['windows', 'x64'],
+    ['windows', 'arm64'],
     ['windows', 'all']
   ])('validates only the selected preview target %s-%s and rejects missing output', (platform, architecture) => {
     const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
@@ -1888,12 +1890,26 @@ describe('release workflow gates', () => {
     expect(electronCache?.uses).toBe('actions/cache/restore@v6')
 
     const previewWorkflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
+    const selectTargets = previewWorkflow.jobs.resolve.steps.find(
+      (step: { name?: string }) => step.name === 'Select preview targets'
+    )
+    const restoreElectron = previewWorkflow.jobs.build.steps.find(
+      (step: { id?: string }) => step.id === 'electron-cache'
+    )
+    const cacheNative = previewWorkflow.jobs.build.steps.find(
+      (step: { name?: string }) => step.name === 'Cache Electron native artifacts'
+    )
     const buildLinux = previewWorkflow.jobs.build.steps.find((step: { name?: string }) => step.name === 'Build Linux')
     const buildMac = previewWorkflow.jobs.build.steps.find((step: { name?: string }) => step.name === 'Build Mac')
     const buildWin = previewWorkflow.jobs.build.steps.find((step: { name?: string }) => step.name === 'Build Windows')
+    expect(selectTargets.run).toContain('--preview')
+    expect(restoreElectron.if).toBeUndefined()
+    expect(restoreElectron.with.path).toContain('AppData/Local/electron')
+    expect(cacheNative.if).toContain("matrix.target.platform == 'windows'")
     expect(buildLinux.run).toContain('electron-builder --linux AppImage')
     expect(buildMac.run).toContain('electron-builder --mac dmg')
-    expect(buildWin.run).toContain('electron-builder --win nsis')
+    expect(buildWin.run).toContain('electron-builder --win nsis --${{ matrix.target.arch }}')
+    expect(buildWin.env.CHERRY_ELECTRON_NATIVE_CACHE).toBe('${{ github.workspace }}/.cache/electron-native')
     expect(buildLinux.env.ELECTRON_BUILDER_COMPRESSION_LEVEL).toBe('5')
   })
 })

@@ -67,7 +67,7 @@ diff --git a/lib/disk.js b/lib/disk.js
 index 2a47772..0fd1e7b 100644
 --- a/lib/disk.js
 +++ b/lib/disk.js
-@@ -92,38 +92,89 @@ async function writeFilesystem(dest, filesystem, lists, metadata) {
+@@ -92,38 +92,97 @@ async function writeFilesystem(dest, filesystem, lists, metadata) {
      return writeFileListToStream(dest, filesystem, out, lists, metadata);
  }
  async function streamFilesystem(dest, filesystem, lists) {
@@ -152,8 +152,16 @@ index 2a47772..0fd1e7b 100644
 +            const buf = await bufPromise;
 +            if (!out.write(buf)) {
 +                await new Promise((resolve, reject) => {
-+                    out.once('drain', resolve);
-+                    out.once('error', reject);
++                    const onDrain = () => {
++                        out.off('error', onError);
++                        resolve();
++                    };
++                    const onError = (err) => {
++                        out.off('drain', onDrain);
++                        reject(err);
++                    };
++                    out.once('drain', onDrain);
++                    out.once('error', onError);
 +                });
 +            }
 +        }

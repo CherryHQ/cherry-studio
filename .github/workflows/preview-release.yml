@@ -59,7 +59,7 @@ jobs:
         id: targets
         env:
           PLATFORM: ${{ inputs.platform }}
-        run: echo "targets=$(node scripts/release/targets.js "$PLATFORM")" >> "$GITHUB_OUTPUT"
+        run: echo "targets=$(node scripts/release/targets.js "$PLATFORM" --preview)" >> "$GITHUB_OUTPUT"
 
       - name: Check out preview source interface
         uses: actions/checkout@v7
@@ -266,7 +266,6 @@ jobs:
 
       - name: Restore Electron build cache
         id: electron-cache
-        if: matrix.target.platform != 'windows'
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -274,12 +273,15 @@ jobs:
             ~/.cache/electron-builder
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-          key: electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target.arch }}-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
           restore-keys: |
+            electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target.arch }}-
             electron-builder-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Cache Electron native artifacts
-        if: matrix.target.platform == 'mac'
+        if: matrix.target.platform == 'mac' || matrix.target.platform == 'windows'
         uses: actions/cache@v6
         with:
           path: .cache/electron-native
@@ -321,10 +323,10 @@ jobs:
 
       - name: Build Windows
         if: matrix.target.platform == 'windows'
-        run: pnpm exec electron-builder --win nsis --x64 --arm64 --publish never
+        run: pnpm exec electron-builder --win nsis --${{ matrix.target.arch }} --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
-          CHERRY_ELECTRON_NATIVE_CACHE: ${{ env.LOCALAPPDATA }}\cherry-studio-build-cache\native
+          CHERRY_ELECTRON_NATIVE_CACHE: ${{ github.workspace }}/.cache/electron-native
           ELECTRON_BUILDER_7Z_FILTER: BCJ
           ELECTRON_BUILDER_COMPRESSION_LEVEL: "5"
           NODE_OPTIONS: --max-old-space-size=8192
@@ -372,7 +374,7 @@ jobs:
           retention-days: 3
 
       - name: Save Electron build cache
-        if: matrix.target.platform != 'windows' && steps.electron-cache.outputs.cache-hit != 'true'
+        if: steps.electron-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -380,10 +382,12 @@ jobs:
             ~/.cache/electron-builder
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
           key: ${{ steps.electron-cache.outputs.cache-primary-key }}
 
       - name: Save pnpm dependencies
-        if: (matrix.target.platform == 'windows' || (matrix.target.platform == 'mac' && matrix.target.arch == 'arm64')) && steps.dependencies.outputs.cache-hit != 'true'
+        if: ((matrix.target.platform == 'windows' && matrix.target.arch == 'x64') || (matrix.target.platform == 'mac' && matrix.target.arch == 'arm64')) && steps.dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}

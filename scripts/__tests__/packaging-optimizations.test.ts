@@ -215,63 +215,26 @@ describe('upstream packaging kernel patches', () => {
     }
   })
 
-  it('signs same-depth children concurrently and deeper layers strictly before shallow layers in @electron/osx-sign', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'osx-sign-test-'))
+  it('skips symlinked framework entries in @electron/osx-sign walkAsync via lstat', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'osx-sign-lstat-'))
     roots.push(dir)
     const appPath = path.join(dir, 'Cherry.app')
-    const deepFile1 = path.join(appPath, 'Contents/Frameworks/A.framework/Versions/A/libA.dylib')
-    const deepFile2 = path.join(appPath, 'Contents/Frameworks/B.framework/Versions/A/libB.dylib')
-    const midFile = path.join(appPath, 'Contents/Frameworks/A.framework')
-    mkdirSync(path.dirname(deepFile1), { recursive: true })
-    mkdirSync(path.dirname(deepFile2), { recursive: true })
-    writeFileSync(deepFile1, '')
-    writeFileSync(deepFile2, '')
+    const fwDir = path.join(appPath, 'Contents/Frameworks/Squirrel.framework')
+    const canonicalShipIt = path.join(fwDir, 'Versions/A/Resources/ShipIt')
+    const canonicalSquirrel = path.join(fwDir, 'Versions/A/Squirrel')
+    const machOBinary = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01])
+    mkdirSync(path.dirname(canonicalShipIt), { recursive: true })
+    writeFileSync(canonicalShipIt, machOBinary)
+    writeFileSync(canonicalSquirrel, machOBinary)
+    symlinkSync('A', path.join(fwDir, 'Versions/Current'))
+    symlinkSync('Versions/Current/Resources', path.join(fwDir, 'Resources'))
+    symlinkSync('Versions/Current/Squirrel', path.join(fwDir, 'Squirrel'))
 
     const osxUtil = osxSignRequire('./dist/cjs/util') as {
       walkAsync: (dir: string) => Promise<string[]>
-      execFileAsync: (file: string, args: string[]) => Promise<string>
     }
-    const signModule = osxSignRequire('./dist/cjs/sign') as {
-      signApp: (opts: Record<string, unknown>) => Promise<void>
-    }
-
-    vi.spyOn(osxUtil, 'walkAsync').mockResolvedValue([midFile, deepFile1, deepFile2])
-
-    let activeDeep = 0
-    let maxConcurrentDeep = 0
-    const order: string[] = []
-    let releaseDeep!: () => void
-    const bothDeepStarted = new Promise<void>((resolve) => {
-      releaseDeep = resolve
-    })
-
-    vi.spyOn(osxUtil, 'execFileAsync').mockImplementation(async (_file, args) => {
-      if (!args.includes('--sign')) return ''
-      const target = args[args.length - 1]
-      order.push(target)
-      if (target === deepFile1 || target === deepFile2) {
-        activeDeep++
-        maxConcurrentDeep = Math.max(maxConcurrentDeep, activeDeep)
-        if (activeDeep === 2) releaseDeep()
-        await Promise.race([bothDeepStarted, new Promise((r) => setTimeout(r, 500))])
-        activeDeep--
-      }
-      return ''
-    })
-
-    await signModule.signApp({
-      app: appPath,
-      identity: 'Developer ID Application: Test',
-      identityValidation: false,
-      platform: 'darwin',
-      preAutoEntitlements: false,
-      preEmbedProvisioningProfile: false
-    })
-
-    expect(maxConcurrentDeep).toBe(2)
-    expect(order.indexOf(midFile)).toBeGreaterThan(order.indexOf(deepFile1))
-    expect(order.indexOf(midFile)).toBeGreaterThan(order.indexOf(deepFile2))
-    expect(order[order.length - 1]).toBe(appPath)
+    const discovered = await osxUtil.walkAsync(path.join(appPath, 'Contents'))
+    expect([...discovered].sort()).toEqual([fwDir, canonicalShipIt, canonicalSquirrel].sort())
   })
 
   it('skips redundant notarytool log fetch on Accepted and fetches logs on failure', async () => {
