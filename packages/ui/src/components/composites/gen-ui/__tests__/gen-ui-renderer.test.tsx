@@ -31,6 +31,31 @@ const askCity = {
   ]
 }
 
+function pieInput(values: number[]) {
+  return {
+    elements: [
+      { id: 'card', type: 'Card', props: {}, children: ['chart'] },
+      {
+        id: 'chart',
+        type: 'Chart',
+        props: {
+          type: 'pie',
+          title: 'Sales by region',
+          categories: ['East', 'West'],
+          series: [{ name: 'Sales', values }]
+        }
+      }
+    ]
+  }
+}
+
+function expectZeroValues() {
+  expect(screen.getAllByRole('term').map((term) => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
+    ['East', '0'],
+    ['West', '0']
+  ])
+}
+
 describe('GenUiRenderer', () => {
   it('renders the stored fixtures with Cherry Studio components', () => {
     renderUi(comparison)
@@ -50,6 +75,39 @@ describe('GenUiRenderer', () => {
     expect(screen.getByRole('textbox', { name: 'Destination' })).toBeTruthy()
     expect(screen.getByRole('radio', { name: 'Moderate' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByRole('button', { name: 'Plan my trip' })).toBeTruthy()
+  })
+
+  it('shows each zero value in a pie chart with complete all-zero data', () => {
+    renderUi(pieInput([0, 0]))
+
+    expect(screen.getByText('Sales by region').tagName).toBe('FIGCAPTION')
+    expectZeroValues()
+    expect(screen.queryByRole('img', { name: 'Sales by region' })).toBeNull()
+  })
+
+  it('renders the pie chart for mixed zero and positive values', () => {
+    renderUi(pieInput([2, 0]))
+
+    expect(screen.getByRole('img', { name: 'Sales by region' })).toBeTruthy()
+    expect(screen.queryByRole('term')).toBeNull()
+  })
+
+  it('updates the pie chart as streamed values become complete and then positive', () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<GenUiRenderer input={pieInput([0])} interactive={false} onSend={onSend} />)
+
+    expect(screen.getByRole('img', { name: 'Sales by region' })).toBeTruthy()
+    expect(screen.queryByRole('term')).toBeNull()
+
+    rerender(<GenUiRenderer input={pieInput([0, 0])} interactive={false} onSend={onSend} />)
+
+    expectZeroValues()
+    expect(screen.queryByRole('img', { name: 'Sales by region' })).toBeNull()
+
+    rerender(<GenUiRenderer input={pieInput([0, 0.5])} interactive={false} onSend={onSend} />)
+
+    expect(screen.getByRole('img', { name: 'Sales by region' })).toBeTruthy()
+    expect(screen.queryByRole('term')).toBeNull()
   })
 
   it('selects the last of 12 tabs by mouse and keyboard', async () => {
