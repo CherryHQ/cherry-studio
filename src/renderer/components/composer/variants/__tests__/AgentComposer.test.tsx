@@ -6446,6 +6446,157 @@ describe('AgentComposer', () => {
     expect(MockUseCacheUtils.getPersistCacheValue('ui.composer.input_history')).toEqual([])
   })
 
+  describe('manual /compact', () => {
+    function submitCompact() {
+      const reply = createDeferred<{
+        accepted: boolean
+        notice?: { severity: 'info'; title: string }
+      }>()
+      const request = mocks.ipcApiRequest.getMockImplementation()
+      mocks.ipcApiRequest.mockImplementation((route, input) =>
+        route === 'ai.agent.session.run_slash_command' ? reply.promise : request?.(route, input)
+      )
+      const { unmount } = render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+      act(() => mocks.surfaceProps?.onTextChange('/compact'))
+      const send = () => mocks.surfaceProps!.onSendDraft({ text: mocks.surfaceProps!.text, tokens: [] })
+      let submission!: ReturnType<typeof send>
+      act(() => {
+        submission = send()
+      })
+      expect(mocks.ipcApiRequest).toHaveBeenCalledWith(
+        'ai.agent.session.run_slash_command',
+        expect.objectContaining({ sessionId: 'session-1', text: '/compact' })
+      )
+      expect(mocks.surfaceProps?.editable).toBe(false)
+      expect(mocks.surfaceProps?.text).toBe('/compact')
+
+      return {
+        send,
+        unmount,
+        start: () =>
+          act(() => {
+            MockUseCacheUtils.setSharedCacheValue('agent.session.compaction.session-1', {
+              status: 'compacting',
+              trigger: 'manual',
+              startedAt: '2026-09-30T00:00:00Z'
+            })
+          }),
+        finish: () =>
+          act(() => {
+            MockUseCacheUtils.setSharedCacheValue('agent.session.compaction.session-1', { status: 'idle' })
+          }),
+        respond: (result: Parameters<typeof reply.resolve>[0]) =>
+          act(async () => {
+            reply.resolve(result)
+            await submission
+          })
+      }
+    }
+
+    it('opens a fresh draft at compaction start and retains it through the completion notice', async () => {
+      const compact = submitCompact()
+      compact.start()
+
+      expect(mocks.surfaceProps?.editable).toBe(true)
+      expect(mocks.surfaceProps?.text).toBe('')
+      expect(within(screen.getByTestId('composer-send-accessory')).getByRole('status')).toHaveTextContent(
+        'chat.compaction.compacting'
+      )
+      act(() => mocks.surfaceProps?.onTextChange('next question'))
+      compact.finish()
+      expect(mocks.surfaceProps?.editable).toBe(true)
+      await compact.respond({ accepted: true, notice: { severity: 'info', title: 'Context compacted' } })
+
+      expect(mocks.surfaceProps?.text).toBe('next question')
+      expect(toast.info).toHaveBeenCalledWith({ title: 'Context compacted', description: undefined })
+      expect(mocks.sendMessage).not.toHaveBeenCalled()
+    })
+
+    it('preserves a draft saved by a remounted composer when the original /compact reply arrives', async () => {
+      const draftCacheKey = 'agent.composer_draft.session_session-1'
+      const drafts = new Map<string, unknown>()
+      vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+      vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+        drafts.set(key, value)
+      })
+      mocks.getDraft.mockImplementation(() => ({
+        text: mocks.surfaceProps?.text ?? '',
+        tokens: []
+      }))
+
+      const compact = submitCompact()
+      compact.unmount()
+
+      const composer = render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+      compact.start()
+      act(() => mocks.surfaceProps?.onTextChange('survives unmount'))
+      composer.unmount()
+      expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'survives unmount' })
+
+      await compact.respond({ accepted: true })
+
+      expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'survives unmount' })
+    })
+
+    it('blocks submissions with a reason during compaction and sends once after it ends', async () => {
+      const compact = submitCompact()
+      compact.start()
+      act(() => mocks.surfaceProps?.onTextChange('next question'))
+      expect(mocks.surfaceProps?.sendDisabled).toBe(true)
+      expect(mocks.surfaceProps?.sendBlockedReason).toBe('chat.compaction.compacting')
+      mocks.ipcApiRequest.mockClear()
+      await act(async () => compact.send())
+      await compact.respond({ accepted: true })
+      await act(async () => compact.send())
+
+      expect(mocks.sendMessage).not.toHaveBeenCalled()
+      expect(mocks.ipcApiRequest).not.toHaveBeenCalledWith('ai.agent.session.run_slash_command', expect.anything())
+      expect(mocks.ipcApiRequest).not.toHaveBeenCalledWith('ai.followups.enqueue', expect.anything())
+      expect(mocks.surfaceProps?.text).toBe('next question')
+
+      compact.finish()
+      expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+      await act(async () => compact.send())
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([true, false])('keeps a fresh /compact when the old reply has accepted=%s', async (accepted) => {
+      const compact = submitCompact()
+      compact.start()
+      act(() => mocks.surfaceProps?.onTextChange('/compact'))
+      compact.finish()
+      await compact.respond({ accepted })
+
+      expect(mocks.surfaceProps?.text).toBe('/compact')
+    })
+
+    it('keeps the original /compact and shows its notice when rejected before start', async () => {
+      const compact = submitCompact()
+      await compact.respond({ accepted: false, notice: { severity: 'info', title: 'Nothing to compact' } })
+
+      expect(mocks.surfaceProps?.editable).toBe(true)
+      expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+      expect(mocks.surfaceProps?.text).toBe('/compact')
+      expect(toast.info).toHaveBeenCalledWith({ title: 'Nothing to compact', description: undefined })
+    })
+  })
+
   it('keeps the current draft, files, and skill tokens untouched when Main blocks a new agent message', async () => {
     mocks.availableSkills = [pdfSkill]
     mocks.draftText = 'draft message'

@@ -1,5 +1,5 @@
 import { LoaderCircle, ScanLine, Settings2, Terminal, ToolCase } from 'lucide-react'
-import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Badge, Tooltip } from '@cherrystudio/ui'
@@ -828,6 +828,8 @@ const AgentComposerInner = ({
   const inputDelivery = runtimeControls?.delivery?.status
   const [isDirectSending, setIsDirectSending] = useState(false)
   const directSendInFlightRef = useRef(false)
+  const compactDraftRef = useRef<'pending' | 'consumed' | null>(null)
+  const [hasConsumedCompactDraft, setHasConsumedCompactDraft] = useState(false)
   const composerMountedRef = useRef(true)
   useEffect(() => {
     composerMountedRef.current = true
@@ -853,6 +855,7 @@ const AgentComposerInner = ({
   const userWorkspacePath = workspace?.type === 'user' ? workspace.path : undefined
   const workspaceWarning = resolvedWorkspaceWarning ?? undefined
   const compaction = useAgentSessionCompaction(sessionId)
+  const isManualCompacting = compaction.status === 'compacting' && compaction.trigger === 'manual'
   const quickPanel = useOptionalQuickPanel()
   const togglePlanMode = useCallback(() => {
     const launcher = getLaunchers('root-panel').find((entry) => entry.id === 'plan-mode')
@@ -1964,8 +1967,17 @@ const AgentComposerInner = ({
     })
   }, [actionsRef, filesRef, isStreaming, layerActive, restoreFollowupDraft, sendQueuedPayload, sessionTopicId, t])
 
+  useLayoutEffect(() => {
+    if (!isManualCompacting || compactDraftRef.current !== 'pending') return
+    // Release ownership before exposing the fresh draft to edits.
+    compactDraftRef.current = 'consumed'
+    clearCurrentDraft()
+    setHasConsumedCompactDraft(true)
+  }, [clearCurrentDraft, isManualCompacting])
+
   const handleSendDraft = useCallback(
     async (draft: ComposerSerializedDraft, options?: { steer?: boolean }) => {
+      if (isManualCompacting) return
       if (sendDisabled || (agent?.type === 'local' && !agent.localRuntime?.enabled)) return
       if (directSendInFlightRef.current) return
       if (!model && agent?.type !== 'local') {
@@ -1982,6 +1994,7 @@ const AgentComposerInner = ({
       const invocation = parseAgentSlashCommand(payload.text)
       if (invocation && !isAgentSkillName(invocation.name) && !payload.attachments?.length && !launchOptions?.editing) {
         const command = commandIntentFor(payload.text)
+        if (invocation.name === 'compact') compactDraftRef.current = 'pending'
         directSendInFlightRef.current = true
         setIsDirectSending(true)
         try {
@@ -1992,7 +2005,8 @@ const AgentComposerInner = ({
             commandName: command?.name
           })
           if (!result.submitAsMessage && (command || !result.unrecognized)) {
-            if (!command && result.commandName) {
+            const ownsDraft = compactDraftRef.current !== 'consumed'
+            if (ownsDraft && !command && result.commandName) {
               commandIntentRef.current = {
                 name: result.commandName,
                 textName: invocation.name,
@@ -2003,14 +2017,19 @@ const AgentComposerInner = ({
               const { severity, title, description } = result.notice
               toast[severity]({ title, description })
             }
-            if (result.accepted) clearCurrentDraft()
-            else if (!result.notice) toast.error(t('error.unknown'))
+            if (result.accepted) {
+              if (ownsDraft && composerMountedRef.current) clearCurrentDraft()
+            } else if (!result.notice) {
+              toast.error(t('error.unknown'))
+            }
             return
           }
         } catch (error) {
           toast.errorFromException(error)
           return
         } finally {
+          if (compactDraftRef.current === 'consumed') setHasConsumedCompactDraft(false)
+          compactDraftRef.current = null
           directSendInFlightRef.current = false
           setIsDirectSending(false)
         }
@@ -2078,6 +2097,7 @@ const AgentComposerInner = ({
       commandIntentFor,
       enqueueFollowup,
       getActiveFollowupEditLease,
+      isManualCompacting,
       isStreaming,
       model,
       hasDurableFollowUp,
@@ -2291,7 +2311,7 @@ const AgentComposerInner = ({
           voiceTarget={{ targetId: `composer:session:${sessionId}`, sourceEntityId: sessionId }}
           text={text}
           onTextChange={handleTextChange}
-          editable={!isDirectSending}
+          editable={!isDirectSending || hasConsumedCompactDraft}
           tokens={tokens}
           draftTokens={draftTokens}
           managedTokenKinds={
@@ -2309,6 +2329,7 @@ const AgentComposerInner = ({
           steerShortcut={isStreaming && !steerWhileBusy ? resolvedSteerShortcut : undefined}
           sendDisabled={
             sendDisabled ||
+            isManualCompacting ||
             isDirectSending ||
             hasPendingReference ||
             modelPending ||
@@ -2317,7 +2338,11 @@ const AgentComposerInner = ({
             (text.trim().length === 0 && files.length === 0 && selectedSkills.length === 0)
           }
           sendBlockedReason={
-            sendDisabled || isDirectSending || hasPendingReference ? t('common.loading') : missingModelMessage
+            isManualCompacting
+              ? t('chat.compaction.compacting')
+              : sendDisabled || isDirectSending || hasPendingReference
+                ? t('common.loading')
+                : missingModelMessage
           }
           isLoading={isStreaming}
           onSendDraft={handleSendDraft}
