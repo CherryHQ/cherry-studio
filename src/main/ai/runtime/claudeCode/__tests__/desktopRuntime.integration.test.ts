@@ -872,11 +872,12 @@ it('submits native image blocks and local document paths through the common owne
   const managedPath = path.join(test.directory, `${fileEntryId}.txt`)
   await writeFile(managedPath, 'Managed attachment')
   MockApplicationUtils.setService('FileManager', { getPhysicalPath: () => managedPath })
-  const image = (
-    await sharp({ create: { width: 20, height: 20, channels: 3, background: '#123456' } })
-      .png()
-      .toBuffer()
-  ).toString('base64')
+  const imageBuffer = await sharp({ create: { width: 20, height: 20, channels: 3, background: '#123456' } })
+    .png()
+    .toBuffer()
+  const image = imageBuffer.toString('base64')
+  const imageAttachment = `${test.options.cwd}/diagram.png`
+  await writeFile(imageAttachment, imageBuffer)
   const input = {
     message: messages.saveMessage({
       sessionId: test.sessionId,
@@ -904,7 +905,7 @@ it('submits native image blocks and local document paths through the common owne
               url: '',
               providerMetadata: { cherry: { fileEntryId, fileTokenSourceId: 'report' } }
             },
-            { type: 'file', mediaType: 'image/png', url: `data:image/png;base64,${image}` },
+            { type: 'file', mediaType: 'image/png', filename: 'diagram.png', url: pathToFileURL(imageAttachment).href },
             { type: 'file', mediaType: 'text/plain', filename: 'details.txt', url: pathToFileURL(attachment).href }
           ]
         }
@@ -917,6 +918,7 @@ it('submits native image blocks and local document paths through the common owne
   const content = request.body.messages.flatMap((message) => (Array.isArray(message.content) ? message.content : []))
   const sentText = content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
   expect(sentText).toContain(path.resolve(attachment))
+  expect(sentText).toContain(`"diagram.png": ${path.resolve(imageAttachment)}`)
   expect(content).toContainEqual(
     expect.objectContaining({
       type: 'image',
