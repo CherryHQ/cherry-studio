@@ -54,6 +54,7 @@
   "pr.checks.autofix": "Autofix with Agent",
   "pr.checks.empty": "No status checks reported for this pull request.",
   "pr.checks.empty_log": "No failed log output available.",
+  "pr.checks.run_log_fallback": "Tüm çalıştırmaya ait başarısız günlükler gösteriliyor",
   "pr.checks.view_log": "Log",
   "pr.merge.blocked_conflicts": "Birleştirmeden önce birleştirme çakışmalarını çözün",
   "pr.merge.blocked_draft": "Birleştirmeden önce taslak çekme isteğini hazır olarak işaretleyin",

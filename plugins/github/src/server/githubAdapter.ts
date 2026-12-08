@@ -44,9 +44,9 @@ export interface GitHubAdapter {
   getCheckLog(
     workspacePath: string,
     runId: string,
-    jobName?: string,
+    opts?: { readonly jobId?: string; readonly jobName?: string },
     signal?: AbortSignal
-  ): Promise<{ readonly log: string; readonly truncated: boolean }>
+  ): Promise<{ readonly log: string; readonly truncated: boolean; readonly scope: 'job' | 'run' }>
   runStackedAction(input: StackedActionInput, signal?: AbortSignal): Promise<StackedActionOutput>
   pullCurrentBranch(
     workspacePath: string,
@@ -80,6 +80,75 @@ export interface GitHubAdapter {
     deleteBranch?: boolean,
     signal?: AbortSignal
   ): Promise<void>
+}
+
+export function formatRepoSpec(remote: Pick<GitHubRemoteInfo, 'host' | 'owner' | 'repo'>): string {
+  const host = remote.host.trim().toLowerCase()
+  return host && host !== 'github.com' ? `${host}/${remote.owner}/${remote.repo}` : `${remote.owner}/${remote.repo}`
+}
+
+export async function deleteMergedPrHeadBranch(opts: {
+  readonly cli: GhCliRunner
+  readonly owner: string
+  readonly repo: string
+  readonly prNumber: number
+  readonly defaultBranch: string | null | undefined
+  readonly host: string
+  readonly cwd: string
+  readonly signal?: AbortSignal
+}): Promise<boolean> {
+  const repoSpec = formatRepoSpec({ host: opts.host, owner: opts.owner, repo: opts.repo })
+  const viewRes = await opts.cli.runGh(
+    [
+      'pr',
+      'view',
+      String(opts.prNumber),
+      '-R',
+      repoSpec,
+      '--json',
+      'state,headRefName,isCrossRepository,headRepository,headRepositoryOwner'
+    ],
+    { cwd: opts.cwd, host: opts.host, signal: opts.signal }
+  )
+  const prInfo = JSON.parse(viewRes.stdout) as {
+    state?: string
+    headRefName?: string
+    isCrossRepository?: boolean
+    headRepository?: { name?: string } | null
+    headRepositoryOwner?: { login?: string } | null
+  }
+  const headRefName = prInfo.headRefName?.trim()
+  if (prInfo.state !== 'MERGED' || prInfo.isCrossRepository || !headRefName) {
+    return false
+  }
+  if (opts.defaultBranch && headRefName === opts.defaultBranch) {
+    return false
+  }
+  const headOwner = prInfo.headRepositoryOwner?.login?.trim()
+  const headRepoName = prInfo.headRepository?.name?.trim()
+  if (
+    !headOwner ||
+    !headRepoName ||
+    headOwner.toLowerCase() !== opts.owner.toLowerCase() ||
+    headRepoName.toLowerCase() !== opts.repo.toLowerCase()
+  ) {
+    return false
+  }
+
+  const encodedRef = headRefName.split('/').map(encodeURIComponent).join('/')
+  await opts.cli
+    .runGh(['api', '-X', 'DELETE', `repos/${opts.owner}/${opts.repo}/git/refs/heads/${encodedRef}`], {
+      cwd: opts.cwd,
+      host: opts.host,
+      signal: opts.signal
+    })
+    .catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (!/404|422|Reference does not exist|Not Found/i.test(msg)) {
+        throw err
+      }
+    })
+  return true
 }
 
 export function isAcceptedGitHubHost(host: string, configuredHost?: string): boolean {
@@ -190,12 +259,19 @@ function extractRunId(detailsUrl: string | null | undefined): string | null {
   return match ? match[1] : null
 }
 
+function extractJobId(detailsUrl: string | null | undefined): string | undefined {
+  if (!detailsUrl) return undefined
+  const match = /\/runs\/\d+\/job\/(\d+)/.exec(detailsUrl)
+  return match ? match[1] : undefined
+}
+
 export function mapRawChecks(rawList: unknown): PullRequestCheck[] {
   if (!Array.isArray(rawList)) return []
   return rawList.map((entry, idx) => {
     const item = (entry ?? {}) as RawCheckItem
     const detailsUrl = item.detailsUrl ?? item.targetUrl ?? null
     const name = item.name?.trim() || item.context?.trim() || `check-${idx + 1}`
+    const jobId = extractJobId(detailsUrl)
     return {
       id: `${name}:${idx}`,
       name,
@@ -204,6 +280,7 @@ export function mapRawChecks(rawList: unknown): PullRequestCheck[] {
       normalizedState: normalizeCheckState(item),
       detailsUrl,
       runId: extractRunId(detailsUrl),
+      ...(jobId ? { jobId } : {}),
       workflowName: item.workflowName ?? null
     }
   })
@@ -510,7 +587,8 @@ export function createGhCliGitHubAdapter(
       ahead: status.ahead,
       behind: status.behind,
       dirtyCount: status.dirtyCount,
-      workingTreeClean: status.dirtyCount === 0
+      workingTreeClean: status.dirtyCount === 0,
+      hasConflicts: status.hasConflicts
     }
   }
 
@@ -623,6 +701,7 @@ export function createGhCliGitHubAdapter(
         behind: 0,
         dirtyCount: 0,
         workingTreeClean: true,
+        hasConflicts: false,
         ghInstalled: false,
         ghAuthenticated: false,
         pr: null
@@ -641,6 +720,7 @@ export function createGhCliGitHubAdapter(
         behind: repo.behind,
         dirtyCount: repo.dirtyCount,
         workingTreeClean: repo.workingTreeClean,
+        hasConflicts: repo.hasConflicts,
         ghInstalled: false,
         ghAuthenticated: false,
         pr: null
@@ -657,6 +737,8 @@ export function createGhCliGitHubAdapter(
           [
             'pr',
             'view',
+            '-R',
+            formatRepoSpec(repo.remote),
             '--json',
             'number,title,state,isDraft,url,headRefName,baseRefName,reviewDecision,statusCheckRollup'
           ],
@@ -706,6 +788,7 @@ export function createGhCliGitHubAdapter(
       behind: repo.behind,
       dirtyCount: repo.dirtyCount,
       workingTreeClean: repo.workingTreeClean,
+      hasConflicts: repo.hasConflicts,
       ghInstalled: auth.installed,
       ghAuthenticated: auth.authenticated,
       authError: auth.error,
@@ -764,6 +847,8 @@ export function createGhCliGitHubAdapter(
         'pr',
         'view',
         ...(number ? [String(number)] : []),
+        '-R',
+        formatRepoSpec(repo.remote),
         '--json',
         'number,title,body,state,isDraft,url,headRefName,baseRefName,author,additions,deletions,changedFiles,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,reviews,comments'
       ]
@@ -880,28 +965,55 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async getCheckLog(workspacePath, runId, _jobName, signal) {
+    async getCheckLog(workspacePath, runId, opts, signal) {
       const settings = await getSettings()
       const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
       const host = repo?.remote?.host ?? settings.githubHost
       const cwd = repo?.root ?? workspacePath
+      const runViewBase = ['run', 'view', runId, ...(repo?.remote ? ['-R', formatRepoSpec(repo.remote)] : [])]
 
-      try {
-        const res = await cli.runGh(['run', 'view', runId, '--log-failed'], {
-          cwd,
-          host,
-          signal,
-          timeoutMs: 30_000
-        })
+      const formatLogResult = (res: { stdout: string; stderr: string }, scope: 'job' | 'run') => {
         const rawLog = res.stdout.trim() || res.stderr.trim()
         const maxChars = 32_000
         if (rawLog.length > maxChars) {
           return {
             log: rawLog.slice(-maxChars),
-            truncated: true
+            truncated: true,
+            scope
           }
         }
-        return { log: rawLog, truncated: false }
+        return { log: rawLog, truncated: false, scope }
+      }
+
+      const jobId = opts?.jobId?.trim()
+      if (jobId) {
+        try {
+          const res = await cli.runGh([...runViewBase, '--job', jobId, '--log-failed'], {
+            cwd,
+            host,
+            signal,
+            timeoutMs: 30_000
+          })
+          return formatLogResult(res, 'job')
+        } catch (err) {
+          if (signal?.aborted || !(err instanceof CliCommandError)) {
+            mapAdapterError(err, `Failed to load workflow run log #${runId}`)
+          }
+          const combined = `${err.stderr}\n${err.stdout}`
+          if (/not logged into any github|authentication failed|gh auth login/i.test(combined)) {
+            mapAdapterError(err, `Failed to load workflow run log #${runId}`)
+          }
+        }
+      }
+
+      try {
+        const res = await cli.runGh([...runViewBase, '--log-failed'], {
+          cwd,
+          host,
+          signal,
+          timeoutMs: 30_000
+        })
+        return formatLogResult(res, 'run')
       } catch (err) {
         mapAdapterError(err, `Failed to load workflow run log #${runId}`)
       }
@@ -914,6 +1026,13 @@ export function createGhCliGitHubAdapter(
       if (!repo) {
         throw new PluginError('GIT_NOT_REPO', 'Workspace is not a Git repository', { outcome: 'response-received' })
       }
+      if (repo.hasConflicts) {
+        throw new PluginError(
+          'GIT_CONFLICTS',
+          'Resolve unresolved merge conflicts before creating a branch, staging, or committing',
+          { outcome: 'response-received' }
+        )
+      }
 
       let currentBranch = repo.branch ?? ''
       let createdBranch: string | undefined
@@ -922,13 +1041,19 @@ export function createGhCliGitHubAdapter(
         if (input.featureBranch) {
           const slugSource = input.prTitle?.trim() || input.commitMessage?.trim() || 'changes'
           const baseBranchName = buildFeatureBranchName(slugSource, input.branchPrefix)
-          const existingLocal = new Set(
-            (await vcs.listBranches(repo.root, { signal })).filter((b) => b.kind === 'local').map((b) => b.name)
-          )
+          const existingBranches = new Set<string>()
+          for (const b of await vcs.listBranches(repo.root, { signal })) {
+            if (b.kind === 'local') {
+              existingBranches.add(b.name)
+            } else if (b.kind === 'remote') {
+              const slashIdx = b.name.indexOf('/')
+              existingBranches.add(slashIdx >= 0 ? b.name.slice(slashIdx + 1) : b.name)
+            }
+          }
           let branch = baseBranchName
-          if (existingLocal.has(branch)) {
+          if (existingBranches.has(branch)) {
             let suffix = 2
-            while (existingLocal.has(`${baseBranchName}-${suffix}`)) suffix += 1
+            while (existingBranches.has(`${baseBranchName}-${suffix}`)) suffix += 1
             branch = `${baseBranchName}-${suffix}`
           }
           await vcs.checkoutBranch(repo.root, { branch, create: true }, { signal })
@@ -968,9 +1093,10 @@ export function createGhCliGitHubAdapter(
             })
           }
           const host = repo.remote.host
+          const repoSpec = formatRepoSpec(repo.remote)
           // Reuse existing OPEN PR if this branch already has one (ignore MERGED/CLOSED).
           try {
-            const existing = await cli.runGh(['pr', 'view', '--json', 'number,url,state'], {
+            const existing = await cli.runGh(['pr', 'view', '-R', repoSpec, '--json', 'number,url,state'], {
               cwd: repo.root,
               host,
               signal
@@ -986,7 +1112,7 @@ export function createGhCliGitHubAdapter(
 
           if (!prUrl) {
             const title = input.prTitle?.trim() || input.commitMessage?.trim() || currentBranch || 'Pull Request'
-            const args = ['pr', 'create', '--title', title, '--body', input.prBody ?? '']
+            const args = ['pr', 'create', '-R', repoSpec, '--title', title, '--body', input.prBody ?? '']
             if (input.draft ?? settings.prDefaultDraft) args.push('--draft')
             if (input.baseBranch?.trim()) args.push('--base', input.baseBranch.trim())
             const created = await cli.runGh(args, { cwd: repo.root, host, signal, timeoutMs: 45_000 })
@@ -1049,7 +1175,7 @@ export function createGhCliGitHubAdapter(
         throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
       }
       const flag = event === 'APPROVE' ? '--approve' : event === 'REQUEST_CHANGES' ? '--request-changes' : '--comment'
-      const args = ['pr', 'review', String(number), flag]
+      const args = ['pr', 'review', String(number), '-R', formatRepoSpec(repo.remote), flag]
       if (body?.trim()) args.push('--body', body.trim())
       try {
         await cli.runGh(args, { cwd: repo.root, host: repo.remote.host, signal })
@@ -1067,7 +1193,7 @@ export function createGhCliGitHubAdapter(
         throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
       }
       try {
-        await cli.runGh(['pr', 'comment', String(number), '--body', body], {
+        await cli.runGh(['pr', 'comment', String(number), '-R', formatRepoSpec(repo.remote), '--body', body], {
           cwd: repo.root,
           host: repo.remote.host,
           signal
@@ -1146,24 +1272,22 @@ export function createGhCliGitHubAdapter(
         }
       }
 
-      const args = ['pr', 'merge', String(number), `--${method}`]
+      const args = ['pr', 'merge', String(number), '-R', formatRepoSpec(repo.remote), `--${method}`]
       // Linked worktrees cannot check out the default branch via `gh pr merge --delete-branch`.
       if (deleteBranch && !inLinkedWorktree) args.push('--delete-branch')
       try {
         await cli.runGh(args, { cwd: repo.root, host: repo.remote.host, signal, timeoutMs: 45_000 })
-        if (deleteBranch && inLinkedWorktree && repo.branch && repo.branch !== repo.defaultBranch) {
-          const encodedRef = repo.branch.split('/').map(encodeURIComponent).join('/')
-          await cli
-            .runGh(
-              ['api', '-X', 'DELETE', `repos/${repo.remote.owner}/${repo.remote.repo}/git/refs/heads/${encodedRef}`],
-              { cwd: repo.root, host: repo.remote.host, signal }
-            )
-            .catch((err) => {
-              const msg = err instanceof Error ? err.message : String(err)
-              if (!/404|422|Reference does not exist|Not Found/i.test(msg)) {
-                throw err
-              }
-            })
+        if (deleteBranch && inLinkedWorktree) {
+          await deleteMergedPrHeadBranch({
+            cli,
+            owner: repo.remote.owner,
+            repo: repo.remote.repo,
+            prNumber: number,
+            defaultBranch: repo.defaultBranch,
+            host: repo.remote.host,
+            cwd: repo.root,
+            signal
+          })
         }
       } catch (err) {
         mapAdapterError(err, 'Failed to merge pull request')

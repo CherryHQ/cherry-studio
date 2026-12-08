@@ -54,6 +54,7 @@
   "pr.checks.autofix": "Correggi con Agent",
   "pr.checks.empty": "No status checks reported for this pull request.",
   "pr.checks.empty_log": "No failed log output available.",
+  "pr.checks.run_log_fallback": "Visualizzazione dei log di errore dell’intera esecuzione",
   "pr.checks.view_log": "Log",
   "pr.merge.blocked_conflicts": "Risolvi i conflitti di unione prima di procedere",
   "pr.merge.blocked_draft": "Contrassegna la pull request bozza come pronta prima di unire",

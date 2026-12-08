@@ -52,6 +52,7 @@ export const WorkspaceGitHubStatusSchema = z.object({
   behind: z.number().int().nonnegative(),
   dirtyCount: z.number().int().nonnegative(),
   workingTreeClean: z.boolean(),
+  hasConflicts: z.boolean(),
   ghInstalled: z.boolean(),
   ghAuthenticated: z.boolean(),
   authError: z.string().optional(),
@@ -67,6 +68,7 @@ export const PullRequestCheckSchema = z.object({
   normalizedState: CheckConclusionSchema,
   detailsUrl: z.string().nullable(),
   runId: z.string().nullable(),
+  jobId: z.string().optional(),
   workflowName: z.string().nullable()
 })
 export type PullRequestCheck = z.infer<typeof PullRequestCheckSchema>
@@ -172,13 +174,15 @@ export const githubRpcContract = {
         z.object({
           workspacePath: z.string().min(1),
           runId: z.string().min(1),
+          jobId: z.string().min(1).optional(),
           jobName: z.string().optional()
         })
       )
       .output(
         z.object({
           log: z.string(),
-          truncated: z.boolean()
+          truncated: z.boolean(),
+          scope: z.enum(['job', 'run'])
         })
       ),
     review: oc

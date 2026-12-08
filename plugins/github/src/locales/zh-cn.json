@@ -54,6 +54,7 @@
   "pr.checks.autofix": "让 Agent 自动修复",
   "pr.checks.empty": "该 Pull Request 暂无状态检查。",
   "pr.checks.empty_log": "暂无失败日志输出。",
+  "pr.checks.run_log_fallback": "当前显示整个工作流运行的失败日志",
   "pr.checks.view_log": "日志",
   "pr.merge.blocked_conflicts": "请先解决合并冲突后再合并",
   "pr.merge.blocked_draft": "请先将草稿 PR 标记为准备就绪再合并",

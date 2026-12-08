@@ -39,7 +39,12 @@ export const githubServerPlugin = defineServerPlugin({
           adapter.getPullRequestDetail(input.workspacePath, input.number, context.signal)
         ),
         checkLog: os.pr.checkLog.handler(({ input, context }) =>
-          adapter.getCheckLog(input.workspacePath, input.runId, input.jobName, context.signal)
+          adapter.getCheckLog(
+            input.workspacePath,
+            input.runId,
+            { jobId: input.jobId, jobName: input.jobName },
+            context.signal
+          )
         ),
         review: os.pr.review.handler(async ({ input, context }) => {
           await adapter.submitReview(input.workspacePath, input.number, input.event, input.body, context.signal)

@@ -54,6 +54,7 @@
   "pr.checks.autofix": "Autofix with Agent",
   "pr.checks.empty": "No status checks reported for this pull request.",
   "pr.checks.empty_log": "No failed log output available.",
+  "pr.checks.run_log_fallback": "Zobrazují se protokoly selhání celého běhu",
   "pr.checks.view_log": "Log",
   "pr.merge.blocked_conflicts": "Před sloučením vyřešte konflikty sloučení",
   "pr.merge.blocked_draft": "Před sloučením označte koncept pull requestu jako připravený",

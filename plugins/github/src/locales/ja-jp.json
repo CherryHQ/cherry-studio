@@ -54,6 +54,7 @@
   "pr.checks.autofix": "Agent で自動修正",
   "pr.checks.empty": "No status checks reported for this pull request.",
   "pr.checks.empty_log": "No failed log output available.",
+  "pr.checks.run_log_fallback": "ワークフロー実行全体の失敗ログを表示しています",
   "pr.checks.view_log": "Log",
   "pr.merge.blocked_conflicts": "マージする前に競合を解決してください",
   "pr.merge.blocked_draft": "マージする前にドラフト PR を準備完了にしてください",
