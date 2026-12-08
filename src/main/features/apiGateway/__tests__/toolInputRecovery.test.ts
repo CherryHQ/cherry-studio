@@ -153,7 +153,9 @@ describe('client tool validation through the gateway', () => {
           expect.objectContaining({
             toolCallId: 'call_bad_json',
             output: expect.objectContaining({
-              value: expect.stringContaining('Invalid arguments for tool "read"')
+              value: expect.stringMatching(
+                /Invalid arguments for tool "read"[\s\S]*Expected ',' or '}' after property value in JSON at position 69[\s\S]*"intent": "确认辅助功能列表中 Cherry Studio 的开关状态"/
+              )
             })
           })
         ])

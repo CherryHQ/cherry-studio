@@ -387,7 +387,7 @@ describe('raw malformed tool-input-error forwarding', () => {
   })
 
   it('forwards streamed raw malformed JSON string without double-encoding', async () => {
-    const raw = '{"path": "/tmp/az_ax2.png", "intent": "确认"'
+    const raw = '{"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
     const adapter = new AiSdkToOpenAiSse({ model: 'test-model' })
     const events = await collectEvents(
       adapter.transform(
@@ -395,11 +395,17 @@ describe('raw malformed tool-input-error forwarding', () => {
           { type: 'tool-input-start', toolCallId: 'call-1', toolName: 'read' },
           { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '{"path": "/tmp/az_ax2.png",' },
           {
+            type: 'tool-input-delta',
+            toolCallId: 'call-1',
+            inputTextDelta: ' "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
+          },
+          {
             type: 'tool-input-error',
             toolCallId: 'call-1',
             toolName: 'read',
             input: raw,
-            errorText: 'JSON parsing failed'
+            errorText:
+              'Invalid input for tool read: JSON parsing failed: Text: {"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态".\nError message: Expected \',\' or \'}\' after property value in JSON at position 69 (line 1 column 70)'
           },
           { type: 'finish', finishReason: 'tool-calls' }
         ])

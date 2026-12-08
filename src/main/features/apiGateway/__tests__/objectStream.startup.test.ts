@@ -304,7 +304,7 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
 
       await vi.waitFor(() => expect(captured.listener).toBeDefined())
       const listener = captured.listener!
-      const rawArgs = '{"path":"/tmp/az_ax2.png","intent":"确认"'
+      const rawArgs = '{"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
 
       listener.onChunk({ type: 'tool-input-start', toolCallId: 'bad-json', toolName: 'read' })
       const response = await waitStartup(pending as Promise<{ status: number; events: AsyncIterable<unknown> }>)
@@ -313,14 +313,20 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
       listener.onChunk({
         type: 'tool-input-delta',
         toolCallId: 'bad-json',
-        inputTextDelta: '{"path":"/tmp/az_ax2.png",'
+        inputTextDelta: '{"path": "/tmp/az_ax2.png",'
+      })
+      listener.onChunk({
+        type: 'tool-input-delta',
+        toolCallId: 'bad-json',
+        inputTextDelta: ' "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
       })
       listener.onChunk({
         type: 'tool-input-error',
         toolCallId: 'bad-json',
         toolName: 'read',
         input: rawArgs,
-        errorText: 'JSON parsing failed'
+        errorText:
+          'Invalid input for tool read: JSON parsing failed: Text: {"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态".\nError message: Expected \',\' or \'}\' after property value in JSON at position 69 (line 1 column 70)'
       })
       listener.onChunk({ type: 'finish', finishReason: 'tool-calls' })
       await listener.onDone({} as any)
