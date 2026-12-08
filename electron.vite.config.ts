@@ -202,65 +202,6 @@ const releaseMetadataPlugin = (): Plugin => {
   }
 }
 
-const externalMainDomainsPlugin = (): Plugin => {
-  const { MAIN_DOMAINS } = createRequire(import.meta.url)('./scripts/release/main-domains.js') as {
-    MAIN_DOMAINS: Array<{
-      name: string
-      dir: string
-      entry: string
-      specifier: string
-      fileName: string
-      exports: string[]
-    }>
-  }
-  const bySpecifier = new Map(MAIN_DOMAINS.map((domain) => [domain.specifier, domain]))
-  const byResolvedPath = new Map<string, (typeof MAIN_DOMAINS)[number]>()
-  const domainDirs: Array<{ name: string; prefix: string }> = []
-  for (const domain of MAIN_DOMAINS) {
-    const dirAbs = resolve(__dirname, domain.dir).replace(/\\/g, '/')
-    const entryAbs = resolve(__dirname, domain.entry).replace(/\\/g, '/')
-    byResolvedPath.set(dirAbs, domain)
-    byResolvedPath.set(entryAbs, domain)
-    byResolvedPath.set(entryAbs.replace(/\.ts$/, ''), domain)
-    domainDirs.push({ name: domain.name, prefix: `${dirAbs}/` })
-  }
-  const byVirtualId = new Map(MAIN_DOMAINS.map((domain) => [`\0cherry-main-domain:${domain.name}`, domain]))
-
-  return {
-    name: 'cherry-external-main-domains',
-    enforce: 'pre',
-    resolveId(source) {
-      const normalized = source.split('?')[0].replace(/\\/g, '/')
-      const domain = bySpecifier.get(source) ?? byResolvedPath.get(normalized)
-      return domain ? `\0cherry-main-domain:${domain.name}` : null
-    },
-    load(id) {
-      const domain = byVirtualId.get(id)
-      if (!domain) return null
-      const lines = [
-        "import { loadMainDomainModule } from '@main/core/application/domainHostBridge'",
-        `const mod = loadMainDomainModule(${JSON.stringify(domain.fileName)})`
-      ]
-      for (const exportName of domain.exports) {
-        lines.push(`export const ${exportName} = mod[${JSON.stringify(exportName)}]`)
-      }
-      return `${lines.join('\n')}\n`
-    },
-    generateBundle(_options, bundle) {
-      for (const item of Object.values(bundle)) {
-        if (item.type !== 'chunk') continue
-        for (const moduleId of Object.keys(item.modules)) {
-          const normalized = moduleId.split('?')[0].replace(/\\/g, '/')
-          const leaked = domainDirs.find((domain) => normalized.startsWith(domain.prefix))
-          if (leaked) {
-            this.error(`Main bundle must not inline externalized domain "${leaked.name}" module: ${moduleId}`)
-          }
-        }
-      }
-    }
-  }
-}
-
 const singleBuildTarget = process.env.CHERRY_BUILD_TARGETS?.trim()
 const mainOutDir =
   singleBuildTarget === 'main' && process.env.CHERRY_BUILD_OUT_DIR
@@ -327,7 +268,6 @@ const allConfigs: UserConfig = {
     plugins: [
       selectionPanelPlugin(),
       externalAppPlugin(),
-      ...(process.env.CHERRY_EXTERNAL_MAIN_DOMAINS === 'true' ? [externalMainDomainsPlugin()] : []),
       chunkExportGuardPlugin(),
       miniAppThemeAssetPlugin(),
       commandParserAssetsPlugin(),

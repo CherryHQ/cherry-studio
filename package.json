@@ -26,7 +26,6 @@
     "build:mac": "dotenv pnpm run build && electron-builder --mac --arm64 --x64",
     "build:mac:arm64": "dotenv pnpm run build && electron-builder --mac --arm64",
     "build:mac:x64": "dotenv pnpm run build && electron-builder --mac --x64",
-    "build:main-domain": "electron-vite build --config electron.vite.main-domains.config.ts",
     "build:pi-acp": "electron-vite build --config electron.vite.pi.config.ts",
     "build:release": "node scripts/release/js-bundle.js build",
     "build:ui-icons": "vite build --config vite.ui-icons.config.ts",
