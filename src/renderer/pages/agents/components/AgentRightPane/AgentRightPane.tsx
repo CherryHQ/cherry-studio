@@ -335,7 +335,7 @@ interface AgentRightPaneScopeProps extends Omit<AgentRightPaneMeta, 'conversatio
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
   onFileNavigationRequestChange?: (request: AgentFileNavigationRequest | null) => void
-  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<void>
+  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean | void>
   userOpenIntentSeq?: number
   revealRequest?: ResourceListRevealRequest
   streamingLayers?: MessageStreamingLayers
@@ -632,7 +632,7 @@ function AgentSessionPluginBridge({
   children
 }: {
   scope: AgentSessionScope | null
-  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<void>
+  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean | void>
   children: ReactNode
 }) {
   const panelActions = useRightPanelActions()
@@ -652,9 +652,8 @@ function AgentSessionPluginBridge({
       openFileInEditor: (filePath: string, line?: number) => {
         rightPaneActions.openArtifactFile(filePath, line !== undefined ? { line } : undefined)
       },
-      sendAgentPrompt: async (prompt: string, opts?: { readonly sessionId?: string }) => {
-        await onSendPromptRef.current?.(prompt, opts)
-      }
+      sendAgentPrompt: async (prompt: string, opts?: { readonly sessionId?: string }) =>
+        (await onSendPromptRef.current?.(prompt, opts)) ?? false
     }),
     [panelActions, rightPaneActions]
   )

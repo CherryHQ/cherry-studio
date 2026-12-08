@@ -187,7 +187,7 @@ interface AgentChatLayoutProps {
   model?: Model
   /** The same confirmed model switch as the top bar, for the profile pane. */
   onModelChange?: (model: Model) => void
-  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<void>
+  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean>
   center?: ReactNode
   centerClassName?: string
   centerSurface?: ConversationCenterSlot | null
@@ -484,12 +484,12 @@ const AgentChat = ({
   ])
   const sendMessageWithProvisionRef = useRef<AgentChatRuntimeState['sendMessage'] | null>(null)
   const sendAgentPrompt = useCallback(
-    async (prompt: string, opts?: { readonly sessionId?: string }) => {
+    async (prompt: string, opts?: { readonly sessionId?: string }): Promise<boolean> => {
       const trimmed = prompt.trim()
-      if (!trimmed) return
-      if (opts?.sessionId && opts.sessionId !== runtime.sessionId) return
+      if (!trimmed) return false
+      if (opts?.sessionId && opts.sessionId !== runtime.sessionId) return false
       const sendFn = sendMessageWithProvisionRef.current ?? runtime.sendMessage
-      await sendFn({ text: trimmed })
+      return sendFn({ text: trimmed })
     },
     [runtime.sendMessage, runtime.sessionId]
   )
@@ -768,17 +768,30 @@ const AgentChatSessionCenter = ({
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
   const [pendingProvision, setPendingProvision] = useState<PendingEnvironmentProvision | null>(null)
   const [operationId, setOperationId] = useState<string | null>(null)
+  const provisioningOperationIdRef = useRef<string | null>(null)
+  const provisionedRef = useRef<PendingEnvironmentProvision | null>(null)
   const [environmentSwitching, setEnvironmentSwitching] = useState(false)
   const [progress, setProgress] = useState<{ pluginId: string; value: WorkspaceEnvironmentProgress } | null>(null)
   const userWorkspaceId = getUserWorkspaceId(session)
   const environmentBarData = useWorkspaceEnvironmentBarData(isEmptyConversation ? userWorkspaceId : null)
 
   useEffect(() => {
+    provisioningOperationIdRef.current = null
+    provisionedRef.current = null
     setPendingProvision(null)
+    setOperationId(null)
+    setProgress(null)
   }, [session.id, session.workspaceId])
 
+  useEffect(() => {
+    return () => {
+      provisioningOperationIdRef.current = null
+    }
+  }, [])
+
   useIpcOn('agent.workspace.environment.progress', (event) => {
-    if (event.operationId === operationId && pendingProvision) {
+    const activeOperationId = provisioningOperationIdRef.current ?? operationId
+    if (activeOperationId && event.operationId === activeOperationId && pendingProvision) {
       setProgress({ pluginId: pendingProvision.pluginId, value: event.progress })
     }
   })
@@ -805,8 +818,16 @@ const AgentChatSessionCenter = ({
 
   const sendMessageWithProvision = useCallback<AgentChatRuntimeState['sendMessage']>(
     async (message, options) => {
-      if (pendingProvision && isEmptyConversation && userWorkspaceId && session.agentId) {
+      if (provisioningOperationIdRef.current !== null) return false
+      if (
+        pendingProvision &&
+        provisionedRef.current !== pendingProvision &&
+        isEmptyConversation &&
+        userWorkspaceId &&
+        session.agentId
+      ) {
         const id = crypto.randomUUID()
+        provisioningOperationIdRef.current = id
         setOperationId(id)
         try {
           const updated = await ipcApi.request('agent.workspace.environment.create_session', {
@@ -820,17 +841,25 @@ const AgentChatSessionCenter = ({
             provisionerId: pendingProvision.provisionerId,
             options: pendingProvision.options as never
           })
+          if (provisioningOperationIdRef.current !== id) return false
+          provisionedRef.current = pendingProvision
           setPendingProvision(null)
           onEnvironmentSessionUpdated?.(updated)
         } catch (error) {
-          if ((error as { code?: string }).code !== WORKSPACE_ENVIRONMENT_CANCELLED_CODE) {
+          if (
+            provisioningOperationIdRef.current === id &&
+            (error as { code?: string }).code !== WORKSPACE_ENVIRONMENT_CANCELLED_CODE
+          ) {
             logger.error('Failed to create workspace environment session', error as Error)
             toast.error({ title: t('agent.session.derived_workspace.create_failed') })
           }
           return false
         } finally {
-          setOperationId(null)
-          setProgress(null)
+          if (provisioningOperationIdRef.current === id) {
+            provisioningOperationIdRef.current = null
+            setOperationId(null)
+            setProgress(null)
+          }
         }
       }
       return runtime.sendMessage(message, options)
@@ -955,7 +984,10 @@ const AgentChatSessionCenter = ({
                 operationId={operationId}
                 progress={progress}
                 onCancelProvision={() => {
-                  if (operationId) void ipcApi.request('agent.workspace.environment.cancel', { operationId })
+                  const activeOperationId = provisioningOperationIdRef.current ?? operationId
+                  if (activeOperationId) {
+                    void ipcApi.request('agent.workspace.environment.cancel', { operationId: activeOperationId })
+                  }
                 }}
                 data={environmentBarData}
               />

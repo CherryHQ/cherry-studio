@@ -14,7 +14,7 @@ export type { AgentSessionScope, RightPanelHeaderMode, RightPanelReadiness, Righ
 export interface AgentSessionActions {
   openRightPanel(panelId: string): void
   openFileInEditor(filePath: string, line?: number): void
-  sendAgentPrompt(prompt: string, opts?: { readonly sessionId?: string }): Promise<void>
+  sendAgentPrompt(prompt: string, opts?: { readonly sessionId?: string }): Promise<boolean | void>
 }
 
 export interface AgentRightPanelResolvedInstance {
@@ -101,7 +101,7 @@ export interface AgentSessionPluginBridgeValue {
 const DEFAULT_AGENT_ACTIONS: AgentSessionActions = {
   openRightPanel: () => {},
   openFileInEditor: () => {},
-  sendAgentPrompt: async () => {}
+  sendAgentPrompt: async () => false
 }
 
 const AgentSessionPluginContext = createContext<AgentSessionPluginBridgeValue>({
