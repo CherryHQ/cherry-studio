@@ -391,7 +391,7 @@ export const ComposerToolbarShortcuts = ({
         side="top"
         sideOffset={8}
         align="start"
-        className="w-58 max-w-[calc(100vw_-_24px)] rounded-xl p-1.5"
+        className="w-58 max-w-[calc(100vw_-_24px)] p-1.5"
         aria-labelledby={customizeTitleId}
         onFocusOutside={(event) => event.preventDefault()}>
         <div id={customizeTitleId} className="px-2 py-1 text-xs font-medium text-muted-foreground">
