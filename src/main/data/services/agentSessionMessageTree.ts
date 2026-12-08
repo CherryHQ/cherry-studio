@@ -14,6 +14,7 @@ import {
 import type { DbOrTx } from '@data/db/types'
 import { LocalInvariantError } from '@main/utils/LocalInvariantError'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
+import { normalizeStoredMessagePart } from '@shared/ai/legacyPartNormalizer'
 import { isDeferredToolOutput, toolResultValue } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -108,7 +109,7 @@ export function attachAgentSessionMessagePartsTx<T extends { id: string; data: A
       const body = bodies.get(part.messageId)!
       body.partIds?.push(part.id)
       body.partPositions?.push(part.pos)
-      body.parts.push(part.payload)
+      body.parts.push(normalizeStoredMessagePart(part.payload))
     }
   }
   return rows.map((row) => {

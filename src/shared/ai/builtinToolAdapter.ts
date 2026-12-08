@@ -1,0 +1,201 @@
+import type { CanonicalToolCall, GenericToolCall } from '@cherrystudio/agent-runtime/tools'
+import { asStringArray, isPlainRecord, nonEmptyString } from '@shared/utils/type'
+
+import { AGENT_DELEGATE_TOOL_NAME, SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from './agentSessionDelivery'
+import {
+  GENERATE_IMAGE_TOOL_NAME,
+  KB_LIST_TOOL_NAME,
+  KB_MANAGE_TOOL_NAME,
+  KB_READ_TOOL_NAME,
+  KB_SEARCH_TOOL_NAME,
+  MCP_RESOURCE_LIST_TOOL_NAME,
+  MCP_RESOURCE_READ_TOOL_NAME,
+  PROVIDER_WEB_SEARCH_TOOL_NAME,
+  REPORT_ARTIFACTS_TOOL_NAME,
+  TO_MARKDOWN_TOOL_NAME,
+  WEB_FETCH_TOOL_NAME,
+  WEB_SEARCH_TOOL_NAME
+} from './builtinTools'
+
+const META_TOOL_NAMES = new Set(['tool_search', 'tool_inspect', 'tool_invoke', 'tool_exec', 'codemode'])
+
+function stripBuiltinPrefixes(toolName: string): string {
+  return toolName
+    .replace(/^mcp__cherry-tools__/, '')
+    .replace(/^mcp__cherry_tools__/, '')
+    .replace(/^builtin_/, '')
+}
+
+function genericFallback(
+  name: string,
+  title: string,
+  category: GenericToolCall['category'],
+  args: unknown,
+  output: unknown
+): GenericToolCall {
+  return {
+    kind: 'generic',
+    name,
+    title,
+    category,
+    ...(args !== undefined && { args }),
+    ...(output !== undefined && { output })
+  }
+}
+
+export function isBuiltinApplicationToolName(toolName: string): boolean {
+  return projectBuiltinToolCall(toolName, {}) !== undefined
+}
+
+export function projectBuiltinToolCall(
+  toolName: string,
+  input: unknown,
+  output?: unknown
+): CanonicalToolCall | undefined {
+  const args = isPlainRecord(input) ? input : {}
+
+  if (
+    toolName === 'automation_repl' ||
+    toolName === 'automation_repl_reset' ||
+    toolName === 'mcp__automation__js' ||
+    toolName === 'mcp__automation__reset'
+  ) {
+    return {
+      kind: 'custom',
+      customType: 'cherry:automation_repl',
+      payload: { toolName, input },
+      ...(output !== undefined && { output }),
+      fallback: genericFallback(toolName, toolName, 'web', input, output)
+    }
+  }
+
+  if (META_TOOL_NAMES.has(toolName)) {
+    return {
+      kind: 'custom',
+      customType: 'cherry:meta',
+      payload: { toolName, input },
+      ...(output !== undefined && { output }),
+      fallback: genericFallback(toolName, toolName, 'other', input, output)
+    }
+  }
+
+  const baseName = stripBuiltinPrefixes(toolName)
+
+  if (
+    baseName === WEB_SEARCH_TOOL_NAME ||
+    baseName === PROVIDER_WEB_SEARCH_TOOL_NAME ||
+    baseName === 'web_search_preview'
+  ) {
+    return {
+      kind: 'web_search',
+      rawName: toolName,
+      ...(nonEmptyString(args.query) && { query: nonEmptyString(args.query) }),
+      ...(output !== undefined && { output })
+    }
+  }
+
+  if (baseName === WEB_FETCH_TOOL_NAME) {
+    return {
+      kind: 'web_fetch',
+      rawName: toolName,
+      ...(nonEmptyString(args.url) && { url: nonEmptyString(args.url) }),
+      ...(asStringArray(args.urls) && { urls: asStringArray(args.urls) }),
+      ...(output !== undefined && { output })
+    }
+  }
+
+  if (baseName === KB_SEARCH_TOOL_NAME) {
+    return {
+      kind: 'custom',
+      customType: 'cherry:kb_search',
+      payload: { toolName, input },
+      ...(output !== undefined && { output }),
+      fallback: genericFallback(toolName, nonEmptyString(args.query) ?? 'Knowledge Search', 'search', input, output)
+    }
+  }
+
+  if (baseName === GENERATE_IMAGE_TOOL_NAME) {
+    return {
+      kind: 'custom',
+      customType: 'cherry:generate_image',
+      payload: { toolName, input },
+      ...(output !== undefined && { output }),
+      fallback: genericFallback(toolName, nonEmptyString(args.prompt) ?? 'Generate Image', 'other', input, output)
+    }
+  }
+
+  if (baseName === TO_MARKDOWN_TOOL_NAME) {
+    const filePath = nonEmptyString(args.path)
+    return {
+      kind: 'custom',
+      customType: 'cherry:to_markdown',
+      payload: { toolName, input },
+      ...(output !== undefined && { output }),
+      fallback: {
+        ...genericFallback(toolName, filePath ?? 'To Markdown', 'file', input, output),
+        ...(filePath && { locations: [{ path: filePath }] })
+      }
+    }
+  }
+
+  if (baseName === REPORT_ARTIFACTS_TOOL_NAME) {
+    return {
+      kind: 'custom',
+      customType: 'cherry:report_artifacts',
+      payload: { toolName, input },
+      ...(output !== undefined && { output }),
+      fallback: genericFallback(toolName, 'Report Artifacts', 'file', input, output)
+    }
+  }
+
+  if (baseName === SESSION_CREATE_TOOL_NAME) {
+    return {
+      kind: 'custom',
+      customType: 'cherry:session_create',
+      payload: { toolName, input },
+      ...(output !== undefined && { output }),
+      fallback: genericFallback(toolName, nonEmptyString(args.name) ?? 'Create Session', 'subagent', input, output)
+    }
+  }
+
+  if (baseName === SESSION_SEND_TOOL_NAME) {
+    return {
+      kind: 'custom',
+      customType: 'cherry:session_send',
+      payload: { toolName, input },
+      ...(output !== undefined && { output }),
+      fallback: genericFallback(toolName, 'Send Session Message', 'subagent', input, output)
+    }
+  }
+
+  switch (baseName) {
+    case KB_LIST_TOOL_NAME:
+    case KB_READ_TOOL_NAME:
+    case KB_MANAGE_TOOL_NAME:
+      return genericFallback(toolName, baseName, 'search', input, output)
+    case AGENT_DELEGATE_TOOL_NAME:
+      return genericFallback(toolName, nonEmptyString(args.task) ?? 'Delegate Agent', 'subagent', input, output)
+    case MCP_RESOURCE_LIST_TOOL_NAME:
+      return {
+        kind: 'generic',
+        name: toolName,
+        title: 'List MCP Resources',
+        category: 'search',
+        args: input,
+        ...(output !== undefined && { output })
+      }
+    case MCP_RESOURCE_READ_TOOL_NAME:
+      return {
+        kind: 'generic',
+        name: toolName,
+        title: nonEmptyString(args.uri) ?? 'Read MCP Resource',
+        category: 'file',
+        args: input,
+        ...(output !== undefined && { output })
+      }
+    case 'memory':
+      return genericFallback(toolName, 'Memory', 'other', input, output)
+    default:
+      return undefined
+  }
+}

@@ -11,15 +11,17 @@ import {
   type CodexSubagentStatus,
   type CodexThreadRestore
 } from '@cherrystudio/agent-runtime-codex'
+import { projectCodexToolCall } from '@cherrystudio/agent-runtime-codex/tools'
 import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
+import { getCanonicalToolDisplayTitle, type CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
-import type { ExternalToolPresentation } from '@shared/ai/externalTool'
+import { projectBuiltinToolCall } from '@shared/ai/builtinToolAdapter'
 import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
-import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
+import { buildCherryProviderMetadata, type AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
 import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
@@ -28,7 +30,6 @@ import { LocalConnection, type LocalSource } from '../LocalConnection'
 import { localContent } from '../localContent'
 import type { AgentRuntimeUserInput, AgentRuntimeInput, AgentRuntimeConnectInput, RuntimeSlashCommand } from '../types'
 import { resolveCodexLaunch } from './codexLaunch'
-import { buildCodexExternalTool } from './codexToolPresentation'
 import { codexProcessHost } from './processHost'
 
 const browserTokenEnv = 'CHERRY_BROWSER_MCP_TOKEN'
@@ -87,29 +88,41 @@ function mapCodexSubagentTaskStatus(status: CodexSubagentStatus): AgentTaskEvent
   }
 }
 
+function buildCodexCanonicalTool(
+  itemId: string,
+  name: string,
+  rawInput: unknown,
+  options?: { output?: unknown; failed?: boolean; complete?: boolean; liveOutput?: string }
+): CanonicalToolCall | undefined {
+  return (
+    projectBuiltinToolCall(name, rawInput, options?.output) ?? projectCodexToolCall(itemId, name, rawInput, options)
+  )
+}
+
 function buildDynamicToolPart(
   toolCallId: string,
-  externalTool: ExternalToolPresentation,
-  failed: boolean,
-  complete: boolean,
-  parentToolCallId?: string
+  toolName: string,
+  rawInput: unknown,
+  canonicalTool: CanonicalToolCall | undefined,
+  options: { output?: unknown; failed: boolean; complete: boolean; parentToolCallId?: string }
 ): DynamicToolUIPart {
-  const toolName = externalTool.name?.trim() || 'Tool'
-  const callProviderMetadata = parentToolCallId ? { cherry: { parentToolCallId } } : undefined
-  if (complete || externalTool.status === 'completed' || externalTool.status === 'failed') {
-    const output =
-      externalTool.resultField === 'content'
-        ? externalTool.content
-        : (externalTool.rawOutput ?? externalTool.content ?? externalTool.status)
-    const input = { externalTool }
-    return failed || externalTool.status === 'failed'
+  const callProviderMetadata =
+    canonicalTool || options.parentToolCallId
+      ? buildCherryProviderMetadata({
+          ...(canonicalTool && { canonicalTool }),
+          ...(options.parentToolCallId && { parentToolCallId: options.parentToolCallId })
+        })
+      : undefined
+  if (options.complete || canonicalTool?.status === 'completed' || canonicalTool?.status === 'failed') {
+    const resolvedOutput = options.output ?? canonicalTool?.output ?? canonicalTool?.status
+    return options.failed || canonicalTool?.status === 'failed'
       ? {
           type: 'dynamic-tool',
           toolCallId,
           toolName,
           state: 'output-error',
-          input,
-          errorText: typeof output === 'string' ? output : JSON.stringify(output),
+          input: rawInput,
+          errorText: typeof resolvedOutput === 'string' ? resolvedOutput : JSON.stringify(resolvedOutput),
           ...(callProviderMetadata && { callProviderMetadata })
         }
       : {
@@ -117,8 +130,8 @@ function buildDynamicToolPart(
           toolCallId,
           toolName,
           state: 'output-available',
-          input,
-          output,
+          input: rawInput,
+          output: resolvedOutput,
           ...(callProviderMetadata && { callProviderMetadata })
         }
   }
@@ -127,7 +140,7 @@ function buildDynamicToolPart(
     toolCallId,
     toolName,
     state: 'input-available',
-    input: { externalTool },
+    input: rawInput,
     ...(callProviderMetadata && { callProviderMetadata })
   }
 }
@@ -200,12 +213,11 @@ export class CodexSessionHost extends LocalConnection {
         {
           ...codexProcessHost,
           approve: async ({ itemId, title, input, options }, approvalSignal) => {
-            const decision = await this.approve(
-              itemId,
-              title,
-              { ...input, localPermissionOptions: options },
-              approvalSignal
-            )
+            const canonicalTool = buildCodexCanonicalTool(itemId, title, input)
+            const decision = await this.approve(itemId, title, input, approvalSignal, {
+              approval: { options },
+              ...(canonicalTool && { canonicalTool })
+            })
             const optionId = decision.updatedInput?.localPermissionOption
             return { approved: decision.approved, optionId: typeof optionId === 'string' ? optionId : undefined }
           },
@@ -220,7 +232,14 @@ export class CodexSessionHost extends LocalConnection {
             }))
             const input = { questions, responseMode: 'native-request' }
             const turn = this.turnAbort.signal
-            const answer = await this.approve(id, 'AskUserQuestion', input, signal)
+            const answer = await this.approve(id, 'AskUserQuestion', input, signal, {
+              canonicalTool: {
+                kind: 'ask_user_question',
+                rawName: 'AskUserQuestion',
+                questions,
+                responseMode: 'native-request'
+              }
+            })
             const reply =
               answer.approved && !signal.aborted
                 ? NativeQuestionReplySchema.safeParse(answer.updatedInput).data
@@ -326,12 +345,14 @@ export class CodexSessionHost extends LocalConnection {
       case 'tool': {
         const rawInput = isPlainRecord(event.input) ? event.input : {}
         this.codexTools.set(event.itemId, { name: event.name, rawInput, liveOutput: '' })
-        const externalTool = buildCodexExternalTool(event.name, event.input)
-        if (externalTool) {
-          this.tool(event.itemId, externalTool.name?.trim() || event.name, { externalTool })
-          return
-        }
-        return this.tool(event.itemId, event.name, event.input)
+        const canonicalTool = buildCodexCanonicalTool(event.itemId, event.name, event.input)
+        return this.tool(
+          event.itemId,
+          event.name,
+          event.input,
+          false,
+          canonicalTool ? buildCherryProviderMetadata({ canonicalTool }) : undefined
+        )
       }
       case 'tool-output-delta': {
         const toolState = this.codexTools.get(event.itemId)
@@ -346,11 +367,17 @@ export class CodexSessionHost extends LocalConnection {
           return
         }
         toolState.liveOutput += event.delta
-        const externalTool = buildCodexExternalTool(toolState.name, toolState.rawInput, {
+        const canonicalTool = buildCodexCanonicalTool(event.itemId, toolState.name, toolState.rawInput, {
           liveOutput: toolState.liveOutput
         })
-        if (externalTool) {
-          this.tool(event.itemId, externalTool.name?.trim() || toolState.name, { externalTool }, true)
+        if (canonicalTool) {
+          this.tool(
+            event.itemId,
+            toolState.name,
+            toolState.rawInput,
+            true,
+            buildCherryProviderMetadata({ canonicalTool })
+          )
         }
         return
       }
@@ -379,20 +406,21 @@ export class CodexSessionHost extends LocalConnection {
         }
         this.codexTools.delete(event.itemId)
         const rawItem = isPlainRecord(event.output) ? event.output : toolState.rawInput
-        const externalTool = buildCodexExternalTool(toolState.name, rawItem ?? toolState.rawInput, {
+        const canonicalTool = buildCodexCanonicalTool(event.itemId, toolState.name, rawItem ?? toolState.rawInput, {
           output: event.output,
           failed: event.failed,
           complete: true,
           liveOutput: toolState.liveOutput
         })
-        if (externalTool) {
-          const normalizedName = externalTool.name?.trim() || toolState.name
-          this.tool(event.itemId, normalizedName, { externalTool }, true)
-          const output =
-            externalTool.resultField === 'content'
-              ? externalTool.content
-              : (externalTool.rawOutput ?? externalTool.status)
-          return this.result(event.itemId, output, event.failed)
+        if (canonicalTool) {
+          this.tool(
+            event.itemId,
+            toolState.name,
+            toolState.rawInput,
+            true,
+            buildCherryProviderMetadata({ canonicalTool })
+          )
+          return this.result(event.itemId, canonicalTool.output ?? event.output, event.failed)
         }
         return this.result(event.itemId, event.output, event.failed)
       }
@@ -472,34 +500,17 @@ export class CodexSessionHost extends LocalConnection {
     options?: { output?: unknown; failed?: boolean; complete?: boolean }
   ): DynamicToolUIPart {
     const rawItem = isPlainRecord(options?.output) ? options.output : state.rawInput
-    const externalTool = buildCodexExternalTool(state.name, rawItem, {
+    const canonicalTool = buildCodexCanonicalTool(itemId, state.name, rawItem, {
       output: options?.output,
       failed: options?.failed,
       complete: options?.complete,
       liveOutput: state.liveOutput
     })
-    if (externalTool) {
-      return buildDynamicToolPart(itemId, externalTool, Boolean(options?.failed), Boolean(options?.complete))
-    }
-    return {
-      type: 'dynamic-tool',
-      toolCallId: itemId,
-      toolName: state.name,
-      ...(options?.complete
-        ? options.failed
-          ? {
-              state: 'output-error' as const,
-              input: state.rawInput,
-              errorText:
-                typeof options.output === 'string' ? options.output : JSON.stringify(options.output ?? 'failed')
-            }
-          : {
-              state: 'output-available' as const,
-              input: state.rawInput,
-              output: options.output ?? state.rawInput
-            }
-        : { state: 'input-available' as const, input: state.rawInput })
-    }
+    return buildDynamicToolPart(itemId, state.name, state.rawInput, canonicalTool, {
+      output: options?.output,
+      failed: Boolean(options?.failed),
+      complete: Boolean(options?.complete)
+    })
   }
 
   private publishBackgroundTasks() {
@@ -515,7 +526,7 @@ export class CodexSessionHost extends LocalConnection {
       })
     }
     for (const [itemId, detached] of this.detachedTools) {
-      const presentation = buildCodexExternalTool(detached.state.name, detached.state.rawInput, {
+      const canonical = buildCodexCanonicalTool(itemId, detached.state.name, detached.state.rawInput, {
         liveOutput: detached.state.liveOutput
       })
       const command =
@@ -525,7 +536,7 @@ export class CodexSessionHost extends LocalConnection {
       const task: AgentSessionBackgroundTask = {
         id: itemId,
         type: 'local_bash',
-        description: presentation?.title?.trim() || command || itemId,
+        description: (canonical && getCanonicalToolDisplayTitle(canonical)) || command || itemId,
         toolCallId: itemId
       }
       tasks.push(task)
@@ -654,21 +665,23 @@ export class CodexSessionHost extends LocalConnection {
     const trimmed = text.trim()
     if (!trimmed) return
     this.closeSubagentFlowContent(flow)
-    this.putData(
+    const part = flow.source.nextPart++
+    this.editPart(
       {
-        type: 'data-agent-session-message',
-        id: randomUUID(),
-        data: {
-          messageId,
-          senderSessionId,
-          recipientSessionId,
-          content: [{ type: 'text', text: trimmed }],
-          parentToolCallId: flow.parentToolCallId
+        type: 'open',
+        kind: 'text',
+        part,
+        providerMetadata: {
+          cherry: {
+            parentToolCallId: flow.parentToolCallId,
+            subagentMessage: { messageId, senderSessionId, recipientSessionId }
+          }
         }
       },
-      flow.source.nextPart++,
       flow.source
     )
+    this.editPart({ type: 'append', part, text: trimmed }, flow.source)
+    this.editPart({ type: 'finish', part }, flow.source)
   }
 
   private handleSubagentUpdate(event: Extract<CodexSessionEvent, { type: 'subagent-update' }>) {
@@ -833,12 +846,13 @@ export class CodexSessionHost extends LocalConnection {
     }
 
     const failed = item.status === 'failed' || item.status === 'declined' || item.success === false
-    const externalTool = buildCodexExternalTool(type, item, {
+    const scopedId = `${event.threadId}:${itemId}`
+    const canonicalTool = buildCodexCanonicalTool(scopedId, type, item, {
       output: complete ? item : undefined,
       failed,
       complete
     })
-    if (!externalTool) return
+    if (!canonicalTool) return
     this.closeSubagentFlowContent(flow)
     const slot = flow.tools.get(itemId)
     const part = slot?.part ?? flow.source.nextPart++
@@ -847,19 +861,19 @@ export class CodexSessionHost extends LocalConnection {
       {
         type: 'put',
         part,
-        value: buildDynamicToolPart(
-          `${event.threadId}:${itemId}`,
-          externalTool,
+        value: buildDynamicToolPart(scopedId, type, item, canonicalTool, {
+          output: complete ? item : undefined,
           failed,
           complete,
-          flow.parentToolCallId
-        )
+          parentToolCallId: flow.parentToolCallId
+        })
       },
       flow.source
     )
-    if (externalTool.title) {
-      entry.lastToolName = externalTool.title
-      entry.activeText = externalTool.title
+    const title = getCanonicalToolDisplayTitle(canonicalTool)
+    if (title) {
+      entry.lastToolName = title
+      entry.activeText = title
       this.publishSubagentEvent(entry, 'progress')
     }
   }

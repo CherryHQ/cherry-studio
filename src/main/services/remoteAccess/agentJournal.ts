@@ -81,7 +81,12 @@ interface LiveExecution {
   approvals: Map<string, { toolCallId: string; status: 'pending' | 'approved' | 'denied' }>
   toolInputs: Map<
     string,
-    { toolName: string; input: unknown; commandPolicy?: ReturnType<typeof interactionCommandPolicy> }
+    {
+      toolName: string
+      input: unknown
+      commandPolicy?: ReturnType<typeof interactionCommandPolicy>
+      providerMetadata?: unknown
+    }
   >
 }
 
@@ -631,7 +636,8 @@ export class SessionJournal {
     execution.toolInputs.set(part.toolCallId, {
       toolName: getToolName(part),
       input: part.input,
-      commandPolicy: interactionCommandPolicy(part)
+      commandPolicy: interactionCommandPolicy(part),
+      providerMetadata: part.callProviderMetadata
     })
     if (typeof part.approval?.approved === 'boolean') {
       const status = part.approval.approved ? 'approved' : 'denied'
@@ -713,18 +719,20 @@ export class SessionJournal {
         return
       case 'tool-input-available':
       case 'tool-input-error': {
+        const chunkProviderMetadata = 'providerMetadata' in chunk ? chunk.providerMetadata : undefined
         execution.toolInputs.set(chunk.toolCallId, {
           toolName: chunk.toolName,
           input: chunk.input,
-          commandPolicy: interactionCommandPolicy(chunk)
+          commandPolicy: interactionCommandPolicy(chunk),
+          providerMetadata: chunkProviderMetadata
         })
         this.replaceTool(
           messageId,
           `${messageId}:tool:${chunk.toolCallId}:in`,
-          formatRemoteExternalToolName(chunk.toolName, chunk.input),
+          formatRemoteExternalToolName(chunk.toolName, chunk.input, chunkProviderMetadata),
           chunk.toolCallId,
           'tool-input',
-          JSON.stringify(formatRemoteExternalToolInput(chunk.input)),
+          JSON.stringify(formatRemoteExternalToolInput(chunk.input, chunkProviderMetadata)),
           'completed'
         )
         if (chunk.type === 'tool-input-available') {
@@ -737,7 +745,7 @@ export class SessionJournal {
           this.replaceTool(
             messageId,
             `${messageId}:tool:${chunk.toolCallId}:out`,
-            formatRemoteExternalToolName(chunk.toolName, chunk.input),
+            formatRemoteExternalToolName(chunk.toolName, chunk.input, chunkProviderMetadata),
             chunk.toolCallId,
             'tool-output',
             JSON.stringify(chunk.errorText),
@@ -760,7 +768,7 @@ export class SessionJournal {
         this.replaceTool(
           messageId,
           `${messageId}:tool:${chunk.toolCallId}:out`,
-          input ? formatRemoteExternalToolName(input.toolName, input.input) : 'tool',
+          input ? formatRemoteExternalToolName(input.toolName, input.input, input.providerMetadata) : 'tool',
           chunk.toolCallId,
           'tool-output',
           text,
@@ -790,7 +798,8 @@ export class SessionJournal {
           },
           registered?.toolName ?? tool?.toolName,
           input,
-          tool?.commandPolicy
+          tool?.commandPolicy,
+          tool?.providerMetadata
         )
         this.interactionDetails.set(chunk.approvalId, { messageId, input, description })
         execution.approvals.set(chunk.approvalId, { toolCallId: chunk.toolCallId, status: 'pending' })

@@ -74,6 +74,7 @@ import {
   type AgentSessionDeliveryStatus
 } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { normalizeStoredMessagePart } from '@shared/ai/legacyPartNormalizer'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
@@ -1154,7 +1155,7 @@ export class AgentSessionMessageService {
         .all()
       for (const part of parts) {
         const message = page.get(part.messageId)!
-        message.parts.push(part.payload)
+        message.parts.push(normalizeStoredMessagePart(part.payload))
         message.partIds.push(part.id)
       }
     }
@@ -2574,11 +2575,12 @@ export class AgentSessionMessageService {
   }
 
   private bindStoredPart(
-    part: CherryMessagePart,
+    rawPart: CherryMessagePart,
     topicId: string,
     messageId: string,
     partId: string
   ): CherryMessagePart {
+    const part = normalizeStoredMessagePart(rawPart)
     return isToolUIPart(part) &&
       (part.state === 'output-available' || part.state === 'output-error') &&
       isDeferredToolOutput(toolResultValue(part))

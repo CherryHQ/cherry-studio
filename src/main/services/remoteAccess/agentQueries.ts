@@ -5,6 +5,7 @@ import { open, stat } from 'node:fs/promises'
 import { getToolName, isToolUIPart } from 'ai'
 
 import { application } from '@application'
+import { getCanonicalToolDisplayTitle } from '@cherrystudio/agent-runtime/tools'
 import { modelOptionSchema, modelSummarySchema } from '@cherrystudio/remote-protocol/agent'
 import type {
   AgentInteraction,
@@ -28,7 +29,6 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
-import { getExternalToolDisplayTitle } from '@shared/ai/externalTool'
 import { getLocalAgentPreset, type LocalAgentModelSelection, type LocalAgentRuntime } from '@shared/ai/localAgent'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
@@ -37,7 +37,7 @@ import type { AgentType } from '@shared/data/types/agent'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type UniqueModelId, UniqueModelIdSchema, parseUniqueModelId } from '@shared/data/types/model'
-import { type CherryFileMeta, readCherryMeta } from '@shared/data/types/uiParts'
+import { type CherryFileMeta, readCherryCallMeta, readCherryMeta } from '@shared/data/types/uiParts'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import type { SerializedError } from '@shared/types/error'
 import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
@@ -353,19 +353,70 @@ export function wireToolName(name: string): string {
   )
 }
 
+function legacyExternalRecord(input: unknown): Record<string, unknown> | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
+  const record = input as Record<string, unknown>
+  const candidate = record.externalTool ?? record.localAcpTool
+  return candidate && typeof candidate === 'object' && !Array.isArray(candidate)
+    ? (candidate as Record<string, unknown>)
+    : undefined
+}
+
+function isMobileExternalCanonical(providerMetadata: unknown): boolean {
+  const cherry = readCherryCallMeta({ callProviderMetadata: providerMetadata })
+  if (!cherry?.canonicalTool) return false
+  if (cherry.canonicalTool.kind === 'ask_user_question' || cherry.canonicalTool.kind === 'custom') return false
+  if (cherry.canonicalTool.kind === 'generic') return true
+  return cherry.transport !== 'claude-agent' && cherry.transport !== 'pi-agent'
+}
+
 /** Mobile clients still display `ACP: <caption>` as the generic external tool card heading. */
-export function formatRemoteExternalToolName(toolName: string, input: unknown): string {
-  const title = getExternalToolDisplayTitle(toolName, input)
-  return title ? `ACP: ${title}` : toolName
+export function formatRemoteExternalToolName(toolName: string, input: unknown, providerMetadata?: unknown): string {
+  const cherry = readCherryCallMeta({ callProviderMetadata: providerMetadata })
+  if (cherry?.canonicalTool && isMobileExternalCanonical(providerMetadata)) {
+    const title = getCanonicalToolDisplayTitle(cherry.canonicalTool)
+    if (title) return `ACP: ${title}`
+  }
+  const legacy = legacyExternalRecord(input)
+  const legacyTitle = typeof legacy?.title === 'string' ? legacy.title.trim() : undefined
+  if (legacyTitle) return `ACP: ${legacyTitle}`
+  if (toolName.startsWith('ACP: ')) {
+    const stripped = toolName.slice(5).trim()
+    return stripped ? `ACP: ${stripped}` : toolName
+  }
+  return toolName
 }
 
 /** Mobile clients expect external tool payloads under the legacy `localAcpTool` key. */
-export function formatRemoteExternalToolInput(input: unknown): unknown {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return input ?? null
-  const record = input as Record<string, unknown>
-  if (!('externalTool' in record) || 'localAcpTool' in record) return input
-  const { externalTool, ...rest } = record
-  return { ...rest, localAcpTool: externalTool }
+export function formatRemoteExternalToolInput(input: unknown, providerMetadata?: unknown): unknown {
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    const record = input as Record<string, unknown>
+    if ('externalTool' in record && !('localAcpTool' in record)) {
+      const { externalTool, ...rest } = record
+      return { ...rest, localAcpTool: externalTool }
+    }
+    if ('localAcpTool' in record) return input
+  }
+  if (isMobileExternalCanonical(providerMetadata)) {
+    const canonical = readCherryCallMeta({ callProviderMetadata: providerMetadata })?.canonicalTool
+    if (canonical) {
+      const name =
+        canonical.kind === 'generic'
+          ? canonical.name
+          : canonical.kind === 'custom'
+            ? canonical.fallback.name
+            : canonical.rawName
+      const title = getCanonicalToolDisplayTitle(canonical)
+      return {
+        localAcpTool: {
+          ...(name && { name }),
+          ...(title && { title }),
+          ...(input !== undefined && { rawInput: input })
+        }
+      }
+    }
+  }
+  return input ?? null
 }
 
 function dataPart(
@@ -446,8 +497,10 @@ export function projectMessagePart(
     })
   } else if (isToolUIPart(part)) {
     // Older clients display toolName as the card heading.
-    const toolName = wireToolName(formatRemoteExternalToolName(getToolName(part), part.input))
-    const input = JSON.stringify(formatRemoteExternalToolInput(part.input))
+    const toolName = wireToolName(
+      formatRemoteExternalToolName(getToolName(part), part.input, part.callProviderMetadata)
+    )
+    const input = JSON.stringify(formatRemoteExternalToolInput(part.input, part.callProviderMetadata))
     projected.push({
       part: {
         partId: `${partId}:in`,
@@ -671,7 +724,8 @@ function describePersistedInteraction(
     { interactionId: approvalId, revision, executionId: messageId, toolCallId: part.toolCallId, status },
     getToolName(part),
     part.input,
-    interactionCommandPolicy(part)
+    interactionCommandPolicy(part),
+    part.callProviderMetadata
   )
 }
 

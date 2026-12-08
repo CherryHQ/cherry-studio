@@ -2,13 +2,19 @@ import { partEdits, type RuntimeMessage } from '@cherrystudio/agent-runtime'
 
 import type { AgentRuntimeEvent } from '../types'
 
-type TextChange = {
-  part: number
-  type: 'open' | 'append' | 'finish'
-  kind: 'text' | 'reasoning'
-  text?: string
-  providerMetadata?: Extract<RuntimeMessage['parts'][number], { type: 'text' }>['providerMetadata']
-}
+type TextProviderMetadata = Extract<RuntimeMessage['parts'][number], { type: 'text' }>['providerMetadata']
+
+type TextChange =
+  | { part: number; type: 'open'; kind: 'text' | 'reasoning'; providerMetadata?: TextProviderMetadata }
+  | { part: number; type: 'append'; kind: 'text' | 'reasoning'; text: string }
+  | { part: number; type: 'finish'; kind: 'text' | 'reasoning' }
+  | {
+      part: number
+      type: 'correct'
+      kind: 'text' | 'reasoning'
+      text: string
+      providerMetadata?: TextProviderMetadata
+    }
 
 export function observedParts(events: readonly AgentRuntimeEvent[]) {
   const kinds = new Map<string, TextChange['kind']>()
@@ -18,6 +24,9 @@ export function observedParts(events: readonly AgentRuntimeEvent[]) {
     for (const edit of partEdits(event)) {
       if (edit.type === 'put') observed.push(edit.value)
       else if (edit.type === 'open') {
+        kinds.set(`${event.ref.id}:${edit.part}`, edit.kind)
+        observed.push(edit)
+      } else if (edit.type === 'correct') {
         kinds.set(`${event.ref.id}:${edit.part}`, edit.kind)
         observed.push(edit)
       } else if (edit.type === 'append' || edit.type === 'finish') {
