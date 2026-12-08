@@ -210,7 +210,7 @@ export function SelectDropdown<T extends { id: string }>({
         align="start"
         sideOffset={4}
         style={{ width: 'var(--radix-popover-trigger-width)' }}
-        className="rounded-md border border-border-subtle bg-popover p-1 shadow-lg">
+        className="p-1">
         {items.length === 0 && emptyText ? (
           <div className="px-2.5 py-3 text-sm text-muted-foreground/45">{emptyText}</div>
         ) : virtualize ? (

@@ -8,6 +8,7 @@ import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
 
+import { FLOATING_MOTION_CLASS, FLOATING_SURFACE_CLASS } from './floating-surface'
 import {
   KeyboardLayer,
   KeyboardLayerOpenContext,
@@ -22,16 +23,14 @@ import { usePortalContainer } from './portal-container'
 const menuContentStyles = cn(
   // no-drag punches the popup's area out of any titlebar drag region it overlaps,
   // so hover/click reach the items instead of the window-drag hit test (Electron).
-  'z-50 max-h-(--radix-context-menu-content-available-height) min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 shadow-black/10 ring-border/80 [-webkit-app-region:no-drag] dark:shadow-2xl dark:shadow-black/50',
-  'data-[state=closed]:animate-out data-[state=closed]:duration-100 data-[state=closed]:fade-out-0',
-  'data-[state=open]:animate-in data-[state=open]:duration-150 data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
-  'motion-reduce:animate-none'
+  'z-50 max-h-(--radix-context-menu-content-available-height) min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain p-1 [-webkit-app-region:no-drag]',
+  FLOATING_SURFACE_CLASS,
+  FLOATING_MOTION_CLASS
 )
 const menuSubContentStyles = cn(
-  'z-50 min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-hidden rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 shadow-black/10 ring-border/80 [-webkit-app-region:no-drag] dark:shadow-2xl dark:shadow-black/50',
-  'data-[state=closed]:animate-out data-[state=closed]:duration-100 data-[state=closed]:fade-out-0',
-  'data-[state=open]:animate-in data-[state=open]:duration-150 data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
-  'motion-reduce:animate-none'
+  'z-50 min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-hidden p-1 [-webkit-app-region:no-drag]',
+  FLOATING_SURFACE_CLASS,
+  FLOATING_MOTION_CLASS
 )
 
 const menuItemVariants = cva(
@@ -237,12 +236,7 @@ function ContextMenuSubContent({
     <ContextMenuPrimitive.SubContent
       ref={ref}
       data-slot="context-menu-sub-content"
-      className={cn(
-        menuSubContentStyles,
-        'data-[side=bottom]:slide-in-from-top-1.5 data-[side=left]:slide-in-from-right-1.5',
-        'data-[side=right]:slide-in-from-left-1.5 data-[side=top]:slide-in-from-bottom-1.5',
-        className
-      )}
+      className={cn(menuSubContentStyles, className)}
       onPointerUpCapture={(event) => {
         onPointerUpCapture?.(event)
         stopOpeningPointerUp(event, pointerUpGuard)
@@ -284,12 +278,7 @@ function ContextMenuContent({
           layer.onCloseAutoFocus()
         }}
         data-slot="context-menu-content"
-        className={cn(
-          menuContentStyles,
-          'data-[side=bottom]:slide-in-from-top-1.5 data-[side=left]:slide-in-from-right-1.5',
-          'data-[side=right]:slide-in-from-left-1.5 data-[side=top]:slide-in-from-bottom-1.5',
-          className
-        )}
+        className={cn(menuContentStyles, className)}
         onPointerUpCapture={(event) => {
           onPointerUpCapture?.(event)
           stopOpeningPointerUp(event, pointerUpGuard)

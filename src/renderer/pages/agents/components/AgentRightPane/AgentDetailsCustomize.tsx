@@ -50,7 +50,7 @@ export function AgentDetailsCustomize({
       <PopoverContent
         align="end"
         alignOffset={-8}
-        className="w-58 max-w-[calc(100vw_-_24px)] rounded-xl p-1.5"
+        className="w-58 max-w-[calc(100vw_-_24px)] p-1.5"
         aria-labelledby={titleId}>
         <div id={titleId} className="px-2 py-1 text-xs font-medium text-muted-foreground">
           {t('agent.right_pane.details.customize')}

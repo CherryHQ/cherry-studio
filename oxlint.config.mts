@@ -128,9 +128,15 @@ export default defineConfig({
             contracts: [
               {
                 pattern: '^(?:DropdownMenu|ContextMenu)(?:Content|SubContent)$',
-                deny: ['rounded-*', 'shadow-*', 'border-*', 'bg-*', 'p-*', 'px-*', 'py-*'],
+                deny: ['rounded-*', 'shadow-*', 'border', 'border-*', 'ring', 'ring-*', 'bg-*', 'p-*', 'px-*', 'py-*'],
                 message:
-                  'Menu surface radius, shadow, border, background, and padding are owned by @cherrystudio/ui. Keep consumer classes limited to layout sizing (e.g. w-*, min-w-*, max-h-*).'
+                  'Menu surface radius, shadow, border, ring, background, and padding are owned by @cherrystudio/ui. Keep consumer classes limited to layout sizing (e.g. w-*, min-w-*, max-h-*).'
+              },
+              {
+                pattern: '^PopoverContent$',
+                deny: ['rounded-*', 'shadow-*', 'border', 'border-*', 'ring', 'ring-*', 'bg-*'],
+                message:
+                  'Popover surface radius, shadow, border, ring, and background are owned by @cherrystudio/ui. Keep consumer classes limited to layout/padding (e.g. w-*, max-h-*, p-*), or pass surface="bare" to render a custom surface inside.'
               },
               {
                 pattern: '^Switch$',
