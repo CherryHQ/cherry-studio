@@ -87,6 +87,7 @@ beforeEach(() => {
   mocks.listTools.mockReturnValue([{ name: 'search', inputSchema: { type: 'object' } }])
   mocks.findBySessionId.mockReturnValue(null)
   MockMainPreferenceServiceUtils.setPreferenceValue('agent.language', null)
+  MockMainPreferenceServiceUtils.setPreferenceValue('app.language', null)
   mocks.getTurnTrustedNotifyChannels.mockReturnValue(undefined)
 })
 
@@ -157,6 +158,16 @@ describe('capturePiConnectionSnapshot', () => {
         signature: baseline
       })
     }
+  })
+
+  it('rebuilds a warm connection when the UI language changes so tool descriptions follow it', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
+    const english = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+    const chinese = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+
+    expect(chinese.signature).not.toBe(english.signature)
   })
 
   it('rebuilds a warm connection when only Responses summary permission changes', async () => {

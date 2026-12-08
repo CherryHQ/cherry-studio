@@ -45,7 +45,8 @@ const BLOCK_TITLES: Record<string, string> = {
   bootstrap: 'library.config.agent.prompt.block.bootstrap',
   memories: 'library.config.agent.prompt.block.memories',
   citations: 'library.config.agent.prompt.block.citations',
-  language: 'library.config.agent.prompt.block.language'
+  language: 'library.config.agent.prompt.block.language',
+  tool_purpose_language: 'library.config.agent.prompt.block.tool_purpose_language'
 }
 /** What keeps each live or setting block current. */
 const BLOCK_CAPTIONS: Record<string, string> = {
@@ -53,7 +54,8 @@ const BLOCK_CAPTIONS: Record<string, string> = {
   project_context: 'library.config.agent.prompt.caption.project_context',
   skills: 'library.config.agent.prompt.caption.skills',
   workspace_system: 'library.config.agent.prompt.caption.workspace_system',
-  language: 'library.config.agent.prompt.caption.language'
+  language: 'library.config.agent.prompt.caption.language',
+  tool_purpose_language: 'library.config.agent.prompt.caption.tool_purpose_language'
 }
 
 /** Everything besides the instructions that changes the assembled prompt. */

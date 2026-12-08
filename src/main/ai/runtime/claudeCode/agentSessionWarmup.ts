@@ -23,7 +23,7 @@ import {
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
 } from '@main/ai/runtime/agentMcpServers'
-import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
+import { getEffectiveAgentLanguage, getToolPurposeLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from '@main/ai/utils/usageCapture'
@@ -443,6 +443,8 @@ async function deriveConnectionConfigFromSnapshot(
     // full input-token cost until the new prefix is cached.
     language:
       materialized?.effectiveLanguage !== undefined ? materialized.effectiveLanguage : getEffectiveAgentLanguage(agent),
+    // A UI language switch rebuilds so new approval prompts get tool descriptions in that language.
+    toolPurposeLanguage: getToolPurposeLanguage(),
     instructions: agent.instructions ?? null,
     promptOverrides: EDITABLE_PROMPT_SECTIONS.map(
       (section) => agent.configuration?.prompt_overrides?.[section] ?? null

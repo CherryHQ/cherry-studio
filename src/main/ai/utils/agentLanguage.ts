@@ -1,7 +1,9 @@
 import { application } from '@application'
+import { getAppLanguage } from '@main/i18n'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
 import type { Assistant } from '@shared/data/types/assistant'
+import { defaultLanguage, languageEnglishNameMap } from '@shared/utils/languages'
 
 /** Trimmed, non-empty, length-bounded label via the shared schema; null when invalid. */
 function normalizeAgentLanguage(value: unknown): string | null {
@@ -51,4 +53,12 @@ export function getEffectiveAssistantLanguage(assistant: Pick<Assistant, 'settin
       ? replyLanguage.language
       : application.get('PreferenceService').get('agent.language')
   )
+}
+
+/**
+ * English name of the current UI language (e.g. "Chinese (Simplified)"). Tool-call purpose descriptions follow
+ * it because the approval prompt shows them next to localized UI, independent of the Agent reply language.
+ */
+export function getToolPurposeLanguage(): string {
+  return languageEnglishNameMap[getAppLanguage()] ?? languageEnglishNameMap[defaultLanguage]
 }
