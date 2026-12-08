@@ -1,11 +1,10 @@
-import { release } from 'node:os'
-
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1'
 
 import { SandboxError } from '../../host/SandboxError.js'
-import type { EffectivePolicy, SandboxProbe, SandboxSpec } from '../../types.js'
+import type { EffectivePolicy, SandboxHostSupport, SandboxProbe, SandboxSpec } from '../../types.js'
 import type { LaunchOptions, SandboxBackend } from '../types.js'
 import { formatMxcError } from './errors.js'
+import { checkHostSupport } from './hostSupport.js'
 import { createLease } from './lease.js'
 import { compilePolicy } from './policy.js'
 
@@ -13,6 +12,8 @@ interface CachedHostDiscovery {
   readonly checks: SandboxProbe['checks']
   readonly limitations: readonly string[]
 }
+
+type HostDiscoveryResult = ({ ok: true } & CachedHostDiscovery) | { ok: false; reason: string }
 
 function appendUniqueLimitations(
   current: readonly string[] | undefined,
@@ -31,61 +32,61 @@ export class MxcBackend implements SandboxBackend {
   readonly id = `mxc-${this.backendName}`
   private hostCache?: CachedHostDiscovery
 
+  getHostSupport(): SandboxHostSupport {
+    return checkHostSupport()
+  }
+
   async probe(spec: SandboxSpec): Promise<SandboxProbe> {
     return this.probeWithPolicy(spec, undefined, false)
   }
 
-  private async discoverHost(request: ContainerRequest, useCache: boolean): Promise<CachedHostDiscovery> {
-    if (useCache && this.hostCache) return this.hostCache
-    let limitations: string[] = []
-    if (process.platform === 'win32') {
-      const build = Number(release().split('.')[2])
-      if (build < 22631)
-        throw new SandboxError(
-          'BACKEND_UNAVAILABLE',
-          'This adapter requires Windows 11 23H2 or newer; MXC officially supports 24H2+'
-        )
-      if (build < 26100)
-        limitations =
-          appendUniqueLimitations(limitations, [
-            'Windows 11 23H2 is below the MXC supported floor (24H2); this host is experimental.'
-          ]) ?? []
-      const [major, minor] = process.versions.node.split('.').map(Number)
-      if (!((major === 24 && minor >= 21) || (major === 26 && minor >= 8) || major > 26))
-        throw new SandboxError('BACKEND_UNAVAILABLE', 'MXC Windows stdio requires Node 24.21+ (24.x) or 26.8+')
+  private async discoverHost(
+    request: ContainerRequest,
+    hostSupport: Extract<SandboxHostSupport, { supported: true }>,
+    useCache: boolean
+  ): Promise<HostDiscoveryResult> {
+    if (useCache && this.hostCache) return { ok: true, ...this.hostCache }
+    let limitations = [...hostSupport.limitations]
+    try {
+      const { getAvailableBackends, probe } = await import('@microsoft/mxc-sdk/v1')
+      const backendName = this.backendName
+      const discovered = getAvailableBackends().find((backend) => backend.backend === backendName)
+      if (!discovered) {
+        return {
+          ok: false,
+          reason:
+            process.platform === 'linux'
+              ? 'MXC Bubblewrap is unavailable; install bubblewrap 0.5.0+ and enable unprivileged user namespaces'
+              : `MXC ${backendName} is unavailable on this host`
+        }
+      }
+      limitations = appendUniqueLimitations(limitations, discovered.warnings ?? []) ?? []
+      const checks: SandboxProbe['checks'] = [
+        { feature: this.id, status: 'supported' },
+        ...(discovered.capabilities ?? [])
+          .filter((capability) => capability !== 'unknown')
+          .map((capability) => ({ feature: `${this.id}:${capability}`, status: 'supported' as const }))
+      ]
+      if (process.platform === 'win32') {
+        const assessment = probe(request)
+        if (assessment.error || assessment.tier !== 'base-container') {
+          return {
+            ok: false,
+            reason:
+              assessment.error ??
+              (assessment.tier
+                ? `Unsupported Windows isolation tier: ${assessment.tier}; BaseContainer is required`
+                : 'No Windows BaseContainer isolation tier is available')
+          }
+        }
+        limitations = appendUniqueLimitations(limitations, assessment.warnings ?? []) ?? []
+      }
+      const cached: CachedHostDiscovery = { checks, limitations }
+      this.hostCache = cached
+      return { ok: true, ...cached }
+    } catch (error) {
+      return { ok: false, reason: formatMxcError(error) }
     }
-    const { getAvailableBackends, probe } = await import('@microsoft/mxc-sdk/v1')
-    const backendName = this.backendName
-    const discovered = getAvailableBackends().find((backend) => backend.backend === backendName)
-    if (!discovered)
-      throw new SandboxError(
-        'BACKEND_UNAVAILABLE',
-        process.platform === 'linux'
-          ? 'MXC Bubblewrap is unavailable; install bubblewrap 0.5.0+ and enable unprivileged user namespaces'
-          : `MXC ${backendName} is unavailable on this host`
-      )
-    limitations = appendUniqueLimitations(limitations, discovered.warnings ?? []) ?? []
-    const checks: SandboxProbe['checks'] = [
-      { feature: this.id, status: 'supported' },
-      ...(discovered.capabilities ?? [])
-        .filter((capability) => capability !== 'unknown')
-        .map((capability) => ({ feature: `${this.id}:${capability}`, status: 'supported' as const }))
-    ]
-    if (process.platform === 'win32') {
-      const assessment = probe(request)
-      if (assessment.error || assessment.tier !== 'base-container')
-        throw new SandboxError(
-          'BACKEND_UNAVAILABLE',
-          assessment.error ??
-            (assessment.tier
-              ? `Unsupported Windows isolation tier: ${assessment.tier}; BaseContainer is required`
-              : 'No Windows BaseContainer isolation tier is available')
-        )
-      limitations = appendUniqueLimitations(limitations, assessment.warnings ?? []) ?? []
-    }
-    const cached: CachedHostDiscovery = { checks, limitations }
-    this.hostCache = cached
-    return cached
   }
 
   private async probeWithPolicy(
@@ -102,21 +103,17 @@ export class MxcBackend implements SandboxBackend {
       backend: { id: this.id, version: '1.2.0' },
       requirements: [] as SandboxProbe['requirements']
     }
-    try {
-      if (!['darwin', 'win32', 'linux'].includes(process.platform))
-        throw new SandboxError('BACKEND_UNAVAILABLE', 'This MXC adapter supports macOS, Windows and Linux')
-      const { request, effectivePolicy } = compiled ?? compilePolicy(spec)
-      const host = await this.discoverHost(request, useCache)
-      const preview: EffectivePolicy = {
-        ...effectivePolicy,
-        limitations: appendUniqueLimitations(effectivePolicy.limitations, host.limitations)
-      }
+    const hostSupport = this.getHostSupport()
+    if (!hostSupport.supported) {
       return {
         ...base,
-        status: 'ready',
-        checks: host.checks.map((check) => ({ ...check })),
-        policyPreview: preview
+        status: 'unavailable',
+        checks: [{ feature: this.id, status: 'unsupported', reason: hostSupport.reason }]
       }
+    }
+    let resolvedPolicy: ReturnType<typeof compilePolicy>
+    try {
+      resolvedPolicy = compiled ?? compilePolicy(spec)
     } catch (error) {
       return {
         ...base,
@@ -124,11 +121,37 @@ export class MxcBackend implements SandboxBackend {
         checks: [{ feature: this.id, status: 'unsupported', reason: formatMxcError(error) }]
       }
     }
+    const host = await this.discoverHost(resolvedPolicy.request, hostSupport, useCache)
+    if (!host.ok) {
+      return {
+        ...base,
+        status: 'unavailable',
+        checks: [{ feature: this.id, status: 'unsupported', reason: host.reason }]
+      }
+    }
+    const preview: EffectivePolicy = {
+      ...resolvedPolicy.effectivePolicy,
+      limitations: appendUniqueLimitations(resolvedPolicy.effectivePolicy.limitations, host.limitations)
+    }
+    return {
+      ...base,
+      status: 'ready',
+      checks: host.checks.map((check) => ({ ...check })),
+      policyPreview: preview
+    }
   }
 
   launch(instanceId: string, spec: SandboxSpec, options?: LaunchOptions) {
-    if (!['darwin', 'win32', 'linux'].includes(process.platform))
-      throw new SandboxError('BACKEND_UNAVAILABLE', 'This MXC adapter supports macOS, Windows and Linux')
+    const hostSupport = this.getHostSupport()
+    if (!hostSupport.supported) {
+      return createLease(
+        spec,
+        async () => {
+          throw new SandboxError('BACKEND_UNAVAILABLE', hostSupport.reason)
+        },
+        options
+      )
+    }
     const policy = compilePolicy(spec)
     const lease = createLease(
       spec,

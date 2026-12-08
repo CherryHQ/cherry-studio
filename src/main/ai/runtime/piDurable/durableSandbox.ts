@@ -92,6 +92,15 @@ export async function prepareDurableSandbox(options: {
     })
     return undefined
   }
+  const service = application.get('SandboxService')
+  const hostSupport = service.getHostSupport?.()
+  if (hostSupport && !hostSupport.supported) {
+    logger.info('Shell sandbox unavailable; keeping per-call shell approval', {
+      sessionId,
+      reason: hostSupport.reason
+    })
+    return undefined
+  }
   const tempRoot = application.getPath('feature.sandbox.temp')
   await mkdir(tempRoot, { recursive: true })
   const temp = await mkdtemp(path.join(tempRoot, 'agent-'))
@@ -134,7 +143,6 @@ export async function prepareDurableSandbox(options: {
     TEMP: temp
   })
 
-  const service = application.get('SandboxService')
   let reason: string | undefined
   try {
     const probe = await service.probe(spec('true', cwd, environment(undefined, true)))

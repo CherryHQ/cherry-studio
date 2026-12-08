@@ -10,6 +10,7 @@ import type {
   RpcPeer,
   RpcSandboxInstance,
   SandboxCompletion,
+  SandboxHostSupport,
   SandboxInstance,
   SandboxProbe,
   SandboxSpec
@@ -59,6 +60,10 @@ export class SandboxManager {
 
   private getBackend(): SandboxBackend {
     return (this.backend ??= resolveBackend())
+  }
+
+  getHostSupport(): SandboxHostSupport {
+    return this.getBackend().getHostSupport()
   }
 
   async probe(spec: SandboxSpec): Promise<SandboxProbe> {

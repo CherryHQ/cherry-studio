@@ -13,9 +13,13 @@ const sdkMocks = vi.hoisted(() => ({
   spawn: vi.fn()
 }))
 
+const osMocks = vi.hoisted(() => ({
+  release: vi.fn(() => '10.0.26100')
+}))
+
 vi.mock('node:os', async (importOriginal) => ({
   ...(await importOriginal<typeof os>()),
-  release: () => '10.0.26100'
+  release: osMocks.release
 }))
 
 vi.mock('@microsoft/mxc-sdk/v1', () => sdkMocks)
@@ -25,6 +29,7 @@ const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
 afterEach(() => {
   Object.defineProperty(process, 'platform', originalPlatform)
   vi.restoreAllMocks()
+  osMocks.release.mockReset().mockReturnValue('10.0.26100')
   sdkMocks.getAvailableBackends.mockReset()
   sdkMocks.probe.mockReset()
   sdkMocks.spawn.mockReset()
@@ -242,5 +247,99 @@ describe('MxcBackend 1.2.0 contract', () => {
     expect(sdkMocks.getAvailableBackends).toHaveBeenCalledTimes(2)
     await secondLease.terminate({ graceMs: 10, timeoutMs: 500 })
     await secondLease.cleanup({ timeoutMs: 500 })
+  })
+
+  it('intercepts unsupported Windows builds without throwing or compiling policy', async () => {
+    const request = spec(process.execPath)
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    osMocks.release.mockReturnValue('10.0.19045')
+    const compileSpy = vi.spyOn(policyModule, 'compilePolicy')
+
+    const backend = new MxcBackend()
+    expect(backend.getHostSupport()).toEqual({
+      supported: false,
+      platform: 'win32',
+      osRelease: '10.0.19045',
+      code: 'UNSUPPORTED_OS_VERSION',
+      reason: 'This adapter requires Windows 11 23H2 or newer; MXC officially supports 24H2+'
+    })
+
+    const assessment = await backend.probe(request)
+    expect(assessment.status).toBe('unavailable')
+    expect(assessment.checks[0]?.reason).toContain('Windows 11 23H2 or newer')
+    expect(compileSpy).not.toHaveBeenCalled()
+    expect(sdkMocks.getAvailableBackends).not.toHaveBeenCalled()
+
+    const lease = backend.launch('old-win-build', request)
+    await expect(lease.started).rejects.toMatchObject({ code: 'BACKEND_UNAVAILABLE' })
+    expect(compileSpy).not.toHaveBeenCalled()
+    await lease.terminate({ graceMs: 10, timeoutMs: 500 })
+    await lease.cleanup({ timeoutMs: 500 })
+  })
+
+  it('allows Windows 11 23H2 with an experimental limitation warning', async () => {
+    const request = spec(process.execPath)
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    osMocks.release.mockReturnValue('10.0.22631')
+    sdkMocks.getAvailableBackends.mockReturnValue([
+      { backend: 'processcontainer', tier: 'base-container', capabilities: [], warnings: [] }
+    ])
+    sdkMocks.probe.mockReturnValue({ tier: 'base-container', warnings: [], probes: {} })
+
+    const backend = new MxcBackend()
+    const support = backend.getHostSupport()
+    expect(support).toEqual({
+      supported: true,
+      platform: 'win32',
+      osRelease: '10.0.22631',
+      limitations: [expect.stringContaining('23H2')]
+    })
+
+    const assessment = await backend.probe(request)
+    expect(assessment.status).toBe('ready')
+    if (assessment.status !== 'ready') throw new Error('Expected ready assessment')
+    expect(assessment.policyPreview.limitations).toEqual(
+      expect.arrayContaining([expect.stringContaining('Windows 11 23H2 is below the MXC supported floor (24H2)')])
+    )
+  })
+
+  it('intercepts unsupported Node versions on Windows', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    osMocks.release.mockReturnValue('10.0.26100')
+    const versionsDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'node')!
+    Object.defineProperty(process.versions, 'node', { value: '22.14.0', configurable: true })
+    try {
+      const backend = new MxcBackend()
+      expect(backend.getHostSupport()).toEqual({
+        supported: false,
+        platform: 'win32',
+        osRelease: '10.0.26100',
+        code: 'UNSUPPORTED_NODE_VERSION',
+        reason: 'MXC Windows stdio requires Node 24.21+ (24.x) or 26.8+'
+      })
+    } finally {
+      Object.defineProperty(process.versions, 'node', versionsDescriptor)
+    }
+  })
+
+  it('intercepts unsupported platforms without throwing on probe or launch', async () => {
+    const request = spec(process.execPath)
+    Object.defineProperty(process, 'platform', { value: 'freebsd' })
+    const backend = new MxcBackend()
+
+    expect(backend.getHostSupport()).toMatchObject({
+      supported: false,
+      platform: 'freebsd',
+      code: 'UNSUPPORTED_PLATFORM'
+    })
+
+    const assessment = await backend.probe(request)
+    expect(assessment.status).toBe('unavailable')
+    expect(assessment.checks[0]?.reason).toContain('macOS, Windows and Linux')
+
+    const lease = backend.launch('unsupported-platform', request)
+    await expect(lease.started).rejects.toMatchObject({ code: 'BACKEND_UNAVAILABLE' })
+    await lease.terminate({ graceMs: 10, timeoutMs: 500 })
+    await lease.cleanup({ timeoutMs: 500 })
   })
 })

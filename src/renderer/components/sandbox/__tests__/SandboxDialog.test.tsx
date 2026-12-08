@@ -26,8 +26,18 @@ afterAll(() => {
   })
 })
 
+const readyProbe = {
+  status: 'ready' as const,
+  hostSupport: 'supported' as const,
+  report: '{"status":"ready"}'
+}
+
 beforeEach(async () => {
   await i18n.changeLanguage('en-US')
+  vi.mocked(ipcApi.request).mockImplementation(async (method) => {
+    if (method === 'sandbox.probe') return readyProbe
+    throw new Error(`Unexpected method: ${method}`)
+  })
 })
 afterEach(() => {
   cleanup()
@@ -41,6 +51,7 @@ it('runs the selected example with its deadline and lets the user stop it before
     finish = resolve
   })
   vi.mocked(ipcApi.request).mockImplementation(async (method) => {
+    if (method === 'sandbox.probe') return readyProbe
     if (method === 'sandbox.run') return running
     if (method === 'sandbox.stop') {
       finish({ stdout: 'started', stderr: '', report: '{"reason":"cancelled"}' })
@@ -50,6 +61,7 @@ it('runs the selected example with its deadline and lets the user stop it before
   })
   render(<SandboxDialog open onOpenChange={() => {}} />)
   await user.click(screen.getByRole('tab', { name: 'Custom script' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Run in sandbox' })).toBeEnabled())
   await user.click(screen.getByRole('combobox', { name: 'Test example' }))
   await user.click(screen.getByRole('option', { name: 'Terminate on timeout' }))
   expect(screen.getByLabelText('JavaScript')).toHaveValue("console.log('started')\nsetInterval(() => {}, 1000)")
@@ -73,9 +85,10 @@ it('runs the selected example with its deadline and lets the user stop it before
 
 it('runs edited code and recovers from a failed request without presenting the example expectation as a result', async () => {
   const user = userEvent.setup()
-  vi.mocked(ipcApi.request).mockRejectedValueOnce(new Error('Backend unavailable'))
   render(<SandboxDialog open onOpenChange={() => {}} />)
   await user.click(screen.getByRole('tab', { name: 'Custom script' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Run in sandbox' })).toBeEnabled())
+  vi.mocked(ipcApi.request).mockRejectedValueOnce(new Error('Backend unavailable'))
   const editor = screen.getByLabelText('JavaScript')
   await user.clear(editor)
   await user.type(editor, 'process.stdout.write("custom")')
@@ -95,6 +108,8 @@ it('runs edited code and recovers from a failed request without presenting the e
 
 it('shows permission failures and unsupported backends distinctly and can rerun a group', async () => {
   const user = userEvent.setup()
+  render(<SandboxDialog open onOpenChange={() => {}} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Run regression checks' })).toBeEnabled())
   vi.mocked(ipcApi.request).mockResolvedValueOnce({
     results: [
       { id: 'direct-bypass', status: 'failed', expected: 'EPERM', actual: 'connected' },
@@ -102,7 +117,6 @@ it('shows permission failures and unsupported backends distinctly and can rerun 
     ],
     report: 'evidence'
   })
-  render(<SandboxDialog open onOpenChange={() => {}} />)
   await user.click(screen.getByRole('button', { name: 'Network allowlist' }))
   await user.click(screen.getByRole('button', { name: 'Run regression checks' }))
   expect(await screen.findByText('Failed')).toBeVisible()
@@ -127,6 +141,7 @@ it('stops the active group and does not launch the remaining groups of Run all',
   })
   const groups: string[] = []
   vi.mocked(ipcApi.request).mockImplementation(async (method, input) => {
+    if (method === 'sandbox.probe') return readyProbe
     if (method === 'sandbox.diagnose') {
       if (input && typeof input === 'object' && 'group' in input) groups.push(input.group)
       return running
@@ -138,6 +153,7 @@ it('stops the active group and does not launch the remaining groups of Run all',
     throw new Error(`Unexpected method: ${method}`)
   })
   render(<SandboxDialog open onOpenChange={() => {}} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Run all' })).toBeEnabled())
   await user.click(screen.getByRole('button', { name: 'Run all' }))
   expect(screen.getByRole('button', { name: 'Run regression checks' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: 'Stop' }))
@@ -150,11 +166,13 @@ it('stops the active group and does not launch the remaining groups of Run all',
 it('exposes RPC and allowlist coverage before running and keeps results when switching groups or using scripts', async () => {
   const user = userEvent.setup()
   render(<SandboxDialog open onOpenChange={() => {}} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Run regression checks' })).toBeEnabled())
   expect(screen.queryByLabelText('JavaScript')).not.toBeInTheDocument()
   expect(screen.getByText(/Calls compute\(value\) in the sandbox/)).toBeVisible()
   expect(screen.getByRole('button', { name: 'Network allowlist' })).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Bidirectional RPC' }))
-  expect(ipcApi.request).not.toHaveBeenCalled()
+  expect(ipcApi.request).toHaveBeenCalledTimes(1)
+  expect(ipcApi.request).toHaveBeenCalledWith('sandbox.probe')
   vi.mocked(ipcApi.request).mockResolvedValueOnce({
     results: [{ id: 'nested-callback', status: 'passed', expected: '41', actual: '41' }],
     report: 'RPC evidence'
@@ -182,11 +200,13 @@ it('exposes RPC and allowlist coverage before running and keeps results when swi
 it('sends editable RPC parameters, shows the callback trace and lets authorization be disabled', async () => {
   const user = userEvent.setup()
   render(<SandboxDialog open onOpenChange={() => {}} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send request' })).toBeEnabled())
   const input = screen.getByRole('spinbutton', { name: 'Request parameter: value' })
   await user.clear(input)
   await user.click(screen.getByRole('button', { name: 'Send request' }))
   expect(screen.getByRole('alert')).toHaveTextContent('Check the numeric parameter')
-  expect(ipcApi.request).not.toHaveBeenCalled()
+  expect(ipcApi.request).toHaveBeenCalledTimes(1)
+  expect(ipcApi.request).toHaveBeenCalledWith('sandbox.probe')
   await user.type(input, '7')
   vi.mocked(ipcApi.request).mockResolvedValueOnce({
     trace: [
@@ -213,6 +233,7 @@ it('sends editable RPC parameters, shows the callback trace and lets authorizati
 it('shows localized network validation errors and lets the user correct the input', async () => {
   const user = userEvent.setup()
   render(<SandboxDialog open onOpenChange={() => {}} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send request' })).toBeEnabled())
   await user.click(screen.getByRole('button', { name: 'Network allowlist' }))
   const input = screen.getByLabelText('Request URL')
   await user.clear(input)
@@ -240,6 +261,7 @@ it('shows localized network validation errors and lets the user correct the inpu
 it('sends the edited URL and exact allowlist, including an empty deny-all list', async () => {
   const user = userEvent.setup()
   render(<SandboxDialog open onOpenChange={() => {}} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send request' })).toBeEnabled())
   await user.click(screen.getByRole('button', { name: 'Network allowlist' }))
   const url = screen.getByLabelText('Request URL')
   const origins = screen.getByLabelText('Allowlist (one origin URL per line)')
@@ -271,4 +293,50 @@ it('sends the edited URL and exact allowlist, including an empty deny-all list',
     allowedOrigins: []
   })
   expect(await screen.findByText('{"status":403}')).toBeVisible()
+})
+
+it('blocks execution actions and shows an unsupported OS banner when host probe reports an unsupported OS version', async () => {
+  const user = userEvent.setup()
+  const reason = 'This adapter requires Windows 11 23H2 or newer; MXC officially supports 24H2+'
+  vi.mocked(ipcApi.request).mockResolvedValue({
+    status: 'unavailable',
+    hostSupport: 'unsupported_os_version',
+    reason,
+    report: JSON.stringify({ status: 'unavailable', reason })
+  })
+  render(<SandboxDialog open onOpenChange={() => {}} />)
+
+  expect(await screen.findByText('Current operating system version is not supported')).toBeVisible()
+  expect(screen.getByText(reason)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Send request' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Run regression checks' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Run all' })).toBeDisabled()
+
+  await user.click(screen.getByRole('tab', { name: 'Custom script' }))
+  expect(screen.getByRole('button', { name: 'Run in sandbox' })).toBeDisabled()
+  const probeButton = screen.getByRole('button', { name: 'Check environment' })
+  expect(probeButton).toBeEnabled()
+  await user.click(probeButton)
+  await waitFor(() =>
+    expect(screen.getByLabelText('Output and diagnostics')).toHaveValue(
+      JSON.stringify({ status: 'unavailable', reason })
+    )
+  )
+})
+
+it('shows an experimental warning banner while allowing execution on Windows 11 23H2', async () => {
+  const limitation = 'Windows 11 23H2 is below the MXC supported floor (24H2); this host is experimental.'
+  vi.mocked(ipcApi.request).mockResolvedValue({
+    status: 'ready',
+    hostSupport: 'supported',
+    hostLimitations: [limitation],
+    report: '{"status":"ready"}'
+  })
+  render(<SandboxDialog open onOpenChange={() => {}} />)
+
+  expect(await screen.findByText('Experimental host environment')).toBeVisible()
+  expect(screen.getByText(limitation)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Send request' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Run regression checks' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Run all' })).toBeEnabled()
 })
