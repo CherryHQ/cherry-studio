@@ -310,6 +310,36 @@ describe('useMainWindowNavigation', () => {
     expect(mocks.openTab).toHaveBeenCalledWith('/knowledge')
   })
 
+  it('reuses the scheduled tasks tab when activating notifications', () => {
+    mocks.tabs = [
+      { id: 'settings-1', type: 'route', url: '/settings/about', title: 'Settings' },
+      { id: 'tasks-1', type: 'route', url: '/app/scheduled-tasks', title: 'Scheduled tasks' }
+    ]
+    mocks.activeTabId = 'settings-1'
+    const { rerender } = render(<MainWindowNavigationHarness />)
+
+    const first = '/app/scheduled-tasks?taskId=task-a&notificationId=notification-1&runId=run-1'
+    const second = '/app/scheduled-tasks?taskId=task-a&notificationId=notification-2&runId=run-2'
+    const third = '/app/scheduled-tasks?taskId=task-b&notificationId=notification-3'
+    for (const [index, to] of [first, first, second, third].entries()) {
+      mocks.ipcListeners.get('navigation.open_route_requested')?.({ to })
+
+      expect(mocks.updateTab).toHaveBeenNthCalledWith(index + 1, 'tasks-1', { url: to })
+      expect(mocks.setActiveTab).toHaveBeenNthCalledWith(index + 1, 'tasks-1')
+
+      mocks.tabs = mocks.tabs.map((tab) => (tab.id === 'tasks-1' ? { ...tab, url: to } : tab))
+      mocks.activeTabId = 'tasks-1'
+      if (index === 0) {
+        mocks.tabs.unshift({ id: 'tasks-2', type: 'route', url: '/app/scheduled-tasks?taskId=x', title: 'Tasks' })
+      }
+      rerender(<MainWindowNavigationHarness />)
+    }
+
+    expect(mocks.updateTab).toHaveBeenCalledTimes(4)
+    expect(mocks.openTab).not.toHaveBeenCalled()
+    expect(mocks.closeTabs).not.toHaveBeenCalled()
+  })
+
   it('routes a settings path from the open_route_requested event through the settings singleton', () => {
     mocks.tabs = [{ id: 'settings-1', type: 'route', url: '/settings/provider', title: 'settings.title' }]
     render(<MainWindowNavigationHarness />)
