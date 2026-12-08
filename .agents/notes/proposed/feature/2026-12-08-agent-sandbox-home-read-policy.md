@@ -19,20 +19,20 @@ Cherry Support's shell sandbox now has two adapters that read the same `SandboxP
 
 - every writable path: the workspace, the Agent data directory, the connection's temp directory and the overlay's writable paths;
 - Cherry's log directory;
-- every trusted `PATH` entry (the session `PATH` after `trustedSandboxPath`);
-- git's global configuration files: `~/.gitconfig` and `config`, `ignore` and `attributes` under `~/.config/git`, because git treats an unreadable global config as fatal;
+- every trusted `PATH` entry (the session `PATH` after `trustedSandboxPath`), except an entry that names `/`, `$HOME` or an ancestor of `$HOME`. Such an entry stays in the `PATH` a contained command searches, but it never becomes a read grant, so a login `PATH` that lists the home directory cannot open it;
+- git's global configuration files: `~/.gitconfig` and `config`, `ignore` and `attributes` under `~/.config/git`, because git treats an unreadable global config as fatal. A file those configs pull in through `include.path` or `includeIf` is not granted: git then fails inside the sandbox, and the user either declares the file in the overlay's `readablePaths` or approves the escape;
 - the overlay's new `readablePaths` field. An entry that is relative, names `$HOME` or names an ancestor of `$HOME` is dropped, as `writablePaths` entries already are.
 
 The shared contract covers the home directory: on every adapter, a contained command cannot read anything under `$HOME` that is not in `readablePaths` or under one of its entries. Outside `$HOME` the adapters keep their own models. The CLI's sandbox keeps reading everything there; MXC keeps its system baseline plus the grants above.
 
-*Adapter-internal reads.* An adapter may grant extra reads its backend needs to run, listed next to the adapter with the reason. The MXC adapter already grants the macOS developer directory that `xcode-select -p` selects. The Claude Code adapter adds the shell snapshot directory under the CLI's config directory if the CLI sources it inside the sandboxed shell. Cherry sets `CLAUDE_CONFIG_DIR` under its user data directory, which is inside `$HOME` on macOS.
+*Adapter-internal reads.* An adapter may grant extra reads its backend needs to run, listed next to the adapter with the reason. The MXC adapter grants the macOS developer directory that `xcode-select -p` selects, which lies outside `$HOME`. The Claude Code adapter grants none: its shell runs with `CLAUDE_CONFIG_DIR` inside the denied home directory. An adapter-internal read inside `$HOME` would widen the home contract, so it must enter `readablePaths` instead.
 
-*Adapters.* The Claude Code adapter adds `filesystem.denyRead: [$HOME]` and `filesystem.allowRead` with the `readablePaths` entries inside `$HOME` and its internal reads. The SDK describes `allowRead` as paths re-allowed within `denyRead` regions that take precedence over `denyRead`. The MXC adapter builds its read grants from `readablePaths` plus its internal reads instead of its own list. Write and network translation stay as they are.
+*Adapters.* The Claude Code adapter adds `filesystem.denyRead: [$HOME]` and `filesystem.allowRead` with the `readablePaths` entries inside `$HOME`. The SDK describes `allowRead` as paths re-allowed within `denyRead` regions that take precedence over `denyRead`. The MXC adapter builds its read grants from `readablePaths` plus its internal reads instead of its own list. MXC makes a path granted both ways read-only, so the workspace, the Agent data directory, the temp directory and the overlay's writable paths stay write grants only, and the adapter drops every read entry inside a write grant; a write grant also lets MXC read the path. Write and network translation otherwise stay as they are.
 
 *Keeping adapters in step.*
 
 - Each adapter destructures every `SandboxPolicy` field and asserts that nothing is left (`rest satisfies Record<string, never>`). A new policy field fails type checking in every adapter that does not name it.
-- One shared table of policy cases lists, for each probe path, whether it is readable, whether it is writable and whether the network is allowed. Each adapter's translation, normalized to those three answers, must match every row.
+- One shared table of policy cases lists, for each probe path, whether it is readable, whether it is writable and whether the network is allowed. Each adapter's translation, normalized to those three answers, must match every row. The probes include files in the workspace, the Agent data directory and the temp directory, which must stay readable and writable.
 - One shared native scenario list runs against each available backend: read a file under `$HOME` outside the grants, read a workspace file, write to `$HOME`, reach a network host, and run `git --version`, `git status` in a workspace repository and a binary on a trusted `PATH` entry inside `$HOME`.
 
 *Settings verification.* `assertSandboxSettingsUnchanged` already treats a `sandbox` key in any settings tier other than the flag tier as a change, so a tier that rewrites `denyRead` or `allowRead` stops the turn with no new check.
@@ -52,17 +52,17 @@ The shared contract covers the home directory: on every adapter, a contained com
 
 - AC1 — On macOS, a contained Support Bash command on Claude Code cannot read a file under `$HOME` outside `readablePaths`, and can read files in the workspace, the Agent data directory and Cherry's log directory. (verification: macOS native test, owner: Claude Code runtime implementer)
 - AC2 — On macOS, the reads in AC1 give the same results for a contained Support Bash command on Pi Durable. (verification: macOS native test, owner: Pi Durable runtime implementer)
-- AC3 — On both runtimes on macOS, `git --version`, `git status` in a workspace repository, and a binary on a trusted `PATH` entry inside `$HOME` run in the sandbox. (verification: macOS native test, owner: sandbox policy implementer)
+- AC3 — On both runtimes on macOS, `git --version`, `git status` in a workspace repository whose global git config has no `include.path` or `includeIf`, and a binary on a trusted `PATH` entry inside `$HOME` run in the sandbox. (verification: macOS native test, owner: sandbox policy implementer)
 - AC4 — A `SandboxPolicy` field that an adapter does not name fails type checking. (verification: unit, owner: sandbox policy implementer)
 - AC5 — For every case in the shared policy table, both adapters' translations give the expected read, write and network answer for each probe path. (verification: unit, owner: sandbox policy implementer)
-- AC6 — An overlay `readablePaths` entry that is relative, names `$HOME` or names an ancestor of `$HOME` is absent from the resolved policy. (verification: unit, owner: sandbox policy implementer)
+- AC6 — An overlay `readablePaths` entry that is relative, names `$HOME` or names an ancestor of `$HOME` is absent from the resolved policy, and so is a trusted `PATH` entry that names `/`, `$HOME` or an ancestor of `$HOME`. (verification: unit, owner: sandbox policy implementer)
 - AC7 — An approved call with `dangerouslyDisableSandbox` still reads files under `$HOME` outside `readablePaths`, and a connection without a working sandbox carries no read rules. (verification: unit, owner: sandbox policy implementer)
 - AC8 — On a Linux CI runner where the sandbox is available, AC1 to AC3 hold for both runtimes. (verification: Linux native test, owner: sandbox policy implementer)
 
 ## Risks
 
 - Commands that read configuration or caches under `$HOME` now fail inside the sandbox on Claude Code as well, for example `gh` reading its token, `npm` reading `~/.npm`, or shims under a version manager's home directory. Users of Support on Claude Code see more escape cards after upgrading. The model sees the failure and asks to escape.
-- Parts of the CLI that run inside the sandboxed shell may read under `$HOME`, such as the shell snapshot in the CLI's config directory. Which paths they need is not yet measured; AC3 catches a missing grant.
+- Parts of the CLI that run inside the sandboxed shell may read under `$HOME`, such as the shell snapshot in the CLI's config directory. On macOS, with the CLI bundled in Agent SDK 0.3.311, the shell runs without any such grant; a later CLI that needs one fails AC3.
 - The precedence of `allowRead` over `denyRead` comes from the SDK's schema description and has not been run natively. Linux uses Bubblewrap, whose implementation differs from Seatbelt's.
 - Git's global configuration is readable on both runtimes; credentials stored in it can reach the model through command output. The Pi Durable Spec already accepts this; on Claude Code the file was readable before.
 - Reads outside `$HOME` still differ between the runtimes, and the shared table covers only probe paths inside `$HOME` for reads.
