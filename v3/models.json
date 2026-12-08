@@ -14790,6 +14790,191 @@
     },
     {
       "capabilities": [
+        "reasoning",
+        "image-recognition",
+        "image-generation",
+        "video-recognition",
+        "file-input"
+      ],
+      "contextWindow": 131072,
+      "family": "gemini-flash",
+      "id": "gemini-nano-banana-3",
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 14,
+            "supports": {
+              "aspectRatio": {
+                "default": "auto",
+                "options": [
+                  "auto",
+                  "ASPECT_1_1",
+                  "ASPECT_1_4",
+                  "ASPECT_1_8",
+                  "ASPECT_2_3",
+                  "ASPECT_3_2",
+                  "ASPECT_3_4",
+                  "ASPECT_4_1",
+                  "ASPECT_4_3",
+                  "ASPECT_4_5",
+                  "ASPECT_5_4",
+                  "ASPECT_8_1",
+                  "ASPECT_9_16",
+                  "ASPECT_16_9",
+                  "ASPECT_21_9"
+                ],
+                "render": "chips",
+                "type": "enum"
+              },
+              "background": {
+                "default": "auto",
+                "options": [
+                  "auto",
+                  "transparent",
+                  "opaque"
+                ],
+                "type": "enum"
+              },
+              "imageResolution": {
+                "default": "1K",
+                "options": [
+                  "1K",
+                  "2K",
+                  "4K",
+                  "8K"
+                ],
+                "render": "chips",
+                "type": "enum"
+              },
+              "outputFormat": {
+                "default": "auto",
+                "options": [
+                  "auto",
+                  "svg"
+                ],
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "maxInputImages": 14,
+            "supports": {
+              "aspectRatio": {
+                "default": "auto",
+                "options": [
+                  "auto",
+                  "ASPECT_1_1",
+                  "ASPECT_1_4",
+                  "ASPECT_1_8",
+                  "ASPECT_2_3",
+                  "ASPECT_3_2",
+                  "ASPECT_3_4",
+                  "ASPECT_4_1",
+                  "ASPECT_4_3",
+                  "ASPECT_4_5",
+                  "ASPECT_5_4",
+                  "ASPECT_8_1",
+                  "ASPECT_9_16",
+                  "ASPECT_16_9",
+                  "ASPECT_21_9"
+                ],
+                "render": "chips",
+                "type": "enum"
+              },
+              "background": {
+                "default": "auto",
+                "options": [
+                  "auto",
+                  "transparent",
+                  "opaque"
+                ],
+                "type": "enum"
+              },
+              "imageResolution": {
+                "default": "1K",
+                "options": [
+                  "1K",
+                  "2K",
+                  "4K",
+                  "8K"
+                ],
+                "render": "chips",
+                "type": "enum"
+              },
+              "outputFormat": {
+                "default": "auto",
+                "options": [
+                  "auto",
+                  "svg"
+                ],
+                "type": "enum"
+              }
+            }
+          },
+          "upscale": {
+            "maxInputImages": 14,
+            "requirePrompt": false,
+            "supports": {
+              "imageResolution": {
+                "default": "2K",
+                "options": [
+                  "2K",
+                  "4K",
+                  "8K"
+                ],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "maxOutputTokens": 65536,
+      "metadata": {},
+      "name": "Nano Banana 3",
+      "outputModalities": [
+        "text",
+        "image"
+      ],
+      "ownedBy": "google",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
+        }
+      },
+      "reasoning": {
+        "controls": [
+          {
+            "default": "medium",
+            "kind": "effort",
+            "values": [
+              "minimal",
+              "medium",
+              "high"
+            ]
+          }
+        ],
+        "defaultEffort": "medium",
+        "supportedEfforts": [
+          "minimal",
+          "medium",
+          "high"
+        ],
+        "wireDialect": "effort"
+      }
+    },
+    {
+      "capabilities": [
         "image-recognition",
         "video-recognition",
         "video-generation",
@@ -35283,5 +35468,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "426e24c0ccb67ec0"
+  "version": "efb9791b76fb159b"
 }
