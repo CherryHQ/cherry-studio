@@ -1,0 +1,213 @@
+diff --git a/lib/asar.js b/lib/asar.js
+index fd94e84..ed8413c 100644
+--- a/lib/asar.js
++++ b/lib/asar.js
+@@ -195,7 +195,8 @@ async function createPackageFromStreams(dest, streams) {
+     const filesystem = new filesystem_1.Filesystem(src);
+     const files = [];
+     const links = [];
+-    const handleFile = async function (stream) {
++    const integrityTasks = [];
++    for (const stream of streams) {
+         const { path: destinationPath, type } = stream;
+         const filename = path.normalize(destinationPath);
+         switch (type) {
+@@ -208,12 +209,14 @@ async function createPackageFromStreams(dest, streams) {
+                     streamGenerator: stream.streamGenerator,
+                     link: undefined,
+                     mode: stream.stat.mode,
++                    size: stream.stat.size,
+                     unpack: stream.unpacked,
+                 });
+-                return filesystem.insertFile(filename, stream.streamGenerator, stream.unpacked, {
++                await filesystem.insertFile(filename, stream.streamGenerator, stream.unpacked, {
+                     type: 'file',
+                     stat: stream.stat,
+-                });
++                }, { deferIntegrityTasks: integrityTasks });
++                break;
+             case 'link':
+                 links.push({
+                     filename,
+@@ -225,21 +228,18 @@ async function createPackageFromStreams(dest, streams) {
+                 filesystem.insertLink(filename, stream.unpacked, path.dirname(filename), stream.symlink, src);
+                 break;
+         }
+-        return Promise.resolve();
+-    };
+-    const insertsDone = async function () {
+-        await wrapped_fs_1.default.mkdirp(path.dirname(dest));
+-        return disk.streamFilesystem(dest, filesystem, { files, links });
+-    };
+-    const streamQueue = streams.slice();
+-    const next = async function (stream) {
+-        if (!stream) {
+-            return insertsDone();
+-        }
+-        await handleFile(stream);
+-        return next(streamQueue.shift());
+-    };
+-    return next(streamQueue.shift());
++    }
++    if (integrityTasks.length > 0) {
++        let idx = 0;
++        const concurrency = Math.min(32, integrityTasks.length);
++        await Promise.all(Array.from({ length: concurrency }, async () => {
++            while (idx < integrityTasks.length) {
++                await integrityTasks[idx++]();
++            }
++        }));
++    }
++    await wrapped_fs_1.default.mkdirp(path.dirname(dest));
++    return disk.streamFilesystem(dest, filesystem, { files, links });
+ }
+ function statFile(archivePath, filename, followLinks = true) {
+     const filesystem = disk.readFilesystemSync(archivePath);
+diff --git a/lib/disk.js b/lib/disk.js
+index 2a47772..0fd1e7b 100644
+--- a/lib/disk.js
++++ b/lib/disk.js
+@@ -92,38 +92,89 @@ async function writeFilesystem(dest, filesystem, lists, metadata) {
+     return writeFileListToStream(dest, filesystem, out, lists, metadata);
+ }
+ async function streamFilesystem(dest, filesystem, lists) {
+-    var _a, e_1, _b, _c;
+     const out = await createFilesystemWriteStream(filesystem, dest);
+     const { files, links } = lists;
+-    try {
+-        for (var _d = true, files_1 = __asyncValues(files), files_1_1; files_1_1 = await files_1.next(), _a = files_1_1.done, !_a; _d = true) {
+-            _c = files_1_1.value;
+-            _d = false;
+-            const file = _c;
+-            // the file should not be packed into archive
+-            if (file.unpack) {
++    const unpackedFiles = [];
++    const packedFiles = [];
++    for (const file of files) {
++        if (file.unpack) {
++            unpackedFiles.push(file);
++        }
++        else {
++            packedFiles.push(file);
++        }
++    }
++    const dirPromises = new Map();
++    const ensureDir = (dir) => {
++        let p = dirPromises.get(dir);
++        if (!p) {
++            p = wrapped_fs_1.default.mkdirp(dir);
++            dirPromises.set(dir, p);
++        }
++        return p;
++    };
++    const unpackPromise = (async () => {
++        if (unpackedFiles.length === 0)
++            return;
++        let idx = 0;
++        const concurrency = Math.min(16, unpackedFiles.length);
++        await Promise.all(Array.from({ length: concurrency }, async () => {
++            while (idx < unpackedFiles.length) {
++                const file = unpackedFiles[idx++];
+                 const targetFile = path.join(`${dest}.unpacked`, file.filename);
+-                await wrapped_fs_1.default.mkdirp(path.dirname(targetFile));
++                await ensureDir(path.dirname(targetFile));
+                 const writeStream = wrapped_fs_1.default.createWriteStream(targetFile, { mode: file.mode });
+                 await pipeline(file.streamGenerator(), writeStream);
+             }
+-            else {
+-                await streamTransformedFile(file.streamGenerator(), out);
++        }));
++    })();
++    const PREFETCH_MAX_BYTES = 262144;
++    const PREFETCH_WINDOW = 16;
++    const prefetched = new Map();
++    const readStreamToBuffer = (readable) => new Promise((resolve, reject) => {
++        const chunks = [];
++        readable.on('data', (chunk) => chunks.push(chunk));
++        readable.on('error', reject);
++        readable.on('end', () => resolve(Buffer.concat(chunks)));
++    });
++    const schedulePrefetch = (fromIndex) => {
++        const end = Math.min(packedFiles.length, fromIndex + PREFETCH_WINDOW);
++        for (let i = fromIndex; i < end; i++) {
++            const candidate = packedFiles[i];
++            if (!prefetched.has(i) && typeof candidate.size === 'number' && candidate.size <= PREFETCH_MAX_BYTES) {
++                const p = readStreamToBuffer(candidate.streamGenerator());
++                p.catch(() => { });
++                prefetched.set(i, p);
+             }
+         }
+-    }
+-    catch (e_1_1) { e_1 = { error: e_1_1 }; }
+-    finally {
+-        try {
+-            if (!_d && !_a && (_b = files_1.return)) await _b.call(files_1);
++    };
++    for (let i = 0; i < packedFiles.length; i++) {
++        schedulePrefetch(i);
++        const file = packedFiles[i];
++        const bufPromise = prefetched.get(i);
++        if (bufPromise) {
++            prefetched.delete(i);
++            const buf = await bufPromise;
++            if (!out.write(buf)) {
++                await new Promise((resolve, reject) => {
++                    out.once('drain', resolve);
++                    out.once('error', reject);
++                });
++            }
++        }
++        else {
++            await streamTransformedFile(file.streamGenerator(), out);
+         }
+-        finally { if (e_1) throw e_1.error; }
+     }
++    await unpackPromise;
+     for (const file of links.filter((f) => f.unpack && f.link)) {
+         // the symlink needs to be recreated outside in .unpacked
+         await createSymlink(dest, file.filename, file.link);
+     }
+-    return out.end();
++    return new Promise((resolve, reject) => {
++        out.once('error', reject);
++        out.end(resolve);
++    });
+ }
+ function readArchiveHeaderSync(archivePath) {
+     const fd = wrapped_fs_1.default.openSync(archivePath, 'r');
+diff --git a/lib/filesystem.js b/lib/filesystem.js
+index 6806832..9df2e0b 100644
+--- a/lib/filesystem.js
++++ b/lib/filesystem.js
+@@ -102,7 +102,14 @@ class Filesystem {
+         if (shouldUnpack || dirNode.unpacked) {
+             node.size = file.stat.size;
+             node.unpacked = true;
+-            node.integrity = await (0, integrity_1.getFileIntegrity)(streamGenerator());
++            if (options.deferIntegrityTasks) {
++                options.deferIntegrityTasks.push(async () => {
++                    node.integrity = await (0, integrity_1.getFileIntegrity)(streamGenerator());
++                });
++            }
++            else {
++                node.integrity = await (0, integrity_1.getFileIntegrity)(streamGenerator());
++            }
+             return Promise.resolve();
+         }
+         let size;
+@@ -127,7 +134,14 @@ class Filesystem {
+         }
+         node.size = size;
+         node.offset = this.offset.toString();
+-        node.integrity = await (0, integrity_1.getFileIntegrity)(streamGenerator());
++        if (options.deferIntegrityTasks) {
++            options.deferIntegrityTasks.push(async () => {
++                node.integrity = await (0, integrity_1.getFileIntegrity)(streamGenerator());
++            });
++        }
++        else {
++            node.integrity = await (0, integrity_1.getFileIntegrity)(streamGenerator());
++        }
+         if (process.platform !== 'win32' && file.stat.mode & 0o100) {
+             node.executable = true;
+         }

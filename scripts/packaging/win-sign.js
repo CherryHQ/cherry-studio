@@ -1,6 +1,7 @@
 const { execSync } = require('child_process')
-const { open } = require('fs/promises')
-const { extname } = require('path')
+const { createHash } = require('crypto')
+const { copyFile, mkdir, open, readFile, rename, stat } = require('fs/promises')
+const { extname, join } = require('path')
 
 const DEFAULT_TIMESTAMP_URLS = [
   'http://timestamp.digicert.com',
@@ -93,6 +94,28 @@ function signFileWithRetry(options) {
   throw lastError
 }
 
+const CACHEABLE_SIGN_EXTENSIONS = new Set(['.node', '.dll', '.exe'])
+
+async function getSignedBinaryCachePath({ filePath, certPath, csp, keyContainer }) {
+  const cacheDir = process.env.CHERRY_WIN_SIGN_CACHE_DIR?.trim()
+  if (!cacheDir) return null
+  const extension = extname(filePath).toLowerCase()
+  if (!CACHEABLE_SIGN_EXTENSIONS.has(extension)) return null
+  if (!filePath.split(/[\\/]/).includes('node_modules')) return null
+  const content = await readFile(filePath)
+  const key = createHash('sha256')
+    .update(content)
+    .update('\0')
+    .update(certPath)
+    .update('\0')
+    .update(csp)
+    .update('\0')
+    .update(keyContainer)
+    .update('\0sha256')
+    .digest('hex')
+  return join(cacheDir, `${key}${extension}`)
+}
+
 exports.default = async function (configuration) {
   if (process.env.WIN_SIGN) {
     const { path } = configuration
@@ -108,9 +131,25 @@ exports.default = async function (configuration) {
           throw new Error('CHERRY_CERT_PATH, CHERRY_CERT_KEY or CHERRY_CERT_CSP is not set')
         }
 
+        const cachedPath = await getSignedBinaryCachePath({ filePath: path, certPath, csp, keyContainer })
+        if (cachedPath) {
+          const cachedStat = await stat(cachedPath).catch(() => null)
+          if (cachedStat && cachedStat.size > 0) {
+            console.log('Restoring cached Windows signature for:', path)
+            await copyFile(cachedPath, path)
+            return
+          }
+        }
+
         console.log('Start code signing...')
         console.log('Signing file:', path)
         signFileWithRetry({ certPath, csp, keyContainer, path })
+        if (cachedPath) {
+          await mkdir(process.env.CHERRY_WIN_SIGN_CACHE_DIR.trim(), { recursive: true })
+          const tempPath = `${cachedPath}.tmp.${process.pid}`
+          await copyFile(path, tempPath)
+          await rename(tempPath, cachedPath)
+        }
         console.log('Code signing completed')
       } catch (error) {
         console.error('Code signing failed:', error)

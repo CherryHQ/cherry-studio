@@ -200,8 +200,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.os == 'macOS' && 'universal' || runner.arch }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
           restore-keys: |
+            ${{ runner.os }}-${{ runner.os == 'macOS' && 'universal' || runner.arch }}-pnpm-
             ${{ runner.os }}-${{ runner.arch }}-pnpm-
 
       - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || 'unknown' }}"
@@ -263,6 +264,27 @@ jobs:
           path: ${{ steps.tools.outputs.path }}
           key: ${{ steps.tool-assets.outputs.cache-primary-key }}
 
+      - name: Restore Electron build cache
+        id: electron-cache
+        if: matrix.target.platform != 'windows'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
+          restore-keys: |
+            electron-builder-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache Electron native artifacts
+        if: matrix.target.platform == 'mac'
+        uses: actions/cache@v6
+        with:
+          path: .cache/electron-native
+          key: electron-native-${{ matrix.target.platform }}-${{ matrix.target.arch }}-${{ hashFiles('pnpm-lock.yaml', 'package.json') }}
+
       - name: Enable Linux ARM64 addon builds
         if: matrix.target.platform == 'linux' && matrix.target.arch == 'arm64'
         uses: docker/setup-qemu-action@v3
@@ -273,19 +295,22 @@ jobs:
         if: matrix.target.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y rpm libglib2.0-dev libgdk-pixbuf-2.0-dev libevdev-dev libxtst-dev libx11-dev libxfixes-dev libwayland-dev
-          pnpm exec electron-builder --linux --${{ matrix.target.arch }} --publish never
+          sudo apt-get install -y libglib2.0-dev libgdk-pixbuf-2.0-dev libevdev-dev libxtst-dev libx11-dev libxfixes-dev libwayland-dev
+          pnpm exec electron-builder --linux AppImage --${{ matrix.target.arch }} --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: "5"
           NODE_OPTIONS: --max-old-space-size=8192
 
       - name: Build Mac
         if: matrix.target.platform == 'mac'
         run: |
           sudo -H pip install setuptools
-          pnpm exec electron-builder --mac --${{ matrix.target.arch }} --publish never
+          pnpm exec electron-builder --mac dmg --${{ matrix.target.arch }} --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
+          CHERRY_ELECTRON_NATIVE_CACHE: ${{ github.workspace }}/.cache/electron-native
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: "5"
           CSC_FOR_PULL_REQUEST: true
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -296,10 +321,12 @@ jobs:
 
       - name: Build Windows
         if: matrix.target.platform == 'windows'
-        run: pnpm exec electron-builder --win --x64 --arm64 --publish never
+        run: pnpm exec electron-builder --win nsis --x64 --arm64 --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
+          CHERRY_ELECTRON_NATIVE_CACHE: ${{ env.LOCALAPPDATA }}\cherry-studio-build-cache\native
           ELECTRON_BUILDER_7Z_FILTER: BCJ
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: "5"
           NODE_OPTIONS: --max-old-space-size=8192
 
       - name: Validate preview artifacts
@@ -315,7 +342,8 @@ jobs:
             platform: process.env.PLATFORM,
             architecture: process.env.ARCH === 'all' ? undefined : process.env.ARCH,
             productName: 'Cherry Studio',
-            version: require('./package.json').version
+            version: require('./package.json').version,
+            previewOnly: true
           })
           NODE
 
@@ -343,8 +371,19 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      - name: Save Electron build cache
+        if: matrix.target.platform != 'windows' && steps.electron-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: ${{ steps.electron-cache.outputs.cache-primary-key }}
+
       - name: Save pnpm dependencies
-        if: (matrix.target.platform == 'windows' || (matrix.target.platform == 'mac' && matrix.target.arch == 'x64')) && steps.dependencies.outputs.cache-hit != 'true'
+        if: (matrix.target.platform == 'windows' || (matrix.target.platform == 'mac' && matrix.target.arch == 'arm64')) && steps.dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}

@@ -1468,7 +1468,8 @@ describe('release workflow gates', () => {
       platform,
       architecture: architecture === 'all' ? undefined : architecture,
       productName: 'Cherry Studio',
-      version
+      version,
+      previewOnly: true
     })
     fs.rmSync(path.join(root, 'dist'), { recursive: true, force: true })
     for (const file of expected.files) write(root, `dist/${file}`, 'installer')
@@ -1858,5 +1859,41 @@ describe('release workflow gates', () => {
     expect(buildStep?.env?.CHERRY_SKIP_UI_ICONS).toBe(
       "${{ steps.ui-icons-cache.outputs.cache-hit == 'true' && 'true' || 'false' }}"
     )
+  })
+
+  it('uses sparse script checkouts, shared macOS pnpm store, Electron caches, and single-target previews', () => {
+    const releaseWorkflow = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
+    const prepareTools = releaseWorkflow.jobs.prepare.steps.find(
+      (step: { name?: string }) => step.name === 'Check out workflow scripts'
+    )
+    expect(prepareTools.with['sparse-checkout']).toBe('scripts/release')
+    const finalizeTools = releaseWorkflow.jobs['finalize-build'].steps.find(
+      (step: { name?: string }) => step.name === 'Check out trusted workflow scripts'
+    )
+    expect(finalizeTools.with['sparse-checkout']).toBe('scripts/release')
+    const publishTools = releaseWorkflow.jobs.publish.steps.find(
+      (step: { name?: string }) => step.name === 'Check out trusted publication code without credentials'
+    )
+    expect(publishTools.with['sparse-checkout']).toBe('scripts/release')
+    expect(publishTools.with['fetch-depth']).toBe(0)
+
+    const targetWorkflow = parse(fs.readFileSync(path.join(workflowRoot, 'release-target.yml'), 'utf8'))
+    const savePnpm = targetWorkflow.jobs.package.steps.find(
+      (step: { name?: string }) => step.name === 'Save pnpm dependencies'
+    )
+    expect(savePnpm.if).toContain("arch == 'arm64'")
+    const electronCache = targetWorkflow.jobs.package.steps.find(
+      (step: { id?: string }) => step.id === 'electron-cache'
+    )
+    expect(electronCache?.uses).toBe('actions/cache/restore@v6')
+
+    const previewWorkflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
+    const buildLinux = previewWorkflow.jobs.build.steps.find((step: { name?: string }) => step.name === 'Build Linux')
+    const buildMac = previewWorkflow.jobs.build.steps.find((step: { name?: string }) => step.name === 'Build Mac')
+    const buildWin = previewWorkflow.jobs.build.steps.find((step: { name?: string }) => step.name === 'Build Windows')
+    expect(buildLinux.run).toContain('electron-builder --linux AppImage')
+    expect(buildMac.run).toContain('electron-builder --mac dmg')
+    expect(buildWin.run).toContain('electron-builder --win nsis')
+    expect(buildLinux.env.ELECTRON_BUILDER_COMPRESSION_LEVEL).toBe('5')
   })
 })

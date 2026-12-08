@@ -190,4 +190,42 @@ describe('Windows signing format policy', () => {
     vi.stubEnv('WIN_SIGN', '')
     await expect(sign({ path: path.join(directory, 'missing.node') })).resolves.toBeUndefined()
   })
+
+  it('caches signed node_modules binaries by SHA-256 and never caches top-level executables', async () => {
+    const cacheDir = path.join(directory, 'win-sign-cache')
+    vi.stubEnv('CHERRY_WIN_SIGN_CACHE_DIR', cacheDir)
+    execSync.mockImplementation((command: string) => {
+      const file = command.match(/"([^"]+)"$/)?.[1]
+      if (!file) throw new Error('Missing signing target')
+      const raw = readFileSync(file)
+      writeFileSync(file, Buffer.concat([raw, Buffer.from(':SIGNED')]))
+      return Buffer.alloc(0)
+    })
+
+    const depA = fixture('win32-x64', 'node_modules/example-a/native.node')
+    const unsignedBytes = readFileSync(depA)
+    await sign({ path: depA })
+    expect(execSync).toHaveBeenCalledTimes(1)
+    expect(readFileSync(depA).subarray(unsignedBytes.length).toString()).toBe(':SIGNED')
+
+    // Identical unsigned bytes at another path hit the cache without spawning signtool.
+    const depB = fixture('win32-x64', 'node_modules/example-b/native.node')
+    writeFileSync(depB, unsignedBytes)
+    await sign({ path: depB })
+    expect(execSync).toHaveBeenCalledTimes(1)
+    expect(readFileSync(depB)).toEqual(readFileSync(depA))
+
+    // Changing certificate key misses the cache.
+    vi.stubEnv('CHERRY_CERT_KEY', 'rotated-key')
+    const depC = fixture('win32-x64', 'node_modules/example-c/native.node')
+    writeFileSync(depC, unsignedBytes)
+    await sign({ path: depC })
+    expect(execSync).toHaveBeenCalledTimes(2)
+
+    // Non-node_modules files never bypass signtool via the cache even with identical bytes.
+    const appExe = fixture('win32-x64', 'app.exe')
+    writeFileSync(appExe, unsignedBytes)
+    await sign({ path: appExe })
+    expect(execSync).toHaveBeenCalledTimes(3)
+  })
 })
