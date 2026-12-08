@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -36,7 +37,7 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 
-import { materializeNativeFilePart } from '../fileProcessor'
+import { materializeNativeFilePart, measureMaxImageEdge, resolveImageEdgeLimit } from '../fileProcessor'
 
 const filePart = (p: Partial<FileUIPart>): FileUIPart => ({
   type: 'file',
@@ -44,6 +45,9 @@ const filePart = (p: Partial<FileUIPart>): FileUIPart => ({
   mediaType: 'application/octet-stream',
   ...p
 })
+
+// A request routed to a provider with a known 8192 px edge limit (see resolveImageEdgeLimit).
+const EDGE = { imageEdgeLimit: 8192 }
 
 describe('materializeNativeFilePart — file:// inline', () => {
   let tmpDir: string
@@ -207,6 +211,16 @@ describe('attachment image padding', () => {
     expect(result?.filename).toBe('strip.png')
   })
 
+  it('pads a thin static image for a local agent without imposing a maximum edge', async () => {
+    const bytes = await input(256, 4)
+    const result = await materializeNativeFilePart(partFor(bytes), undefined, { enforceProviderImageEdges: false })
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    expect(await sharp(output).metadata()).toMatchObject({ width: 256, height: 15 })
+    const wide = await input(8300, 40)
+    const kept = partFor(wide)
+    expect(await materializeNativeFilePart(kept, undefined, { enforceProviderImageEdges: false })).toEqual(kept)
+  })
+
   it.each([
     [1000, 15],
     [15, 1000],
@@ -239,6 +253,22 @@ describe('attachment image padding', () => {
     }
   })
 
+  it('uses the named failure note when all-frame metadata rejects an oversized animation', async () => {
+    const bytes = await input(23, 17)
+    const part = filePart({ url: `data:image/gif;base64,${bytes.toString('base64')}`, mediaType: 'image/gif' })
+    const metadata = vi
+      .spyOn(sharp.prototype, 'metadata')
+      .mockRejectedValueOnce(new Error('Input image exceeds pixel limit'))
+      .mockResolvedValueOnce({ format: 'gif', width: 8400, height: 20, pageHeight: 20, pages: 600 })
+    const reason = vi.fn()
+    try {
+      expect(await materializeNativeFilePart(part, reason, EDGE)).toBeNull()
+      expect(reason).toHaveBeenCalledWith(expect.stringContaining('8192'))
+    } finally {
+      metadata.mockRestore()
+    }
+  })
+
   it('retains the original when the planned animation exceeds the pixel budget', async () => {
     const part = partFor(await input(4, 4))
     const metadata = vi.spyOn(sharp.prototype, 'metadata').mockResolvedValueOnce({
@@ -249,8 +279,57 @@ describe('attachment image padding', () => {
       pages: 500_000
     })
     try {
-      expect(await materializeNativeFilePart(part)).toEqual(part)
+      expect(await materializeNativeFilePart(part, undefined, EDGE)).toEqual(part)
     } finally {
+      metadata.mockRestore()
+    }
+  })
+
+  // Distinct background colors keep each fixture's bytes unique so the
+  // per-image decision cache cannot replay another test's outcome.
+  const uniqueInput = async (red: number) =>
+    sharp({ create: { width: 4, height: 4, channels: 4, background: { r: red, g: 34, b: 56, alpha: 0.5 } } })
+      .png()
+      .toBuffer()
+
+  it('emits the failure note when a thin many-frame animation cannot be padded within the pixel budget after downscale', async () => {
+    const part = partFor(await uniqueInput(201))
+    // 8400x8 with 820 frames: the 8192x7 downscale fits the pixel budget, but
+    // padding to 8192x15 would exceed it, and 8192x7 violates the minimum
+    // edge, so neither bound can be met and the named failure note must win
+    // over returning the oversized original.
+    const metadata = vi.spyOn(sharp.prototype, 'metadata').mockResolvedValueOnce({
+      format: 'png',
+      width: 8400,
+      height: 8,
+      pageHeight: 8,
+      pages: 820
+    })
+    try {
+      expect(await materializeNativeFilePart(part, undefined, EDGE)).toBeNull()
+    } finally {
+      metadata.mockRestore()
+    }
+  })
+
+  it('emits the failure note when encoding fails after a downscale that left a sub-minimum edge', async () => {
+    const part = partFor(await uniqueInput(202))
+    const metadata = vi.spyOn(sharp.prototype, 'metadata').mockResolvedValueOnce({
+      format: 'png',
+      width: 9000,
+      height: 10,
+      pageHeight: 10,
+      pages: 1
+    })
+    const extend = vi.spyOn(sharp.prototype, 'extend').mockImplementationOnce(() => {
+      throw new Error('encoder failed')
+    })
+    try {
+      // The 8192x9 downscale violates the minimum edge; the original violates
+      // the maximum, so the named failure note wins over both fallbacks.
+      expect(await materializeNativeFilePart(part, undefined, EDGE)).toBeNull()
+    } finally {
+      extend.mockRestore()
       metadata.mockRestore()
     }
   })
@@ -261,7 +340,7 @@ describe('attachment image padding', () => {
       .gif({ delay: [100, 200], loop: 3 })
       .toBuffer()
     const part = filePart({ url: `data:image/gif;base64,${bytes.toString('base64')}`, mediaType: 'image/gif' })
-    const result = await materializeNativeFilePart(part)
+    const result = await materializeNativeFilePart(part, undefined, EDGE)
     const output = Buffer.from(result!.url.split(',')[1], 'base64')
     const metadata = await sharp(output, { animated: true }).metadata()
     expect(metadata).toMatchObject({ width: 15, pageHeight: 15, pages: 2, delay: [100, 200], loop: 3 })
@@ -278,11 +357,13 @@ describe('attachment image padding', () => {
     try {
       const metadata = { cherry: { fileEntryId: 'entry' } }
       readMock.mockResolvedValueOnce({ content: bytes.toString('base64'), mime: 'image/png' })
-      const managed = await materializeNativeFilePart(filePart({ providerMetadata: metadata }))
-      const legacy = await materializeNativeFilePart(filePart({ url: `file://${filename}` }))
+      const managed = await materializeNativeFilePart(filePart({ providerMetadata: metadata }), undefined, EDGE)
+      const legacy = await materializeNativeFilePart(filePart({ url: `file://${filename}` }), undefined, EDGE)
       readMock.mockRejectedValueOnce(new Error('missing'))
       const rescued = await materializeNativeFilePart(
-        filePart({ url: `file://${filename}`, providerMetadata: metadata })
+        filePart({ url: `file://${filename}`, providerMetadata: metadata }),
+        undefined,
+        EDGE
       )
       expect(managed?.url).toBe(legacy?.url)
       expect(rescued?.url).toBe(legacy?.url)
@@ -315,5 +396,227 @@ describe('materializeNativeFilePart — repeated history images', () => {
     })
     expect(first[1]).toEqual(parts[1])
     expect(first[2]).toBeNull()
+  })
+})
+
+describe('image edge limit gating', () => {
+  it.each([
+    [{ providerId: 'deepseek' }, 8192],
+    [{ providerId: 'custom-1', presetProviderId: 'deepseek' }, 8192],
+    [{ providerId: 'openrouter', modelId: 'deepseek/deepseek-chat' }, 8192],
+    [{ providerId: 'openai', modelId: 'gpt-5' }, null],
+    [{}, null]
+  ])('resolves %j to %s', (target, expected) => {
+    expect(resolveImageEdgeLimit(target)).toBe(expected)
+  })
+
+  it('keeps an oversized image untouched when the provider has no known edge limit', async () => {
+    const bytes = await sharp({ create: { width: 8300, height: 40, channels: 3, background: '#0f1e2d' } })
+      .png()
+      .toBuffer()
+    const part = filePart({ url: `data:image/png;base64,${bytes.toString('base64')}`, mediaType: 'image/png' })
+    expect(await materializeNativeFilePart(part)).toEqual(part)
+    expect(await materializeNativeFilePart(part, undefined, { imageEdgeLimit: null })).toEqual(part)
+    const limited = await materializeNativeFilePart(part, undefined, EDGE)
+    const metadata = await sharp(Buffer.from(limited!.url.split(',')[1], 'base64')).metadata()
+    expect(metadata.width).toBe(8192)
+  })
+
+  it('still pads a thin image below the minimum edge without a provider edge limit', async () => {
+    const bytes = await sharp({ create: { width: 8300, height: 10, channels: 3, background: '#0f1e2d' } })
+      .png()
+      .toBuffer()
+    const part = filePart({ url: `data:image/png;base64,${bytes.toString('base64')}`, mediaType: 'image/png' })
+    const out = await materializeNativeFilePart(part)
+    const metadata = await sharp(Buffer.from(out!.url.split(',')[1], 'base64')).metadata()
+    expect([metadata.width, metadata.height]).toEqual([8300, 15])
+  })
+
+  it('names the attachment dimensions and the limit when an oversized image cannot be resized', async () => {
+    const bytes = await sharp({ create: { width: 9000, height: 20, channels: 3, background: '#0f1e2d' } })
+      .png()
+      .toBuffer()
+    const part = filePart({ url: `data:image/png;base64,${bytes.toString('base64')}`, mediaType: 'image/png' })
+    const reason = vi.fn()
+    const resize = vi.spyOn(sharp.prototype, 'resize').mockImplementationOnce(() => {
+      throw new Error('encoder failed')
+    })
+    try {
+      expect(await materializeNativeFilePart(part, reason, EDGE)).toBeNull()
+      expect(reason).toHaveBeenCalledWith('image is 9000x20, over the 8192 px provider limit, and could not be resized')
+    } finally {
+      resize.mockRestore()
+    }
+  })
+})
+
+describe('attachment image downscaling', () => {
+  const input = async (width: number, height: number) =>
+    sharp({ create: { width, height, channels: 4, background: { r: 12, g: 34, b: 56, alpha: 0.5 } } })
+      .png()
+      .toBuffer()
+  const partFor = (bytes: Buffer): FileUIPart =>
+    filePart({
+      url: `data:image/png;base64,${bytes.toString('base64')}`,
+      mediaType: 'image/png',
+      filename: 'panorama.png'
+    })
+
+  it.each([
+    [8300, 20, 8192, 19],
+    [20, 8300, 19, 8192]
+  ])('downscales %i×%i so no edge exceeds the provider limit', async (width, height, outWidth, outHeight) => {
+    const part = partFor(await input(width, height))
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
+    const snapshot = structuredClone(part)
+    const result = await materializeNativeFilePart(part, undefined, EDGE)
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    expect(await sharp(output).metadata()).toMatchObject({ width: outWidth, height: outHeight })
+    expect(part).toEqual(snapshot)
+    expect(result?.filename).toBe('panorama.png')
+    expect(result?.mediaType).toBe('image/png')
+  })
+
+  it.each([
+    [8300, 15, 8192, 15],
+    [15, 8300, 15, 8192],
+    [9000, 10, 8192, 15]
+  ])(
+    'downscales %i×%i without dropping the short edge below the minimum',
+    async (width, height, outWidth, outHeight) => {
+      const part = partFor(await input(width, height))
+      const result = await materializeNativeFilePart(part, undefined, EDGE)
+      const output = Buffer.from(result!.url.split(',')[1], 'base64')
+      expect(await sharp(output).metadata()).toMatchObject({ width: outWidth, height: outHeight })
+    }
+  )
+
+  it('drops the attachment through the failure-note path when downscaling fails', async () => {
+    const part = partFor(await input(8400, 20))
+    const resize = vi.spyOn(sharp.prototype, 'resize').mockImplementationOnce(() => {
+      throw new Error('encoder failed')
+    })
+    try {
+      expect(await materializeNativeFilePart(part, undefined, EDGE)).toBeNull()
+    } finally {
+      resize.mockRestore()
+    }
+  })
+
+  it('caches the downscaled result so history images are not re-encoded', async () => {
+    const part = partFor(await input(8500, 20))
+    const first = await materializeNativeFilePart(part, undefined, EDGE)
+    const decodes = sharpCalls.count
+    const second = await materializeNativeFilePart({ ...part }, undefined, EDGE)
+    expect(sharpCalls.count).toBe(decodes)
+    expect(second).toEqual(first)
+  })
+})
+
+describe('bounded image replacements and APNG safety', () => {
+  const noisyImage = async (height: number) =>
+    sharp(randomBytes(8300 * height * 3), { raw: { width: 8300, height, channels: 3 } })
+      .png()
+      .toBuffer()
+  const partFor = (bytes: Buffer): FileUIPart =>
+    filePart({
+      url: `data:image/png;base64,${bytes.toString('base64')}`,
+      mediaType: 'image/png',
+      filename: 'animation.png'
+    })
+
+  it('uses an explicit failure reason instead of dropping APNG frames during resize', async () => {
+    const bytes = await fs.readFile(new URL('./fixtures/oversized-two-frame.png', import.meta.url))
+    expect(bytes.includes(Buffer.from('acTL'))).toBe(true)
+    const reason = vi.fn()
+    expect(await materializeNativeFilePart(partFor(bytes), reason, EDGE)).toBeNull()
+    expect(reason).toHaveBeenCalledWith(expect.stringMatching(/animated PNG.*frames.*8192/))
+    const cached = vi.fn()
+    expect(await materializeNativeFilePart(partFor(bytes), cached, EDGE)).toBeNull()
+    expect(cached).toHaveBeenCalledWith(expect.stringContaining('frames'))
+  })
+
+  it('delivers original APNG bytes to local agents even after provider rejection is cached', async () => {
+    const bytes = await fs.readFile(new URL('./fixtures/oversized-two-frame.png', import.meta.url))
+    const part = partFor(bytes)
+    expect(await materializeNativeFilePart(part, undefined, EDGE)).toBeNull()
+    expect(await materializeNativeFilePart(part, undefined, { enforceProviderImageEdges: false })).toEqual(part)
+    const { localPartContent } = await import('../../runtime/localContent')
+    expect(await localPartContent(part, true)).toEqual({
+      type: 'image',
+      mimeType: 'image/png',
+      data: bytes.toString('base64')
+    })
+    const { acpContent } = await import('../../runtime/acp/acpContent')
+    const input = { message: { id: 'apng-local', data: { parts: [part] } } } as Parameters<typeof acpContent>[0]
+    expect(await acpContent(input, { image: true, audio: false, embeddedContext: false })).toEqual([
+      { type: 'image', mimeType: 'image/png', data: bytes.toString('base64') }
+    ])
+    expect(await materializeNativeFilePart(part, undefined, EDGE)).toBeNull()
+  })
+
+  it('resizes an APNG whose only frame is its default image', async () => {
+    const bytes = await fs.readFile(new URL('./fixtures/oversized-one-frame.png', import.meta.url))
+    const output = await materializeNativeFilePart(partFor(bytes), undefined, EDGE)
+    expect(output).not.toBeNull()
+    expect(output!.url).not.toBe(partFor(bytes).url)
+    const metadata = await sharp(Buffer.from(output!.url.split(',')[1], 'base64')).metadata()
+    expect(metadata.width).toBe(8192)
+  })
+
+  it('retains original animated bytes for padding-only APNG input', async () => {
+    const bytes = await fs.readFile(new URL('./fixtures/small-two-frame.png', import.meta.url))
+    const part = partFor(bytes)
+    expect(await materializeNativeFilePart(part, undefined, EDGE)).toEqual(part)
+  })
+
+  it('does not retain an individual replacement larger than the byte ceiling', async () => {
+    const part = partFor(await noisyImage(40))
+    const first = await materializeNativeFilePart(part, undefined, EDGE)
+    expect(Buffer.byteLength(first!.url)).toBeGreaterThan(1024 * 1024)
+    const count = sharpCalls.count
+    const second = await materializeNativeFilePart(part, undefined, EDGE)
+    expect(sharpCalls.count).toBeGreaterThan(count)
+    expect(second).toEqual(first)
+  })
+
+  it('evicts older replacements when their combined bytes exceed the ceiling', async () => {
+    const parts: FileUIPart[] = []
+    let bytes = 0
+    for (let i = 0; i < 40; i++) {
+      const part = partFor(await noisyImage(15))
+      parts.push(part)
+      const output = await materializeNativeFilePart(part, undefined, EDGE)
+      bytes += Buffer.byteLength(output!.url)
+    }
+    expect(bytes).toBeGreaterThan(16 * 1024 * 1024)
+    const count = sharpCalls.count
+    await materializeNativeFilePart(parts[0], undefined, EDGE)
+    expect(sharpCalls.count).toBeGreaterThan(count)
+  })
+})
+
+describe('measureMaxImageEdge', () => {
+  const dataPart = async (width: number, height: number) => {
+    const bytes = await sharp({
+      create: { width, height, channels: 3, background: { r: 1, g: 2, b: 3 } }
+    })
+      .png()
+      .toBuffer()
+    return { type: 'file', mediaType: 'image/png', url: `data:image/png;base64,${bytes.toString('base64')}` }
+  }
+
+  it('returns the longest edge across the attached images', async () => {
+    const parts = [await dataPart(100, 40), await dataPart(30, 220)]
+    expect(await measureMaxImageEdge([{ parts }])).toBe(220)
+  })
+
+  it('returns null when there are no images or one cannot be read', async () => {
+    expect(await measureMaxImageEdge([{ parts: [{ type: 'text' }] }])).toBeNull()
+    expect(
+      await measureMaxImageEdge([
+        { parts: [{ type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AAAA' }] }
+      ])
+    ).toBeNull()
   })
 })
