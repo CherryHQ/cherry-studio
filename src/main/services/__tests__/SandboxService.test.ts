@@ -94,7 +94,7 @@ describe('SandboxService', () => {
       if (key === 'app.exe_file') return process.execPath
       throw new Error(`Unexpected path: ${key}`)
     })
-    probeMock.mockResolvedValue({ status: 'ready', backend: { id: 'mxc', version: '1.1.0' } })
+    probeMock.mockResolvedValue({ status: 'ready', backend: { id: 'mxc', version: '1.2.0' } })
     try {
       const service = new SandboxService()
       await service._doInit()

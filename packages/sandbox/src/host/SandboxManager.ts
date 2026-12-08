@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Readable, Writable } from 'node:stream'
 
 import { resolveBackend } from '../backends/resolveBackend.js'
+import type { SandboxBackend } from '../backends/types.js'
 import { createRpcPeer, resolveRpcLimits } from '../rpc/peer.js'
 import type {
   HostRpcBinding,
@@ -53,11 +54,16 @@ function rejectedRpc(error: unknown): RpcPeer {
 
 export class SandboxManager {
   private readonly instances = new Map<string, SandboxInstance>()
+  private backend?: SandboxBackend
   private disposed = false
+
+  private getBackend(): SandboxBackend {
+    return (this.backend ??= resolveBackend())
+  }
 
   async probe(spec: SandboxSpec): Promise<SandboxProbe> {
     const frozen = validateSpec(spec)
-    return resolveBackend().probe(frozen)
+    return this.getBackend().probe(frozen)
   }
 
   start(spec: SandboxSpec & { channel: 'none' }, options?: { signal?: AbortSignal; rpc?: never }): RawSandboxInstance
@@ -86,7 +92,7 @@ export class SandboxManager {
           throw new SandboxError('INVALID_SPEC', error instanceof Error ? error.message : 'Invalid RPC limits')
         }
       }
-      const backend = resolveBackend()
+      const backend = this.getBackend()
       const lease = backend.launch(id, frozen, rpcLimits ? { rpcBufferBytes: rpcLimits.maxBufferedBytes } : undefined)
       if (frozen.channel === 'none') {
         instance = createInstance(id, frozen, lease, backend.id, options?.signal)
