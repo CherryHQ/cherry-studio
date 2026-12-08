@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "Rifiuta",
   "deviceConnections.claims.title": "Richiesta di associazione",
   "deviceConnections.description": "Connetti i dispositivi mobili tramite una rete locale, aziendale o VPN. Ogni connessione è crittografata e associata al dispositivo abbinato.",
+  "deviceConnections.devices.empty": "Nessun dispositivo associato.",
   "deviceConnections.devices.loadError": "Impossibile caricare i dispositivi associati.",
   "deviceConnections.devices.paired_on": "Associato il {{date}}",
   "deviceConnections.devices.revoke": "Revoca accesso",

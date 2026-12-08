@@ -1627,6 +1627,7 @@
   "deviceConnections.claims.reject": "Odrzuć",
   "deviceConnections.claims.title": "Żądanie parowania",
   "deviceConnections.description": "Połącz urządzenia mobilne przez sieć lokalną, firmową lub VPN. Każde połączenie jest szyfrowane i powiązane ze sparowanym urządzeniem.",
+  "deviceConnections.devices.empty": "Brak sparowanych urządzeń.",
   "deviceConnections.devices.loadError": "Nie udało się załadować sparowanych urządzeń.",
   "deviceConnections.devices.paired_on": "Sparowano {{date}}",
   "deviceConnections.devices.revoke": "Odwołaj dostęp",

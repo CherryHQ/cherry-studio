@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "拒绝",
   "deviceConnections.claims.title": "配对请求",
   "deviceConnections.description": "通过局域网、企业网络或 VPN 连接手机。连接经过加密，并绑定到对应的已配对设备。",
+  "deviceConnections.devices.empty": "暂未配对任何设备。",
   "deviceConnections.devices.loadError": "加载已配对设备失败。",
   "deviceConnections.devices.paired_on": "{{date}} 配对",
   "deviceConnections.devices.revoke": "撤销访问",

@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "Rejeitar",
   "deviceConnections.claims.title": "Pedido de emparelhamento",
   "deviceConnections.description": "Ligue dispositivos móveis através de uma rede local, empresarial ou VPN. Cada ligação é encriptada e associada ao dispositivo emparelhado.",
+  "deviceConnections.devices.empty": "Ainda não há dispositivos emparelhados.",
   "deviceConnections.devices.loadError": "Não foi possível carregar os dispositivos emparelhados.",
   "deviceConnections.devices.paired_on": "Emparelhado em {{date}}",
   "deviceConnections.devices.revoke": "Revogar acesso",
