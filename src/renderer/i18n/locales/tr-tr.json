@@ -6010,6 +6010,8 @@
   "settings.models.filter.scroll_left": "Model türlerini sola kaydır",
   "settings.models.filter.scroll_right": "Model türlerini sağa kaydır",
   "settings.models.list_title": "Modeller",
+  "settings.models.manage.add_listed.confirm_content": "Bu sağlayıcıya {{count}} model eklenecek.",
+  "settings.models.manage.add_listed.confirm_title": "Tüm modeller eklensin mi?",
   "settings.models.manage.add_listed.label": "Tüm modelleri ekle",
   "settings.models.manage.add_partial_failure": "Kısmen başarılı: {{added}} eklendi, {{failed}} başarısız oldu",
   "settings.models.manage.add_success_enable_failed": "Modeller eklendi ancak sağlayıcı etkinleştirilemedi.",

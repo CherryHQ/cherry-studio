@@ -6010,6 +6010,8 @@
   "settings.models.filter.scroll_left": "เลื่อนประเภทโมเดลไปซ้าย",
   "settings.models.filter.scroll_right": "เลื่อนประเภทโมเดลไปขวา",
   "settings.models.list_title": "โมเดล",
+  "settings.models.manage.add_listed.confirm_content": "การดำเนินการนี้จะเพิ่ม {{count}} โมเดลให้กับผู้ให้บริการนี้",
+  "settings.models.manage.add_listed.confirm_title": "เพิ่มโมเดลทั้งหมดหรือไม่?",
   "settings.models.manage.add_listed.label": "เพิ่มโมเดลทั้งหมด",
   "settings.models.manage.add_partial_failure": "สำเร็จบางส่วน: เพิ่ม {{added}} โมเดล, ล้มเหลว {{failed}}",
   "settings.models.manage.add_success_enable_failed": "เพิ่มโมเดลแล้ว แต่ไม่สามารถเปิดใช้ผู้ให้บริการได้",

@@ -6014,6 +6014,8 @@
   "settings.models.filter.scroll_left": "Posunout typy modelů doleva",
   "settings.models.filter.scroll_right": "Posunout typy modelů doprava",
   "settings.models.list_title": "Modely",
+  "settings.models.manage.add_listed.confirm_content": "K tomuto poskytovateli se přidá tento počet modelů: {{count}}.",
+  "settings.models.manage.add_listed.confirm_title": "Přidat všechny modely?",
   "settings.models.manage.add_listed.label": "Přidat všechny modely",
   "settings.models.manage.add_partial_failure": "Částečný úspěch: přidáno {{added}} modelů, selhalo {{failed}}",
   "settings.models.manage.add_success_enable_failed": "Modely byly přidány, ale poskytovatele se nepodařilo povolit.",

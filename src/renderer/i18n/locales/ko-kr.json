@@ -6010,6 +6010,8 @@
   "settings.models.filter.scroll_left": "모델 유형을 왼쪽으로 스크롤",
   "settings.models.filter.scroll_right": "모델 유형을 오른쪽으로 스크롤",
   "settings.models.list_title": "모델",
+  "settings.models.manage.add_listed.confirm_content": "이 공급자에 모델 {{count}}개를 추가합니다.",
+  "settings.models.manage.add_listed.confirm_title": "모든 모델을 추가할까요?",
   "settings.models.manage.add_listed.label": "모든 모델 추가",
   "settings.models.manage.add_partial_failure": "일부 성공: 모델 {{added}}개 추가, {{failed}}개 실패",
   "settings.models.manage.add_success_enable_failed": "모델은 추가되었지만 제공자를 활성화하지 못했습니다.",

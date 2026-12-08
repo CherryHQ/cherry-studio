@@ -6010,6 +6010,8 @@
   "settings.models.filter.scroll_left": "Deslocar os tipos de modelo para a esquerda",
   "settings.models.filter.scroll_right": "Deslocar os tipos de modelo para a direita",
   "settings.models.list_title": "Modelos",
+  "settings.models.manage.add_listed.confirm_content": "Será adicionado o seguinte número de modelos a este fornecedor: {{count}}.",
+  "settings.models.manage.add_listed.confirm_title": "Adicionar todos os modelos?",
   "settings.models.manage.add_listed.label": "Adicionar todos os modelos",
   "settings.models.manage.add_partial_failure": "Sucesso parcial: {{added}} adicionado(s), {{failed}} falhou/falharam",
   "settings.models.manage.add_success_enable_failed": "Os modelos foram adicionados, mas o fornecedor não pôde ser ativado.",

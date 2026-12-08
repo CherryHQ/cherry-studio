@@ -6010,6 +6010,8 @@
   "settings.models.filter.scroll_left": "Cuộn loại mô hình sang trái",
   "settings.models.filter.scroll_right": "Cuộn loại mô hình sang phải",
   "settings.models.list_title": "Mô hình",
+  "settings.models.manage.add_listed.confirm_content": "Thao tác này sẽ thêm {{count}} mô hình vào nhà cung cấp này.",
+  "settings.models.manage.add_listed.confirm_title": "Thêm tất cả mô hình?",
   "settings.models.manage.add_listed.label": "Thêm tất cả mô hình",
   "settings.models.manage.add_partial_failure": "Thành công một phần: {{added}} đã được thêm, {{failed}} thất bại",
   "settings.models.manage.add_success_enable_failed": "Đã thêm các mô hình, nhưng không thể bật nhà cung cấp.",

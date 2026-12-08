@@ -6090,6 +6090,8 @@
   "settings.models.filter.scroll_left": "Przewiń typy modeli w lewo",
   "settings.models.filter.scroll_right": "Przewiń typy modeli w prawo",
   "settings.models.list_title": "Modele",
+  "settings.models.manage.add_listed.confirm_content": "Liczba modeli do dodania u tego dostawcy: {{count}}.",
+  "settings.models.manage.add_listed.confirm_title": "Dodać wszystkie modele?",
   "settings.models.manage.add_listed.label": "Dodaj wszystkie modele",
   "settings.models.manage.add_partial_failure": "Częściowy sukces: dodano {{added}} model(i), wystąpił błąd w {{failed}}",
   "settings.models.manage.add_success_enable_failed": "Modele zostały dodane, ale nie udało się włączyć dostawcy.",
