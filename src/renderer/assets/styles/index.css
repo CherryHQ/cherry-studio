@@ -222,6 +222,7 @@
   }
 
   ::highlight(message-search-matches),
+  ::highlight(global-search-preview-matches),
   ::highlight(rich-editor-search-matches) {
     background-color: var(--highlight);
     color: var(--highlight-foreground);

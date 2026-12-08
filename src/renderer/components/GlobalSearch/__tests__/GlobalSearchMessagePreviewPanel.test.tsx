@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
+import { Component, type ReactNode, useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const originalScrollIntoViewDescriptor = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, 'scrollIntoView')
+const originalRangeRectDescriptor = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
 let scrollTargets: Element[] = []
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   sessionPages: [] as any[],
   topicHasNext: false,
   sessionHasNext: false,
+  sessionIsLoading: false,
   topicIsRefreshing: false,
   sessionIsRefreshing: false,
   topicError: undefined as Error | undefined,
@@ -23,7 +25,9 @@ const mocks = vi.hoisted(() => ({
   onClose: vi.fn(),
   onOpenMessage: vi.fn(),
   virtualRangeEnd: Number.MAX_SAFE_INTEGER,
-  virtualScrollToIndex: vi.fn()
+  virtualScrollToIndex: vi.fn(),
+  virtualScrollToOffset: vi.fn(),
+  renderMessageContent: undefined as ((messageId: string) => ReactNode) | undefined
 }))
 const flatItemsCache = vi.hoisted(() => new WeakMap<any[], Map<string, any[]>>())
 
@@ -68,7 +72,7 @@ function mockPreviewInfiniteQuery(path: string) {
 
   return {
     pages: mocks.sessionPages,
-    isLoading: false,
+    isLoading: mocks.sessionIsLoading,
     isRefreshing: mocks.sessionIsRefreshing,
     error: mocks.sessionError,
     hasNext: mocks.sessionHasNext,
@@ -81,12 +85,13 @@ vi.mock('@renderer/components/chat/messages/MessageContentProvider', () => ({
 }))
 
 vi.mock('@renderer/components/chat/messages/frame/MessageContent', () => ({
-  default: ({ message }: any) => (
-    <div>
-      <span>message-content:{message.id}</span>
-      <span> needle</span>
-    </div>
-  )
+  default: ({ message }: any) =>
+    mocks.renderMessageContent?.(message.id) ?? (
+      <div>
+        <span>message-content:{message.id}</span>
+        <span> needle</span>
+      </div>
+    )
 }))
 
 vi.mock('@renderer/components/chat/messages/utils/messageListItem', () => ({
@@ -107,7 +112,10 @@ vi.mock('@renderer/components/VirtualList', async () => {
     className,
     onScroll
   }: any) {
-    useImperativeHandle(ref, () => ({ scrollToIndex: mocks.virtualScrollToIndex }))
+    useImperativeHandle(ref, () => ({
+      scrollToIndex: mocks.virtualScrollToIndex,
+      scrollToOffset: mocks.virtualScrollToOffset
+    }))
 
     const endIndex = Math.min(mocks.virtualRangeEnd, list.length - 1)
     const range = { startIndex: 0, endIndex, overscan: 0, count: list.length }
@@ -222,8 +230,88 @@ function setScrollGeometry(scroller: HTMLElement, geometry: { scrollTop: number;
   scroller.scrollTop = geometry.scrollTop
 }
 
+const PREVIEW_HIGHLIGHT_NAME = 'global-search-preview-matches'
+const MESSAGE_BODY_SELECTOR = '[data-global-search-preview-message-body="true"]'
+
+class HighlightMock extends Set<Range> {}
+
+const highlights = new Map<string, HighlightMock>()
+
+function getPreviewRanges() {
+  return [...(highlights.get(PREVIEW_HIGHLIGHT_NAME) ?? [])]
+}
+
+function expectPreviewRangesInRows(messageIds: string[], match = 'needle') {
+  const ranges = getPreviewRanges()
+  expect(ranges).toHaveLength(messageIds.length)
+  for (const id of messageIds) {
+    const row = document.getElementById(`global-search-preview-message-${id}`)
+    const body = row?.querySelector(MESSAGE_BODY_SELECTOR)
+    expect(body).toBeInTheDocument()
+    const bodyRanges = ranges.filter(
+      (range) => body?.contains(range.startContainer) && body.contains(range.endContainer)
+    )
+    expect(bodyRanges.map(String)).toEqual([match])
+  }
+}
+
+class PreviewErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    return this.state.failed ? <div role="alert">Preview block failed</div> : this.props.children
+  }
+}
+
+const FILE_PATH = '/Users/tester/Downloads/report.txt'
+
+function PreviewFilePath({ iconReady }: { iconReady: Promise<void> }) {
+  const [showIcon, setShowIcon] = useState(false)
+  useEffect(() => {
+    void iconReady.then(() => setShowIcon(true))
+  }, [iconReady])
+
+  return (
+    <span data-testid="file-path">
+      {showIcon ? <svg data-testid="file-icon-svg" /> : <span data-testid="file-icon-placeholder" />}
+      {FILE_PATH}
+    </span>
+  )
+}
+
+const TOOL_CALLS = ['Read report', 'List files', 'Count words', 'Summarize report']
+
+function DeferredToolCalls({
+  outputReady,
+  refreshedOutput
+}: {
+  outputReady: Promise<string[]>
+  refreshedOutput: Promise<string>
+}) {
+  const [outputs, setOutputs] = useState<string[]>([])
+  useEffect(() => {
+    void outputReady.then(setOutputs)
+    void refreshedOutput.then((text) => setOutputs((current) => [text, ...current.slice(1)]))
+  }, [outputReady, refreshedOutput])
+
+  return TOOL_CALLS.map((call, index) => (
+    <section key={call}>
+      <h3>{call}</h3>
+      {outputs[index] && <p>{outputs[index]}</p>}
+    </section>
+  ))
+}
+
 describe('GlobalSearchMessagePreviewPanel', () => {
   beforeEach(() => {
+    highlights.clear()
+    vi.stubGlobal('CSS', Object.assign(Object.create(globalThis.CSS ?? null), { highlights }))
+    vi.stubGlobal('Highlight', HighlightMock)
+    mocks.renderMessageContent = undefined
     scrollTargets = []
     Object.defineProperty(window.HTMLElement.prototype, 'scrollIntoView', {
       configurable: true,
@@ -247,6 +335,7 @@ describe('GlobalSearchMessagePreviewPanel', () => {
       }
     ]
     mocks.sessionPages = []
+    mocks.sessionIsLoading = false
     mocks.topicHasNext = false
     mocks.sessionHasNext = false
     mocks.topicIsRefreshing = false
@@ -263,7 +352,147 @@ describe('GlobalSearchMessagePreviewPanel', () => {
     } else {
       delete (window.HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView
     }
+    if (originalRangeRectDescriptor) {
+      Object.defineProperty(Range.prototype, 'getBoundingClientRect', originalRangeRectDescriptor)
+    } else {
+      delete (Range.prototype as Partial<Range>).getBoundingClientRect
+    }
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     vi.clearAllMocks()
+  })
+
+  it('keeps highlighted path text intact when a sibling placeholder becomes an SVG', async () => {
+    const iconReady = Promise.withResolvers<void>()
+    mocks.sessionPages = [{ items: [createSessionMessage()] }]
+    mocks.renderMessageContent = () => (
+      <PreviewErrorBoundary>
+        <PreviewFilePath iconReady={iconReady.promise} />
+      </PreviewErrorBoundary>
+    )
+    const { container } = render(
+      <GlobalSearchMessagePreviewPanel {...createPreviewProps(SESSION_TARGET)} searchQuery="Downloads" />
+    )
+
+    expect(screen.getByTestId('file-icon-placeholder')).toBeInTheDocument()
+    // Check the initial registry after the swap so the old implementation reaches React placement.
+    const initialMatches = getPreviewRanges().map(String)
+
+    await act(async () => iconReady.resolve())
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByTestId('file-icon-svg')).toBeInTheDocument()
+    expect(screen.getByTestId('file-path')).toHaveTextContent(FILE_PATH)
+    expect(initialMatches).toEqual(['Downloads'])
+    const body = container.querySelector(MESSAGE_BODY_SELECTOR)
+    await waitFor(() => {
+      const ranges = getPreviewRanges()
+      expect(ranges.map(String)).toEqual(['Downloads'])
+      expect(body?.contains(ranges[0].startContainer)).toBe(true)
+    })
+  })
+
+  it('refreshes highlights when mounted tool calls receive and update deferred output', async () => {
+    const outputReady = Promise.withResolvers<string[]>()
+    const refreshedOutput = Promise.withResolvers<string>()
+    const outputs = [
+      `Read ${FILE_PATH}: quarterly report`,
+      'Downloads contains report.txt and notes.txt',
+      'The report contains 334 words',
+      'The quarterly report is ready for review'
+    ]
+    mocks.sessionPages = [{ items: [createSessionMessage()] }]
+    mocks.renderMessageContent = () => (
+      <PreviewErrorBoundary>
+        <DeferredToolCalls outputReady={outputReady.promise} refreshedOutput={refreshedOutput.promise} />
+      </PreviewErrorBoundary>
+    )
+    render(<GlobalSearchMessagePreviewPanel {...createPreviewProps(SESSION_TARGET)} searchQuery="Downloads" />)
+
+    const headings = TOOL_CALLS.map((name) => screen.getByRole('heading', { name }))
+    expect(screen.queryByText(outputs[0])).not.toBeInTheDocument()
+    expect(highlights.has(PREVIEW_HIGHLIGHT_NAME)).toBe(false)
+
+    await act(async () => outputReady.resolve(outputs))
+
+    const paragraphs = outputs.map((output) => screen.getByText(output))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    for (const [index, name] of TOOL_CALLS.entries()) {
+      expect(screen.getByRole('heading', { name })).toBe(headings[index])
+    }
+    await waitFor(() => {
+      const ranges = getPreviewRanges()
+      expect(ranges.map(String)).toEqual(['Downloads', 'Downloads'])
+      expect(ranges.map((range) => range.startContainer.parentElement)).toEqual(paragraphs.slice(0, 2))
+    })
+
+    const refreshedText = 'Read archived report.txt: quarterly report'
+    const originalTextNode = paragraphs[0].firstChild
+    await act(async () => refreshedOutput.resolve(refreshedText))
+
+    expect(screen.getByText(refreshedText).firstChild).toBe(originalTextNode)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await waitFor(() => expectPreviewRangesInRows([SESSION_TARGET.messageId], 'Downloads'))
+    expect(getPreviewRanges()[0].startContainer.parentElement).toBe(paragraphs[1])
+  })
+
+  it('keeps highlights scoped through target switches, query clearing, and unmount', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    try {
+      const secondTarget = {
+        ...SESSION_TARGET,
+        sessionId: 'session-2',
+        messageId: 'session-message-2',
+        title: 'Session B'
+      }
+      const firstPages = [{ items: [createSessionMessage()] }]
+      const secondPages = [
+        { items: [{ ...createSessionMessage(), id: secondTarget.messageId, sessionId: secondTarget.sessionId }] }
+      ]
+      const props = { ...createPreviewProps(SESSION_TARGET), searchQuery: 'Downloads' }
+      const foreignHighlight = new HighlightMock([new Range()])
+      highlights.set('message-search-matches', foreignHighlight)
+      mocks.sessionPages = firstPages
+      mocks.renderMessageContent = (id) => <p>{`Downloads output for ${id}`}</p>
+      const { rerender, unmount } = render(<GlobalSearchMessagePreviewPanel {...props} />)
+
+      expectPreviewRangesInRows([SESSION_TARGET.messageId], 'Downloads')
+      mocks.sessionPages = []
+      mocks.sessionIsLoading = true
+      rerender(<GlobalSearchMessagePreviewPanel {...props} target={secondTarget} />)
+      expect(screen.getByText('Loading...')).toBeInTheDocument()
+      expect(highlights.has(PREVIEW_HIGHLIGHT_NAME)).toBe(false)
+
+      mocks.sessionIsLoading = false
+      mocks.sessionPages = secondPages
+      rerender(<GlobalSearchMessagePreviewPanel {...props} target={secondTarget} />)
+      expectPreviewRangesInRows([secondTarget.messageId], 'Downloads')
+
+      mocks.sessionPages = firstPages
+      rerender(<GlobalSearchMessagePreviewPanel {...props} />)
+      expectPreviewRangesInRows([SESSION_TARGET.messageId], 'Downloads')
+
+      mocks.sessionPages = secondPages
+      rerender(<GlobalSearchMessagePreviewPanel {...props} target={secondTarget} />)
+      expectPreviewRangesInRows([secondTarget.messageId], 'Downloads')
+
+      rerender(<GlobalSearchMessagePreviewPanel {...props} target={secondTarget} searchQuery="" />)
+      expect(highlights.has(PREVIEW_HIGHLIGHT_NAME)).toBe(false)
+      rerender(<GlobalSearchMessagePreviewPanel {...props} target={secondTarget} />)
+      expectPreviewRangesInRows([secondTarget.messageId], 'Downloads')
+      vi.advanceTimersToNextFrame()
+
+      const output = screen.getByText(`Downloads output for ${secondTarget.messageId}`)
+      await act(async () => output.append(' and more Downloads output'))
+      expect(vi.getTimerCount()).toBe(1)
+      unmount()
+      vi.advanceTimersToNextFrame()
+
+      expect(highlights.has(PREVIEW_HIGHLIGHT_NAME)).toBe(false)
+      expect(highlights.get('message-search-matches')).toBe(foreignHighlight)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('renders topic preview messages and opens the clicked message', async () => {
@@ -275,16 +504,11 @@ describe('GlobalSearchMessagePreviewPanel', () => {
     expect(screen.getByText('Conversation messages')).toBeInTheDocument()
     expect(screen.getByText('message-content:topic-message-1')).toBeInTheDocument()
     expect(screen.getByText('message-content:topic-message-2')).toBeInTheDocument()
-    await waitFor(() => expect(screen.getAllByText('needle', { selector: 'mark' })).toHaveLength(2))
-    await waitFor(() =>
-      expect(
-        scrollTargets.some(
-          (element) =>
-            element.matches('mark[data-global-search-preview-highlight="true"]') &&
-            element.closest('#global-search-preview-message-topic-message-2')
-        )
-      ).toBe(true)
+    await waitFor(() => expectPreviewRangesInRows(['topic-message-1', 'topic-message-2']))
+    const activeMatch = getPreviewRanges().find((range) =>
+      range.startContainer.parentElement?.closest('#global-search-preview-message-topic-message-2')
     )
+    await waitFor(() => expect(scrollTargets).toContain(activeMatch?.startContainer.parentElement))
 
     await user.click(screen.getByText('message-content:topic-message-1'))
     await waitFor(() => expect(mocks.onOpenMessage).toHaveBeenCalledWith('topic-message-1'))
@@ -294,6 +518,34 @@ describe('GlobalSearchMessagePreviewPanel', () => {
 
     await user.click(screen.getByRole('button', { name: 'Close' }))
     expect(mocks.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { position: 'above the viewport', matchRect: new DOMRect(0, -440, 50, 20), expectedOffset: 320 },
+    { position: 'inside the viewport', matchRect: new DOMRect(0, 200, 50, 20), expectedOffset: undefined },
+    { position: 'hidden with a zero-size rect', matchRect: new DOMRect(), expectedOffset: undefined }
+  ])('positions the first match in a tall paragraph when it is $position', async ({ matchRect, expectedOffset }) => {
+    const paragraphText = `needle ${'Long wrapped reply. '.repeat(100)}`.trimEnd()
+    mocks.renderMessageContent = (id) => (id === TOPIC_TARGET.messageId ? <p>{paragraphText}</p> : undefined)
+    const { container } = renderPreview()
+    const paragraph = screen.getByText(paragraphText)
+    const scroller = container.querySelector('.overflow-y-auto') as HTMLElement
+    scroller.scrollTop = 1100
+    vi.spyOn(scroller, 'clientHeight', 'get').mockReturnValue(500)
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 600, 500))
+    vi.spyOn(paragraph, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -450, 600, 1600))
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => matchRect
+    })
+
+    await waitFor(() => expect(scrollTargets).toContain(paragraph))
+    if (expectedOffset === undefined) {
+      expect(mocks.virtualScrollToOffset).not.toHaveBeenCalled()
+    } else {
+      expect(mocks.virtualScrollToOffset).toHaveBeenCalledExactlyOnceWith(expectedOffset)
+    }
+    expect(scroller.scrollTop).toBe(1100)
   })
 
   it('loads the anchored session preview page without auto-loading more context', async () => {
@@ -422,7 +674,9 @@ describe('GlobalSearchMessagePreviewPanel', () => {
     await waitFor(() => expect(screen.getAllByText(/^message-content:/)).toHaveLength(4))
     expect(screen.getByText('message-content:topic-message-149')).toBeInTheDocument()
     expect(screen.queryByText('message-content:topic-message-3')).not.toBeInTheDocument()
-    await waitFor(() => expect(screen.getAllByText('needle', { selector: 'mark' })).toHaveLength(4))
+    await waitFor(() =>
+      expectPreviewRangesInRows(['topic-message-0', 'topic-message-1', 'topic-message-2', 'topic-message-149'])
+    )
     expect(mocks.virtualScrollToIndex).toHaveBeenCalledWith(149, { align: 'center' })
   })
 
