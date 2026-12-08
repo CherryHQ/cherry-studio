@@ -556,9 +556,10 @@ export interface FileIpcApi {
   // Legacy single `getPhysicalPath` remains wired for existing non-Files-page consumers.
 
   /**
-   * Query the presence state of an external-origin entry (via file_module's
-   * `DanglingCache`). On cache hit, synchronous; on miss, performs a single
-   * `fs.stat` and updates the cache. Internal-origin entries always return `'present'`.
+   * Query backing-file presence. External entries use `DanglingCache`, which performs
+   * a stat on a cache miss and caches determinate results. Internal entries are probed
+   * on demand. A successful stat returns `'present'`, `ENOENT` or `ENOTDIR` returns
+   * `'missing'`, and other stat errors return `'unknown'`.
    *
    * ## Staleness contract (best-effort)
    *
@@ -570,8 +571,8 @@ export interface FileIpcApi {
    * is self-contradictory (asking for dangling while refusing to re-check).
    *
    * For user-triggered refresh of a specific entry, invalidate the presence
-   * query directly (a refetch re-runs this IPC, which repopulates the cache
-   * via a cold `fs.stat`).
+   * query directly. A refetch re-runs this IPC using the same live probe or
+   * external cache lookup.
    *
    * @phase 1 — not wired as a standalone IpcApi route; Files page uses the batch route.
    */

@@ -1884,6 +1884,7 @@
   "file_preview.text.too_large.description": "{{limit}} MiBを超えるテキストファイルはプレビューできません。",
   "file_preview.text.too_large.title": "ファイルが大きすぎます",
   "file_preview.unavailable.description": "ファイルが移動、削除されたか、アクセスできない可能性があります。",
+  "file_preview.unavailable.internal_description": "アプリ内に保存されたファイルが見つからないか、破損している可能性があります。この項目は「ファイル」から削除できます。",
   "file_preview.unavailable.title": "ファイル利用不可",
   "file_preview.unsupported.action": "デフォルトのアプリで開く",
   "file_preview.unsupported.description": "このファイルタイプはまだプレビューできません。",

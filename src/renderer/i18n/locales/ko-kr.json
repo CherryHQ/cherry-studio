@@ -1884,6 +1884,7 @@
   "file_preview.text.too_large.description": "{{limit}} MiB보다 큰 텍스트 파일은 미리 볼 수 없습니다.",
   "file_preview.text.too_large.title": "파일이 너무 큽니다",
   "file_preview.unavailable.description": "파일이 이동 또는 삭제되었거나 접근할 수 없습니다.",
+  "file_preview.unavailable.internal_description": "앱에 저장된 파일이 없거나 손상되었을 수 있습니다. ‘파일’에서 이 항목을 삭제할 수 있습니다.",
   "file_preview.unavailable.title": "파일 사용 불가",
   "file_preview.unsupported.action": "기본 앱으로 열기",
   "file_preview.unsupported.description": "아직 이 파일 형식은 미리 볼 수 없습니다.",

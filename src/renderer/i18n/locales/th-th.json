@@ -1884,6 +1884,7 @@
   "file_preview.text.too_large.description": "ไฟล์ข้อความที่ใหญ่กว่า {{limit}} MiB ไม่สามารถพรีวิวได้",
   "file_preview.text.too_large.title": "ไฟล์ใหญ่เกินไป",
   "file_preview.unavailable.description": "ไฟล์อาจถูกย้าย ลบ หรือไม่สามารถเข้าถึงได้",
+  "file_preview.unavailable.internal_description": "ไฟล์ที่จัดเก็บในแอปอาจสูญหายหรือเสียหาย คุณสามารถลบรายการนี้ได้ในส่วน «ไฟล์»",
   "file_preview.unavailable.title": "ไฟล์ไม่พร้อมใช้งาน",
   "file_preview.unsupported.action": "เปิดด้วยแอปเริ่มต้น",
   "file_preview.unsupported.description": "ยังไม่สามารถพรีวิวไฟล์ประเภทนี้",

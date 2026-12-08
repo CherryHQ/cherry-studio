@@ -1884,6 +1884,7 @@
   "file_preview.text.too_large.description": "Text files larger than {{limit}} MiB cannot be previewed.",
   "file_preview.text.too_large.title": "File is too large",
   "file_preview.unavailable.description": "The file may have been moved, deleted, or cannot be accessed.",
+  "file_preview.unavailable.internal_description": "The in-app file may be missing or damaged. You can delete this entry from Files.",
   "file_preview.unavailable.title": "File unavailable",
   "file_preview.unsupported.action": "Open with default app",
   "file_preview.unsupported.description": "This file type cannot be previewed yet.",

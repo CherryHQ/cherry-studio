@@ -1884,6 +1884,7 @@
   "file_preview.text.too_large.description": "Impossibile visualizzare l'anteprima di file di testo superiori a {{limit}} MiB.",
   "file_preview.text.too_large.title": "File troppo grande",
   "file_preview.unavailable.description": "Il file potrebbe essere stato spostato, eliminato o non essere accessibile.",
+  "file_preview.unavailable.internal_description": "Il file salvato nell’app potrebbe essere mancante o danneggiato. Puoi eliminare questa voce dalla sezione «File».",
   "file_preview.unavailable.title": "File non disponibile",
   "file_preview.unsupported.action": "Apri con l'app predefinita",
   "file_preview.unsupported.description": "L'anteprima di questo tipo di file non è ancora supportata.",

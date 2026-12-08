@@ -1908,6 +1908,7 @@
   "file_preview.text.too_large.description": "Pliki tekstowe większe niż {{limit}} MiB nie mogą być wyświetlane w podglądzie.",
   "file_preview.text.too_large.title": "Plik jest zbyt duży",
   "file_preview.unavailable.description": "Plik mógł zostać przeniesiony, usunięty lub jest niedostępny.",
+  "file_preview.unavailable.internal_description": "Plik zapisany w aplikacji może być uszkodzony lub może go brakować. Możesz usunąć ten wpis w sekcji „Pliki”.",
   "file_preview.unavailable.title": "Plik niedostępny",
   "file_preview.unsupported.action": "Otwórz w aplikacji domyślnej",
   "file_preview.unsupported.description": "Ten typ pliku nie może być jeszcze wyświetlony w podglądzie.",

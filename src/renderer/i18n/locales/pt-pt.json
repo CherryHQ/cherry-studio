@@ -1884,6 +1884,7 @@
   "file_preview.text.too_large.description": "Ficheiros de texto maiores que {{limit}} MiB não podem ser visualizados.",
   "file_preview.text.too_large.title": "O ficheiro é muito grande",
   "file_preview.unavailable.description": "O ficheiro poderá ter sido movido, eliminado ou estar inacessível.",
+  "file_preview.unavailable.internal_description": "O ficheiro guardado na aplicação pode estar em falta ou danificado. Pode eliminar esta entrada na secção «Ficheiro».",
   "file_preview.unavailable.title": "Ficheiro indisponível",
   "file_preview.unsupported.action": "Abrir com aplicação padrão",
   "file_preview.unsupported.description": "Este tipo de ficheiro ainda não pode ser visualizado.",

@@ -1884,6 +1884,7 @@
   "file_preview.text.too_large.description": "Αρχεία κειμένου μεγαλύτερα από {{limit}} MiB δεν μπορούν να προεπισκοπηθούν.",
   "file_preview.text.too_large.title": "Το αρχείο είναι πολύ μεγάλο",
   "file_preview.unavailable.description": "Το αρχείο μπορεί να έχει μετακινηθεί, διαγραφεί ή να μην είναι προσβάσιμο.",
+  "file_preview.unavailable.internal_description": "Το αρχείο που είναι αποθηκευμένο στην εφαρμογή ενδέχεται να λείπει ή να έχει καταστραφεί. Μπορείτε να διαγράψετε αυτή την καταχώριση από την ενότητα «Αρχεία».",
   "file_preview.unavailable.title": "Το αρχείο δεν είναι διαθέσιμο",
   "file_preview.unsupported.action": "Άνοιγμα με προεπιλεγμένη εφαρμογή",
   "file_preview.unsupported.description": "Αυτός ο τύπος αρχείου δεν μπορεί να προεπισκοπηθεί ακόμα.",

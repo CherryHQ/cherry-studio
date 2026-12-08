@@ -1884,6 +1884,7 @@
   "file_preview.text.too_large.description": "Les fichiers texte de plus de {{limit}} Mo ne peuvent pas être prévisualisés.",
   "file_preview.text.too_large.title": "Le fichier est trop volumineux",
   "file_preview.unavailable.description": "Le fichier peut avoir été déplacé, supprimé ou être inaccessible.",
+  "file_preview.unavailable.internal_description": "Le fichier stocké dans l’application est peut-être manquant ou endommagé. Vous pouvez supprimer cette entrée dans « Fichier ».",
   "file_preview.unavailable.title": "Fichier indisponible",
   "file_preview.unsupported.action": "Ouvrir avec l'application par défaut",
   "file_preview.unsupported.description": "Ce type de fichier ne peut pas encore être prévisualisé.",
