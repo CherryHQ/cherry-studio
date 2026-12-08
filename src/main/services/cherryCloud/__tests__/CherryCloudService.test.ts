@@ -1670,6 +1670,31 @@ describe('CherryCloudService', () => {
     expect(headers.has('Idempotency-Key')).toBe(false)
   })
 
+  it('settles the model sync without the gateway catalog when that request stalls', async () => {
+    const service = await createSignedInService()
+    const gatewayTimeout = new AbortController()
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal)
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms: number) => (ms === 5_000 ? gatewayTimeout.signal : realTimeout(ms)))
+    try {
+      mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+      mockCloudRoute('/v1/gateway/models', () => new Promise<Response>(() => undefined))
+
+      const sync = service['syncEntitledModels']()
+      await vi.waitFor(() => expect(requestCalls('/v1/gateway/models')).toHaveLength(1))
+      gatewayTimeout.abort(new DOMException('The operation timed out', 'TimeoutError'))
+
+      await expect(sync).resolves.toMatchObject({
+        entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
+        gatewayModelIds: null
+      })
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
   it('serves authorized AMD models without a plan and offers unauthorized ones as locked previews', async () => {
     const service = await createSignedInService()
     const amdModel = (id: string, activationRequired: boolean) => ({
@@ -2388,7 +2413,8 @@ describe('CherryCloudService', () => {
       const requestSignals = mocks.netFetch.mock.calls.map(([, init]) => init.signal)
 
       expect(timeout).toHaveBeenCalledWith(30_000)
-      expect(new Set(requestSignals).size).toBe(1)
+      // Account and catalog share the sync deadline; the gateway catalog adds its own shorter bound to it.
+      expect(requestSignals[0]).toBe(requestSignals[1])
       timeoutController.abort(new DOMException('The operation timed out', 'TimeoutError'))
 
       expect(requestSignals.every((signal) => signal?.aborted)).toBe(true)

@@ -74,6 +74,8 @@ const PORTAL_SIGN_IN_TTL_MS = 10 * 60_000
 // `catalog=full` asks for every published model; servers keep the legacy entitled-only list for older clients.
 const CLOUD_MODEL_CATALOG_PATH = '/v1/models?limit=1000&catalog=full'
 const CLOUD_GATEWAY_CATALOG_PATH = '/v1/gateway/models'
+// Shorter than the sync deadline, so a stalled gateway catalog never fails the entitlement sync in-app use needs.
+const CLOUD_GATEWAY_CATALOG_TIMEOUT_MS = 5_000
 const AMD_MODEL_PROVIDER = 'amd'
 type CloudCatalogModel = Infer<typeof cloudModelListSchema>['data'][number]
 const isAmdModel = (model: CloudCatalogModel) => model.provider === AMD_MODEL_PROVIDER
@@ -1115,16 +1117,25 @@ export class CherryCloudService extends BaseService {
 
   /** The models the server opens to the API gateway; null when unreadable, so the gateway offers no Cloud model. */
   private async getGatewayCatalog(signal: AbortSignal): Promise<Infer<typeof cloudGatewayModelListSchema> | null> {
+    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(CLOUD_GATEWAY_CATALOG_TIMEOUT_MS)])
     try {
       if (this.cloudState.session) {
-        return await this.getAuthenticatedJson(CLOUD_GATEWAY_CATALOG_PATH, cloudGatewayModelListSchema, { signal })
+        return await abortable(
+          this.getAuthenticatedJson(CLOUD_GATEWAY_CATALOG_PATH, cloudGatewayModelListSchema, {
+            signal: requestSignal
+          }),
+          requestSignal
+        )
       }
-      const response = await this.guestFetch(CLOUD_GATEWAY_CATALOG_PATH, { method: 'GET', signal })
+      const response = await abortable(
+        this.guestFetch(CLOUD_GATEWAY_CATALOG_PATH, { method: 'GET', signal: requestSignal }),
+        requestSignal
+      )
       if (!response.ok) {
         discardResponse(response)
         throw new Error(`request failed (${response.status})`)
       }
-      return cloudGatewayModelListSchema.parse(await response.json())
+      return cloudGatewayModelListSchema.parse(await abortable(response.json(), requestSignal))
     } catch (error) {
       if (signal.aborted) throw error
       logger.warn('Cherry Cloud gateway model catalog unavailable', {
