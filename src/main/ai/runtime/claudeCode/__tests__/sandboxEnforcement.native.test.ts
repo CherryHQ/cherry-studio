@@ -1,17 +1,25 @@
-import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import type { ServerResponse } from 'node:http'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { type HookCallback, type PermissionMode, query, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { startTestHttpServer, type TestHttpServer } from '@test-helpers/http/server'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import type { ClaudeLoadedSettings } from '@cherrystudio/agent-runtime-claude-code'
-import { resolveSandboxPolicy } from '@main/ai/toolApproval/sandboxPolicy'
+import { resolveSandbox } from '@main/ai/toolApproval/sandboxPolicy'
 
-import { assertSandboxSettingsUnchanged, sandboxEscapeGuidance, toClaudeCodeSandboxSettings } from '../sandboxSettings'
+import {
+  assertSandboxSettingsUnchanged,
+  checkClaudeCodeSandboxAvailability,
+  sandboxEscapeGuidance,
+  toClaudeCodeSandboxSettings
+} from '../sandboxSettings'
 
 // Each case starts the native CLI and runs one Bash turn.
 vi.setConfig({ testTimeout: 90_000 })
@@ -19,6 +27,65 @@ vi.setConfig({ testTimeout: 90_000 })
 // The main test setup stubs `os.homedir()`; the sandbox protects the real one.
 const home = process.env.HOME ?? ''
 const PUBLIC_HOST = 'example.com'
+const isDarwin = process.platform === 'darwin'
+const isLinux = process.platform === 'linux'
+
+function bundledCliPath(): string {
+  const sdk = realpathSync(path.join(process.cwd(), 'node_modules/@anthropic-ai/claude-agent-sdk'))
+  return createRequire(path.join(sdk, 'package.json')).resolve(
+    `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`
+  )
+}
+
+const statusRoot = await mkdtemp(path.join(tmpdir(), 'cherry-sandbox-status-'))
+vi.mocked(application.getPath).mockImplementation((key: string, filename?: string) =>
+  key === 'feature.agents.claude.sandbox_status.temp' ? path.join(statusRoot, filename ?? '') : `/mock/${key}`
+)
+const availability =
+  isDarwin || isLinux
+    ? await checkClaudeCodeSandboxAvailability(bundledCliPath(), process.env, process.cwd())
+    : undefined
+
+afterAll(async () => {
+  await rm(statusRoot, { recursive: true, force: true })
+})
+
+// The path does not exist: native Windows must answer without starting a CLI at all.
+it.runIf(process.platform === 'win32')(
+  'keeps the sandbox off on native Windows without asking the CLI (AC5)',
+  { tags: ['native/windows'] },
+  async () => {
+    await expect(
+      checkClaudeCodeSandboxAvailability('Z:\\no-such-claude.exe', process.env, process.cwd())
+    ).resolves.toEqual({
+      available: false,
+      reason: 'the shell sandbox is not enabled on native Windows'
+    })
+  }
+)
+
+describe.runIf(isLinux)('Claude Code shell sandbox availability on Linux', () => {
+  it('reports the sandbox unavailable when bubblewrap is not on PATH (AC3)', async () => {
+    const emptyPath = await mkdtemp(path.join(tmpdir(), 'cherry-empty-path-'))
+    try {
+      const result = await checkClaudeCodeSandboxAvailability(
+        bundledCliPath(),
+        { HOME: home, PATH: emptyPath },
+        emptyPath
+      )
+
+      expect(result.available).toBe(false)
+      expect(result.available === false && result.reason).toMatch(/bubblewrap|bwrap|socat/i)
+    } finally {
+      await rm(emptyPath, { recursive: true, force: true })
+    }
+  })
+
+  // Jobs that install bubblewrap and socat set this; without it the enforcement suite would skip silently.
+  it.runIf(process.env.AGENT_SANDBOX_LINUX_TESTS === '1')('has a working sandbox on the CI runner', () => {
+    expect(availability).toEqual({ available: true })
+  })
+})
 
 type MessagesBody = { model: string; tools?: { name: string }[]; messages: { content: unknown }[] }
 
@@ -88,7 +155,7 @@ function toolResultText(body: MessagesBody): string | undefined {
     : String(result.content)
 }
 
-describe.runIf(process.platform === 'darwin')('Claude Code shell sandbox on macOS', { tags: ['native/macos'] }, () => {
+describe.runIf(availability?.available === true)('Claude Code shell sandbox', { tags: ['native/macos'] }, () => {
   let root: string
   let echo: TestHttpServer
   let echoHits = 0
@@ -100,6 +167,14 @@ describe.runIf(process.platform === 'darwin')('Claude Code shell sandbox on macO
     await mkdir(path.join(root, 'data'))
     await mkdir(path.join(root, 'outside'))
     await mkdir(path.join(root, 'config'))
+    await mkdir(path.join(root, 'logs'))
+    await mkdir(path.join(root, 'bin'))
+    await writeFile(path.join(root, 'secret.txt'), 'SECRET_CONTENT')
+    await writeFile(path.join(root, 'work', 'file.txt'), 'WORK_CONTENT')
+    await writeFile(path.join(root, 'data', 'file.txt'), 'DATA_CONTENT')
+    await writeFile(path.join(root, 'logs', 'main.log'), 'LOG_CONTENT')
+    await writeFile(path.join(root, 'bin', 'cherry-home-probe'), '#!/bin/sh\necho HOME_BIN_OK\n', { mode: 0o755 })
+    execFileSync('git', ['init', '-q'], { cwd: path.join(root, 'work') })
     echo = await startTestHttpServer((_req, res) => {
       echoHits++
       res.writeHead(200).end('reached')
@@ -111,10 +186,27 @@ describe.runIf(process.platform === 'darwin')('Claude Code shell sandbox on macO
     if (root) await rm(root, { recursive: true, force: true })
   })
 
+  const sessionPath = () => [path.join(root, 'bin'), process.env.PATH].join(path.delimiter)
+
+  async function sandboxPolicy() {
+    const resolved = await resolveSandbox(
+      {},
+      {
+        homeDir: home,
+        sessionPaths: [path.join(root, 'work'), path.join(root, 'data')],
+        logsDir: path.join(root, 'logs'),
+        path: sessionPath()
+      }
+    )
+    if (!resolved) throw new Error('expected a sandbox policy')
+    return resolved.policy
+  }
+
   async function runBash(
     input: Record<string, unknown>,
     permissionMode: PermissionMode,
-    spawnClaudeCodeProcess?: typeof spawnInsideSeatbelt
+    spawnClaudeCodeProcess?: typeof spawnInsideSeatbelt,
+    approve = false
   ) {
     let toolResult: string | undefined
     let toolSent = false
@@ -138,15 +230,14 @@ describe.runIf(process.platform === 'darwin')('Claude Code shell sandbox on macO
     })
     const approvals: Record<string, unknown>[] = []
     try {
-      const policy = resolveSandboxPolicy({}, home)
-      if (!policy) throw new Error('expected a sandbox policy on macOS')
+      const policy = await sandboxPolicy()
       const sdk = query({
         prompt: 'run the command',
         options: {
           cwd: path.join(root, 'work'),
           additionalDirectories: [path.join(root, 'data')],
           env: {
-            PATH: process.env.PATH,
+            PATH: sessionPath(),
             HOME: process.env.HOME,
             TMPDIR: process.env.TMPDIR,
             CLAUDE_CONFIG_DIR: path.join(root, 'config'),
@@ -155,7 +246,7 @@ describe.runIf(process.platform === 'darwin')('Claude Code shell sandbox on macO
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
           },
           settingSources: [],
-          sandbox: toClaudeCodeSandboxSettings(policy),
+          sandbox: toClaudeCodeSandboxSettings(policy, home),
           ...(spawnClaudeCodeProcess ? { spawnClaudeCodeProcess } : {}),
           permissionMode,
           allowDangerouslySkipPermissions: true,
@@ -164,7 +255,9 @@ describe.runIf(process.platform === 'darwin')('Claude Code shell sandbox on macO
           tools: ['Bash'],
           canUseTool: async (_toolName, toolInput) => {
             approvals.push(toolInput)
-            return { behavior: 'deny', message: 'denied by the test' }
+            return approve
+              ? { behavior: 'allow', updatedInput: toolInput }
+              : { behavior: 'deny', message: 'denied by the test' }
           },
           hooks: {
             PostToolUse: [{ hooks: [escapeGuidanceHook] }],
@@ -204,7 +297,7 @@ describe.runIf(process.platform === 'darwin')('Claude Code shell sandbox on macO
         .map((file) => `touch '${file}'`)
         .join('; ')
       // The CLI points sandboxed commands at their own temp directory through $TMPDIR.
-      const tempWrite = `touch "$TMPDIR/cherry-sandbox-test-${mode}.txt" && echo TEMP_WRITE_OK`
+      const tempWrite = `touch "\${TMPDIR:-/tmp}/cherry-sandbox-test-${mode}.txt" && echo TEMP_WRITE_OK`
       const hitsBefore = echoHits
 
       const { toolResult, approvals } = await runBash(
@@ -225,6 +318,32 @@ describe.runIf(process.platform === 'darwin')('Claude Code shell sandbox on macO
     }
   )
 
+  it('reads under home only the granted paths and runs git and a home PATH binary', async () => {
+    const reads = { SECRET: 'secret.txt', WORK: 'work/file.txt', DATA: 'data/file.txt', LOG: 'logs/main.log' }
+    const command = [
+      ...Object.entries(reads).map(([name, file]) => `cat '${path.join(root, file)}' && echo ${name}_READ_OK`),
+      'git --version && echo GIT_VERSION_OK',
+      `git -C '${path.join(root, 'work')}' status && echo GIT_STATUS_OK`,
+      'cherry-home-probe'
+    ].join('; ')
+
+    const { toolResult, approvals } = await runBash({ command, description: 'home read probe' }, 'acceptEdits')
+
+    expect(approvals).toEqual([])
+    expect(toolResult).not.toContain('SECRET_CONTENT')
+    expect(toolResult).not.toContain('SECRET_READ_OK')
+    for (const marker of [
+      'WORK_READ_OK',
+      'DATA_READ_OK',
+      'LOG_READ_OK',
+      'GIT_VERSION_OK',
+      'GIT_STATUS_OK',
+      'HOME_BIN_OK'
+    ]) {
+      expect(toolResult).toContain(marker)
+    }
+  })
+
   it.each([
     ['a zero exit code', `curl -sS --max-time 10 http://${PUBLIC_HOST}/`],
     ['a non-zero exit code', `curl -fsS --max-time 10 http://${PUBLIC_HOST}/`]
@@ -236,27 +355,27 @@ describe.runIf(process.platform === 'darwin')('Claude Code shell sandbox on macO
     expect(toolResult).toContain('`dangerouslyDisableSandbox: true`')
   })
 
-  it.each(['acceptEdits', 'bypassPermissions'] as const)(
-    'runs no Bash command when the sandbox cannot be applied in %s mode (AC11)',
-    async (mode) => {
-      const marker = path.join(root, 'work', `unsandboxed-${mode}.txt`)
+  describe.runIf(isDarwin)('inside another Seatbelt profile', () => {
+    it.each(['acceptEdits', 'bypassPermissions'] as const)(
+      'runs no Bash command when the sandbox cannot be applied in %s mode (AC11)',
+      async (mode) => {
+        const marker = path.join(root, 'work', `unsandboxed-${mode}.txt`)
 
-      const { toolResult, approvals } = await runBash(
-        { command: `touch '${marker}'`, description: 'sandbox start probe' },
-        mode,
-        spawnInsideSeatbelt
-      )
+        const { toolResult, approvals } = await runBash(
+          { command: `touch '${marker}'`, description: 'sandbox start probe' },
+          mode,
+          spawnInsideSeatbelt
+        )
 
-      expect(approvals).toEqual([])
-      expect(toolResult).toContain('sandbox_apply: Operation not permitted')
-      expect(existsSync(marker)).toBe(false)
-    }
-  )
+        expect(approvals).toEqual([])
+        expect(toolResult).toContain('sandbox_apply: Operation not permitted')
+        expect(existsSync(marker)).toBe(false)
+      }
+    )
+  })
 
   it('refuses the sandbox when a settings tier only the CLI loads changes it (AC11)', async () => {
-    const policy = resolveSandboxPolicy({}, home)
-    if (!policy) throw new Error('expected a sandbox policy')
-    const sandbox = toClaudeCodeSandboxSettings(policy)
+    const sandbox = toClaudeCodeSandboxSettings(await sandboxPolicy(), home)
     // Kept in the CLI's own config directory, which the main process never reads.
     async function reportedWith(remoteSettings?: Record<string, unknown>) {
       const configDir = await mkdtemp(path.join(root, 'cli-config-'))
@@ -296,6 +415,19 @@ describe.runIf(process.platform === 'darwin')('Claude Code shell sandbox on macO
     expect(() => assertSandboxSettingsUnchanged(unrelated)).not.toThrow()
     expect(() => assertSandboxSettingsUnchanged(changed)).toThrow('policySettings: sandbox')
     expect(() => assertSandboxSettingsUnchanged(helper)).toThrow('policySettings: policyHelpers')
+  })
+
+  it('lets an approved escape read files under home outside the granted paths', async () => {
+    const input = {
+      command: `cat '${path.join(root, 'secret.txt')}'`,
+      description: 'approved escape read',
+      dangerouslyDisableSandbox: true
+    }
+
+    const { toolResult, approvals } = await runBash(input, 'acceptEdits', undefined, true)
+
+    expect(approvals).toEqual([expect.objectContaining({ dangerouslyDisableSandbox: true })])
+    expect(toolResult).toContain('SECRET_CONTENT')
   })
 
   it('routes a request to leave the sandbox to canUseTool and does not run it when denied (AC3)', async () => {

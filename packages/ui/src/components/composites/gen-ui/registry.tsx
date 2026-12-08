@@ -148,7 +148,7 @@ function FieldShell({ label, required, htmlFor, labelId, children }: FieldShellP
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {label && (
-        <Label id={labelId} htmlFor={htmlFor} required={required}>
+        <Label id={labelId} htmlFor={htmlFor} required={required} className="wrap-anywhere">
           {label}
         </Label>
       )}
@@ -184,7 +184,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
           PADDING[props.padding]
         )}>
         {(props.title || props.description) && (
-          <header className="flex flex-col gap-1">
+          <header className="flex flex-col gap-1 wrap-anywhere">
             {props.title && <h3 className="text-sm font-semibold">{props.title}</h3>}
             {props.description && <p className="text-xs text-muted-foreground">{props.description}</p>}
           </header>
@@ -217,7 +217,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     Text: ({ props }) => (
       <p
         className={cn(
-          'break-words whitespace-pre-wrap',
+          'min-w-0 wrap-anywhere whitespace-pre-wrap',
           TEXT_VARIANT[props.variant],
           TEXT_TONE[props.tone],
           props.weight && WEIGHT[props.weight],
@@ -233,12 +233,12 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     Metric: ({ props }) => {
       const Icon = props.trend && TREND_ICON[props.trend]
       return (
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
           <span className="text-xs text-muted-foreground">{props.label}</span>
           <span className="text-2xl font-semibold tabular-nums">{props.value}</span>
           {props.delta && (
             <span className={cn('flex items-center gap-1 text-xs', METRIC_TONE[genUiMetricTone(props)])}>
-              {Icon && <Icon size={14} aria-hidden />}
+              {Icon && <Icon size={14} aria-hidden className="shrink-0" />}
               {props.delta}
             </span>
           )}
@@ -250,8 +250,8 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       <div className="flex min-w-0 flex-col gap-1.5">
         {props.label && (
           <div className="flex justify-between text-xs">
-            <span>{props.label}</span>
-            <span className="text-muted-foreground tabular-nums">{Math.round(props.value)}%</span>
+            <span className="min-w-0 wrap-anywhere">{props.label}</span>
+            <span className="shrink-0 text-muted-foreground tabular-nums">{Math.round(props.value)}%</span>
           </div>
         )}
         <Progress value={props.value} aria-label={props.label} />
@@ -259,6 +259,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     ),
     Alert: ({ props }) => (
       <Alert
+        className="min-w-0 wrap-anywhere"
         type={props.tone}
         showIcon
         message={props.title ?? props.text}
@@ -294,7 +295,11 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     List: ({ props }) => {
       const ListTag = props.ordered ? 'ol' : 'ul'
       return (
-        <ListTag className={cn('flex flex-col gap-1 pl-5 text-sm', props.ordered ? 'list-decimal!' : 'list-disc!')}>
+        <ListTag
+          className={cn(
+            'flex flex-col gap-1 pl-5 text-sm wrap-anywhere',
+            props.ordered ? 'list-decimal!' : 'list-disc!'
+          )}>
           {props.items.map((item, index) => (
             <li key={index}>{item}</li>
           ))}
@@ -305,15 +310,29 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     Chart: ({ props }) => {
       const className = cn('w-full', CHART_HEIGHT[props.height])
       const ariaLabel = props.title ?? props.type
-      const chart =
-        props.type === 'pie' ? (
-          <Chart
-            type="pie"
-            ariaLabel={ariaLabel}
-            className={className}
-            data={props.categories.map((name, index) => ({ name, value: props.series[0]?.values[index] ?? 0 }))}
-          />
-        ) : (
+      let chart: ReactNode
+      if (props.type === 'pie') {
+        const values = props.series[0]?.values
+        chart =
+          values !== undefined && values.length === props.categories.length && values.every((v) => v === 0) ? (
+            <dl className={cn(className, 'min-w-0 space-y-1 overflow-y-auto text-sm')}>
+              {props.categories.map((category, index) => (
+                <div key={index} className="flex min-w-0 justify-between gap-2">
+                  <dt className="min-w-0 wrap-anywhere">{category}</dt>
+                  <dd className="shrink-0 tabular-nums">{values[index]}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <Chart
+              type="pie"
+              ariaLabel={ariaLabel}
+              className={className}
+              data={props.categories.map((name, index) => ({ name, value: props.series[0]?.values[index] ?? 0 }))}
+            />
+          )
+      } else {
+        chart = (
           <Chart
             type={props.type}
             ariaLabel={ariaLabel}
@@ -324,9 +343,10 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             stack={props.stacked ? 'total' : undefined}
           />
         )
+      }
       return (
         <figure className="flex min-w-0 flex-col gap-2">
-          {props.title && <figcaption className="text-sm font-medium">{props.title}</figcaption>}
+          {props.title && <figcaption className="text-sm font-medium wrap-anywhere">{props.title}</figcaption>}
           {chart}
         </figure>
       )
@@ -391,7 +411,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             {props.options.map((option, index) => (
               <div key={option} className="flex items-center gap-2">
                 <RadioGroupItem id={`${id}-${index}`} value={option} />
-                <Label htmlFor={`${id}-${index}`} className="font-normal">
+                <Label htmlFor={`${id}-${index}`} className="font-normal wrap-anywhere">
                   {option}
                 </Label>
               </div>
@@ -418,7 +438,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
                     )
                   }
                 />
-                <Label htmlFor={`${id}-${index}`} className="font-normal">
+                <Label htmlFor={`${id}-${index}`} className="font-normal wrap-anywhere">
                   {option}
                 </Label>
               </div>
