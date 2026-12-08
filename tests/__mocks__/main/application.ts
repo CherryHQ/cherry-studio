@@ -4,9 +4,9 @@ import { dirname, resolve } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import { vi } from 'vitest'
 
+import type { CliConfigTarget } from '@shared/cliConfig'
 import type { NotificationRecord, TaskResultNotificationInput } from '@shared/data/types/notification'
 import type { NotificationSource } from '@shared/types/notification'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { mockAttachmentPresenceService } from './AttachmentPresenceService'
 import { MockMainCacheServiceExport } from './CacheService'

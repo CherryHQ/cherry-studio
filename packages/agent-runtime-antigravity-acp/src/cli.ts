@@ -3,6 +3,8 @@ import type { CliInstaller } from '@cherrystudio/agent-runtime/cli'
 
 export const antigravityCli = {
   id: 'antigravity-acp',
+  legacyCliId: 'antigravity-cli',
+  modelSupport: { endpoints: ['google-generate-content'], providerPolicy: 'gemini-with-aggregators' },
   permissionMode: {
     bypassArgs: ['acp', '--dangerously-skip-permissions'],
     values: {
