@@ -1,3 +1,4 @@
+import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -99,6 +100,77 @@ afterEach(() => {
 })
 
 describe('providerToAiSdkConfig — builder dispatch matrix', () => {
+  it('sends the selected Cysuo Messages key as Bearer, without x-api-key', async () => {
+    const provider = makeProvider({
+      id: 'cysuo',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+          adapterFamily: 'anthropic',
+          baseUrl: 'https://api.cysuo.com/v1'
+        }
+      }
+    })
+    const model = makeModel({
+      id: 'cysuo::claude-test',
+      providerId: 'cysuo',
+      apiModelId: 'claude-test',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+    const config = await providerToAiSdkConfig(provider, model, { apiKeyOverride: 'sk-cysuo-selected' })
+    const settings = config.providerSettings as Parameters<typeof createAnthropic>[0]
+    expect(config.providerId).toBe('anthropic')
+    expect(settings?.authToken).toBe('sk-cysuo-selected')
+    expect(settings?.apiKey).toBeUndefined()
+
+    let requestHeaders: Headers | undefined
+    await createAnthropic({
+      ...settings,
+      fetch: async (_input, init) => {
+        requestHeaders = new Headers(init?.headers)
+        return new Response(
+          JSON.stringify({
+            id: 'msg_test',
+            type: 'message',
+            role: 'assistant',
+            model: 'claude-test',
+            content: [{ type: 'text', text: 'ok' }],
+            stop_reason: 'end_turn',
+            usage: { input_tokens: 1, output_tokens: 1 }
+          }),
+          { headers: { 'content-type': 'application/json' } }
+        )
+      }
+    })('claude-test').doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+      maxOutputTokens: 128
+    })
+
+    expect(requestHeaders?.get('authorization')).toBe('Bearer sk-cysuo-selected')
+    expect(requestHeaders?.has('x-api-key')).toBe(false)
+
+    const chatProvider = makeProvider({
+      id: 'cysuo',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.cysuo.com/v1'
+        }
+      }
+    })
+    const chatModel = makeModel({
+      id: 'cysuo::deepseek-v4-pro',
+      providerId: 'cysuo',
+      apiModelId: 'deepseek-v4-pro',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    const chatConfig = await providerToAiSdkConfig(chatProvider, chatModel, { apiKeyOverride: 'sk-cysuo-selected' })
+    expect(chatConfig.providerId).toBe('openai-compatible')
+    expect((chatConfig.providerSettings as Record<string, unknown>).apiKey).toBe('sk-cysuo-selected')
+    expect((chatConfig.providerSettings as Record<string, unknown>).authToken).toBeUndefined()
+  })
+
   it.each([ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])(
     'passes managed Cherry Cloud %s models to its credential-free transport',
     async (endpointType) => {

@@ -22,6 +22,26 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships Cysuo with live model discovery and all three chat endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('cysuo')
+
+    expect(provider).toMatchObject({
+      name: 'Cysuo',
+      availableInEditions: ['global', 'cn'],
+      modelListSource: 'api',
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.cysuo.com/v1',
+          modelsApiUrls: { default: 'https://api.cysuo.com/v1/models' }
+        },
+        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://api.cysuo.com/v1' },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://api.cysuo.com/v1' }
+      }
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 

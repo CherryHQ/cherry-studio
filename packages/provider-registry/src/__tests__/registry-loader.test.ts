@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { RegistryLoader } from '../registry-loader'
+import type { ProviderModelOverride } from '../schemas/provider-models'
 
 let dir: string
 const write = (file: string, data: unknown) => {
@@ -68,6 +69,63 @@ describe('RegistryLoader override index — duplicate canonical modelId', () => 
   it('both rows surface as distinct overrides for the provider', () => {
     const loader = newLoader([undated, dated])
     expect(loader.getOverridesForProvider('tokenhub')).toHaveLength(2)
+  })
+})
+
+describe('RegistryLoader provider-model fallbacks', () => {
+  const fallback: ProviderModelOverride = {
+    providerId: 'cysuo',
+    modelId: 'deepseek-v4-pro',
+    reasoningContracts: {
+      'openai-chat-completions': {
+        wire: { off: { operations: [{ target: 'thinking.type', value: { source: 'literal', value: 'disabled' } }] } }
+      }
+    }
+  }
+
+  const fallbackLoader = (overrides: unknown[]) =>
+    new RegistryLoader(
+      {
+        models: write('models.json', { version: '2026.01.01', models: [] }),
+        providers: write('providers.json', { version: '2026.01.01', providers: [] }),
+        providerModels: write('provider-models.json', { version: '2026.01.01', overrides })
+      },
+      { providerModelFallbacks: [fallback] }
+    )
+
+  it('restores an offer omitted by the remote snapshot', () => {
+    const loader = fallbackLoader([{ providerId: 'other', modelId: 'unrelated', name: 'Remote model' }])
+    expect(loader.getOverridesForProvider('cysuo')).toHaveLength(1)
+    expect(loader.findOverride('cysuo', 'deepseek-v4-pro')?.reasoningContracts).toEqual(fallback.reasoningContracts)
+    expect(loader.getOverridesForProvider('other')).toMatchObject([{ modelId: 'unrelated', name: 'Remote model' }])
+    expect(loader.getProviderModelsVersion()).toBe('2026.01.01')
+  })
+
+  it('fills a missing contract without replacing remote offer metadata', () => {
+    const loader = fallbackLoader([{ providerId: 'cysuo', modelId: 'deepseek-v4-pro', name: 'Remote name' }])
+    expect(loader.getOverridesForProvider('cysuo')).toHaveLength(1)
+    expect(loader.findOverride('cysuo', 'deepseek-v4-pro')).toMatchObject({
+      name: 'Remote name',
+      reasoningContracts: fallback.reasoningContracts
+    })
+  })
+
+  it('keeps the remote contract when both sources define the same endpoint', () => {
+    const remoteContract = {
+      support: { controls: [{ kind: 'effort', values: ['high'] }], supportedEfforts: ['high'] }
+    }
+    const loader = fallbackLoader([
+      {
+        providerId: 'cysuo',
+        modelId: 'deepseek-v4-pro',
+        name: 'Remote name',
+        reasoningContracts: { 'openai-chat-completions': remoteContract }
+      }
+    ])
+    expect(loader.getOverridesForProvider('cysuo')).toHaveLength(1)
+    expect(loader.findOverride('cysuo', 'deepseek-v4-pro')?.reasoningContracts?.['openai-chat-completions']).toEqual(
+      remoteContract
+    )
   })
 })
 

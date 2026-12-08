@@ -79,6 +79,8 @@ export interface RegistryPaths {
 export interface RegistryLoaderOptions {
   idleTtlMs?: number
   fallbacks?: Partial<RegistryCatalog>
+  /** Bundled offers and contracts used when a remote snapshot omits them. */
+  providerModelFallbacks?: readonly ProviderModelOverride[]
   onFallback?: (event: { file: RegistryFileName; path: string; error: unknown }) => void
   onDiskLoad?: (event: { file: RegistryFileName; path: string }) => void
 }
@@ -180,6 +182,22 @@ export class RegistryLoader {
       readProviderModelRegistry
     )
     this.providerModels = data.overrides?.slice() ?? []
+    for (const fallback of this.options.providerModelFallbacks ?? []) {
+      const apiModelId = fallback.apiModelId ?? fallback.modelId
+      const index = this.providerModels.findIndex(
+        (row) => row.providerId === fallback.providerId && (row.apiModelId ?? row.modelId) === apiModelId
+      )
+      if (index === -1) {
+        this.providerModels.push(fallback)
+      } else {
+        const current = this.providerModels[index]
+        this.providerModels[index] = {
+          ...current,
+          // A remote contract wins for the same endpoint; the bundle only fills gaps.
+          reasoningContracts: { ...fallback.reasoningContracts, ...current.reasoningContracts }
+        }
+      }
+    }
     this.providerModelsVersion = data.version
     this.overrideIndex = new ProviderModelIndex(this.providerModels)
     return this.providerModels

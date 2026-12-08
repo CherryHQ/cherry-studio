@@ -419,6 +419,22 @@ export async function resolveProviderAiSdkConfig(
       match: (p) => matchesPreset(p, SystemProviderIds.cherryin),
       build: withSelectedApiKey(buildCherryinConfig)
     },
+    // Cysuo documents Bearer auth for Messages. The Anthropic SDK sends x-api-key
+    // when given apiKey, so provide authToken without apiKey for this endpoint.
+    {
+      match: (p, id) => id === 'anthropic' && matchesPreset(p, 'cysuo'),
+      build: withSelectedApiKey(
+        (ctx): ProviderConfig<'anthropic'> => ({
+          providerId: 'anthropic',
+          endpoint: ctx.endpoint,
+          providerSettings: {
+            baseURL: ctx.baseConfig.baseURL,
+            authToken: ctx.baseConfig.apiKey,
+            ...buildCommonOptions(ctx)
+          }
+        })
+      )
+    },
     { match: (_, id) => id === 'newapi', build: withSelectedApiKey(buildNewApiConfig) },
     { match: (_, id) => id === 'aihubmix', build: withSelectedApiKey(buildAiHubMixConfig) },
     { match: (_, id) => id === 'dmxapi', build: withSelectedApiKey(buildDmxapiConfig) }
