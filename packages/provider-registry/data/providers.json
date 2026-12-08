@@ -2999,7 +2999,28 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Brocoding - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://brocod.ing/v1"
+        }
+      },
+      "id": "brocoding",
+      "metadata": {
+        "website": {
+          "apiKey": "https://brocod.ing/keys",
+          "docs": "https://brocod.ing/docs",
+          "models": "https://brocod.ing/models",
+          "official": "https://brocod.ing"
+        }
+      },
+      "name": "Brocoding"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "eb85b03744d1c113"
 }
