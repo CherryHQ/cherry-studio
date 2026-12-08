@@ -1812,7 +1812,7 @@ function AgentDetailsContent() {
         pendingDesktopControls={desktopControls?.pending}
         stopDesktopControl={desktopControls?.stopApp}
         contextUsage={
-          usage?.used ? (
+          usage?.used || unavailableReason ? (
             <AgentContextUsageSummary
               cost={cost}
               usage={usage}

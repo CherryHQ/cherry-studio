@@ -799,9 +799,12 @@ describe('AgentRightPane', () => {
     expect(screen.queryByRole('button', { name: 'agent.right_pane.info.context' })).not.toBeInTheDocument()
   })
 
-  it.each([{ tokens: 0, precision: 'reported' } as const, undefined])(
-    'shows context in session details only when used tokens are known (%j)',
-    async (used) => {
+  it.each([
+    { used: { tokens: 0, precision: 'reported' } as const, expectedText: '0%' },
+    { used: undefined, expectedText: 'agent.right_pane.info.context_details.unavailable_compacted' }
+  ])(
+    'shows context in session details when used tokens are zero or post-compaction ($used)',
+    async ({ used, expectedText }) => {
       MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY('session-a'), {
         result: {
           status: 'confirmed',
@@ -817,11 +820,30 @@ describe('AgentRightPane', () => {
 
       await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
-      const context = screen.queryByRole('button', { name: 'agent.right_pane.info.context' })
-      if (used) expect(context).toHaveTextContent('0%')
-      else expect(context).not.toBeInTheDocument()
+      const context = screen.getByRole('button', { name: 'agent.right_pane.info.context' })
+      expect(context).toHaveTextContent(expectedText)
     }
   )
+
+  it('shows unavailable reason in session details when context usage read fails without a retained reading', async () => {
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY('session-a'), {
+      result: {
+        status: 'unknown',
+        error: { operation: 'get-context-usage', code: 'runtime-error', message: 'boom' }
+      }
+    })
+    const user = userEvent.setup()
+    render(
+      <TestAgentRightPane sessionId="session-a" messages={[]} partsByMessageId={{}}>
+        <AgentRightPane.Shortcuts />
+      </TestAgentRightPane>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+
+    const context = screen.getByRole('button', { name: 'agent.right_pane.info.context' })
+    expect(context).toHaveTextContent('agent.right_pane.info.context_details.read_failed')
+  })
 
   it('shows numeric context usage and measurement timestamp in session details after a turn finishes', async () => {
     const user = userEvent.setup()
