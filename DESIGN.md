@@ -194,7 +194,8 @@ Keyboard focus uses two channels, both colored by `--ring`:
   do not remove the halo from a focusable control with `outline-none`.
 - **Border:** bordered controls change their border to the opaque `--ring` (`focus-visible:border-ring`), which
   carries the contrast. A state that owns the border, such as checked or invalid, may keep it; the halo still
-  marks focus.
+  marks focus. The switch has no border, so its track edge takes a 1px `inset-ring-ring` instead, which leaves the
+  thumb in place.
 - Borderless controls, such as filled and ghost buttons, tabs, and menu-list rows, keep their focus-visible fill,
   text, or underline change alongside the halo.
 - Text links, including link buttons and markdown links, show focus with an underline instead of the halo

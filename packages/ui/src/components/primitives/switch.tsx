@@ -13,7 +13,9 @@ const switchRootVariants = cva(
     'cs-switch cs-switch-root',
     'group peer relative inline-flex shrink-0 cursor-pointer items-center rounded-full shadow-xs transition-[background-color,box-shadow] duration-150 ease-out',
     'data-[state=checked]:bg-primary data-[state=unchecked]:bg-gray-500/20',
-    'disabled:cursor-not-allowed disabled:opacity-40'
+    'disabled:cursor-not-allowed disabled:opacity-40',
+    // The track has no border, so a 1px inset ring stands in for border-ring without moving the thumb.
+    'focus-visible:inset-ring-1 focus-visible:inset-ring-ring'
   ],
   {
     variants: {
