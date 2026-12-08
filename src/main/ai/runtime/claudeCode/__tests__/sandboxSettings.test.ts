@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -6,14 +6,13 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { resolveSandboxPolicy, type SandboxOverlay } from '@main/ai/toolApproval/sandboxPolicy'
+import { resolveSandboxPolicy, type SandboxOverlay, trustedSandboxPath } from '@main/ai/toolApproval/sandboxPolicy'
 
 import {
   assertSandboxSettingsUnchanged,
   checkClaudeCodeSandboxAvailability,
   sandboxEscapeGuidance,
-  toClaudeCodeSandboxSettings,
-  trustedSandboxPath
+  toClaudeCodeSandboxSettings
 } from '../sandboxSettings'
 
 const mocks = vi.hoisted(() => ({ isWin: false, isLinux: false }))
@@ -275,46 +274,6 @@ describe('checkClaudeCodeSandboxAvailability', () => {
 
     await expect(run({ FAKE_OUTPUT: status() })).resolves.toMatchObject({ available: false })
     await expect(readFile(record)).rejects.toThrow()
-  })
-})
-
-describe('trustedSandboxPath', () => {
-  let root: string
-  beforeAll(async () => {
-    root = await realpath(await mkdtemp(path.join(tmpdir(), 'cherry-sandbox-path-')))
-    await mkdir(path.join(root, 'workspace', 'bin'), { recursive: true })
-    await symlink(path.join(root, 'workspace'), path.join(root, 'linked'))
-    await mkdir(path.join(root, 'outside-bin'))
-    await symlink(path.join(root, 'outside-bin'), path.join(root, 'workspace', 'outward'))
-  })
-  afterAll(async () => {
-    await rm(root, { recursive: true, force: true })
-  })
-
-  // Catches a PATH entry the session can repoint, or one it can plant into, surviving the filter.
-  it('drops empty, relative and workspace entries, including links into or out of it and ones not created yet', async () => {
-    const workspace = path.join(root, 'workspace')
-    const entries = [
-      '',
-      '.',
-      'node_modules/.bin',
-      path.join(workspace, 'bin'),
-      path.join(root, 'linked', 'bin'),
-      path.join(root, 'linked', 'later', 'bin'),
-      path.join(workspace, 'outward'),
-      '/usr/local/bin',
-      '/usr/bin'
-    ]
-
-    await expect(trustedSandboxPath(entries.join(path.delimiter), [workspace])).resolves.toBe(
-      ['/usr/local/bin', '/usr/bin'].join(path.delimiter)
-    )
-  })
-
-  it('keeps a sibling whose name only starts with a root', async () => {
-    const sibling = path.join(root, 'workspace-tools')
-
-    await expect(trustedSandboxPath(sibling, [path.join(root, 'workspace')])).resolves.toBe(sibling)
   })
 })
 
