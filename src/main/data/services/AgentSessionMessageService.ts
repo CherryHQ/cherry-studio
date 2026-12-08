@@ -3639,6 +3639,7 @@ export class AgentSessionMessageService {
     targetAgentId?: string
     sessionName: string
     workspace: AgentSessionWorkspaceSource
+    environmentId?: string | null
     content: string
   }): { session: AgentSessionEntity; message: AgentSessionMessageEntity } {
     const content = input.content.trim()
@@ -3648,11 +3649,19 @@ export class AgentSessionMessageService {
     const message = withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
-          agentSessionService.createTx(tx, sessionId, {
-            agentId: input.targetAgentId ?? input.senderAgentId,
-            name: input.sessionName,
-            workspace: input.workspace
-          })
+          agentSessionService.createTx(
+            tx,
+            sessionId,
+            {
+              agentId: input.targetAgentId ?? input.senderAgentId,
+              name: input.sessionName,
+              workspace: input.workspace
+            },
+            'conversation',
+            Date.now(),
+            null,
+            input.environmentId ?? null
+          )
           return this.acceptSessionDeliveryTx(tx, {
             senderAgentId: input.senderAgentId,
             senderSessionId: input.senderSessionId,

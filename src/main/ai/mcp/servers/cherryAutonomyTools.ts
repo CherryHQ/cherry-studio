@@ -72,6 +72,7 @@ import {
   CRON_TOOL_NAME,
   NOTIFY_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import { JOB_ERROR_CODES, type Trigger } from '@shared/data/api/schemas/jobs'
 import { ChannelConfigSchema } from '@shared/data/types/channel'
@@ -561,17 +562,46 @@ function listSessionDeliveries(
   return { content: [{ type: 'text', text: JSON.stringify({ deliveries }) }] }
 }
 
+function activeEnvironmentId(
+  session: Pick<AgentSessionEntity, 'workspaceId' | 'environmentId' | 'environment'> | null | undefined,
+  expectedWorkspaceId: string
+): string | undefined {
+  if (!session?.environmentId || session.workspaceId !== expectedWorkspaceId) return undefined
+  if (session.environment && session.environment.releasedAt !== null) return undefined
+  return session.environmentId
+}
+
+function resolveInheritedCallerWorkspace(ctx: AutonomyToolsContext): {
+  workspace: AgentSessionWorkspaceSource
+  environmentId?: string
+} {
+  if (ctx.workspaceSource.type !== AGENT_WORKSPACE_TYPE.USER) {
+    return { workspace: ctx.workspaceSource }
+  }
+  const caller = agentSessionService.getById(ctx.sessionId)
+  const environmentId = activeEnvironmentId(caller, ctx.workspaceSource.workspaceId)
+  return {
+    workspace: ctx.workspaceSource,
+    ...(environmentId ? { environmentId } : {})
+  }
+}
+
 function resolveWorkspaceForNewSession(
   ctx: AutonomyToolsContext,
   targetAgentId: string | undefined
-): AgentSessionWorkspaceSource {
-  if (!targetAgentId || targetAgentId === ctx.agentId) return ctx.workspaceSource
+): { workspace: AgentSessionWorkspaceSource; environmentId?: string } {
+  if (!targetAgentId || targetAgentId === ctx.agentId) return resolveInheritedCallerWorkspace(ctx)
   // Match a human opening the target Agent: continue that Agent's own last workspace.
   const latest = agentSessionService.getLatestActive({ agentId: targetAgentId })
-  if (!latest) return ctx.workspaceSource
-  return latest.workspace.type === AGENT_WORKSPACE_TYPE.USER
-    ? { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: latest.workspaceId }
-    : { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+  if (!latest) return resolveInheritedCallerWorkspace(ctx)
+  if (latest.workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+    return { workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM } }
+  }
+  const environmentId = activeEnvironmentId(latest, latest.workspaceId)
+  return {
+    workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: latest.workspaceId },
+    ...(environmentId ? { environmentId } : {})
+  }
 }
 
 function delegateAgent(ctx: AutonomyToolsContext, args: z.output<typeof AgentDelegateInputSchema>): CallToolResult {
@@ -624,12 +654,14 @@ function createSession(ctx: AutonomyToolsContext, args: z.output<typeof SessionC
     }
   }
 
+  const { workspace, environmentId } = resolveWorkspaceForNewSession(ctx, targetAgentId)
   const created = application.get('AgentSessionDeliveryService').acceptWithNewSession({
     senderAgentId: ctx.agentId,
     senderSessionId: ctx.sessionId,
     sessionName: title,
-    workspace: resolveWorkspaceForNewSession(ctx, targetAgentId),
+    workspace,
     content,
+    ...(environmentId ? { environmentId } : {}),
     ...(targetAgentId ? { targetAgentId } : {})
   })
   return {
