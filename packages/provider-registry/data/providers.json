@@ -2999,7 +2999,31 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "API Store - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.apistore.cloud/v1",
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        }
+      },
+      "id": "apistore",
+      "metadata": {
+        "website": {
+          "apiKey": "https://apistore.cloud/keys",
+          "docs": "https://apistore.cloud/docs",
+          "models": "https://apistore.cloud/models",
+          "official": "https://apistore.cloud"
+        }
+      },
+      "name": "API Store"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "a59a1e73c2ade783"
 }

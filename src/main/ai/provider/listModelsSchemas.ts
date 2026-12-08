@@ -263,6 +263,22 @@ export const CommandCodeModelsResponseSchema = z.object({
   )
 })
 
+// === API Store (OpenAI-compatible; one catalog mixes chat, image and video models) ===
+
+export const APIStoreModelsResponseSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      name: z.string().optional(),
+      kind: z.string().optional(),
+      created: z.number().optional(),
+      owned_by: z.string().optional(),
+      context_length: z.number().nullable().optional(),
+      max_output_tokens: z.number().nullable().optional()
+    })
+  )
+})
+
 // === OVMS (OpenVINO Model Server) ===
 
 export const OVMSConfigResponseSchema = z.record(

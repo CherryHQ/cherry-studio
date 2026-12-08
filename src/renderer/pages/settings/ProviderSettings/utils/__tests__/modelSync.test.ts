@@ -79,6 +79,77 @@ describe('fetchResolvedProviderModels', () => {
     })
   })
 
+  it('keeps token limits the provider lists and fills the missing ones from the registry', async () => {
+    listModelsMock.mockResolvedValueOnce({
+      models: [
+        {
+          id: 'apistore::gemini-4-argon',
+          providerId: 'apistore',
+          apiModelId: 'gemini-4-argon',
+          name: 'Gemini 4 Argon',
+          contextWindow: 1_048_576,
+          maxOutputTokens: 65_536
+        },
+        // Lists no limits of its own, so the registry values apply.
+        { id: 'apistore::gpt-5.5', providerId: 'apistore', apiModelId: 'gpt-5.5', name: 'gpt-5.5' },
+        // Not in the registry at all: the listed limits are all there is.
+        {
+          id: 'apistore::catalog-only',
+          providerId: 'apistore',
+          apiModelId: 'catalog-only',
+          name: 'Catalog Only',
+          contextWindow: 200_000,
+          maxOutputTokens: 32_000
+        }
+      ]
+    })
+    dataApiGetMock.mockResolvedValueOnce([
+      {
+        id: 'apistore::gemini-4-argon',
+        providerId: 'apistore',
+        apiModelId: 'gemini-4-argon',
+        presetModelId: 'gemini-4-argon',
+        name: 'Gemini 4 Argon',
+        contextWindow: 2_000_000,
+        maxInputTokens: 1_900_000,
+        maxOutputTokens: 1_048_576
+      },
+      {
+        id: 'apistore::gpt-5.5',
+        providerId: 'apistore',
+        apiModelId: 'gpt-5.5',
+        presetModelId: 'gpt-5.5',
+        name: 'GPT-5.5',
+        contextWindow: 400_000,
+        maxOutputTokens: 128_000
+      }
+    ])
+
+    const { models } = await fetchResolvedProviderModels('apistore')
+
+    expect(models[0]).toMatchObject({
+      presetModelId: 'gemini-4-argon',
+      contextWindow: 1_048_576,
+      maxInputTokens: 1_900_000,
+      maxOutputTokens: 65_536
+    })
+    expect(models[1]).toMatchObject({ name: 'GPT-5.5', contextWindow: 400_000, maxOutputTokens: 128_000 })
+    expect(models[2]).toMatchObject({ contextWindow: 200_000, maxOutputTokens: 32_000 })
+    expect(models[2].presetModelId).toBeUndefined()
+
+    expect(toCreateModelDto('apistore', models[0])).toMatchObject({
+      modelId: 'gemini-4-argon',
+      contextWindow: 1_048_576,
+      maxInputTokens: 1_900_000,
+      maxOutputTokens: 65_536
+    })
+    expect(toCreateModelDto('apistore', models[2])).toMatchObject({
+      modelId: 'catalog-only',
+      contextWindow: 200_000,
+      maxOutputTokens: 32_000
+    })
+  })
+
   it('uses registry reasoning controls while preserving discovered thinking support', async () => {
     listModelsMock.mockResolvedValueOnce({
       models: [
@@ -318,6 +389,8 @@ describe('toCreateModelDto', () => {
     })
 
     expect(dto).not.toHaveProperty('contextWindow')
+    expect(dto).not.toHaveProperty('maxInputTokens')
+    expect(dto).not.toHaveProperty('maxOutputTokens')
   })
 
   it('keeps registry capabilities inherited for a preset-backed thinking model', () => {

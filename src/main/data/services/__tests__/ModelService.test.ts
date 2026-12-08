@@ -710,6 +710,75 @@ describe('ModelService.create', () => {
     expect(row.supportsStreaming).toBeNull()
   })
 
+  it('reloads a preset-backed model with the output cap its provider listed', async () => {
+    await dbh.db.insert(userProviderTable).values(providerRow('apistore', 'API Store'))
+
+    const registryData = {
+      presetModel: {
+        id: 'gemini-4-argon',
+        name: 'Gemini 4 Argon',
+        contextWindow: 1_048_576,
+        maxOutputTokens: 1_048_576
+      } as any,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    resolveModelMock.mockReturnValue(registryData)
+
+    // The create payload the model list builds: the window matches the registry, the cap does not.
+    modelService.create([
+      {
+        dto: {
+          providerId: 'apistore',
+          modelId: 'gemini-4-argon',
+          name: 'Gemini 4 Argon',
+          contextWindow: 1_048_576,
+          maxOutputTokens: 65_536
+        },
+        registryData
+      }
+    ])
+
+    const reloaded = modelService.getByKey('apistore', 'gemini-4-argon')
+    expect(reloaded.presetModelId).toBe('gemini-4-argon')
+    expect(reloaded.contextWindow).toBe(1_048_576)
+    expect(reloaded.maxOutputTokens).toBe(65_536)
+
+    const [row] = await dbh.db
+      .select()
+      .from(userModelTable)
+      .where(and(eq(userModelTable.providerId, 'apistore'), eq(userModelTable.modelId, 'gemini-4-argon')))
+
+    // Only the value that differs from the registry is stored.
+    expect(row.contextWindow).toBeNull()
+    expect(row.maxOutputTokens).toBe(65_536)
+  })
+
+  it('reloads a model the registry does not know with the limits its provider listed', async () => {
+    await dbh.db.insert(userProviderTable).values(providerRow('apistore', 'API Store'))
+
+    const registryData = { presetModel: null, registryOverride: null, reasoningProfile: OPENAI_CHAT_REASONING_PROFILE }
+    resolveModelMock.mockReturnValue(registryData)
+
+    modelService.create([
+      {
+        dto: {
+          providerId: 'apistore',
+          modelId: 'catalog-only',
+          name: 'Catalog Only',
+          contextWindow: 200_000,
+          maxOutputTokens: 32_000
+        },
+        registryData
+      }
+    ])
+
+    const reloaded = modelService.getByKey('apistore', 'catalog-only')
+    expect(reloaded.presetModelId).toBeNull()
+    expect(reloaded.contextWindow).toBe(200_000)
+    expect(reloaded.maxOutputTokens).toBe(32_000)
+  })
+
   it('uses DTO maxInputTokens over registry values during merge', async () => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
 
