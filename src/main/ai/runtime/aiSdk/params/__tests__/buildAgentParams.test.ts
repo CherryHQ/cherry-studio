@@ -13,9 +13,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { generateText as aiCoreGenerateText, resolveLanguageModel, streamText } from '@cherrystudio/ai-core'
+import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
   createUniqueModelId,
   ENDPOINT_TYPE,
@@ -26,6 +28,7 @@ import {
 } from '@shared/data/types/model'
 
 import { makeAssistant, makeModel, makeProvider } from '../../../../__tests__/fixtures'
+import type * as ProviderConfigModule from '../../../../provider/config'
 import { createDashScopeProvider } from '../../../../provider/custom/dashscope/dashscopeProvider'
 
 const CONVERSATION = { id: 'conversation-1', topicId: 'topic-1' }
@@ -40,14 +43,21 @@ import type { AgentOptions } from '../../loop/types'
 import { buildFallbackModels } from '../../retry/buildFallbackModels'
 import { createRetryableWrap } from '../../retry/createRetryableWrap'
 
-const { preferenceGetMock, resolveProviderAiSdkConfigMock, listMcpServers, listMcpTools, getMcpInstructions } =
-  vi.hoisted(() => ({
-    preferenceGetMock: vi.fn(),
-    resolveProviderAiSdkConfigMock: vi.fn(),
-    listMcpServers: vi.fn(),
-    listMcpTools: vi.fn(),
-    getMcpInstructions: vi.fn()
-  }))
+const {
+  preferenceGetMock,
+  resolveProviderAiSdkConfigMock,
+  listMcpServers,
+  listMcpTools,
+  getMcpInstructions,
+  oauthAuthenticatedFetchMock
+} = vi.hoisted(() => ({
+  preferenceGetMock: vi.fn(),
+  resolveProviderAiSdkConfigMock: vi.fn(),
+  listMcpServers: vi.fn(),
+  listMcpTools: vi.fn(),
+  getMcpInstructions: vi.fn(),
+  oauthAuthenticatedFetchMock: vi.fn()
+}))
 
 vi.mock('../../../../provider/config', () => ({
   resolveProviderAiSdkConfig: resolveProviderAiSdkConfigMock
@@ -64,6 +74,7 @@ vi.mock('@application', () => ({
       if (name === 'McpRuntimeService')
         return { getConnectedServerCapabilities: () => undefined, getConnectedServerInstructions: getMcpInstructions }
       if (name === 'McpCatalogService') return { listTools: listMcpTools }
+      if (name === 'OAuthRuntimeService') return { authenticatedFetch: oauthAuthenticatedFetchMock }
       throw new Error(`unexpected service: ${name}`)
     }
   }
@@ -81,6 +92,7 @@ beforeEach(() => {
   preferenceGetMock.mockReturnValue(null)
   listMcpServers.mockReturnValue({ items: [] })
   getMcpInstructions.mockReturnValue(undefined)
+  oauthAuthenticatedFetchMock.mockReset()
 })
 
 it('keeps custom wire parameters with the selected provider model on an A → B → A switch', async () => {
@@ -3141,6 +3153,93 @@ describe('buildAgentParams — Responses instructions delivery', () => {
       expect(rawBody).toBe(baselineRawBody)
     }
   )
+
+  it.each([
+    [
+      'gpt-6.2-sol',
+      '{"model":"gpt-6.2-sol","input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"STABLE","include":["reasoning.encrypted_content"],"reasoning":{"summary":"auto"}}'
+    ],
+    [
+      'gpt-6.2-astra',
+      '{"model":"gpt-6.2-astra","input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"STABLE","include":["reasoning.encrypted_content"],"reasoning":{"summary":"auto"}}'
+    ],
+    [
+      'gpt-6-astra',
+      '{"model":"gpt-6-astra","input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"STABLE","include":["reasoning.encrypted_content"],"reasoning":{"summary":"auto"}}'
+    ]
+  ])('keeps the signed-in OpenAI Codex %s Responses body byte-for-byte', async (apiModelId, baselineRawBody) => {
+    const { resolveProviderAiSdkConfig: actualResolveProviderAiSdkConfig } =
+      await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+
+    const codexPreset = providerRegistryService.getProviderPreset(OPENAI_CODEX_PROVIDER_ID, [
+      'endpointConfigs',
+      'models'
+    ])
+    const model = codexPreset.models?.find((entry) => entry.apiModelId === apiModelId)
+    expect(model).toBeDefined()
+    resolveProviderAiSdkConfigMock.mockImplementationOnce(actualResolveProviderAiSdkConfig)
+
+    const provider = makeProvider({
+      id: OPENAI_CODEX_PROVIDER_ID,
+      presetProviderId: OPENAI_CODEX_PROVIDER_ID,
+      authType: 'oauth',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: codexPreset.endpointConfigs ?? undefined
+    })
+
+    let capturedUrl = ''
+    let capturedRawBody = ''
+    let capturedHeaders = new Headers()
+    oauthAuthenticatedFetchMock.mockImplementationOnce(async (_providerId, buildRequest) => {
+      const builtRequest = buildRequest({ accessToken: 'codex-token', accountId: 'acct-1' })
+      capturedUrl = String(builtRequest.input)
+      capturedRawBody = String(builtRequest.init?.body)
+      capturedHeaders = new Headers(builtRequest.init?.headers)
+      return Response.json({
+        id: 'response',
+        created_at: 0,
+        model: apiModelId,
+        output: [],
+        usage: { input_tokens: 100, output_tokens: 10 }
+      })
+    })
+
+    const built = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model: model!,
+      assistant: makeAssistant({ prompt: 'STABLE' })
+    })
+    const resolvedModel = await resolveLanguageModel<AppProviderSettingsMap>(
+      built.sdkConfig.providerId,
+      built.sdkConfig.providerSettings,
+      built.sdkConfig.modelId,
+      built.plugins
+    )
+    await generateText({
+      model: resolvedModel,
+      system: built.system,
+      messages: firstTurn,
+      providerOptions: built.options.providerOptions,
+      tools: built.tools,
+      maxRetries: built.options.maxRetries
+    })
+
+    expect(built.sdkConfig.providerId).toBe('openai')
+    expect(built.sdkConfig.modelId).toBe(apiModelId)
+    expect(built.credentialReceipt).toEqual({ attribution: 'auth', method: 'oauth' })
+    expect(oauthAuthenticatedFetchMock).toHaveBeenCalledTimes(1)
+    expect(oauthAuthenticatedFetchMock.mock.calls[0]?.[0]).toBe(OPENAI_CODEX_PROVIDER_ID)
+    expect(capturedUrl).toBe('https://chatgpt.com/backend-api/codex/responses')
+    expect(capturedHeaders.get('Authorization')).toBe('Bearer codex-token')
+    expect(capturedHeaders.get('chatgpt-account-id')).toBe('acct-1')
+    expect(capturedRawBody).toBe(baselineRawBody)
+    expect(built.options.providerOptions?.openai).toMatchObject({
+      instructions: 'STABLE',
+      systemMessageMode: 'remove'
+    })
+  })
 })
 
 /**
@@ -3336,6 +3435,18 @@ describe('applyResponsesInstructions', () => {
   ])('uses the expected GPT-6.2 instructions delivery for %s', (providerId, expected) => {
     const options = optionsWith()
     applyResponsesInstructions(options, 'SYS', ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', { ...target, providerId })
+    expect(options.providerOptions?.openai).toEqual(expected)
+  })
+
+  it.each([
+    [OPENAI_CODEX_PROVIDER_ID, legacyOptions],
+    ['openai', developerOptions]
+  ])('uses the expected GPT-6.2 instructions delivery for actualProviderId %s', (actualProviderId, expected) => {
+    const options = optionsWith()
+    applyResponsesInstructions(options, 'SYS', ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', {
+      ...target,
+      actualProviderId
+    })
     expect(options.providerOptions?.openai).toEqual(expected)
   })
 

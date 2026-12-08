@@ -24,6 +24,7 @@ import {
 } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
 import type { WebSearchCapability } from '@shared/data/preference/preferenceTypes'
+import { isCodexProviderId } from '@shared/data/presets/codex'
 import {
   type Assistant,
   DEFAULT_ASSISTANT_SETTINGS,
@@ -385,6 +386,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   if (request.contextOwner !== 'caller') {
     applyResponsesInstructions(options, system, endpointType, sdkConfig.providerOptionsKey, {
       providerId: sdkConfig.providerId,
+      actualProviderId: provider.id,
       modelId: sdkConfig.modelId,
       utilityTask: request.utilityTask
     })
@@ -430,6 +432,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
 
 export interface ResponsesInstructionsTarget {
   providerId?: string
+  actualProviderId?: string
   modelId?: string
   utilityTask?: boolean
 }
@@ -454,6 +457,7 @@ function isGpt62OrLaterModel(modelId: string): boolean {
 
 function usesDeveloperMessageForResponsesInstructions(target: ResponsesInstructionsTarget | undefined): boolean {
   if (!target || target.utilityTask) return false
+  if (target.actualProviderId && isCodexProviderId(target.actualProviderId)) return false
   if (!target.providerId || !OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS.has(target.providerId)) return false
   return Boolean(target.modelId && isGpt62OrLaterModel(target.modelId))
 }
