@@ -5923,6 +5923,7 @@
   "settings.models.check.failed": "Selhalo",
   "settings.models.check.failed_to_start": "Kontrolu modelů se nepodařilo spustit",
   "settings.models.check.filter_failed": "Selhalo",
+  "settings.models.check.filter_succeeded": "Úspěšné",
   "settings.models.check.generation_output_audio": "zvuk",
   "settings.models.check.generation_output_image": "obrázek",
   "settings.models.check.generation_output_video": "video",

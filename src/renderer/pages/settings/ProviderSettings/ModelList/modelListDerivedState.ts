@@ -36,13 +36,14 @@ export const MODEL_LIST_CAPABILITY_FILTERS = [
 ] as const
 
 export type ModelListCapabilityFilter = (typeof MODEL_LIST_CAPABILITY_FILTERS)[number]
-export type ModelListFilter = ModelListCapabilityFilter | 'failed'
+export type ModelListFilter = ModelListCapabilityFilter | 'succeeded' | 'failed'
 export type ModelListCapabilityCounts = Record<ModelListCapabilityFilter, number>
 
 export type ModelListDerivedState = {
   filteredModels: Model[]
   capabilityOptions: readonly ModelListCapabilityFilter[]
   capabilityModelCounts: ModelListCapabilityCounts
+  succeededModelCount: number
   failedModelCount: number
   duplicateModelNames: Set<string>
   modelCount: number
@@ -54,6 +55,7 @@ type CalculateModelListDerivedStateInput = {
   models: Model[]
   searchText: string
   selectedFilter: ModelListFilter
+  succeededModelIds: ReadonlySet<string>
   failedModelIds: ReadonlySet<string>
 }
 
@@ -183,20 +185,22 @@ export const calculateModelListDerivedState = ({
   models,
   searchText,
   selectedFilter,
+  succeededModelIds,
   failedModelIds
 }: CalculateModelListDerivedStateInput): ModelListDerivedState => {
   const searchedModels = applyModelFilters(models, searchText, 'all')
-  const capabilityFilteredModels =
-    selectedFilter === 'failed' ? searchedModels : applyModelFilters(searchedModels, '', selectedFilter)
   const filteredModels =
     selectedFilter === 'failed'
-      ? capabilityFilteredModels.filter((model) => failedModelIds.has(model.id))
-      : capabilityFilteredModels
+      ? searchedModels.filter((model) => failedModelIds.has(model.id))
+      : selectedFilter === 'succeeded'
+        ? searchedModels.filter((model) => succeededModelIds.has(model.id))
+        : applyModelFilters(searchedModels, '', selectedFilter)
 
   return {
     filteredModels,
     capabilityOptions: MODEL_LIST_CAPABILITY_FILTERS,
     capabilityModelCounts: getCapabilityModelCounts(searchedModels),
+    succeededModelCount: searchedModels.filter((model) => succeededModelIds.has(model.id)).length,
     failedModelCount: searchedModels.filter((model) => failedModelIds.has(model.id)).length,
     duplicateModelNames: getDuplicateProviderSettingModelNames(models),
     modelCount: filteredModels.length,
