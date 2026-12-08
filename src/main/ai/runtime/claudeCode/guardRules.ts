@@ -15,6 +15,7 @@
 
 import path from 'node:path'
 
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
 import {
@@ -33,6 +34,7 @@ import {
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
 import type { GuardHit, ToolGuardContext, ToolGuardRule } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@main/ai/toolApproval/userDataSqliteGuard'
+import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import { imageExts } from '@shared/utils/file'
@@ -198,6 +200,13 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     },
     effect: 'deny',
     reason: 'Agent browser control is disabled in Browser settings.'
+  },
+  {
+    id: 'gen-ui-subagent',
+    bypassBehavior: 'enforce',
+    match: { when: (ctx) => (ctx.fromSubagent && isGenUiToolName(ctx.toolName) ? {} : null) },
+    effect: 'deny',
+    reason: GEN_UI_SUBAGENT_DENIAL
   },
   {
     id: 'disabled-tool',

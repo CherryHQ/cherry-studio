@@ -7,8 +7,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { application } from '@application'
 import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behavior'
 import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
-import type { JsonValue } from '@cherrystudio/agent-runtime'
+import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
+import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import type { AgentRuntimeEvent } from '../types'
@@ -95,6 +96,7 @@ function buildGate(
     ...overrides
   }
   let gate: GateHandlers
+  let root: ThreadId | undefined
   let sequence = 0
   const calls = new Map<string, string>()
   const setup = (async () => {
@@ -110,6 +112,7 @@ function buildGate(
     })
     const interactions = createPiInteractionPorts({
       input: { sessionId: 's1', agentId: 'agent', modelId: 'test::model' },
+      root: () => root!,
       approval: context,
       toolCallIdentity: async (call) => ({ toolCallId: calls.get(call.key)! }),
       emit: (event) => {
@@ -131,10 +134,12 @@ function buildGate(
           { ...host, ...interactions }
         )
     })
-    return { fake, thread: await fake.createThread() }
+    root = await fake.createThread()
+    return { fake, root, child: await fake.createThread() }
   })()
-  const handler = async (event: ToolEvent, ctx: { signal?: AbortSignal }) => {
-    const { fake, thread } = await setup
+  const handler = async (event: ToolEvent, ctx: { signal?: AbortSignal; child?: boolean }) => {
+    const { fake, ...threads } = await setup
+    const thread = ctx.child ? threads.child : threads.root
     const key = callKeyOf(String(++sequence))
     calls.set(key, event.toolCallId)
     const result = await fake.withCall(thread, (ports) =>
@@ -215,6 +220,18 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       expect(emitted).toHaveLength(0)
     }
   )
+
+  // Catches a child task drawing UI that its parent, which reads only the child's final text, never sees.
+  it('blocks render_ui from a child task and leaves it to the session', async () => {
+    const tool = 'mcp__cherry_tools__render_ui'
+    const { handler, emitted } = buildGate({ autoApprovedTools: new Set([tool]) })
+    await expect(handler(toolEvent(tool, {}), { child: true })).resolves.toEqual({
+      block: true,
+      reason: GEN_UI_SUBAGENT_DENIAL
+    })
+    await expect(handler(toolEvent(tool, {}), extCtx)).resolves.toBeUndefined()
+    expect(emitted).toHaveLength(0)
+  })
 
   it('rejects an approval whose root mode changed while waiting', async () => {
     let mode: AgentPermissionMode = 'auto'

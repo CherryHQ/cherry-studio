@@ -647,6 +647,9 @@ importers:
       '@cherrystudio/file-preview':
         specifier: workspace:*
         version: link:packages/file-preview
+      '@cherrystudio/gen-ui-protocol':
+        specifier: workspace:*
+        version: link:packages/gen-ui-protocol
       '@cherrystudio/openai':
         specifier: 6.15.0
         version: 6.15.0(ws@8.23.1)(zod@4.6.6)

@@ -344,6 +344,33 @@ describe('projectLiveMessageParts', () => {
   })
 })
 
+describe('render_ui parts', () => {
+  const genUiParts = (toolName: string, state: string) =>
+    entries([
+      { type: 'text', text: 'Here are the options.' },
+      { type: 'dynamic-tool', toolCallId: 'search', toolName: 'web_search', state: 'output-available' },
+      { type: 'dynamic-tool', toolCallId: 'ui', toolName, state }
+    ])
+
+  // Catches the UI folded into the collapsed tool history, where the user never sees it.
+  it.each(['render_ui', 'mcp__cherry-tools__render_ui', 'mcp__cherry_tools__render_ui'])(
+    'keeps %s in the answer while it streams and after it completes',
+    (toolName) => {
+      expect(indexes(inlineEntries(projectLiveMessageParts(genUiParts(toolName, 'input-streaming'))))).toContain(2)
+      const completed = projectCompletedMessageParts(genUiParts(toolName, 'output-available'))
+      expect(indexes(inlineEntries(completed.items))).toContain(2)
+      expect(indexes(historyEntries(completed.items))).toContain(1)
+      expect(indexes(historyEntries(completed.items))).not.toContain(2)
+    }
+  )
+
+  it('leaves a failed call with the other tool calls', () => {
+    const completed = projectCompletedMessageParts(genUiParts('render_ui', 'output-error'))
+    expect(indexes(historyEntries(completed.items))).toEqual(expect.arrayContaining([1, 2]))
+    expect(indexes(inlineEntries(completed.items))).not.toContain(2)
+  })
+})
+
 describe('findOpenTextTailIndex', () => {
   it('selects only the final text/code tail while ignoring trailing hidden markers', () => {
     expect(

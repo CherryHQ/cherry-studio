@@ -14,7 +14,7 @@ export interface ChartTheme {
 const COLOR_TOKENS = {
   background: '--background',
   border: '--border',
-  colors: ['--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5'],
+  colors: ['--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5', '--chart-6', '--chart-7', '--chart-8'],
   foregroundTertiary: '--foreground-tertiary',
   muted: '--muted',
   mutedForeground: '--muted-foreground',
