@@ -37,12 +37,13 @@ function safeText(value: unknown, limit: number): string | undefined {
 
 /**
  * A status from the error text only when the text states it as one (`503: ...`, `429 null`, `HTTP 502`,
- * `status code 500`). A bare number in prose ("exceeds the limit by 500 tokens") is not status evidence.
+ * `status code 500`, `API error (401)`). A bare number in prose ("exceeds the limit by 500 tokens") is not status evidence.
  */
 function explicitHttpStatus(text: string): number | undefined {
   const leading = /^\s*(?:API Error:\s*)?([45]\d\d)(?::|\s+(?:null|undefined|\[object Object\])\b)/i.exec(text)
   const labelled = /\b(?:http|status(?:\s*code)?)\s*[:=]?\s*([45]\d\d)\b/i.exec(text)
-  const match = leading ?? labelled
+  const parenthesized = /\b(?:Request rejected|API error) \(([45]\d\d)\)/i.exec(text)
+  const match = leading ?? labelled ?? parenthesized
   return match ? Number(match[1]) : undefined
 }
 
