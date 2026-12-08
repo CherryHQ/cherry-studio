@@ -431,7 +431,17 @@ describe('LocalModelsSection', () => {
   it('groups cards by what they are for and drops a group this platform cannot run', async () => {
     const chat = 'qwen3.5-4b-q4_k_m'
     mockRequest.mockImplementation(async (route) => {
-      if (route === 'local_model.list') return { models: [...LISTED_MODELS.models, { id: chat, capability: 'llm' }] }
+      if (route === 'local_model.list') {
+        return {
+          host: HOST,
+          models: [
+            ...LISTED_MODELS.models,
+            { id: 'funasr-nano-int8', capability: 'asr' },
+            { id: 'kokoro-multi-lang-v1.1', capability: 'tts' },
+            { id: chat, capability: 'llm' }
+          ]
+        }
+      }
       return undefined
     })
     publishLocalModelStatus(chat, { status: 'unsupported', percent: 0 })
@@ -439,9 +449,21 @@ describe('LocalModelsSection', () => {
     render(<LocalModelsSection />)
 
     const tabs = within(await screen.findByRole('radiogroup'))
-    expect(tabs.getByRole('radio', { name: /group\.embedding/ })).toBeInTheDocument()
-    expect(tabs.getByRole('radio', { name: /group\.ocr/ })).toBeInTheDocument()
+    expect(tabs.getAllByRole('radio').map((tab) => tab.textContent?.replace(/\d+$/, ''))).toEqual([
+      'common.all',
+      'settings.dependencies.localModels.category.llm',
+      'settings.dependencies.localModels.category.embedding',
+      'settings.dependencies.localModels.category.ocr',
+      'settings.dependencies.localModels.category.audio'
+    ])
     expect(screen.getByRole('heading', { name: 'settings.dependencies.localModels.group.support' })).toBeInTheDocument()
+    // Speech recognition and synthesis share the audio tab, each card still saying which it is.
+    await userEvent.click(tabs.getByRole('radio', { name: /category\.audio/ }))
+    const audio = screen.getAllByRole('listitem').map((card) => card.textContent)
+    expect(audio).toHaveLength(2)
+    expect(audio.some((text) => text?.includes('settings.dependencies.localModels.group.asr'))).toBe(true)
+    expect(audio.some((text) => text?.includes('settings.dependencies.localModels.group.tts'))).toBe(true)
+    await userEvent.click(tabs.getByRole('radio', { name: /^common\.all/ }))
     // A chat model this platform cannot run is tucked away, not offered as a download.
     expect(screen.queryByText('settings.dependencies.localModels.fit.not_recommended')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.showIncompatible' }))

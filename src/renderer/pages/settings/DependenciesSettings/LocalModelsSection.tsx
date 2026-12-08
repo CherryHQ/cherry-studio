@@ -67,7 +67,6 @@ import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
-  LOCAL_MODEL_CAPABILITIES,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
   type LocalModelBundleId,
@@ -85,6 +84,17 @@ const GROUP_TITLE_KEYS = {
   tts: 'settings.dependencies.localModels.group.tts',
   llm: 'settings.dependencies.localModels.group.llm'
 } as const satisfies Record<LocalModelCapability, string>
+
+/** The page's tabs: speech recognition and synthesis share one audio tab. */
+const CATEGORY_LABEL_KEYS = {
+  llm: 'settings.dependencies.localModels.category.llm',
+  embedding: 'settings.dependencies.localModels.category.embedding',
+  ocr: 'settings.dependencies.localModels.category.ocr',
+  audio: 'settings.dependencies.localModels.category.audio'
+} as const
+type Category = keyof typeof CATEGORY_LABEL_KEYS
+const categoryOf = (capability: LocalModelCapability): Category =>
+  capability === 'asr' || capability === 'tts' ? 'audio' : capability
 
 /** Spec AC1: each fit keeps its icon and label; the Badge variant carries the tone. */
 const FIT_BADGES = {
@@ -247,7 +257,7 @@ const MODEL_CARDS = {
 type ListedModels = OutputFor<'local_model.list'>
 type ListedModel = ListedModels['models'][number]
 type Host = ListedModels['host']
-type CapabilityTab = 'all' | LocalModelCapability
+type CategoryTab = 'all' | Category
 type StatusFilter = 'all' | 'downloaded' | 'notDownloaded'
 
 /**
@@ -705,7 +715,7 @@ const LocalModelsSection: FC = () => {
   const [accelerationSupported, setAccelerationSupported] = useState(false)
   const [models, setModels] = useState<ListedModel[]>([])
   const [host, setHost] = useState<Host>()
-  const [tab, setTab] = useState<CapabilityTab>('all')
+  const [tab, setTab] = useState<CategoryTab>('all')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [query, setQuery] = useState('')
   const [showIncompatible, setShowIncompatible] = useState(false)
@@ -743,12 +753,12 @@ const LocalModelsSection: FC = () => {
   const available = models
     .filter((model) => model.capability === 'llm' || statusOf(model.id) !== 'unsupported')
     .sort((a, b) => (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity))
-  // Chat comes first: it is what most people open this page for.
-  const capabilities = (['llm', ...LOCAL_MODEL_CAPABILITIES.filter((c) => c !== 'llm')] as const).filter((capability) =>
-    available.some((model) => model.capability === capability)
+  // Language models come first: they are what most people open this page for.
+  const categories = (Object.keys(CATEGORY_LABEL_KEYS) as Category[]).filter((category) =>
+    available.some((model) => categoryOf(model.capability) === category)
   )
-  const activeTab = tab === 'all' || capabilities.includes(tab) ? tab : 'all'
-  const inTab = available.filter((model) => activeTab === 'all' || model.capability === activeTab)
+  const activeTab = tab === 'all' || categories.includes(tab) ? tab : 'all'
+  const inTab = available.filter((model) => activeTab === 'all' || categoryOf(model.capability) === activeTab)
   const isDownloaded = (model: ListedModel) => statusOf(model.id) === 'ready'
   const incompatible = (model: ListedModel) =>
     model.capability === 'llm' &&
@@ -793,7 +803,7 @@ const LocalModelsSection: FC = () => {
       <ModelCard
         key={model.id}
         {...model}
-        showCapability={activeTab === 'all'}
+        showCapability={activeTab === 'all' || activeTab === 'audio'}
         onCreateAgent={(modelId) => {
           // One wizard at a time: a download finishing meanwhile only reports that it is ready.
           if (agentModel) {
@@ -871,7 +881,7 @@ const LocalModelsSection: FC = () => {
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-2">
-            <SegmentedControl<CapabilityTab>
+            <SegmentedControl<CategoryTab>
               size="sm"
               value={activeTab}
               onValueChange={setTab}
@@ -885,13 +895,13 @@ const LocalModelsSection: FC = () => {
                     </>
                   )
                 },
-                ...capabilities.map((capability) => ({
-                  value: capability,
+                ...categories.map((category) => ({
+                  value: category,
                   label: (
                     <>
-                      {t(GROUP_TITLE_KEYS[capability])}
+                      {t(CATEGORY_LABEL_KEYS[category])}
                       <span className="ml-1 text-foreground-tertiary tabular-nums">
-                        {available.filter((model) => model.capability === capability).length}
+                        {available.filter((model) => categoryOf(model.capability) === category).length}
                       </span>
                     </>
                   )
