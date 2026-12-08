@@ -57,7 +57,7 @@ export const SHARED_ARTIFACTS = {
   },
   'llama-server': {
     id: 'llama-server',
-    version: 'b12892',
+    version: '0.0.12892',
     minimumMacOS: '13.3',
     installDirKey: 'feature.llama_server.binary',
     platforms: llamaServerRelease,
@@ -205,12 +205,9 @@ export const SHARED_ARTIFACTS = {
         supportFiles: ['onnxruntime_providers_shared.dll', 'onnxruntime.dll', 'sherpa-onnx-c-api.dll']
       },
       'win32-arm64': {
-        packageName: 'cherry-sherpa-onnx-win-arm64',
-        tarballUrls: [
-          `https://github.com/${sherpaRuntimeRelease.repository}/releases/download/${sherpaRuntimeRelease.tag}/${sherpaRuntimeRelease.asset}`
-        ],
+        packageName: sherpaRuntimeRelease.packageName,
         tarballSha256: sherpaRuntimeRelease.sha256,
-        tarballPrefix: 'runtime/',
+        tarballPrefix: 'package/',
         installSubdir: '2.0.3/win32/arm64',
         entryFile: 'sherpa-onnx.node',
         supportFiles: [

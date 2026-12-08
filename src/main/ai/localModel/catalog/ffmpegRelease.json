@@ -1,39 +1,30 @@
 {
   "linux-x64": {
-    "packageName": "jellyfin-ffmpeg",
-    "tarballUrls": [
-      "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_linux64-gpl.tar.xz"
-    ],
-    "tarballSha256": "1df84d04c4322902dba81c290508cdf3d89524d210b9fe03154bea6c4e3bfbb6",
-    "downloadBytes": 60657368,
+    "packageName": "@cherrystudio/ffmpeg-linux-x64",
+    "tarballSha256": "94f295dd3e858373053e6a0a8b4c611deb72b445545c2f81f52e8c9e69d488f7",
+    "downloadBytes": 85543364,
     "installedBytes": 219615920,
-    "tarballPrefix": "",
+    "tarballPrefix": "package/",
     "installSubdir": "8.1.3-2/linux-x64",
     "entryFile": "ffmpeg",
     "supportFiles": ["ffprobe"]
   },
   "darwin-arm64": {
-    "packageName": "jellyfin-ffmpeg",
-    "tarballUrls": [
-      "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_macarm64-gpl.tar.xz"
-    ],
-    "tarballSha256": "d898cc819e7c4e9219d6410ddbdaada0838f14bec6ff89e283639915394cb43f",
-    "downloadBytes": 32904768,
+    "packageName": "@cherrystudio/ffmpeg-darwin-arm64",
+    "tarballSha256": "bbcb8b760a5b57cbf14206bab86a309e8233f00d42e61133a9ac5631bcfdfe23",
+    "downloadBytes": 52076526,
     "installedBytes": 114356080,
-    "tarballPrefix": "",
+    "tarballPrefix": "package/",
     "installSubdir": "8.1.3-2/darwin-arm64",
     "entryFile": "ffmpeg",
     "supportFiles": ["ffprobe"]
   },
   "win32-x64": {
-    "packageName": "jellyfin-ffmpeg",
-    "tarballUrls": [
-      "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_win64-clang-gpl.zip"
-    ],
-    "tarballSha256": "b65dd5011a80b5abec08bd559489cf188217238c8e38b5bf553504c974f5694d",
-    "downloadBytes": 68466554,
+    "packageName": "@cherrystudio/ffmpeg-win32-x64",
+    "tarballSha256": "6b623c804fb0c43b701dee53bc69c457b5763d839b5156b10c61f3d52981903e",
+    "downloadBytes": 69880891,
     "installedBytes": 185777664,
-    "tarballPrefix": "",
+    "tarballPrefix": "package/",
     "installSubdir": "8.1.3-2/win32-x64",
     "entryFile": "ffmpeg.exe",
     "supportFiles": ["ffprobe.exe"]
