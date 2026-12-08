@@ -115,10 +115,11 @@ as another *installed* bundle still requires it.
 ships nothing there, so every bundle requiring it reads as `unsupported` rather than
 offering a download that could only fail. Each entry pins its npm package and tarball digest
 and lists the files extracted for that target. `onnxruntime-node` selects a platform subtree
-from one package and has no Intel Mac build; sherpa-onnx uses one npm package per platform,
-except Windows ARM64, which downloads a checksum-pinned runtime from the independent
-`CherryHQ/sherpa-onnx` releases. Its tag, archive name, and checksum live in
-`catalog/sherpaRuntimeRelease.json`.
+from one package and has no Intel Mac build; `sherpa-onnx` uses one npm package per platform
+(including Windows ARM64 via `@cherrystudio/sherpa-onnx-win32-arm64`, pinned in
+`catalog/sherpaRuntimeRelease.json`), and `llama-server` and `ffmpeg` likewise ship platform
+packages under `@cherrystudio/*`, resolving across `npmmirror` / `npmjs` (and any user
+`npmRegistry` override).
 
 ### Obtaining a checksum
 
@@ -135,19 +136,23 @@ digest and catalog-level provenance together form the auditable acquisition reco
 
 ## Acquisition
 
-The IPC boundary supplies a lazy egress-region resolver. `BundleInstaller` first registers
-the cancellable attempt, then resolves it once into a China-first or global-first preference
-and converts that preference into explicit model-source and registry orders. Storage and
-acquisition never depend on `RegionService` or geography.
+The boundary resolves the download source preference once per attempt into `china-first` or
+`global-first` via `resolveDownloadSourcePreference()` (falling back to local timezone when IP
+geolocation is unreachable) and reads any user-configured `githubMirror` / `npmRegistry` overrides
+from `feature.binary.install_settings`, preserving default mirrors as fallbacks.
 
 One path is then used by model files and runtime tarballs alike:
 
-1. **Mirror fallback** (`withMirrorFallback`) — try each mirror in region order.
-2. **Stream and verify** (`streamToFileVerified`) — hash while the bytes stream by.
-3. **Atomic install** — write `${dest}.tmp-<uuid>`, rename only after the digest matches.
-   A writer that is aborted unlinks its own tmp file; one that dies with the process cannot,
-   so `LocalModelService` cancels in-flight downloads and waits for in-flight removals in
-   `onStop()`, and sweeps leftover partials from every bundle directory in `onInit()`.
+1. **Speed probe** (`rankMirrorsBySpeed`) — multi-source files (`>= 4 MiB`) probe initial chunk
+   throughput concurrently across mirrors before starting the full download.
+2. **Mirror fallback** (`withMirrorFallback`) — try each mirror in ranked/region order.
+3. **Stream and verify** (`streamToFileVerified`) — single-stream downloads use a 30s stall timeout
+   so hung connections trigger mirror fallback, and write `${dest}.tmp-<uuid>` atomically after the
+   digest matches; large files (`>= 16 MiB`) use concurrent HTTP `Range` downloads into deterministic
+   `${dest}.part` + `${dest}.part.json` files so cancellations, mirror switches, and restarts resume
+   already-completed chunks, while `sha256` mismatch or `ENOSPC` deletes the partial files.
+   `LocalModelService` cancels in-flight downloads and waits for in-flight removals in `onStop()`,
+   and sweeps leftover `.tmp-` files (plus `.part*` only for already-installed files) in `onInit()`.
 
 Two properties are worth stating because they are easy to break:
 
