@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { relayOriginSchema } from '@cherrystudio/remote-protocol'
 import {
   Button,
+  ControlRow,
   Field,
   FieldError,
   FieldLabel,
@@ -189,10 +190,9 @@ export function RemoteRelaySettings({
               if (value === 'lan' || value === 'relay') onCustomPath(value)
             }}>
             {(['lan', 'relay'] as const).map((value) => (
-              <label key={value} className="flex cursor-pointer items-center gap-2 text-sm">
-                <RadioGroupItem value={value} />
+              <ControlRow key={value} control={<RadioGroupItem value={value} />}>
                 {t(value === 'lan' ? 'deviceConnections.lan.title' : 'deviceConnections.setup.self_hosted')}
-              </label>
+              </ControlRow>
             ))}
           </RadioGroup>
         </fieldset>

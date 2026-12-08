@@ -17,6 +17,7 @@ import { Alert } from '@cherrystudio/ui/components/primitives/alert'
 import { Badge } from '@cherrystudio/ui/components/primitives/badge'
 import { Button } from '@cherrystudio/ui/components/primitives/button'
 import { Checkbox } from '@cherrystudio/ui/components/primitives/checkbox'
+import { ControlRow } from '@cherrystudio/ui/components/primitives/control-row'
 import { Input } from '@cherrystudio/ui/components/primitives/input'
 import { Label } from '@cherrystudio/ui/components/primitives/label'
 import { Progress } from '@cherrystudio/ui/components/primitives/progress'
@@ -409,12 +410,11 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             aria-labelledby={props.label ? `${id}-label` : undefined}
             className={props.direction === 'horizontal' ? 'flex flex-wrap gap-4' : 'grid gap-2'}>
             {props.options.map((option, index) => (
-              <div key={option} className="flex items-center gap-2">
-                <RadioGroupItem id={`${id}-${index}`} value={option} />
+              <ControlRow key={option} as="div" control={<RadioGroupItem id={`${id}-${index}`} value={option} />}>
                 <Label htmlFor={`${id}-${index}`} className="font-normal wrap-anywhere">
                   {option}
                 </Label>
-              </div>
+              </ControlRow>
             ))}
           </RadioGroup>
         </FieldShell>
@@ -427,21 +427,25 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
         <FieldShell label={props.label} required={props.required} labelId={`${id}-label`}>
           <div role="group" aria-labelledby={props.label ? `${id}-label` : undefined} className="grid gap-2">
             {props.options.map((option, index) => (
-              <div key={option} className="flex items-center gap-2">
-                <Checkbox
-                  id={`${id}-${index}`}
-                  checked={value.includes(option)}
-                  disabled={!interactive}
-                  onCheckedChange={(checked) =>
-                    setValue(
-                      props.options.filter((item) => (item === option ? checked === true : value.includes(item)))
-                    )
-                  }
-                />
+              <ControlRow
+                key={option}
+                as="div"
+                control={
+                  <Checkbox
+                    id={`${id}-${index}`}
+                    checked={value.includes(option)}
+                    disabled={!interactive}
+                    onCheckedChange={(checked) =>
+                      setValue(
+                        props.options.filter((item) => (item === option ? checked === true : value.includes(item)))
+                      )
+                    }
+                  />
+                }>
                 <Label htmlFor={`${id}-${index}`} className="font-normal wrap-anywhere">
                   {option}
                 </Label>
-              </div>
+              </ControlRow>
             ))}
           </div>
         </FieldShell>

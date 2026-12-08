@@ -15,6 +15,7 @@ import {
   AccordionContent,
   Button,
   Checkbox,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -536,23 +537,25 @@ const DeviceConnectionsSettings: FC = () => {
             <div className="flex flex-col gap-2">
               {claim.capabilities.map((capability) => (
                 <div key={capability}>
-                  <label className="flex items-center gap-2 text-sm">
-                    <Checkbox
-                      aria-describedby={
-                        capability === 'configuration' ? `configuration-hint-${claim.claimId}` : undefined
-                      }
-                      checked={selected.includes(capability)}
-                      onCheckedChange={(checked) =>
-                        setSelectedCapabilities((current) => ({
-                          ...current,
-                          [claim.claimId]: claim.capabilities.filter((value) =>
-                            value === capability ? checked === true : selected.includes(value)
-                          )
-                        }))
-                      }
-                    />
+                  <ControlRow
+                    control={
+                      <Checkbox
+                        aria-describedby={
+                          capability === 'configuration' ? `configuration-hint-${claim.claimId}` : undefined
+                        }
+                        checked={selected.includes(capability)}
+                        onCheckedChange={(checked) =>
+                          setSelectedCapabilities((current) => ({
+                            ...current,
+                            [claim.claimId]: claim.capabilities.filter((value) =>
+                              value === capability ? checked === true : selected.includes(value)
+                            )
+                          }))
+                        }
+                      />
+                    }>
                     {t(CAPABILITY_LABEL[capability])}
-                  </label>
+                  </ControlRow>
                   {capability === 'configuration' && (
                     <p id={`configuration-hint-${claim.claimId}`} className="mt-1 ps-6 text-xs text-muted-foreground">
                       {t('deviceConnections.capabilities.configuration_hint')}
