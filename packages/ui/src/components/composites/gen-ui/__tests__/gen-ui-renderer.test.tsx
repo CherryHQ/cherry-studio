@@ -52,6 +52,36 @@ describe('GenUiRenderer', () => {
     expect(screen.getByRole('button', { name: 'Plan my trip' })).toBeTruthy()
   })
 
+  it('selects the last of 12 tabs by mouse and keyboard', async () => {
+    const user = userEvent.setup()
+    const tabNumbers = Array.from({ length: 12 }, (_, index) => index + 1)
+    renderUi({
+      elements: [
+        { id: 'tabs', type: 'Tabs', props: {}, children: tabNumbers.map((number) => `tab-${number}`) },
+        ...tabNumbers.flatMap((number) => [
+          { id: `tab-${number}`, type: 'Tab', props: { label: `Tab ${number}` }, children: [`panel-${number}`] },
+          { id: `panel-${number}`, type: 'Text', props: { text: `Panel ${number}` } }
+        ])
+      ]
+    })
+
+    const firstTab = screen.getByRole('tab', { name: 'Tab 1', selected: true })
+    const lastTab = screen.getByRole('tab', { name: 'Tab 12' })
+    expect(screen.getByRole('tabpanel', { name: 'Tab 1' }).textContent).toBe('Panel 1')
+
+    await user.click(lastTab)
+    expect(lastTab.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tabpanel', { name: 'Tab 12' }).textContent).toBe('Panel 12')
+
+    await user.click(firstTab)
+    expect(firstTab.getAttribute('aria-selected')).toBe('true')
+    for (let step = 0; step < 11; step++) {
+      await user.keyboard('{ArrowRight}')
+    }
+    expect(await screen.findByRole('tab', { name: 'Tab 12', selected: true })).toBe(lastTab)
+    expect(screen.getByRole('tabpanel', { name: 'Tab 12' }).textContent).toBe('Panel 12')
+  })
+
   it('shows the fallback until an element can render', () => {
     renderUi({ elements: [{ id: 'a', type: 'Te' }] }, { fallback: <p>Loading</p> })
     expect(screen.getByText('Loading')).toBeTruthy()

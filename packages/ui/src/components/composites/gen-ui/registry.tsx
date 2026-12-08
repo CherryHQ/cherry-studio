@@ -195,14 +195,16 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     Tabs: ({ props, children }) => {
       const panels = Children.toArray(children)
       return (
-        <Tabs defaultValue="0">
-          <TabsList>
-            {props.labels.map((label, index) => (
-              <TabsTrigger key={index} value={String(index)}>
-                {label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+        <Tabs defaultValue="0" className="max-w-full min-w-0">
+          <div className="overflow-x-auto">
+            <TabsList className="flex">
+              {props.labels.map((label, index) => (
+                <TabsTrigger key={index} value={String(index)}>
+                  {label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
           {props.labels.map((_, index) => (
             <TabsContent key={index} value={String(index)}>
               {panels[index]}
