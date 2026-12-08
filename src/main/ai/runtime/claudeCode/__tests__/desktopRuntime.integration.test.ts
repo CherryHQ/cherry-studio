@@ -4,7 +4,7 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { startup, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, startup, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -23,19 +23,22 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
+import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
-import { savedChildView } from '@main/ai/agentSession/childArchive'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { bindNativeInput } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { isMac } from '@main/core/platform'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { ClaudeFeed } from '../../../../../../packages/agent-runtime-claude-code/src/observation'
@@ -102,7 +105,7 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1'
       }
     },
-    settings: {},
+    settings: { mcpServers: options.mcpServers },
     sdkModelId: 'claude-sonnet-4-6',
     connectionConfig: {
       rebuildSignature: 'native-test',
@@ -175,8 +178,7 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
   return { ...test, sessionId, input, connect, events, wait, nativeInputs }
 }
 
-it('continues product history and keeps SDK background notifications in one Main reply', async () => {
-  const test = await desktop()
+function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
   const agentId = randomUUID()
   const modelId = 'native-test::claude-sonnet-4-6'
   dbh.db.insert(userProviderTable).values({ providerId: 'native-test', name: 'Test', orderKey: 'a0' }).run()
@@ -224,6 +226,12 @@ it('continues product history and keeps SDK background notifications in one Main
     runtimeDriverRegistry.clearForTest()
     BaseService.resetInstances()
   })
+  return { agentId, modelId, service, unexpected } as const
+}
+
+it('continues product history and keeps SDK background notifications in one Main reply', async () => {
+  const test = await desktop()
+  const { agentId, modelId, service, unexpected } = setupBackgroundReply(test)
   test.input('Remember historical mango')
   const historical = messages.saveMessage({
     sessionId: test.sessionId,
@@ -312,7 +320,171 @@ it('continues product history and keeps SDK background notifications in one Main
   ).toEqual(['Delegated reviews', 'First review received', 'Final combined summary'])
   expect(service.isSessionBusy(test.sessionId)).toBe(false)
   expect(unexpected).toEqual([])
+  expect(mockMainLoggerService.warn).not.toHaveBeenCalledWith(
+    'Background result attribution is unknown',
+    expect.anything()
+  )
 }, 30000)
+
+it('settles the original Main reply when the CLI background wake is rejected', async () => {
+  const test = await desktop()
+  const { agentId, modelId, service, unexpected } = setupBackgroundReply(test)
+  const user = test.input('Run a background review').message
+  const reply = messages.saveMessage({
+    sessionId: test.sessionId,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const handle = service.beginTurn({
+    sessionId: test.sessionId,
+    topicId: `agent-session:${test.sessionId}`,
+    agentId,
+    agentType: 'claude-code',
+    modelId,
+    assistantMessageId: reply.id,
+    userMessage: user,
+    headless: true
+  })
+  const source = service.openTurnStream({
+    sessionId: test.sessionId,
+    turnId: handle.turnId,
+    signal: handle.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const reading = pipeMessageStream(
+    source,
+    handle.abortController.signal,
+    { id: reply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  const request = await test.request()
+  const callId = 'toolu_rejected_review'
+  request.reply.block(spawnChild(callId, true))
+  request.reply.finish('tool_use')
+  const requests = [await test.request(), await test.request()]
+  const parent = requests.find((value) => JSON.stringify(value.body.messages).includes(`"tool_use_id":"${callId}"`))!
+  const child = requests.find((value) => value !== parent)!
+  parent.reply.block({ type: 'text', text: 'Delegated review' })
+  parent.reply.finish()
+  await expect.poll(() => test.nativeInputs.some((input) => input.outcome === 'completed')).toBe(true)
+  expect(service.isSessionBusy(test.sessionId)).toBe(true)
+
+  test.refuseRequests(400, { type: 'error', error: { type: 'invalid_request_error', message: 'Wake rejected' } })
+  child.reply.block({ type: 'text', text: 'Review complete' })
+  child.reply.finish()
+  const { threw, finalMessage } = await reading
+  expect(threw?.error).toMatchObject({ statusCode: 400, message: expect.stringContaining('Wake rejected') })
+  expect(finalMessage?.id).toBe(reply.id)
+  expect(finalMessage?.parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'Delegated review' }))
+  for (const listener of handle.listeners)
+    await listener.onError({ status: 'error', error: serializeError(threw!.error), finalMessage }, threw!.error)
+
+  const rows = dbh.db
+    .select()
+    .from(sessionMessagesTable)
+    .where(eq(sessionMessagesTable.sessionId, test.sessionId))
+    .all()
+    .filter((row) => row.role === 'assistant')
+  expect(rows.map((row) => row.id)).toEqual([reply.id])
+  const saved = messages.getSessionMessage(test.sessionId, reply.id)
+  expect(saved.status).toBe('error')
+  expect(saved.data.parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'Delegated review' }))
+  expect(saved.data.parts).toContainEqual(
+    expect.objectContaining({
+      type: 'data-error',
+      data: expect.objectContaining({ message: expect.stringContaining('Wake rejected') })
+    })
+  )
+  expect(service.isSessionBusy(test.sessionId)).toBe(false)
+  expect(unexpected).toEqual([])
+}, 30000)
+
+// The live CLI has to start with its sandbox on, which needs a host that can sandbox.
+it.runIf(isMac)('re-checks sandbox settings before each turn on a live connection', async () => {
+  const test = await desktop()
+  const request = await ports.build()
+  ports.build.mockResolvedValue({
+    ...request,
+    options: { ...request.options, sandbox: { enabled: true }, settingSources: ['project'] }
+  })
+  const connection = await test.connect()
+  const settingsFile = path.join(test.options.cwd, '.claude', 'settings.json')
+  await mkdir(path.dirname(settingsFile), { recursive: true })
+
+  await writeFile(settingsFile, JSON.stringify({ sandbox: { excludedCommands: ['gh *'] } }))
+  await expect(connection.send(test.input('Check the GitHub login'))).rejects.toThrow('projectSettings: sandbox')
+
+  await writeFile(settingsFile, JSON.stringify({}))
+  await expect(connection.send(test.input('List the workspace'))).resolves.toBeUndefined()
+})
+
+it.runIf(isMac)(
+  're-checks sandbox settings before a steer on a live turn and rejects a refused steer before dispatch',
+  async () => {
+    const test = await desktop()
+    const request = await ports.build()
+    ports.build.mockResolvedValue({ ...request, options: { ...request.options, sandbox: { enabled: true } } })
+    const connection = await test.connect()
+    await connection.send(test.input('Start the diagnosis'))
+    const active = await test.request()
+    const steer = (text: string) => {
+      const input = test.input(text)
+      bindNativeInput(test.sessionId, connection.contextId!, input.message)
+      return {
+        id: input.message.id,
+        result: connection.threadInput!.steer!.submit({
+          inputId: runtimeId(input.message.id),
+          ...input,
+          systemReminder: true
+        })
+      }
+    }
+
+    const accepted = steer('Use the revised requirement')
+    await expect(accepted.result).resolves.toMatchObject({ status: 'acknowledged' })
+    await expect
+      .poll(() =>
+        test.nativeInputs.some((state) => state.inputId === accepted.id && state.facts.includes('dispatch-started'))
+      )
+      .toBe(true)
+
+    const control = ClaudeOwner.prototype.control
+    using settings = vi.spyOn(ClaudeOwner.prototype, 'control')
+    const refusals = [
+      {
+        text: 'Steer under a changed policy tier',
+        reported: {
+          status: 'confirmed',
+          value: { effective: {}, sources: [{ source: 'policySettings', settings: { sandbox: { enabled: false } } }] }
+        },
+        evidence: 'policySettings: sandbox'
+      },
+      {
+        text: 'Steer with unreadable settings',
+        reported: {
+          status: 'unknown',
+          error: { operation: 'settings', code: 'native-error', message: 'Claude Code settings: native-error' }
+        },
+        evidence: 'did not report the settings it loaded'
+      }
+    ]
+    for (const { text, reported, evidence } of refusals) {
+      settings.mockImplementation(function (this: ClaudeOwner, ...args: Parameters<ClaudeOwner['control']>) {
+        return args[1] === 'settings' ? Promise.resolve(reported as never) : control.apply(this, args)
+      })
+      const refused = steer(text)
+
+      await expect(refused.result).resolves.toMatchObject({
+        status: 'rejected',
+        error: { code: 'not-dispatched', message: expect.stringContaining(evidence) }
+      })
+      expect(test.nativeInputs.some((state) => state.inputId === refused.id)).toBe(false)
+    }
+
+    active.reply.finish()
+  }
+)
 
 // A native priority input must roll the host only when consumed; the child owns its own stored output.
 it('joins native steer to the shared answer while keeping foreground child history independent', async () => {
@@ -780,9 +952,13 @@ it.each(['managed', 'external', 'failure', 'history'])(
 
 // Switching input ownership to the package must retain native images and tool-readable attachment paths.
 it('submits native image blocks and local document paths through the common owner', async () => {
-  const test = await desktop()
+  const test = await desktop({ mcpServers: { 'assistant-files': createSdkMcpServer({ name: 'assistant-files' }) } })
   const attachment = `${test.options.cwd}/details.txt`
   await writeFile(attachment, 'Local attachment')
+  const fileEntryId = randomUUID()
+  const managedPath = path.join(test.directory, `${fileEntryId}.txt`)
+  await writeFile(managedPath, 'Managed attachment')
+  MockApplicationUtils.setService('FileManager', { getPhysicalPath: () => managedPath })
   const image = (
     await sharp({ create: { width: 20, height: 20, channels: 3, background: '#123456' } })
       .png()
@@ -796,7 +972,25 @@ it('submits native image blocks and local document paths through the common owne
         status: 'success',
         data: {
           parts: [
-            { type: 'text', text: 'Inspect these attachments' },
+            {
+              type: 'text',
+              text: 'Inspect these attachments',
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [{ id: 'file:report', kind: 'file', label: 'report.txt', index: 0, textOffset: 0 }]
+                  }
+                }
+              }
+            },
+            {
+              type: 'file',
+              filename: 'report.txt',
+              mediaType: 'text/plain',
+              url: '',
+              providerMetadata: { cherry: { fileEntryId, fileTokenSourceId: 'report' } }
+            },
             { type: 'file', mediaType: 'image/png', url: `data:image/png;base64,${image}` },
             { type: 'file', mediaType: 'text/plain', filename: 'details.txt', url: pathToFileURL(attachment).href }
           ]
@@ -817,6 +1011,7 @@ it('submits native image blocks and local document paths through the common owne
     })
   )
   expect(sentText).toContain('Inspect these attachments')
+  expect(sentText).toContain(`"report.txt" (handle: ${createAssistantFileAttachmentHandle(fileEntryId)})`)
   request.reply.block({ type: 'text', text: 'Attachments received' })
   request.reply.finish()
   await test.wait('turn-complete')
@@ -859,12 +1054,12 @@ it.each(['rejected', 'unsupported', 'unknown'] as const)(
 it('creates a reserved empty Claude branch and reopens it after its first answer', async () => {
   const test = await desktop()
   const original = prepareClaudeBranch(test.sessionId, test.configDir)
-  contexts.bindContext(original.id, original.nativeThreadId!)
+  contexts.activateContext(original.id, original.nativeThreadId!, { supersedeSession: false })
   const edited = test.input('Edited first request')
   const nativeId = randomUUID()
   dbh.db.transaction((tx) => {
-    reserveClaudeBranchTx(tx, test.sessionId, edited.message.id, nativeId)
-    messages.setEditRuntimeTx(tx, test.sessionId, edited.message.id, nativeId)
+    const reserved = reserveClaudeBranchTx(tx, test.sessionId, edited.message.id, nativeId)
+    messages.stampMessageContextTx(tx, test.sessionId, [edited.message.id], reserved.id)
   })
   const request = await ports.build()
   ports.build.mockImplementation(async (_sessionId: string, resume?: string | null) => ({
@@ -880,7 +1075,7 @@ it('creates a reserved empty Claude branch and reopens it after its first answer
   await connection.closeForEdit!()
   expect(messages.getLastRuntimeResumeToken(test.sessionId, edited.message.id)).toBe(nativeId)
   const selected = prepareClaudeBranch(test.sessionId, test.configDir)
-  expect(selected).toMatchObject({ nativeThreadId: nativeId, bindingState: 'bound' })
+  expect(selected).toMatchObject({ nativeThreadId: nativeId, status: 'active' })
   expect(contexts.context(original.id).nativeThreadId).toBe(original.nativeThreadId)
   test.events.length = 0
   const reopened = await test.connect(nativeId, edited.message.id)
@@ -899,11 +1094,11 @@ it.each(['missing archive', 'invalid token', 'missing binding'])(
     const token = failure === 'invalid token' ? 'invalid-session-id' : randomUUID()
     const previous = test.input('Remember the blue notebook')
     const original = prepareClaudeBranch(test.sessionId, test.configDir, token, previous.message.id)
-    if (failure === 'missing archive') contexts.bindContext(original.id, token)
+    if (failure === 'missing archive') contexts.activateContext(original.id, token, { supersedeSession: false })
     if (failure === 'missing binding') dbh.db.transaction((tx) => contexts.detachBranchTx(tx, original.id))
     const answer = messages.saveMessage({
       sessionId: test.sessionId,
-      runtimeResumeToken: token,
+      contextId: original.id,
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Notebook saved' }] } }
     })
     const request = await ports.build()
@@ -956,7 +1151,7 @@ it('reuses the original Claude archive with a stale hint or missing product bind
   const original = contexts.context(first.contextId!)
   const answer = messages.saveMessage({
     sessionId: test.sessionId,
-    runtimeResumeToken: original.nativeThreadId!,
+    contextId: original.id,
     message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Notebook saved' }] } }
   })
   const reopened = await test.connect('stale-token', answer.id)
@@ -965,11 +1160,13 @@ it('reuses the original Claude archive with a stale hint or missing product bind
   dbh.db.transaction((tx) => contexts.detachBranchTx(tx, original.id))
 
   const restored = await test.connect('stale-token', answer.id)
-  expect(contexts.context(restored.contextId!).nativeThreadId).toBe(original.nativeThreadId)
+  expect(restored.contextId).not.toBe(original.id)
+  expect(contexts.context(restored.contextId!).nativeThreadId).not.toBe(original.nativeThreadId)
   const next = test.input('What should you remember?')
-  expect(await readSessionHistory(test.sessionId, next.message.id, restored.contextId)).toBeUndefined()
+  const history = await readSessionHistory(test.sessionId, next.message.id, restored.contextId)
+  expect(history).toBeDefined()
   test.events.length = 0
-  await restored.send(next)
+  await restored.send({ ...next, context: history })
   const continuation = await test.request()
   expect(JSON.stringify(continuation.body.messages)).toContain('Remember the blue notebook')
   continuation.reply.block({ type: 'text', text: 'Context kept' })
@@ -1292,10 +1489,11 @@ it.each(['unmappable child', 'root compaction'] as const)(
 )
 
 // Committed sources use bare UUIDs; historical content cannot satisfy the current turn's salvage threshold.
-it.each(['current-answer', 'history-only', 'user-only'])(
+it.each(['current-answer', 'history-only', 'user-only', 'pending-background-result'])(
   'salvages only current assistant output after native JSON truncation (%s)',
   async (source) => {
     const historyOnly = source === 'history-only'
+    const pendingBackgroundResult = source === 'pending-background-result'
     const wire = wireProcess()
     const test = await desktop({ spawnClaudeCodeProcess: () => wire.process })
     const connection = await test.connect()
@@ -1350,7 +1548,10 @@ it.each(['current-answer', 'history-only', 'user-only'])(
       [
         {
           type: 'text',
-          text: source === 'current-answer' ? 'Current answer'.repeat(60) : 'Short current answer',
+          text:
+            source === 'current-answer' || pendingBackgroundResult
+              ? 'Current answer'.repeat(60)
+              : 'Short current answer',
           citations: null
         }
       ],
@@ -1363,6 +1564,16 @@ it.each(['current-answer', 'history-only', 'user-only'])(
     }
     wire.send(current)
     await test.wait('message-projection', (event) => event.projection.live.includes(current.uuid))
+    if (pendingBackgroundResult) {
+      wire.send({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        uuid: randomUUID(),
+        session_id: context.nativeThreadId!,
+        tasks: [{ task_id: 'child', run_id: 'run-1', task_type: 'local_agent', description: 'work' }]
+      })
+      await test.wait('background-tasks', (event) => event.tasks.some((task) => task.id === 'child'))
+    }
     const archiveDir = path.join(
       test.configDir,
       'projects',
@@ -1573,6 +1784,71 @@ it.each([
   },
   30000
 )
+
+it('re-evaluates pending tool approvals during reconcile while keeping AskUserQuestion pending', async () => {
+  const modelId = 'native-test::claude-sonnet-4-6'
+  const { permissionMode, allowDangerouslySkipPermissions } = createClaudeCodeQueryOptions({
+    modelId,
+    settings: { permissionMode: 'default' }
+  })
+  const test = await desktop({ permissionMode, allowDangerouslySkipPermissions, tools: ['Write'] })
+  const agentId = randomUUID()
+  dbh.db
+    .insert(agentTable)
+    .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+    .run()
+  const agent = agentService.getAgent(agentId)!
+  const snapshot = await createClaudeAgentToolPolicySnapshot({
+    ...agent,
+    configuration: { ...agent.configuration, permission_mode: 'default' }
+  })
+  const built = await ports.build()
+  built.settings.toolPolicySnapshot = snapshot
+  built.connectionConfig.live.toolPolicy.permissionMode = 'default'
+  const connection = await test.connect(undefined, undefined, true, { sessionId: test.sessionId, agentId, modelId })
+
+  const writeResolve = vi.fn()
+  const askResolve = vi.fn()
+  const { toolApprovalRegistry } = await import('@main/ai/toolApproval/ToolApprovalRegistry')
+  toolApprovalRegistry.register({
+    approvalId: 'claude-pending-write',
+    sessionId: test.sessionId,
+    toolCallId: 'tu-write',
+    toolName: 'Write',
+    originalInput: { file_path: 'a.txt', content: 'x' },
+    presentation: 'stream',
+    reevaluate: async () =>
+      snapshot.getPermissionMode() === 'bypassPermissions' ? { approved: true, reevaluated: true } : undefined,
+    resolve: writeResolve
+  })
+  toolApprovalRegistry.register({
+    approvalId: 'claude-pending-ask',
+    sessionId: test.sessionId,
+    toolCallId: 'tu-ask',
+    toolName: 'AskUserQuestion',
+    originalInput: { questions: [] },
+    presentation: 'stream',
+    resolve: askResolve
+  })
+
+  await connection.send(test.input('Wait for reconcile'))
+  await test.request()
+
+  const { live } = built.connectionConfig
+  ports.derive.mockResolvedValueOnce({
+    ok: true,
+    config: {
+      ...built.connectionConfig,
+      live: { ...live, toolPolicy: { ...live.toolPolicy, permissionMode: 'bypassPermissions' } }
+    }
+  })
+  expect(await connection.reconcile({ modelId })).toBe('patched')
+  expect(writeResolve).toHaveBeenCalledWith({ approved: true, reevaluated: true })
+  expect(askResolve).not.toHaveBeenCalled()
+  expect(toolApprovalRegistry.peek('claude-pending-write')).toBeUndefined()
+  expect(toolApprovalRegistry.peek('claude-pending-ask')).toBeDefined()
+  toolApprovalRegistry.abort(test.sessionId, 'test-cleanup')
+}, 30000)
 
 it('interrupts an active native request before retiring its owner and permits a new connection', async () => {
   const test = await desktop()

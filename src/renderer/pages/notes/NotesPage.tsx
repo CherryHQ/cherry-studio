@@ -20,6 +20,7 @@ import {
   addDir,
   addNote,
   delNode,
+  HiddenNoteNameError,
   projectNotesTree,
   renameNode as renameEntry,
   resolveNotesPath,
@@ -759,7 +760,8 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         logger.error('Failed to rename node:', error as Error)
         const exists = error instanceof Error && error.message.startsWith('Target name already exists')
         result = { ok: false, reason: exists ? 'exists' : 'failed' }
-        toast.error(exists ? t('notes.target_name_exists') : t('notes.rename_failed'))
+        if (error instanceof HiddenNoteNameError) toast.error(t('notes.rename_hidden_name'))
+        else toast.error(exists ? t('notes.target_name_exists') : t('notes.rename_failed'))
         failureReported = true
       } finally {
         try {
@@ -884,13 +886,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         const normalizedSourceParent = normalizePathValue(sourceParentPath)
         const normalizedTargetParent = normalizePathValue(targetParentPath)
 
-        const isManualReorder = position !== 'inside' && normalizedSourceParent === normalizedTargetParent
-
-        if (isManualReorder) {
-          // For manual reordering within the same parent, we can optimize by only updating the affected parent
-          setNotesTree((prev) =>
-            reorderTreeNodes(prev, sourceNodeId, targetNodeId, position === 'before' ? 'before' : 'after')
-          )
+        if (normalizedSourceParent === normalizedTargetParent) {
+          if (position !== 'inside') {
+            setNotesTree((prev) => reorderTreeNodes(prev, sourceNodeId, targetNodeId, position))
+          }
           return
         }
 

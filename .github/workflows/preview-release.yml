@@ -256,6 +256,7 @@ jobs:
       - name: Build Linux
         if: matrix.target.platform == 'linux'
         run: |
+          sudo apt-get update
           sudo apt-get install -y rpm libglib2.0-dev libgdk-pixbuf-2.0-dev libevdev-dev libxtst-dev libx11-dev libxfixes-dev libwayland-dev
           pnpm exec electron-builder --linux --${{ matrix.target.arch }} --publish never
         env:

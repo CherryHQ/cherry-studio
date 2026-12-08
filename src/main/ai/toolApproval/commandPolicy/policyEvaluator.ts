@@ -6,6 +6,7 @@ import bundledPolicy from './command-policy.json'
 import {
   type CommandAnalysis,
   type CommandDialect,
+  type CommandHeredoc,
   type CommandRange,
   type CommandRedirection,
   type ExecutableCommand,
@@ -326,6 +327,7 @@ export async function resolveInvocationCommands(
 ): Promise<{
   commands: CommandSemantics[]
   redirections: CommandRedirection[]
+  heredocs: CommandHeredoc[]
   complete: boolean
   hasPowerShellAssignment: boolean
 }> {
@@ -335,6 +337,7 @@ export async function resolveInvocationCommands(
   return {
     commands,
     redirections: analysis.redirections,
+    heredocs: analysis.heredocs,
     complete: analysis.diagnostics.length === 0,
     hasPowerShellAssignment: !!analysis.hasPowerShellAssignment
   }

@@ -321,7 +321,7 @@ export async function stageChatRecords(
       writers.set(record.archiveName, state)
     }
     state.bytes += record.bytes
-    if (!state.writer.write(record.data)) await once(state.writer, 'drain')
+    if (!state.writer.write(record.data)) await Promise.race([once(state.writer, 'drain'), state.completion])
   }
 
   try {

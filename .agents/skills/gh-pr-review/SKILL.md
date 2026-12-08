@@ -145,25 +145,13 @@ is prompt-free only after it has been granted:
 ## Validation after applied fixes
 
 Never run local lint, test, or format during a review that edited nothing.
-When fixes were applied, select the validation matching the changed surface,
-following `AGENTS.md` § Operational Rules ("Check what you changed, not the
-whole repo"), and report the results:
+For applied fixes, follow [Local validation](../../../AGENTS.md#local-validation)
+for scoped lint, formatting, tests, and docs checks. Report the commands and results.
 
-- Docs/markdown-only fixes — including this skill's own files — run
-  `pnpm docs:check`.
-- Use [verification](../verification/SKILL.md) for applied fixes and include the
-  evidence specified under `Verification` in the
-  [PR template](../../../.github/pull_request_template.md). Include the
-  applicable before/after comparisons in the fix report. If collection
-  is blocked, report the missing evidence and the blocker.
-- Code fixes run `pnpm lint` (which already ends with `pnpm format`, so never
-  invoke `format` again) plus the tests covering the change: a per-project
-  wrapper such as `pnpm test:main <file>` or `pnpm exec vitest run <file>`.
-  Never `pnpm test <path>` — that script chains several vitest invocations and
-  the path reaches only the last one.
-- Reserve the full `pnpm test` for a broad change whose affected tests cannot
-  be named, and use `pnpm test:lint` when the CI-equivalent lint gate matters
-  (`pnpm lint` tolerates oxlint warnings that CI denies).
+Use [verification](../verification/SKILL.md) and include the evidence specified
+under `Verification` in the [PR template](../../../.github/pull_request_template.md).
+Include applicable before/after comparisons in the fix report. If collection
+is blocked, report the missing evidence and the blocker.
 
 ## Route
 

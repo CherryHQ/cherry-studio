@@ -15,7 +15,7 @@ const RETRYABLE_WORKSPACE_ERROR_CODES = new Set(['EBUSY', 'EIO', 'EMFILE', 'ENFI
 const workspacePathProbes = new Map<string, Promise<PathStatus>>()
 function assertRelocationReady(cwd: string): void {
   if (agentWorkspaceStorageService.isRelocationBlocked(cwd)) {
-    throw new AgentSessionWorkspaceError(`System workspace relocation requires recovery: ${cwd}`)
+    throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.relocation_pending', { path: cwd }))
   }
 }
 
@@ -46,7 +46,9 @@ export async function prepareAgentSessionWorkspaceDirectory(session: AgentSessio
       break
     default: {
       const exhaustive: never = workspace.type
-      throw new AgentSessionWorkspaceError(`Unsupported workspace type: ${String(exhaustive)}`)
+      throw new AgentSessionWorkspaceError(
+        t('agent.session.workspace_status.unsupported_type', { type: String(exhaustive) })
+      )
     }
   }
   await assertAgentSessionWorkspaceDirectory(session.id, workspace.path)
@@ -57,7 +59,7 @@ async function ensureSystemWorkspaceDirectory(cwd: string): Promise<void> {
   const target = path.resolve(cwd)
   const relative = path.relative(root, target)
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
-    throw new AgentSessionWorkspaceError(`System workspace path is outside the managed workspace root: ${cwd}`)
+    throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.outside_root', { path: cwd }))
   }
   try {
     await ensureAgentStorageDirectory(root, target)

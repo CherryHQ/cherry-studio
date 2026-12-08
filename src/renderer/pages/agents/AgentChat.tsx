@@ -53,7 +53,7 @@ import { cn } from '@renderer/utils/style'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
-import { getLocalAgentProtocol } from '@shared/ai/localAgent'
+import { getLocalRuntimeCapabilities } from '@shared/ai/localAgent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
@@ -722,15 +722,17 @@ const AgentChatSessionCenter = ({
   const { t } = useTranslation()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
   const localRuntime = activeAgent?.type === 'local' ? activeAgent.localRuntime : undefined
-  const protocol = localRuntime && getLocalAgentProtocol(localPresetId)
-  const checkLocalRestore = !!onStartNewTaskConversation && (protocol === 'acp' || protocol === 'cursor')
+  const localCapabilities = localRuntime ? getLocalRuntimeCapabilities(localPresetId) : undefined
+  const checkLocalRestore = !!onStartNewTaskConversation && localCapabilities?.supportsSessionRestoreCheck === true
   const historyOnly = checkLocalRestore && localRestoreUnavailable === true
   const checkingRestore = checkLocalRestore && localRestoreUnavailable === undefined
   const tabId = useCurrentTabId()
   const isActiveTab = useIsActiveTab()
   const sessionId = session.id
   const workspacePath = session.workspace?.path
-  const usesAcpLease = localRuntime?.enabled === true && protocol === 'acp'
+  const { sendMessage } = runtime
+  const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
+  const usesSessionLease = localRuntime?.enabled === true && localCapabilities?.requiresActiveSessionLease === true
   const canActivateRuntime =
     (!tabId || isActiveTab) &&
     !onStartNewTaskConversation &&
@@ -742,7 +744,7 @@ const AgentChatSessionCenter = ({
   useEffect(() => {
     if (!canActivateRuntime || !agentId || !workspacePath) return
     let active = true
-    const activate = usesAcpLease
+    const activate = usesSessionLease
       ? ipcApi.request('ai.local_agents.set_session_interactive', { sessionId, active: true })
       : ipcApi.request('ai.agent.session.commands', { sessionId, refresh: true })
     void activate.catch((error) => {
@@ -750,13 +752,13 @@ const AgentChatSessionCenter = ({
     })
     return () => {
       active = false
-      if (usesAcpLease) {
+      if (usesSessionLease) {
         void ipcApi.request('ai.local_agents.set_session_interactive', { sessionId, active: false }).catch((error) => {
-          logger.warn('Failed to leave active ACP session', { sessionId, error })
+          logger.warn('Failed to leave active local agent session', { sessionId, error })
         })
       }
     }
-  }, [agentId, canActivateRuntime, sessionId, usesAcpLease, workspacePath])
+  }, [agentId, canActivateRuntime, sessionId, usesSessionLease, workspacePath])
 
   const composer = (
     <div className="flex w-full flex-col">
@@ -825,6 +827,7 @@ const AgentChatSessionCenter = ({
       selectAllPagination={runtime.selectAllPagination}
       onOpenCitationsPanel={onOpenCitationsPanel}
       openDiagnosticReport={openDiagnosticReport}
+      sendMessage={sendText}
       getMessageSiblings={runtime.getMessageSiblings}
       setActiveBranch={runtime.setActiveBranch}
       deleteMessage={runtime.deleteMessage}

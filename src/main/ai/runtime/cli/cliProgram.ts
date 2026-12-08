@@ -29,7 +29,7 @@ type LaunchPurpose = 'session' | 'chat' | 'models' | 'account' | 'terminal-accou
 type CliCommand = { executable: string; args: string[]; env: Record<string, string> }
 export type PrepareCliCommand = (command: CliCommand) => Promise<CliCommand & { source: InstalledBinary['source'] }>
 
-type CliLaunchPolicy = CliModelBinding & {
+export type CliLaunchPolicy = CliModelBinding & {
   componentId?: string
   defaultEnv?(): Record<string, string>
   hostBinary?: AcpHostBinary
