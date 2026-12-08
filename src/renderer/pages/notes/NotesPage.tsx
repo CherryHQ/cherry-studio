@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import type { FC } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, type CodeEditorHandles, ConfirmDialog } from '@cherrystudio/ui'
@@ -31,6 +31,7 @@ import {
   findNode,
   findNodeByPath,
   findParent,
+  flattenTreeToFiles,
   normalizePathValue,
   reorderTreeNodes,
   updateTreeNode
@@ -65,6 +66,13 @@ interface NotesPageProps {
   onNoteOpened?: () => void
 }
 
+function pickFirstFile(
+  nodes: NotesTreeNode[],
+  predicate: (file: NotesTreeNode) => boolean = () => true
+): NotesTreeNode | undefined {
+  return nodes.find((n) => n.type === 'file' && predicate(n)) ?? flattenTreeToFiles(nodes).find(predicate)
+}
+
 const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const editorRef = useRef<RichEditorRef>(null)
   const codeEditorRef = useRef<CodeEditorHandles>(null)
@@ -76,8 +84,11 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const { noteByPath, patchNode, removePath, rewritePath } = useNote(notesPath)
 
   const [notesTree, setNotesTree] = useState<NotesTreeNode[]>([])
-  const [hasProjectedTree, setHasProjectedTree] = useState(false)
+  const [projectedDirectoryNotes, setProjectedDirectoryNotes] = useState<NotesTreeNode[] | null>(null)
+  const hasProjectedTree = projectedDirectoryNotes !== null
+  const lastSelectedPathRef = useRef<string | undefined>(undefined)
   const noteByPathRef = useRef(noteByPath)
+  const latestSelectionRef = useRef({ notesTree, notePath })
   const { activeNode } = useActiveNode(notesTree, activeFilePath)
 
   const noteFilePath = activeFilePath || activeNode?.externalPath
@@ -111,7 +122,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const [isComposing, setIsComposing] = useState(false)
   const isRenamingRef = useRef(false)
   const pendingMovedPathRef = useRef<string | undefined>(undefined)
-  const isCreatingNoteRef = useRef(false)
+  const [isCreatingNote, setIsCreatingNote] = useState(false)
   const pendingScrollRef = useRef<{ lineNumber: number; lineContent?: string } | null>(null)
 
   // `useDirectoryTree` owns the FS scan + chokidar watcher behind a single
@@ -134,14 +145,6 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     logger.error('Failed to load notes directory tree', treeError, { notesPath, treeId })
     toast.error(t('notes.tree_load_failed'))
   }, [treeError, notesPath, treeId, t])
-
-  const requestFileTransition = useCallback(
-    (transition: () => void) => {
-      // Keep the editor mounted until the input method has committed its text.
-      if (!isComposing) transition()
-    },
-    [isComposing]
-  )
 
   const mergeTreeState = useCallback((nodes: NotesTreeNode[]): NotesTreeNode[] => {
     return nodes.map((node) => {
@@ -170,12 +173,12 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   useEffect(() => {
     if (!directoryNotes) {
       setNotesTree([])
-      setHasProjectedTree(false)
+      setProjectedDirectoryNotes(null)
       return
     }
     const sorted = sortTree(directoryNotes, sortType)
     setNotesTree(mergeTreeState(sorted))
-    setHasProjectedTree(true)
+    setProjectedDirectoryNotes(directoryNotes)
   }, [directoryNotes, sortType, mergeTreeState])
 
   // Re-merge tree state when note metadata changes
@@ -185,6 +188,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
       setNotesTree((prev) => mergeTreeState(prev))
     }
   }, [mergeTreeState, noteByPath, notesTree.length])
+
+  useLayoutEffect(() => {
+    latestSelectionRef.current = { notesTree, notePath }
+  }, [notesTree, notePath])
 
   // Derived during render (not via an effect) so each keystroke costs one
   // render instead of two. The keystroke originates from the editor itself, so
@@ -315,38 +322,67 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const shouldRetainMissingDraft =
     hasProjectedTree && !isTreeLoading && Boolean(activeFilePath) && !activeNode && fileSession.isDirty
   const editorNodeId = activeNode?.id ?? (shouldRetainMissingDraft ? activeFilePath : undefined)
+  const isEditorComposing = Boolean(editorNodeId) && isComposing
 
-  // 处理树同步时的状态管理
+  useEffect(() => {
+    if (!editorNodeId && isComposing) setIsComposing(false)
+  }, [editorNodeId, isComposing])
+
+  const requestFileTransition = useCallback(
+    (transition: () => void): void => {
+      // Keep the editor mounted until the input method has committed its text.
+      if (!isEditorComposing) transition()
+    },
+    [isEditorComposing]
+  )
+
+  const isTreeReady = Boolean(directoryNotes) && projectedDirectoryNotes === directoryNotes && !isTreeLoading
+  const firstReadyFile = useMemo(() => (isTreeReady ? pickFirstFile(notesTree) : undefined), [isTreeReady, notesTree])
+
   useEffect(() => {
     if (pendingMovedPathRef.current === activeFilePath && (activeNode || fileSession.status === 'error')) {
       pendingMovedPathRef.current = undefined
     }
-    // 如果有activeFilePath但找不到对应节点，清空选择
-    // 但要排除正在同步树结构、重命名或创建笔记的情况，避免在这些操作中误清空
-    const shouldClearPath =
-      hasProjectedTree &&
-      !isTreeLoading &&
-      activeFilePath &&
-      !activeNode &&
-      !shouldRetainMissingDraft &&
-      pendingMovedPathRef.current !== activeFilePath &&
-      !isRenamingRef.current &&
-      !isCreatingNoteRef.current
+    if (!isTreeReady) {
+      return
+    }
+    if (activeNode) {
+      lastSelectedPathRef.current = activeNode.externalPath
+      return
+    }
+    // Keep the seed latch only while the last selected file is still projected
+    // so watcher lag can't reopen it, and re-arm once that path leaves the tree.
+    if (lastSelectedPathRef.current && findNodeByPath(notesTree, lastSelectedPathRef.current)?.type !== 'file') {
+      lastSelectedPathRef.current = undefined
+    }
+    if (shouldRetainMissingDraft || isRenamingRef.current || isCreatingNote) {
+      return
+    }
 
+    const shouldClearPath = Boolean(activeFilePath) && pendingMovedPathRef.current !== activeFilePath
     if (shouldClearPath) {
-      logger.warn('Clearing activeFilePath - node not found in tree', {
+      logger.warn('Replacing activeFilePath - node not found in tree', {
         activeFilePath,
         reason: 'Node not found in current tree'
       })
-      requestFileTransition(() => setActiveFilePath(undefined))
+    }
+    const shouldSeedPath = Boolean(firstReadyFile) && !lastSelectedPathRef.current && !activeFilePath && !notePath
+    if (shouldClearPath || shouldSeedPath) {
+      const nextFile = notePath ? undefined : firstReadyFile
+      requestFileTransition(() => {
+        lastSelectedPathRef.current = nextFile?.externalPath
+        setActiveFilePath(nextFile ? AbsoluteFilePathSchema.parse(nextFile.externalPath) : undefined)
+      })
     }
   }, [
     notesTree,
-    hasProjectedTree,
-    isTreeLoading,
+    firstReadyFile,
+    isTreeReady,
+    isCreatingNote,
     activeFilePath,
     activeNode,
     fileSession.status,
+    notePath,
     shouldRetainMissingDraft,
     requestFileTransition,
     setActiveFilePath
@@ -357,7 +393,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   // (iCloud Drive, NFS, virtualized FS) and silently deselect a fresh note.
   useEffect(() => {
     if (activeNode) {
-      isCreatingNoteRef.current = false
+      setIsCreatingNote(false)
       isRenamingRef.current = false
     }
   }, [activeNode])
@@ -514,7 +550,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const createNote = useCallback(
     async (name: string, targetFolderId?: string) => {
       try {
-        isCreatingNoteRef.current = true
+        setIsCreatingNote(true)
 
         const targetPath = getTargetFolderPath(targetFolderId)
         if (!targetPath) {
@@ -531,7 +567,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
       } catch (error) {
         // Write failed → file will never appear → clear the flag now so
         // shouldClearPath isn't permanently suppressed.
-        isCreatingNoteRef.current = false
+        setIsCreatingNote(false)
         logger.error('Failed to create note:', error as Error)
         toast.error(t('notes.create_note_failed'))
       }
@@ -602,7 +638,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   )
 
   useEffect(() => {
-    if (!notePath || !hasProjectedTree || isTreeLoading || isComposing) return
+    if (!notePath || !isTreeReady || isEditorComposing) return
     const node = findNodeByPath(notesTree, normalizePathValue(notePath))
     if (node?.type !== 'file') return
     requestFileTransition(() => {
@@ -614,9 +650,8 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     })
   }, [
     notePath,
-    hasProjectedTree,
-    isTreeLoading,
-    isComposing,
+    isTreeReady,
+    isEditorComposing,
     notesTree,
     activeFilePath,
     requestFileTransition,
@@ -648,18 +683,24 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
 
         await prepared.finish({ displacedPaths: [nodeToDelete.externalPath] })
 
-        const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
         const normalizedDeletePath = normalizePathValue(nodeToDelete.externalPath)
-        const isActiveNode = normalizedActivePath === normalizedDeletePath
-        const isActiveDescendant =
-          nodeToDelete.type === 'folder' &&
-          normalizedActivePath &&
-          normalizedActivePath.startsWith(`${normalizedDeletePath}/`)
-
-        if (isActiveNode || isActiveDescendant) {
-          setActiveFilePath(undefined)
-          editorRef.current?.clear()
+        const isDeletedPath = (path: string) => {
+          const normalizedPath = normalizePathValue(path)
+          return (
+            normalizedPath === normalizedDeletePath ||
+            (nodeToDelete.type === 'folder' && normalizedPath.startsWith(`${normalizedDeletePath}/`))
+          )
         }
+        setActiveFilePath((currentPath) => {
+          if (!currentPath) return undefined
+          const activePath = AbsoluteFilePathSchema.parse(currentPath)
+          if (!isDeletedPath(activePath)) return activePath
+          const { notesTree: latestTree, notePath: latestNotePath } = latestSelectionRef.current
+          const survivor = latestNotePath
+            ? undefined
+            : pickFirstFile(latestTree, (file) => !isDeletedPath(file.externalPath))
+          return survivor ? AbsoluteFilePathSchema.parse(survivor.externalPath) : undefined
+        })
 
         await refreshTree()
       } catch (error) {
@@ -672,7 +713,6 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
       }
     },
     [
-      activeFilePath,
       prepareMutation,
       getMetadataSnapshot,
       notesTree,

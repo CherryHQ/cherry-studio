@@ -1,12 +1,16 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useLayoutEffect } from 'react'
+import { createRoot } from 'react-dom/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { addNote, HiddenNoteNameError } from '@renderer/services/NotesService'
+import { addNote, delNode, HiddenNoteNameError } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
 import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
 
 import type { NotesEditorLoading } from '../NotesEditor'
+
+const otherNotePath = '/notes/other.md'
 
 const mocks = vi.hoisted(() => {
   const noteNode = {
@@ -22,6 +26,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     renameNote: undefined as RenameNote | undefined,
+    deleteNote: undefined as ((id: string) => Promise<void>) | undefined,
     moveNote: undefined as ((source: string, target: string, position: 'inside') => Promise<void>) | undefined,
     finishMutation: vi.fn(),
     prepareMutation: vi.fn(),
@@ -374,16 +379,19 @@ vi.mock('../NotesSettings', () => ({
 vi.mock('../NotesSidebar', () => ({
   default: ({
     onSelectNode,
+    onDeleteNode,
     onRenameNode,
     onMoveNode,
     onLocateNoteLine
   }: {
     onSelectNode: (node: typeof mocks.noteNode) => void
+    onDeleteNode: NonNullable<typeof mocks.deleteNote>
     onRenameNode: RenameNote
     onMoveNode: NonNullable<typeof mocks.moveNote>
     onLocateNoteLine: (noteId: string, match: { lineNumber: number; lineContent: string }) => void
   }) => {
     mocks.renameNote = onRenameNode
+    mocks.deleteNote = onDeleteNode
     mocks.moveNote = onMoveNode
     return (
       <>
@@ -420,6 +428,36 @@ vi.mock('../NotesSidebar', () => ({
 
 import NotesPage from '../NotesPage'
 
+const otherNote = {
+  ...mocks.noteNode,
+  id: otherNotePath,
+  name: 'other',
+  treePath: '/other',
+  externalPath: otherNotePath
+}
+const folder: NotesTreeNode = {
+  ...mocks.noteNode,
+  id: '/notes/folder',
+  name: 'folder',
+  type: 'folder',
+  treePath: '/folder',
+  externalPath: '/notes/folder',
+  children: []
+}
+const nestedNote = {
+  ...mocks.noteNode,
+  id: '/notes/folder/note.md',
+  treePath: '/folder/note',
+  externalPath: '/notes/folder/note.md'
+}
+const folderOtherNote = {
+  ...otherNote,
+  id: '/notes/folder-other.md',
+  name: 'folder-other',
+  externalPath: '/notes/folder-other.md',
+  treePath: '/folder-other'
+}
+
 async function renderReadyNotesPage() {
   const view = render(<NotesPage />)
   await waitFor(() => expect(screen.getByDisplayValue('note')).toBeInTheDocument())
@@ -427,14 +465,23 @@ async function renderReadyNotesPage() {
   return view
 }
 
+function LayoutCommitHarness({ notePath, onCommit }: { notePath?: string; onCommit?: () => void }) {
+  useLayoutEffect(() => {
+    onCommit?.()
+  }, [notePath, onCommit])
+  return <NotesPage notePath={notePath} />
+}
+
 describe('NotesPage print payloads', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.setActiveFilePath.mockReset()
     mocks.finishMutation.mockReset().mockResolvedValue(undefined)
     mocks.prepareMutation.mockReset().mockImplementation(async () => ({ finish: mocks.finishMutation }))
     mocks.renameEntry.mockReset().mockResolvedValue({ path: '/notes/Roadmap.md', name: 'Roadmap' })
     mocks.rewritePath.mockReset().mockResolvedValue(undefined)
     mocks.renameNote = undefined
+    mocks.deleteNote = undefined
     mocks.moveNote = undefined
     mocks.sessionStatus = 'ready'
     mocks.sessionIsDirty = false
@@ -456,6 +503,7 @@ describe('NotesPage print payloads', () => {
     mocks.isActiveTab = true
     mocks.showWorkspace = false
     mocks.printShortcutLabel = 'Ctrl+P'
+    mocks.treeRoot = {}
     mocks.treeVersion = 0
     mocks.treeIsLoading = false
     mocks.projectedNodes = [mocks.noteNode]
@@ -500,20 +548,58 @@ describe('NotesPage print payloads', () => {
     )
   })
 
-  it('opens a requested saved note once its directory-tree entry arrives', async () => {
-    const onNoteOpened = vi.fn()
-    const { rerender } = render(<NotesPage notePath="/notes/Topic (1).md" onNoteOpened={onNoteOpened} />)
-    await waitFor(() => expect(mocks.editorReady).toHaveBeenCalled())
+  it.each([
+    { placement: 'root', rootFiles: [otherNote], expected: otherNote },
+    { placement: 'nested', rootFiles: [], expected: nestedNote }
+  ])('opens the first $placement note once a ready tree has files', async ({ rootFiles, expected }) => {
+    mocks.activeFilePath = undefined
+    mocks.treeIsLoading = true
+    mocks.projectedNodes = []
+    const { rerender } = render(<NotesPage />)
     expect(mocks.setActiveFilePath).not.toHaveBeenCalled()
 
-    mocks.projectedNodes = [
-      mocks.noteNode,
-      { ...mocks.noteNode, id: '/notes/Topic (1).md', externalPath: '/notes/Topic (1).md', name: 'Topic (1)' }
-    ]
+    mocks.treeIsLoading = false
+    mocks.projectedNodes = [folder]
     mocks.treeVersion += 1
-    rerender(<NotesPage notePath="/notes/Topic (1).md" onNoteOpened={onNoteOpened} />)
-    await waitFor(() => expect(mocks.setActiveFilePath).toHaveBeenCalledWith('/notes/Topic (1).md'))
+    rerender(<NotesPage />)
+    expect(mocks.setActiveFilePath).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'notes.new_note' })).toBeInTheDocument()
+
+    mocks.projectedNodes = [{ ...folder, children: [nestedNote] }, ...rootFiles]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+    expect(mocks.setActiveFilePath.mock.calls).toEqual([[expected.externalPath]])
+    mocks.activeFilePath = expected.externalPath
+    rerender(<NotesPage />)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', expected.id)
+
+    mocks.projectedNodes = [{ ...folder, children: [nestedNote] }, mocks.noteNode, ...rootFiles]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', expected.id)
+    expect(mocks.setActiveFilePath.mock.calls).toEqual([[expected.externalPath]])
+  })
+
+  it('opens only the requested saved note once its directory-tree entry arrives', async () => {
+    mocks.activeFilePath = undefined
+    mocks.projectedNodes = []
+    const onNoteOpened = vi.fn()
+    const { rerender } = render(<NotesPage notePath={otherNotePath} onNoteOpened={onNoteOpened} />)
+
+    mocks.projectedNodes = [mocks.noteNode]
+    mocks.treeVersion += 1
+    rerender(<NotesPage notePath={otherNotePath} onNoteOpened={onNoteOpened} />)
+    expect(mocks.setActiveFilePath).not.toHaveBeenCalled()
+    expect(onNoteOpened).not.toHaveBeenCalled()
+
+    mocks.projectedNodes = [mocks.noteNode, otherNote]
+    mocks.treeVersion += 1
+    rerender(<NotesPage notePath={otherNotePath} onNoteOpened={onNoteOpened} />)
+    expect(new Set(mocks.setActiveFilePath.mock.calls.map(([path]) => path))).toEqual(new Set([otherNotePath]))
     expect(onNoteOpened).toHaveBeenCalled()
+    mocks.activeFilePath = otherNotePath
+    rerender(<NotesPage />)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', otherNotePath)
     expect(mocks.discardSession).not.toHaveBeenCalled()
   })
 
@@ -521,6 +607,20 @@ describe('NotesPage print payloads', () => {
     render(<NotesPage notePath="/outside/private.md" />)
     await waitFor(() => expect(mocks.editorReady).toHaveBeenCalled())
     expect(mocks.setActiveFilePath).not.toHaveBeenCalled()
+  })
+
+  it('opens the first note after a pending missing notePath clears', () => {
+    mocks.activeFilePath = undefined
+    mocks.projectedNodes = [{ ...folder, children: [nestedNote] }, otherNote]
+    const { rerender } = render(<NotesPage notePath="/notes/missing.md" />)
+    expect(mocks.setActiveFilePath).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'notes.new_note' })).toBeInTheDocument()
+
+    rerender(<NotesPage />)
+    expect(mocks.setActiveFilePath).toHaveBeenCalledExactlyOnceWith(otherNotePath)
+    mocks.activeFilePath = otherNotePath
+    rerender(<NotesPage />)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', otherNotePath)
   })
 
   it('cancels an unavailable note request when the user selects a different note', async () => {
@@ -800,14 +900,255 @@ describe('NotesPage print payloads', () => {
     expect(mocks.keepDraftSession).not.toHaveBeenCalled()
   })
 
+  it('opens a surviving note when the active clean file is removed', async () => {
+    mocks.projectedNodes = [mocks.noteNode, otherNote]
+    const { rerender } = await renderReadyNotesPage()
+    mocks.setActiveFilePath.mockImplementationOnce((path) => {
+      mocks.activeFilePath = path
+    })
+
+    mocks.projectedNodes = [otherNote]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+    expect(mocks.setActiveFilePath.mock.calls).toEqual([[otherNotePath]])
+    rerender(<NotesPage />)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', otherNotePath)
+  })
+
+  it.each([
+    {
+      deletion: 'the active root file with nested and root survivors',
+      deleted: mocks.noteNode,
+      active: mocks.noteNode,
+      initialNodes: [{ ...folder, children: [nestedNote] }, mocks.noteNode, otherNote],
+      remainingNodes: [{ ...folder, children: [nestedNote] }, otherNote],
+      expected: otherNote
+    },
+    {
+      deletion: 'the active root file with only a nested survivor',
+      deleted: mocks.noteNode,
+      active: mocks.noteNode,
+      initialNodes: [{ ...folder, children: [nestedNote] }, mocks.noteNode],
+      remainingNodes: [{ ...folder, children: [nestedNote] }],
+      expected: nestedNote
+    },
+    {
+      deletion: 'the last file',
+      deleted: mocks.noteNode,
+      active: mocks.noteNode,
+      initialNodes: [mocks.noteNode],
+      remainingNodes: [],
+      expected: undefined
+    },
+    {
+      deletion: 'a folder containing the active note',
+      deleted: { ...folder, children: [nestedNote] },
+      active: nestedNote,
+      initialNodes: [{ ...folder, children: [nestedNote] }, folderOtherNote],
+      remainingNodes: [folderOtherNote],
+      expected: folderOtherNote
+    }
+  ])(
+    'keeps a valid selection while the watcher catches up after deleting $deletion',
+    async ({ deleted, active, initialNodes, remainingNodes, expected }) => {
+      mocks.showWorkspace = true
+      mocks.activeFilePath = active.externalPath
+      mocks.projectedNodes = initialNodes
+      const { rerender } = await renderReadyNotesPage()
+      mocks.setActiveFilePath.mockImplementationOnce((update) => {
+        mocks.activeFilePath = typeof update === 'function' ? update(mocks.activeFilePath) : update
+      })
+
+      await act(async () => mocks.deleteNote!(deleted.id))
+      expect(delNode).toHaveBeenCalledWith(expect.objectContaining({ id: deleted.id }))
+      expect(mocks.finishMutation).toHaveBeenCalledWith({ displacedPaths: [deleted.externalPath] })
+      expect(mocks.activeFilePath).toBe(expected?.externalPath)
+      rerender(<NotesPage />)
+
+      mocks.projectedNodes = remainingNodes
+      mocks.treeVersion += 1
+      rerender(<NotesPage />)
+      expect(mocks.setActiveFilePath).toHaveBeenCalledOnce()
+      if (expected) {
+        expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', expected.id)
+      } else {
+        expect(screen.getByRole('button', { name: 'notes.new_note' })).toBeInTheDocument()
+      }
+    }
+  )
+
+  it.each([
+    { change: 'a survivor arrives', initialNodes: [mocks.noteNode], notePath: undefined, expected: otherNotePath },
+    {
+      change: 'a pending notePath arrives',
+      initialNodes: [mocks.noteNode, otherNote],
+      notePath: '/notes/requested.md',
+      expected: undefined
+    }
+  ])(
+    'resolves the delete survivor from the latest committed tree and notePath when $change',
+    async ({ initialNodes, notePath, expected }) => {
+      mocks.showWorkspace = true
+      mocks.projectedNodes = initialNodes
+      const deletion = Promise.withResolvers<Awaited<ReturnType<typeof delNode>>>()
+      vi.mocked(delNode).mockReturnValueOnce(deletion.promise)
+      const { rerender } = await renderReadyNotesPage()
+      mocks.setActiveFilePath.mockImplementation((update) => {
+        mocks.activeFilePath = typeof update === 'function' ? update(mocks.activeFilePath) : update
+      })
+
+      let operation!: Promise<void>
+      await act(async () => {
+        operation = mocks.deleteNote!(mocks.noteNode.id)
+      })
+      await waitFor(() => expect(delNode).toHaveBeenCalledOnce())
+
+      if (notePath) {
+        rerender(<NotesPage notePath={notePath} />)
+      } else {
+        mocks.projectedNodes = [mocks.noteNode, otherNote]
+        mocks.treeVersion += 1
+        rerender(<NotesPage />)
+      }
+
+      await act(async () => {
+        deletion.resolve(undefined)
+        await operation
+      })
+      expect(mocks.setActiveFilePath).toHaveBeenCalledOnce()
+      expect(mocks.activeFilePath).toBe(expected)
+      if (expected) {
+        mocks.projectedNodes = [otherNote]
+        mocks.treeVersion += 1
+        rerender(<NotesPage />)
+        expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', expected)
+      } else {
+        rerender(<NotesPage notePath={notePath} />)
+        expect(mocks.setActiveFilePath).toHaveBeenCalledOnce()
+        expect(screen.getByRole('button', { name: 'notes.new_note' })).toBeInTheDocument()
+
+        mocks.projectedNodes = [otherNote]
+        mocks.treeVersion += 1
+        rerender(<NotesPage notePath={notePath} />)
+        expect(mocks.setActiveFilePath).toHaveBeenCalledOnce()
+        expect(screen.getByRole('button', { name: 'notes.new_note' })).toBeInTheDocument()
+
+        rerender(<NotesPage />)
+        expect(mocks.setActiveFilePath).toHaveBeenCalledTimes(2)
+        expect(mocks.setActiveFilePath).toHaveBeenNthCalledWith(2, otherNotePath)
+        expect(mocks.activeFilePath).toBe(otherNotePath)
+        rerender(<NotesPage />)
+        expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', otherNotePath)
+      }
+    }
+  )
+
+  it('re-arms survivor seeding only after watcher catch-up when a pending notePath clears early', async () => {
+    mocks.showWorkspace = true
+    mocks.projectedNodes = [mocks.noteNode, otherNote]
+    mocks.setActiveFilePath.mockImplementation((update) => {
+      mocks.activeFilePath = typeof update === 'function' ? update(mocks.activeFilePath) : update
+    })
+    const { rerender } = render(<NotesPage notePath="/notes/missing.md" />)
+    await waitFor(() => expect(screen.getByDisplayValue('note')).toBeInTheDocument())
+    await waitFor(() => expect(mocks.editorReady).toHaveBeenCalled())
+
+    await act(async () => mocks.deleteNote!(mocks.noteNode.id))
+    expect(mocks.setActiveFilePath).toHaveBeenCalledOnce()
+    expect(mocks.activeFilePath).toBeUndefined()
+
+    rerender(<NotesPage />)
+    expect(mocks.setActiveFilePath).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'notes.new_note' })).toBeInTheDocument()
+
+    mocks.projectedNodes = [otherNote]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+    expect(mocks.setActiveFilePath).toHaveBeenCalledTimes(2)
+    expect(mocks.setActiveFilePath).toHaveBeenNthCalledWith(2, otherNotePath)
+    expect(mocks.activeFilePath).toBe(otherNotePath)
+    rerender(<NotesPage />)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', otherNotePath)
+  })
+
+  it('reads a newly committed notePath before passive effects flush when delete resolves', async () => {
+    mocks.showWorkspace = true
+    mocks.projectedNodes = [mocks.noteNode, otherNote]
+    const deletion = Promise.withResolvers<Awaited<ReturnType<typeof delNode>>>()
+    vi.mocked(delNode).mockReturnValueOnce(deletion.promise)
+    mocks.setActiveFilePath.mockImplementation((update) => {
+      mocks.activeFilePath = typeof update === 'function' ? update(mocks.activeFilePath) : update
+    })
+
+    const container = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(container)
+    try {
+      await act(async () => {
+        root.render(<LayoutCommitHarness />)
+      })
+      await waitFor(() => expect(mocks.editorReady).toHaveBeenCalled())
+
+      let operation!: Promise<void>
+      await act(async () => {
+        operation = mocks.deleteNote!(mocks.noteNode.id)
+      })
+      await waitFor(() => expect(delNode).toHaveBeenCalledOnce())
+
+      const reactActGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      const previousActEnvironment = reactActGlobal.IS_REACT_ACT_ENVIRONMENT
+      try {
+        // act would flush passive effects before the delete continuation runs.
+        reactActGlobal.IS_REACT_ACT_ENVIRONMENT = false
+        root.render(<LayoutCommitHarness notePath="/notes/requested.md" onCommit={() => deletion.resolve(undefined)} />)
+        await operation
+      } finally {
+        reactActGlobal.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment
+      }
+
+      expect(mocks.setActiveFilePath).toHaveBeenCalledOnce()
+      expect(mocks.activeFilePath).toBeUndefined()
+    } finally {
+      await act(async () => root.unmount())
+      container.remove()
+    }
+  })
+
+  it('does not reselect a deleted last file across a watcher reconnect', async () => {
+    mocks.showWorkspace = true
+    const { rerender } = await renderReadyNotesPage()
+    mocks.setActiveFilePath.mockImplementation((update) => {
+      mocks.activeFilePath = typeof update === 'function' ? update(mocks.activeFilePath) : update
+    })
+
+    await act(async () => mocks.deleteNote!(mocks.noteNode.id))
+    expect(mocks.activeFilePath).toBeUndefined()
+    rerender(<NotesPage />)
+
+    mocks.treeIsLoading = true
+    rerender(<NotesPage />)
+    mocks.treeRoot = {}
+    mocks.projectedNodes = []
+    mocks.treeIsLoading = false
+    rerender(<NotesPage />)
+    expect(mocks.setActiveFilePath).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'notes.new_note' })).toBeInTheDocument()
+
+    mocks.projectedNodes = [otherNote]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+    expect(mocks.setActiveFilePath).toHaveBeenCalledTimes(2)
+    expect(mocks.setActiveFilePath).toHaveBeenNthCalledWith(2, otherNotePath)
+  })
+
   it('keeps a dirty draft accessible when the active file is removed', async () => {
     mocks.sessionIsDirty = true
     mocks.sessionDraft = 'recoverable draft'
+    mocks.projectedNodes = [mocks.noteNode, otherNote]
     const { rerender } = await renderReadyNotesPage()
 
     expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-current-content', 'recoverable draft')
 
-    mocks.projectedNodes = []
+    mocks.projectedNodes = [otherNote]
     mocks.treeVersion += 1
     rerender(<NotesPage />)
 
@@ -819,24 +1160,72 @@ describe('NotesPage print payloads', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-current-content', 'recoverable draft')
     expect(mocks.discardSession).not.toHaveBeenCalled()
-    expect(mocks.setActiveFilePath).not.toHaveBeenCalledWith(undefined)
+    expect(mocks.setActiveFilePath).not.toHaveBeenCalled()
   })
 
-  it('creates an untitled note from the empty editor using the canonical create flow', async () => {
+  it('creates a note after interrupted empty-state composition and allows the next switch', async () => {
+    const user = userEvent.setup()
+    const createdNotePath = '/notes/Untitled Note.md'
+    mocks.showWorkspace = true
     mocks.activeFilePath = undefined
     mocks.projectedNodes = []
-    vi.mocked(addNote).mockResolvedValue({ path: '/notes/Untitled Note.md', name: 'Untitled Note' })
+    vi.mocked(addNote).mockResolvedValue({ path: createdNotePath, name: 'Untitled Note' })
 
-    render(<NotesPage />)
+    const { rerender } = render(<NotesPage />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'notes.new_note' }))
+    fireEvent.compositionStart(screen.getByRole('button', { name: 'select current note' }))
+    await user.click(screen.getByRole('button', { name: 'notes.new_note' }))
 
-    await waitFor(() => {
-      expect(addNote).toHaveBeenCalledWith('notes.untitled_note', '', '/notes')
+    expect(addNote).toHaveBeenCalledExactlyOnceWith('notes.untitled_note', '', '/notes')
+    expect(mocks.setActiveFilePath.mock.calls).toEqual([[createdNotePath]])
+    mocks.activeFilePath = createdNotePath
+    mocks.projectedNodes = [
+      otherNote,
+      {
+        ...mocks.noteNode,
+        id: createdNotePath,
+        externalPath: createdNotePath,
+        name: 'Untitled Note',
+        treePath: '/Untitled Note'
+      }
+    ]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', createdNotePath)
+
+    await user.click(screen.getByRole('button', { name: 'select other note' }))
+    expect(mocks.setActiveFilePath.mock.calls).toEqual([[createdNotePath], [otherNotePath]])
+    mocks.activeFilePath = otherNotePath
+    rerender(<NotesPage />)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', otherNotePath)
+  })
+
+  it('opens the first note after a failed create when files arrived mid-flight', async () => {
+    mocks.activeFilePath = undefined
+    mocks.projectedNodes = []
+    const creation = Promise.withResolvers<Awaited<ReturnType<typeof addNote>>>()
+    vi.mocked(addNote).mockReturnValueOnce(creation.promise)
+    const { rerender } = render(<NotesPage />)
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'notes.new_note' }))
     })
-    await waitFor(() => {
-      expect(mocks.setActiveFilePath).toHaveBeenCalledWith('/notes/Untitled Note.md')
+    expect(addNote).toHaveBeenCalledOnce()
+    expect(mocks.setActiveFilePath).not.toHaveBeenCalled()
+
+    mocks.projectedNodes = [otherNote]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+    expect(mocks.setActiveFilePath).not.toHaveBeenCalled()
+
+    await act(async () => {
+      creation.reject(new Error('create failed'))
     })
+    expect(toast.error).toHaveBeenCalledWith('notes.create_note_failed')
+    expect(mocks.setActiveFilePath).toHaveBeenCalledExactlyOnceWith(otherNotePath)
+    mocks.activeFilePath = otherNotePath
+    rerender(<NotesPage />)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', otherNotePath)
   })
 
   // Exercise the page callback itself so failures cannot be hidden by the entry-point hooks.
