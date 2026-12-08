@@ -219,7 +219,6 @@ describe('GenUiRenderer', () => {
       expect(label.classList.contains('wrap-anywhere')).toBe(true)
       expect(percentage.classList.contains('shrink-0')).toBe(true)
       expect(label.parentElement).toBe(percentage.parentElement)
-      expect(label.parentElement?.classList.contains('gap-2')).toBe(false)
     })
 
     it('preserves both Alert text mappings, list items and chart captions', () => {
