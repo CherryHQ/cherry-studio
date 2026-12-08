@@ -42,7 +42,7 @@ function safeText(value: unknown, limit: number): string | undefined {
 function explicitHttpStatus(text: string): number | undefined {
   const leading =
     /^\s*(?:API Error:\s*)?([45]\d\d)(?::|\s+(?:null|undefined|\[object Object\]|rate limit)(?=[\s(]|$))/i.exec(text)
-  const labelled = /\b(?:http|status(?:\s*code)?)\s*[:=]?\s*([45]\d\d)\b/i.exec(text)
+  const labelled = /\b(?:http(?:\/\d(?:\.\d)?)?|status(?:\s*code)?)\s*[:=]?\s*([45]\d\d)\b/i.exec(text)
   const prefixed = /\bAPI Error:\s*([45]\d\d)\b/i.exec(text)
   const parenthesized = /\b(?:Request rejected|API error) \(([45]\d\d)\)/i.exec(text)
   const match = leading ?? labelled ?? prefixed ?? parenthesized

@@ -74,8 +74,18 @@ const ErrorMessage: React.FC<{
       : undefined
   // Older saved error parts keep the HTTP status only in the validated execution failure.
   const storedFailure = error ? executionFailureSchema.safeParse(error.executionFailure) : undefined
+  // A retry error carries no status of its own: the terminal attempt's status is the one that applies.
+  const retryRecord = error as Record<string, unknown> | undefined
+  const retryAttempts = Array.isArray(retryRecord?.errors) ? (retryRecord.errors as unknown[]) : []
+  const terminalAttempt = retryRecord?.lastError ?? retryAttempts[retryAttempts.length - 1]
+  const terminalStatus =
+    typeof terminalAttempt === 'object' && terminalAttempt !== null
+      ? ((terminalAttempt as Record<string, unknown>).statusCode as number | undefined)
+      : undefined
   const errorStatus =
-    outerStatus ?? (storedFailure?.success ? storedFailure.data.failure.context?.statusCode : undefined)
+    outerStatus ??
+    (storedFailure?.success ? storedFailure.data.failure.context?.statusCode : undefined) ??
+    (typeof terminalStatus === 'number' ? terminalStatus : undefined)
 
   if (i18n.exists(i18nKey)) {
     const detailKey = (error as Record<string, unknown> | undefined)?.detailI18nKey

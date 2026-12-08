@@ -150,4 +150,13 @@ required service tier.`,
     }).failure
     expect(failure.context?.statusCode).toBeUndefined()
   })
+
+  it('reads the status from an HTTP-versioned status line', () => {
+    const failure = toExecutionFailure({
+      name: 'Error',
+      message: 'HTTP/1.1 429 Too Many Requests',
+      stack: null
+    }).failure
+    expect(failure.context?.statusCode).toBe(429)
+  })
 })

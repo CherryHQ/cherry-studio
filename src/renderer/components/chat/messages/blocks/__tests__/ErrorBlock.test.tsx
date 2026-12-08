@@ -479,6 +479,40 @@ required service tier.`
     expect(container.textContent).not.toContain('error.unknown')
   })
 
+  it.each([
+    ['a 503 outage then an opaque 429', true],
+    ['two opaque 429s', false]
+  ])('shows terminal rate-limit guidance without stale or wrapper text for %s', (_label, withOutage) => {
+    const opaque = { name: 'AI_APICallError', statusCode: 429, message: '429 null', responseBody: 'null' }
+    const outage = {
+      name: 'AI_APICallError',
+      statusCode: 503,
+      message: 'Service Unavailable',
+      responseBody: '{"error":{"message":"upstream outage"}}'
+    }
+    const { container } = render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'AI_RetryError',
+          message: 'Failed after 2 attempts. Last error: 429 null',
+          stack: null,
+          cause: null,
+          reason: 'maxRetriesExceeded',
+          lastError: opaque,
+          errors: [withOutage ? outage : opaque, opaque]
+        }}
+        message={message}
+      />
+    )
+
+    expect(container.textContent).toContain('error.diagnosis.rate_limit')
+    expect(container.textContent).toContain('HTTP 429')
+    expect(container.textContent).not.toContain('upstream outage')
+    expect(container.textContent).not.toContain('Failed after 2 attempts')
+    expect(container.textContent).not.toContain('error.unknown')
+  })
+
   it('shows generic guidance when a provider error has no usable message or status', () => {
     const { container } = render(
       <ErrorBlock

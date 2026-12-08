@@ -122,7 +122,7 @@ export function serializeError(error: unknown): SerializedError {
 const MAX_CLASSIFY_CHARS = 16_384
 const WRAPPER_STATUS_PATTERN =
   /^(?:API Error:\s*)?([45]\d{2})\s+(?:null|undefined|\[object object\])(?:\s*\(request id:[^)\n]*\))?$/i
-const LABELLED_STATUS_PATTERN = /\b(?:http|status(?:\s*code)?)\s*[:=]?\s*([45]\d{2})\b/i
+const LABELLED_STATUS_PATTERN = /\b(?:http(?:\/\d(?:\.\d)?)?|status(?:\s*code)?)\s*[:=]?\s*([45]\d{2})\b/i
 
 function wrapperTextStatus(text: string): number | undefined {
   const match = WRAPPER_STATUS_PATTERN.exec(text.trim())
@@ -157,8 +157,12 @@ function plainErrorFacts(error: unknown): Partial<Pick<SerializedError, 'statusC
   const wrapperStatus = texts.map(wrapperTextStatus).find((value) => value !== undefined)
   // The adapter assigns 500 to a `response.failed` frame whose code it does not map. When the text itself
   // names a safety or context-limit failure, that 500 is a fallback and must not override the classification.
-  // Classification is bounded: it runs on the head of the message, which holds the cause for every supported shape.
-  const classifyText = allTexts.join('\n').slice(0, MAX_CLASSIFY_CHARS)
+  // Classification is bounded: it runs on the head and tail of the message, where a cause is reported.
+  const joined = allTexts.join('\n')
+  const classifyText =
+    joined.length <= MAX_CLASSIFY_CHARS
+      ? joined
+      : `${joined.slice(0, MAX_CLASSIFY_CHARS / 2)}\n${joined.slice(-MAX_CLASSIFY_CHARS / 2)}`
   const textCategory = classifyErrorCategory({ text: classifyText })
   const fallbackStatus =
     numeric === 500 &&

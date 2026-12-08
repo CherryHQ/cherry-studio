@@ -391,6 +391,15 @@ describe('serializeError', () => {
     expect(serialized.message).toBeNull()
   })
 
+  it('classifies a cause that sits at the end of an oversized message', () => {
+    const message = `${'x'.repeat(262_144)} Input exceeds the context limit by 500 tokens.`
+    expect(serializeError({ message, code: null }).providerErrorCategory).toBe('context_length')
+  })
+
+  it('reads the status from an HTTP-versioned status line', () => {
+    expect(serializeError({ message: 'HTTP/1.1 429 Too Many Requests', code: null }).statusCode).toBe(429)
+  })
+
   it('classifies a very long plain stream error in bounded time and keeps its cause', () => {
     const message = `Input exceeds the context limit by 500 tokens. ${'x'.repeat(262_144)}`
     const started = performance.now()
