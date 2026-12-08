@@ -44,7 +44,7 @@ They fall roughly into three groups:
 | | **OVMS** | OpenVINO Model Server for local inference (shown only while OVMS is running) |
 
 {% hint style="info" %}
-To use an image generation model from a custom provider, open **Settings → Model Provider**, select the provider, and click **Add Model** in its model list. Enter the model ID supplied by the provider, select **Image generation** under **Model purpose**, and save. Enable the provider and the model, then return to Paintings and select the model from the dropdown.
+To use an image generation model from a custom provider, open **Settings → Model Provider**, select the provider, and click the **+** button in its model list (tooltip: **Add model manually**). Enter the model ID supplied by the provider, select **Image generation** under **Model purpose**, and save. Enable the provider and the model, then return to Paintings and select the model from the dropdown.
 {% endhint %}
 
 ## Start Painting
