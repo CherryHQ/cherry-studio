@@ -131,7 +131,9 @@ export class WorkspaceEnvironmentService {
     excludeSessionId?: string
   ): Promise<WorkspaceEnvironmentReleaseInspection> {
     const environment = this.getUnreleased(environmentId)
-    const inUse = this.isInUse(environmentId, excludeSessionId)
+    const inUse =
+      this.isInUse(environmentId, excludeSessionId) ||
+      agentWorkspaceEnvironmentService.isClaimedByWorkspace(environment.path)
     const { pluginId, provisionerId } = environment
     const unavailable = { available: false, inUse, pluginId, risks: [], options: [] }
     const resolved = this.findProvisioner(pluginId, provisionerId)
@@ -164,6 +166,12 @@ export class WorkspaceEnvironmentService {
     const environment = this.getUnreleased(environmentId)
     if (this.isInUse(environmentId)) {
       throw new IpcError(WorkspaceEnvironmentErrorCode.IN_USE, 'Workspace environment still has active sessions')
+    }
+    if (!input.keepFiles && agentWorkspaceEnvironmentService.isClaimedByWorkspace(environment.path)) {
+      throw new IpcError(
+        WorkspaceEnvironmentErrorCode.IN_USE,
+        'Workspace environment directory is claimed by an existing workspace'
+      )
     }
     const { pluginId, provisionerId } = environment
     if (!input.keepFiles) {

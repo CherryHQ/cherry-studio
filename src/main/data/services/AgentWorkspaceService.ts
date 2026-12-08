@@ -1,6 +1,6 @@
 import path from 'path'
 
-import { and, asc, count, desc, eq, exists, ne, notExists, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, isNull, ne, notExists, or, sql } from 'drizzle-orm'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
@@ -8,6 +8,7 @@ import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentSessionTable as sessionsTable } from '@data/db/schemas/agentSession'
 import { type AgentWorkspaceRow, agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
@@ -18,6 +19,7 @@ import { pinService } from '@data/services/PinService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { applyMoves, insertWithOrderKey } from '@data/services/utils/orderKey'
 import { timestampToISO } from '@data/services/utils/rowMappers'
+import { nearestExistingRealPathSync } from '@main/utils/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import {
@@ -60,6 +62,16 @@ function normalizeWorkspaceName(rawName: string): string {
     throw DataApiErrorFactory.validation({ name: ['Workspace name is required'] })
   }
   return trimmed
+}
+
+function canonicalPathKeys(rawPath: string): string[] {
+  const resolved = path.resolve(rawPath)
+  try {
+    const real = nearestExistingRealPathSync(resolved)
+    return real === resolved ? [resolved] : [resolved, real]
+  } catch {
+    return [resolved]
+  }
 }
 
 export class AgentWorkspaceService {
@@ -266,6 +278,19 @@ export class AgentWorkspaceService {
         return { row: existing, created: false }
       }
       throw DataApiErrorFactory.conflict(`Workspace path '${workspacePath}' already exists`, 'Workspace')
+    }
+
+    const targetKeys = new Set(canonicalPathKeys(workspacePath))
+    const activeEnvironments = tx
+      .select({ path: agentWorkspaceEnvironmentTable.path })
+      .from(agentWorkspaceEnvironmentTable)
+      .where(isNull(agentWorkspaceEnvironmentTable.releasedAt))
+      .all()
+    if (activeEnvironments.some((env) => canonicalPathKeys(env.path).some((key) => targetKeys.has(key)))) {
+      throw DataApiErrorFactory.conflict(
+        `Workspace path '${workspacePath}' is in use by an active workspace environment`,
+        'Workspace'
+      )
     }
 
     const id = uuidv4()
