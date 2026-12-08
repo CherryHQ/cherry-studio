@@ -2,8 +2,11 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { groupTable } from '@data/db/schemas/group'
+import { topicTable } from '@data/db/schemas/topic'
 import { groupService } from '@data/services/GroupService'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
@@ -252,6 +255,49 @@ describe('GroupService', () => {
         .from(assistantTable)
         .where(eq(assistantTable.id, 'assistant-1'))
       expect(assistant.groupId).toBeNull()
+    })
+
+    it('should clear the groupId of referenced topics without deleting them', async () => {
+      const group = groupService.create({ entityType: 'topic', name: 'Topic Group' })
+      await dbh.db.insert(topicTable).values({
+        id: 'topic-grouped-1',
+        name: 'Grouped Topic',
+        groupId: group.id,
+        orderKey: 'a0'
+      })
+
+      groupService.delete(group.id)
+
+      const [topic] = await dbh.db
+        .select({ id: topicTable.id, groupId: topicTable.groupId })
+        .from(topicTable)
+        .where(eq(topicTable.id, 'topic-grouped-1'))
+      expect(topic).toEqual({ id: 'topic-grouped-1', groupId: null })
+    })
+
+    it('should clear the groupId of referenced agent sessions without deleting them', async () => {
+      const group = groupService.create({ entityType: 'session', name: 'Session Group' })
+      await dbh.db.insert(agentWorkspaceTable).values({
+        id: 'ws-group-delete',
+        path: '/tmp/ws-group-delete',
+        name: 'WS',
+        orderKey: 'a0'
+      })
+      await dbh.db.insert(agentSessionTable).values({
+        id: 'session-grouped-1',
+        workspaceId: 'ws-group-delete',
+        name: 'Grouped Session',
+        groupId: group.id,
+        orderKey: 'a0'
+      })
+
+      groupService.delete(group.id)
+
+      const [session] = await dbh.db
+        .select({ id: agentSessionTable.id, groupId: agentSessionTable.groupId })
+        .from(agentSessionTable)
+        .where(eq(agentSessionTable.id, 'session-grouped-1'))
+      expect(session).toEqual({ id: 'session-grouped-1', groupId: null })
     })
 
     it('should not change orderKeys of sibling groups after a deletion', async () => {
