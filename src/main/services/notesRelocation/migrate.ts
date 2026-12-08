@@ -16,15 +16,16 @@ const logger = loggerService.withContext('NotesRelocation')
 
 export function inspectNotesRelocation(sourcePath: string, targetPath: string): NotesRelocationInspection {
   try {
-    assertNotesRelocationPaths(sourcePath, targetPath)
-    const source = scanNotesDirectory(sourcePath)
+    const sourceRealPath = assertNotesRelocationPaths(sourcePath, targetPath)
+    assertNotesRelocationSourceStillCurrent(sourceRealPath)
+    const source = scanNotesDirectory(sourceRealPath)
     const target = scanNotesDirectory(targetPath)
     return {
       valid: true,
       source,
       target,
       targetHasFiles: target.fileCount > 0,
-      sourceRealPath: realPath(sourcePath)
+      sourceRealPath
     }
   } catch (error) {
     if (error instanceof NotesRelocationValidationError) {
@@ -201,7 +202,7 @@ export async function migrateNotesDirectory(
     throw new IpcError(notesRelocationErrorCodes.NOTES_RELOCATION_INVALID, inspection.reason)
   }
 
-  if (realPath(options.expectedSourceRealPath) !== inspection.sourceRealPath) {
+  if (options.expectedSourceRealPath !== inspection.sourceRealPath) {
     throw new IpcError(notesRelocationErrorCodes.NOTES_RELOCATION_INVALID, 'stale_source')
   }
 
@@ -214,17 +215,15 @@ export async function migrateNotesDirectory(
   const resolvedSource = realPath(sourcePath)
   const resolvedTarget = realPath(targetPath)
 
-  try {
-    assertNotesRelocationSourceStillCurrent(resolvedSource, options.expectedSourceRealPath)
-  } catch {
-    throw new IpcError(notesRelocationErrorCodes.NOTES_RELOCATION_INVALID, 'stale_source')
-  }
-
   // Anchor the copy to the physical location validation evaluates: a symlinked
   // target root or ancestor would otherwise redirect writes outside the
   // selected target. Re-checking also closes the inspection→copy swap window.
   try {
     assertNotesRelocationPaths(resolvedSource, resolvedTarget)
+    if (resolvedSource !== options.expectedSourceRealPath) {
+      throw new NotesRelocationValidationError('stale_source', 'notes relocation source is stale')
+    }
+    assertNotesRelocationSourceStillCurrent(resolvedSource)
   } catch (error) {
     if (error instanceof NotesRelocationValidationError) {
       throw new IpcError(notesRelocationErrorCodes.NOTES_RELOCATION_INVALID, error.message)

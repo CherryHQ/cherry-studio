@@ -1,8 +1,9 @@
+import fs from 'node:fs'
 import path from 'node:path'
 
 import { application } from '@application'
 
-import { isAllowedNotesDirectory, realPath } from './validation'
+import { isAllowedNotesDirectory, NotesRelocationValidationError, realPath } from './validation'
 
 export function resolveConfiguredNotesDirectoryPath(): string {
   const preference = application.get('PreferenceService').get('feature.notes.path')?.trim()
@@ -23,13 +24,19 @@ export function resolveConfiguredNotesDirectoryPath(): string {
   return defaultPath
 }
 
-export function assertNotesRelocationSourceStillCurrent(sourcePath: string, expectedSourceRealPath: string): void {
-  const configured = resolveConfiguredNotesDirectoryPath()
-  const sourceReal = realPath(sourcePath)
-  const expectedReal = realPath(expectedSourceRealPath)
-  const configuredReal = realPath(configured)
-
-  if (sourceReal !== expectedReal || sourceReal !== configuredReal) {
-    throw new Error('notes relocation source is stale')
+export function assertNotesRelocationSourceStillCurrent(sourceRealPath: string): void {
+  if (sourceRealPath === realPath(resolveConfiguredNotesDirectoryPath())) {
+    return
   }
+
+  const preference = application.get('PreferenceService').get('feature.notes.path')
+  if (preference?.trim() && sourceRealPath === realPath(preference)) {
+    try {
+      fs.accessSync(sourceRealPath, fs.constants.W_OK)
+    } catch {
+      return
+    }
+  }
+
+  throw new NotesRelocationValidationError('stale_source', 'notes relocation source is stale')
 }

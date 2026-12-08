@@ -5,8 +5,13 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, type CodeEditorHandles, ConfirmDialog } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import {
+  pickNotesTargetDirectory,
+  startNotesDirectoryMigration
+} from '@renderer/components/notes/notesDirectoryMigration'
 import type { RichEditorRef } from '@renderer/components/RichEditor/types'
 import { useCache } from '@renderer/data/hooks/useCache'
+import { preferenceService } from '@renderer/data/PreferenceService'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { useFileEditSession } from '@renderer/hooks/useFileEditSession'
 import { useNote } from '@renderer/hooks/useNote'
@@ -25,6 +30,7 @@ import {
   HiddenNoteNameError,
   projectNotesTree,
   renameNode as renameEntry,
+  type ResolvedNotesPath,
   resolveNotesPath,
   sortTree,
   uploadNotes
@@ -83,11 +89,18 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   // inferring it later.
   const [activeFileRoot, setActiveFileRoot] = useCache('notes.active_file_root')
   const voiceNoteId = useMemo(() => (activeFilePath ? crypto.randomUUID() : undefined), [activeFilePath])
-  const { notesPath, updateNotesPath, sortType, updateSortType } = useNotesSettings()
-  const { noteByPath, patchNode, removePath, rewritePath } = useNote(notesPath)
+  const { notesPath: configuredNotesPath, updateNotesPath, sortType, updateSortType } = useNotesSettings()
+  const notesPathLoaded = preferenceService.isCached('feature.notes.path')
+  const [resolution, setResolution] = useState<(ResolvedNotesPath & { configuredPath: string }) | null>(null)
+  const currentResolution = resolution?.configuredPath === configuredNotesPath ? resolution : null
+  const notesPath = currentResolution?.path
+  const { noteByPath, patchNode, removePath, rewritePath } = useNote(notesPath ?? '')
+  const [dismissedNotesPath, setDismissedNotesPath] = useState<string>()
+  const [isChoosingNotesDirectory, setIsChoosingNotesDirectory] = useState(false)
 
   const [notesTree, setNotesTree] = useState<NotesTreeNode[]>([])
-  const [hasProjectedTree, setHasProjectedTree] = useState(false)
+  const [projectedNotesPath, setProjectedNotesPath] = useState<string>()
+  const hasProjectedTree = Boolean(notesPath && projectedNotesPath === notesPath)
   const noteByPathRef = useRef(noteByPath)
   const { activeNode } = useActiveNode(notesTree, activeFilePath)
 
@@ -178,7 +191,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   // The chain ends at the live root, so a selection parked on any earlier root
   // still maps even after several consecutive migrations.
   const notesRootTransitionRef = useRef<string[] | null>(null)
-  const lastSeenNotesPathRef = useRef<string | undefined>(notesPath)
+  const lastSeenNotesPathRef = useRef<string | undefined>(undefined)
 
   const directoryNotes = useMemo(() => {
     return treeRoot && notesPath ? projectNotesTree(treeRoot, notesPath) : null
@@ -186,21 +199,18 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   }, [treeRoot, treeVersion, notesPath])
 
   useEffect(() => {
-    if (lastSeenNotesPathRef.current !== notesPath) {
-      notesRootTransitionRef.current =
-        notesPath && lastSeenNotesPathRef.current ? consumeNotesDirectoryRootTransition(notesPath) : null
-      lastSeenNotesPathRef.current = notesPath
-    } else if (notesPath && !notesRootTransitionRef.current) {
-      notesRootTransitionRef.current = consumeNotesDirectoryRootTransition(notesPath)
-    }
-    if (!directoryNotes) {
+    if (!directoryNotes || !notesPath) {
       setNotesTree([])
-      setHasProjectedTree(false)
+      setProjectedNotesPath(undefined)
       return
+    }
+    if (lastSeenNotesPathRef.current !== notesPath || !notesRootTransitionRef.current) {
+      notesRootTransitionRef.current = consumeNotesDirectoryRootTransition(notesPath)
+      lastSeenNotesPathRef.current = notesPath
     }
     const sorted = sortTree(directoryNotes, sortType)
     setNotesTree(mergeTreeState(sorted))
-    setHasProjectedTree(true)
+    setProjectedNotesPath(notesPath)
   }, [directoryNotes, notesPath, sortType, mergeTreeState])
 
   // Re-merge tree state when note metadata changes
@@ -313,67 +323,85 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   }, [contentLoadError, t])
 
   useEffect(() => {
-    const persistNotesPath = (nextPath: string) =>
-      updateNotesPath(nextPath).catch((error: unknown) => logger.error('Failed to persist notes path:', error as Error))
+    if (!notesPathLoaded && !configuredNotesPath) return
 
+    let cancelled = false
     async function initialize() {
-      if (!notesPath) {
-        // 首次启动，获取默认路径
-        try {
-          const info = await ipcApi.request('app.get_info')
-          void persistNotesPath(info.notesPath)
-        } catch (error) {
-          logger.error('Failed to initialize default notes path:', error as Error)
-        }
-        return
-      }
-
-      // 验证路径是否有效（处理跨平台恢复场景）
       try {
-        const resolved = await resolveNotesPath(notesPath)
-        if (!resolved.isFallback) {
+        const resolved = await resolveNotesPath(configuredNotesPath)
+        if (cancelled) return
+        if (!configuredNotesPath) {
+          const latestPath = await preferenceService.getAuthoritative('feature.notes.path')
+          if (cancelled || latestPath !== '' || preferenceService.getCachedValue('feature.notes.path') !== '') {
+            return
+          }
+          setResolution({ ...resolved, configuredPath: configuredNotesPath })
+          await updateNotesPath(resolved.path)
           return
         }
-        const defaultPath = resolved.path
-
-        logger.warn('Invalid notes path detected, resetting to default', {
-          previousPath: notesPath,
-          defaultPath
-        })
-
-        toast.warning({
-          title: t('notes.directory_unavailable_fallback', { path: defaultPath }),
-          timeout: 10000
-        })
-
-        void persistNotesPath(defaultPath)
-
-        // 检查默认路径下是否有笔记文件
-        try {
-          const entries = await window.api.file.listDirectory(defaultPath, {
-            recursive: false,
-            includeFiles: true,
-            includeDirectories: true
-          })
-          if (!entries || entries.length === 0) {
-            // 默认目录为空，提示用户需要迁移文件
-            toast.warning({
-              title: t('notes.crossPlatformRestoreWarning', { path: defaultPath }),
-              timeout: 10000
-            })
-          }
-        } catch (error) {
-          // 目录不存在或读取失败，会由 FileStorage 自动创建
-          logger.debug('Default notes directory will be created', { error })
-        }
+        setResolution({ ...resolved, configuredPath: configuredNotesPath })
       } catch (error) {
-        logger.error('Failed to validate notes path:', error as Error)
+        logger.error('Failed to initialize notes path', error as Error)
       }
     }
 
     void initialize()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [notesPath])
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- The settings hook recreates its setter on render.
+  }, [configuredNotesPath, notesPathLoaded])
+
+  const showNotesDirectoryNotice =
+    Boolean(configuredNotesPath) && currentResolution?.isFallback && dismissedNotesPath !== configuredNotesPath
+
+  async function handleMigrateNotesDirectory() {
+    if (blockNotesActionsDuringMigration(t)) return
+    setIsChoosingNotesDirectory(true)
+    try {
+      await startNotesDirectoryMigration({
+        t,
+        sourcePath: configuredNotesPath,
+        configuredNotesPath,
+        onSuccess: updateNotesPath
+      })
+    } finally {
+      setIsChoosingNotesDirectory(false)
+    }
+  }
+
+  async function handleReselectNotesDirectory() {
+    if (blockNotesActionsDuringMigration(t)) return
+    setIsChoosingNotesDirectory(true)
+    try {
+      const selected = await pickNotesTargetDirectory(t)
+      if (!selected) return
+
+      const resolved = await resolveNotesPath(selected)
+      const latestPath = await preferenceService.getAuthoritative('feature.notes.path')
+      if (
+        latestPath !== configuredNotesPath ||
+        preferenceService.getCachedValue('feature.notes.path') !== configuredNotesPath ||
+        blockNotesActionsDuringMigration(t)
+      ) {
+        return
+      }
+      if (resolved.isFallback && normalizePathValue(selected) !== notesPath) {
+        toast.error(t('notes.settings.data.invalid_directory'))
+        return
+      }
+      try {
+        await preferenceService.set('feature.notes.path', resolved.path, { optimistic: false })
+      } catch (error) {
+        toast.error(t('notes.settings.save_failed'))
+        throw error
+      }
+    } catch (error) {
+      logger.error('Failed to reselect notes directory', error as Error)
+    } finally {
+      setIsChoosingNotesDirectory(false)
+    }
+  }
 
   const shouldRetainMissingDraft =
     hasProjectedTree && !isTreeLoading && Boolean(activeFilePath) && !activeNode && fileSession.isDirty
@@ -388,7 +416,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
       if (activeFileRoot !== undefined) setActiveFileRoot(undefined)
       return
     }
-    if (activeNode && notesPath) {
+    if (activeNode && hasProjectedTree && notesPath) {
       // The old tree still resolves the selection during a transition render,
       // so require the selection to actually sit under the live root before
       // stamping - otherwise the owner would advance to a generation the
@@ -400,7 +428,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         setActiveFileRoot(AbsoluteFilePathSchema.parse(root))
       }
     }
-  }, [activeFilePath, activeFileRoot, activeNode, notesPath, setActiveFileRoot])
+  }, [activeFilePath, activeFileRoot, activeNode, hasProjectedTree, notesPath, setActiveFileRoot])
 
   // 处理树同步时的状态管理
   useEffect(() => {
@@ -509,8 +537,9 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   // 获取目标文件夹路径（选中文件夹或根目录）
   const getTargetFolderPath = useCallback(
     (targetFolderId?: string) => {
+      if (!notesPath) return undefined
       const folderId = targetFolderId || selectedFolderId
-      if (folderId) {
+      if (folderId && hasProjectedTree) {
         const selectedNode = findNode(notesTree, folderId)
         if (selectedNode && selectedNode.type === 'folder') {
           return selectedNode.externalPath
@@ -518,7 +547,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
       }
       return notesPath // 默认返回根目录
     },
-    [selectedFolderId, notesTree, notesPath]
+    [selectedFolderId, notesTree, notesPath, hasProjectedTree]
   )
 
   const persistMetadataPatch = useCallback(
@@ -1247,6 +1276,42 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
             onExpandPath={handleExpandPath}
             onRenameNode={handleRenameNode}
           />
+          {showNotesDirectoryNotice && (
+            <div
+              role="alert"
+              className="border-warning-border bg-warning-subtle text-warning-subtle-foreground flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs">
+              <div className="min-w-0 flex-1 basis-40 break-all">
+                <p>{t('notes.directory_unavailable_fallback', { path: notesPath })}</p>
+                <p>
+                  {t('settings.data.notes_relocation.confirm.from')} {configuredNotesPath}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isChoosingNotesDirectory}
+                onClick={handleMigrateNotesDirectory}>
+                {t('settings.data.notes_relocation.migrate')}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isChoosingNotesDirectory}
+                onClick={handleReselectNotesDirectory}>
+                {t('settings.data.notes_relocation.select_title')}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isChoosingNotesDirectory}
+                onClick={() => setDismissedNotesPath(configuredNotesPath)}>
+                {t('notes.directory_unavailable_keep')}
+              </Button>
+            </div>
+          )}
           {fileSession.saveError && (
             <div
               role="alert"
