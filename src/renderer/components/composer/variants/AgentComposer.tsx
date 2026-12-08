@@ -144,6 +144,7 @@ import {
   appendConversationDraft,
   getAgentDraftCacheKey,
   getAgentDraftTokens,
+  getCacheableAgentDraft,
   getCachedSkillTokens,
   getSkillFromCachedToken,
   readAgentDraftCache,
@@ -2018,7 +2019,26 @@ const AgentComposerInner = ({
               toast[severity]({ title, description })
             }
             if (result.accepted) {
-              if (ownsDraft && composerMountedRef.current) clearCurrentDraft()
+              if (ownsDraft) {
+                if (composerMountedRef.current) {
+                  clearCurrentDraft()
+                } else if (ordinaryDraftPersistenceEnabled && queuedEditOwnershipRef.current === null) {
+                  const cached = readAgentDraftCache(draftCacheKey, { workspaceKey, agentId })
+                  if (
+                    cached.files.length === 0 &&
+                    isSameComposerSerializedDraft(cached, getCacheableAgentDraft(draft))
+                  ) {
+                    writeAgentDraftCache(draftCacheKey, {
+                      text: '',
+                      tokens: [],
+                      files: [],
+                      knowledgeBaseIds: cached.knowledgeBaseIds,
+                      workspaceKey,
+                      agentId
+                    })
+                  }
+                }
+              }
             } else if (!result.notice) {
               toast.error(t('error.unknown'))
             }
@@ -2092,9 +2112,11 @@ const AgentComposerInner = ({
     [
       actionsRef,
       agent,
+      agentId,
       buildQueuedPayload,
       clearCurrentDraft,
       commandIntentFor,
+      draftCacheKey,
       enqueueFollowup,
       getActiveFollowupEditLease,
       isManualCompacting,
@@ -2104,6 +2126,7 @@ const AgentComposerInner = ({
       launchOptions?.editing,
       launchOnQueued,
       launchOnSent,
+      ordinaryDraftPersistenceEnabled,
       retainFollowupEdit,
       sessionId,
       sendDisabled,
@@ -2113,6 +2136,7 @@ const AgentComposerInner = ({
       setQueuedEditConsumptionPending,
       steerWhileBusy,
       t,
+      workspaceKey,
       workspaceWarning
     ]
   )

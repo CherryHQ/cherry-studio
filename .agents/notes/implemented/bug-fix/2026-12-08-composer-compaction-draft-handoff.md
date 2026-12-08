@@ -12,7 +12,7 @@ An accepted reply called `clearCurrentDraft()` unconditionally. Unlocking the ed
 
 ## Decision
 
-`AgentSessionRuntimeService.handleCompactionStart` publishes `{ status: 'compacting', trigger: 'manual', … }` before calling `compact()`. When the submitting composer observes that state, it marks the pending command as consumed, clears the submitted text, and opens a fresh editable draft. An accepted reply may clear the draft only if it still owns it and the composer is still mounted. The one-time consumed marker tracks ownership even if the user types another identical `/compact`.
+`AgentSessionRuntimeService.handleCompactionStart` publishes `{ status: 'compacting', trigger: 'manual', … }` before calling `compact()`. When the submitting composer observes that state, it marks the pending command as consumed, clears the submitted text, and opens a fresh editable draft. When an accepted reply arrives, the handler checks draft ownership and mount state: if the composer still owns the draft and remains mounted, it calls `clearCurrentDraft()` (which restores the ordinary draft when consuming a queued edit); if it has unmounted while still owning the draft, it re-reads the session draft cache only when ordinary draft persistence is enabled and there is no queued-edit owner, and clears the cached draft only when the cached entry has no files and matches the submitted cacheable draft's text and compared token fields, preserving the latest cached `knowledgeBaseIds`. The one-time consumed marker tracks ownership even if the user types another identical `/compact`.
 
 The guard at the top of `handleSendDraft` blocks submission throughout manual compaction. The composer reports that restriction through `sendDisabled` and `sendBlockedReason`, using the existing `chat.compaction.compacting` string. The user can compose a follow-up and submit it once compaction ends and the original request settles.
 
@@ -31,14 +31,14 @@ The session-level compaction cache entry has no request identity. If two compose
 
 - AC1 — When manual compaction starts, the submitting composer opens a fresh editable draft. Text entered after that point survives the command reply. (verification: renderer)
 - AC2 — Manual compaction blocks submission with the compaction reason, including when the IPC reply arrives before the session leaves the compacting state. The draft can be sent once compaction ends and the request settles. (verification: renderer)
-- AC3 — A late reply to an unmounted composer preserves a draft saved by a remounted composer for the same session. (verification: renderer)
+- AC3 — A late reply to an unmounted composer preserves a remounted composer's saved draft for the same session whenever its text, compared token fields, or files differ from the submitted command. When an accepted reply arrives after unmount while the composer still owns an ordinary persistent draft, it clears a matching cached `/compact` with no files while keeping the latest cached knowledge base selection. (verification: renderer)
 
 ## Verification
 
 - AC1 — Renderer tests open a fresh draft when manual compaction starts and preserve it through the completion notice, including when the new text is another `/compact`.
 - AC2 — A renderer test checks the disabled reason, attempts submission before and after the IPC reply while compaction is active, and sends the preserved draft exactly once after compaction ends.
-- AC3 — A renderer test verifies that the remounted composer's saved draft survives the original reply. Removing only the `composerMountedRef.current` guard makes exactly this case fail (`1 failed | 185 passed`).
-- Regression — `pnpm test:renderer src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx` passed all 186 tests. The three new behaviour assertions failed against the pre-fix component.
+- AC3 — Renderer tests verify that a remounted composer's saved draft with different text, a fresh `/compact` typed after consumption, and ordinary cached drafts with the same `/compact` text and empty tokens during queued-edit or non-persistent launch submissions survive an unmounted accepted reply, and that `/compact` also survives an unmounted rejection or IPC error. When an unchanged submitted `/compact` is accepted after unmount, cleanup clears it from the session cache while retaining the latest `knowledgeBaseIds`, and a subsequent remount restores that knowledge base selection.
+- Regression — `pnpm test:renderer src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx` passed all 192 tests (186 baseline + 6 cases covering `/compact` after unmount; reverting the unmount-cleanup branch fails the stale-`/compact` case with `1 failed | 191 passed`).
 - Regression — `pnpm test:renderer src/renderer/components/composer/__tests__/ComposerSurface.lazy.test.tsx` passed all 34 tests. `pnpm typecheck` and `pnpm lint` both exited 0.
 
 Live Electron verification remains outstanding for ProseMirror focus and IME input, toast visibility, and real compaction.
