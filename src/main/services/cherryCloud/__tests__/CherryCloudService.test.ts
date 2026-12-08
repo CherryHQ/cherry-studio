@@ -2633,6 +2633,8 @@ describe('CherryCloudService', () => {
 
     try {
       const service = await createSignedInService()
+      const refreshed = vi.fn()
+      service.onCredentialsRefreshed(refreshed)
       mocks.sessionReplace.mockImplementationOnce(() => {
         throw new Error('database is read-only')
       })
@@ -2643,6 +2645,8 @@ describe('CherryCloudService', () => {
 
       expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
       expect(mocks.savedSession).toBeNull()
+      expect(service.getAccessTokenRefreshAt()).toBeNull()
+      expect(refreshed).not.toHaveBeenCalled()
     } finally {
       clock.mockRestore()
     }
@@ -3099,6 +3103,65 @@ describe('CherryCloudService', () => {
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
   })
 
+  it('emits once after persisting and replacing credentials without a status change', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-01-02T03:00:00Z'))
+    try {
+      const service = await createSignedInService()
+      const status = await service.getStatus()
+      const statusChanged = vi.fn()
+      service.onStatusChanged(statusChanged)
+      const observed = vi.fn(() => ({
+        deadline: service.getAccessTokenRefreshAt(),
+        refreshToken: mocks.savedSession?.refreshToken
+      }))
+      service.onCredentialsRefreshed(observed)
+      expect(service.getAccessTokenRefreshAt()).toBe(Date.parse('2030-01-02T03:09:00Z'))
+
+      clock.mockReturnValue(Date.parse('2030-01-02T03:01:00Z'))
+      const pending = deferred<Response>()
+      mockCloudRoute('/api/v1/product-sessions/refresh', pending.promise)
+      mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'), jsonResponse({}))
+      const rotation = service.authenticatedFetch('/v1/messages', { method: 'POST' })
+      await vi.waitFor(() => expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1))
+      expect(observed).not.toHaveBeenCalled()
+
+      pending.resolve(jsonResponse(refreshedTokenSet()))
+      await expect(rotation).resolves.toHaveProperty('status', 200)
+      expect(observed).toHaveBeenCalledOnce()
+      expect(observed).toHaveReturnedWith({
+        deadline: Date.parse('2030-01-02T03:10:00Z'),
+        refreshToken: token('I')
+      })
+      expect(statusChanged).not.toHaveBeenCalled()
+      expect(mocks.broadcast).not.toHaveBeenCalled()
+      expect(await service.getStatus()).toEqual(status)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('emits no rotation on sign-out or when a pending refresh is superseded', async () => {
+    const service = await createSignedInService()
+    const refreshed = vi.fn()
+    service.onCredentialsRefreshed(refreshed)
+    const pending = deferred<Response>()
+    mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
+    mockCloudRoute('/api/v1/product-sessions/refresh', pending.promise)
+    mockCloudRoute('/api/v1/product-sessions/current', new Response(null, { status: 204 }))
+    const request = service.authenticatedFetch('/v1/messages', { method: 'POST' })
+    const superseded = expect(request).rejects.toThrow('Cherry Cloud session changed while refresh was in progress')
+    await vi.waitFor(() => expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1))
+
+    await expect(service.revokeCurrentSession()).resolves.toHaveProperty('phase', 'signed-out')
+    expect(service.getAccessTokenRefreshAt()).toBeNull()
+    expect(refreshed).not.toHaveBeenCalled()
+
+    pending.resolve(jsonResponse(refreshedTokenSet()))
+    await superseded
+    expect(service.getAccessTokenRefreshAt()).toBeNull()
+    expect(refreshed).not.toHaveBeenCalled()
+  })
+
   it.each([
     [503, 'SERVICE_UNAVAILABLE'],
     [429, 'RATE_LIMITED'],
@@ -3106,6 +3169,9 @@ describe('CherryCloudService', () => {
     [401, 'UNKNOWN_ERROR']
   ])('keeps credentials and returns the refresh failure (%s %s) to every waiting request', async (status, code) => {
     const service = await createSignedInService()
+    const refreshed = vi.fn()
+    service.onCredentialsRefreshed(refreshed)
+    const refreshAt = service.getAccessTokenRefreshAt()
     // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const savedSession = structuredClone(mocks.savedSession)
     const pendingRefresh = deferred<Response>()
@@ -3127,6 +3193,8 @@ describe('CherryCloudService', () => {
     expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1)
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
     expect(mocks.savedSession).toEqual(savedSession)
+    expect(service.getAccessTokenRefreshAt()).toBe(refreshAt)
+    expect(refreshed).not.toHaveBeenCalled()
     mockCloudRoute('/v1/messages', jsonResponse({ type: 'message' }))
     await expect(service.authenticatedFetch('/v1/messages')).resolves.toHaveProperty('status', 200)
   })

@@ -228,6 +228,8 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise
 export class CherryCloudService extends BaseService {
   private readonly _onStatusChanged = new Emitter<CherryCloudStatus>()
   public readonly onStatusChanged: Event<CherryCloudStatus> = this._onStatusChanged.event
+  private readonly _onCredentialsRefreshed = new Emitter<void>()
+  public readonly onCredentialsRefreshed: Event<void> = this._onCredentialsRefreshed.event
   private cloudState = emptyState()
   private machineCode: string | null = null
   private lifecycleGeneration = 0
@@ -311,6 +313,7 @@ export class CherryCloudService extends BaseService {
   protected async onDestroy(): Promise<void> {
     this.settleActiveAuthorization('stopped')
     this._onStatusChanged.dispose()
+    this._onCredentialsRefreshed.dispose()
   }
 
   public async getStatus(): Promise<CherryCloudStatus> {
@@ -715,6 +718,11 @@ export class CherryCloudService extends BaseService {
 
   public getCurrentScopeId(): string {
     return `${this.lifecycleGeneration}:${this.sessionGeneration}`
+  }
+
+  public getAccessTokenRefreshAt(): number | null {
+    const session = this.cloudState.session
+    return session ? session.accessExpiresAt - ACCESS_TOKEN_REFRESH_SKEW_MS : null
   }
 
   public isCurrentScope(scopeId: string): boolean {
@@ -1563,6 +1571,7 @@ export class CherryCloudService extends BaseService {
     }
     this.cloudState = { ...this.cloudState, session: next }
     this.scheduleSessionExpiry(next)
+    this._onCredentialsRefreshed.fire()
     return next
   }
 
