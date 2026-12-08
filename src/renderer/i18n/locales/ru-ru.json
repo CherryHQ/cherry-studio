@@ -1627,6 +1627,7 @@
   "deviceConnections.claims.reject": "Отклонить",
   "deviceConnections.claims.title": "Запрос на сопряжение",
   "deviceConnections.description": "Подключайте мобильные устройства через локальную или корпоративную сеть либо VPN. Каждое соединение зашифровано и привязано к сопряжённому устройству.",
+  "deviceConnections.devices.empty": "Сопряжённых устройств пока нет.",
   "deviceConnections.devices.loadError": "Не удалось загрузить сопряжённые устройства.",
   "deviceConnections.devices.paired_on": "Сопряжено {{date}}",
   "deviceConnections.devices.revoke": "Отозвать доступ",

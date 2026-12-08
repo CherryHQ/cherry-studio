@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "Απόρριψη",
   "deviceConnections.claims.title": "Αίτημα σύζευξης",
   "deviceConnections.description": "Συνδέστε κινητές συσκευές μέσω τοπικού ή εταιρικού δικτύου ή VPN. Κάθε σύνδεση κρυπτογραφείται και συνδέεται με τη συγκεκριμένη συζευγμένη συσκευή.",
+  "deviceConnections.devices.empty": "Δεν υπάρχουν ακόμη συζευγμένες συσκευές.",
   "deviceConnections.devices.loadError": "Αποτυχία φόρτωσης των συζευγμένων συσκευών.",
   "deviceConnections.devices.paired_on": "Σύζευξη στις {{date}}",
   "deviceConnections.devices.revoke": "Ανάκληση πρόσβασης",

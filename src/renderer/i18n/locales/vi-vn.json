@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "Từ chối",
   "deviceConnections.claims.title": "Yêu cầu ghép nối",
   "deviceConnections.description": "Kết nối thiết bị di động qua mạng cục bộ, mạng công ty hoặc VPN. Mỗi kết nối được mã hóa và gắn với thiết bị đã ghép đôi.",
+  "deviceConnections.devices.empty": "Chưa có thiết bị nào được ghép nối.",
   "deviceConnections.devices.loadError": "Không thể tải các thiết bị đã ghép nối.",
   "deviceConnections.devices.paired_on": "Đã ghép đôi ngày {{date}}",
   "deviceConnections.devices.revoke": "Thu hồi quyền truy cập",

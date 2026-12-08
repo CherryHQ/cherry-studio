@@ -344,6 +344,7 @@ releaseInfo:
     - [Artifacts] Reveal opens the generated file through the file manager without enumerating applications first.
     - [Assistants] The Article Analysis Expert presets ask for an article and follow the analysis workflow again.
     - [UI] Fixed stray square outer borders on the model selector and unified floating popover/menu surfaces.
+    - [Device Connections] Switch to the single-column management layout after connecting Cherry Relay or pairing a device, unify field label typography, and omit LAN endpoints from Relay pairing QR codes.
 
     💄 Improvements
     - [Settings] Polished floating menus, switches, and buttons, and unified headers, alignment, tooltips, and Built-in Tools layouts across Settings.
@@ -475,6 +476,7 @@ releaseInfo:
     - [工件] 「显示」会通过文件管理器打开生成的文件，无需先枚举应用。
     - [助手] 中英文「文章分析专家」预设会再次请求文章内容并按分析流程生成报告。
     - [界面] 修复模型选择器残留直角外边框并统一浮层弹窗与菜单表面样式。
+    - [设备互联] 连接 Cherry Relay 或完成配对后切换为单栏管理视图，统一字段标签字重，并在 Relay 配对二维码中移除局域网直连地址。
 
     💄 改进
     - [设置] 打磨浮动菜单、开关和按钮，并统一各设置页面的标题、对齐、提示和内置工具布局。

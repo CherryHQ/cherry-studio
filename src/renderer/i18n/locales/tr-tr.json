@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "Reddet",
   "deviceConnections.claims.title": "Eşleştirme isteği",
   "deviceConnections.description": "Mobil cihazları yerel ağ, şirket ağı veya VPN üzerinden bağlayın. Her bağlantı şifrelenir ve eşleştirilen cihaza bağlıdır.",
+  "deviceConnections.devices.empty": "Henüz eşleştirilmiş cihaz yok.",
   "deviceConnections.devices.loadError": "Eşleştirilmiş cihazlar yüklenemedi.",
   "deviceConnections.devices.paired_on": "{{date}} tarihinde eşleştirildi",
   "deviceConnections.devices.revoke": "Erişimi iptal et",

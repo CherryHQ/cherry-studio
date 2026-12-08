@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "拒否",
   "deviceConnections.claims.title": "ペアリング要求",
   "deviceConnections.description": "LAN、社内ネットワーク、VPN 経由でモバイル端末を接続できます。接続は暗号化され、ペアリングした端末に紐付きます。",
+  "deviceConnections.devices.empty": "ペアリングされたデバイスはまだありません。",
   "deviceConnections.devices.loadError": "ペアリング済みデバイスを読み込めませんでした。",
   "deviceConnections.devices.paired_on": "{{date}} にペアリング",
   "deviceConnections.devices.revoke": "アクセスを取り消す",
