@@ -1,21 +1,26 @@
+import { Brain } from 'lucide-react'
 import React, { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@cherrystudio/ui'
 import type { ToolRenderItem } from '@renderer/components/chat/messages/tools/toolResponse'
 import type { MessageListItem } from '@renderer/components/chat/messages/types'
-import type { MessageRuntimeTiming } from '@shared/data/types/message'
+import { useProjectionPartValue } from '@renderer/hooks/agent/useProjectionPart'
+import type { CherryMessagePart, MessageRuntimeTiming } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
 import { formatPlaceholderElapsed, usePlaceholderElapsedMs } from './PlaceholderBlock'
 import { ToolBlockGroupHeaderContent } from './ToolBlockGroup'
+import { digestToolItems, isStreamingThinkingPart, type ToolGroupDigest } from './toolGroupDigest'
 import { useScrollAnchor } from './useScrollAnchor'
 
 interface BaseProps {
   children: (isExpanded: boolean) => React.ReactNode
+  digest?: ToolGroupDigest
   groupId?: string | number
   showElapsed?: boolean
   message: MessageListItem
+  thinkingPart?: { part: CherryMessagePart; partId?: string }
   toolItems: ToolRenderItem[]
   onFocusWithinChange?: (hasFocus: boolean) => void
 }
@@ -87,14 +92,19 @@ const CompletedProcessContent = React.memo(function CompletedProcessContent({
 
 const ActiveProcessHeader = React.memo(function ActiveProcessHeader({
   createdAt,
+  digest,
   startedAtMs,
+  thinkingPart,
   toolItems
 }: {
   createdAt: string
+  digest?: ToolGroupDigest
   startedAtMs?: number
+  thinkingPart?: { part: CherryMessagePart; partId?: string }
   toolItems: ToolRenderItem[]
 }) {
   const { t } = useTranslation()
+  const isThinking = useProjectionPartValue(thinkingPart?.partId, thinkingPart?.part, isStreamingThinkingPart)
   const effectiveCreatedAt = useMemo(() => {
     if (startedAtMs !== undefined && Number.isFinite(startedAtMs)) {
       return new Date(startedAtMs).toISOString()
@@ -108,17 +118,22 @@ const ActiveProcessHeader = React.memo(function ActiveProcessHeader({
   return (
     <ToolBlockGroupHeaderContent
       items={toolItems}
+      digest={digest}
       elapsedText={elapsedText}
       summary={summary}
-      preferSummary
+      activityLabel={isThinking ? t('message.tools.thinkingHeader') : undefined}
+      activityIcon={isThinking ? <Brain aria-hidden="true" className="size-3.5" /> : undefined}
       isLiveProgress
+      semanticToolTitle
+      showContentIcon
+      showLatestWhenComplete
     />
   )
 })
 
 /** The top-level process group across both active and completed message phases. */
 const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props) {
-  const { children, groupId, message, showElapsed = true, toolItems, onFocusWithinChange } = props
+  const { children, digest, groupId, message, showElapsed = true, thinkingPart, toolItems, onFocusWithinChange } = props
   const { t } = useTranslation()
   const disclosureKey = groupId === undefined ? 'completed-process' : `completed-process:${groupId}`
   const [isExpanded, setIsExpanded] = useMessageDisclosureState(
@@ -137,6 +152,7 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
     setPreviousSyncTarget(syncTarget)
   }, [previousSyncTarget, setIsExpanded, setPreviousSyncTarget, syncTarget])
   const { anchorRef, withScrollAnchor } = useScrollAnchor<HTMLDivElement>()
+  const effectiveDigest = useMemo(() => digest ?? digestToolItems(toolItems), [digest, toolItems])
   const runtimeTiming = message.stats?.runtimeTiming
   const completedElapsedMs = useMemo(() => {
     if (props.phase === 'active') return undefined
@@ -172,11 +188,21 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
             {showElapsed ? (
               <ActiveProcessHeader
                 createdAt={message.createdAt}
+                digest={digest}
                 startedAtMs={runtimeTiming?.startedAt}
+                thinkingPart={thinkingPart}
                 toolItems={toolItems}
               />
             ) : (
-              <ToolBlockGroupHeaderContent items={toolItems} summary={t('message.tools.processed')} preferSummary />
+              <ToolBlockGroupHeaderContent
+                items={toolItems}
+                digest={effectiveDigest}
+                summary={t('message.tools.processed')}
+                preferSummary={effectiveDigest.total === 0}
+                semanticToolTitle
+                showContentIcon
+                showLatestWhenComplete
+              />
             )}
           </div>
         </div>
@@ -189,14 +215,26 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
 
   const elapsedText =
     !showElapsed || completedElapsedMs === undefined ? undefined : formatPlaceholderElapsed(completedElapsedMs, t)
+  const hasToolOutcome = effectiveDigest.total > 0
+  const isTurnError = props.outcome === 'error' && message.status !== 'paused'
   const summary =
-    props.outcome === 'error' && message.status !== 'paused'
+    isTurnError && !hasToolOutcome
       ? t('message.tools.error')
-      : toolItems.length > 0
-        ? t('message.tools.groupHeader', { count: toolItems.length })
+      : hasToolOutcome
+        ? t('message.tools.groupHeader', { count: effectiveDigest.total })
         : t('message.tools.processed')
   const header = (
-    <ToolBlockGroupHeaderContent items={toolItems} elapsedText={elapsedText} summary={summary} preferSummary />
+    <ToolBlockGroupHeaderContent
+      items={toolItems}
+      digest={effectiveDigest}
+      elapsedText={elapsedText}
+      summary={summary}
+      suppressErrorBadge={message.status === 'paused'}
+      preferSummary={!hasToolOutcome}
+      semanticToolTitle
+      showContentIcon
+      showLatestWhenComplete
+    />
   )
 
   return (

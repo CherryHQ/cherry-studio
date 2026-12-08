@@ -121,7 +121,23 @@ vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
 vi.mock('react-i18next', () => {
   const translation = {
     t: (key: string, params?: Record<string, number>) => {
-      if (key === 'message.tools.groupHeader') return `${params?.count} tool calls`
+      const count = Number(params?.count ?? 0)
+      if (key === 'message.tools.groupHeader') return `${count} tool calls`
+      if (key === 'message.tools.digest.editedFiles') return count === 1 ? 'Edited 1 file' : `Edited ${count} files`
+      if (key === 'message.tools.digest.ranCommands') return count === 1 ? 'Ran 1 command' : `Ran ${count} commands`
+      if (key === 'message.tools.digest.readFiles') return count === 1 ? 'Read 1 file' : `Read ${count} files`
+      if (key === 'message.tools.digest.searches') return count === 1 ? '1 search' : `${count} searches`
+      if (key === 'message.tools.digest.webLookups') return count === 1 ? '1 web lookup' : `${count} web lookups`
+      if (key === 'message.tools.digest.subagents') return count === 1 ? '1 subagent' : `${count} subagents`
+      if (key === 'message.tools.digest.extensions') return count === 1 ? '1 tool call' : `${count} tool calls`
+      if (key === 'message.tools.digest.exploredFiles')
+        return count === 1 ? 'Explored 1 file' : `Explored ${count} files`
+      if (key === 'message.tools.digest.updatedPlan') return 'Updated plan'
+      if (key === 'message.tools.digest.failedCount') return `${count} failed`
+      if (key === 'message.tools.digest.moreSteps') return `, +${count} more`
+      if (key === 'message.tools.digest.waitingApproval') return 'Waiting for approval'
+      if (key === 'message.tools.digest.waitingApprovalCount') return `Waiting for approval (${count})`
+      if (key === 'message.tools.digest.separator') return ', '
       if (key === 'message.processing') return 'Processing'
       if (key === 'agent_session_fork.continue_in_source') return 'Continue in the original chat'
       if (key === 'message.tools.processed') return 'Processed'
@@ -254,73 +270,103 @@ vi.mock('../../frame/MessageAttachments', () => ({
   )
 }))
 
-vi.mock('../ToolBlockGroup', async (importOriginal) => ({
-  __esModule: true,
-  ...(await importOriginal<typeof ToolBlockGroupModule>()),
-  ToolBlockGroup: ({ children, defaultExpanded, isLiveProgress, header, items = header?.candidates }: any) => {
-    mockToolBlockGroupRender(items)
-    const [isExpanded, setIsExpanded] = React.useState(defaultExpanded ?? false)
-    return (
-      <div data-testid="child-tool-group" data-live-progress={String(isLiveProgress === true)}>
-        <button
-          type="button"
-          data-testid="child-tool-group-trigger"
-          aria-expanded={isExpanded}
-          onClick={() => setIsExpanded((expanded) => !expanded)}>
-          {items?.at(-1)?.toolResponse?.tool?.name ?? `${items?.length ?? 0} tool calls`}
-        </button>
-        {isExpanded &&
-          (children ?? (
-            <div data-testid="mock-tool-group-content" data-count={items?.length ?? 0}>
-              {items?.map((item: any) => (
-                <div
-                  key={item.id}
-                  data-testid="mock-message-tools"
-                  data-status={item.toolResponse?.status}
-                  data-tool-name={item.toolResponse?.tool?.name}
-                />
-              ))}
-            </div>
-          ))}
+vi.mock('../ToolBlockGroup', async (importOriginal) => {
+  const original = await importOriginal<typeof ToolBlockGroupModule>()
+  const { digestToolItems, formatToolGroupDigest } = await import('../toolGroupDigest')
+  const { useTranslation } = await import('react-i18next')
+
+  return {
+    __esModule: true,
+    ...original,
+    ToolBlockGroup: ({ children, defaultExpanded, isLiveProgress, header, items = header?.candidates }: any) => {
+      mockToolBlockGroupRender(items)
+      const [isExpanded, setIsExpanded] = React.useState(defaultExpanded ?? false)
+      return (
+        <div data-testid="child-tool-group" data-live-progress={String(isLiveProgress === true)}>
+          <button
+            type="button"
+            data-testid="child-tool-group-trigger"
+            aria-expanded={isExpanded}
+            onClick={() => setIsExpanded((expanded) => !expanded)}>
+            {items?.at(-1)?.toolResponse?.tool?.name ?? `${items?.length ?? 0} tool calls`}
+          </button>
+          {isExpanded &&
+            (children ?? (
+              <div data-testid="mock-tool-group-content" data-count={items?.length ?? 0}>
+                {items?.map((item: any) => (
+                  <div
+                    key={item.id}
+                    data-testid="mock-message-tools"
+                    data-status={item.toolResponse?.status}
+                    data-tool-name={item.toolResponse?.tool?.name}
+                  />
+                ))}
+              </div>
+            ))}
+        </div>
+      )
+    },
+    ToolBlockGroupContent: ({ items }: any) => (
+      <div data-testid="mock-tool-group-content" data-count={items?.length ?? 0}>
+        {items?.map((item: any) => (
+          <div
+            key={item.id}
+            data-testid="mock-message-tools"
+            data-status={item.toolResponse?.status}
+            data-tool-name={item.toolResponse?.tool?.name}
+          />
+        ))}
       </div>
-    )
-  },
-  ToolBlockGroupContent: ({ items }: any) => (
-    <div data-testid="mock-tool-group-content" data-count={items?.length ?? 0}>
-      {items?.map((item: any) => (
-        <div
-          key={item.id}
-          data-testid="mock-message-tools"
-          data-status={item.toolResponse?.status}
-          data-tool-name={item.toolResponse?.tool?.name}
-        />
-      ))}
-    </div>
-  ),
-  ToolBlockGroupHeaderContent: ({
-    activityLabel,
-    elapsedText,
-    summary,
-    items,
-    preferSummary,
-    showLatestWhenComplete
-  }: any) => (
-    <span data-testid="mock-tool-group-header" data-header-status={items?.at(-1)?.toolResponse?.status}>
-      {preferSummary
-        ? (summary ?? `${items?.length ?? 0} tool calls`)
-        : (activityLabel ??
-          (showLatestWhenComplete ? items?.at(-1)?.toolResponse?.tool?.name : undefined) ??
-          summary ??
-          `${items?.length ?? 0} tool calls`)}
-      {elapsedText && (
-        <>
-          <span aria-hidden="true"> · </span>
-          <span>{elapsedText}</span>
-        </>
-      )}
-    </span>
-  )
-}))
+    ),
+    ToolBlockGroupHeaderContent: ({
+      activityLabel,
+      digest: digestProp,
+      elapsedText,
+      summary,
+      items = [],
+      isLiveProgress,
+      preferSummary,
+      showLatestWhenComplete,
+      suppressErrorBadge
+    }: any) => {
+      const { t } = useTranslation()
+      const digest = digestProp ?? digestToolItems(items)
+      const { summary: digestSummary, errorLabel } = formatToolGroupDigest(digest, t)
+      const label = preferSummary
+        ? (summary ?? `${digest.total || items.length} tool calls`)
+        : digest.waitingItem
+          ? `Waiting for approval · ${digest.waitingItem.toolResponse.tool.name}`
+          : digest.runningItem
+            ? digest.runningItem.toolResponse.tool.name
+            : (activityLabel ??
+              (digest.visibleCount >= 2 || (digest.visibleCount === 0 && digest.planCount > 0)
+                ? digestSummary
+                : undefined) ??
+              (showLatestWhenComplete
+                ? (digest.firstVisibleItem?.toolResponse?.tool?.name ?? items.at(-1)?.toolResponse?.tool?.name)
+                : undefined) ??
+              summary ??
+              `${items.length} tool calls`)
+      return (
+        <span data-testid="mock-tool-group-header" data-header-status={items?.at(-1)?.toolResponse?.status}>
+          {label}
+          {!suppressErrorBadge && !isLiveProgress && errorLabel && (
+            <>
+              <span aria-hidden="true"> · </span>
+              <span data-testid="tool-group-error-badge">{errorLabel}</span>
+            </>
+          )}
+          {elapsedText && (
+            <>
+              <span aria-hidden="true"> · </span>
+              <span>{elapsedText}</span>
+            </>
+          )}
+        </span>
+      )
+    }
+  }
+})
 
 vi.mock('../CompactBlock', () => ({
   __esModule: true,
@@ -2658,9 +2704,13 @@ describe('MessagePartsRenderer', () => {
             ]
           })
         )
-        const [read, edit] = screen.getAllByTestId('child-tool-group-trigger')
-        expect(read).toHaveTextContent('read')
-        expect(edit).toHaveTextContent('edit')
+        const [readHeader, editHeader] = screen.getAllByTestId('mock-tool-group-header')
+        const [read, edit] = screen.getAllByTestId('mock-message-tools')
+        expect(screen.queryByTestId('child-tool-group')).toBeNull()
+        expect(readHeader).toHaveTextContent('read')
+        expect(editHeader).toHaveTextContent('edit')
+        expect(read).toHaveAttribute('data-tool-name', 'read')
+        expect(edit).toHaveAttribute('data-tool-name', 'edit')
         expectNodeBefore(screen.getByText('First update'), read)
         expectNodeBefore(read, screen.getByText('Second update'))
         expectNodeBefore(screen.getByText('Second update'), edit)
@@ -2751,7 +2801,7 @@ describe('MessagePartsRenderer', () => {
       const answer = screen.getByText('answer in progress')
       expect(answer.closest('[data-live-process-run]')).toBeNull()
       expect(document.querySelector('[data-live-process-run]')).toBeNull()
-      expect(screen.getByTestId('mock-tool-group-header')).toHaveTextContent('Processing')
+      expect(screen.getByTestId('mock-tool-group-header')).toHaveTextContent('read · 1 second')
       // Agent live turns stay expanded while running so earlier steps remain visible.
       expect(screen.getByTestId('mock-tool-group-content')).toHaveAttribute('data-count', '1')
 
@@ -2775,7 +2825,7 @@ describe('MessagePartsRenderer', () => {
       ] as unknown as CherryMessagePart[]
       renderParts(initialParts, pendingMessage)
 
-      expect(screen.getByTestId('mock-tool-group-header')).toHaveTextContent('Processing')
+      expect(screen.getByTestId('mock-tool-group-header')).toHaveTextContent('read · 1 second')
       expect(screen.queryByTestId('mock-tool-group-content')).toBeNull()
       expect(screen.getByText('answer in progress')).toBeInTheDocument()
 
@@ -2807,8 +2857,9 @@ describe('MessagePartsRenderer', () => {
         }
       )
 
-      expect(screen.getByRole('button', { name: 'webSearch' })).toBeInTheDocument()
-      // Agent live nested groups default to expanded so the running step is visible without a click.
+      expect(screen.getByTestId('mock-tool-group-header')).toHaveTextContent('webSearch · 1 second')
+      expect(screen.queryByTestId('child-tool-group')).toBeNull()
+      // Agent live nested groups unwrap a sole process run so the running step is visible without a click.
       expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-tool-name', 'webSearch')
     })
 
@@ -2866,7 +2917,7 @@ describe('MessagePartsRenderer', () => {
       expect(tools[0]).toHaveAttribute('data-status', 'error')
       expect(tools[1]).toHaveAttribute('data-status', 'invoking')
       expect(tools[1]).toHaveAttribute('data-tool-name', 'cleanup')
-      expect(screen.getByTestId('mock-tool-group-header')).toHaveTextContent('Processing')
+      expect(screen.getByTestId('mock-tool-group-header')).toHaveTextContent('cleanup · 1 second')
     })
 
     it('renders live reasoning after an earlier tool failure', () => {
@@ -3156,7 +3207,7 @@ describe('MessagePartsRenderer', () => {
           thoughtAutoCollapse: false
         }
       )
-      expect(screen.getByRole('button', { name: /1 tool calls/ })).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.getByRole('button', { name: 'read' })).toHaveAttribute('aria-expanded', 'false')
     })
 
     it('expands a collapsed reasoning group when thinking auto-collapse is disabled while mounted', () => {
@@ -3430,7 +3481,7 @@ describe('MessagePartsRenderer', () => {
         msg({ updatedAt: '2026-01-01T00:00:01Z' })
       )
 
-      const historyTrigger = screen.getByRole('button', { name: '2 tool calls 1 second' })
+      const historyTrigger = screen.getByRole('button', { name: '2 tool calls 1 failed 1 second' })
       fireEvent.click(historyTrigger)
       expandCollapsedChildToolGroups()
 
@@ -3455,7 +3506,7 @@ describe('MessagePartsRenderer', () => {
         }
       ])
 
-      fireEvent.click(screen.getByRole('button', { name: 'Error' }))
+      fireEvent.click(screen.getByRole('button', { name: 'read 1 failed' }))
       expandCollapsedChildToolGroups()
       expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-status', 'error')
     })
@@ -3856,6 +3907,70 @@ describe('MessagePartsRenderer', () => {
         'local_agents.session_message_to'
       )
       expect(within(frames[1]).getByRole('button', { expanded: false })).toHaveTextContent('Worker OneWorker Two')
+    })
+
+    it('aggregates live addressed process digest and folds consecutive reads inside mixed runs', async () => {
+      const ipc = projectionIpc()
+      const store = new MessageProjectionService()
+      const target = { kind: 'topic', topicId: 'topic-1' } as const
+      const stop = store.subscribe(target, () => {})
+      const attachment = ipc.attachments[0]
+      const liveParts = [
+        toolPart('r1', 'output-available', 'Read'),
+        toolPart('r2', 'output-available', 'Read'),
+        toolPart('e1', 'input-available', 'Edit')
+      ] as unknown as CherryMessagePart[]
+      const partIds = ['p0', 'p1', 'p2']
+      const row = { id: 'msg-1', role: 'assistant' as const, partIds, parts: liveParts }
+      await act(async () => attachment.resolve({ ...target, revision: 0, executions: [], messages: [row] }))
+      activateTurn('streaming')
+
+      const tree = render(
+        <ProjectionReaderProvider reader={store.partsFor(target)}>
+          {renderPartsTree(
+            liveParts,
+            msg({ status: 'pending', partIds }),
+            {},
+            { ...defaultMessageRenderConfig, expandLiveToolSteps: true }
+          )}
+        </ProjectionReaderProvider>
+      )
+
+      expect(screen.getByTestId('mock-tool-group-header')).toHaveTextContent('Edit · 1 second')
+      expect(screen.queryByTestId('child-tool-group')).toBeNull()
+      const exploreFold = screen.getByTestId('explore-tool-fold-trigger')
+      expect(exploreFold).toHaveTextContent('Read 2 files')
+      expect(exploreFold).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.getAllByTestId('mock-message-tools').map((n) => n.getAttribute('data-tool-name'))).toEqual(['Edit'])
+
+      fireEvent.click(exploreFold)
+      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(3)
+
+      tree.unmount()
+      stop()
+    })
+
+    it('unwraps sole child-tool-group in completed history while keeping nested groups when multiple tool runs exist', () => {
+      const { unmount } = renderParts([
+        toolPart('read-1', 'output-available', 'Read'),
+        toolPart('edit-1', 'output-available', 'Edit'),
+        { type: 'text', text: 'Single group answer' }
+      ] as unknown as CherryMessagePart[])
+
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      expect(screen.queryByTestId('child-tool-group')).toBeNull()
+      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+      unmount()
+
+      renderParts([
+        toolPart('read-1', 'output-available', 'Read'),
+        { type: 'text', text: 'Intermediate prose' },
+        toolPart('edit-1', 'output-available', 'Edit'),
+        { type: 'text', text: 'Multi group answer' }
+      ] as unknown as CherryMessagePart[])
+
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      expect(screen.getAllByTestId('child-tool-group')).toHaveLength(2)
     })
   })
 })

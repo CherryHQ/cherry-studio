@@ -51,7 +51,11 @@ import {
 import type { CompactionAnchorData } from '@shared/ai/compaction'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CherryMessagePart, ContentReference, ReasoningUIPart } from '@shared/data/types/message'
-import type { CherryProviderMetadata, ComposerMessageSnapshot, ComposerMessageToken } from '@shared/data/types/uiParts'
+import {
+  type CherryProviderMetadata,
+  type ComposerMessageSnapshot,
+  type ComposerMessageToken
+} from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema, type FileUrlString } from '@shared/types/file'
 import { fileUrlToPath } from '@shared/utils/file'
 
@@ -95,6 +99,7 @@ import {
   type HistoryRun,
   type HistorySection,
   type PartLayout,
+  type ProcessDisplayUnit,
   type ToolFold
 } from './addressedPartLayout'
 import { AgentPlanBlock } from './AgentPlanBlock'
@@ -132,12 +137,14 @@ import RetryStatusBlock from './RetryStatusBlock'
 import { SubtasksSection } from './SubtasksSection'
 import ThinkingBlock, { ThinkingBlockContent } from './ThinkingBlock'
 import {
+  ExploreToolFold,
   getToolFoldTitle,
   hasToolIntent,
   ToolBlockGroup,
   ToolBlockGroupContent,
   ToolBlockGroupRow
 } from './ToolBlockGroup'
+import type { ToolGroupDigest } from './toolGroupDigest'
 import TranslationBlock from './TranslationBlock'
 
 const logger = loggerService.withContext('MessagePartsRenderer')
@@ -417,6 +424,7 @@ interface RenderGroupedEntryOptions {
   settleActiveTools?: boolean
   settleStreamingReasoning?: boolean
   toolDisplay?: 'content' | 'disclosure'
+  flattenSingleExploreFold?: boolean
   openAgentToolFlow?: (input: { toolCallId: string; title?: string }) => void
 }
 
@@ -1259,7 +1267,7 @@ function renderGroupedEntry(
           {options?.toolDisplay === 'disclosure' ? (
             <ToolBlockGroup items={toolItems} defaultExpanded={options?.expandToolGroups} />
           ) : (
-            <ToolBlockGroupContent items={toolItems} />
+            <ToolBlockGroupContent items={toolItems} flattenSingleExploreFold={options?.flattenSingleExploreFold} />
           )}
         </AnimatedBlockWrapper>
       )
@@ -1387,6 +1395,10 @@ function renderNestedHistory(
   liveProcessMode?: 'last' | 'settled'
 ): React.ReactNode {
   const nestedItems = groupNestedHistoryEntries(entries)
+  const toolItemsByIndex = nestedItems.map((item) =>
+    item.kind === 'process' ? buildToolRenderItems(item.entries, message.id, options.settleActiveTools) : []
+  )
+  const toolProcessCount = toolItemsByIndex.filter((items) => items.length > 0).length
   let lastProcessIndex = -1
   if (liveProcessMode === 'last') {
     for (let index = nestedItems.length - 1; index >= 0; index--) {
@@ -1410,7 +1422,7 @@ function renderNestedHistory(
       )
     }
 
-    const toolItems = buildToolRenderItems(item.entries, message.id, options.settleActiveTools)
+    const toolItems = toolItemsByIndex[itemIndex]
     if (toolItems.length === 0) {
       return (
         <React.Fragment key={`reasoning-${message.id}-${item.key}`}>
@@ -1449,25 +1461,34 @@ function renderNestedHistory(
     const nestedDefaultExpanded = isLiveNested
       ? (options.expandLiveToolGroups ?? false) || keepReasoningVisible
       : (options.expandToolGroups ?? false) || keepReasoningVisible
+    const skipNestedToolGroup = toolProcessCount === 1 && (!isLiveNested || nestedDefaultExpanded)
+    const body = (
+      <div className="flex w-full flex-col gap-1 [&>.block-wrapper+.block-wrapper]:mt-0! [&>.block-wrapper]:mt-0! [&_.message-thought-container]:mt-0! [&_.message-thought-container]:mb-0!">
+        {visibleEntries.map((entry) =>
+          renderGroupedEntry(entry, message, false, {
+            ...options,
+            enableAnimation: false,
+            reasoningDisplay: 'disclosure',
+            toolDisplay: 'content',
+            flattenSingleExploreFold: visibleEntries.length === 1 && (!skipNestedToolGroup || nestedItems.length === 1)
+          })
+        )}
+      </div>
+    )
 
     return (
       <AnimatedBlockWrapper key={`nested-process-${message.id}-${item.key}`} enableAnimation={false} animation="fade">
-        <ToolBlockGroup
-          items={toolItems}
-          defaultExpanded={nestedDefaultExpanded}
-          isLiveProgress={isLiveProgress}
-          thinkingPart={thinkingPart}>
-          <div className="flex w-full flex-col gap-1 [&>.block-wrapper+.block-wrapper]:mt-0! [&>.block-wrapper]:mt-0! [&_.message-thought-container]:mt-0! [&_.message-thought-container]:mb-0!">
-            {visibleEntries.map((entry) =>
-              renderGroupedEntry(entry, message, false, {
-                ...options,
-                enableAnimation: false,
-                reasoningDisplay: 'disclosure',
-                toolDisplay: 'content'
-              })
-            )}
-          </div>
-        </ToolBlockGroup>
+        {skipNestedToolGroup ? (
+          body
+        ) : (
+          <ToolBlockGroup
+            items={toolItems}
+            defaultExpanded={nestedDefaultExpanded}
+            isLiveProgress={isLiveProgress}
+            thinkingPart={thinkingPart}>
+            {body}
+          </ToolBlockGroup>
+        )}
       </AnimatedBlockWrapper>
     )
   })
@@ -1561,6 +1582,12 @@ const ActiveMessageProcess = React.memo(
       [entries, hasTrailingContent, isStreamLive, message, renderOptions]
     )
 
+    const lastEntry = entries.at(-1)
+    const thinkingPart =
+      isLatest && isStreamLive && !hasTrailingContent && lastEntry?.part.type === 'reasoning'
+        ? { partId: lastEntry.partId, part: lastEntry.part }
+        : undefined
+
     const canComplete =
       message.isBeforeLatestRunInput &&
       !entries.some(({ part, partId, index }) =>
@@ -1580,6 +1607,7 @@ const ActiveMessageProcess = React.memo(
         message={message}
         options={renderOptions}
         showElapsed={isLatest}
+        thinkingPart={thinkingPart}
         toolItems={toolItems}>
         {renderHistory}
       </LiveProcessSection>
@@ -1778,21 +1806,25 @@ function CompletedProcessHistory({
 function LiveProcessSection({
   canComplete,
   collapseHistory,
+  digest,
   getEntries,
   groupId,
   message,
   options,
   showElapsed,
+  thinkingPart,
   toolItems,
   children
 }: {
   canComplete?: boolean
   collapseHistory: boolean
+  digest?: ToolGroupDigest
   getEntries: () => readonly PartEntry[]
   groupId: string | number
   message: MessageListItem
   options: RenderGroupedEntryOptions
   showElapsed: boolean
+  thinkingPart?: { part: CherryMessagePart; partId?: string }
   toolItems: ToolRenderItem[]
   children: (isExpanded: boolean) => React.ReactNode
 }) {
@@ -1811,9 +1843,11 @@ function LiveProcessSection({
   return (
     <MessageProcessGroup
       phase="active"
+      digest={digest}
       groupId={groupId}
       message={message}
       showElapsed={showElapsed}
+      thinkingPart={thinkingPart}
       toolItems={toolItems}
       onFocusWithinChange={message.sourceMessageId ? setHasFocus : undefined}>
       {children}
@@ -2255,11 +2289,13 @@ const renderFold = (fold: ToolFold) =>
 const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
   run,
   last,
+  unwrapSingleRun = false,
   message,
   options
 }: {
   run: HistoryRun
   last: boolean
+  unwrapSingleRun?: boolean
   message: MessageListItem
   options: RenderGroupedEntryOptions
 }) {
@@ -2272,6 +2308,18 @@ const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
       return renderSingleEntry(part, key, message, false, options)
     },
     [message, options, run.kind]
+  )
+  const renderDisplayUnit = useCallback(
+    (unit: ProcessDisplayUnit) => {
+      if (unit.kind === 'entry') return renderEntry(unit.entry)
+      if (unit.first === unit.last) return renderToolRow(unit.first)
+      return (
+        <ExploreToolFold key={unit.key} digest={unit.digest} firstItem={unit.first}>
+          <PartRange range={unit.items} render={renderToolRow} />
+        </ExploreToolFold>
+      )
+    },
+    [renderEntry]
   )
   if (run.kind === 'barrier') return null
   if (run.kind === 'images') {
@@ -2292,21 +2340,35 @@ const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
     ...new Set([run.firstTool, run.running, run.waiting, run.lastTool].filter((item) => item !== undefined))
   ]
   const thinking = last && run.end.part.type === 'reasoning' ? { partId: run.end.key, part: run.end.part } : undefined
+  const runBody = (
+    <div className="flex w-full flex-col gap-1 [&>.block-wrapper+.block-wrapper]:mt-0! [&>.block-wrapper]:mt-0! [&_.message-thought-container]:mt-0! [&_.message-thought-container]:mb-0!">
+      {run.hasIntent && run.folds ? (
+        <PartRuns runs={run.folds} render={renderFold} />
+      ) : run.displayUnits ? (
+        !run.displayUnits.last && !run.displayUnits.middle && run.displayUnits.first.kind === 'explore-fold' ? (
+          <PartRange range={run.displayUnits.first.items} render={renderToolRow} />
+        ) : (
+          <PartRuns runs={run.displayUnits} render={renderDisplayUnit} />
+        )
+      ) : (
+        <PartRange range={run.entries} render={renderEntry} />
+      )}
+    </div>
+  )
+
   return (
     <AnimatedBlockWrapper enableAnimation={false} animation="fade">
-      <ToolBlockGroup
-        header={{ candidates: items, count: run.toolCount! }}
-        defaultExpanded={options.expandToolGroups}
-        isLiveProgress={last}
-        thinkingPart={thinking}>
-        <div className="flex w-full flex-col gap-1 [&>.block-wrapper+.block-wrapper]:mt-0! [&>.block-wrapper]:mt-0! [&_.message-thought-container]:mt-0! [&_.message-thought-container]:mb-0!">
-          {run.hasIntent && run.folds ? (
-            <PartRuns runs={run.folds} render={renderFold} />
-          ) : (
-            <PartRange range={run.entries} render={renderEntry} />
-          )}
-        </div>
-      </ToolBlockGroup>
+      {unwrapSingleRun ? (
+        runBody
+      ) : (
+        <ToolBlockGroup
+          header={{ candidates: items, count: run.toolCount!, digest: run.digest }}
+          defaultExpanded={options.expandLiveToolGroups ?? options.expandToolGroups}
+          isLiveProgress={last}
+          thinkingPart={thinking}>
+          {runBody}
+        </ToolBlockGroup>
+      )}
     </AnimatedBlockWrapper>
   )
 })
@@ -2334,24 +2396,53 @@ function AddressedProcessHistory({
     ),
     [message, historyOptions]
   )
+  const renderUnwrappedHistory = useCallback(
+    (run: HistoryRun, last: boolean) => (
+      <AddressedHistoryRun run={run} last={last} unwrapSingleRun message={message} options={historyOptions} />
+    ),
+    [message, historyOptions]
+  )
   const hasTail = !!layout.tail
   const renderSection = useCallback(
-    (section: HistorySection, last: boolean) =>
-      section.kind === 'inline' ? (
-        <MessageContentEntryView
-          entry={{ part: section.entry.part, partId: section.entry.key, index: 0 }}
-          enableAnimation={false}
-          isStreaming={false}
-          message={message}
-          renderOptions={options}
-        />
-      ) : (
+    (section: HistorySection, last: boolean) => {
+      if (section.kind === 'inline') {
+        return (
+          <MessageContentEntryView
+            entry={{ part: section.entry.part, partId: section.entry.key, index: 0 }}
+            enableAnimation={false}
+            isStreaming={false}
+            message={message}
+            renderOptions={options}
+          />
+        )
+      }
+      const sectionDigest = section.digest
+      const sectionToolItems = sectionDigest
+        ? [
+            ...new Set(
+              [
+                sectionDigest.waitingItem,
+                sectionDigest.runningItem,
+                sectionDigest.firstVisibleItem,
+                sectionDigest.lastVisibleItem
+              ].filter((item): item is ToolRenderItem => item !== undefined)
+            )
+          ]
+        : NO_TOOLS
+      const thinkingPart =
+        last && isStreamLive && !hasTail && section.lastThinkingEntry
+          ? { partId: section.lastThinkingEntry.key, part: section.lastThinkingEntry.part }
+          : undefined
+      const isSoleRun = !section.runs.last && !section.runs.middle
+      const unwrapSingleRun = isSoleRun && Boolean(options.expandLiveToolGroups)
+      return (
         <LiveProcessSection
           canComplete={message.isBeforeLatestRunInput && !section.hasUnsettledPart}
           collapseHistory={collapseHistory}
+          digest={sectionDigest}
           getEntries={() => {
-            const { first, middle, last } = section.runs
-            const runs = [first, ...collect(middle), ...(last ? [last] : [])]
+            const { first, middle, last: tailRun } = section.runs
+            const runs = [first, ...collect(middle), ...(tailRun ? [tailRun] : [])]
             return runs
               .flatMap((run) => collect(run.entries))
               .map(({ key, part }, index) => ({ partId: key, part, index }))
@@ -2360,11 +2451,19 @@ function AddressedProcessHistory({
           message={message}
           options={options}
           showElapsed={last}
-          toolItems={NO_TOOLS}>
-          {() => <PartRuns runs={section.runs} render={renderHistory} last={last && isStreamLive && !hasTail} />}
+          thinkingPart={thinkingPart}
+          toolItems={sectionToolItems}>
+          {() => (
+            <PartRuns
+              runs={section.runs}
+              render={unwrapSingleRun ? renderUnwrappedHistory : renderHistory}
+              last={last && isStreamLive && !hasTail}
+            />
+          )}
         </LiveProcessSection>
-      ),
-    [collapseHistory, hasTail, isStreamLive, message, options, renderHistory]
+      )
+    },
+    [collapseHistory, hasTail, isStreamLive, message, options, renderHistory, renderUnwrappedHistory]
   )
   return layout.history && <PartRuns runs={layout.history} render={renderSection} last />
 }
@@ -2495,10 +2594,11 @@ function useAddressedMessageParts(
         if (!report && !blank) result.trailingAnswer = kind !== 'process' && isSubstantiveAnswerPart(part)
         if (blank) result.pending = single(partId, partId)
         else result.visible = !report && visiblePart(part, partId)
-        if (isEllipsisOnlyTextPart(part) || blank)
+        const ellipsis = isEllipsisOnlyTextPart(part)
+        if (ellipsis || blank)
           return {
             layout: result,
-            beforeProcess: isEllipsisOnlyTextPart(part) && part.state !== 'streaming' ? { lastBody: partId } : undefined
+            beforeProcess: ellipsis && part.state !== 'streaming' ? { lastBody: partId } : undefined
           }
         const meaningful = part.type === 'reasoning' || isToolUIPart(part) || isSubagentMsg ? 'process' : 'content'
         return { layout: result, first: meaningful, last: meaningful }
