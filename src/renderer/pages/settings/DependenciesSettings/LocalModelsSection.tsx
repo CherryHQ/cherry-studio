@@ -585,7 +585,7 @@ const ModelCard: FC<ModelCardProps> = ({
               <div className="mt-1.5 flex justify-between gap-2 text-muted-foreground tabular-nums">
                 <span className="truncate">
                   {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
-                  {stage === 'weights' && source && <span className="text-foreground-tertiary"> · {source}</span>}
+                  {stage === 'weights' && source && <span> · {source}</span>}
                 </span>
                 <span className="shrink-0">{percent}%</span>
               </div>
