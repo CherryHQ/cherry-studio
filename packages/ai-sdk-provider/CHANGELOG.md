@@ -6,6 +6,12 @@
 
 - Include a package-local MIT license file.
 
+## 0.1.15
+
+### Patch Changes
+
+- [#26944](https://github.com/CherryHQ/cherry-studio/pull/26944) [`f2f3188`](https://github.com/CherryHQ/cherry-studio/commit/f2f3188b0227311fa7d748f89d2bd05501ee7de6) Thanks [@DeJeune](https://github.com/DeJeune)! - Support Nano Banana 3 image options on CherryIN Gemini image models: 8K resolution, transparent or opaque backgrounds, upscale and SVG layering tasks.
+
 ## 0.1.14
 
 ### Patch Changes
