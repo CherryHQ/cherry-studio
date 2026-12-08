@@ -1,6 +1,10 @@
 {
+  "packageName": "@cherrystudio/sherpa-onnx-win32-arm64",
+  "version": "2.0.3",
+  "sha256": "1c412d52c35fd2454118c9f87d968656e1cc7890bc53f66ef724c42a41e5a2bb",
+  "downloadBytes": 9075721,
+  "installedBytes": 25061637,
   "repository": "CherryHQ/sherpa-onnx",
   "tag": "sherpa-runtime-v2.0.3-r1",
-  "asset": "sherpa-onnx-2.0.3-win-arm64.tgz",
-  "sha256": "1ea86964cedb21facc3ba0d9cda6c6c72720f9392b352733bd06ba9e1cefc9e4"
+  "asset": "sherpa-onnx-2.0.3-win-arm64.tgz"
 }

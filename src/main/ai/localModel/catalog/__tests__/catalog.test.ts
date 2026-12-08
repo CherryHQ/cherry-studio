@@ -152,10 +152,8 @@ describe('local model catalog', () => {
       expect(files.installSubdir).toMatch(new RegExp(`^${sherpa.version.replaceAll('.', '\\.')}/`))
     }
     expect(sherpa.platforms['win32-arm64']).toMatchObject({
-      tarballUrls: [
-        expect.stringMatching(/^https:\/\/github\.com\/CherryHQ\/sherpa-onnx\/releases\/download\/sherpa-runtime-v/)
-      ],
-      tarballPrefix: 'runtime/',
+      packageName: '@cherrystudio/sherpa-onnx-win32-arm64',
+      tarballPrefix: 'package/',
       entryFile: 'sherpa-onnx.node',
       supportFiles: expect.arrayContaining([
         'onnxruntime_providers_shared.dll',
@@ -164,6 +162,7 @@ describe('local model catalog', () => {
         'sherpa-onnx-cxx-api.dll'
       ])
     })
+    expect('tarballUrls' in sherpa.platforms['win32-arm64']).toBe(false)
     expect(sherpa.platforms['win32-x64']).toMatchObject({
       packageName: 'sherpa-onnx-win-x64',
       entryFile: 'sherpa-onnx.node',
