@@ -72,7 +72,8 @@ export function RemoteConnectionSettings({
 
   const isLoginRequired =
     isOfficialSelected &&
-    (runtime === 'sign_in_required' || (runtime !== 'connected' && !!account && account.phase !== 'signed-in'))
+    (runtime === 'sign_in_required' ||
+      (runtime !== 'connected' && runtime !== 'entitlement_required' && !!account && account.phase !== 'signed-in'))
   const isAccountLoading = isOfficialSelected && runtime !== 'connected' && !isLoginRequired && loadState === 'loading'
   const isPlanRequired = isOfficialSelected && enabled && runtime === 'entitlement_required'
   const isCustomActive = enabled && isPersistedCustom
@@ -143,7 +144,7 @@ export function RemoteConnectionSettings({
         return <span className="text-xs text-muted-foreground">{t('deviceConnections.relay.status.disconnected')}</span>
       }
       if (isPlanRequired) {
-        return <span className="text-xs text-warning">{t('deviceConnections.relay.status.entitlement_required')}</span>
+        return null
       }
       if (isOfficialConnected) {
         return (
@@ -196,7 +197,7 @@ export function RemoteConnectionSettings({
             onValueChange={(next) => {
               if (next === 'off' || next === 'official' || next === 'custom') void selectRelayMode(next)
             }}>
-            <SelectTrigger id="device-connection-relay-mode" className="w-44 shrink-0">
+            <SelectTrigger id="device-connection-relay-mode" className="w-52 shrink-0">
               <SelectValue />
             </SelectTrigger>
             <SelectContent align="end" position="popper">
