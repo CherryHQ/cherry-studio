@@ -97,7 +97,7 @@ export const githubUiPlugin = defineUiPlugin({
     })
     ctx.slots.register(agentRightPanelSlot, {
       id: GITHUB_PR_PANEL_ID,
-      order: 60,
+      order: 40,
       icon: GitPullRequest,
       titleKey: 'panel.title',
       widthPreset: 'inspector',

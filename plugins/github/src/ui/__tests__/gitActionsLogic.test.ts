@@ -5,6 +5,7 @@ import {
   buildAutofixPrompt,
   buildReviewAddressPrompt,
   computeGitActionMenu,
+  computeOverviewGitActions,
   needsDefaultBranchConfirmation
 } from '../gitActionsLogic'
 
@@ -166,5 +167,93 @@ describe('computeGitActionMenu', () => {
     })
     expect(reviewPrompt).toContain('`src/foo.ts:19`')
     expect(reviewPrompt).toContain('@alice: Use early return')
+  })
+})
+
+describe('computeOverviewGitActions', () => {
+  it('hides controls outside GitHub repositories', () => {
+    expect(computeOverviewGitActions(null).visible).toBe(false)
+    expect(computeOverviewGitActions({ ...baseStatus, isGitRepo: false }).visible).toBe(false)
+    expect(computeOverviewGitActions({ ...baseStatus, isGitHubRepo: false }).visible).toBe(false)
+  })
+
+  it('shows commit and commit_push on dirty workspace while keeping pull enabled with upstream', () => {
+    const dirty = computeOverviewGitActions({ ...baseStatus, dirtyCount: 4, workingTreeClean: false, ahead: 1 })
+    expect(dirty.mode).toBe('dirty')
+    expect(dirty.canPull).toBe(true)
+    expect(dirty.showPushSync).toBe(true)
+    expect(dirty.canPushSync).toBe(true)
+    expect(dirty.secondaryAction?.kind).toBe('commit')
+    expect(dirty.secondaryAction?.count).toBe(4)
+    expect(dirty.primaryAction?.kind).toBe('commit_push')
+
+    const dirtyNoUpstream = computeOverviewGitActions({
+      ...baseStatus,
+      dirtyCount: 2,
+      workingTreeClean: false,
+      hasUpstream: false
+    })
+    expect(dirtyNoUpstream.canPull).toBe(false)
+  })
+
+  it('surfaces push-only and create_pr / view_pr when clean with unpushed commits or unpublished branch', () => {
+    const ahead = computeOverviewGitActions({ ...baseStatus, ahead: 2 })
+    expect(ahead.mode).toBe('ahead')
+    expect(ahead.primaryAction?.kind).toBe('push')
+    expect(ahead.primaryAction?.labelKey).toBe('header.quick.push')
+    expect(ahead.primaryAction?.count).toBe(2)
+    expect(ahead.secondaryAction?.kind).toBe('create_pr')
+
+    const unpublished = computeOverviewGitActions({ ...baseStatus, hasUpstream: false, ahead: 0 })
+    expect(unpublished.mode).toBe('ahead')
+    expect(unpublished.primaryAction?.kind).toBe('push')
+    expect(unpublished.primaryAction?.labelKey).toBe('header.quick.publish_branch')
+    expect(unpublished.canPull).toBe(false)
+  })
+
+  it('switches between open_pr, create_pr, and default_clean on synced working trees', () => {
+    const openPr = computeOverviewGitActions({
+      ...baseStatus,
+      pr: {
+        number: 26418,
+        title: 'Add GitHub plugin',
+        state: 'OPEN',
+        isDraft: false,
+        url: 'https://github.com/CherryHQ/cherry-studio/pull/26418',
+        headRefName: 'feat/github-plugin',
+        baseRefName: 'main',
+        reviewDecision: null,
+        checksTotal: 1,
+        checksPassed: 1,
+        checksFailed: 0,
+        checksPending: 0
+      }
+    })
+    expect(openPr.mode).toBe('open_pr')
+    expect(openPr.primaryAction?.kind).toBe('view_pr')
+    expect(openPr.primaryAction?.labelKey).toBe('header.menu.view_pr_number')
+
+    const createPr = computeOverviewGitActions(baseStatus)
+    expect(createPr.mode).toBe('create_pr')
+    expect(createPr.primaryAction?.kind).toBe('create_pr')
+
+    const defaultClean = computeOverviewGitActions({ ...baseStatus, branch: 'main', isDefaultBranch: true })
+    expect(defaultClean.mode).toBe('default_clean')
+    expect(defaultClean.primaryAction?.kind).toBe('view_pr')
+    expect(defaultClean.primaryAction?.labelKey).toBe('header.menu.view_pr')
+  })
+
+  it('blocks actions and pull when repository has merge conflicts', () => {
+    const conflicts = computeOverviewGitActions({
+      ...baseStatus,
+      dirtyCount: 2,
+      ahead: 1,
+      hasConflicts: true
+    })
+    expect(conflicts.mode).toBe('conflicts')
+    expect(conflicts.canPull).toBe(false)
+    expect(conflicts.canPushSync).toBe(false)
+    expect(conflicts.primaryAction).toBeNull()
+    expect(conflicts.secondaryAction).toBeNull()
   })
 })
