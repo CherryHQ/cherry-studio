@@ -23,6 +23,14 @@ function toSignal(opts?: CallOptions): AbortSignal | undefined {
   return opts?.signal as AbortSignal | undefined
 }
 
+function uniquePaths(paths: Iterable<string>): string[] {
+  return [...new Set(paths)]
+}
+
+async function hasHead(git: Git, cwd: string, signal?: AbortSignal): Promise<boolean> {
+  return git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd, signal })
+}
+
 function assertSafeRef(ref: string, label: string): void {
   if (!ref.trim() || ref.trim().startsWith('-')) {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid ${label}: "${ref}"`, {
@@ -231,7 +239,21 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       if (paths.length === 0) return
       const signal = toSignal(callOpts)
       const root = await requireRoot(cwd, callOpts)
-      await git.run(['--literal-pathspecs', 'restore', '--staged', '--', ...paths], { cwd: root, signal })
+      const wanted = new Set(paths)
+      const entries = await readPorcelainStatus(git, root, signal)
+      const stagedEntries = entries.filter((entry) => !entry.untracked && entry.index !== ' ' && wanted.has(entry.path))
+      const stagedPaths = uniquePaths(
+        stagedEntries.flatMap((entry) =>
+          entry.index === 'R' && entry.previousPath ? [entry.path, entry.previousPath] : [entry.path]
+        )
+      )
+      if (stagedPaths.length === 0) return
+
+      if (await hasHead(git, root, signal)) {
+        await git.run(['--literal-pathspecs', 'restore', '--staged', '--', ...stagedPaths], { cwd: root, signal })
+      } else {
+        await git.run(['--literal-pathspecs', 'rm', '--cached', '-f', '--', ...stagedPaths], { cwd: root, signal })
+      }
     },
 
     async discard(cwd, paths, callOpts) {
@@ -239,25 +261,57 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const signal = toSignal(callOpts)
       const root = await requireRoot(cwd, callOpts)
       const wanted = new Set(paths)
-      const entries = (await readPorcelainStatus(git, root, signal)).filter((entry) => wanted.has(entry.path))
+      const matched = (await readPorcelainStatus(git, root, signal)).filter((entry) => wanted.has(entry.path))
+      if (matched.length === 0) return
 
-      const tracked = entries.filter((entry) => !entry.untracked && entry.index !== 'A').map((entry) => entry.path)
-      const added = entries.filter((entry) => !entry.untracked && entry.index === 'A').map((entry) => entry.path)
-      const untracked = entries.filter((entry) => entry.untracked).map((entry) => entry.path)
+      const headExists = await hasHead(git, root, signal)
+      const tracked: string[] = []
+      const added: string[] = []
+      const untracked: string[] = []
+      const headCheckCandidates: string[] = []
 
-      if (tracked.length > 0) {
-        await git.run(['--literal-pathspecs', 'restore', '--staged', '--worktree', '--', ...tracked], {
+      for (const entry of matched) {
+        if (entry.untracked) {
+          untracked.push(entry.path)
+        } else if (!headExists || entry.index === 'A' || entry.worktree === 'A') {
+          added.push(entry.path)
+        } else if (entry.index === 'R' && entry.previousPath) {
+          tracked.push(entry.previousPath)
+          headCheckCandidates.push(entry.path)
+        } else if (entry.index === 'C') {
+          headCheckCandidates.push(entry.path)
+        } else {
+          tracked.push(entry.path)
+        }
+      }
+
+      if (headCheckCandidates.length > 0) {
+        const existingInHeadOut = await git.run(
+          ['--literal-pathspecs', 'ls-tree', '-z', '--name-only', 'HEAD', '--', ...headCheckCandidates],
+          { cwd: root, signal }
+        )
+        const existingInHead = new Set(existingInHeadOut.split('\0').filter(Boolean))
+        for (const candidate of headCheckCandidates) {
+          if (existingInHead.has(candidate)) tracked.push(candidate)
+          else added.push(candidate)
+        }
+      }
+
+      const uniqueTracked = uniquePaths(tracked)
+      const uniqueAdded = uniquePaths(added)
+      const uniqueUntracked = uniquePaths(untracked)
+
+      if (uniqueTracked.length > 0) {
+        await git.run(['--literal-pathspecs', 'restore', '--staged', '--worktree', '--', ...uniqueTracked], {
           cwd: root,
           signal
         })
       }
-      if (added.length > 0) {
-        // A staged new file has no HEAD version to restore, so unstage it and delete it as untracked.
-        await git.succeeds(['--literal-pathspecs', 'restore', '--staged', '--', ...added], { cwd: root, signal })
-        await git.run(['--literal-pathspecs', 'clean', '-f', '--', ...added], { cwd: root, signal })
+      if (uniqueAdded.length > 0) {
+        await git.run(['--literal-pathspecs', 'rm', '-f', '--', ...uniqueAdded], { cwd: root, signal })
       }
-      if (untracked.length > 0) {
-        await git.run(['--literal-pathspecs', 'clean', '-f', '--', ...untracked], { cwd: root, signal })
+      if (uniqueUntracked.length > 0) {
+        await git.run(['--literal-pathspecs', 'clean', '-f', '--', ...uniqueUntracked], { cwd: root, signal })
       }
     },
 
@@ -275,7 +329,48 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         })
       }
 
-      await git.run(args, { cwd: root, signal, timeoutMs: WRITE_TIMEOUT_MS })
+      const requestedPaths = uniquePaths((input.paths ?? []).filter(Boolean))
+      if (requestedPaths.length === 0) {
+        await git.run(args, { cwd: root, signal, timeoutMs: WRITE_TIMEOUT_MS })
+        return { sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
+      }
+
+      const entries = await readPorcelainStatus(git, root, signal)
+      const entryByPath = new Map(entries.map((entry) => [entry.path, entry]))
+      const commitPaths = new Set(requestedPaths)
+      const untrackedToTrack: string[] = []
+
+      for (const filePath of requestedPaths) {
+        const entry = entryByPath.get(filePath)
+        if (!entry) continue
+        if (entry.untracked) {
+          untrackedToTrack.push(filePath)
+        } else if (entry.index === 'R' && entry.previousPath && !entryByPath.has(entry.previousPath)) {
+          commitPaths.add(entry.previousPath)
+        }
+      }
+
+      if (untrackedToTrack.length > 0) {
+        await git.run(['--literal-pathspecs', 'add', '-N', '--', ...untrackedToTrack], { cwd: root, signal })
+      }
+
+      try {
+        await git.run(['--literal-pathspecs', ...args, '--only', '--', ...commitPaths], {
+          cwd: root,
+          signal,
+          timeoutMs: WRITE_TIMEOUT_MS
+        })
+      } catch (err) {
+        if (untrackedToTrack.length > 0) {
+          await git
+            .succeeds(['--literal-pathspecs', 'rm', '--cached', '-f', '--quiet', '--', ...untrackedToTrack], {
+              cwd: root
+            })
+            .catch(() => {})
+        }
+        throw err
+      }
+
       return { sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
     },
 

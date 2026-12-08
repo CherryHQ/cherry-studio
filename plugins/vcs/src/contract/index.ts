@@ -121,6 +121,7 @@ export interface VcsListCommitsInput {
 export interface VcsCommitInput {
   readonly message: string
   readonly amend?: boolean
+  readonly paths?: readonly string[]
 }
 
 export interface VcsPushInput {

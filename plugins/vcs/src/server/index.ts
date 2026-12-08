@@ -78,7 +78,7 @@ export const vcsServerPlugin = defineServerPlugin({
           commit: osContract.changes.commit.handler(({ input, context }) =>
             provider.commit(
               input.workspacePath,
-              { message: input.message, amend: input.amend },
+              { message: input.message, amend: input.amend, paths: input.paths },
               { signal: context.signal }
             )
           ),

@@ -21,6 +21,17 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function expandChangePaths(files: readonly VcsChangedFileDto[], blockedPaths?: ReadonlySet<string>): string[] {
+  const paths = new Set<string>()
+  for (const file of files) {
+    paths.add(file.path)
+    if (file.kind === 'renamed' && file.previousPath && !blockedPaths?.has(file.previousPath)) {
+      paths.add(file.previousPath)
+    }
+  }
+  return [...paths]
+}
+
 /**
  * Session details section listing the working-tree changes of the session's
  * workspace, with per-file selection feeding the commit box. Picking a file
@@ -66,10 +77,9 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
     void load()
   }, [load])
 
-  const included = useMemo(
-    () => files.filter((file) => !excluded.has(file.path)).map((file) => file.path),
-    [excluded, files]
-  )
+  const includedFiles = useMemo(() => files.filter((file) => !excluded.has(file.path)), [excluded, files])
+  const excludedFiles = useMemo(() => files.filter((file) => excluded.has(file.path)), [excluded, files])
+  const includedSet = useMemo(() => new Set(includedFiles.map((file) => file.path)), [includedFiles])
   const totals = useMemo(
     () => ({
       additions: files.reduce((sum, file) => sum + file.additions, 0),
@@ -94,7 +104,7 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
       setError(t('changes.commit.empty_message'))
       return
     }
-    if (included.length === 0) {
+    if (includedFiles.length === 0) {
       setError(t('changes.commit.no_files'))
       return
     }
@@ -102,11 +112,13 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
     setError(null)
     let committedSha: string | null = null
     try {
-      if (excluded.size > 0) {
-        await rpc.changes.unstage({ workspacePath, paths: [...excluded] })
+      const excludedPaths = expandChangePaths(excludedFiles, includedSet)
+      const includedPaths = expandChangePaths(includedFiles, excluded)
+      if (excludedPaths.length > 0) {
+        await rpc.changes.unstage({ workspacePath, paths: excludedPaths })
       }
-      await rpc.changes.stage({ workspacePath, paths: included })
-      const { sha } = await rpc.changes.commit({ workspacePath, message: trimmed })
+      await rpc.changes.stage({ workspacePath, paths: includedPaths })
+      const { sha } = await rpc.changes.commit({ workspacePath, message: trimmed, paths: includedPaths })
       committedSha = sha
       if (withPush) {
         const branch = status?.head.kind === 'branch' ? status.head.name : undefined
