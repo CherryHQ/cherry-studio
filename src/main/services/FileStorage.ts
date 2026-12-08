@@ -50,6 +50,17 @@ function resolveSaveDialogParent(event: Electron.IpcMainInvokeEvent): Electron.B
   return window && !window.isDestroyed() ? window : undefined
 }
 
+function isRenameTargetOccupied(sourcePath: string, targetPath: string): boolean {
+  const targetStat = fs.lstatSync(targetPath, { bigint: true, throwIfNoEntry: false })
+  if (!targetStat) return false
+  if (path.resolve(sourcePath) === path.resolve(targetPath)) return true
+
+  const sourceStat = fs.lstatSync(sourcePath, { bigint: true, throwIfNoEntry: false })
+  if (!sourceStat || sourceStat.dev !== targetStat.dev || sourceStat.ino !== targetStat.ino) return true
+
+  return !(targetStat.isDirectory() || targetStat.nlink === 1n)
+}
+
 class FileStorage {
   private readonly noteImportWriteLock = new Mutex()
 
@@ -267,7 +278,7 @@ class FileStorage {
       await assertOutsideManagedStorageMutation(filePath, newFilePath)
 
       // 如果目标文件已存在，抛出错误
-      if (fs.existsSync(newFilePath)) {
+      if (isRenameTargetOccupied(filePath, newFilePath)) {
         throw new Error(`Target file already exists: ${newFilePath}`)
       }
 
@@ -291,7 +302,7 @@ class FileStorage {
       await assertOutsideManagedStorageMutation(dirPath, newDirPath)
 
       // 如果目标目录已存在，抛出错误
-      if (fs.existsSync(newDirPath)) {
+      if (isRenameTargetOccupied(dirPath, newDirPath)) {
         throw new Error(`Target directory already exists: ${newDirPath}`)
       }
 
@@ -400,15 +411,17 @@ class FileStorage {
     _: Electron.IpcMainInvokeEvent,
     dirPath: string,
     fileName: string,
-    isFile: boolean
+    isFile: boolean,
+    currentPath?: string
   ): Promise<{ safeName: string; exists: boolean }> => {
-    const safeName = checkName(fileName)
-    const finalName = getName(dirPath, safeName, isFile)
-    // `finalName` is deduplicated by `getName`, so it never exists on disk.
-    // `exists` must report whether the *requested* name is already taken,
-    // which is what the notes rename flow relies on.
-    const requestedPath = path.join(dirPath, sanitizeFilename(safeName) + (isFile ? '.md' : ''))
-    const exists = fs.existsSync(requestedPath)
+    const checkedName = checkName(fileName)
+    const sanitizedName = sanitizeFilename(checkedName)
+    const requestedPath = path.join(dirPath, sanitizedName + (isFile ? '.md' : ''))
+    const occupied = currentPath !== undefined ? isRenameTargetOccupied(currentPath, requestedPath) : undefined
+    if (occupied === false) return { safeName: sanitizedName, exists: false }
+
+    const finalName = getName(dirPath, checkedName, isFile)
+    const exists = occupied ?? fs.existsSync(requestedPath)
 
     logger.debug(`File name guard: ${fileName} -> ${finalName}, exists: ${exists}`)
     return { safeName: finalName, exists }
