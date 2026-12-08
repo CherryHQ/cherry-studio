@@ -1,0 +1,27 @@
+{
+  "baseUrl": "http://127.0.0.1:54591/v1",
+  "providerId": "issue-26846-1796747489757",
+  "expectedContent": "This will add 3 model(s) to this provider.",
+  "focusAfterCancel": {
+    "tag": "BUTTON",
+    "role": null,
+    "className": "inline-flex items-center justify-center whitespace-nowrap font-normal transition-[background-color,color,border-color,op",
+    "text": "Add all models",
+    "containsTrigger": false
+  },
+  "focusSettled": {
+    "tag": "BUTTON",
+    "text": "Add all models",
+    "isBulkButton": true
+  },
+  "focusProbe": {
+    "buttonFound": false,
+    "buttonInertAncestor": false,
+    "focusApplied": false,
+    "activeTag": "BODY",
+    "dialogOpen": false
+  },
+  "addButtonStillEnabledAfterCancel": true,
+  "removeListedVisibleAfterConfirm": true,
+  "providerModelCountAfterConfirm": -1
+}
