@@ -14,10 +14,11 @@ const badgeVariants = cva(
         destructive:
           'border-transparent bg-[red]/10 text-destructive focus-visible:border-destructive dark:bg-destructive/60 [a&]:hover:bg-destructive/90',
         outline: 'text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground',
-        /** Tinted status tags: subtle surface with the same-hue foreground (icons inherit it). */
-        info: 'border-transparent bg-info-subtle text-info-subtle-foreground',
-        warning: 'border-transparent bg-warning-subtle text-warning-subtle-foreground',
-        error: 'border-transparent bg-error-subtle text-error-subtle-foreground'
+        /** Tinted status tags: subtle surface with the same-hue foreground. Icons take it too,
+         * overriding the app's muted default icon color. */
+        info: 'border-transparent bg-info-subtle text-info-subtle-foreground [&>svg]:text-current',
+        warning: 'border-transparent bg-warning-subtle text-warning-subtle-foreground [&>svg]:text-current',
+        error: 'border-transparent bg-error-subtle text-error-subtle-foreground [&>svg]:text-current'
       }
     },
     defaultVariants: {
