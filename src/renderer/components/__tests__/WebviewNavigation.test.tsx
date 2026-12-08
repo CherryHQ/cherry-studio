@@ -332,4 +332,17 @@ describe('Browser address display', () => {
     expect(address).toHaveValue('example.com')
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
+
+  it('shows the site info button only for HTTP(S) pages', () => {
+    setup(false, 'about:blank')
+    expect(screen.queryByRole('button', { name: 'View site information' })).not.toBeInTheDocument()
+
+    cleanup()
+    setup(false, 'file:///tmp/preview.html')
+    expect(screen.queryByRole('button', { name: 'View site information' })).not.toBeInTheDocument()
+
+    cleanup()
+    setup(false, 'https://github.com/')
+    expect(screen.getByRole('button', { name: 'View site information' })).toBeVisible()
+  })
 })
