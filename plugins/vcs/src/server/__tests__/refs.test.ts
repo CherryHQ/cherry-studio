@@ -208,4 +208,21 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     expect(sh(repo, 'rev-parse', '--verify', 'refs/stash')).toBe(preexistingOid)
     expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('dirty-before-failed-switch')
   })
+
+  it('rejects switching when current branch ignores a file that target branch tracks and preserves local file', async () => {
+    sh(repo, 'checkout', '-b', 'tracks-env')
+    await writeFile(path.join(repo, '.env'), 'SECRET=from-target\n')
+    sh(repo, 'add', '.env')
+    sh(repo, 'commit', '-m', 'track .env')
+
+    sh(repo, 'checkout', 'main')
+    await writeFile(path.join(repo, '.gitignore'), '.env\n')
+    sh(repo, 'add', '.gitignore')
+    sh(repo, 'commit', '-m', 'ignore .env')
+    await writeFile(path.join(repo, '.env'), 'LOCAL_SECRET=keep-me\n')
+
+    await expect(switchBranch(git, repo, 'tracks-env', 'local', 'normal')).rejects.toThrow()
+    expect(sh(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+    expect(await readFile(path.join(repo, '.env'), 'utf8')).toBe('LOCAL_SECRET=keep-me\n')
+  })
 })
