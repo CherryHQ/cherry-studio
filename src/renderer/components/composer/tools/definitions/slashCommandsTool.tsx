@@ -1,9 +1,30 @@
-import { Target, Terminal } from 'lucide-react'
+import {
+  BookOpen,
+  CalendarClock,
+  ClipboardList,
+  Command,
+  Globe,
+  Lightbulb,
+  type LucideIcon,
+  MessageSquarePlus,
+  MessagesSquare,
+  Network,
+  Settings2,
+  Shrink,
+  Target,
+  ToolCase,
+  UsersRound,
+  Workflow,
+  Zap
+} from 'lucide-react'
 
 import { getQuickPanelSearchAliases } from '@renderer/components/composer/quickPanel'
+import { createComposerSkillCommandToken } from '@renderer/components/composer/tokens'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
 import { defineTool, TopicType } from '@renderer/components/composer/tools/types'
 import { type QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
+import { findLocalPlanModeOption } from '@renderer/utils/agent/localAgentLabels'
+import { getLocalAgentPreset, type LocalAgentSlashCommandIcon } from '@shared/ai/localAgent'
 
 import { getBuiltinSlashCommands } from './agentSlashCommands'
 
@@ -19,6 +40,33 @@ const SLASH_COMMAND_DESCRIPTION_KEYS: Record<string, string> = {
   '/security-review': 'chat.input.slash_commands.commands.security_review',
   '/team-onboarding': 'chat.input.slash_commands.commands.team_onboarding',
   '/usage': 'chat.input.slash_commands.commands.usage'
+}
+
+const PLAN_COMMAND_PRESENTATION = {
+  title: 'chat.input.slash_commands.commands.plan_title',
+  description: SLASH_COMMAND_DESCRIPTION_KEYS['/plan'],
+  icon: ClipboardList
+}
+
+const SLASH_COMMAND_ICONS = {
+  'book-open': BookOpen,
+  'calendar-clock': CalendarClock,
+  'clipboard-list': ClipboardList,
+  globe: Globe,
+  lightbulb: Lightbulb,
+  'message-square-plus': MessageSquarePlus,
+  'messages-square': MessagesSquare,
+  network: Network,
+  'settings-2': Settings2,
+  shrink: Shrink,
+  target: Target,
+  'users-round': UsersRound,
+  workflow: Workflow,
+  zap: Zap
+} as const satisfies Record<LocalAgentSlashCommandIcon, LucideIcon>
+
+export function getBuiltinSlashCommandDescriptionKey(command: string): string | undefined {
+  return SLASH_COMMAND_DESCRIPTION_KEYS[command]
 }
 
 /**
@@ -68,6 +116,10 @@ const slashCommandsTool = defineTool({
       createItems: (context) => {
         const { session, actions, t } = context
         const slashCommandsLabel = t('chat.input.slash_commands.title')
+        const slashCommandUi = getLocalAgentPreset(session?.localPermission?.presetId)?.slashCommandUi
+        const hidePlanInRoot =
+          slashCommandUi?.hidePlanWhenModeTogglePresent === true &&
+          Boolean(findLocalPlanModeOption(session?.localPermission?.mode))
         // Prefer the live SDK catalog for this session (custom commands included); fall back to the
         // static builtin list before the runtime has reported one (e.g. first paint, no run yet).
         const liveCommands = session?.slashCommands?.length ? session.slashCommands : undefined
@@ -82,24 +134,52 @@ const slashCommandsTool = defineTool({
         const commandLaunchers: ComposerToolLauncher[] = slashCommands.map((cmd, index) => {
           const isBuiltin = !liveCommands || cmd.builtin === true
           const isGoal = cmd.command === '/goal' && isBuiltin
+          const isPlan = cmd.command === '/plan' && !cmd.skill && cmd.builtin !== false
+          const presetPresentation = cmd.builtin !== false ? slashCommandUi?.presentations?.[cmd.command] : undefined
+          const presentation = presetPresentation
+            ? {
+                title: presetPresentation.titleKey,
+                description: presetPresentation.descriptionKey,
+                icon: SLASH_COMMAND_ICONS[presetPresentation.icon]
+              }
+            : isPlan
+              ? PLAN_COMMAND_PRESENTATION
+              : undefined
+          // Keep the native command available for typed completion alongside the dedicated mode toggle.
+          const completionOnly = hidePlanInRoot && cmd.builtin !== false && cmd.command === '/plan'
           const descriptionKey =
-            isBuiltin && session?.agentType !== 'local' ? SLASH_COMMAND_DESCRIPTION_KEYS[cmd.command] : undefined
+            presentation?.description ??
+            (isBuiltin && session?.agentType !== 'local'
+              ? getBuiltinSlashCommandDescriptionKey(cmd.command)
+              : undefined)
+          const name = cmd.command.replace(/^\//, '')
+          const skillToken = cmd.skill ? createComposerSkillCommandToken(cmd.command, cmd.description) : undefined
+          const label =
+            skillToken?.label ??
+            (isGoal ? t('agent.input.goal_mode.title') : presentation ? t(presentation.title, name) : name)
+          const Icon = skillToken ? ToolCase : (presentation?.icon ?? (isGoal ? Target : Command))
 
           return {
             id: `slash-command:${cmd.command}`,
             kind: 'command' as const,
-            sources: isGoal ? ['popover', 'root-panel'] : ['root-panel'],
+            sources: isGoal ? ['popover', 'root-panel'] : completionOnly ? [] : ['root-panel'],
             rootPanelPlacement: isGoal ? undefined : 'trailing',
             order: isGoal ? 79.5 : 20 + (index + 1) / 100,
-            label: isGoal ? t('agent.input.goal_mode.title') : cmd.command,
+            label,
             description: descriptionKey ? t(descriptionKey, cmd.description || '') : cmd.description || '',
             searchAliases: [
               slashCommandsLabel,
-              ...(isGoal ? [cmd.command] : []),
+              cmd.command,
+              ...(name === label ? [] : [name]),
               ...(descriptionKey ? getQuickPanelSearchAliases(t, descriptionKey) : [])
             ],
-            icon: isGoal ? <Target size={16} /> : <Terminal size={16} />,
+            icon: <Icon size={16} />,
             action: ({ inputAdapter }) => {
+              if (skillToken && inputAdapter?.insertToken) {
+                inputAdapter.insertToken(skillToken)
+                inputAdapter.focus()
+                return
+              }
               if (isGoal) {
                 if (inputAdapter) {
                   if (!/^\/goal(?:\s|$)/.test(inputAdapter.getText())) {

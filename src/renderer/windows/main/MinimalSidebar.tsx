@@ -2,8 +2,9 @@ import { Plus } from 'lucide-react'
 import { lazy, Suspense, type ReactNode, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Popover, PopoverTrigger, PopoverContent, Tooltip } from '@cherrystudio/ui'
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { loggerService } from '@logger'
 import { ConversationSidebarToggleButton } from '@renderer/components/chat/shell/ConversationSidebarToggleButton'
 import { AppUpdateButton } from '@renderer/components/layout/AppUpdateButton'
 import { HelpMenu } from '@renderer/components/layout/HelpMenu'
@@ -17,6 +18,7 @@ import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { isMac, isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
+const logger = loggerService.withContext('MinimalSidebar')
 const FeedbackDialog = lazy(() => import('@renderer/components/feedback/FeedbackDialog'))
 
 export function MinimalSidebarToggle({
@@ -82,6 +84,7 @@ export function MinimalSidebarFooter() {
   const minimalMode = useMinimalMode()
   const [userOpen, setUserOpen] = useState(false)
   const openingNotificationsRef = useRef(false)
+  const pendingActionRef = useRef<{ action: () => void | Promise<void>; restoreFocus?: boolean } | null>(null)
   const [feedbackDialogMounted, setFeedbackDialogMounted] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const { t } = useTranslation()
@@ -92,23 +95,31 @@ export function MinimalSidebarFooter() {
     <>
       {minimalMode?.enabled && (
         <div className="flex shrink-0 items-center gap-0.5 px-3 py-3">
-          <Popover open={userOpen} onOpenChange={setUserOpen}>
-            <PopoverTrigger asChild data-notification-anchor="left">
+          <DropdownMenu open={userOpen} onOpenChange={setUserOpen}>
+            <DropdownMenuTrigger asChild data-notification-anchor="left">
               <Button variant="ghost" size="lg" className="min-w-0 flex-1 justify-start gap-2 px-2" aria-label={name}>
                 <UserAvatar user={{ name, avatar }} className="size-6 shrink-0" />
                 <span className="truncate text-sm">{name}</span>
               </Button>
-            </PopoverTrigger>
-            <PopoverContent
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
               aria-label={t('sidebar.account_menu')}
               side="top"
               sideOffset={8}
               align="start"
-              className="w-56 p-0"
+              className="w-56"
               onCloseAutoFocus={(event) => {
-                if (!openingNotificationsRef.current) return
-                openingNotificationsRef.current = false
-                event.preventDefault()
+                if (openingNotificationsRef.current) {
+                  openingNotificationsRef.current = false
+                  event.preventDefault()
+                }
+                const pending = pendingActionRef.current
+                if (!pending) return
+                pendingActionRef.current = null
+                if (!pending.restoreFocus) event.preventDefault()
+                void Promise.resolve()
+                  .then(pending.action)
+                  .catch((error) => logger.error('Failed to run account menu action', error as Error))
               }}>
               <UserAccountPanel
                 onRequestClose={() => setUserOpen(false)}
@@ -116,15 +127,18 @@ export function MinimalSidebarFooter() {
                   openingNotificationsRef.current = true
                 }}>
                 <HelpMenu
-                  onRequestClose={() => setUserOpen(false)}
+                  runAfterClose={(action, options) => {
+                    pendingActionRef.current = { action, restoreFocus: options?.restoreFocus }
+                    setUserOpen(false)
+                  }}
                   onFeedbackClick={() => {
                     setFeedbackDialogMounted(true)
                     setFeedbackOpen(true)
                   }}
                 />
               </UserAccountPanel>
-            </PopoverContent>
-          </Popover>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <AppUpdateButton className="size-[30px] rounded-md [&_svg]:size-4" placement="top" />
         </div>
       )}

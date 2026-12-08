@@ -7,7 +7,6 @@ const state = vi.hoisted(() => ({
   paths: [] as string[],
   versions: {} as Record<string, string>
 }))
-vi.mock('which', () => ({ default: async () => state.paths }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
@@ -18,7 +17,10 @@ vi.mock('@application', async () => {
     }
   })
 })
-vi.mock('@main/utils/commandResolver', () => ({ findExecutableInEnv: async () => state.system }))
+vi.mock('@main/utils/commandResolver', () => ({
+  findAllCommandsInEnv: async () => state.paths,
+  findExecutableInEnv: async () => state.system
+}))
 vi.mock('@main/utils/processRunner', () => ({
   executeCommand: async (file: string) => {
     if (!(file in state.versions)) throw new Error('Executable failed')

@@ -268,8 +268,10 @@ test(...caseDefinition('MP-105'), async ({ app, mainWindow }, testInfo) => {
       style: await window.api.preference.get('ui.window_style')
     }))
   const original = await readAppearance()
-  const color = original.color.toUpperCase() === '#3B82F6' ? '#8B5CF6' : '#3B82F6'
-  const rgb = color === '#3B82F6' ? 'rgb(59, 130, 246)' : 'rgb(139, 92, 246)'
+  // #26278 换过一次主色预设，写死色值会再次过期：打开设置页后从当前色板里挑一个与现值不同的色块，
+  // 期望的 rgb 由选中的色值算出来，断言强度不变（仍然校验偏好值、aria-pressed 和边框颜色）。
+  let color = ''
+  let rgb = ''
   const finalTransparent = original.style !== 'transparent'
   const themeButton = (name: string) =>
     page.locator('#setting-appearance-theme-mode').getByRole('button', { name, exact: true })
@@ -380,6 +382,16 @@ test(...caseDefinition('MP-105'), async ({ app, mainWindow }, testInfo) => {
       })
     }
     await test.step('Primary color updates controls and selection highlights', async () => {
+      const names = await page
+        .locator('#setting-appearance-theme-color-primary button[aria-label]')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => (node.getAttribute('aria-label') || '').trim().toUpperCase()).filter(Boolean)
+        )
+      const currentColor = (original.color || '').trim().toUpperCase()
+      color = names.find((name) => name !== currentColor) ?? ''
+      expect(color, 'the primary-color palette must expose a swatch other than the current value').not.toBe('')
+      const [r, g, b] = [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16))
+      rgb = `rgb(${r}, ${g}, ${b})`
       await page
         .locator('#setting-appearance-theme-color-primary')
         .getByRole('button', { name: color, exact: true })
@@ -979,7 +991,7 @@ test(...caseDefinition('MP-109'), async ({ app, mainWindow: page }, testInfo) =>
   const openShortcut = async () => {
     await openSettingsSection(page, 'Keyboard Shortcuts')
     const settings = page.locator('[data-ui~="settings.view"]:visible')
-    await settings.getByRole('button', { name: 'Search', exact: true }).click()
+    // #26278 replaced the Search button with a persistent search input.
     await settings.getByPlaceholder('Search shortcuts...').fill('New Conversation')
     await expect(row).toBeVisible()
     await expect(settings.locator('[id^="setting-shortcut-"]')).toHaveCount(1)

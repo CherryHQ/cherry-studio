@@ -88,9 +88,10 @@ interface CustomizeOrderState {
   pendingPinnedIds: readonly string[] | null
 }
 
-const CUSTOMIZE_ROW_CLASS = 'flex h-8 items-center gap-1.5 rounded-md px-1.5 hover:bg-accent/60'
+const CUSTOMIZE_ROW_CLASS =
+  'group/row flex min-h-8 items-center gap-1.5 rounded-md py-1 ps-1.25 pe-2 transition-colors duration-100 ease-out hover:bg-accent'
 const CUSTOMIZE_ROW_ICON_CLASS =
-  'flex size-5 shrink-0 items-center justify-center text-muted-foreground [&>svg]:!size-[16px]'
+  'flex size-3.5 shrink-0 items-center justify-center text-muted-foreground [&>svg]:!size-3.5'
 const TOOLBAR_ICON_CLASS = 'flex size-[18px] shrink-0 items-center justify-center [&>svg]:!size-[18px]'
 
 const haveSameOrder = (left: readonly string[], right: readonly string[]) =>
@@ -394,10 +395,10 @@ export const ComposerToolbarShortcuts = ({
         side="top"
         sideOffset={8}
         align="start"
-        className="w-64 p-1.5"
+        className="w-58 max-w-[calc(100vw_-_24px)] rounded-xl p-1.5"
         aria-labelledby={customizeTitleId}
         onFocusOutside={(event) => event.preventDefault()}>
-        <div id={customizeTitleId} className="px-2 py-1 text-sm font-medium text-foreground">
+        <div id={customizeTitleId} className="px-2 py-1 text-xs font-medium text-muted-foreground">
           {customizeLabel}
         </div>
         <ReorderableList
@@ -416,6 +417,7 @@ export const ComposerToolbarShortcuts = ({
             const candidate = row.candidate
             if (!candidate) return null
             const label = typeof candidate.label === 'string' ? candidate.label : undefined
+            const switchId = `${customizeTitleId}-${row.id}`
             return (
               <div className={CUSTOMIZE_ROW_CLASS}>
                 <button
@@ -425,12 +427,15 @@ export const ComposerToolbarShortcuts = ({
                   aria-label={t('chat.input.toolbar.drag_handle', { name: label ?? '' })}
                   // touch-none: let the PointerSensor own touch gestures so a scroll doesn't
                   // pointer-cancel the drag before the activation distance is met.
-                  className="flex size-5 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 outline-none hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground active:cursor-grabbing data-[dragging=true]:cursor-grabbing data-[dragging=true]:text-foreground">
+                  className="flex size-5 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-foreground-tertiary transition-colors duration-100 ease-out outline-none group-hover/row:text-muted-foreground hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground active:cursor-grabbing data-[dragging=true]:cursor-grabbing data-[dragging=true]:text-foreground">
                   <GripVertical className="size-3.5" />
                 </button>
-                <span className={CUSTOMIZE_ROW_ICON_CLASS}>{candidate.icon}</span>
-                <span className="min-w-0 flex-1 truncate text-sm">{candidate.label}</span>
+                <label htmlFor={switchId} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 select-none">
+                  <span className={CUSTOMIZE_ROW_ICON_CLASS}>{candidate.icon}</span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] leading-4.5">{candidate.label}</span>
+                </label>
                 <Switch
+                  id={switchId}
                   size="xs"
                   checked={pinnedIdSet.has(row.id)}
                   data-tool-toggle-id={row.id}
@@ -441,18 +446,17 @@ export const ComposerToolbarShortcuts = ({
             )
           }}
         />
-        <div className="mx-1.5 mt-1 border-t border-border pt-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 w-full justify-start px-1.5 text-sm text-muted-foreground hover:text-foreground"
-            disabled={isDefault}
-            onClick={resetPinnedIds}>
-            <RotateCcw className="size-4" />
-            {t('chat.input.toolbar.restore_default')}
-          </Button>
-        </div>
+        <div className="mx-1.5 my-1 h-px bg-border-subtle" />
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-8 w-full justify-start gap-2 rounded-md ps-2 pe-2.5 text-[13px] text-muted-foreground hover:text-foreground"
+          disabled={isDefault}
+          onClick={resetPinnedIds}>
+          <RotateCcw className="size-3.5" />
+          {t('chat.input.toolbar.restore_default')}
+        </Button>
       </PopoverContent>
     </Popover>
   )

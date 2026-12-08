@@ -410,11 +410,8 @@ function AgentRightPaneActionsProvider({
   const [openLinksInBrowser] = usePreference('app.browser.open_links_in_browser')
   const [autoOpenPanel] = usePreference('app.browser.auto_open_panel')
   const panelActions = useRightPanelActions()
-  const panelState = useRightPanelState()
-  const isAgentToolFlowActive = useCallback(
-    (toolCallId: string) => panelState.isActive(getFlowTabValue(toolCallId)),
-    [panelState.isActive]
-  )
+  const { isActive } = useRightPanelState()
+  const isAgentToolFlowActive = useCallback((toolCallId: string) => isActive(getFlowTabValue(toolCallId)), [isActive])
   const canOpenBrowser = panelActions.canOpen(BROWSER_PANE_ID)
   const openBrowserPanel = useCallback(
     (url: string) => {
@@ -1319,9 +1316,10 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
     }),
     [meta.agentId, meta.sessionId, meta.sessionName, sessionId]
   )
+  const { openAgentToolFlow } = actions
   const openNestedFlow = useCallback(
-    (input: AgentToolFlowOpenInput) => actions.openAgentToolFlow(input, true),
-    [actions.openAgentToolFlow]
+    (input: AgentToolFlowOpenInput) => openAgentToolFlow(input, true),
+    [openAgentToolFlow]
   )
   const streamTopicId = useAgentSessionStreamTopic(meta.sessionId)
   const target = useMemo(

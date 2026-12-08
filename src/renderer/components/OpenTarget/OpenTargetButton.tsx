@@ -156,7 +156,7 @@ export function OpenTargetButton({
         <DropdownMenuContent
           align={hasCustomPrimary ? 'start' : 'end'}
           {...menuContentProps}
-          className={cn('w-56 p-1', menuContentProps?.className)}>
+          className={cn('w-56', menuContentProps?.className)}>
           {menuAction === 'select' ? (
             <DropdownMenuRadioGroup value={selectedTarget?.id}>{menuItems}</DropdownMenuRadioGroup>
           ) : (

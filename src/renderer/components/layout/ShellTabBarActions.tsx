@@ -33,7 +33,7 @@ export function ShellTabBarActions() {
             onClick={handleSearchClick}
             onPointerEnter={preloadGlobalSearchPanel}
             onFocus={preloadGlobalSearchPanel}
-            className="flex h-8 w-8 items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground dark:text-muted-foreground">
+            className="flex h-8 w-8 items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
             <Search size={16} strokeWidth={1.8} />
           </Button>
         </CommandTooltip>
@@ -45,7 +45,7 @@ export function ShellTabBarActions() {
               size="icon"
               aria-label={t('settings.title')}
               onClick={() => openSettingsTab()}
-              className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground dark:text-muted-foreground">
+              className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground">
               <Settings size={16} strokeWidth={1.8} />
             </Button>
           </CommandTooltip>

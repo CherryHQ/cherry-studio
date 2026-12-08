@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { classifyErrorCategory, isProxyErrorMessage, isQuotaErrorMessage } from '../errorCategory'
+import {
+  classifyErrorCategory,
+  isProxyErrorMessage,
+  isQuotaErrorMessage,
+  parseInsufficientCreditMaxTokens
+} from '../errorCategory'
 
 describe('classifyErrorCategory unusable API responses', () => {
   const text =
@@ -184,6 +189,8 @@ describe('classifyErrorCategory oMLX prefill memory rejection', () => {
 
 describe('classifyErrorCategory content-filter rejection wording', () => {
   const report = 'This request was blocked by our content filtering policy. Please revise your message.'
+  const safetySettingsRejection =
+    "Invalid value for 'safety_settings[0].category': safety_settings are not supported for this model version."
 
   it.each([
     report,
@@ -220,19 +227,38 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
     'This request was blocked by our content filterable rule.',
     'This request was blocked by a content filter.',
     'This request was blocked due to content filtering.',
-    'This request was blocked\nby our content filtering policy.'
+    'This request was blocked\nby our content filtering policy.',
+    safetySettingsRejection,
+    'Unknown field "safetySettings" in request',
+    'Unknown field "safety_setting"',
+    'Unknown field "safetySetting"',
+    'Invalid JSON payload received. Unknown name "safetySettings" at \'generation_config\': Cannot find field.',
+    'Invalid JSON payload received. Invalid value at \'safety_settings[4].category\' (type.googleapis.com/google.ai.generativelanguage.v1beta.HarmCategory), "HARM_CATEGORY_CIVIC_INTEGRITY"'
   ])('does not infer content rejection from %s', (text) => {
     expect(classifyErrorCategory({ text })).toBe('unknown')
     expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
   })
 
-  it.each(['content_filter triggered', 'safety', 'blocked by safety'])(
-    'preserves the existing content signal %s',
-    (text) => {
-      expect(classifyErrorCategory({ text })).toBe('content')
-      expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
-    }
-  )
+  it.each([
+    'content_filter triggered',
+    'safety',
+    'blocked by safety',
+    'Your request was rejected as a result of our safety system',
+    'Candidate was blocked due to SAFETY',
+    'Response was blocked due to safety settings',
+    'safety_filter',
+    'content_safety',
+    'safety_settings[0]: candidate blocked due to SAFETY'
+  ])('preserves the existing content signal %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('preserves a SAFETY finish reason when the diagnostic names safety_settings', () => {
+    expect(classifyErrorCategory({ text: safetySettingsRejection, status: 400, finishReason: 'SAFETY' })).toBe(
+      'content'
+    )
+  })
 
   it.each(['content-filter', 'content_filter', 'SAFETY', 'RECITATION'])(
     'preserves structured finish reason %s even over HTTP 503',
@@ -398,6 +424,10 @@ describe('classifyErrorCategory provider response protocol', () => {
   it.each(phrases)('classifies %s as parse case-insensitively', (text) => {
     expect(classifyErrorCategory({ text })).toBe('parse')
     expect(classifyErrorCategory({ text: `Provider: ${text.toUpperCase()} Details` })).toBe('parse')
+  })
+
+  it('keeps an invalid JSON response in the parse diagnosis with HTTP 400', () => {
+    expect(classifyErrorCategory({ status: 400, text: 'Invalid JSON response' })).toBe('parse')
   })
 
   // "failed to parse" stays a response-side signal; only when the wording names the REQUEST
@@ -576,6 +606,16 @@ describe('credit-balance rejection classification', () => {
     expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')
     expect(isQuotaErrorMessage(text)).toBe(false)
   })
+
+  it('classifies an OpenRouter max_tokens reservation as quota and parses the budgets (#25536)', () => {
+    const text =
+      'This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 64571.'
+    expect(classifyErrorCategory({ text, status: 402 })).toBe('quota')
+    expect(classifyErrorCategory({ text })).toBe('quota')
+    expect(isQuotaErrorMessage(text)).toBe(true)
+    expect(parseInsufficientCreditMaxTokens(text)).toEqual({ requested: 65536, affordable: 64571 })
+    expect(parseInsufficientCreditMaxTokens('Payment Required')).toBeUndefined()
+  })
 })
 
 describe('request payload size rejection', () => {
@@ -609,6 +649,45 @@ describe('request body buffer limit', () => {
     'Failed to buffer the request body: connection closed'
   ])('does not infer a request size rejection from %s', (text) => {
     expect(classifyErrorCategory({ text })).not.toBe('payload')
+  })
+})
+
+describe('malformed tool argument JSON (#25401)', () => {
+  const truncatedAskUserQuestion =
+    'Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "宋汐承接行业打压，沈时晞承接职场施压；两人都要有地位跃升。不再加人。", "label": "就用宋汐+沈时晞（推荐）"}, {"description": "新增一位起点最低的女主，后期跃'
+
+  it.each([
+    ['write', '{"path":"draft.md","content":"unfinished markdown'],
+    ['AskUserQuestion', '{"questions":[{"label":"connection reset']
+  ])('identifies truncated %s arguments as parse, not transport', (toolName, input) => {
+    const text = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it('identifies the truncated AskUserQuestion payload from the report as parse', () => {
+    expect(classifyErrorCategory({ text: truncatedAskUserQuestion })).toBe('parse')
+  })
+
+  it('identifies a stream-banner-wrapped diagnostic as parse, not stream/network', () => {
+    const text = `响应传输中断，请检查网络稳定性或重试 (${truncatedAskUserQuestion})`
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it('identifies a retry-wrapped diagnostic as parse', () => {
+    const text = `Failed after 2 attempts. Last error: ${truncatedAskUserQuestion}`
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it.each(['fetch failed', 'connection reset', 'ETIMEDOUT', 'insufficient_balance'])(
+    'keeps tool input containing "%s" as parse',
+    (keyword) => {
+      const text = `Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions":[{"label":"${keyword} truncated`
+      expect(classifyErrorCategory({ text })).toBe('parse')
+    }
+  )
+
+  it('keeps a structured 5xx ahead of the tool diagnostic', () => {
+    expect(classifyErrorCategory({ status: 503, text: truncatedAskUserQuestion })).toBe('server')
   })
 })
 

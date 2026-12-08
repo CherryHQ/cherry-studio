@@ -571,4 +571,60 @@ describe('toolResponse adapter', () => {
 
     expect(buildToolResponseFromPart(part)).toBeNull()
   })
+
+  it('normalizes persisted ACP AskUserQuestion parts while keeping permission prompts on the ACP envelope', () => {
+    const completedAcpAsk = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'acp-ask-1',
+      toolName: 'ACP: AskUserQuestion',
+      state: 'output-available',
+      input: {
+        localAcpTool: {
+          title: 'AskUserQuestion',
+          name: 'AskUserQuestion',
+          status: 'completed',
+          rawInput: {
+            questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+          }
+        }
+      },
+      output: { answers: { 'Deploy target?': 'Prod' } }
+    } as unknown as CherryMessagePart)
+
+    expect(completedAcpAsk).toMatchObject({
+      tool: { name: 'AskUserQuestion', type: 'provider' },
+      arguments: {
+        questions: [{ question: 'Deploy target?', header: 'Deploy target?', multiSelect: false }]
+      },
+      response: {
+        answers: { 'Deploy target?': 'Prod' }
+      }
+    })
+
+    const permissionPrompt = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'acp-ask-perm',
+      toolName: 'ACP: AskUserQuestion',
+      state: 'approval-requested',
+      approval: { id: 'approval-1' },
+      input: {
+        localAcpTool: {
+          title: 'AskUserQuestion',
+          name: 'AskUserQuestion',
+          rawInput: {
+            questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+          }
+        },
+        localPermissionOptions: [{ optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' }]
+      }
+    } as unknown as CherryMessagePart)
+
+    expect(permissionPrompt).toMatchObject({
+      tool: { name: 'ACP: AskUserQuestion', type: 'provider' },
+      arguments: expect.objectContaining({
+        localAcpTool: expect.any(Object),
+        localPermissionOptions: expect.any(Array)
+      })
+    })
+  })
 })

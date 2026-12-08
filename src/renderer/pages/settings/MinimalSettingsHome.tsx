@@ -150,7 +150,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
   return (
     <SettingsContentColumn
       className="not-dark:bg-sidebar"
-      contentProps={{ className: 'py-3.5' }}
+      contentProps={{ className: 'py-3.5 @2xl/settings:py-3.5' }}
       innerClassName="flex flex-col gap-5 dark:gap-4">
       <SettingsSection title={t('settings.menuGroups.account')}>
         <SettingsLink icon={UserRound} label={t('settings.profile.title')} onClick={() => open('/settings/profile')}>

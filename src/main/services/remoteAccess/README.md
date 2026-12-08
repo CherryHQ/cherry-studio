@@ -1,10 +1,19 @@
 # Remote access
 
-Direct remote access over the API Gateway's existing HTTP listener, using reachable LAN,
-company or VPN addresses. The lifecycle
-service owns encrypted WebSocket connections, pairing invitations and delivery.
+Remote access uses the API Gateway's direct listener or an outbound Relay connection.
+`RemoteAccessService` owns both ingress lifetimes, one Noise identity, pairing and delivery.
+Turning off LAN closes only direct streams; disabling Relay or changing its origin cancels
+its listener, pending attaches and active Relay streams. A lost listener alone preserves
+already admitted data streams.
 Agent and configuration capabilities share identity and transport, and are approved
 together during pairing. Each capability has an independent authorization grant.
+
+Official Relay requires a Cherry Cloud access grant for each socket upgrade.
+`OfficialRelayAccessService` binds grant issuance and caching to the current Cloud
+session and registers the official route with `RemoteAccessService`. The listener
+and each attach use that route through the same Relay adapter as self-hosted
+connections. Self-hosted Relay uses its configured origin and requires no Cloud
+session. Grant expiry alone leaves admitted sockets running.
 
 For chunk sources, the remote stream listener coalesces adjacent deltas for the same message and part for
 up to 50 ms or 2048 UTF-16 units. Part changes and structural/terminal events flush pending
@@ -29,12 +38,14 @@ listener flushes pending text while the session still exists.
 | File | Owns |
 |---|---|
 | `RemoteAccessService.ts` | Accepts sockets from the gateway's `/v1/remote/connect` ws route, identity, sweep, connection registry |
+| `relayConnection.ts` / `relayHostKey.ts` | Outbound listen/offer/attach, bounded reconnect and a host key derived per canonical origin |
 | `RemoteAdvertisement.ts` | Publishes the actual Gateway port and public identity while LAN access is enabled; refreshes interface changes and withdraws on shutdown |
 | `RemoteConnection.ts` | Per-connection RPC: hello/authenticate/refresh/ping, pairing, configuration export |
 | `RemotePairing.ts` / `RemoteTokens.ts` / `deviceIdentity.ts` | Invitation + claim state, access tokens, Ed25519 identity file |
 | `agentHandlers.ts` | Every `agent.*` method, including durable command receipts |
 | `agentPagination.ts` | Page byte budget: projected DTO sizing, offset prefixes and keyset query retries |
 | `agentQueries.ts` | Persisted sessions/messages/parts/interactions projected onto wire DTOs |
+| `localAgentModels.ts` | Local Agent native catalog probing/caching, gateway eligibility, and creation-time model verification |
 | `agentTaskQueries.ts` | Task and run owner queries projected onto stable Task DTOs, bounded pages and prompt reads |
 | `agentJournal.ts` | Shared per-session journal: stream listener → protocol events, checkpoints, epoch |
 | `interactionProjection.ts` | Declarative forms and runtime decisions for pending tool approvals and questions |
@@ -65,7 +76,11 @@ stored unencrypted with mode `0600`. An existing identity is never regenerated: 
 key store disappears is an error, since replacing it would unpair every device.
 
 SQLite writes stay in their owning data services. Agent execution stays in the
-existing stream manager and runtime. No relay service is provided here.
+existing stream manager and runtime. The Relay runtime remains a separate service with no account database dependency.
+Relay settings default off. Main derives the registration host key with HKDF-SHA256 from
+the existing desktop identity and the canonical Relay origin. Invitations include the
+public Relay origin and targetId in QR v4. The App pins the Noise identity and obtains
+grants through desktop approval.
 
 Task reads use `AgentTaskService` for visibility, status, execution facts and saved
 result ownership. The adapter owns only wire projection, cursors and content references;
@@ -133,6 +148,14 @@ Model display metadata follows its owner: Agent catalogs use `AgentService`'s cu
 while message history and terminal events use the persisted model identity and matching immutable
 snapshot. A changed or removed Agent model never rewrites historical message identity. Unsaved
 terminal answers retain final message metadata or the terminal producing model ID.
+
+Remote Local Agent model selection reuses the existing wire model schemas without protocol changes:
+native CLI models use the `local-agent:<providerId>` namespace (disjoint from gateway-routable
+Cherry providers) with ACP `current-only` and empty catalogs suppressed so "Follow Agent model"
+stays intact, while gateway-eligible presets expose routable Cherry provider models under their
+real provider IDs. `agent.sessions.create` revalidates the selection freshly, rejects stale or
+incompatible choices with `MODEL_UNAVAILABLE`, and persists the override in `agent_session.local_model`
+atomically without mutating `agent_provider_binding.model`.
 
 Resource limits preserve recovery semantics: replay events share a 64 MiB desktop budget
 in addition to the per-session 8 MiB / five-minute window. The hub retains at most 128

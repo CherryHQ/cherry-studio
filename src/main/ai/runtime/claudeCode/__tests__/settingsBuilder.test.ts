@@ -503,6 +503,22 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.settings).toMatchObject({ cleanupPeriodDays: 365_000 })
   })
 
+  it('excludes personal Claude instructions from the ancestor walk while allowing workspace settings', async () => {
+    const settings = await buildClaudeCodeSessionSettings(
+      {
+        id: 'session-1',
+        agentId: 'agent-1',
+        workspace: { type: 'user', path: '/workspace/project' }
+      } as never,
+      {} as never
+    )
+
+    expect(settings.settings).toMatchObject({
+      claudeMdExcludes: ['/app/external.claude.config/CLAUDE.md', '/app/external.claude.config/rules/**']
+    })
+    expect(settings.settingSources).toContain('project')
+  })
+
   it('only overrides commit attribution when the preference explicitly turns it off', async () => {
     const session = {
       id: 'session-1',

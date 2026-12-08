@@ -320,6 +320,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.local_agents.web_start': ({ agentId, ...config }) =>
     application.get('LocalAgentWebUiService').start(resolveLocalAgentRequest(config, agentId)),
   'ai.local_agents.web_stop': ({ presetId }) => application.get('LocalAgentWebUiService').stop(presetId),
+  'ai.local_agents.web_open': ({ presetId }) => application.get('LocalAgentWebUiService').openUrl(presetId),
   'ai.codebuddy_web.status': () => application.get('CodeBuddyWebUiService').getStatus(),
   'ai.codebuddy_web.start': ({ agentId, ...config }) =>
     application.get('CodeBuddyWebUiService').start(resolveLocalAgentRequest(config, agentId)),
@@ -340,6 +341,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('LocalAgentAuthService').cancel(requestId, senderId),
   'ai.local_agents.respond_auth_consent': async ({ requestId, promptId, decision }, { senderId }) =>
     application.get('LocalAgentAuthService').respondToBrowserConsent(requestId, promptId, decision, senderId),
+  'ai.local_agents.logout': ({ agentId, ...config }) =>
+    application.get('LocalAgentAuthService').logout(resolveLocalAgentRequest(config, agentId), agentId),
   'ai.local_agents.select_model': ({ agentId, nativeModel, ...selection }) =>
     selectLocalAgentModel(agentId, nativeModel, selection),
   'ai.local_agents.update_settings': async ({ agentId, name, settings }) => {
