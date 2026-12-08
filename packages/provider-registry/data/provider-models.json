@@ -46029,7 +46029,7 @@
       "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 200000,
-        "maxOutputTokens": 200000
+        "maxOutputTokens": 32768
       },
       "modelId": "minicpm-v-4-7-1b",
       "name": "MiniCPM-V 4.7 1B",
@@ -46046,7 +46046,7 @@
       "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 262144,
-        "maxOutputTokens": 262144
+        "maxOutputTokens": 32768
       },
       "modelId": "minicpm-v-4-7-35b-a3b",
       "name": "MiniCPM-V 4.7 35B A3B",
@@ -47224,5 +47224,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "8990d050692e272b"
+  "version": "5d1f6c8130b61005"
 }

@@ -45,7 +45,7 @@ export default openaiCompatible({
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
       inputModalities: ['text', 'image'],
       outputModalities: ['text'],
-      limits: { contextWindow: 262144, maxOutputTokens: 262144 }
+      limits: { contextWindow: 262144, maxOutputTokens: 32768 }
     },
     {
       modelId: 'minicpm5-2b',
@@ -67,7 +67,7 @@ export default openaiCompatible({
       capabilities: { force: ['reasoning', 'image-recognition'] },
       inputModalities: ['text', 'image'],
       outputModalities: ['text'],
-      limits: { contextWindow: 200000, maxOutputTokens: 200000 }
+      limits: { contextWindow: 200000, maxOutputTokens: 32768 }
     }
   ]
 })
