@@ -33,8 +33,10 @@ one job:
 The rule functions live in `core/`: each topic folder maps facts to a `Step` or a plain result, synchronously and
 without I/O ([The rule core](#the-rule-core)). `orchestration/` runs them over the ports,
 and `install` wires them into a harness ([Installing the package](#installing-the-package)). Pi and Pi Durable
-both use these shared rules. Four pure projections and three constants are exported for
+both use these shared rules. Five pure projections and three constants are exported for
 adapters and the host: `delegationStatus(record)` gives a run record's active or completed status,
+`abortedCallMessage(history, tool)` gives the message for a tool call that a person's Stop aborted, which an adapter
+writes in place of its harness's generic abort text,
 `turnOrigin(history, item)` names who started the turn an entry belongs to (a person, a goal round or a notification),
 `subagentViews(facts)` lists the background children as the host shows them,
 `subagentResults(history, active, notification?)` derives pending results and current notification origins
