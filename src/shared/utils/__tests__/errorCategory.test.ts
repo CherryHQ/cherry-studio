@@ -270,6 +270,8 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
     'Candidate was blocked due to SAFETY',
     'Response was blocked due to safety settings',
     'Response was blocked due to safety_settings',
+    'Request was blocked due to safety_settings',
+    'Response was blocked due to safety_settings: high risk content',
     'Response was blocked due to safety_settings (request id: req-26778)',
     'Response was blocked due to safety settings (request id: req-26778)',
     'Response was blocked due to safety_settings (request id: 202610131228436002837148268d9d6lvrPR1di',

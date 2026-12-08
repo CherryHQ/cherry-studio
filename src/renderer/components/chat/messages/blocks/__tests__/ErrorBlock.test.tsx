@@ -1169,6 +1169,16 @@ required service tier.`
       'Content blocked by safety system, please modify and retry',
       'Response was blocked due to safety_settings'
     ],
+    [
+      'en-US',
+      'Content blocked by safety system, please modify and retry',
+      'Request was blocked due to safety_settings'
+    ],
+    [
+      'en-US',
+      'Content blocked by safety system, please modify and retry',
+      'Response was blocked due to safety_settings: high risk content'
+    ],
     ['zh-CN', '内容被安全系统拦截，请修改后重试', 'Response was blocked due to safety_settings'],
     [
       'en-US',
