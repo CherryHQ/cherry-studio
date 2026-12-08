@@ -1,7 +1,17 @@
 import { RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Input, InputNumber, RadioGroup, RadioGroupItem, Slider, Switch, Textarea } from '@cherrystudio/ui'
+import {
+  Button,
+  ControlRow,
+  Input,
+  InputNumber,
+  RadioGroup,
+  RadioGroupItem,
+  Slider,
+  Switch,
+  Textarea
+} from '@cherrystudio/ui'
 
 import { type BaseConfigItem, isOptionsConfigItem } from '../form/baseConfigItem'
 import { fieldRegistry } from './fieldRegistry'
@@ -88,10 +98,12 @@ export function PaintingFieldRenderer({ item, painting, onChange, onGenerateRand
             const optionValue = String(option.value)
             const inputId = `${fieldKey}-${optionValue}`
             return (
-              <label key={optionValue} htmlFor={inputId} className="flex cursor-pointer items-center gap-2 text-sm">
-                <RadioGroupItem id={inputId} value={optionValue} />
+              <ControlRow
+                key={optionValue}
+                htmlFor={inputId}
+                control={<RadioGroupItem id={inputId} value={optionValue} />}>
                 <span>{option.label}</span>
-              </label>
+              </ControlRow>
             )
           })}
         </RadioGroup>

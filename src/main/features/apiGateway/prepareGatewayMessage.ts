@@ -3,8 +3,12 @@ import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
 import { loggerService } from '@logger'
 import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
-import { resolveAiSdkProviderId, resolveEndpointProviderOptionsKey } from '@main/ai/provider/endpoint'
-import { ToolContinuationRouteError } from '@main/ai/provider/replayRoute'
+import {
+  resolveAiSdkProviderId,
+  resolveEffectiveEndpoint,
+  resolveEndpointProviderOptionsKey
+} from '@main/ai/provider/endpoint'
+import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
@@ -17,6 +21,7 @@ import { appendInternalAgentContinuation } from './utils/agentContinuation'
 import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
 import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
+import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
 
 const logger = loggerService.withContext('GatewayMessage')
@@ -47,13 +52,32 @@ export async function prepareGatewayMessage(config: MessageConfig) {
 
   const claudeCodeSession =
     isInternalAnthropicAgentRequest && outputFormat === 'anthropic' && !config.agentContext ? agentSessionId : undefined
+  let resolvedTarget: ResolvedGatewayModelAddress | undefined
+  let targetRequiresPlainReasoning = true
+  if (claudeCodeSession) {
+    resolvedTarget = await resolveGatewayModelAddress(incoming.modelString, incoming.isInternalRequest).catch(
+      () => undefined
+    )
+    if (resolvedTarget) {
+      const targetEndpoint = resolveEffectiveEndpoint(
+        config.provider ?? resolvedTarget.provider,
+        resolvedTarget.model,
+        incoming.isInternalAnthropicAgentRequest ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined
+      )
+      targetRequiresPlainReasoning = needsPlainToolReasoning(targetEndpoint.endpointType, resolvedTarget.model)
+    }
+  }
   const replay = claudeCodeSession
-    ? readClaudeCodeReplay(claudeCodeSession, (effectiveParams as MessageCreateParams).messages)
+    ? readClaudeCodeReplay(claudeCodeSession, (effectiveParams as MessageCreateParams).messages, {
+        targetRequiresPlainReasoning
+      })
     : undefined
-  const request = await resolveGatewayRequest(config, incoming, replay?.continuation).catch((error: unknown) => {
-    if (replay?.continuation) throw asClientError(new ToolContinuationRouteError())
-    throw error
-  })
+  const request = await resolveGatewayRequest(config, incoming, replay?.continuation, resolvedTarget).catch(
+    (error: unknown) => {
+      if (replay?.continuation) throw asClientError(new ToolContinuationRouteError())
+      throw error
+    }
+  )
   const { provider, model, endpoint, reasoning, modelId, modelAddress, logContext } = request
   const internal = request.isInternalRequest
   if (inputFormat === 'anthropic' && endpoint.endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
@@ -80,10 +104,9 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }
   )
 
+  const adapter = resolveAiSdkProviderId(provider, endpoint.endpointType)
   // These adapters derive instructions from messages and ignore the provider option.
-  const instructionsInMessages = ['open-responses', 'xai-responses'].includes(
-    resolveAiSdkProviderId(provider, endpoint.endpointType)
-  )
+  const instructionsInMessages = adapter === 'open-responses' || adapter === 'xai-responses'
   const responsesInstructions =
     inputFormat === 'openai-responses' &&
     !instructionsInMessages &&
@@ -114,12 +137,12 @@ export async function prepareGatewayMessage(config: MessageConfig) {
       }
     }
   }
-  // Leaving inline system messages in place is what keeps the prompt prefix cacheable
-  // across turns; targets that reject them get a downgrade 400 or a fold.
   const positionedMessages = positionInlineSystemMessages(
     convertedMessages,
     endpoint.endpointType,
-    config.requestHeaders
+    config.requestHeaders,
+    claudeCodeSession !== undefined,
+    adapter
   )
   const messages = isInternalAnthropicAgentRequest
     ? appendInternalAgentContinuation(positionedMessages)

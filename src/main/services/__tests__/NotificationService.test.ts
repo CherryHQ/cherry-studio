@@ -187,7 +187,7 @@ function changeBudgetPreference(key: string, value: number | boolean): void {
 }
 
 describe('NotificationService', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ wal: true })
   let service: InstanceType<typeof NotificationService>
   let conversationService: InstanceType<typeof ConversationNotificationService> | undefined
   let budgetService: InstanceType<typeof UsageBudgetNotificationService> | undefined
@@ -461,7 +461,7 @@ describe('NotificationService', () => {
         expect(notificationRecordService.list({}).items[0]).toMatchObject({
           createdAt: Date.parse('2026-10-28T01:00:00Z'),
           readAt: null,
-          message: '**中文** 😀 <b>plain text</b>',
+          message: '中文 😀 <b>plain text</b>',
           target: { content: announcement('one').content }
         })
         await vi.advanceTimersByTimeAsync(interval - 1)
@@ -1883,7 +1883,7 @@ describe('NotificationService', () => {
 
 // Results must coexist with old history using only the prerequisite's production schema.
 describe('notification result storage compatibility', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ wal: true })
   it.each([
     null,
     { kind: 'conversation' as const, conversationType: 'assistant' as const, conversationId: 'old-topic' }

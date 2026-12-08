@@ -40,8 +40,8 @@ and the IM `ChannelAdapterListener`), and the resulting `UIMessageChunk` stream
 is translated back into the caller's dialect by the adapter system. Models,
 knowledge, and MCP routes call their owning services directly. Client tool calls with object arguments retain their names, identities and arguments even when
 input validation fails; the client harness validates them and can return a tool error for model correction.
-Invalid non-object arguments terminate the response through its error channel because they cannot be
-represented as tool argument objects without changing their meaning. The gateway never executes client
+String-argument protocols (OpenAI Chat Completions, OpenAI Responses, and streaming Anthropic Messages) also forward non-empty invalid tool arguments as wire strings so client runtimes can reject them and return a tool error to the model.
+Object-only outputs (Gemini and non-streaming Anthropic) and empty or missing tool arguments terminate the response through its error channel because they cannot be represented as malformed tool argument objects without changing their meaning. The gateway never executes client
 tools or substitutes an empty argument object for invalid input.
 
 Chat Completions, Responses, and Anthropic Messages stream the client's tool name
@@ -107,7 +107,7 @@ to enable it. It is disabled by default.
 | Another local app uses Cherry Studio's models | Start it and copy the client’s gateway URL. Model requests on loopback do not require a key. The gateway translates supported API protocols for the configured provider. |
 | An Agent uses a Cherry-managed model | Pi and Pi Durable call the gateway in process without a listener. Claude Code uses the internal loopback listener, started on demand independently of the public gateway setting. |
 | PDF translation | Cherry Studio starts the gateway temporarily for the translation task and releases it afterward. You do not need to enable it manually. |
-| A paired device connects to Cherry Studio | Start it, then allow network access in **Settings → Device Connections** and approve pairing. See [LAN exposure](#lan-exposure) for the access boundary. |
+| A paired device connects to Cherry Studio | For LAN or VPN, choose **Custom → LAN / VPN connection → Allow network access** in **Settings → Device Connections**, then continue to the scan step and approve pairing. Allowing network access starts the gateway if needed. See [LAN exposure](#lan-exposure) for the access boundary. |
 
 ### Start the gateway for a client
 
@@ -313,11 +313,12 @@ Agent connections may additionally bind `agentSessionId` in this in-memory scope
 request headers cannot override that binding or attribute an unbound scoped key.
 The runtime host resolves the active assistant message at request start. The
 internal listener accepts only those keys, sent in a header. The public listener
-rejects internal credentials. Enabled CherryAI subscription chat models
-are listed and served by the public gateway as `cherryai-subscription:<apiModelId>`,
-including in Code Mate's gateway model picker. Requests use the signed-in CherryAI
-account and its subscription quota; the provider refreshes model entitlements
-before sending, and the server enforces quota. Internal consumers still apply
+rejects internal credentials. The public gateway lists enabled CherryAI subscription
+chat models granted by the current Cherry Cloud entitlement snapshot as
+`cherryai-subscription:<apiModelId>`. If the snapshot refresh fails or takes
+longer than one second, the directory returns the other providers' models.
+The provider checks entitlements before sending
+requests, and the server enforces quota. Internal consumers still apply
 their feature-specific model selection rules. Gateway requests run without
 Cherry's retries or fallback models.
 
@@ -442,6 +443,19 @@ without caller hints, shared automatic caching remains enabled. Trusted reasonin
 overrides do not discard the caller's unrelated provider options. The pinned AI
 SDK patch preserves result metadata separately from tool-call metadata.
 
+For authenticated Claude Code sessions without the `mid-conversation-system`
+beta, the compatibility fallback carries text system messages after the first
+assistant message as user content labeled as Claude Code runtime context.
+Initialization instructions keep their existing serialization. This also
+applies to the `open-responses` adapter, which collects system text into
+top-level `instructions`. Native inline instruction roles are preserved on
+eligible adapters, including the OpenAI Responses adapter.
+
+If a Responses upstream explicitly rejects the `developer` role with HTTP
+400 before output, an authenticated Claude Code request retries once with the
+same route and credential. Startup instructions move to `instructions` and
+text reminders follow the corresponding tool results as user content.
+
 ## Adapter system
 
 Two independent dialect axes, chosen by `inputFormat` / `outputFormat`:
@@ -526,6 +540,7 @@ cache and config lives in the Preference subsystem.
 | `api_gateway.lan_http.set_enabled` | open or close LAN model API sharing | `ApiGatewayService.setLanHttpEnabled(enabled)` |
 | `api_gateway.lan_http.addresses` | reachable-interface URLs for the currently bound port | `ApiGatewayService.getLanHttpAddresses()` |
 | `api_gateway.models` | configured display names, model IDs, and ownership for the gateway catalog | `getGatewayModelCatalog()` |
+| `api_gateway.remote.list_address_options` | available interface addresses for direct pairing setup | `ApiGatewayService.getRemoteEndpoint().addressOptions` |
 | `api_gateway.remote.create_invitation` | active LAN endpoint + one-time invitation and desktop identity; failures use the standard IpcApi error channel | `ApiGatewayService.createRemoteInvitation()` |
 | `api_gateway.remote.list_claims` / `api_gateway.remote.decide_pairing` | pending pairing claims and the local approve/reject decision with granted capabilities | `RemoteAccessService` |
 
@@ -711,9 +726,9 @@ Public gateway clients continue to receive the sanitized errors above.
   directly, even if the newly requested model is disabled.
 - **Caller-owned loop.** Gateway requests use single-step SDK `streamText` /
   `generateText`, without `ToolLoopAgent`, local tool execution, AI tool repair,
-  or model fallback. HTTP gateway requests disable SDK request retries. Internal Pi object
-  requests use [ai-retry before content](../../../../src/main/ai/runtime/pi/README.md#model-requests).
-  Pi Durable's trusted object calls forward typed failures from the AI execution layer to
+  or model fallback. HTTP gateway requests disable SDK request retries.
+  Pi Durable's trusted object calls use [ai-retry](../../../../src/main/ai/runtime/piDurable/README.md)
+  before content and forward typed failures from the AI execution layer to
   [native generation recovery](../../../../src/main/ai/runtime/piDurable/README.md).
   Application chat retains its loop.
 - **Assistant-agnostic.** No assistant/topic context. Sampling, client tools,

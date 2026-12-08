@@ -17,7 +17,15 @@ const originUrl = httpUrl.refine((value) => {
 export const sandboxRequestSchemas = {
   'sandbox.probe': defineRoute({
     input: z.void(),
-    output: z.object({ status: z.enum(['ready', 'unavailable', 'setup-required']), report: z.string() })
+    output: z.object({
+      status: z.enum(['ready', 'unavailable', 'setup-required']),
+      hostSupport: z
+        .enum(['supported', 'unsupported_platform', 'unsupported_os_version', 'unsupported_node_version'])
+        .optional(),
+      reason: z.string().optional(),
+      hostLimitations: z.array(z.string()).optional(),
+      report: z.string()
+    })
   }),
   'sandbox.run': defineRoute({
     input: z.object({ code: z.string().min(1).max(32768), timeoutMs: z.number().int().min(100).max(30000) }).strict(),

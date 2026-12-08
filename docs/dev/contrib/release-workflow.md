@@ -17,6 +17,12 @@ sources:
   - .github/workflows/ci.yml
   - .agents/skills/prepare-release/SKILL.md
   - scripts/release/js-bundle.js
+  - scripts/release/js-bundle-cache.js
+  - scripts/release/main-domains.js
+  - scripts/release/release-metadata.js
+  - scripts/mainDomainGuard.ts
+  - electron.vite.main-domains.config.ts
+  - vite.ui-icons.config.ts
 ---
 
 # Release Workflow Operations
@@ -131,7 +137,8 @@ The initial build and every rebuild after a release-branch change start automati
 1. Open **Actions** → **Release** → **Run workflow**.
 2. Select `main` in the branch selector. Set `tag=v<version>` and `expected_sha` to the full 40-character SHA of the current `release/v<version>` head.
 3. Leave `mode=release`. Select `all` to retry the complete build, or `windows`, `mac`, or `linux` to replace only that platform's artifacts for the exact commit already referenced by the draft tag.
-4. Run the workflow and wait for every selected build job to finish.
+4. Optionally enable `rebuild_bundle` to bypass the JS bundle unit cache and recompile every unit from scratch.
+5. Run the workflow and wait for every selected build job to finish.
 
 Before building, the workflow verifies that:
 
@@ -140,9 +147,11 @@ Before building, the workflow verifies that:
 - Full CI succeeded for a push to the exact release branch at the expected commit.
 - A matching published release does not already exist.
 
-Formal releases compile one JS bundle on Linux with `build:release`. Platform jobs download the `release-js` artifact and invoke electron-builder separately. The bundle includes main, preload, renderer, and utility-process outputs with a source SHA, version, and SHA-256 file inventory. Packaging rejects missing, altered, or mismatched bundles. Platform jobs prepare their own native dependencies and helpers. The bundle job uploads Sentry sourcemaps, including utility-process sourcemaps.
+Formal releases compile JS on Linux with `build:release`, split into eleven independent cacheable units (`renderer-main`, `main`, `renderer-aux`, `ui-icons`, `utility-process`, `main-domain-knowledge`, `main-domain-browser`, `main-domain-file-processing`, `main-domain-local-model`, `preload`, and `pi-acp`) plus the `agent-runtimes` workspace package build. `renderer-main` and `renderer-aux` merge into `out/renderer/`, while the four main domain bundles (`knowledge.cjs`, `browser.cjs`, `file-processing.cjs`, and `local-model.cjs`) merge into `out/main-domains/` and share host singletons through `domainHostBridge.ts` with build-time boundary and acyclic dependency checks (`mainDomainGuard.ts`). Dynamic model/provider icon catalogs build separately into `out/ui-icons/` and load at runtime against the renderer's React and primitive singletons. Platform jobs download the `release-js` artifact and invoke electron-builder separately. The bundle includes main, main-domains, preload, renderer, ui-icons, utility-process, and pi-acp outputs with a source SHA, version, and SHA-256 file inventory. Packaging rejects missing, altered, or mismatched bundles. Platform jobs prepare their own native dependencies and helpers. The bundle job uploads Sentry sourcemaps, including utility-process and main-domain sourcemaps, when a unit is compiled on cache miss; runtime version, release notes, and release history are injected via `out/renderer/release-metadata.js` and `app.getVersion()` rather than baked into compiled JS chunks so version bumps and unchanged units reuse cached bundles.
 
-The release entry points rely on the exact-source CI gate instead of repeating the full typecheck; ordinary development, preview, and nightly build commands still run their existing checks. Preparation rejects sources missing the release entry point or still advertising a CN build entry point. Bundle jobs clear `out` before compilation; packaging jobs clear `out` and `dist` before downloading current output. Bundle artifacts have three-day retention; after expiry, retry the bundle jobs as well as packaging.
+In the formal **Release** workflow, the `bundle` job restores per-unit archives from `releases-cache/js-bundle/v1/<unit>/<key>` in the private COS bucket using trusted workflow scripts and verifies both archive and per-file SHA-256 checksums before reuse. Each unit key hashes only its own input paths, normalized root dependencies (excluding `package.json` `version`), lockfile/patches, and unit-scoped build environment fingerprints (`SENTRY_AUTH_TOKEN` is excluded). When all eleven units hit cache, `pnpm install` and `build:agent-runtimes` are skipped completely; on partial hits, only missing units are rebuilt (with bounded concurrency) and saved back to COS, while `agent-runtimes` uses an `actions/cache` fallback. **Preview Release** also caches `agent-runtimes` and `ui-icons` via `actions/cache` without reading COS secrets. Pass `rebuild_bundle=true` on **Release** to bypass unit cache restoration.
+
+The release entry points rely on the exact-source CI gate instead of repeating the full typecheck; ordinary development, preview, and nightly build commands still run their existing checks. Preparation rejects sources missing the release entry point or still advertising a CN build entry point. Bundle jobs clear stale entries and any cache-missed unit directories in `out/` before compilation (preserving cache-restored unit directories); packaging jobs clear `out` and `dist` before downloading current output. Bundle artifacts have three-day retention; after expiry, retry the bundle jobs as well as packaging.
 
 macOS and Linux package x64 and arm64 targets in separate jobs using one hosted runner type per OS: `macos-latest` for macOS and `ubuntu-latest` for Linux. Each job passes its target architecture to electron-builder; Linux ARM64 jobs enable QEMU for the Docker-based addon build. Hosted dependency-store caches are separated by runner OS and host architecture. The bundle job owns Linux store writes; the macOS x64 job owns macOS store writes. All consumers restore the store, and only its owner saves a missing exact key after its work succeeds. An exact cache hit skips saving. This also applies to single-platform builds. Linux SQLite artifacts use an exact cache keyed by target architecture, dependency lockfile, compatibility/download configuration, and patches; the existing pinned hashes and compatibility metadata are verified on reuse. Other native source builds retain their current preparation paths.
 

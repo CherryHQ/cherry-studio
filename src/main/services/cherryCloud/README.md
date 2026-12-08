@@ -33,6 +33,14 @@ result.
 The [ownership Spec](../../../../.agents/notes/proposed/architecture/2026-11-08-cherry-cloud-ownership-convergence.md)
 records the preservation boundary, deliberate fixes and offline verification limits.
 
+## Returning to the desktop
+
+The loopback callback alone completes sign-in. On `desktop_result=success`
+the web `/login/complete` page opens `cherrystudio://cherry-cloud/login-complete`,
+which only brings the main window forward. It carries no credentials, and
+`ProtocolService` never broadcasts it to renderers. Other `cherry-cloud` paths
+are dropped.
+
 ## Desktop region
 
 `DesktopRegionService` owns the effective region. Startup and session restoration

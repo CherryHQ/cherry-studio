@@ -10830,6 +10830,142 @@
       }
     },
     {
+      "capabilities": ["reasoning", "image-recognition", "image-generation", "video-recognition", "file-input"],
+      "contextWindow": 131072,
+      "family": "gemini-flash",
+      "id": "gemini-nano-banana-3",
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 14,
+            "supports": {
+              "aspectRatio": {
+                "default": "auto",
+                "options": [
+                  "auto",
+                  "ASPECT_1_1",
+                  "ASPECT_1_4",
+                  "ASPECT_1_8",
+                  "ASPECT_2_3",
+                  "ASPECT_3_2",
+                  "ASPECT_3_4",
+                  "ASPECT_4_1",
+                  "ASPECT_4_3",
+                  "ASPECT_4_5",
+                  "ASPECT_5_4",
+                  "ASPECT_8_1",
+                  "ASPECT_9_16",
+                  "ASPECT_16_9",
+                  "ASPECT_21_9"
+                ],
+                "render": "chips",
+                "type": "enum"
+              },
+              "background": {
+                "default": "auto",
+                "options": ["auto", "transparent", "opaque"],
+                "type": "enum"
+              },
+              "imageResolution": {
+                "default": "1K",
+                "options": ["1K", "2K", "4K", "8K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "outputFormat": {
+                "default": "auto",
+                "options": ["auto", "svg"],
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "maxInputImages": 14,
+            "supports": {
+              "aspectRatio": {
+                "default": "auto",
+                "options": [
+                  "auto",
+                  "ASPECT_1_1",
+                  "ASPECT_1_4",
+                  "ASPECT_1_8",
+                  "ASPECT_2_3",
+                  "ASPECT_3_2",
+                  "ASPECT_3_4",
+                  "ASPECT_4_1",
+                  "ASPECT_4_3",
+                  "ASPECT_4_5",
+                  "ASPECT_5_4",
+                  "ASPECT_8_1",
+                  "ASPECT_9_16",
+                  "ASPECT_16_9",
+                  "ASPECT_21_9"
+                ],
+                "render": "chips",
+                "type": "enum"
+              },
+              "background": {
+                "default": "auto",
+                "options": ["auto", "transparent", "opaque"],
+                "type": "enum"
+              },
+              "imageResolution": {
+                "default": "1K",
+                "options": ["1K", "2K", "4K", "8K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "outputFormat": {
+                "default": "auto",
+                "options": ["auto", "svg"],
+                "type": "enum"
+              }
+            }
+          },
+          "upscale": {
+            "maxInputImages": 14,
+            "requirePrompt": false,
+            "supports": {
+              "imageResolution": {
+                "default": "2K",
+                "options": ["2K", "4K", "8K"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image", "video"],
+      "maxOutputTokens": 65536,
+      "metadata": {},
+      "name": "Nano Banana 3",
+      "outputModalities": ["text", "image"],
+      "ownedBy": "google",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
+        }
+      },
+      "reasoning": {
+        "controls": [
+          {
+            "default": "medium",
+            "kind": "effort",
+            "values": ["minimal", "medium", "high"]
+          }
+        ],
+        "defaultEffort": "medium",
+        "supportedEfforts": ["minimal", "medium", "high"],
+        "wireDialect": "effort"
+      }
+    },
+    {
       "capabilities": ["image-recognition", "video-recognition", "video-generation", "file-input"],
       "contextWindow": 1048576,
       "family": "gemini",
@@ -13706,6 +13842,53 @@
       "ownedBy": "minimax"
     },
     {
+      "capabilities": ["image-generation"],
+      "endpointTypes": ["openai-image-generation", "openai-image-edit"],
+      "id": "minimax-h3-image",
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 16,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 10,
+                "min": 1,
+                "type": "range"
+              },
+              "size": {
+                "default": "4096x4096",
+                "options": ["auto", "1024x1024", "2048x2048", "4096x4096"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 10,
+                "min": 1,
+                "type": "range"
+              },
+              "size": {
+                "default": "4096x4096",
+                "options": ["auto", "1024x1024", "2048x2048", "4096x4096"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "metadata": {},
+      "name": "MiniMax-H3-Image",
+      "outputModalities": ["image"],
+      "ownedBy": "minimax"
+    },
+    {
       "capabilities": ["image-recognition", "video-generation", "file-input"],
       "family": "minimax",
       "id": "minimax-h3-max",
@@ -14071,6 +14254,28 @@
           "perMillionTokens": 0
         }
       },
+      "reasoning": {
+        "controls": [
+          {
+            "default": "max",
+            "kind": "effort",
+            "values": ["low", "medium", "high", "xhigh", "max"]
+          }
+        ],
+        "defaultEffort": "max",
+        "supportedEfforts": ["low", "medium", "high", "xhigh", "max"]
+      }
+    },
+    {
+      "capabilities": ["reasoning", "function-call", "image-recognition", "video-recognition"],
+      "contextWindow": 1000000,
+      "id": "minimax-m4",
+      "inputModalities": ["text", "image", "video"],
+      "maxOutputTokens": 262144,
+      "metadata": {},
+      "name": "MiniMax-M4",
+      "outputModalities": ["text"],
+      "ownedBy": "minimax",
       "reasoning": {
         "controls": [
           {
@@ -21222,6 +21427,41 @@
       "capabilities": ["reasoning", "function-call", "image-recognition", "video-recognition"],
       "contextWindow": 1048576,
       "family": "step",
+      "id": "step-5",
+      "inputModalities": ["text", "image", "video"],
+      "maxOutputTokens": 65536,
+      "metadata": {},
+      "name": "Step 5",
+      "outputModalities": ["text"],
+      "ownedBy": "stepfun",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.7
+        }
+      },
+      "reasoning": {
+        "controls": [
+          {
+            "kind": "effort",
+            "values": ["low", "medium", "high", "xhigh", "max"]
+          }
+        ],
+        "supportedEfforts": ["low", "medium", "high", "xhigh", "max"]
+      }
+    },
+    {
+      "capabilities": ["reasoning", "function-call", "image-recognition", "video-recognition"],
+      "contextWindow": 1048576,
+      "family": "step",
       "id": "step-5-preview",
       "inputModalities": ["text", "image", "video"],
       "maxOutputTokens": 1048576,
@@ -24888,6 +25128,52 @@
       }
     },
     {
+      "capabilities": [
+        "function-call",
+        "reasoning",
+        "image-recognition",
+        "video-recognition",
+        "structured-output",
+        "file-input"
+      ],
+      "contextWindow": 1048576,
+      "family": "glm",
+      "id": "glm-5-4",
+      "inputModalities": ["text", "image", "video"],
+      "maxOutputTokens": 131072,
+      "metadata": {},
+      "name": "GLM-5.4",
+      "outputModalities": ["text"],
+      "ownedBy": "zhipu",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.14
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.4
+        }
+      },
+      "reasoning": {
+        "controls": [
+          {
+            "kind": "effort",
+            "values": ["low", "high", "max"]
+          }
+        ],
+        "supportedEfforts": ["low", "high", "max"]
+      }
+    },
+    {
       "capabilities": ["function-call", "reasoning"],
       "contextWindow": 202752,
       "family": "glm",
@@ -25104,5 +25390,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "dc37b4aaa96df773"
+  "version": "aaa3ed44813f0ad0"
 }

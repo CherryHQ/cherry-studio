@@ -10,6 +10,7 @@ import { resolveCliConfigApplyContext } from '@renderer/services/codeCliConfig'
 import { loggerService } from '@renderer/services/LoggerService'
 import { toast } from '@renderer/services/toast'
 import { getProviderDisplayName, getProviderDisplayNameById } from '@renderer/utils/naming'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { CodeCli, GATEWAY_CAPABLE_CLI_TOOLS, isApiGatewayProviderId } from '@shared/types/codeCli'
 
 import { useConfigMetadata } from './useConfigMetadata'
@@ -42,6 +43,7 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
     gatewayModelsById,
     modelById,
     defaultGatewayModelId,
+    isDefaultGatewayModelLoading,
     isGatewayModelsLoading
   } = useConfigMetadata(selectedCliTool, providers, isProvidersLoading)
 
@@ -76,8 +78,24 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
   )
   const enabledProvider = selectedProvider ?? defaultGatewayProvider
   const enabledProviderConfig = selectedProvider ? currentProviderConfig : defaultGatewayConfig
+  const savedModelId = (selectedProvider ? currentProviderConfig : savedGatewayConfig)?.modelId
+  const savedModel = savedModelId ? modelById.get(savedModelId) : undefined
+  const unavailableSavedModel =
+    enabledProvider &&
+    isApiGatewayProviderId(enabledProvider.id) &&
+    savedModel &&
+    isManagedCherryCloudModel(savedModel.providerId) &&
+    !gatewayModelsById.has(savedModel.id)
+      ? savedModel
+      : undefined
   const isDeepSeekHarnessTool = selectedCliTool === CodeCli.DEEPSEEK_HARNESS
-  const canLaunch = !!enabledProvider && (!isDeepSeekHarnessTool || !!enabledProviderConfig?.modelId)
+  const waitingForDefaultModel =
+    !isDeepSeekHarnessTool && !!defaultGatewayProvider && !hasSavedGatewayContext && isDefaultGatewayModelLoading
+  const canLaunch =
+    !!enabledProvider &&
+    !unavailableSavedModel &&
+    !waitingForDefaultModel &&
+    (!isDeepSeekHarnessTool || !!enabledProviderConfig?.modelId)
   const configPanel = useConfigPanelController({
     selectedCliTool,
     currentProviderId,
@@ -105,36 +123,43 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
     setCurrentProvider
   })
   const webUi = isDeepSeekHarnessTool ? deepSeekHarness : openClawGateway
+  const hasOwnedProcess = !isDeepSeekHarnessTool && openClawGateway.canStop
   const providerActionsDisabled = modelSaving || webUi.running || webUi.starting || webUi.stopping
 
   const providerById = new Map(providers.map((p) => [p.id, p]))
   const modelOptions = supportedProviders
     .filter((provider) => !isDeepSeekHarnessTool || isApiGatewayProviderId(provider.id))
-    .flatMap((provider) =>
-      [...modelById.values()].filter(makeModelFilter(provider.id)).map((model) => {
-        const sourceProvider = providerById.get(model.providerId)
-        const name = model.name || model.id
-        return {
-          id: JSON.stringify([provider.id, model.id]),
-          name: !isDeepSeekHarnessTool && isApiGatewayProviderId(provider.id) ? `${name} · ${provider.name}` : name,
-          providerId: model.providerId,
-          apiModelId: model.apiModelId,
-          group: getProviderDisplayName(sourceProvider) || getProviderDisplayNameById(model.providerId),
-          source: 'gateway' as const,
-          tags: getModelDisplayTags(model, undefined, sourceProvider),
-          provider,
-          model
-        }
-      })
-    )
+    .flatMap((provider) => {
+      const filter = makeModelFilter(provider.id)
+      const unavailableModel = provider.id === enabledProvider?.id ? unavailableSavedModel : undefined
+      return [...modelById.values()]
+        .filter((model) => filter(model) || model === unavailableModel)
+        .map((model) => {
+          const sourceProvider = providerById.get(model.providerId)
+          const name = model.name || model.id
+          return {
+            id: JSON.stringify([provider.id, model.id]),
+            name: !isDeepSeekHarnessTool && isApiGatewayProviderId(provider.id) ? `${name} · ${provider.name}` : name,
+            providerId: model.providerId,
+            apiModelId: model.apiModelId,
+            group: getProviderDisplayName(sourceProvider) || getProviderDisplayNameById(model.providerId),
+            source: 'gateway' as const,
+            restriction: model === unavailableModel ? t('settings.doctor.error_category.model') : undefined,
+            tags: getModelDisplayTags(model, undefined, sourceProvider),
+            provider,
+            model
+          }
+        })
+    })
 
+  const selectedProviderId = unavailableSavedModel || !isDeepSeekHarnessTool ? enabledProvider?.id : currentProviderId
+  const selectedModelId =
+    unavailableSavedModel?.id ?? (isDeepSeekHarnessTool ? currentProviderConfig : enabledProviderConfig)?.modelId
   return {
     modelList: {
       models: modelOptions,
-      value: modelOptions.find((option) =>
-        isDeepSeekHarnessTool
-          ? option.provider.id === currentProviderId && option.model.id === currentProviderConfig?.modelId
-          : option.provider.id === enabledProvider?.id && option.model.id === enabledProviderConfig?.modelId
+      value: modelOptions.find(
+        (option) => option.provider.id === selectedProviderId && option.model.id === selectedModelId
       )?.id,
       loaded: !isGatewayModelsLoading,
       loading: isGatewayModelsLoading,
@@ -145,7 +170,7 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
       },
       onSelect: async (id) => {
         const option = modelOptions.find((entry) => entry.id === id)
-        if (!option || providerActionsDisabled) return false
+        if (!option || option.restriction || providerActionsDisabled) return false
         setModelSaving(true)
         try {
           if (isDeepSeekHarnessTool) {
@@ -164,9 +189,14 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
     },
     webUi: {
       canLaunch,
-      canStop: isDeepSeekHarnessTool || openClawGateway.canStop,
+      canStop: isDeepSeekHarnessTool || hasOwnedProcess,
+      hasOwnedProcess,
       running: webUi.running,
-      pending: webUi.launching || webUi.starting || webUi.stopping,
+      pending:
+        (!webUi.running && !hasOwnedProcess && waitingForDefaultModel) ||
+        webUi.launching ||
+        webUi.starting ||
+        webUi.stopping,
       onLaunch: () => {
         if (defaultGatewayProvider && !defaultGatewayConfig) configPanel.onToggleCurrent(defaultGatewayProvider)
         else void webUi.onLaunch()

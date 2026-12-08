@@ -1,16 +1,15 @@
 import { readdirSync, readFileSync } from 'fs'
 import { createRequire } from 'node:module'
-import { join, resolve } from 'path'
+import { join, posix, resolve } from 'path'
 
 import { sentryVitePlugin } from '@sentry/vite-plugin'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import react from '@vitejs/plugin-react'
 import { CodeInspectorPlugin } from 'code-inspector-plugin'
-import { defineConfig } from 'electron-vite'
+import { defineConfig, type UserConfig } from 'electron-vite'
 import { visualizer } from 'rollup-plugin-visualizer'
 import type { Plugin } from 'vite'
-import { parse } from 'yaml'
 
 // Import attributes are not supported by the current Electron config loader.
 // import pkg from './package.json' assert { type: 'json' }
@@ -19,8 +18,6 @@ import { buildFlatContractCss } from './packages/ui/scripts/build-theme-css'
 import { chunkExportGuardPlugin } from './scripts/checkChunkExports'
 import { claudeCodeBinaryManifest } from './scripts/claudeCodeBinaryManifest'
 import { uiContractPlugin } from './scripts/uiContract/vitePlugin'
-import { parseReleaseHistory, validateCurrentReleaseHistory } from './src/shared/utils/releaseNotes'
-import { getSentryBuildContext } from './src/shared/utils/sentry'
 
 const { buildSelectionPanel, sourcePath: selectionPanelSource } = createRequire(import.meta.url)(
   './native/selection-panel/build'
@@ -29,25 +26,6 @@ const { buildSelectionPanel, sourcePath: selectionPanelSource } = createRequire(
 const { buildExternalApp, sourceFiles: externalAppSources } = createRequire(import.meta.url)(
   './native/external-app/build.cjs'
 )
-
-type ElectronBuilderConfig = {
-  releaseInfo?: {
-    releaseNotes?: unknown
-  }
-}
-
-const electronBuilderConfig = parse(
-  readFileSync(resolve(__dirname, 'electron-builder.yml'), 'utf8')
-) as ElectronBuilderConfig
-const bundledReleaseNotes = electronBuilderConfig.releaseInfo?.releaseNotes
-const bundledReleaseHistory = parseReleaseHistory(
-  readFileSync(resolve(__dirname, 'resources/cherry-studio/release-history.json'), 'utf8')
-)
-
-if (typeof bundledReleaseNotes !== 'string' || !bundledReleaseNotes.trim()) {
-  throw new Error('electron-builder.yml must define non-empty releaseInfo.releaseNotes')
-}
-validateCurrentReleaseHistory({ releaseNotes: bundledReleaseNotes, version: pkg.version }, bundledReleaseHistory)
 
 const visualizerPlugin = (type: 'renderer' | 'main') => {
   return process.env[`VISUALIZER_${type.toUpperCase()}`] ? [visualizer({ open: true })] : []
@@ -70,27 +48,31 @@ export function resolveSentryBuildSettings(env: NodeJS.ProcessEnv) {
 }
 
 const rendererEdition = 'global'
-const sentryBuildContext = getSentryBuildContext(pkg.name, pkg.version, rendererEdition)
 const { sourceMapUploadEnabled } = resolveSentryBuildSettings(process.env)
 const sentrySourceMap = sourceMapUploadEnabled ? ('hidden' as const) : isDev
-export const sentrySourceMapPlugins = (outputDirectory: 'main' | 'preload' | 'renderer' | 'utility-process') =>
-  sourceMapUploadEnabled
+const STANDARD_OUTPUT_DIRS = new Set(['main', 'preload', 'renderer', 'utility-process'])
+
+export const sentrySourceMapPlugins = (outputDirectoryOrPath: string) => {
+  const dir = STANDARD_OUTPUT_DIRS.has(outputDirectoryOrPath) ? `./out/${outputDirectoryOrPath}` : outputDirectoryOrPath
+  const normalizedDir = dir.replace(/\\/g, '/').replace(/\/+$/, '')
+  return sourceMapUploadEnabled
     ? sentryVitePlugin({
         authToken: process.env.SENTRY_AUTH_TOKEN,
         org: process.env.SENTRY_ORG,
         project: process.env.SENTRY_PROJECT,
         telemetry: false,
         release: {
-          name: sentryBuildContext.release,
+          inject: false,
           create: false,
           finalize: false,
           setCommits: false
         },
         sourcemaps: {
-          filesToDeleteAfterUpload: `./out/${outputDirectory}/**/*.map`
+          filesToDeleteAfterUpload: `${normalizedDir}/**/*.map`
         }
       })
     : []
+}
 
 // `dependencies` stay external and ship whole; everything else is bundled. Only R1–R4 packages
 // belong there: see "Main-Process Dependencies" in CLAUDE.md.
@@ -183,33 +165,174 @@ export const mainResolveAlias = {
   '@test-helpers': resolve('tests/helpers')
 }
 
-export default defineConfig({
+const releaseMetadataPlugin = (): Plugin => {
+  const { readReleaseMetadata, renderReleaseMetadataScript } = createRequire(import.meta.url)(
+    './scripts/release/release-metadata.js'
+  ) as {
+    readReleaseMetadata: (rootDir: string) => unknown
+    renderReleaseMetadataScript: (metadata: unknown) => string
+  }
+
+  return {
+    name: 'cherry-release-metadata',
+    configureServer(server) {
+      server.middlewares.use('/release-metadata.js', (_req, res) => {
+        const script = renderReleaseMetadataScript(readReleaseMetadata(__dirname))
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8')
+        res.end(script)
+      })
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, ctx) {
+        const normalizedPath = ctx.path.startsWith('/') ? ctx.path : `/${ctx.path}`
+        const fromDir = posix.dirname(normalizedPath)
+        const src = posix.relative(fromDir, '/release-metadata.js')
+        return [{ tag: 'script', attrs: { src }, injectTo: 'head-prepend' }]
+      }
+    },
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'release-metadata.js',
+        source: renderReleaseMetadataScript(readReleaseMetadata(__dirname))
+      })
+    }
+  }
+}
+
+const externalMainDomainsPlugin = (): Plugin => {
+  const { MAIN_DOMAINS } = createRequire(import.meta.url)('./scripts/release/main-domains.js') as {
+    MAIN_DOMAINS: Array<{
+      name: string
+      dir: string
+      entry: string
+      specifier: string
+      fileName: string
+      exports: string[]
+    }>
+  }
+  const bySpecifier = new Map(MAIN_DOMAINS.map((domain) => [domain.specifier, domain]))
+  const byResolvedPath = new Map<string, (typeof MAIN_DOMAINS)[number]>()
+  const domainDirs: Array<{ name: string; prefix: string }> = []
+  for (const domain of MAIN_DOMAINS) {
+    const dirAbs = resolve(__dirname, domain.dir).replace(/\\/g, '/')
+    const entryAbs = resolve(__dirname, domain.entry).replace(/\\/g, '/')
+    byResolvedPath.set(dirAbs, domain)
+    byResolvedPath.set(entryAbs, domain)
+    byResolvedPath.set(entryAbs.replace(/\.ts$/, ''), domain)
+    domainDirs.push({ name: domain.name, prefix: `${dirAbs}/` })
+  }
+  const byVirtualId = new Map(MAIN_DOMAINS.map((domain) => [`\0cherry-main-domain:${domain.name}`, domain]))
+
+  return {
+    name: 'cherry-external-main-domains',
+    enforce: 'pre',
+    resolveId(source) {
+      const normalized = source.split('?')[0].replace(/\\/g, '/')
+      const domain = bySpecifier.get(source) ?? byResolvedPath.get(normalized)
+      return domain ? `\0cherry-main-domain:${domain.name}` : null
+    },
+    load(id) {
+      const domain = byVirtualId.get(id)
+      if (!domain) return null
+      const lines = [
+        "import { loadMainDomainModule } from '@main/core/application/domainHostBridge'",
+        `const mod = loadMainDomainModule(${JSON.stringify(domain.fileName)})`
+      ]
+      for (const exportName of domain.exports) {
+        lines.push(`export const ${exportName} = mod[${JSON.stringify(exportName)}]`)
+      }
+      return `${lines.join('\n')}\n`
+    },
+    generateBundle(_options, bundle) {
+      for (const item of Object.values(bundle)) {
+        if (item.type !== 'chunk') continue
+        for (const moduleId of Object.keys(item.modules)) {
+          const normalized = moduleId.split('?')[0].replace(/\\/g, '/')
+          const leaked = domainDirs.find((domain) => normalized.startsWith(domain.prefix))
+          if (leaked) {
+            this.error(`Main bundle must not inline externalized domain "${leaked.name}" module: ${moduleId}`)
+          }
+        }
+      }
+    }
+  }
+}
+
+const singleBuildTarget = process.env.CHERRY_BUILD_TARGETS?.trim()
+const mainOutDir =
+  singleBuildTarget === 'main' && process.env.CHERRY_BUILD_OUT_DIR
+    ? resolve(process.env.CHERRY_BUILD_OUT_DIR)
+    : undefined
+const preloadOutDir =
+  singleBuildTarget === 'preload' && process.env.CHERRY_BUILD_OUT_DIR
+    ? resolve(process.env.CHERRY_BUILD_OUT_DIR)
+    : undefined
+const rendererOutDir =
+  singleBuildTarget === 'renderer' && process.env.CHERRY_BUILD_OUT_DIR
+    ? resolve(process.env.CHERRY_BUILD_OUT_DIR)
+    : undefined
+
+const RENDERER_MAIN_INPUTS = {
+  index: resolve(__dirname, 'src/renderer/windows/main/index.html'),
+  subWindow: resolve(__dirname, 'src/renderer/windows/subWindow/index.html')
+}
+const RENDERER_AUX_INPUTS = {
+  quickAssistant: resolve(__dirname, 'src/renderer/windows/quickAssistant/index.html'),
+  selectionToolbar: resolve(__dirname, 'src/renderer/windows/selection/toolbar/index.html'),
+  selectionAction: resolve(__dirname, 'src/renderer/windows/selection/action/index.html'),
+  selectionAgent: resolve(__dirname, 'src/renderer/windows/selection/agent/index.html'),
+  selectionCapsule: resolve(__dirname, 'src/renderer/windows/selection/capsule/index.html'),
+  databaseUpgrade: resolve(__dirname, 'src/renderer/windows/databaseUpgrade/index.html'),
+  legacyUpgrade: resolve(__dirname, 'src/renderer/windows/legacyUpgrade/index.html'),
+  userDataRelocation: resolve(__dirname, 'src/renderer/windows/userDataRelocation/index.html'),
+  screenshot: resolve(__dirname, 'src/renderer/windows/screenshot/index.html')
+}
+const rendererGroup = process.env.CHERRY_RENDERER_GROUP?.trim()
+if (rendererGroup && rendererGroup !== 'main' && rendererGroup !== 'aux') {
+  throw new Error(`Invalid CHERRY_RENDERER_GROUP: ${rendererGroup}`)
+}
+const rendererInput =
+  rendererGroup === 'main'
+    ? RENDERER_MAIN_INPUTS
+    : rendererGroup === 'aux'
+      ? RENDERER_AUX_INPUTS
+      : { ...RENDERER_MAIN_INPUTS, ...RENDERER_AUX_INPUTS }
+
+const selectionPanelPlugin = (): Plugin => ({
+  name: 'cherry-selection-panel',
+  buildStart() {
+    this.addWatchFile(selectionPanelSource)
+    if (process.env.CHERRY_RELEASE_JS_ONLY !== 'true') buildSelectionPanel()
+  }
+})
+
+const externalAppPlugin = (): Plugin => ({
+  name: 'cherry-external-app',
+  apply: 'build',
+  buildStart() {
+    for (const file of externalAppSources) this.addWatchFile(file)
+    if (process.env.CHERRY_RELEASE_JS_ONLY !== 'true') buildExternalApp()
+  }
+})
+
+const allConfigs: UserConfig = {
   main: {
     define: {
       __APP_EDITION__: JSON.stringify(rendererEdition),
       __CLAUDE_CODE_BINARY_MANIFEST__: JSON.stringify(claudeCodeBinaryManifest(__dirname))
     },
     plugins: [
-      {
-        name: 'cherry-selection-panel',
-        buildStart() {
-          this.addWatchFile(selectionPanelSource)
-          if (process.env.CHERRY_RELEASE_JS_ONLY !== 'true') buildSelectionPanel()
-        }
-      },
-      {
-        name: 'cherry-external-app',
-        apply: 'build',
-        buildStart() {
-          for (const file of externalAppSources) this.addWatchFile(file)
-          if (process.env.CHERRY_RELEASE_JS_ONLY !== 'true') buildExternalApp()
-        }
-      },
+      selectionPanelPlugin(),
+      externalAppPlugin(),
+      ...(process.env.CHERRY_EXTERNAL_MAIN_DOMAINS === 'true' ? [externalMainDomainsPlugin()] : []),
       chunkExportGuardPlugin(),
       miniAppThemeAssetPlugin(),
       commandParserAssetsPlugin(),
       ...visualizerPlugin('main'),
-      ...sentrySourceMapPlugins('main')
+      ...sentrySourceMapPlugins(mainOutDir ?? 'main')
     ],
     resolve: {
       alias: [
@@ -219,11 +342,15 @@ export default defineConfig({
       ]
     },
     build: {
+      ...(mainOutDir ? { outDir: mainOutDir, emptyOutDir: true } : {}),
       externalizeDeps: {
         include: mainExternalModules
       },
       lib: { entry: resolve(__dirname, 'src/main/main.ts') },
       rolldownOptions: {
+        experimental: {
+          nativeMagicString: true
+        },
         output: {
           manualChunks: (id) => {
             // conf removes its containing file from require.cache; isolate it so the app entry stays cached.
@@ -247,7 +374,7 @@ export default defineConfig({
     }
   },
   preload: {
-    plugins: [...sentrySourceMapPlugins('preload')],
+    plugins: [...sentrySourceMapPlugins(preloadOutDir ?? 'preload')],
     resolve: {
       alias: {
         '@shared': resolve('src/shared'),
@@ -256,14 +383,19 @@ export default defineConfig({
       }
     },
     build: {
+      ...(preloadOutDir ? { outDir: preloadOutDir, emptyOutDir: true } : {}),
       externalizeDeps: false,
       isolatedEntries: true,
       sourcemap: sentrySourceMap,
       rolldownOptions: {
+        experimental: {
+          nativeMagicString: true
+        },
         // Unlike renderer which auto-discovers entries from HTML files,
         // preload requires explicit entry point configuration for multiple scripts
         input: {
           preload: resolve(__dirname, 'src/preload/preload.ts'),
+          databaseUpgrade: resolve(__dirname, 'src/preload/databaseUpgrade.ts'),
           simplest: resolve(__dirname, 'src/preload/simplest.ts'), // Minimal preload
           webview: resolve(__dirname, 'src/preload/webview.ts'), // Site `<webview>` guests
           miniAppBridge: resolve(__dirname, 'src/preload/miniAppBridge.ts'), // Local mini app guests (`window.cherry`)
@@ -280,23 +412,26 @@ export default defineConfig({
   renderer: {
     define: {
       __APP_EDITION__: JSON.stringify(rendererEdition),
-      __APP_RELEASE_HISTORY__: JSON.stringify(bundledReleaseHistory),
-      __APP_RELEASE_NOTES__: JSON.stringify(bundledReleaseNotes),
-      __APP_RELEASE_VERSION__: JSON.stringify(pkg.version)
+      __CHERRY_EXTERNAL_UI_ICONS__: JSON.stringify(process.env.CHERRY_EXTERNAL_UI_ICONS === 'true')
     },
     plugins: [
+      releaseMetadataPlugin(),
       uiContractPlugin(),
-      tanstackRouter({
-        target: 'react',
-        autoCodeSplitting: true,
-        routesDirectory: resolve('src/renderer/routes'),
-        generatedRouteTree: resolve('src/renderer/routeTree.gen.ts')
-      }),
+      ...(rendererGroup === 'aux'
+        ? []
+        : [
+            tanstackRouter({
+              target: 'react',
+              autoCodeSplitting: true,
+              routesDirectory: resolve('src/renderer/routes'),
+              generatedRouteTree: resolve('src/renderer/routeTree.gen.ts')
+            })
+          ]),
       tailwindcss(),
       react(),
       ...(isDev ? [CodeInspectorPlugin({ bundler: 'vite' })] : []), // 只在开发环境下启用 CodeInspectorPlugin
       ...visualizerPlugin('renderer'),
-      ...sentrySourceMapPlugins('renderer')
+      ...sentrySourceMapPlugins(rendererOutDir ?? 'renderer')
     ],
     resolve: {
       alias: {
@@ -355,21 +490,15 @@ export default defineConfig({
       format: 'es'
     },
     build: {
+      ...(rendererOutDir ? { outDir: rendererOutDir, emptyOutDir: true } : {}),
       sourcemap: sentrySourceMap,
       target: 'esnext', // for build
       rolldownOptions: {
-        input: {
-          index: resolve(__dirname, 'src/renderer/windows/main/index.html'),
-          quickAssistant: resolve(__dirname, 'src/renderer/windows/quickAssistant/index.html'),
-          selectionToolbar: resolve(__dirname, 'src/renderer/windows/selection/toolbar/index.html'),
-          selectionAction: resolve(__dirname, 'src/renderer/windows/selection/action/index.html'),
-          selectionAgent: resolve(__dirname, 'src/renderer/windows/selection/agent/index.html'),
-          selectionCapsule: resolve(__dirname, 'src/renderer/windows/selection/capsule/index.html'),
-          legacyUpgrade: resolve(__dirname, 'src/renderer/windows/legacyUpgrade/index.html'),
-          userDataRelocation: resolve(__dirname, 'src/renderer/windows/userDataRelocation/index.html'),
-          subWindow: resolve(__dirname, 'src/renderer/windows/subWindow/index.html'),
-          screenshot: resolve(__dirname, 'src/renderer/windows/screenshot/index.html')
+        experimental: {
+          nativeMagicString: true,
+          lazyBarrel: true
         },
+        input: rendererInput,
         onwarn(warning, warn) {
           if (warning.code === 'COMMONJS_VARIABLE_IN_ESM') return
           warn(warning)
@@ -401,4 +530,23 @@ export default defineConfig({
       }
     }
   }
-})
+}
+
+const ALLOWED_BUILD_TARGETS = new Set(['main', 'preload', 'renderer'] as const)
+type BuildTarget = 'main' | 'preload' | 'renderer'
+
+function selectConfigs(): UserConfig {
+  const rawTargets = process.env.CHERRY_BUILD_TARGETS?.trim()
+  if (!rawTargets) return allConfigs
+  const selected: UserConfig = {}
+  for (const part of rawTargets.split(',')) {
+    const target = part.trim() as BuildTarget
+    if (!ALLOWED_BUILD_TARGETS.has(target)) {
+      throw new Error(`Invalid CHERRY_BUILD_TARGETS entry: ${target}`)
+    }
+    selected[target] = allConfigs[target] as never
+  }
+  return selected
+}
+
+export default defineConfig(selectConfigs())

@@ -35,7 +35,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { logFailure } from '@main/core/logger/logFailure'
 import { WindowType } from '@main/core/window/types'
-import { readAppliedChain } from '@main/data/db/restore/appliedChain'
+import { isMigrationChainPrefix, readAppliedChain } from '@main/data/db/restore/appliedChain'
 import { checkpointTruncateAssert } from '@main/data/db/restore/checkpoint'
 import { hashDbFile } from '@main/data/db/restore/hashDbFile'
 import { readRestoreJournal, type RestoreJournal, writeRestoreJournal } from '@main/data/db/restore/restoreJournal'
@@ -958,7 +958,7 @@ class BackupManager {
 
       // Flush both the staged contents and the staging root's restoreId
       // directory entry before publishing the durable journal.
-      this.fsyncTree(stagingRoot)
+      await this.fsyncTree(stagingRoot)
 
       const jobManager = application.get('JobManager')
       const agentJobs = application.get('AgentJobsService')
@@ -1138,12 +1138,7 @@ class BackupManager {
       )
       return true
     }
-    if (chain.length > bundled.length) {
-      return false
-    }
-    return chain.every(
-      (item, index) => item.folderMillis === bundled[index].folderMillis && item.hash === bundled[index].hash
-    )
+    return isMigrationChainPrefix(chain, bundled)
   }
 
   private async createJournalResource(input: {
@@ -1279,33 +1274,33 @@ class BackupManager {
     )
   }
 
-  private fsyncTree(entryPath: string): void {
-    const stats = fs.lstatSync(entryPath)
+  private async fsyncTree(entryPath: string): Promise<void> {
+    const stats = await fs.lstat(entryPath)
     if (stats.isSymbolicLink()) {
       throw new Error(`Refusing to commit a symlink in restore staging: ${entryPath}`)
     }
 
     if (stats.isDirectory()) {
-      for (const child of fs.readdirSync(entryPath)) {
-        this.fsyncTree(path.join(entryPath, child))
+      for (const child of await fs.readdir(entryPath)) {
+        await this.fsyncTree(path.join(entryPath, child))
       }
       if (process.platform !== 'win32') {
-        const fd = fs.openSync(entryPath, 'r')
+        const fd = await fs.open(entryPath, 'r')
         try {
-          fs.fsyncSync(fd)
+          await fs.fsync(fd)
         } finally {
-          fs.closeSync(fd)
+          await fs.close(fd)
         }
       }
       return
     }
 
     if (stats.isFile()) {
-      const fd = fs.openSync(entryPath, process.platform === 'win32' ? 'r+' : 'r')
+      const fd = await fs.open(entryPath, process.platform === 'win32' ? 'r+' : 'r')
       try {
-        fs.fsyncSync(fd)
+        await fs.fsync(fd)
       } finally {
-        fs.closeSync(fd)
+        await fs.close(fd)
       }
     }
   }
