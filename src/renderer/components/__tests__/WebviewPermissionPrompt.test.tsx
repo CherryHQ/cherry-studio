@@ -1,0 +1,157 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { WebviewTag } from 'electron'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { Popover } from '@cherrystudio/ui'
+import en from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
+
+import { WebviewPermissionPrompt } from '../WebviewPermissionPrompt'
+
+vi.unmock('@cherrystudio/ui')
+vi.unmock('react-i18next')
+
+const ipcListeners = new Map<string, (payload: any) => void>()
+
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: { request: vi.fn() },
+  useIpcOn: vi.fn((event: string, listener: (payload: any) => void) => {
+    ipcListeners.set(event, listener)
+  })
+}))
+
+const i18n = createInstance()
+
+beforeAll(async () => {
+  await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
+})
+
+beforeEach(() => {
+  ipcListeners.clear()
+  vi.mocked(ipcApi.request).mockReset()
+  vi.mocked(ipcApi.request).mockResolvedValue({ handled: true } as any)
+})
+
+afterEach(cleanup)
+
+function renderPrompt(props: { webviewId?: number; suppressed?: boolean } = {}) {
+  const guest = { getWebContentsId: () => props.webviewId ?? 42 } as unknown as WebviewTag
+  return render(
+    <I18nextProvider i18n={i18n}>
+      <Popover open={false}>
+        <WebviewPermissionPrompt
+          webviewRef={{ current: guest }}
+          isWebviewReady
+          isHostActive
+          suppressed={props.suppressed}
+        />
+      </Popover>
+    </I18nextProvider>
+  )
+}
+
+describe('WebviewPermissionPrompt', () => {
+  it('displays incoming permission prompt for matching webview and handles allow/block/clear', async () => {
+    const user = userEvent.setup()
+    renderPrompt()
+
+    // Ignore events for other webviews.
+    act(() => {
+      ipcListeners.get('browser.permissions.prompt')?.({
+        requestId: 'req-other',
+        webviewId: 99,
+        origin: 'https://other.test',
+        permissions: ['geolocation']
+      })
+    })
+    expect(screen.queryByText(/wants to/)).not.toBeInTheDocument()
+
+    // Display prompt for matching webviewId 42.
+    act(() => {
+      ipcListeners.get('browser.permissions.prompt')?.({
+        requestId: 'req-1',
+        webviewId: 42,
+        origin: 'https://github.com',
+        permissions: ['notifications']
+      })
+    })
+    expect(await screen.findByText('github.com wants to')).toBeVisible()
+    expect(screen.getByText('Show notifications')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Allow' }))
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('browser.permissions.respond', {
+        requestId: 'req-1',
+        decision: 'allow'
+      })
+    )
+    expect(screen.queryByText('github.com wants to')).not.toBeInTheDocument()
+
+    // Second prompt cleared externally (e.g. main-frame navigation)
+    act(() => {
+      ipcListeners.get('browser.permissions.prompt')?.({
+        requestId: 'req-2',
+        webviewId: 42,
+        origin: 'https://maps.example',
+        permissions: ['camera', 'microphone']
+      })
+    })
+    expect(await screen.findByText('maps.example wants to')).toBeVisible()
+    expect(screen.getByText('Use your camera')).toBeVisible()
+    expect(screen.getByText('Use your microphone')).toBeVisible()
+
+    act(() => {
+      ipcListeners.get('browser.permissions.prompt_cleared')?.({
+        requestId: 'req-2',
+        webviewId: 42
+      })
+    })
+    await waitFor(() => expect(screen.queryByText('maps.example wants to')).not.toBeInTheDocument())
+  })
+
+  it('sends block and dismiss decisions', async () => {
+    const user = userEvent.setup()
+    renderPrompt()
+
+    act(() => {
+      ipcListeners.get('browser.permissions.prompt')?.({
+        requestId: 'req-block',
+        webviewId: 42,
+        origin: 'https://geo.example',
+        permissions: ['geolocation']
+      })
+    })
+    expect(await screen.findByText('geo.example wants to')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Block' }))
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('browser.permissions.respond', {
+        requestId: 'req-block',
+        decision: 'block'
+      })
+    )
+
+    act(() => {
+      ipcListeners.get('browser.permissions.prompt')?.({
+        requestId: 'req-dismiss',
+        webviewId: 42,
+        origin: 'https://clip.example',
+        permissions: ['clipboard']
+      })
+    })
+    expect(await screen.findByText('clip.example wants to')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('browser.permissions.respond', {
+        requestId: 'req-dismiss',
+        decision: 'dismiss'
+      })
+    )
+  })
+})
