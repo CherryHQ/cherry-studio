@@ -1,5 +1,10 @@
 import { isToolUIPart } from 'ai'
 
+import {
+  getCanonicalToolDisplayTitle,
+  type CanonicalToolCall,
+  type ToolApprovalOption
+} from '@cherrystudio/agent-runtime/tools'
 import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { getPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
 import {
@@ -18,6 +23,8 @@ export type PermissionRequestComposerRequest = {
   approvalId: string
   title: string
   toolResponse: ToolResponseLike
+  canonicalTool?: CanonicalToolCall
+  approvalOptions?: ToolApprovalOption[]
   match: MessageToolApprovalMatch
   commandPolicy?: CommandApprovalDetails
   source?: { toolCallId: string; title?: string; isBackgrounded?: boolean }
@@ -152,14 +159,19 @@ export function findNextPendingPermissionRequest(
       if (!toolResponse) continue
 
       const parentToolCallId = getPartParentToolCallId(part)
+      const canonicalTitle = toolResponse.canonicalTool
+        ? getCanonicalToolDisplayTitle(toolResponse.canonicalTool)
+        : undefined
       return {
         ...(parentToolCallId && { source: permissionSource(sourcePartsByMessageId, parentToolCallId) }),
         commandPolicy: getCommandPolicy(toolPart),
         messageId,
         toolCallId: toolPart.toolCallId,
         approvalId,
-        title: getPermissionTitle(toolPart, getToolDisplayName(toolResponse)),
+        title: canonicalTitle ?? getPermissionTitle(toolPart, getToolDisplayName(toolResponse)),
         toolResponse,
+        ...(toolResponse.canonicalTool && { canonicalTool: toolResponse.canonicalTool }),
+        ...(toolResponse.approvalPrompt?.options && { approvalOptions: toolResponse.approvalPrompt.options }),
         match: {
           part,
           state: toolPart.state ?? '',

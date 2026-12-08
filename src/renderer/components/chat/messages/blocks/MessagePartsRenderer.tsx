@@ -13,6 +13,7 @@
  */
 import { isDataUIPart, isFileUIPart, isToolUIPart } from 'ai'
 import { maxBy } from 'es-toolkit'
+import { ArrowRight, MessageSquare } from 'lucide-react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
 import React, { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -32,6 +33,7 @@ import {
 import type { InputFilePreview } from '@renderer/types/inputFilePreview'
 import type { Citation, ProjectionRowReader, ProjectionPartReader } from '@renderer/types/message'
 import { fileHandleFromPart } from '@renderer/utils/file/fileHandle'
+import { dataUrlToBlob } from '@renderer/utils/image'
 import {
   isCitationSourcePart,
   type MessageCitations,
@@ -50,7 +52,12 @@ import {
 import type { CompactionAnchorData } from '@shared/ai/compaction'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CherryMessagePart, ContentReference, ReasoningUIPart } from '@shared/data/types/message'
-import type { CherryProviderMetadata, ComposerMessageSnapshot, ComposerMessageToken } from '@shared/data/types/uiParts'
+import type {
+  CherryProviderMetadata,
+  CherrySubagentMessageMeta,
+  ComposerMessageSnapshot,
+  ComposerMessageToken
+} from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema, type FileUrlString } from '@shared/types/file'
 import { fileUrlToPath } from '@shared/utils/file'
 
@@ -72,11 +79,14 @@ import {
 import { McpAppResultCards } from '../tools/mcp/McpAppResultCards'
 import MessageTools, { canRenderMessageTool } from '../tools/MessageTools'
 import { SessionResultCards } from '../tools/SessionResultCards'
-import { AgentToolsType, isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
+import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
 import { hasPartParentToolCallId } from '../tools/toolParentMetadata'
 import {
   buildToolResponseFromPart,
+  collectSubagentIdentifiersFromPart,
   getCanonicalToolName,
+  isSubagentToolResponse,
+  shouldAbsorbSubagentControlInStream,
   type ToolRenderItem,
   type ToolResponseLike
 } from '../tools/toolResponse'
@@ -95,13 +105,11 @@ import {
 } from './addressedPartLayout'
 import { AgentPlanBlock } from './AgentPlanBlock'
 import AgentSessionForkBlock from './AgentSessionForkBlock'
-import { AgentSessionMessageBlock } from './AgentSessionMessageBlock'
 import BlockErrorFallback from './BlockErrorFallback'
 import CompactBlock from './CompactBlock'
 import CompactionAnchorBlock from './CompactionAnchorBlock'
 import ConversationResetBlock from './ConversationResetBlock'
 import ErrorBlock from './ErrorBlock'
-import { ExternalContentBlock } from './ExternalContentBlock'
 import { ImportedStatusBlock } from './ImportedStatusBlock'
 import MainTextBlock, { buildUserMessagePreview } from './MainTextBlock'
 import MessageCompactionStatus from './MessageCompactionStatus'
@@ -809,6 +817,61 @@ const TranslationPartView = React.memo(function TranslationPartView({
   )
 })
 
+function AudioFileBlock({ url }: { url: string }) {
+  const ref = React.useRef<HTMLAudioElement>(null)
+  React.useEffect(() => {
+    if (!url.startsWith('data:')) {
+      if (ref.current) ref.current.src = url
+      return
+    }
+    const blobUrl = URL.createObjectURL(dataUrlToBlob(url))
+    if (ref.current) ref.current.src = blobUrl
+    return () => URL.revokeObjectURL(blobUrl)
+  }, [url])
+  return <audio ref={ref} controls preload="none" className="max-w-full" />
+}
+
+function DownloadResourceLink({ url, filename }: { url: string; filename?: string }) {
+  const { t } = useTranslation()
+  return (
+    <a className="inline-block text-sm text-link hover:underline" download={filename || 'resource'} href={url}>
+      {filename || t('common.download')}
+    </a>
+  )
+}
+
+function SubagentSessionMessageFrame({
+  meta,
+  children
+}: {
+  meta: CherrySubagentMessageMeta
+  children: React.ReactNode
+}) {
+  const { t } = useTranslation()
+  const senderLabel = meta.senderTitle?.trim() || meta.senderSessionId?.trim()
+  const recipientLabel = meta.recipientTitle?.trim() || meta.recipientSessionId?.trim()
+  return (
+    <section
+      aria-label={t('local_agents.session_message')}
+      className="space-y-1.5 rounded-lg border border-border-subtle bg-muted/30 px-3 py-2 text-xs">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground">
+        <MessageSquare aria-hidden="true" className="size-3.5 shrink-0" />
+        <span className="shrink-0 font-medium">{t('local_agents.session_message')}</span>
+        {(senderLabel || recipientLabel) && (
+          <span className="inline-flex min-w-0 items-center gap-1 text-foreground">
+            {senderLabel && <span className="truncate font-medium">{senderLabel}</span>}
+            {senderLabel && recipientLabel && (
+              <ArrowRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+            )}
+            {recipientLabel && <span className="truncate font-medium">{recipientLabel}</span>}
+          </span>
+        )}
+      </div>
+      {children}
+    </section>
+  )
+}
+
 /**
  * Render a single part directly from CherryMessagePart — no MessageBlock conversion.
  *
@@ -870,12 +933,6 @@ function renderPart(
 
     case 'data-agent-plan':
       return <AgentPlanBlock key={partId} data={part.data} />
-    case 'data-external-content':
-    case 'data-acp-content':
-      return <ExternalContentBlock key={partId} content={part.data.content} />
-    case 'data-agent-session-message':
-    case 'data-acp-session-message':
-      return <AgentSessionMessageBlock key={partId} data={part.data} />
 
     case 'data-compaction-anchor':
       return <CompactionAnchorBlock key={partId} data={(part as { data?: CompactionAnchorData }).data} />
@@ -910,7 +967,7 @@ function renderPart(
         }
         referenceCitationsCache.set(references, converted)
       }
-      return (
+      const textNode = (
         <MainTextBlock
           key={partId}
           id={partId}
@@ -935,6 +992,13 @@ function renderPart(
               : undefined
           }
         />
+      )
+      return cherryMeta?.subagentMessage ? (
+        <SubagentSessionMessageFrame key={partId} meta={cherryMeta.subagentMessage}>
+          {textNode}
+        </SubagentSessionMessageFrame>
+      ) : (
+        textNode
       )
     }
 
@@ -990,25 +1054,42 @@ function renderPart(
 
     case 'file': {
       const filePart = part as { url?: string; mediaType?: string; filename?: string }
+      const subagentMeta = getCherryMeta(part)?.subagentMessage
+      let fileNode: React.ReactNode = null
       if (filePart.mediaType?.startsWith('image/')) {
         const source = toImageSource(part)
         if (!source) return null
-        return <MessageImageBlock key={partId} sources={[source]} isSingle={true} thumbnail={message.role === 'user'} />
+        fileNode = (
+          <MessageImageBlock key={partId} sources={[source]} isSingle={true} thumbnail={message.role === 'user'} />
+        )
+      } else if (filePart.mediaType?.startsWith('audio/') && filePart.url) {
+        fileNode = <AudioFileBlock key={partId} url={filePart.url} />
+      } else {
+        const attachment = toFileAttachment(part, partId)
+        if (attachment) {
+          fileNode = (
+            <MessageAttachments
+              key={partId}
+              handle={attachment.handle}
+              inputFilePreview={attachment.inputFilePreview}
+              name={attachment.name}
+              ext={attachment.ext}
+              createdAt={message.createdAt}
+            />
+          )
+        } else if (filePart.url?.startsWith('data:')) {
+          fileNode = <DownloadResourceLink key={partId} url={filePart.url} filename={filePart.filename} />
+        } else {
+          logger.warn('File part addresses no file, skipping', { filename: filePart.filename })
+          return null
+        }
       }
-      const attachment = toFileAttachment(part, partId)
-      if (!attachment) {
-        logger.warn('File part addresses no file, skipping', { filename: filePart.filename })
-        return null
-      }
-      return (
-        <MessageAttachments
-          key={partId}
-          handle={attachment.handle}
-          inputFilePreview={attachment.inputFilePreview}
-          name={attachment.name}
-          ext={attachment.ext}
-          createdAt={message.createdAt}
-        />
+      return subagentMeta ? (
+        <SubagentSessionMessageFrame key={partId} meta={subagentMeta}>
+          {fileNode}
+        </SubagentSessionMessageFrame>
+      ) : (
+        fileNode
       )
     }
 
@@ -1948,18 +2029,50 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       openAgentToolFlow
         ? displayProjection.entries.filter((entry) => {
             if (!isToolUIPart(entry.part)) return false
-            const name = getCachedToolProjection(entry.part, entry.partId ?? `${message.id}-part-${entry.index}`)
-              .toolResponse?.tool.name
-            return name === AgentToolsType.Agent || name === AgentToolsType.Task
+            const response = getCachedToolProjection(
+              entry.part,
+              entry.partId ?? `${message.id}-part-${entry.index}`
+            ).toolResponse
+            return isSubagentToolResponse(response)
           })
         : [],
     [displayProjection.entries, message.id, openAgentToolFlow]
   )
+  const ownSubagentIds = useMemo(() => {
+    const ids = new Set<string>()
+    if (!subagentEntries.length) return ids
+    const spawnCallIds = new Set<string>()
+    for (const entry of subagentEntries) {
+      for (const id of collectSubagentIdentifiersFromPart(entry.part)) ids.add(id)
+      if (isToolUIPart(entry.part) && typeof entry.part.toolCallId === 'string' && entry.part.toolCallId) {
+        spawnCallIds.add(entry.part.toolCallId)
+      }
+    }
+    for (const part of messageParts) {
+      if (
+        part.type === 'data-agent-task-event' &&
+        part.data.toolUseId &&
+        spawnCallIds.has(part.data.toolUseId) &&
+        part.data.taskId
+      ) {
+        ids.add(part.data.taskId)
+      }
+    }
+    return ids
+  }, [messageParts, subagentEntries])
   const displayEntries = useMemo(() => {
-    if (!subagentEntries.length) return displayProjection.entries
+    if (!openAgentToolFlow) return displayProjection.entries
     const subtasks = new Set(subagentEntries)
-    return displayProjection.entries.filter((entry) => !subtasks.has(entry))
-  }, [displayProjection.entries, subagentEntries])
+    return displayProjection.entries.filter((entry) => {
+      if (subtasks.has(entry)) return false
+      if (!isToolUIPart(entry.part)) return true
+      const response = getCachedToolProjection(
+        entry.part,
+        entry.partId ?? `${message.id}-part-${entry.index}`
+      ).toolResponse
+      return !shouldAbsorbSubagentControlInStream(response, ownSubagentIds)
+    })
+  }, [displayProjection.entries, message.id, openAgentToolFlow, ownSubagentIds, subagentEntries])
   const hasVisibleNonArtifactEntry = useMemo(
     () =>
       displayEntries.some(
@@ -2356,9 +2469,17 @@ function useAddressedMessageParts(
         const cached = isToolUIPart(part) ? getCachedToolProjection(part, partId) : undefined
         const tool = cached?.renderItem
         const response = cached?.toolResponse
-        const name = response?.tool.name
-        if (hasTaskList && (name === AgentToolsType.Agent || name === AgentToolsType.Task))
+        if (hasTaskList && isSubagentToolResponse(response))
           return { layout: { side: single(partId, entry), visible: true } }
+        if (
+          hasTaskList &&
+          response?.canonicalTool?.kind === 'subagent_control' &&
+          response.canonicalTool.action === 'list' &&
+          response.status !== 'error' &&
+          response.canonicalTool.status !== 'failed'
+        ) {
+          return { layout: EMPTY_LAYOUT }
+        }
         if (hoistAttachments && isHoistableFilePart(part, hoistFiles))
           return { layout: { side: single(partId, entry) } }
         const text = part.type === 'text' || part.type === 'reasoning'

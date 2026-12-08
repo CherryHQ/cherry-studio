@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 
+import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
-import { type ExternalToolPresentation, readExternalTool } from '@shared/ai/externalTool'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
@@ -17,19 +17,42 @@ import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { extractToolErrorText } from '../toolError'
 import { useToolOutputReference } from '../useToolResponsePreview'
 import { AgentToolDisclosure, AgentToolDisclosureLabel } from './AgentToolDisclosure'
-import { getExternalToolDisclosure } from './ExternalTool'
 import { SessionCreateTool } from './SessionCreateTool'
 import { SessionSendTool } from './SessionSendTool'
 import { SubagentTaskRow } from './SubagentTaskRow'
 import { ToMarkdownTool } from './ToMarkdownTool'
-import { isValidAgentToolsType, renderTool } from './toolRendererRegistry'
+import { isValidAgentToolsType, renderCanonicalTool, renderTool } from './toolRendererRegistry'
 import { UnknownToolRenderer } from './UnknownToolRenderer'
 
 function shouldShowHeaderErrorText(toolName: string | undefined, renderedItem: ToolDisclosureItem) {
   return renderedItem.children === undefined || renderedItem.children === null || toolName === AgentToolsType.Write
 }
 
-function getAgentToolFlowTitle(toolName: string | undefined, input: ToolInput | Record<string, unknown> | undefined) {
+function getAgentToolFlowTitle(
+  toolName: string | undefined,
+  input: ToolInput | Record<string, unknown> | undefined,
+  canonicalTool?: CanonicalToolCall
+) {
+  if (canonicalTool?.kind === 'subagent') {
+    const firstPromptLine = canonicalTool.prompt
+      ?.split(/\r?\n/)
+      .find((line) => line.trim())
+      ?.trim()
+    return (
+      canonicalTool.description?.trim() ||
+      canonicalTool.title?.trim() ||
+      firstPromptLine ||
+      canonicalTool.rawName?.trim() ||
+      toolName
+    )
+  }
+  if (canonicalTool?.kind === 'generic' && canonicalTool.title.trim()) {
+    return canonicalTool.title.trim()
+  }
+  if (canonicalTool?.kind === 'custom' && canonicalTool.fallback.title.trim()) {
+    return canonicalTool.fallback.title.trim()
+  }
+
   if (typeof input === 'string') return input.trim() || toolName
   if (!input || typeof input !== 'object' || Array.isArray(input)) return toolName
 
@@ -56,6 +79,7 @@ type AgentToolCallCardProps = {
   toolName?: string
   input?: ToolInput | Record<string, unknown>
   output?: ToolOutput
+  canonicalTool?: CanonicalToolCall
   isStreaming?: boolean
   status?: ToolStatus
   hasError?: boolean
@@ -65,10 +89,11 @@ type AgentToolCallCardProps = {
 }
 
 export function AgentToolCallCard(props: AgentToolCallCardProps) {
-  const externalTool = readExternalTool(props.toolName, props.input)
   // Tool-specific renderers may use different hooks as a call gains metadata.
-  const renderer = externalTool ? 'external' : JSON.stringify([props.toolName, props.isCherrySessionTool])
-  return <AgentToolCallCardContent key={renderer} {...props} externalTool={externalTool} />
+  const renderer = props.canonicalTool
+    ? `canonical:${props.canonicalTool.kind}:${props.canonicalTool.kind === 'custom' ? props.canonicalTool.customType : ''}:${Boolean(props.openFlowOnClick)}`
+    : JSON.stringify([props.toolName, props.isCherrySessionTool, Boolean(props.openFlowOnClick)])
+  return <AgentToolCallCardContent key={renderer} {...props} />
 }
 
 function AgentToolCallCardContent({
@@ -76,43 +101,30 @@ function AgentToolCallCardContent({
   toolName,
   input,
   output: rawOutput,
+  canonicalTool,
   isStreaming = false,
   status,
   hasError = false,
   isCherrySessionTool = false,
   openFlowOnClick = false,
-  showInlineDetails = true,
-  externalTool
-}: AgentToolCallCardProps & { externalTool: ExternalToolPresentation | undefined }) {
+  showInlineDetails = true
+}: AgentToolCallCardProps) {
   const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
   const actions = useOptionalMessageListActions()
   const { t } = useTranslation()
-  const displayStatus = status === 'invoking' && externalTool?.status === 'pending' ? 'pending' : status
-  const renderedItem = externalTool
-    ? getExternalToolDisclosure({ tool: externalTool, output: output ?? externalTool.rawOutput, toolCallId })
-    : isCherrySessionTool &&
-        (toolName === SESSION_CREATE_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`)
-      ? SessionCreateTool({ input, output, hasError, isStreaming, status })
-      : isCherrySessionTool &&
-          (toolName === SESSION_SEND_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_SEND_TOOL_NAME}`)
-        ? SessionSendTool({ input, output, hasError, isStreaming, status })
-        : isValidAgentToolsType(toolName)
-          ? renderTool(toolName, input ?? {}, output, hasError)
-          : toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME
-            ? ToMarkdownTool({ input, output })
-            : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
+  const displayStatus = status === 'invoking' && canonicalTool?.status === 'pending' ? 'pending' : status
   const openToolFlow =
     openFlowOnClick && actions?.openAgentToolFlow && toolCallId
       ? () =>
           actions.openAgentToolFlow?.({
             toolCallId,
             toolName,
-            title: getAgentToolFlowTitle(toolName, input)
+            title: getAgentToolFlowTitle(toolName, input, canonicalTool)
           })
       : undefined
   if (openToolFlow) {
-    const title = getAgentToolFlowTitle(toolName, input) ?? t('agent.right_pane.info.subagents')
+    const title = getAgentToolFlowTitle(toolName, input, canonicalTool) ?? t('agent.right_pane.info.subagents')
     const selected = actions?.isAgentToolFlowActive?.(toolCallId ?? '') ?? false
     return (
       <SubagentTaskRow
@@ -120,13 +132,34 @@ function AgentToolCallCardContent({
         toolName={toolName}
         title={title}
         input={input}
-        status={status}
+        canonicalTool={canonicalTool}
+        status={displayStatus ?? status}
         hasError={hasError}
         selected={selected}
         onOpenFlow={openToolFlow}
       />
     )
   }
+
+  const isCustomSessionCreate = canonicalTool?.kind === 'custom' && canonicalTool.customType === 'cherry:session_create'
+  const isCustomSessionSend = canonicalTool?.kind === 'custom' && canonicalTool.customType === 'cherry:session_send'
+  const isCustomToMarkdown = canonicalTool?.kind === 'custom' && canonicalTool.customType === 'cherry:to_markdown'
+  const renderedItem =
+    isCustomSessionCreate ||
+    (isCherrySessionTool &&
+      (toolName === SESSION_CREATE_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`))
+      ? SessionCreateTool({ input, output, hasError, isStreaming, status })
+      : isCustomSessionSend ||
+          (isCherrySessionTool &&
+            (toolName === SESSION_SEND_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_SEND_TOOL_NAME}`))
+        ? SessionSendTool({ input, output, hasError, isStreaming, status })
+        : isCustomToMarkdown || toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME
+          ? ToMarkdownTool({ input, output })
+          : canonicalTool
+            ? renderCanonicalTool(canonicalTool, { output, hasError, toolCallId, status: displayStatus ?? status })
+            : isValidAgentToolsType(toolName)
+              ? renderTool(toolName, input ?? {}, output, hasError)
+              : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
 
   const errorText = shouldShowHeaderErrorText(toolName, renderedItem) ? extractToolErrorText(output) : undefined
 
@@ -138,7 +171,7 @@ function AgentToolCallCardContent({
         label={
           <div className="flex min-w-0 items-center gap-1.5">
             <div className="min-w-0">{renderedItem.label}</div>
-            {externalTool?.turnEnded ? (
+            {canonicalTool?.turnEnded ? (
               <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
             ) : (
               status &&
@@ -161,7 +194,7 @@ function AgentToolCallCardContent({
     <AgentToolDisclosure
       className="w-full max-w-full rounded-none border-0 bg-transparent"
       defaultActiveKey={isStreaming && toolName === AgentToolsType.Workflow ? [String(renderedItem.key)] : []}
-      isStreaming={isStreaming && !externalTool?.turnEnded}
+      isStreaming={isStreaming && !canonicalTool?.turnEnded}
       item={toolContentItem}
       onOpenDetails={openToolFlow}
       stateId={toolCallId}

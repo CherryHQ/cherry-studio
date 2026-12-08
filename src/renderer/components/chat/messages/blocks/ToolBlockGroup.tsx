@@ -18,18 +18,18 @@ import {
 } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { BeatLoader } from 'react-spinners'
 
+import { type CanonicalToolCall, getCanonicalToolDisplayTitle } from '@cherrystudio/agent-runtime/tools'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { useProjectionPart, useProjectionPartValue } from '@renderer/hooks/agent/useProjectionPart'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
-import { getExternalToolDisplayTitle } from '@shared/ai/externalTool'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
+import { genericCategoryIcon, getSubagentControlActionIcon, getSubagentControlActionLabelKey } from '../tools/agent'
 import MessageTools from '../tools/MessageTools'
 import { AgentToolsType } from '../tools/shared/agentToolTypes'
 import { getEffectiveStatus, type ToolStatus } from '../tools/shared/GenericTools'
@@ -75,7 +75,6 @@ function getItemEffectiveStatus(item: ToolRenderItem, partsMap: MessagePartRows 
 // ============ Sub-Components ============
 
 const LIVE_HEADER_MIN_DURATION_MS = 1200
-const TOOL_GROUP_PROGRESS_COLOR = 'var(--foreground-tertiary)'
 
 type ToolHeaderCandidate =
   | { key: string; kind: 'summary'; label: React.ReactNode }
@@ -256,14 +255,36 @@ function getMcpToolGroupPresentation(
   return { action, icon, target: target ?? (action ? 'relatedContent' : undefined) }
 }
 
-export function getToolGroupIcon(tool: ToolGroupTool | undefined, toolArguments?: unknown): LucideIcon {
-  return (
-    (tool && TOOL_GROUP_ICON_BY_NAME[tool.name]) || getMcpToolGroupPresentation(tool, toolArguments)?.icon || Wrench
-  )
+export function getToolGroupIcon(
+  tool: ToolGroupTool | undefined,
+  toolArguments?: unknown,
+  canonicalTool?: CanonicalToolCall
+): LucideIcon {
+  if (canonicalTool?.kind === 'subagent_control') {
+    return getSubagentControlActionIcon(canonicalTool.action)
+  }
+  if (tool && TOOL_GROUP_ICON_BY_NAME[tool.name]) {
+    return TOOL_GROUP_ICON_BY_NAME[tool.name]
+  }
+  if (canonicalTool?.kind === 'generic') {
+    return genericCategoryIcon(canonicalTool.category)
+  }
+  if (canonicalTool?.kind === 'custom') {
+    return genericCategoryIcon(canonicalTool.fallback.category)
+  }
+  return getMcpToolGroupPresentation(tool, toolArguments)?.icon || Wrench
 }
 
-function ToolGroupContentIcon({ tool, toolArguments }: { tool?: ToolGroupTool; toolArguments?: unknown }) {
-  const Icon = getToolGroupIcon(tool, toolArguments)
+function ToolGroupContentIcon({
+  tool,
+  toolArguments,
+  canonicalTool
+}: {
+  tool?: ToolGroupTool
+  toolArguments?: unknown
+  canonicalTool?: CanonicalToolCall
+}) {
+  const Icon = getToolGroupIcon(tool, toolArguments, canonicalTool)
   return <Icon aria-hidden="true" className={TOOL_GROUP_ICON_CLASS_NAME} />
 }
 
@@ -345,9 +366,21 @@ function getToolTitle(
   t: ReturnType<typeof useTranslation>['t'],
   withIntent: boolean
 ) {
-  const toolName = toolResponse.tool.name
-  const externalTitle = getExternalToolDisplayTitle(toolName, toolResponse.arguments)
-  if (externalTitle) return externalTitle
+  if (toolResponse.canonicalTool?.kind === 'subagent_control') {
+    const sc = toolResponse.canonicalTool
+    const label = t(getSubagentControlActionLabelKey(sc.action))
+    const preview =
+      sc.targetLabel?.trim() ||
+      sc.message
+        ?.split(/\r?\n/)
+        .find((line) => line.trim())
+        ?.trim()
+    return preview ? `${label} · ${preview}` : label
+  }
+  const canonicalTitle = toolResponse.canonicalTool
+    ? getCanonicalToolDisplayTitle(toolResponse.canonicalTool)
+    : undefined
+  if (canonicalTitle) return canonicalTitle
 
   const isActive = status === 'invoking' || status === 'streaming' || status === 'waiting'
   const mcpPresentation = getMcpToolGroupPresentation(toolResponse.tool, toolResponse.arguments)
@@ -474,32 +507,40 @@ const DynamicToolBlockGroupHeaderContent = React.memo(
         )}
       </div>
     )
-    const renderSemanticTitle = (title: React.ReactNode, icon?: React.ReactNode, key?: React.Key) =>
-      renderWithElapsed(
+    const renderSemanticTitle = (title: React.ReactNode, icon?: React.ReactNode, key?: React.Key) => {
+      const titleClassName =
+        'block truncate font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground'
+      return renderWithElapsed(
         <div className="flex max-w-full min-w-0 items-center gap-1.5 overflow-hidden text-[13px]" key={key}>
-          <span className="block truncate font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
-            {title}
-          </span>
-          {isLiveProgress && (
-            <span aria-hidden="true" className="flex shrink-0 items-center">
-              <BeatLoader color={TOOL_GROUP_PROGRESS_COLOR} size={4} speedMultiplier={0.8} />
-            </span>
+          {isLiveProgress ? (
+            <PlaceholderShimmerText className={titleClassName}>{title}</PlaceholderShimmerText>
+          ) : (
+            <span className={titleClassName}>{title}</span>
           )}
         </div>,
         icon
       )
+    }
 
     const latestTool = items.at(-1)?.toolResponse
     const latestToolIcon = showContentIcon ? (
-      <ToolGroupContentIcon tool={latestTool?.tool} toolArguments={latestTool?.arguments} />
+      <ToolGroupContentIcon
+        tool={latestTool?.tool}
+        toolArguments={latestTool?.arguments}
+        canonicalTool={latestTool?.canonicalTool}
+      />
     ) : undefined
 
     if (displayCandidate.kind === 'summary') {
+      const summaryClassName =
+        'font-normal whitespace-nowrap text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground'
       return renderWithElapsed(
         <div className="flex items-center text-[13px]">
-          <span className="font-normal whitespace-nowrap text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
-            {displayCandidate.label}
-          </span>
+          {isLiveProgress ? (
+            <PlaceholderShimmerText className={summaryClassName}>{displayCandidate.label}</PlaceholderShimmerText>
+          ) : (
+            <span className={summaryClassName}>{displayCandidate.label}</span>
+          )}
         </div>,
         summaryIcon ?? latestToolIcon
       )
@@ -523,6 +564,7 @@ const DynamicToolBlockGroupHeaderContent = React.memo(
         <ToolGroupContentIcon
           tool={displayCandidate.item.toolResponse.tool}
           toolArguments={displayCandidate.item.toolResponse.arguments}
+          canonicalTool={displayCandidate.item.toolResponse.canonicalTool}
         />
       ) : undefined
       return renderSemanticTitle(title, icon, displayCandidate.item.id)
@@ -570,6 +612,7 @@ export const ToolBlockGroupHeaderContent = React.memo((props: ToolBlockGroupHead
               <ToolGroupContentIcon
                 tool={items.at(-1)?.toolResponse.tool}
                 toolArguments={items.at(-1)?.toolResponse.arguments}
+                canonicalTool={items.at(-1)?.toolResponse.canonicalTool}
               />
             )}
           </span>

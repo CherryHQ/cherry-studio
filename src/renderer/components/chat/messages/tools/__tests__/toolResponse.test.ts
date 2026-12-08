@@ -1,39 +1,48 @@
 import { describe, expect, it } from 'vitest'
 
+import { normalizeStoredMessagePart } from '@shared/ai/legacyPartNormalizer'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { buildToolResponseFromPart } from '../toolResponse'
+import { buildToolResponseFromPart, isSubagentCanonicalTool, isSubagentToolResponse } from '../toolResponse'
 
 describe('toolResponse adapter', () => {
-  it('preserves ACP tool identity and details instead of classifying native tools as MCP', () => {
+  it('preserves normalized ACP tool identity and details instead of classifying native tools as MCP', () => {
     const input = { localAcpTool: { title: 'Edit example', kind: 'edit', locations: [{ path: '/example', line: 2 }] } }
-    const response = buildToolResponseFromPart({
+    const normalized = normalizeStoredMessagePart({
       type: 'dynamic-tool',
       toolCallId: 'acp-edit',
       toolName: 'ACP: Edit example',
       state: 'input-available',
       input
+    } as unknown as CherryMessagePart)
+    const response = buildToolResponseFromPart(normalized)
+    expect(response).toMatchObject({
+      tool: { name: 'Edit example', type: 'provider' },
+      canonicalTool: { kind: 'generic', title: 'Edit example', locations: [{ path: '/example', line: 2 }] },
+      arguments: {}
     })
-    expect(response).toMatchObject({ tool: { name: 'ACP: Edit example', type: 'provider' }, arguments: input })
   })
 
   it('keeps preliminary tool output visible as running until the final result arrives', () => {
-    const part: CherryMessagePart = {
-      type: 'dynamic-tool',
+    const rawPart = {
+      type: 'dynamic-tool' as const,
       toolCallId: 'child-bash',
       toolName: 'bash',
-      state: 'output-available',
+      state: 'output-available' as const,
       preliminary: true,
       input: { command: 'long-running-command' },
       output: { content: [{ type: 'text', text: 'first output' }] },
       callProviderMetadata: { cherry: { transport: 'pi-agent' } }
     }
+    const part = normalizeStoredMessagePart(rawPart as unknown as CherryMessagePart)
     expect(buildToolResponseFromPart(part)).toMatchObject({
       status: 'invoking',
       tool: { type: 'provider', name: 'Bash' },
       response: [{ type: 'text', text: 'first output' }]
     })
-    expect(buildToolResponseFromPart({ ...part, preliminary: false })).toMatchObject({ status: 'done' })
+    expect(buildToolResponseFromPart(normalizeStoredMessagePart({ ...rawPart, preliminary: false }))).toMatchObject({
+      status: 'done'
+    })
   })
 
   it('maps structured dynamic-tool output metadata to MCP tool fields', () => {
@@ -364,29 +373,30 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
+    const response = buildToolResponseFromPart(normalizeStoredMessagePart(part))
     expect(response?.status).toBe('done')
     expect(response?.tool.type).toBe('provider')
     expect(response?.tool.name).toBe(expectedName)
+    expect(response?.canonicalTool).toBeDefined()
   })
 
   it.each([
     [
       'read',
       { path: '/workspace/input.py', offset: 3, limit: 10 },
-      { file_path: '/workspace/input.py', offset: 3, limit: 10 }
+      { kind: 'read', filePath: '/workspace/input.py', offset: 3, limit: 10 }
     ],
     [
       'write',
       { path: '/workspace/output.py', content: 'hello' },
-      { file_path: '/workspace/output.py', content: 'hello' }
+      { kind: 'write', filePath: '/workspace/output.py', content: 'hello' }
     ],
     [
       'edit',
       { path: '/workspace/input.py', oldText: 'before', newText: 'after' },
-      { file_path: '/workspace/input.py', old_string: 'before', new_string: 'after' }
+      { kind: 'edit', filePath: '/workspace/input.py', oldString: 'before', newString: 'after' }
     ]
-  ])('adapts native Pi %s arguments for file links and diff content', (toolName, input, expected) => {
+  ])('adapts native Pi %s into canonicalTool without mutating raw arguments', (toolName, input, expectedCanonical) => {
     const part: CherryMessagePart = {
       type: 'dynamic-tool',
       toolCallId: 'pi-file',
@@ -398,9 +408,11 @@ describe('toolResponse adapter', () => {
     }
     // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const original = structuredClone(input)
-    expect(buildToolResponseFromPart(part)?.arguments).toMatchObject(expected)
+    const normalized = buildToolResponseFromPart(normalizeStoredMessagePart(part))
+    expect(normalized?.canonicalTool).toMatchObject(expectedCanonical)
+    expect(normalized?.arguments).toEqual(original)
     expect(part.input).toEqual(original)
-    expect(buildToolResponseFromPart({ ...part, callProviderMetadata: undefined })?.arguments).toEqual(original)
+    expect(buildToolResponseFromPart({ ...part, callProviderMetadata: undefined })?.canonicalTool).toBeUndefined()
   })
 
   it('does not reinterpret an untagged lowercase dynamic tool as an agent builtin', () => {
@@ -437,17 +449,19 @@ describe('toolResponse adapter', () => {
     }
     // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const original = structuredClone(input)
-    const response = buildToolResponseFromPart(part)
+    const response = buildToolResponseFromPart(normalizeStoredMessagePart(part))
     expect(response?.tool.name).toBe('MultiEdit')
-    expect(response?.arguments).toMatchObject({
-      file_path: '/workspace/input.py',
+    expect(response?.canonicalTool).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/workspace/input.py',
       edits: [
-        { old_string: 'before first', new_string: 'after first' },
-        { old_string: 'before second', new_string: 'after second' }
+        { oldString: 'before first', newString: 'after first' },
+        { oldString: 'before second', newString: 'after second' }
       ]
     })
+    expect(response?.arguments).toEqual(original)
     expect(input).toEqual(original)
-    expect(buildToolResponseFromPart({ ...part, callProviderMetadata: undefined })?.arguments).toEqual(original)
+    expect(buildToolResponseFromPart({ ...part, callProviderMetadata: undefined })?.canonicalTool).toBeUndefined()
   })
 
   it('keeps migrated agent dynamic-tool calls without metadata on the provider renderer path', () => {
@@ -572,27 +586,32 @@ describe('toolResponse adapter', () => {
     expect(buildToolResponseFromPart(part)).toBeNull()
   })
 
-  it('normalizes persisted ACP AskUserQuestion parts while keeping permission prompts on the ACP envelope', () => {
-    const completedAcpAsk = buildToolResponseFromPart({
-      type: 'dynamic-tool',
-      toolCallId: 'acp-ask-1',
-      toolName: 'ACP: AskUserQuestion',
-      state: 'output-available',
-      input: {
-        localAcpTool: {
-          title: 'AskUserQuestion',
-          name: 'AskUserQuestion',
-          status: 'completed',
-          rawInput: {
-            questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+  it('normalizes persisted ACP AskUserQuestion parts and extracts approval options separately from input', () => {
+    const completedAcpAsk = buildToolResponseFromPart(
+      normalizeStoredMessagePart({
+        type: 'dynamic-tool',
+        toolCallId: 'acp-ask-1',
+        toolName: 'ACP: AskUserQuestion',
+        state: 'output-available',
+        input: {
+          localAcpTool: {
+            title: 'AskUserQuestion',
+            name: 'AskUserQuestion',
+            status: 'completed',
+            rawInput: {
+              questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+            }
           }
-        }
-      },
-      output: { answers: { 'Deploy target?': 'Prod' } }
-    } as unknown as CherryMessagePart)
+        },
+        output: { answers: { 'Deploy target?': 'Prod' } }
+      } as unknown as CherryMessagePart)
+    )
 
     expect(completedAcpAsk).toMatchObject({
       tool: { name: 'AskUserQuestion', type: 'provider' },
+      canonicalTool: {
+        kind: 'ask_user_question'
+      },
       arguments: {
         questions: [{ question: 'Deploy target?', header: 'Deploy target?', multiSelect: false }]
       },
@@ -601,30 +620,150 @@ describe('toolResponse adapter', () => {
       }
     })
 
-    const permissionPrompt = buildToolResponseFromPart({
+    const permissionPrompt = buildToolResponseFromPart(
+      normalizeStoredMessagePart({
+        type: 'dynamic-tool',
+        toolCallId: 'acp-ask-perm',
+        toolName: 'ACP: AskUserQuestion',
+        state: 'approval-requested',
+        approval: { id: 'approval-1' },
+        input: {
+          localAcpTool: {
+            title: 'AskUserQuestion',
+            name: 'AskUserQuestion',
+            rawInput: {
+              questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+            }
+          },
+          localPermissionOptions: [{ optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' }]
+        }
+      } as unknown as CherryMessagePart)
+    )
+
+    expect(permissionPrompt).toMatchObject({
+      tool: { name: 'AskUserQuestion', type: 'provider' },
+      canonicalTool: { kind: 'ask_user_question' },
+      approvalPrompt: {
+        options: [{ optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' }]
+      }
+    })
+    expect((permissionPrompt?.arguments as Record<string, unknown>)?.localPermissionOptions).toBeUndefined()
+  })
+
+  it('classifies only canonical kind subagent (or legacy Agent/Task without canonicalTool) as subagent tasks', () => {
+    const projectedSubagent = buildToolResponseFromPart({
       type: 'dynamic-tool',
-      toolCallId: 'acp-ask-perm',
-      toolName: 'ACP: AskUserQuestion',
-      state: 'approval-requested',
-      approval: { id: 'approval-1' },
-      input: {
-        localAcpTool: {
-          title: 'AskUserQuestion',
-          name: 'AskUserQuestion',
-          rawInput: {
-            questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+      toolCallId: 'subagent-1',
+      toolName: 'Tool',
+      state: 'output-available',
+      input: { prompt: 'Inspect module A' },
+      output: 'done',
+      callProviderMetadata: {
+        cherry: {
+          transport: 'acp',
+          canonicalTool: {
+            kind: 'subagent',
+            rawName: 'Agent',
+            description: 'Inspect module A'
           }
-        },
-        localPermissionOptions: [{ optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' }]
+        }
       }
     } as unknown as CherryMessagePart)
 
-    expect(permissionPrompt).toMatchObject({
-      tool: { name: 'ACP: AskUserQuestion', type: 'provider' },
-      arguments: expect.objectContaining({
-        localAcpTool: expect.any(Object),
-        localPermissionOptions: expect.any(Array)
-      })
-    })
+    expect(projectedSubagent?.tool.name).toBe('Task')
+    expect(isSubagentCanonicalTool(projectedSubagent?.canonicalTool)).toBe(true)
+    expect(isSubagentToolResponse(projectedSubagent)).toBe(true)
+
+    const auxiliaryMessageTool = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'msg-sub-1',
+      toolName: 'message_subagent',
+      state: 'output-available',
+      input: { id: 'child-1', message: 'ping' },
+      output: 'sent',
+      callProviderMetadata: {
+        cherry: {
+          transport: 'pi-agent',
+          canonicalTool: {
+            kind: 'generic',
+            name: 'message_subagent',
+            title: 'Message Subagent',
+            category: 'subagent',
+            blocks: [{ type: 'subagent_link', sessionId: 'child-1' }]
+          }
+        }
+      }
+    } as unknown as CherryMessagePart)
+
+    expect(auxiliaryMessageTool?.tool.name).toBe('message_subagent')
+    expect(isSubagentCanonicalTool(auxiliaryMessageTool?.canonicalTool)).toBe(false)
+    expect(isSubagentToolResponse(auxiliaryMessageTool)).toBe(false)
+
+    const workflowTool = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'wf-1',
+      toolName: 'Workflow',
+      state: 'output-available',
+      input: { name: 'deploy' },
+      output: 'ok',
+      callProviderMetadata: {
+        cherry: {
+          transport: 'claude-code',
+          canonicalTool: {
+            kind: 'custom',
+            customType: 'claude:workflow',
+            payload: { name: 'deploy' },
+            fallback: {
+              kind: 'generic',
+              name: 'Workflow',
+              title: 'deploy',
+              category: 'subagent'
+            }
+          }
+        }
+      }
+    } as unknown as CherryMessagePart)
+
+    expect(workflowTool?.tool.name).toBe('Workflow')
+    expect(isSubagentCanonicalTool(workflowTool?.canonicalTool)).toBe(false)
+    expect(isSubagentToolResponse(workflowTool)).toBe(false)
+
+    const legacyAgent = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'legacy-agent-1',
+      toolName: 'Agent',
+      state: 'output-available',
+      input: { prompt: 'Legacy subagent' },
+      output: 'ok'
+    } as unknown as CherryMessagePart)
+
+    expect(legacyAgent?.canonicalTool).toBeUndefined()
+    expect(isSubagentToolResponse(legacyAgent)).toBe(true)
+
+    const subagentControlTool = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'sub-ctrl-1',
+      toolName: 'SendMessage',
+      state: 'output-available',
+      input: { to: 'worker-1', message: 'Check status' },
+      output: 'ok',
+      callProviderMetadata: {
+        cherry: {
+          transport: 'claude-code',
+          canonicalTool: {
+            kind: 'subagent_control',
+            rawName: 'SendMessage',
+            action: 'message',
+            targetIds: ['worker-1'],
+            targetLabel: 'worker-1',
+            message: 'Check status'
+          }
+        }
+      }
+    } as unknown as CherryMessagePart)
+
+    expect(subagentControlTool?.tool.name).toBe('SendMessage')
+    expect(isSubagentCanonicalTool(subagentControlTool?.canonicalTool)).toBe(false)
+    expect(isSubagentToolResponse(subagentControlTool)).toBe(false)
   })
 })

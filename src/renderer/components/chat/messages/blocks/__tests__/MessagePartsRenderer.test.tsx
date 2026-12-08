@@ -2523,10 +2523,20 @@ describe('MessagePartsRenderer', () => {
           {
             type: 'dynamic-tool',
             toolCallId: 'write-1',
-            toolName: 'ACP: Write',
+            toolName: 'Write',
             state: 'output-available',
             input: { path: 'pelican-bicycle.html', content: '<html></html>' },
-            output: { ok: true }
+            output: { ok: true },
+            callProviderMetadata: {
+              cherry: {
+                canonicalTool: {
+                  kind: 'write',
+                  filePath: 'pelican-bicycle.html',
+                  content: '<html></html>',
+                  status: 'completed'
+                }
+              }
+            }
           },
           { type: 'text', text: 'Created pelican-bicycle.html', state: 'done' }
         ] as unknown as CherryMessagePart[],
@@ -2547,18 +2557,38 @@ describe('MessagePartsRenderer', () => {
           {
             type: 'dynamic-tool',
             toolCallId: 'write-1',
-            toolName: 'ACP: Write',
+            toolName: 'Write',
             state: 'output-available',
             input: { path: 'temp-draft.html', content: '<html></html>' },
-            output: { ok: true }
+            output: { ok: true },
+            callProviderMetadata: {
+              cherry: {
+                canonicalTool: {
+                  kind: 'write',
+                  filePath: 'temp-draft.html',
+                  content: '<html></html>',
+                  status: 'completed'
+                }
+              }
+            }
           },
           {
             type: 'dynamic-tool',
             toolCallId: 'write-2',
-            toolName: 'ACP: Write',
+            toolName: 'Write',
             state: 'output-available',
             input: { path: 'dist/final.html', content: '<html></html>' },
-            output: { ok: true }
+            output: { ok: true },
+            callProviderMetadata: {
+              cherry: {
+                canonicalTool: {
+                  kind: 'write',
+                  filePath: 'dist/final.html',
+                  content: '<html></html>',
+                  status: 'completed'
+                }
+              }
+            }
           },
           {
             type: 'dynamic-tool',
@@ -3573,6 +3603,117 @@ describe('MessagePartsRenderer', () => {
       expect(block).toHaveAttribute('data-has-delete', 'true')
       fireEvent.click(block)
       expect(removeMessageTranslation).toHaveBeenCalledWith('msg-translated')
+    })
+
+    it('absorbs same-turn subagent_control into bottom subtasks while keeping failed and cross-turn fallbacks visible', () => {
+      const openAgentToolFlow = vi.fn()
+      const parts = [
+        toolPart('read-1', 'output-available', 'Read'),
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'spawn-1',
+          toolName: 'Agent',
+          state: 'output-available',
+          input: { description: 'Inspect module', prompt: 'Inspect module' },
+          output: { sessionId: 'worker-1' },
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'subagent',
+                rawName: 'Agent',
+                title: 'Inspect module',
+                description: 'Inspect module',
+                sessionId: 'worker-1'
+              }
+            }
+          }
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'ctrl-wait-same',
+          toolName: 'wait',
+          state: 'output-available',
+          input: { ids: ['worker-1'] },
+          output: { 'worker-1': { status: 'completed' } },
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'subagent_control',
+                rawName: 'wait',
+                action: 'wait',
+                targetIds: ['worker-1'],
+                output: { 'worker-1': { status: 'completed' } }
+              }
+            }
+          }
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'ctrl-list',
+          toolName: 'manage_subagents',
+          state: 'output-available',
+          input: { Action: 'list' },
+          output: [],
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'subagent_control',
+                rawName: 'manage_subagents',
+                action: 'list'
+              }
+            }
+          }
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'ctrl-stop-err',
+          toolName: 'stop_subagent',
+          state: 'output-error',
+          input: { targetId: 'worker-1' },
+          errorText: 'Worker already exited',
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'subagent_control',
+                rawName: 'stop_subagent',
+                action: 'stop',
+                targetIds: ['worker-1'],
+                status: 'failed'
+              }
+            }
+          }
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'ctrl-wait-cross',
+          toolName: 'wait',
+          state: 'output-available',
+          input: { ids: ['other-turn-worker'] },
+          output: { 'other-turn-worker': { status: 'completed' } },
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'subagent_control',
+                rawName: 'wait',
+                action: 'wait',
+                targetIds: ['other-turn-worker'],
+                output: { 'other-turn-worker': { status: 'completed' } }
+              }
+            }
+          }
+        },
+        { type: 'text', text: 'Summary ready.' }
+      ] as unknown as CherryMessagePart[]
+
+      renderParts(parts, msg({ id: 'msg-subagent-absorb' }), { openAgentToolFlow })
+
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      expandCollapsedChildToolGroups()
+
+      const renderedToolNames = screen
+        .getAllByTestId('mock-message-tools')
+        .map((node) => node.getAttribute('data-tool-name'))
+      expect(renderedToolNames).toEqual(['Read', 'stop_subagent', 'wait'])
     })
   })
 })

@@ -29,10 +29,6 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-vi.mock('react-spinners', () => ({
-  BeatLoader: () => <span data-testid="beat-loader" />
-}))
-
 vi.mock('../../tools/shared/GenericTools', () => ({
   getEffectiveStatus: (status: string | undefined, isWaiting: boolean) => {
     if (status === 'pending') return isWaiting ? 'waiting' : 'invoking'
@@ -151,16 +147,22 @@ describe('ToolBlockGroup', () => {
   })
 
   it.each([
-    { toolName: 'run_command', args: { externalTool: { title: 'Run workspace check' } } },
-    { toolName: 'ACP: run_command', args: { localAcpTool: { title: 'Run workspace check' } } },
-    { toolName: 'ACP: Run workspace check', args: undefined }
-  ])('uses the native ACP operation title with $toolName', ({ toolName, args }) => {
+    {
+      toolName: 'run_command',
+      canonicalTool: {
+        kind: 'generic' as const,
+        name: 'run_command',
+        title: 'Run workspace check',
+        category: 'shell' as const
+      }
+    }
+  ])('uses the canonical tool title with $toolName', ({ toolName, canonicalTool }) => {
     const item = {
       ...readDoneItem,
       toolResponse: {
         ...readDoneItem.toolResponse,
         tool: { ...readDoneItem.toolResponse.tool, name: toolName },
-        arguments: args
+        canonicalTool
       }
     } as ToolRenderItem
     render(<ToolBlockGroup items={[item]} />)
@@ -323,5 +325,35 @@ describe('ToolBlockGroup', () => {
     )
 
     expect(screen.getByTestId('mock-tool-header')).toHaveTextContent('Read:invoking')
+  })
+
+  it('renders semantic titles with shimmer while live and static text when complete', () => {
+    const { rerender } = render(
+      <ToolBlockGroupHeaderContent
+        items={[items[0]]}
+        summary="1 tool call"
+        isLiveProgress
+        showLatestWhenComplete
+        semanticToolTitle
+      />
+    )
+
+    const liveText = screen.getByText('Project checks')
+    expect(liveText.className).toContain('animation-shimmer')
+    expect(screen.queryByTestId('beat-loader')).toBeNull()
+
+    rerender(
+      <ToolBlockGroupHeaderContent
+        items={[readDoneItem]}
+        summary="1 tool call"
+        isLiveProgress={false}
+        showLatestWhenComplete
+        semanticToolTitle
+      />
+    )
+
+    const doneText = screen.getByText('Project checks')
+    expect(doneText.className).not.toContain('animation-shimmer')
+    expect(screen.queryByTestId('beat-loader')).toBeNull()
   })
 })
