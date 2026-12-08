@@ -198,7 +198,7 @@ export async function switchBranch(
       signal
     })
     if (!localExists) throw new Error(`Local branch not found: ${targetRef}`)
-    checkoutArgs = ['checkout', targetRef]
+    checkoutArgs = ['checkout', '--no-overwrite-ignore', targetRef]
   } else {
     const remoteExists = await git.succeeds(['show-ref', '--verify', '--quiet', `refs/remotes/${targetRef}`], {
       cwd: repo.root,
@@ -213,8 +213,8 @@ export async function switchBranch(
       signal
     })
     checkoutArgs = localExists
-      ? ['checkout', targetBranchName]
-      : ['checkout', '--track', '-b', targetBranchName, targetRef]
+      ? ['checkout', '--no-overwrite-ignore', targetBranchName]
+      : ['checkout', '--no-overwrite-ignore', '--track', '-b', targetBranchName, targetRef]
   }
 
   let createdStashOid: string | null = null
