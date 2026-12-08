@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
+import type { PreferenceShortcutType } from '@shared/data/preference/preferenceTypes'
 import type { RegisteredKeybindingRule } from '@shared/types/command'
+import type { ShortcutBinding } from '@shared/utils/shortcut'
 
 import { parseContextExpr } from '../contextExpr'
 import {
@@ -15,6 +17,7 @@ import {
   findKeybindingConflicts,
   getCommandAccelerator,
   getCommandDefaultShortcutPreference,
+  matchesCommandShortcutPreference,
   resolveCommandByKeybinding,
   resolveCommandKeybinding,
   resolveCommandShortcutPreference
@@ -102,6 +105,49 @@ describe('command shortcut preferences', () => {
       enabled: true
     })
     expect(resolveCommandShortcutPreference('tab.next', { binding: [], enabled: true })?.binding).toEqual([])
+  })
+})
+
+describe('matchesCommandShortcutPreference', () => {
+  it('uses platform defaults and skips rules unsupported on the current platform', () => {
+    expect(matchesCommandShortcutPreference('tab.open_1', ['Ctrl', '1'], undefined, 'darwin')).toBe(true)
+    expect(matchesCommandShortcutPreference('tab.open_1', ['Alt', '1'], undefined, 'darwin')).toBe(false)
+    expect(matchesCommandShortcutPreference('tab.open_1', ['Alt', '1'], undefined, 'win32')).toBe(true)
+    expect(
+      matchesCommandShortcutPreference('app.window.close', ['CommandOrControl', 'Shift', 'W'], undefined, 'win32')
+    ).toBe(false)
+  })
+
+  it('matches a normalized override even when the command has a renderer when clause', () => {
+    const preference = { binding: ['Alt', 'Shift', 'J'], enabled: true } satisfies PreferenceShortcutType
+    const unnormalizedBinding: string[] = ['shift', 'j', 'alt']
+    expect(
+      matchesCommandShortcutPreference(
+        'preview.tab.close',
+        unnormalizedBinding as ShortcutBinding,
+        preference,
+        'darwin'
+      )
+    ).toBe(true)
+    expect(matchesCommandShortcutPreference('preview.tab.close', ['Alt', 'J'], preference, 'darwin')).toBe(false)
+    expect(
+      matchesCommandShortcutPreference(
+        'preview.tab.close',
+        ['Alt', 'Shift', 'J'],
+        { ...preference, enabled: false },
+        'darwin'
+      )
+    ).toBe(false)
+    expect(matchesCommandShortcutPreference('preview.tab.close', [], undefined, 'darwin')).toBe(false)
+    expect(
+      matchesCommandShortcutPreference('tab.close', ['CommandOrControl', 'W'], { binding: [], enabled: true }, 'darwin')
+    ).toBe(false)
+  })
+
+  it('matches additional nonempty bindings', () => {
+    expect(matchesCommandShortcutPreference('app.zoom.out', ['CommandOrControl', 'numsub'], undefined, 'darwin')).toBe(
+      true
+    )
   })
 })
 

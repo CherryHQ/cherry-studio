@@ -18,13 +18,16 @@ import type { ShortcutPreferenceKey } from '@shared/types/shortcut'
 import {
   collectContextKeys,
   type CommandId,
+  commandShortcutPreferenceKey,
   evaluateContextExpr,
   findCommandDefinition,
+  matchesCommandShortcutPreference,
   REGISTERED_KEYBINDINGS,
   resolveCommandByKeybinding,
   resolveCommandKeybinding
 } from '@shared/utils/command'
 import { getShortcutBindingFromKeyboardEvent } from '@shared/utils/shortcut'
+import { FILE_PREVIEW_FRAME_NAME_PREFIX } from '@shared/utils/webviewKey'
 
 const logger = loggerService.withContext('ShortcutService')
 type ShortcutHandler = (window?: BrowserWindow) => void
@@ -47,6 +50,12 @@ const relevantKeybindings = mainKeybindings.filter(
 const globalKeybindings = relevantKeybindings.filter((rule) => rule.global)
 const localKeybindings = relevantKeybindings.filter((rule) => !rule.global)
 const localCommands = new Set(localKeybindings.map((rule) => rule.command))
+const previewFrameCommands = [
+  'tab.close',
+  'preview.tab.close',
+  'preview.tab.close_others',
+  'preview.tab.close_all'
+] as const
 
 const contextKeys = Array.from(
   new Set(
@@ -67,7 +76,7 @@ const toContextValue = (value: unknown): ContextValue => {
 
 @Injectable('ShortcutService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['MainWindowService', 'CommandService'])
+@DependsOn(['MainWindowService', 'CommandService', 'WindowManager'])
 export class ShortcutService extends BaseService {
   private mainWindow: BrowserWindow | null = null
   private handlers = new Map<CommandId, ShortcutHandler>()
@@ -163,6 +172,7 @@ export class ShortcutService extends BaseService {
 
         event.preventDefault()
         this.handlers.get(command)?.(window)
+        return true
       }
       const onClosed = () => {
         this.registeredWindows.delete(window)
@@ -171,6 +181,46 @@ export class ShortcutService extends BaseService {
         }
       }
       const { webContents } = window
+      const onHostBeforeInput = (event: Electron.Event, input: Electron.Input) => {
+        if (onBeforeInput(event, input)) return
+        if (input.type !== 'keyDown' || input.isComposing || webContents.isDevToolsFocused()) return
+
+        const { focusedFrame, mainFrame } = webContents
+        if (!focusedFrame || focusedFrame === mainFrame) return
+        let topChild = focusedFrame
+        while (topChild.parent && topChild.parent !== mainFrame) topChild = topChild.parent
+        if (topChild.parent !== mainFrame || !topChild.name.startsWith(FILE_PREVIEW_FRAME_NAME_PREFIX)) return
+
+        const payload = {
+          frameName: topChild.name,
+          key: input.key,
+          code: input.code,
+          ctrlKey: input.control,
+          metaKey: input.meta,
+          altKey: input.alt,
+          shiftKey: input.shift,
+          repeat: input.isAutoRepeat
+        }
+        const platform = process.platform as SupportedPlatform
+        const binding = getShortcutBindingFromKeyboardEvent(payload, platform)
+        const preferenceService = application.get('PreferenceService')
+        if (
+          !previewFrameCommands.some((command) =>
+            matchesCommandShortcutPreference(
+              command,
+              binding,
+              preferenceService.get(commandShortcutPreferenceKey(command)),
+              platform
+            )
+          )
+        )
+          return
+
+        const windowId = application.get('WindowManager').getWindowId(window)
+        if (!windowId) return
+        event.preventDefault()
+        application.get('IpcApiService').send(windowId, 'file.preview_frame_keydown', payload)
+      }
       const onDidAttachWebview = (_event: Electron.Event, guestContents: WebContents) => {
         const cleanup = () => {
           guestContents.off('before-input-event', onBeforeInput)
@@ -183,10 +233,10 @@ export class ShortcutService extends BaseService {
         this.guestInputCleanups.set(guestContents, cleanup)
       }
 
-      webContents.on('before-input-event', onBeforeInput)
+      webContents.on('before-input-event', onHostBeforeInput)
       webContents.on('did-attach-webview', onDidAttachWebview)
       window.once('closed', onClosed)
-      this.registerDisposable(() => webContents.off('before-input-event', onBeforeInput))
+      this.registerDisposable(() => webContents.off('before-input-event', onHostBeforeInput))
       this.registerDisposable(() => webContents.off('did-attach-webview', onDidAttachWebview))
       this.registerDisposable(() => window.off('closed', onClosed))
     }

@@ -19,6 +19,7 @@ import {
   UrlStringSchema
 } from '@shared/types/file'
 import { type CreateTreeIpcResult, DirectoryTreeOptionsSchema, type TreeMutationPushPayload } from '@shared/utils/file'
+import type { FilePreviewFrameKeydownPayload } from '@shared/utils/webviewKey'
 
 import { defineRoute } from '../define'
 import { uint8ArraySchema } from './common'
@@ -226,5 +227,6 @@ export const fileRequestSchemas = {
  * that asked for it. Consumers filter by `treeId` (the channel is shared).
  */
 export type FileEventSchemas = {
+  'file.preview_frame_keydown': FilePreviewFrameKeydownPayload
   'file.tree.mutation': TreeMutationPushPayload
 }

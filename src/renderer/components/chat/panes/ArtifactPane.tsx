@@ -41,13 +41,14 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePersistCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { EmptyState, LoadingState } from '@renderer/components/chat/primitives'
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import { type CommandContextMenuExtraItem, CommandFocusScope } from '@renderer/components/command'
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import type { LineComment } from '@renderer/components/FileEditor'
 import { canProduceSelectionReference, FilePreview, hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import { FileTree, type FileTreeNode } from '@renderer/components/FileTree'
 import { buildOpenTargetMenuItems, loadOpenTargetMenuItems, OpenTargetButton } from '@renderer/components/OpenTarget'
 import { RightPaneTabs } from '@renderer/components/RightPaneTabs'
+import { useCommandHandler } from '@renderer/hooks/command'
 import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
 import {
   FILE_EDIT_MAX_SIZE_BYTES as ARTIFACT_PREVIEW_MAX_SIZE_BYTES,
@@ -101,6 +102,7 @@ export {
 } from './artifactPanePath'
 
 const logger = loggerService.withContext('ArtifactPane')
+const ARTIFACT_PANE_SCOPE_CONTEXT = { 'preview.pane': true } as const
 const FileEditor = lazy(() => import('@renderer/components/FileEditor'))
 
 const ARTIFACT_FILE_TREE_ERROR_KEYS = {
@@ -307,6 +309,33 @@ interface ArtifactPaneViewProps {
   onAttachPathToContext?: (path: string, kind: 'file' | 'directory', name?: string) => void
 }
 
+function ArtifactPaneActiveTabCloseShortcut({ onClose }: { onClose: () => void }) {
+  useCommandHandler('tab.close', onClose)
+  return null
+}
+
+function ArtifactPaneTabShortcuts({
+  hasActiveTab,
+  canCloseOthers,
+  canCloseAll,
+  onCloseFile,
+  onCloseOtherFiles,
+  onCloseAllFiles
+}: {
+  hasActiveTab: boolean
+  canCloseOthers: boolean
+  canCloseAll: boolean
+  onCloseFile: () => void
+  onCloseOtherFiles: () => void
+  onCloseAllFiles: () => void
+}) {
+  useCommandHandler('preview.tab.close', onCloseFile, { enabled: hasActiveTab })
+  useCommandHandler('preview.tab.close_others', onCloseOtherFiles, { enabled: canCloseOthers })
+  useCommandHandler('preview.tab.close_all', onCloseAllFiles, { enabled: canCloseAll })
+  // A disabled local handler would still shadow the outer tab's handler.
+  return hasActiveTab ? <ArtifactPaneActiveTabCloseShortcut onClose={onCloseFile} /> : null
+}
+
 /**
  * Presentational artifact pane: renders file tree and selected-file overlay
  * preview from the supplied model.
@@ -337,7 +366,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     onAttachPathToContext
   } = props
   const { t } = useTranslation()
-  const [paneElement, artifactPaneRef] = useState<HTMLDivElement | null>(null)
+  const paneRootRef = useRef<HTMLDivElement>(null)
   const [paneSettings] = useFilePaneSettings()
   // Wide panes keep the tree beside the preview; narrow panes cover it with the preview overlay.
   const [isWide, setIsWide] = useState(false)
@@ -355,11 +384,12 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     )
   }
   useEffect(() => {
+    const paneElement = paneRootRef.current
     if (!paneElement) return
     const observer = new ResizeObserver(([entry]) => setIsWide(entry.contentRect.width >= SPLIT_MIN_WIDTH_PX))
     observer.observe(paneElement)
     return () => observer.disconnect()
-  }, [paneElement])
+  }, [])
   const overlayRef = useRef<HTMLDivElement>(null)
   const [contentRefreshToken, setContentRefreshToken] = useState(0)
   const [knownFileSizeBytes, setKnownFileSizeBytes] = useState<number | undefined>(undefined)
@@ -835,6 +865,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     `${tab.previewType ?? 'artifact'}:${getArtifactPaneSelectionPath(tab)}`
   const activeTabKey = overlaySelection ? tabKey(overlaySelection) : null
   const findTab = (key: string) => fileTabs.find((tab) => tabKey(tab) === key)
+  const activeTab = activeTabKey ? findTab(activeTabKey) : undefined
   const closeTab = (key: string) => {
     const tab = findTab(key)
     if (!tab) return
@@ -1211,19 +1242,6 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     ]
   )
 
-  if (!workspacePath && !overlaySelection) {
-    return (
-      <div ref={artifactPaneRef} className="flex h-full min-h-0 flex-col overflow-hidden bg-card text-card-foreground">
-        {paneHeader}
-        <EmptyState
-          icon={Sparkles}
-          title={t('agent.preview_pane.empty.title')}
-          description={t('agent.preview_pane.empty.description')}
-        />
-      </div>
-    )
-  }
-
   const treeAside = (
     <aside className={cn('flex h-full w-full flex-col overflow-hidden', isWide && !treePinned && 'hidden')}>
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border-subtle px-3">
@@ -1266,9 +1284,8 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     </>
   )
 
-  return (
-    <div ref={artifactPaneRef} className="flex h-full min-h-0 flex-col overflow-hidden text-card-foreground">
-      {paneHeader}
+  const populatedContent = (
+    <>
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {isSplit ? (
           // Swapping panel order inside a live group loops the layout, so a position change remounts it.
@@ -1306,6 +1323,36 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
           void handleReloadAfterConflict()
         }}
       />
-    </div>
+    </>
+  )
+
+  const isEmpty = !workspacePath && !overlaySelection
+  return (
+    <CommandFocusScope rootRef={paneRootRef} context={ARTIFACT_PANE_SCOPE_CONTEXT}>
+      <ArtifactPaneTabShortcuts
+        hasActiveTab={Boolean(activeTab)}
+        canCloseOthers={Boolean(onRetainFileTab && activeTab && fileTabs.length > 1)}
+        canCloseAll={Boolean(onRetainFileTab && fileTabs.length > 0)}
+        onCloseFile={onPreviewClose}
+        onCloseOtherFiles={() => {
+          if (activeTab) onRetainFileTab?.(activeTab)
+        }}
+        onCloseAllFiles={() => onRetainFileTab?.(null)}
+      />
+      <div
+        ref={paneRootRef}
+        className={cn('flex h-full min-h-0 flex-col overflow-hidden text-card-foreground', isEmpty && 'bg-card')}>
+        {paneHeader}
+        {isEmpty ? (
+          <EmptyState
+            icon={Sparkles}
+            title={t('agent.preview_pane.empty.title')}
+            description={t('agent.preview_pane.empty.description')}
+          />
+        ) : (
+          populatedContent
+        )}
+      </div>
+    </CommandFocusScope>
   )
 }

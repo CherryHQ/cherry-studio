@@ -76,6 +76,15 @@ registered scope and combines its context with parent and root values. It
 matches the shortcut and handler together, then executes that same candidate.
 Changing focus does not require a React state update before the next keypress.
 
+For a cross-document key replay dispatched directly on `window` with no
+elements in its composed path, the dispatcher walks the connected host HTML
+target's `parentElement` chain to the nearest registered root. If the path
+matches no registered scope and the event targets `document`, `document.body`
+or `document.documentElement` while a connected `<webview>` or `<iframe>` has
+focus, the dispatcher walks from that focused element through its ancestors.
+Both lookups apply the same inactive-scope and keyboard-boundary rules as the
+ordinary path, with the active keyboard boundary or window root as the fallback.
+
 The scope provider notifies subscribers when its activation or context values
 change. Passing a new context object with the same values does
 not publish another version. Handler and context-key registrations notify
