@@ -2287,3 +2287,80 @@ describe('listModels — Command Code advertised routes', () => {
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })
+
+describe('listModels — Fluence advertised protocols', () => {
+  const provider = makeProvider({
+    id: 'fluence',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://api.fluence.cloud/v1',
+        modelsApiUrls: { default: 'https://api.fluence.cloud/v1/models' }
+      }
+    }
+  })
+
+  it('keeps only the entries that serve Chat Completions from a mixed-protocol response', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'fluence/coder', name: 'Coder', protocols: ['chat/completions', 'responses', 'messages'] },
+          { id: 'openai/gpt-5.5', name: 'GPT-5.5', protocols: ['responses'] },
+          { id: 'anthropic/claude-sonnet-5', name: 'Claude Sonnet 5', protocols: ['messages'] },
+          { id: 'deepseek/deepseek-v4', name: 'DeepSeek V4', protocols: ['chat/completions', 'messages'] },
+          { id: 'legacy/path-form', protocols: ['/v1/chat/completions'] },
+          { id: 'future/unknown', protocols: ['realtime'] },
+          { id: 'empty-protocols', protocols: [] },
+          { id: 'no-protocols', name: 'No protocols' },
+          { id: 'null-protocols', protocols: null }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models.map((m) => m.apiModelId)).toEqual([
+      'fluence/coder',
+      'deepseek/deepseek-v4',
+      'legacy/path-form',
+      'no-protocols',
+      'null-protocols'
+    ])
+    expect(models[0]).toMatchObject({ apiModelId: 'fluence/coder', name: 'Coder' })
+  })
+
+  it('skips malformed rows instead of failing discovery for the valid ones', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'fluence/coder', protocols: ['chat/completions'] },
+          { name: 'Missing id', protocols: ['chat/completions'] },
+          { id: 42, protocols: ['chat/completions'] },
+          { id: 'bad-protocols', protocols: 'chat/completions' },
+          null,
+          'not-an-object',
+          { id: 'deepseek/deepseek-v4', protocols: ['chat/completions'] }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models.map((m) => m.apiModelId)).toEqual(['fluence/coder', 'deepseek/deepseek-v4'])
+  })
+
+  it('uses the configured models URL, credentials and abort signal', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'm', protocols: ['chat/completions'] }] } })
+    const signal = new AbortController().signal
+    await listModels(
+      makeProvider({
+        ...provider,
+        id: 'fluence-copy',
+        presetProviderId: 'fluence',
+        settings: { extraHeaders: { 'X-Custom': 'keep' } }
+      }),
+      signal
+    )
+    const request = aiSdkGetFromApiMock.mock.calls[0][0]
+    expect(request.url).toBe('https://api.fluence.cloud/v1/models')
+    expect(request.abortSignal).toBe(signal)
+    expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
+    expect(new Headers(request.headers).get('x-custom')).toBe('keep')
+  })
+})

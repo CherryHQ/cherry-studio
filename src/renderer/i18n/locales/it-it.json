@@ -3991,6 +3991,7 @@
   "provider.doc2x": "Doc2X",
   "provider.doubao": "Volcengine",
   "provider.fireworks": "Fireworks",
+  "provider.fluence": "Fluence",
   "provider.gemini": "Gemini",
   "provider.gitee-ai": "Gitee AI",
   "provider.github": "GitHub Models",

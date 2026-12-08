@@ -67,6 +67,8 @@ import {
   AnthropicModelsResponseSchema,
   CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
+  FluenceModelSchema,
+  FluenceModelsResponseSchema,
   GeminiModelsResponseSchema,
   LMStudioModelsResponseSchema,
   NewApiModelsResponseSchema,
@@ -1130,6 +1132,45 @@ const poeFetcher: ModelFetcher = {
   }
 }
 
+// Fluence lists Chat Completions, Responses and Anthropic Messages models in one
+// catalog and names each entry's protocols (`chat/completions`, `responses`,
+// `messages`). The provider is registered on Chat Completions only, so keep the
+// entries that serve it. An entry whose `protocols` field is absent or null keeps
+// the chat default; an explicit list, even an empty one, must include Chat Completions.
+function isFluenceChatCompletionsProtocol(protocol: string): boolean {
+  const normalized = protocol
+    .trim()
+    .toLowerCase()
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/^v1\//, '')
+  return normalized === 'chat/completions' || normalized === 'chat_completions' || normalized === 'chat-completions'
+}
+
+const fluenceFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.fluence),
+  fetch: async (provider, signal) => {
+    const modelsUrl =
+      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
+      `${formatApiHost(getBaseUrl(provider))}/models`
+    const response = await getFromApi({
+      url: modelsUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: FluenceModelsResponseSchema,
+      abortSignal: signal
+    })
+    const rows = response.data.flatMap((row) => {
+      const parsed = FluenceModelSchema.safeParse(row)
+      return parsed.success ? [parsed.data] : []
+    })
+    return listing(
+      dedup(
+        rows.filter((m) => m.protocols === undefined || m.protocols.some(isFluenceChatCompletionsProtocol)),
+        (m) => m.id
+      ).map((m) => toModel(m.id, provider, { name: m.name || m.id, ownedBy: m.owned_by }))
+    )
+  }
+}
+
 const openAICompatibleFetcher: ModelFetcher = {
   match: () => true,
   fetch: (provider, signal) => listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal)
@@ -1321,6 +1362,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  fluenceFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 
