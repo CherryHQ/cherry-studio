@@ -86,9 +86,9 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 
 ### 5. 对 Git 与 GitHub 插件的影响
 
-`plugins/vcs` 注册一个 `worktree` provisioner，而不是在 `session.create.before` 中创建 worktree，也不再为这一选择贡献 `agent.session.createOptions`。它的 `release` 实现现有 **Remove Worktree** 的安全规则（工作区有改动和 `ahead > 0` 作为风险，确认后才使用 `--force`）。它的状态（仓库、分支、基准引用）直接作为 provisioner 状态存储在对应 `workspace_environment` 实体下该插件的 ID 名下，因此 worktree 无需单独的 Session 绑定。
+`plugins/vcs` 注册一个 `worktree` provisioner，而不是在 `session.create.before` 中创建 worktree，也不再为这一选择贡献 `agent.session.createOptions`。它的 `release` 实现现有 **Remove Worktree** 的安全规则，且仅删除本地 worktree（绝不删除远端分支）：零未提交改动（`dirtyCount === 0`，排除 `node_modules/`/`dist/` 等被 `.gitignore` 忽略的构建产物）且零未推送提交（`ahead === 0`，即已推送至上游/远端或已合并）的干净 worktree 在批量清理扫描中属于无风险，而任何未提交改动或 `ahead > 0` 都会作为风险报告（确认后才使用 `--force`）。托管 worktree 的供给与身份状态（`repoRoot`、`commonDir`、`branch`、`baseRef`、`branchCreatedByCherry`）作为 provisioner 状态存储在对应 `workspace_environment` 实体（`agent.workspace.provisioner`）下该插件的 ID 名下，因此 worktree 身份无需重复的 Session 绑定。
 
-Worktree 存放在 `ctx.paths.data/worktrees` 下，Git 使用来自 `ctx.system.shellEnv()` 的环境变量与 `ctx.system.findExecutable('git')` 解析的可执行文件运行，使 GUI 启动也能拿到用户登录 shell 的 `PATH`。它们是 `ServerPluginContext` 上的首批文件系统与系统能力；持久化 Spec 将其推迟到有真实消费者时落地，本 provisioner 即为该消费者。非 worktree 的 Git Session 仍照旧通过 `ctx.storage.entity` 写入绑定。
+Worktree 存放在 `ctx.paths.data/worktrees` 下，Git 使用来自 `ctx.system.shellEnv()` 的环境变量与 `ctx.system.findExecutable('git')` 解析的可执行文件运行，使 GUI 启动也能拿到用户登录 shell 的 `PATH`。它们是 `ServerPluginContext` 上的首批文件系统与系统能力；持久化 Spec 将其推迟到有真实消费者时落地，本 provisioner 即为该消费者。用户选择的 `targetBranch` 覆盖值（同时覆盖 worktree 与非 worktree Git Session）以及非 worktree Git 绑定仍存放在会话级实体状态（`ctx.storage.entity`）中。
 
 ## Alternatives considered
 
