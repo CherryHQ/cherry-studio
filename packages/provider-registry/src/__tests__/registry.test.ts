@@ -49,6 +49,31 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Atlara as an OpenAI-compatible provider that lists models at runtime', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('atlara')
+
+    expect(provider).toMatchObject({
+      name: 'Atlara',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.atlara.ai',
+          reasoningFormat: { type: 'openai-chat' }
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://cloud.atlara.ai',
+          docs: 'https://cloud.atlara.ai/docs',
+          official: 'https://atlara.ai'
+        }
+      }
+    })
+    expect(provider?.authOptional).not.toBe(true)
+  })
+
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
     const provider = createRegistry(bundledCatalog).findProvider('rapid-mlx')
 

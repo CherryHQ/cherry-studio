@@ -21,6 +21,7 @@ export const PROVIDER_ICON_LOADERS = {
   allenai: () => import('./allenai').then(({ AllenaiIcon }) => AllenaiIcon),
   'ant-afu': () => import('./ant-afu/ant-afu').then(({ AntAfuIcon }) => AntAfuIcon),
   anthropic: () => import('./anthropic').then(({ AnthropicIcon }) => AnthropicIcon),
+  atlara: () => import('./atlara/atlara').then(({ AtlaraIcon }) => AtlaraIcon),
   application: () => import('./application').then(({ ApplicationIcon }) => ApplicationIcon),
   'arcee-ai': () => import('./arcee-ai').then(({ ArceeAiIcon }) => ArceeAiIcon),
   'aws-bedrock': () => import('./aws-bedrock').then(({ AwsBedrockIcon }) => AwsBedrockIcon),
