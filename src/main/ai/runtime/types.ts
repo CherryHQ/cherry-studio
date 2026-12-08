@@ -119,6 +119,11 @@ export interface AgentRuntimeConnectInput {
    * the later `steer-boundary` confirms placement without creating another execution.
    */
   onSteerInjected?: (inputIds: readonly string[]) => void
+  /**
+   * Host-owned retry of another connection's failed close that blocks this connect, so the host's close
+   * bookkeeping for `sessionId` and its close deadline apply.
+   */
+  retryClose?: (connection: AgentRuntimeConnection, sessionId: string) => Promise<void>
 }
 
 export interface LocalRuntimeConnectInput extends AgentRuntimeConnectInput {

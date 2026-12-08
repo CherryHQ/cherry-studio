@@ -109,7 +109,7 @@ import { prepareClaudeBranch } from '../claudeCode/claudeContext'
 import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
 import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
-import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import type { AgentRuntimeConnection, AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
 import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
@@ -3580,9 +3580,12 @@ describe('desktop Pi Durable connection', () => {
       throw new Error('release failed')
     })
     const closing = expect(parent.connection.close()).rejects.toThrow('release failed')
-    input = { ...input, sessionId: forkId }
+    const parentSessionId = input.sessionId
+    const retryClose = vi.fn(async (connection: AgentRuntimeConnection) => connection.close())
+    input = { ...input, sessionId: forkId, retryClose }
     const child = await connect()
     await closing
+    expect(retryClose).toHaveBeenLastCalledWith(parent.connection, parentSessionId)
 
     setScript([assistantReply('fork answer')])
     await child.connection.send({ message: message('fork followup') })

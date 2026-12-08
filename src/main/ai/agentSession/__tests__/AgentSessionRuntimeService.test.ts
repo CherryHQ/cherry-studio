@@ -4843,6 +4843,80 @@ describe('AgentSessionRuntimeService', () => {
     await expect(service.drainInFlight({ timeoutMs: 1_000 })).resolves.toEqual({ stragglerIds: [] })
   })
 
+  const closeFailedParent = async (close: ReturnType<typeof vi.fn>) => {
+    const fork = { ...createAsyncQueue<any>(), send: vi.fn() }
+    const parent = { close, send: vi.fn(), events: [] } as unknown as AgentRuntimeConnection
+    runtimeDriverRegistry.register({
+      type: 'pi-durable',
+      connect: vi.fn().mockImplementation(async (input: AgentRuntimeConnectInput) => {
+        await input.retryClose!(parent, 'session-1')
+        return fork
+      }),
+      validateSession: vi.fn()
+    })
+    const service = new AgentSessionRuntimeService()
+    ;(service as any).failedClosures.set('session-1', new Set([parent]))
+    expect(() => service.assertSessionEditable('session-1')).toThrow('close_failed')
+    const handle = service.beginTurn({
+      ...baseTurnInput,
+      sessionId: 'session-2',
+      topicId: 'agent-session:session-2',
+      agentType: 'pi-durable',
+      assistantMessageId: 'assistant-2',
+      userMessage: userMessage('user-2')
+    })
+    const reader = openChunkStream(service, {
+      sessionId: 'session-2',
+      turnId: handle.turnId,
+      signal: new AbortController().signal
+    }).getReader()
+    await reader.read()
+    return { service, fork, reader }
+  }
+
+  // Catches a fork reopening the shared Pi Durable store while its parent stays close_failed.
+  it("clears the parent's failed close once a fork's connect retries it", async () => {
+    vi.useFakeTimers()
+    try {
+      const close = vi.fn().mockResolvedValue(undefined)
+      const { service, fork } = await closeFailedParent(close)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(fork.send).toHaveBeenCalled()
+      expect(close).toHaveBeenCalledOnce()
+      expect(() => service.assertSessionEditable('session-1')).not.toThrow()
+      const closing = service.closeSession('session-2')
+      await vi.advanceTimersByTimeAsync(0)
+      await closing
+      const draining = service.drainInFlight({ timeoutMs: 1_000 })
+      await vi.advanceTimersByTimeAsync(0)
+      await expect(draining).resolves.toEqual({ stragglerIds: [] })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Catches a fork's connect and teardown waiting forever on its parent's stalled close retry.
+  it("settles a fork's connect and teardown at the close deadline while its parent's close retry stalls", async () => {
+    vi.useFakeTimers()
+    try {
+      const close = vi.fn().mockReturnValue(new Promise(() => {}))
+      const { service, fork, reader } = await closeFailedParent(close)
+      const refused = expect(reader.read()).rejects.toThrow('close_failed')
+      await vi.advanceTimersByTimeAsync(20_001)
+      await refused
+
+      expect(fork.send).not.toHaveBeenCalled()
+      expect(() => service.assertSessionEditable('session-1')).toThrow('close_failed')
+      const closing = service.closeSession('session-2')
+      await vi.advanceTimersByTimeAsync(0)
+      await closing
+      expect(service.inspect('session-2')).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('blocks history rewrites after the close deadline and allows them once native teardown completes', async () => {
     vi.useFakeTimers()
     const activities = new Set<symbol>()
@@ -6117,6 +6191,7 @@ describe('AgentSessionRuntimeService', () => {
         nativeSessionId: undefined,
         branchHead: 'assistant-1',
         onSteerInjected: expect.any(Function),
+        retryClose: expect.any(Function),
         trace: {
           topicId: 'agent-session:session-1',
           traceId: 'a'.repeat(32),
@@ -6233,6 +6308,7 @@ describe('AgentSessionRuntimeService', () => {
         nativeSessionId: undefined,
         branchHead: 'assistant-1',
         onSteerInjected: expect.any(Function),
+        retryClose: expect.any(Function),
         trace: {
           topicId: 'agent-session:session-1',
           traceId: 'a'.repeat(32),

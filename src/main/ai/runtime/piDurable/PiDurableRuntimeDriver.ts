@@ -281,9 +281,10 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       )
       if (!('retryClose' in opened)) return opened
       const { retryClose } = opened
+      const close = () => (input.retryClose ? input.retryClose(retryClose, retryClose.sessionId) : retryClose.close())
       // Release queues on this store, so retry outside it. The first call can join the release that just
       // failed; the second one is the retry.
-      await retryClose.close().catch(() => retryClose.close())
+      await close().catch(() => close())
     }
   }
 

@@ -103,6 +103,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return this.context?.id
   }
 
+  get sessionId(): string {
+    return this.input.sessionId
+  }
+
   get isClosing(): boolean {
     return this.closing
   }

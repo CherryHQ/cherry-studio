@@ -2827,7 +2827,8 @@ export class AgentSessionRuntimeService extends BaseService {
       trace: this.sessionTraceContext(entry, target.modelId),
       nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
       branchHead: entry.branchHead,
-      ...this.inputCallbacks(entry, attemptId)
+      ...this.inputCallbacks(entry, attemptId),
+      retryClose: (connection, sessionId) => this.closeRuntimeConnection(connection, sessionId, true)
     }
     const connection = await driver.connect(request).catch((error: unknown) => {
       if (error instanceof LocalAgentSessionRestoreError)
