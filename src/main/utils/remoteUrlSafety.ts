@@ -19,6 +19,8 @@ export type ResolveRemoteFetchUrlOptions = {
   readonly configuredApiHost?: string
   /** Skip local/private address rejection, from the `app.fetch.allow_private_network` preference. */
   readonly allowPrivateNetwork?: boolean
+  /** Reject when DNS returns any blocked address alongside public ones (for non-pinned consumers like Chromium). */
+  readonly rejectMixedPrivateAddresses?: boolean
 }
 
 const BLOCKED_HOSTNAMES = new Set(['localhost', 'localhost.'])
@@ -272,7 +274,12 @@ export async function resolveRemoteFetchUrl(
   }
 
   const safeUrl = parsedUrl.toString()
-  const address = await resolveRemoteFetchAddress(parsedUrl, options.signal, allowPrivateNetwork)
+  const address = await resolveRemoteFetchAddress(
+    parsedUrl,
+    options.signal,
+    allowPrivateNetwork,
+    options.rejectMixedPrivateAddresses === true
+  )
 
   return { url: safeUrl, address }
 }
@@ -280,7 +287,8 @@ export async function resolveRemoteFetchUrl(
 async function resolveRemoteFetchAddress(
   parsedUrl: URL,
   signal: AbortSignal | undefined,
-  allowPrivateNetwork: boolean
+  allowPrivateNetwork: boolean,
+  rejectMixedPrivateAddresses: boolean
 ): Promise<RemoteFetchAddress> {
   throwIfAborted(signal)
 
@@ -290,6 +298,15 @@ async function resolveRemoteFetchAddress(
   }
 
   const addresses = await raceWithAbort(lookup(normalizeHostname(parsedUrl.hostname), { all: true }), signal)
+
+  if (!allowPrivateNetwork && rejectMixedPrivateAddresses) {
+    const blocked = addresses.find((address) => isBlockedIpHostname(address.address))
+    if (blocked) {
+      throw new Error(
+        `Unsafe remote url: DNS resolved to local or private address (${parsedUrl.hostname} -> ${blocked.address})`
+      )
+    }
+  }
 
   // The connection is pinned to the address returned here, so a rejected answer only has to be
   // skipped rather than fail the whole hostname.

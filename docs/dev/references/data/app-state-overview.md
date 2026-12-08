@@ -89,6 +89,7 @@ Every key currently in `app_state`. Add a row when introducing a key.
 | `conversation-import:session:<sessionId>` | `importedSessionHistory` | `{ version: 1, metadata: { source, originalSessionId }, initialization?: { nativeSessionId, status, messageCount } }` | Required import identity and retry state; never disposable. |
 | `conversation-import:message:<sessionId>:<messageId>` | `importedSessionHistory` | `{ source, sourceOrder, isSetup?: true }` | Backup-retained message provenance. The optional flag identifies source-generated setup, including user-role setup. The transcript keeps historical tool activity visible. Database reads use the existing primary key. |
 | `agentSession:toolMediaBackfill` | `ai/agentSession` (`toolMediaBackfillJobHandler`) | `{ version: number, scanCursor?: string \| null, pendingFailures?: Array<{ messageId: string, sessionId: string, attempts: number }> }` | One-shot startup backfill that externalizes legacy inline tool media to `*_ref`. A present `scanCursor` resumes an interrupted scan; `pendingFailures` retries only failed messages (bounded attempts); bare `{ version: 1 }` records completion. |
+| `browserHistory:nativeMigration` | `BrowserHistoryService` | `{ migrated: boolean }` | Atomic reconciliation marker recording whether SQLite `browser_visit` rows have been confirmed migrated into native `session.history`. Reset inside `withWriteTx()` on degraded SQLite writes (`record()`, `importVisits()`) and updated atomically on `clear()`. |
 
 ## Related Source Code
 

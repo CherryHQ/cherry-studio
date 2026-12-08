@@ -4,6 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 
 import { session, WebContentsView } from 'electron'
 
+import { application } from '@application'
 import { browserHistoryService, type BrowserVisitInput } from '@data/services/BrowserHistoryService'
 import type { BrowserImportOptions, BrowserImportReason, BrowserImportResult } from '@shared/ipc/schemas/browserImport'
 import { normalizeBrowserUrl } from '@shared/utils/browserUrl'
@@ -164,6 +165,14 @@ export async function importBrowserData(
       if (options.localStorage) result.localStorage.unsupported = true
       if (options.history) {
         const iconPages = new Map<string, string>()
+        let historyBridge:
+          | { isNativeActive: boolean; importVisits: (visits: BrowserVisitInput[]) => Promise<number> }
+          | undefined
+        try {
+          historyBridge = application.get('BrowserSessionService').history
+        } catch {
+          // Allow standalone importBrowserData unit tests without BrowserSessionService registered
+        }
         if (!profile.historyFile) result.history.unsupported = true
         else
           try {
@@ -173,8 +182,11 @@ export async function importBrowserData(
                   ? "SELECT v.id, p.url, COALESCE(p.title, '') AS title, CAST(v.visit_date / 1000 AS INTEGER) AS visitedAt FROM moz_historyvisits v JOIN moz_places p ON v.place_id = p.id ORDER BY v.visit_date DESC, v.id DESC"
                   : "SELECT v.id, u.url, COALESCE(u.title, '') AS title, CAST(v.visit_time / 1000 - 11644473600000 AS INTEGER) AS visitedAt FROM visits v JOIN urls u ON v.url = u.id ORDER BY v.visit_time DESC, v.id DESC"
               let batch: BrowserVisitInput[] = []
-              const flush = () => {
-                const imported = browserHistoryService.importVisits(batch)
+              const flush = async () => {
+                if (!batch.length) return
+                const imported = historyBridge?.isNativeActive
+                  ? await historyBridge.importVisits(batch)
+                  : browserHistoryService.importVisits(batch)
                 result.history.imported += imported
                 result.history.skipped += batch.length - imported
                 batch = []
@@ -185,7 +197,7 @@ export async function importBrowserData(
                 .iterate()) {
                 signal.throwIfAborted()
                 if (++count % 500 === 0) {
-                  flush()
+                  await flush()
                   await setImmediate()
                 }
                 try {
@@ -209,7 +221,7 @@ export async function importBrowserData(
                   result.history.skipped++
                 }
               }
-              flush()
+              await flush()
             })
           } catch {
             signal.throwIfAborted()

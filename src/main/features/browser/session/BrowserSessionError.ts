@@ -16,7 +16,10 @@ export class BrowserSessionError extends Error {
       | 'not_allowed'
       | 'budget_exceeded'
       | 'not_found'
-      | 'occluded',
+      | 'occluded'
+      | 'unsafe_page'
+      | 'download_blocked'
+      | 'approval_required',
     readonly dialog?: BrowserDialog
   ) {
     super(code)
