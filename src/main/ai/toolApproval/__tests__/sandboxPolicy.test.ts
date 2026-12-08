@@ -74,6 +74,21 @@ describe('resolveSandbox', () => {
     ])
   })
 
+  it('keeps a PATH entry naming home or an ancestor searchable but never readable', async () => {
+    const resolved = await resolveSandbox(
+      {},
+      { ...session, path: [`${home}/`, '/Users', '/', `${home}/.local/bin`, '/usr/bin'].join(path.delimiter) }
+    )
+
+    expect(resolved?.trustedPath).toBe(
+      [`${home}/`, '/Users', '/', `${home}/.local/bin`, '/usr/bin'].join(path.delimiter)
+    )
+    expect(resolved?.policy.readablePaths).toContain(`${home}/.local/bin`)
+    expect(resolved?.policy.readablePaths).not.toEqual(expect.arrayContaining([home]))
+    expect(resolved?.policy.readablePaths).not.toContain('/Users')
+    expect(resolved?.policy.readablePaths).not.toContain('/')
+  })
+
   it.each([
     ['the home directory', '~'],
     ['the home directory by absolute path', '/Users/probe/'],

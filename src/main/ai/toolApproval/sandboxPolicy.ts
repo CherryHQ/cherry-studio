@@ -83,7 +83,11 @@ export async function resolveSandbox(
     ...session.sessionPaths,
     ...writablePaths,
     session.logsDir,
-    ...trustedPath.split(path.delimiter).filter(Boolean),
+    // A login PATH may list the home directory itself; it stays searchable but never becomes a read grant.
+    ...trustedPath
+      .split(path.delimiter)
+      .map((entry) => expandHome(entry, homeDir))
+      .filter((entry): entry is string => entry !== undefined && !containsHome(entry, homeDir)),
     ...GIT_CONFIG_FILES.map((file) => path.posix.join(homeDir, file)),
     ...(overlay.readablePaths ?? [])
       .map((entry) => expandHome(entry, homeDir))

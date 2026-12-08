@@ -44,7 +44,7 @@ const none = { read: false, write: false, network: false }
 const readOnly = { read: true, write: false, network: false }
 const readWrite = { read: true, write: true, network: false }
 
-const cases: { name: string; overlay: SandboxOverlay; probes: Record<string, Answer> }[] = [
+const cases: { name: string; overlay: SandboxOverlay; pathHasHome?: boolean; probes: Record<string, Answer> }[] = [
   {
     name: 'an empty overlay',
     overlay: {},
@@ -73,6 +73,17 @@ const cases: { name: string; overlay: SandboxOverlay; probes: Record<string, Ans
       'docs/readme.md': readOnly,
       'relative/file': none
     }
+  },
+  {
+    name: 'a login PATH that lists the home directory itself',
+    overlay: {},
+    pathHasHome: true,
+    probes: {
+      '.ssh/id_ed25519': none,
+      'notes.txt': none,
+      '.local/bin/tool': readOnly,
+      'work/src/index.ts': readWrite
+    }
   }
 ]
 
@@ -94,12 +105,16 @@ describe('shared sandbox policy table', () => {
   })
 
   describe.each(Object.entries(adapters))('%s', (_name, adapter) => {
-    it.each(cases)('matches every probe for $name', async ({ overlay, probes }) => {
+    it.each(cases)('matches every probe for $name', async ({ overlay, pathHasHome, probes }) => {
       const resolved = await resolveSandbox(overlay, {
         homeDir: home,
         sessionPaths,
         logsDir: path.join(home, 'logs'),
-        path: [path.join(home, 'work', 'node_modules', '.bin'), path.join(home, '.local', 'bin')].join(path.delimiter)
+        path: [
+          ...(pathHasHome ? [home] : []),
+          path.join(home, 'work', 'node_modules', '.bin'),
+          path.join(home, '.local', 'bin')
+        ].join(path.delimiter)
       })
       const answer = adapter(resolved!.policy, home, sessionPaths)
 
