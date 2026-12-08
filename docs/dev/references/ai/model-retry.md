@@ -19,7 +19,7 @@ backoff — `TimeoutError`s are deliberately not retried, see below) retry the
 order. Retry happens at the model layer — below the agent loop, so tool state
 and hook composition are untouched.
 
-### Output token limits
+### Request repair
 
 Chat and trusted desktop Work requests recover when the provider rejects the
 SDK-managed output budget with a recognized HTTP 400 or 422 before any content.
@@ -32,6 +32,18 @@ retain their no-retry policy. The reduction applies to the current model call.
 After key failover, the replacement credential shares its attempt count across
 budget reduction and transient retry. Pre-content stream errors use the options
 that opened the failing stream, including any preceding reduction.
+
+For Chat Completions, a compatible host can reject the optional
+`stream_options.include_usage` field. Chat and trusted desktop Work calls
+retry once without `stream_options` when the serialized request contained the
+field and the provider explicitly rejects it with HTTP 400. The repair shares
+the model attempt budget. Usage reporting can be absent on the repaired
+response. If the endpoint explicitly sets `streamOptions: false`, the first
+request already omits the field.
+
+Authenticated Claude Code Responses requests can repair an explicit HTTP 400
+rejection of the `developer` role once on the same model and credential. See
+[the gateway's instruction placement rules](../api-gateway/README.md#streaming-response-commitment).
 
 ```text
 AiService.streamText/generateText
@@ -84,6 +96,8 @@ in `buildAgentParams`, closed over that model). So for each configured fallback
    `resolveLanguageModel(providerId, settings, modelId, plugins)` (the `plugins`
    arg applies the fallback's own middleware), and lifts its own
    sampling/`providerOptions`/`headers` as a per-fallback call-option override.
+   Fields omitted by the fallback are cleared before its adapter runs so it
+   cannot inherit the primary model’s custom sampling or provider options.
 4. A deleted provider/model (`NOT_FOUND`) is logged + skipped. Abort,
    configuration, authentication, plugin, and other unexpected errors propagate
    instead of being silently converted into "no fallback".
@@ -191,7 +205,7 @@ per-batch retry handles residual 429s. The degrade-to-vector-results fallback in
 
 ## Interaction with other retry knobs
 
-Pi and Pi Durable internal object requests reuse `createRetryableWrap` through the
+Pi Durable internal object requests reuse `createRetryableWrap` through the
 caller-owned single-step path. `RuntimeExecutor.streamText` / `generateText` apply the
 wrapper after provider middleware. An explicit request count enables three retries,
 independently of the chat retry toggle and count; backoff uses `chat.retry.backoff_enabled`.
@@ -201,8 +215,7 @@ disabled. The AI SDK integration sets the retry budget and backoff for recognize
 in Pi Durable, including failures after content has been forwarded. Pi Durable persists the plan
 and resumes the generation at the scheduled time. See
 [Pi Durable model recovery](../../../../src/main/ai/runtime/piDurable/README.md).
-An explicit zero keeps HTTP gateway requests outside the wrapper. See the
-[Pi model request contract](../../../../src/main/ai/runtime/pi/README.md#model-requests).
+An explicit zero keeps HTTP gateway requests outside the wrapper.
 
 - **AI SDK `maxRetries`** is set to `0` when ai-retry owns retries or API-key
   failover. A route guard on its own preserves an explicit SDK retry budget.

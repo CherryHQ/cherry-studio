@@ -18,6 +18,8 @@ Agent 输入框目前把大多数斜杠命令作为普通聊天输入发送。ru
 
 本地命令结果通过操作反馈呈现。命令启动模型工作时，在所选分支保留真实回复及其运行生命周期，无需为命令调用新增用户消息。重新打开会话后仍能查看回复，Cherry 的会话投影排除原生命令回显。原生记录的保留方式由 harness 协议决定。
 
+带具体任务的已识别 `/plan` 按普通用户消息处理，并保留输入原文。裸 `/plan` 及 Codex `/plan off` 等已声明的控制参数走命令分发。输入框以本地化名称显示规划操作，补全时插入原生命令。空会话拒绝 `/compact`，显示提示并保留草稿。
+
 保留已确认的原生上下文切换，包括在会话的同一位置连续重置。上下文边界可以承载原生绑定标识，无需保存命令原文或生成虚构回复。
 
 复用 Agent 输入框的快捷面板，补全草稿开头的命令名。命令可以在会话目录中声明结构化的 `subcommands` 列表。准确匹配命令名后，用目录条目补全第一个参数，开始输入后续自由文本参数时结束子命令补全。命令所属的 runtime 提供候选。Pi 和 Pi Durable 提供各自能解析的目标操作，Codex 提供自己的目标操作和 `/plan off`。原生目录没有结构化候选时，仍可补全命令名。
@@ -28,13 +30,17 @@ Agent 输入框目前把大多数斜杠命令作为普通聊天输入发送。ru
 
 Pi 和 Pi Durable 也从会话可用的托管与工作区 Skill 中提供 `/skill:<name>` 补全，沿用现有 Skill 生效规则。Cursor 为其文档列出的用户和项目 Skill 目录提供相同语法。Cherry 从 Skill 描述文件读取候选名称和说明，再请 Cursor agent 按现有工具权限读取选中的描述文件。Cursor SDK 没有公开原生 Skill 发现和调用能力。ACP 命令目录仍由各 harness 提供。
 
-提交 Skill 命令时会根据所选会话重新验证候选。Runtime 通过现有斜杠命令分发，以 Skill 引用和可选参数启动模型回合。Cherry 保留助理回复，调用原文不进入会话历史和输入召回。
+提交 `/skill:<name>` 会创建一条普通用户消息，输入历史保留原文。Pi、Pi Durable 和 Cursor 在提交给模型时按当前会话解析 Skill，并传入描述文件引用和参数。Skill 不可用时，模型收到原始用户文本。
+
+Antigravity 在同一个 ACP 目录中以 `/<name>` 发布 Skill 和控制命令。其 adapter 将已确认的原生控制命令保留在命令链路，并将其余条目标记为普通消息。Main 核对当前目录条目和连接后返回发送路径，Cherry 保存用户原文并交由 Antigravity 原生展开。
+
+Runtime 目录从 harness 元数据、独立 Skill 目录或保留的原生语法确认 Skill 条目。在快捷面板选中 Skill 时，候选使用 Skill 图标，输入框插入以原生调用为提交文本的 token。草稿保留原生 Skill 标识，无需绑定 Cherry 托管的 Skill。Main 将确认的 Skill 按普通用户消息接收。没有 Skill 标识的条目继续走命令分发。 每个本地预设都声明 Skill 来源和调用形式，或记录目录不可用的原因。OpenCode 和 Amp 根据原生 Skill 目录提供 `/skill:<name>`，并在普通消息轮次中通过运行时的 Skill 工具加载选中的条目。
 
 Runtime 包通过统一契约声明如何发现和执行命令。各包提供原生命令元数据，并声明自身支持的离线查询、实时推送或实时查询方式。Pi 和 Pi Durable 与 goal 解析器共用元数据，通用 ACP adapter 共用协议中的命令推送。Main 解析当前连接、分支和允许使用的 Skill 来源。离线目录接收显式的工作区和 Skill 输入。原生推送和查询结果更新当前连接的目录，Composer 和 Channel 帮助读取已发布的快照时无需启动 runtime。
 
 Composer 在草稿中保留已选中或已识别命令的标识。目录变化或命令被移除时，草稿仍可保留。Main 在分发前校验命令标识、会话以及当前分支或连接。
 
-Main 统一协调命令执行。Runtime 回执确认本地命令已处理，或确认 runtime 已接收提交。实际模型回复和回合结束继续通过 runtime 事件传递。Cursor SDK 接收回合后 Composer 即可继续编辑，runtime 继续观察该回合。Pi 的连接和目录共用 Skill 来源解析，Cursor 自己负责兼容发现。
+Main 统一协调命令执行。Runtime 回执确认本地命令已处理，或确认 runtime 已接收提交。实际模型回复和回合结束继续通过 runtime 事件传递。Pi 的连接和目录共用 Skill 来源解析，Cursor 自己负责兼容发现。
 
 ## 备选方案
 
@@ -55,13 +61,19 @@ Main 统一协调命令执行。Runtime 回执确认本地命令已处理，或�
 
 - AC9 — 打开或切回普通 Claude 或 Codex 会话时，界面从当前连接更新命令说明。切回 Codex 后可以看到更新后的 Skill 元数据。浏览只读历史或非活跃标签时不会为此打开连接。（verification: renderer, Main and native catalog — implementation owner）
 
-- AC10 — Pi 和 Pi Durable 补全会话可用的 Skill 名称和说明。Cursor 补全受支持目录里的用户和项目 Skill。选择候选只修改草稿。提交已知 Skill 命令时，runtime 收到选中的描述文件和参数，Cherry 保留真实回复且没有命令消息或 ↑ 召回记录。补全后被移除的 Skill 提交时会被拒绝，草稿保留。（verification: catalog, runtime, and renderer — implementation owner）
+- AC10 — Pi 和 Pi Durable 补全会话可用的 Skill 名称和说明。Cursor 补全受支持目录里的用户和项目 Skill。选择候选只修改草稿。提交 Skill 会保存用户消息和 ↑ 召回记录。模型收到当前描述文件引用和参数。提交时如果 Skill 不可用，模型收到原始用户文本。（verification: catalog, runtime, and renderer — implementation owner）
 
 - AC11 — 读取命令快照时，包括 Channel 帮助，空闲或断开的 runtime 保持关闭。显式激活支持实时目录的 driver 时更新目录，已退役连接的延迟结果会被丢弃。（verification: Main and renderer — implementation owner）
 - AC12 — 目录更新后，已选中或已识别的命令仍按命令处理。发送已失效命令会保留草稿，不写入普通聊天输入。从未识别为命令的斜杠路径仍可作为文本发送。（verification: renderer and Main — implementation owner）
-- AC13 — Cursor SDK 接收 Skill 回合后，Composer 可继续编辑。后续模型输出和结束状态仍走现有 runtime 事件。（verification: runtime and renderer — implementation owner）
+- AC13 — Skill 回复走普通消息结算。若追问已排队且首条回复被截断，首条回复保留输出超限错误，追问收到独立回复。（verification: runtime and renderer — implementation owner）
 
 - AC14 — 通过 runtime 包的导出即可发现命令和分发本地命令，所需参数由宿主提供。Runtime 包可脱离 Cherry 会话实体使用，Main 消费现有 harness 包中的能力声明。（verification: package contract, Main integration, and renderer — implementation owner）
+
+- AC15 — 手输或补全 Antigravity ACP Skill 调用均只创建一条用户消息并发送一次原文。重开会话后保留用户消息及其回复。`/compact` 等已发布的控制命令继续走命令链路，过期的选择保留草稿。（verification: Main, renderer and Electron — implementation owner）
+
+- AC16 — 在候选上按 Tab、Enter 或点击 runtime Skill 时，插入可移除的 Skill token。草稿保留原始调用及参数，重新挂载时保留 token。未分类的命令仍补全为文本。（verification: renderer and Electron — implementation owner）
+
+- AC17 — 刷新目录后仍保留各 harness 的 Skill 标识。准确的原生命令名优先于别名。选中的 ZCode Skill 以 `/$name` 加参数提交，Codex 已发布的 Skill 在创建用户消息后仍使用原生结构化 Skill 输入。（verification: runtime, Main and renderer — implementation owner）
 
 ## 风险
 

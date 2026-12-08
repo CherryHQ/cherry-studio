@@ -15,6 +15,7 @@
 
 import path from 'node:path'
 
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
 import {
@@ -24,10 +25,21 @@ import {
   resolveMcpSkillToolAccess,
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
-import { type CommandCheck, checkCommand, type CommandDialect } from '@main/ai/toolApproval/commandPolicy'
+import {
+  type CommandCheck,
+  checkCommand,
+  type CommandDialect,
+  isReadOnlyCommand
+} from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
-import type { GuardHit, ToolGuardContext, ToolGuardRule } from '@main/ai/toolApproval/toolGuards'
+import {
+  type GuardHit,
+  requestsSandboxEscape,
+  type ToolGuardContext,
+  type ToolGuardRule
+} from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@main/ai/toolApproval/userDataSqliteGuard'
+import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import { imageExts } from '@shared/utils/file'
@@ -42,6 +54,8 @@ export const HEADLESS_INTERACTIVE_TOOL_DENIAL =
 export const GLOBAL_INSTALL_PLAN_DENIAL =
   'Plan mode is read-only: global package installation is not allowed. Exit plan mode before retrying.'
 export const FILE_WRITE_PLAN_DENIAL = 'Plan mode is read-only. Exit plan mode before editing files.'
+export const SHELL_PLAN_DENIAL =
+  'Plan mode is read-only: non-read-only shell commands are not allowed. Finish your plan and call ExitPlanMode before modifying files or state.'
 export const CLAUDE_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
 export const GLOBAL_INSTALL_UNATTENDED_DENIAL =
   'Global package installation requires approval and cannot run without a responder. Retry interactively or use Full Access.'
@@ -71,17 +85,19 @@ function shellCommand(ctx: ToolGuardContext): string | undefined {
   return typeof command === 'string' && command.trim() ? command : undefined
 }
 
-const globalInstallCommand = (ctx: ToolGuardContext): GuardHit | null => {
+const globalInstallCommand = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
   const command = shellCommand(ctx)
-  if (!command) return null
-  const reason = detectGlobalInstall(command)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!command || !dialect) return null
+  const reason = await detectGlobalInstall(command, dialect)
   return reason ? { evidence: reason } : null
 }
 
-const miseMutationCommand = (ctx: ToolGuardContext): GuardHit | null => {
+const miseMutationCommand = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
   const command = shellCommand(ctx)
-  if (!command) return null
-  const reason = detectMiseMutation(command)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!command || !dialect) return null
+  const reason = await detectMiseMutation(command, dialect)
   return reason ? { evidence: reason } : null
 }
 
@@ -156,6 +172,20 @@ function commandDecision(ctx: ToolGuardContext): Promise<CommandCheck> | undefin
 
 const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
   {
+    // First so its reason wins ties with other asks: the card must say the command leaves the sandbox.
+    id: 'sandbox-escape',
+    bypassBehavior: 'skipInteractiveEffect',
+    match: { tool: 'Bash', when: (ctx) => (requestsSandboxEscape(ctx) ? {} : null) },
+    effect: 'ask',
+    reason: () => t('command_approval.sandbox_escape'),
+    headless: {
+      predicate: 'either',
+      reason:
+        'No one can approve running this command outside the sandbox in this turn. Keep it inside the sandbox, or leave the step for an interactive turn.',
+      skipHeadlessDenyInBypass: true
+    }
+  },
+  {
     id: 'command-policy-deny',
     bypassBehavior: 'enforce',
     match: {
@@ -189,6 +219,13 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     },
     effect: 'deny',
     reason: 'Agent browser control is disabled in Browser settings.'
+  },
+  {
+    id: 'gen-ui-subagent',
+    bypassBehavior: 'enforce',
+    match: { when: (ctx) => (ctx.fromSubagent && isGenUiToolName(ctx.toolName) ? {} : null) },
+    effect: 'deny',
+    reason: GEN_UI_SUBAGENT_DENIAL
   },
   {
     id: 'disabled-tool',
@@ -239,6 +276,22 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     match: { when: (ctx) => (ctx.permissionMode === 'plan' ? globalInstallCommand(ctx) : null) },
     effect: 'deny',
     reason: GLOBAL_INSTALL_PLAN_DENIAL
+  },
+  {
+    id: 'shell-plan',
+    bypassBehavior: 'enforce',
+    match: {
+      when: async (ctx) => {
+        if (ctx.permissionMode !== 'plan') return null
+        const dialect = shellToolDialect(ctx.toolName)
+        if (!dialect) return null
+        const command = shellCommand(ctx)
+        if (!command) return {}
+        return (await isReadOnlyCommand(command, dialect)) ? null : {}
+      }
+    },
+    effect: 'deny',
+    reason: SHELL_PLAN_DENIAL
   },
   {
     id: 'global-install',

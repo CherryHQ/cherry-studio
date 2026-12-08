@@ -20,6 +20,8 @@ Pi and Durable share a gateway binding that clears native request reasoning befo
 
 The binding registers native model metadata directly; the separate model-injection builder is removed. Upstream store and developer-role compatibility guesses do not configure the loopback client. Protocol routing, image support, context and output limits, and CherryIN empty-signature replay remain. Zero native costs stay explicit because extension registration does not apply the configuration-file loader's defaults; Cherry remains the billing owner.
 
+Pi Durable registers an unknown model output ceiling as zero. Pi's request builder omits the limit for Chat Completions, Responses and Gemini when the model ceiling is unknown and the call supplies no limit. Anthropic Messages uses a request-only fallback because the protocol requires a limit. Compaction summaries and verification calls have their own budgets, bounded by a known model ceiling. The context window and compaction threshold keep their existing policy.
+
 Pi compares the original normalized reasoning selection when reconciling a connection. Gateway Fast processing is applied once by the provider request builder. Eligible HTTP Fast requests clear conflicting tier options from the selected SDK namespace and send the provider-declared `service_tier` through the existing body-passthrough path. Compatible adapter namespaces and OpenAI model-name allowlists therefore cannot silently drop the selection. Disabling Fast preserves ordinary service-tier and custom-parameter precedence; native CLI Fast remains SDK-owned. Public gateway clients retain their protocol-defined request parameters; external headers cannot supply authenticated internal selections.
 
 ## Alternatives considered
@@ -33,9 +35,11 @@ Pi compares the original normalized reasoning selection when reconciling a conne
 
 The desktop native request's reasoning fields are transport scaffolding. The final provider request carries the product choice. Warm connections still freeze their selections; this change adds no session configuration store or live mutation mechanism.
 
-Optional response metadata, malformed tool calls, stream truncation and error retry classification remain separate compatibility work. No dependency is upgraded or newly patched.
+Optional response metadata, malformed tool calls, stream truncation and error retry classification remain separate compatibility work. The output-budget fix extends the existing Pi AI patch at the common request-option builder.
 
 ## Verification
+
+- Regression — `src/main/ai/runtime/piDurable/gatewayModelBinding.test.ts`: optional protocol fields are omitted for unknown ceilings and explicit limits survive serialization. Anthropic retains its required limit. The Pi Durable native tests exercise standalone summary budgets with known and unknown ceilings.
 
 - Regression — `src/main/ai/runtime/claudeCode/__tests__/agentSessionWarmup.test.ts`: captured controls override inherited headers, CLI Fast changes after materialization require rebuilding, a captured request survives a subsequent model deletion until reconciliation, model slots retain independent fallback identities, and CLI subscriptions retain native thinking without internal headers.
 - Regression — `src/main/ai/runtime/pi/gatewayModelBinding.test.ts`: the installed native SDK preserves a 256-token call cap despite conflicting native reasoning, routes supported protocols with internal credentials, retains native model capacities and image capability, and preserves Google and CherryIN replay content.

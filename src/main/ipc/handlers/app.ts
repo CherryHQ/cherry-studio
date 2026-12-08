@@ -7,6 +7,7 @@ import { loggerService } from '@logger'
 import { isWin } from '@main/core/platform'
 import { cacheCleanupService } from '@main/services/cacheCleanup'
 import { requestDataReset } from '@main/services/dataReset'
+import { desktopRegionService } from '@main/services/DesktopRegionService'
 import { regionService } from '@main/services/RegionService'
 import { inspectUserDataRelocationTarget, requestUserDataRelocation } from '@main/services/userDataRelocation'
 import { getAndroidDownloadUrl } from '@main/utils/mobileAppDownload'
@@ -16,6 +17,7 @@ import type { appRequestSchemas } from '@shared/ipc/schemas/app'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
 export const appHandlers: IpcHandlersFor<typeof appRequestSchemas> = {
+  'app.edition.get': async () => desktopRegionService.getEdition(),
   'app.mobile.get_android_download_url': async () => getAndroidDownloadUrl(await regionService.getCountry()),
   'app.get_info': async () => ({
     version: app.getVersion(),

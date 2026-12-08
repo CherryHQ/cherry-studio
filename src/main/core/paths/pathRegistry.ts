@@ -159,6 +159,9 @@ export function buildPathRegistry() {
 
     'feature.claude_code.binary': path.join(appUserDataToolchain, 'claude-agent-sdk'),
 
+    // Managed Windows PowerShell 7 portable runtime, downloaded silently when missing on Windows.
+    'feature.binary.powershell': path.join(appUserDataToolchain, 'powershell'),
+
     // onnxruntime-node native binary (napi addon + shared lib), downloaded on first
     // use of local embedding or local OCR — see ai/localModel's shared artifacts.
     'feature.onnxruntime.binary': path.join(appUserDataToolchain, 'onnxruntime'),
@@ -339,6 +342,15 @@ export function buildPathRegistry() {
     'feature.browser.import.temp': path.join(appTemp, 'browser-import'),
     'feature.backup.temp': path.join(appTemp, 'backup'),
     'feature.cli.temp': path.join(appTemp, 'cli'),
+    'feature.sandbox.temp': path.join(appTemp, 'sandbox'),
+    'feature.sandbox.native.builtin': path.join(
+      app.getAppPath().replace(/\.asar$/, '.asar.unpacked'),
+      'node_modules',
+      '@microsoft',
+      'mxc-sdk',
+      'bin',
+      process.arch
+    ),
     'feature.dxt.uploads.temp': path.join(appTemp, 'dxt_uploads'),
     'feature.file_processing.temp': path.join(appTemp, 'file-processing'),
     'feature.mcp.resource_results.temp': path.join(appTemp, 'mcp-resource-results'),
@@ -399,6 +411,8 @@ export function buildPathRegistry() {
     'external.antigravity.cli.file': isWin
       ? path.join(process.env.LOCALAPPDATA || path.join(sysHome, 'AppData', 'Local'), 'agy', 'bin', 'agy.exe')
       : path.join(sysHome, '.local', 'bin', 'agy'),
+    'external.antigravity.conversations': path.join(sysHome, '.gemini', 'antigravity-cli', 'conversations'),
+    'external.antigravity.brain': path.join(sysHome, '.gemini', 'antigravity-cli', 'brain'),
     'external.xdg.config': path.join(sysHome, '.config'),
     'external.windows.roaming': path.join(sysHome, 'AppData', 'Roaming'),
     'external.omp.config': path.join(sysHome, '.omp'),
@@ -471,6 +485,8 @@ export function buildPathRegistry() {
         ? path.join(process.env.APPDATA || path.join(sysHome, 'AppData/Roaming'), 'Mozilla/Firefox/Profiles')
         : path.join(sysHome, '.mozilla/firefox'),
     'external.openclaw.config': path.join(sysHome, '.openclaw'),
+    'external.kimi.home': path.join(sysHome, '.kimi-code'),
+    'external.qwen.projects': path.join(sysHome, '.qwen', 'projects'),
     'external.deepseek_harness.config': path.join(sysHome, '.dsh'),
     'external.pi.settings_file': path.join(sysHome, '.pi', 'agent', 'settings.json'),
     'external.grok.version_file': path.join(sysHome, '.grok', 'version.json'),
@@ -545,10 +561,12 @@ const NO_ENSURE = [
   'feature.agents.assistant.manifest.file',
   'feature.agents.skills.builtin',
   'feature.mini_app.builtin',
+  'feature.sandbox.native.builtin',
   'feature.binary.data.cache',
   'feature.binary.data.npm_cache',
   'feature.binary.data.aube_metadata_cache',
   'feature.binary.data.uv_cache',
+  'feature.binary.powershell',
   // AgentSessionService stores this path through DataApi. The runtime creates
   // the concrete session directory later, keeping database writes filesystem-free.
   'feature.agents.system_workspaces',

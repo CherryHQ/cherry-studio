@@ -2,13 +2,14 @@ import type { LanguageModelV3ToolApprovalRequest } from '@ai-sdk/provider'
 import type { FinishReason } from 'ai'
 
 import type {
-  CompactThread,
   InputId,
   InputLookup,
   InputState,
   ProductInputState,
   LivePartInput,
   OperationResult,
+  RuntimeCommand,
+  RuntimeCommandCatalog,
   ThreadContextUsage,
   ThreadInput
 } from '@cherrystudio/agent-runtime'
@@ -20,6 +21,7 @@ import type { AgentSessionBackgroundTasks } from '@shared/ai/agentSessionBackgro
 import type { AgentSessionCompactionAnchorData, AgentSessionCompactionTrigger } from '@shared/ai/agentSessionCompaction'
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import type { AgentSessionFollowup, AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
+import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { ExecutionId } from '@shared/ai/executionIdentity'
@@ -121,6 +123,8 @@ export interface AgentRuntimeConnectInput {
 
 export interface LocalRuntimeConnectInput extends AgentRuntimeConnectInput {
   localTarget: LocalLaunchTarget
+  systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+  additionalDirectories?: readonly string[]
 }
 
 export interface AgentRuntimeUserInput {
@@ -258,9 +262,11 @@ export type AgentRuntimeEvent =
    *  skills discovered as the agent works in a subdirectory. `supportedCommands()` is captured at
    *  init and never reflects this, so the host REPLACES its cached list from `commands`. */
   | { type: 'session-title'; title: string }
+  | { type: 'session-info'; title?: string | null; updatedAt?: string | null }
   | { type: 'notice'; notice: LocalAgentNotice }
   | { type: 'local-session-info'; info: LocalAgentSessionInfo }
   | { type: 'supported-commands'; commands: AgentSessionSlashCommand[] }
+  | { type: 'goal-status'; status: AgentGoalStatus | null; contextId?: string }
   /** Live background work after a membership change. REPLACE semantics — the payload is the full set. */
   | { type: 'background-tasks'; tasks: AgentSessionBackgroundTasks }
   /** Native work retaining this connection, independently from product reply completion.
@@ -279,6 +285,7 @@ export type AgentRuntimeEvent =
       type: 'autonomous-turn-state'
       state: 'started'
       origin: AutonomousTurnOrigin
+      interactive?: true
       sourceToolCallIds?: readonly string[]
       /** A placed product input that native recovery resumed; its existing reply continues. */
       recoveredInputId?: string
@@ -286,6 +293,7 @@ export type AgentRuntimeEvent =
   | { type: 'autonomous-turn-state'; state: 'finished' }
   /** A `retainOnStop` connection finished the requested stop; later input may start. */
   | { type: 'stop-confirmed' }
+  | { type: 'context-boundary'; anchor: string }
   | { type: 'error'; error: unknown }
 
 /**
@@ -326,6 +334,7 @@ export interface AgentRuntimeConnection {
   selectModel?(modelId: string): Promise<LocalAgentSessionInfo>
   setConfigOption?(configId: string, value: string | boolean): Promise<LocalAgentSessionInfo>
   setMode?(configId: string, value: string): Promise<LocalAgentSessionInfo>
+  applyPermissionMode?(mode: AgentPermissionMode): Promise<AgentRuntimeReconcileResult>
   setThoughtLevel?(configId: string, value: string): Promise<LocalAgentSessionInfo>
   /** The configured Runtime owner remains resident until explicit retirement. */
   readonly retainWhileIdle?: boolean
@@ -335,7 +344,9 @@ export interface AgentRuntimeConnection {
   readonly usageCapture?: AgentSessionUsageCapture
   send(input: AgentRuntimeCommand): void | Promise<void>
   readonly threadInput?: AgentRuntimeInput
-  readonly compact?: CompactThread
+  readonly compact?: (
+    instructions?: string
+  ) => Promise<OperationResult<void | { compacted?: boolean; summary?: string }>>
   readonly compactWithInstructions?: true
   /** Reconcile the captured context without submitting or resuming native execution. */
   lookupInput?(contextId: string, inputId: string): Promise<OperationResult<InputLookup>>
@@ -372,13 +383,10 @@ export interface AgentRuntimeConnection {
   getContextUsage?(): Promise<OperationResult<ThreadContextUsage>>
   /** Explicit inspection for connections that push live readings and need native history for an exact refresh. */
   inspectContextUsage?(): Promise<OperationResult<ThreadContextUsage>>
-  /**
-   * Read this session's available slash command catalog (`query.supportedCommands()`), including
-   * any custom project/user commands the SDK discovered. Returns null when the runtime can't report
-   * it (no query yet, or a driver that doesn't support it). Optional ⇒ the host falls back to the
-   * static builtin list.
-   */
-  getSupportedCommands?(): Promise<AgentSessionSlashCommand[] | null>
+  /** Read the live catalog. Query drivers can request a native reload with `refresh`. */
+  getSupportedCommands?(refresh?: boolean): Promise<AgentSessionSlashCommand[] | null>
+  /** Acknowledge local handling or runtime admission. Model replies arrive through `events`. */
+  executeCommand?(command: RuntimeSlashCommand): Promise<LocalAgentNotice | void>
   stopTask?(taskId: string): Promise<boolean>
   messageChild?(contextId: string, text: string): Promise<void>
   /** Wait for admitted child execution and its archive writes; does not close the owner. */
@@ -398,8 +406,27 @@ export interface AgentRuntimeConnection {
   closeForEdit?(): Promise<void>
 }
 
+export type RuntimeCatalogCommand = RuntimeCommand & { skillPath?: string }
+
+export interface RuntimeSlashCommand {
+  command: RuntimeCatalogCommand
+  args: string
+  requestId: string
+  branchHead: string
+}
+
+export type RuntimeCommandCapabilities = RuntimeCommandCatalog<void>
+
+export interface RuntimeCommandContext {
+  agent: AgentEntity
+  session: AgentSessionEntity
+  branchHead?: string
+}
+
 export interface AgentSessionRuntimeDriver {
   readonly type: string
+  commands?(context: RuntimeCommandContext): RuntimeCommandCapabilities | Promise<RuntimeCommandCapabilities>
+  readGoalStatus?(context: AgentSessionContextRow): Promise<AgentGoalStatus | null>
   /** Local CLI runtimes key execution identity by agent rather than by a spawned process. */
   getExecutionId?(agent: AgentEntity): ExecutionId | undefined
   /** Native artifact ownership and checkpoint remapping before session recovery. */
@@ -409,7 +436,10 @@ export interface AgentSessionRuntimeDriver {
   recoverWork?(blocked: ReadonlySet<string>, canWrite: () => boolean): Promise<void>
   fork?(input: RuntimeForkInput): Promise<RuntimeForkResult>
   /** Validate the opaque checkpoint and its claimed product binding when supplied. */
-  isForkCheckpoint?(value: unknown, binding?: Pick<AgentSessionContextRow, 'backendId' | 'nativeThreadId'>): boolean
+  isForkCheckpoint?(
+    value: unknown,
+    binding?: Pick<AgentSessionContextRow, 'durableStoreId' | 'nativeThreadId'>
+  ): boolean
   /**
    * Per-driver session prerequisite check: throws if the session can't be
    * served (e.g. workspace path missing, credentials absent). Hosts call
@@ -446,6 +476,10 @@ export interface AgentSessionRuntimeDriver {
    * Must be idempotent and no-op when the runtime root does not exist.
    */
   reclaimPurgedSessions?(purgedResumeTokens: ReadonlySet<string>): Promise<{ removed: string[] }>
+  /** Scoped autoGC for an explicitly reclaimable Pi Durable store. */
+  reclaimDurableBackend?(durableStoreId: string): Promise<string[]>
+  /** Scoped autoGC for an explicitly reclaimable Claude Code transcript. */
+  reclaimTranscript?(contextId: string, nativeThreadId: string, configDir?: string | null): Promise<string[]>
   /**
    * Diagnostic events (API errors, retries, failing tools, hook errors) from the tail of this runtime's
    * own transcript for a resume token, unredacted. Undefined when no readable transcript exists.

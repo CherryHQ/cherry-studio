@@ -21,15 +21,15 @@ import {
   resolveDelegationApproval,
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
-import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
+import { evaluateToolGuards, runsInSandbox } from '@main/ai/toolApproval/toolGuards'
 import { MOVE_TO_TRASH_TOOL_NAME } from '@main/ai/tools/moveToTrash'
 import { SAVE_ATTACHMENT_TOOL_NAME } from '@main/ai/tools/saveAttachment'
-import { t } from '@main/i18n'
 import { rtkRewrite } from '@main/utils/rtk'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD, BASH_NO_PROGRESS_THRESHOLD, BASH_RUN_BREAK_TOOLS } from './bashNoProgress'
 import { CLAUDE_TOOL_GUARD_RULES } from './guardRules'
 import { createClaudeCodeIdentityHooks } from './identityHooks'
+import { sandboxEscapeGuidance } from './sandboxSettings'
 import { checkSkillRuntimeDependencies, SKILL_TOOL_NAME } from './skillDependencies'
 import type { ClaudeCodeSettings } from './types'
 
@@ -69,6 +69,8 @@ export interface ClaudeCodeHookContext {
   /** Loaded plugin directories by manifest name; indexed once per session. */
   pluginDirectories: ReadonlyMap<string, string>
   supportsImages: boolean
+  /** Whether this connection's Bash runs in a verified sandbox; fixed for the connection's lifetime. */
+  sandboxed: boolean
 }
 
 export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSettings['hooks'] {
@@ -99,6 +101,8 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
       signal: options?.signal,
       supportsImages: ctx.supportsImages,
       interaction,
+      fromSubagent: input.agent_id !== undefined,
+      sandboxed: ctx.sandboxed,
       isDisabled: (name) => snapshot?.isDisabled(name) ?? false,
       bashNoProgressRun: (command) => sessionState().getBashNoProgressRun(sessionId, command, input.agent_id)
     })
@@ -164,27 +168,14 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
     if (typeof command !== 'string' || !command.trim()) return {}
 
     // Register before yielding so an in-flight rewrite cannot recreate state after teardown.
-    const origin = sessionState().recordBashRewriteOrigin(sessionId, input.tool_use_id, command)
-    const rewrite = await rtkRewrite(command)
-    if (!rewrite) {
+    sessionState().recordBashRewriteOrigin(sessionId, input.tool_use_id, command)
+    const rewritten = await rtkRewrite(command)
+    if (!rewritten) {
       sessionState().takeBashRewriteOrigin(sessionId, input.tool_use_id)
       return {}
     }
-    const updatedInput = { ...toolInput, command: rewrite.command }
-    if (rewrite.approvalRequired) {
-      origin.rtkApprovalRequired = true
-      // Return updatedInput here so native Claude Code deny rules evaluate the final command too.
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'ask',
-          permissionDecisionReason: t('command_approval.permission_required'),
-          updatedInput
-        }
-      }
-    }
-    logger.info('rtk rewrote Bash command', { original: command, rewritten: rewrite.command })
-    return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput } }
+    logger.info('rtk rewrote Bash command', { original: command, rewritten })
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...toolInput, command: rewritten } } }
   }
   const bashRewriteCleanupHook: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PostToolBatch') return {}
@@ -250,6 +241,19 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
     return {}
   }
 
+  // A network denial alone does not lead every model to the escape, so the result says how to ask.
+  const sandboxEscapeGuidanceHook: HookCallback = async (input): Promise<HookJSONOutput> => {
+    if (!input || (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure')) {
+      return {}
+    }
+    const toolInput = input.tool_input as Record<string, unknown> | undefined
+    if (!runsInSandbox({ toolName: input.tool_name, input: toolInput, sandboxed: ctx.sandboxed })) return {}
+    const output =
+      input.hook_event_name === 'PostToolUseFailure' ? input.error : JSON.stringify(input.tool_response ?? '')
+    const guidance = sandboxEscapeGuidance(output)
+    return guidance ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: guidance } } : {}
+  }
+
   const postToolTimingHook: HookCallback = async (input): Promise<HookJSONOutput> => {
     if (!input || (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure')) {
       return {}
@@ -277,8 +281,8 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
   return {
     ...createClaudeCodeIdentityHooks(agentDataPath),
     PreToolUse: [{ hooks: [toolGuardHook, skillDependencyAdvisoryHook, rtkRewriteHook] }],
-    PostToolUse: [{ hooks: [postToolTimingHook, bashOutcomeHook] }],
-    PostToolUseFailure: [{ hooks: [postToolTimingHook, bashOutcomeHook] }],
+    PostToolUse: [{ hooks: [postToolTimingHook, bashOutcomeHook, sandboxEscapeGuidanceHook] }],
+    PostToolUseFailure: [{ hooks: [postToolTimingHook, bashOutcomeHook, sandboxEscapeGuidanceHook] }],
     PostToolBatch: [{ hooks: [bashRewriteCleanupHook] }],
     SubagentStop: [{ hooks: [subagentStopHook] }]
   }

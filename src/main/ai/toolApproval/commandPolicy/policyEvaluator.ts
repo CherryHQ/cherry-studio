@@ -6,7 +6,9 @@ import bundledPolicy from './command-policy.json'
 import {
   type CommandAnalysis,
   type CommandDialect,
+  type CommandHeredoc,
   type CommandRange,
+  type CommandRedirection,
   type ExecutableCommand,
   initializeCommandParser,
   MAX_COMMAND_NESTING,
@@ -103,6 +105,7 @@ function appendSource(
     return []
   }
   const parsed = parseCommandSyntax(text, dialect, source)
+  if (parsed.hasPowerShellAssignment) analysis.hasPowerShellAssignment = true
   analysis.redirections.push(...parsed.redirections)
   analysis.heredocs.push(...parsed.heredocs)
   analysis.diagnostics.push(...parsed.diagnostics)
@@ -321,11 +324,23 @@ function hidesSelectedSubcommand(command: CommandSemantics, rules: readonly Comm
 export async function resolveInvocationCommands(
   command: string,
   dialect: CommandDialect
-): Promise<{ commands: CommandSemantics[]; complete: boolean }> {
+): Promise<{
+  commands: CommandSemantics[]
+  redirections: CommandRedirection[]
+  heredocs: CommandHeredoc[]
+  complete: boolean
+  hasPowerShellAssignment: boolean
+}> {
   await initializeCommandParser()
   const analysis: CommandAnalysis = { sources: [], commands: [], redirections: [], heredocs: [], diagnostics: [] }
   const commands = appendSource(analysis, command, dialect, 0)
-  return { commands, complete: analysis.diagnostics.length === 0 }
+  return {
+    commands,
+    redirections: analysis.redirections,
+    heredocs: analysis.heredocs,
+    complete: analysis.diagnostics.length === 0,
+    hasPowerShellAssignment: !!analysis.hasPowerShellAssignment
+  }
 }
 
 /** Folds the whole invocation before callers may execute any constituent command. */

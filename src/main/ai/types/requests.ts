@@ -97,6 +97,8 @@ export interface AiChatRequest extends AiRequest {
   serviceTier?: ServiceTierSelection
   /** Whether the turn requests the provider-model pair's Fast transport. */
   fastMode?: boolean
+  /** The window shows this reply but cannot send another message, so inline UI is not offered. */
+  oneShot?: boolean
   /**
    * Knowledge bases selected for this turn. Scope is resolved by `resolveKnowledgeBaseScope`: when
    * the assistant has its own bound bases they are a ceiling — these ids may narrow that binding but
@@ -113,8 +115,8 @@ export interface AiChatRequest extends AiRequest {
   contextOwner?: ContextOwner
   /** Gateway-backed Claude Code supplies replay provenance while retaining history ownership. */
   replayProviderState?: boolean
-  /** Trusted desktop gateway caller opting into output-budget validation recovery. */
-  retryOutputTokenLimit?: boolean
+  /** Trusted desktop gateway caller opting into model request repair. */
+  repairRejectedRequest?: boolean
   /** Per-request overrides (in-process only; assistant-less callers like the API gateway). */
   callOverrides?: CallOverrides
   /** In-process caller identity used only for targeted embedded MCP authorization. */
