@@ -814,11 +814,13 @@ async function buildToolPermissions(
     const { snapshot, commandPolicy, shellGuard, checkShell, presentation } = evaluated
     const originalInput = JSON.stringify(input)
     const approvalId = randomUUID()
-    const emit = sessionState().peekToolApprovalEmitter(session.id)?.emit
+    const emitter = sessionState().peekToolApprovalEmitter(session.id)
+    const emit = emitter?.emit
     if (!emit) {
       logger.warn('Approval requested but no emitter bound — denying', { approvalId, toolName })
       return { behavior: 'deny', message: 'Approval emitter not ready' }
     }
+    const parentToolCallId = opts.agentID ? emitter?.launchingCallOf?.(opts.agentID) : undefined
     return new Promise<PermissionResult>((resolve) => {
       const pending = toolApprovalRegistry.register({
         approvalId,
@@ -883,6 +885,7 @@ async function buildToolPermissions(
           cherry: {
             transport: AGENT_RUNTIME_CAPABILITIES['claude-code'].transport,
             toolName,
+            ...(parentToolCallId && { parentToolCallId }),
             ...(commandPolicy
               ? {
                   commandPolicy: {

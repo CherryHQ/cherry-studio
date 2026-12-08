@@ -156,6 +156,9 @@ export abstract class ClaudeSdkConnection<
   /** Session-scoped: dispatches every message for the connection's lifetime, resetting per turn. */
   protected sdkModelId?: string
   protected approvalEmitter?: ToolApprovalEmitterHolder
+  /** SDK task id, which is also a subagent's agent id, to the tool call that launched the task. */
+  private readonly taskToolCalls = new Map<string, string>()
+  private readonly backgroundTaskIds = new Set<string>()
   protected mcpToolMetadata?: Record<string, McpToolDisplayMetadata>
   protected resumeToken?: string
   private readonly currentSources = new Set<string>()
@@ -748,7 +751,17 @@ export abstract class ClaudeSdkConnection<
   }
 
   private async handleControl(control: ClaudeControl, contextId: string): Promise<AgentRuntimeEvent | undefined> {
-    const event = toAgentRuntimeEvent(control)
+    if (control.type === 'background-tasks') for (const task of control.tasks) this.backgroundTaskIds.add(task.task_id)
+    else if (control.type === 'background-task-event' && 'tool_use_id' in control.data.message) {
+      const { task_id, tool_use_id } = control.data.message
+      if (tool_use_id) this.taskToolCalls.set(task_id, tool_use_id)
+    }
+    const converted = toAgentRuntimeEvent(control)
+    // The SDK flags only agents moved to the background; one launched there is known by its task listing.
+    const event =
+      converted?.type === 'background-task-event' && this.backgroundTaskIds.has(converted.data.taskId)
+        ? { ...converted, data: { ...converted.data, isBackgrounded: true } }
+        : converted
     if (event) {
       this.eventQueue.push(
         event.type === 'supported-commands'
@@ -999,6 +1012,7 @@ export abstract class ClaudeSdkConnection<
   private bindApprovalEmitter(): void {
     if (!this.approvalEmitter) return
     this.approvalEmitter.emit = (request) => this.eventQueue.push({ type: 'tool-approval-request', request })
+    this.approvalEmitter.launchingCallOf = (agentId) => this.taskToolCalls.get(agentId)
     this.approvalEmitter.emitInput = (request) =>
       this.eventQueue.push({
         type: 'tool-input-available',
