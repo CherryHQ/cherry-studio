@@ -53,7 +53,6 @@ export const LocalRuntimeModelPickerCapabilitiesSchema = z.strictObject({
 export const LocalRuntimeCapabilitiesSchema = z.strictObject({
   requiresActiveSessionLease: z.boolean(),
   supportsSessionRestoreCheck: z.boolean(),
-  supportsAudioInput: z.boolean(),
   defersModelCatalogToSession: z.boolean(),
   supportsProtocolAuth: z.boolean(),
   supportsLogout: z.boolean(),
@@ -67,7 +66,6 @@ export const PROTOCOL_CAPABILITIES = {
   acp: {
     requiresActiveSessionLease: true,
     supportsSessionRestoreCheck: true,
-    supportsAudioInput: true,
     defersModelCatalogToSession: true,
     supportsProtocolAuth: true,
     supportsLogout: true,
@@ -76,7 +74,6 @@ export const PROTOCOL_CAPABILITIES = {
   claude: {
     requiresActiveSessionLease: false,
     supportsSessionRestoreCheck: false,
-    supportsAudioInput: false,
     defersModelCatalogToSession: false,
     supportsProtocolAuth: false,
     supportsLogout: false,
@@ -85,7 +82,6 @@ export const PROTOCOL_CAPABILITIES = {
   codex: {
     requiresActiveSessionLease: false,
     supportsSessionRestoreCheck: false,
-    supportsAudioInput: false,
     defersModelCatalogToSession: false,
     supportsProtocolAuth: false,
     supportsLogout: false,
@@ -94,7 +90,6 @@ export const PROTOCOL_CAPABILITIES = {
   cursor: {
     requiresActiveSessionLease: false,
     supportsSessionRestoreCheck: true,
-    supportsAudioInput: true,
     defersModelCatalogToSession: false,
     supportsProtocolAuth: false,
     supportsLogout: false,

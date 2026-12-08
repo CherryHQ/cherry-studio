@@ -73,7 +73,7 @@ import { TopicType } from '@renderer/types/topic'
 import { findLocalPlanModeOption, isUnifiedLocalPermissionMode } from '@renderer/utils/agent/localAgentLabels'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
-import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
+import { anyFileExt, isSupportedExtension } from '@renderer/utils/file'
 import {
   getComposerShortcutLabel,
   resolveNewlineShortcut,
@@ -96,7 +96,7 @@ import {
 } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, type ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
-import { getLocalRuntimeCapabilities, getLocalSessionPermission } from '@shared/ai/localAgent'
+import { getLocalSessionPermission } from '@shared/ai/localAgent'
 import { supportsPromptSuggestion } from '@shared/ai/promptSuggestion'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
@@ -896,23 +896,13 @@ const AgentComposerInner = ({
   })
 
   const fileCapabilities = useComposerFileCapabilities(model)
-  const reportsLocalAudio = localRuntime ? getLocalRuntimeCapabilities(localPresetId).supportsAudioInput : false
-  const canAddImageFile = agent?.type === 'local' ? localInfo?.images !== false : fileCapabilities.canAddImageFile
-  const canAddAudioFile = !reportsLocalAudio || localInfo?.audio === true
+  const canAddImageFile = agent?.type === 'local' ? true : fileCapabilities.canAddImageFile
   const supportedExts = useMemo(
     () =>
       agent?.type === 'local'
-        ? [
-            ...textExts,
-            ...documentExts,
-            ...archiveExts,
-            ...videoExts,
-            ...(canAddImageFile ? imageExts : imageExts.map(excludeFileExt)),
-            ...(canAddAudioFile ? audioExts : audioExts.map(excludeFileExt)),
-            anyFileExt
-          ]
+        ? [...textExts, ...documentExts, ...archiveExts, ...videoExts, ...imageExts, ...audioExts, anyFileExt]
         : fileCapabilities.supportedExts,
-    [agent?.type, canAddAudioFile, canAddImageFile, fileCapabilities.supportedExts]
+    [agent?.type, fileCapabilities.supportedExts]
   )
   const supportedExtsRef = useLatest(supportedExts)
   const goalCommand = agentSlashCommands?.find(({ goalStatus, builtin }) => goalStatus && builtin)
