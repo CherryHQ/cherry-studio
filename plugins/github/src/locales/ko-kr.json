@@ -54,6 +54,7 @@
   "pr.checks.autofix": "Agent로 자동 수정",
   "pr.checks.empty": "No status checks reported for this pull request.",
   "pr.checks.empty_log": "No failed log output available.",
+  "pr.checks.run_log_fallback": "전체 워크플로 실행 실패 로그를 표시하는 중",
   "pr.checks.view_log": "Log",
   "pr.merge.blocked_conflicts": "병합하기 전에 병합 충돌을 해결하세요",
   "pr.merge.blocked_draft": "병합하기 전에 초안 PR을 준비 완료로 표시하세요",

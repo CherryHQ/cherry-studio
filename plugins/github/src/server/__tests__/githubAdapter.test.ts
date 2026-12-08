@@ -6,6 +6,8 @@ import { createGitHubAgentContextProvider } from '../agentContext'
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from '../cli'
 import {
   createGhCliGitHubAdapter,
+  deleteMergedPrHeadBranch,
+  formatRepoSpec,
   mapGraphqlReviewThreads,
   mapRawChecks,
   parseGhAuthOutput,
@@ -33,6 +35,7 @@ interface MockVcsState {
   readonly branch: string | null
   readonly dirtyCount: number
   readonly targetBranch: string | null
+  readonly hasConflicts: boolean
 }
 
 function createMockVcs(overrides?: Partial<MockVcsState>): {
@@ -47,6 +50,7 @@ function createMockVcs(overrides?: Partial<MockVcsState>): {
     branch: 'feat/test-pr',
     dirtyCount: 2,
     targetBranch: 'main',
+    hasConflicts: false,
     ...overrides
   }
   const checkoutBranch = vi.fn(async () => {})
@@ -74,7 +78,7 @@ function createMockVcs(overrides?: Partial<MockVcsState>): {
       stagedCount: state.dirtyCount,
       unstagedCount: 0,
       untrackedCount: 0,
-      hasConflicts: false
+      hasConflicts: state.hasConflicts
     })),
     listBranches: vi.fn(async () => []),
     resolveTargetBranch: vi.fn(async () => state.targetBranch),
@@ -180,6 +184,7 @@ describe('PR check & review thread mappers', () => {
       name: 'test / unit',
       normalizedState: 'FAILURE',
       runId: '987654321',
+      jobId: '111',
       workflowName: 'CI'
     })
     expect(checks[1]).toMatchObject({
@@ -187,6 +192,7 @@ describe('PR check & review thread mappers', () => {
       normalizedState: 'PENDING',
       runId: null
     })
+    expect(checks[1].jobId).toBeUndefined()
   })
 
   it('maps GraphQL reviewThreads payload', () => {
@@ -514,13 +520,241 @@ describe('createGhCliGitHubAdapter', () => {
         isPrunable: false
       }
     ])
-    const { runner, calls } = createMockGh(() => ({ stdout: '' }))
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            state: 'MERGED',
+            headRefName: 'feat/wt-branch',
+            isCrossRepository: false,
+            headRepository: { name: 'cherry-studio' },
+            headRepositoryOwner: { login: 'CherryHQ' }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
 
     const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
     await adapter.mergePullRequest('/repo-wt', 55, 'squash', true)
 
     const mergeCall = calls.find((args) => args[0] === 'pr' && args[1] === 'merge')
-    expect(mergeCall).toEqual(['pr', 'merge', '55', '--squash'])
+    expect(mergeCall).toEqual(['pr', 'merge', '55', '-R', 'CherryHQ/cherry-studio', '--squash'])
+    expect(calls).toContainEqual([
+      'pr',
+      'view',
+      '55',
+      '-R',
+      'CherryHQ/cherry-studio',
+      '--json',
+      'state,headRefName,isCrossRepository,headRepository,headRepositoryOwner'
+    ])
     expect(calls).toContainEqual(['api', '-X', 'DELETE', 'repos/CherryHQ/cherry-studio/git/refs/heads/feat/wt-branch'])
+  })
+
+  it('rejects unresolved conflicts before branch creation, staging, or committing', async () => {
+    const vcs = createMockVcs({ branch: 'main', dirtyCount: 1, hasConflicts: true })
+    const { runner } = createMockGh(() => ({ stdout: '' }))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => vcs.provider })
+
+    const status = await adapter.getWorkspaceStatus('/repo')
+    expect(status.hasConflicts).toBe(true)
+
+    await expect(
+      adapter.runStackedAction({
+        workspacePath: '/repo',
+        action: 'commit_push_pr',
+        featureBranch: true,
+        commitMessage: 'wip',
+        prTitle: 'WIP'
+      })
+    ).rejects.toMatchObject({
+      name: 'PluginError',
+      code: 'GIT_CONFLICTS'
+    })
+    expect(vcs.checkoutBranch).not.toHaveBeenCalled()
+    expect(vcs.stage).not.toHaveBeenCalled()
+    expect(vcs.commit).not.toHaveBeenCalled()
+  })
+
+  it('checks remote branches in addition to local branches for feature branch collisions', async () => {
+    const vcs = createMockVcs({ branch: 'main', dirtyCount: 1 })
+    vcs.provider.listBranches = vi.fn(async () => [
+      { name: 'main', kind: 'local' as const, isCurrent: true, isDefault: true, checkedOutInWorktree: false },
+      {
+        name: 'origin/cherry/fix-ci',
+        kind: 'remote' as const,
+        isCurrent: false,
+        isDefault: false,
+        checkedOutInWorktree: false
+      },
+      {
+        name: 'upstream/cherry/fix-ci-2',
+        kind: 'remote' as const,
+        isCurrent: false,
+        isDefault: false,
+        checkedOutInWorktree: false
+      }
+    ])
+    const { runner } = createMockGh(() => ({ stdout: '' }))
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => vcs.provider })
+    const outcome = await adapter.runStackedAction({
+      workspacePath: '/repo',
+      action: 'commit',
+      featureBranch: true,
+      commitMessage: 'fix CI'
+    })
+
+    expect(vcs.checkoutBranch).toHaveBeenCalledWith(
+      '/repo',
+      { branch: 'cherry/fix-ci-3', create: true },
+      { signal: undefined }
+    )
+    expect(outcome.createdBranch).toBe('cherry/fix-ci-3')
+  })
+
+  it('fetches job-specific logs with -R repoSpec and falls back to run-wide logs cleanly', async () => {
+    const { provider } = createMockVcs()
+    const { runner: jobRunner, calls: jobCalls } = createMockGh(() => ({ stdout: 'job error output' }))
+    const jobAdapter = createGhCliGitHubAdapter(jobRunner, { getVcsProvider: () => provider })
+
+    const jobResult = await jobAdapter.getCheckLog('/repo', '987654321', { jobId: '111', jobName: 'test' })
+    expect(jobResult).toEqual({ log: 'job error output', truncated: false, scope: 'job' })
+    expect(jobCalls[0]).toEqual([
+      'run',
+      'view',
+      '987654321',
+      '-R',
+      'CherryHQ/cherry-studio',
+      '--job',
+      '111',
+      '--log-failed'
+    ])
+
+    const { runner: fallbackRunner, calls: fallbackCalls } = createMockGh((args) => {
+      if (args.includes('--job')) {
+        return new CliCommandError('gh', args, 1, '', 'job not found')
+      }
+      return { stdout: 'run-wide failure log' }
+    })
+    const fallbackAdapter = createGhCliGitHubAdapter(fallbackRunner, { getVcsProvider: () => provider })
+    const fallbackResult = await fallbackAdapter.getCheckLog('/repo', '987654321', { jobId: '111' })
+    expect(fallbackResult).toEqual({ log: 'run-wide failure log', truncated: false, scope: 'run' })
+    expect(fallbackCalls[1]).toEqual(['run', 'view', '987654321', '-R', 'CherryHQ/cherry-studio', '--log-failed'])
+  })
+
+  it('binds explicit -R repoSpec across PR and run gh commands including custom GHE hosts', async () => {
+    expect(formatRepoSpec({ host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio' })).toBe(
+      'CherryHQ/cherry-studio'
+    )
+    expect(formatRepoSpec({ host: 'ghe.internal.example', owner: 'org', repo: 'app' })).toBe(
+      'ghe.internal.example/org/app'
+    )
+
+    const { provider } = createMockVcs()
+    provider.detectRepository = vi.fn(async () => ({
+      root: '/repo',
+      commonDir: '/repo/.git',
+      isLinkedWorktree: false,
+      remotes: [{ name: 'origin', url: 'https://ghe.internal.example/org/app.git' }]
+    }))
+    const { runner, calls } = createMockGh(() => ({ stdout: '' }))
+    const adapter = createGhCliGitHubAdapter(runner, {
+      getVcsProvider: () => provider,
+      getSettings: async () => ({
+        githubHost: 'ghe.internal.example',
+        ghPath: '',
+        prDefaultDraft: false,
+        defaultMergeMethod: 'squash',
+        agentInjectContext: true
+      })
+    })
+
+    await adapter.submitReview('/repo', 10, 'APPROVE', 'LGTM')
+    await adapter.addComment('/repo', 10, 'Thanks')
+    expect(calls).toContainEqual([
+      'pr',
+      'review',
+      '10',
+      '-R',
+      'ghe.internal.example/org/app',
+      '--approve',
+      '--body',
+      'LGTM'
+    ])
+    expect(calls).toContainEqual(['pr', 'comment', '10', '-R', 'ghe.internal.example/org/app', '--body', 'Thanks'])
+  })
+
+  it('deleteMergedPrHeadBranch deletes only verified merged same-repo PR headRefName and guards unsafe cases', async () => {
+    // 1. Deletes PR headRefName even if caller worktree is on a different branch
+    const { runner: okRunner, calls: okCalls } = createMockGh((args) => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            state: 'MERGED',
+            headRefName: 'feat/actual-pr-head',
+            isCrossRepository: false,
+            headRepository: { name: 'cherry-studio' },
+            headRepositoryOwner: { login: 'CherryHQ' }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+    const deleted = await deleteMergedPrHeadBranch({
+      cli: okRunner,
+      owner: 'CherryHQ',
+      repo: 'cherry-studio',
+      prNumber: 77,
+      defaultBranch: 'main',
+      host: 'github.com',
+      cwd: '/repo-wt'
+    })
+    expect(deleted).toBe(true)
+    expect(okCalls).toContainEqual([
+      'api',
+      '-X',
+      'DELETE',
+      'repos/CherryHQ/cherry-studio/git/refs/heads/feat/actual-pr-head'
+    ])
+
+    // 2. Skips fork PRs, unmerged PRs, and default branch PRs
+    for (const prInfo of [
+      {
+        state: 'MERGED',
+        headRefName: 'feat/fork',
+        isCrossRepository: true,
+        headRepository: { name: 'cherry-studio' },
+        headRepositoryOwner: { login: 'contributor' }
+      },
+      {
+        state: 'OPEN',
+        headRefName: 'feat/queued',
+        isCrossRepository: false,
+        headRepository: { name: 'cherry-studio' },
+        headRepositoryOwner: { login: 'CherryHQ' }
+      },
+      {
+        state: 'MERGED',
+        headRefName: 'main',
+        isCrossRepository: false,
+        headRepository: { name: 'cherry-studio' },
+        headRepositoryOwner: { login: 'CherryHQ' }
+      }
+    ]) {
+      const { runner, calls } = createMockGh(() => ({ stdout: JSON.stringify(prInfo) }))
+      const res = await deleteMergedPrHeadBranch({
+        cli: runner,
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        prNumber: 78,
+        defaultBranch: 'main',
+        host: 'github.com',
+        cwd: '/repo-wt'
+      })
+      expect(res).toBe(false)
+      expect(calls.some((args) => args.includes('DELETE'))).toBe(false)
+    }
   })
 })

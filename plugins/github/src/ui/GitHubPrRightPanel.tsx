@@ -104,14 +104,15 @@ export function GitHubPrRightPanel({
   const [pendingMergeMethod, setPendingMergeMethod] = useState<PrMergeMethod | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
-  // Inline create PR form when current branch has no PR yet
+  // Inline create PR form when current branch has no open PR yet
   const [createTitle, setCreateTitle] = useState('')
   const [createBody, setCreateBody] = useState('')
   const [createDraft, setCreateDraft] = useState(false)
+  const [showCreatePrForm, setShowCreatePrForm] = useState(false)
 
   // Checks log expansion state
   const [expandedLogs, setExpandedLogs] = useState<
-    Record<string, { loading: boolean; log?: string; truncated?: boolean; error?: string }>
+    Record<string, { loading: boolean; log?: string; truncated?: boolean; scope?: 'job' | 'run'; error?: string }>
   >({})
 
   // Reviews filter + inline reply drafts
@@ -149,6 +150,10 @@ export function GitHubPrRightPanel({
   }, [client, workspacePath])
 
   useEffect(() => {
+    setShowCreatePrForm(false)
+  }, [workspacePath, detail?.number])
+
+  useEffect(() => {
     if (active) {
       void loadData()
     }
@@ -176,6 +181,7 @@ export function GitHubPrRightPanel({
       notify({ level: 'success', title: t('toast.action_success'), description: res.summary })
       setCreateTitle('')
       setCreateBody('')
+      setShowCreatePrForm(false)
       dispatchGitHubWorkspaceRefresh(workspacePath)
       await loadData()
     } catch (err) {
@@ -266,10 +272,15 @@ export function GitHubPrRightPanel({
     }
     setExpandedLogs((prev) => ({ ...prev, [check.id]: { loading: true } }))
     try {
-      const res = await client.pr.checkLog({ workspacePath, runId: check.runId, jobName: check.name })
+      const res = await client.pr.checkLog({
+        workspacePath,
+        runId: check.runId,
+        jobId: check.jobId,
+        jobName: check.name
+      })
       setExpandedLogs((prev) => ({
         ...prev,
-        [check.id]: { loading: false, log: res.log, truncated: res.truncated }
+        [check.id]: { loading: false, log: res.log, truncated: res.truncated, scope: res.scope }
       }))
     } catch (err) {
       setExpandedLogs((prev) => ({
@@ -284,7 +295,12 @@ export function GitHubPrRightPanel({
     let logExcerpt = expandedLogs[check.id]?.log
     if (!logExcerpt && check.runId && workspacePath) {
       try {
-        const res = await client.pr.checkLog({ workspacePath, runId: check.runId, jobName: check.name })
+        const res = await client.pr.checkLog({
+          workspacePath,
+          runId: check.runId,
+          jobId: check.jobId,
+          jobName: check.name
+        })
         logExcerpt = res.log.slice(-6000)
       } catch {
         // Proceed without log excerpt if log fetch fails.
@@ -488,7 +504,7 @@ export function GitHubPrRightPanel({
               type="button"
               size="sm"
               className="w-full"
-              disabled={submitting || !createTitle.trim()}
+              disabled={submitting || status.hasConflicts || !createTitle.trim()}
               onClick={() => void handleCreatePrInline()}>
               {submitting && <Loader2 className="size-3.5 animate-spin" />}
               <span>{t('dialog.create_pr.submit')}</span>
@@ -552,7 +568,7 @@ export function GitHubPrRightPanel({
         </div>
 
         {/* Review & Merge Toolbar */}
-        {detail.state === 'OPEN' && (
+        {detail.state === 'OPEN' ? (
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <Popover open={reviewPopoverOpen} onOpenChange={setReviewPopoverOpen}>
               <PopoverTrigger asChild>
@@ -634,6 +650,61 @@ export function GitHubPrRightPanel({
             </DropdownMenu>
             {mergeBlockReason && (
               <span className="text-[11px] text-amber-600 dark:text-amber-400">{mergeBlockReason}</span>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-2.5 pt-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1.5 text-xs"
+                disabled={submitting || Boolean(status?.hasConflicts)}
+                onClick={() => setShowCreatePrForm((prev) => !prev)}>
+                <GitPullRequest className="size-3.5" />
+                <span>{t('header.menu.create_pr')}</span>
+              </Button>
+            </div>
+            {showCreatePrForm && (
+              <div className="space-y-2.5 rounded-lg border border-border/70 bg-card/50 p-3">
+                <div className="space-y-1">
+                  <Label htmlFor="closed-pr-inline-title">{t('dialog.pr_title_label')}</Label>
+                  <Input
+                    id="closed-pr-inline-title"
+                    value={createTitle}
+                    onChange={(e) => setCreateTitle(e.target.value)}
+                    placeholder={t('dialog.pr_title_placeholder')}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="closed-pr-inline-body">{t('dialog.pr_body_label')}</Label>
+                  <Textarea.Input
+                    id="closed-pr-inline-body"
+                    rows={3}
+                    value={createBody}
+                    onChange={(e) => setCreateBody(e.target.value)}
+                    placeholder={t('dialog.pr_body_placeholder')}
+                  />
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                  <Checkbox checked={createDraft} onCheckedChange={(checked) => setCreateDraft(Boolean(checked))} />
+                  <span>{t('dialog.pr_draft_label')}</span>
+                </label>
+                <div className="flex items-center justify-end gap-2">
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setShowCreatePrForm(false)}>
+                    {t('common.cancel')}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={submitting || Boolean(status?.hasConflicts) || !createTitle.trim()}
+                    onClick={() => void handleCreatePrInline()}>
+                    {submitting && <Loader2 className="size-3.5 animate-spin" />}
+                    <span>{t('dialog.create_pr.submit')}</span>
+                  </Button>
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -786,9 +857,16 @@ export function GitHubPrRightPanel({
                         ) : logEntry.error ? (
                           <p className="text-destructive">{logEntry.error}</p>
                         ) : (
-                          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all">
-                            {logEntry.log || t('pr.checks.empty_log')}
-                          </pre>
+                          <>
+                            {logEntry.scope === 'run' && (
+                              <p className="mb-1 text-[10px] text-muted-foreground">
+                                {t('pr.checks.run_log_fallback')}
+                              </p>
+                            )}
+                            <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all">
+                              {logEntry.log || t('pr.checks.empty_log')}
+                            </pre>
+                          </>
                         )}
                       </div>
                     )}
