@@ -53,6 +53,9 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const [remoteHasOAuthToken, setRemoteHasOAuthToken] = useState<boolean | null>(null)
   const topupInProgressRef = useRef(false)
   const signInRequestIdRef = useRef<string | null>(null)
+  // Latest-wins guard: overlapping balance refreshes (initial load, retry, top-up window
+  // focus) must not let an older failure hide a newer success.
+  const balanceRequestIdRef = useRef(0)
 
   const refreshHasToken = useCallback(async () => {
     try {
@@ -71,18 +74,23 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const hasOAuthToken = oauthTokenOverride ?? remoteHasOAuthToken ?? false
 
   const fetchData = useCallback(async () => {
+    const requestId = ++balanceRequestIdRef.current
     setIsLoadingData(true)
     try {
       const balance = await ipcApi.request('cherryin.get_balance', { apiHost: CHERRYIN_OAUTH_SERVER })
+      if (requestId !== balanceRequestIdRef.current) return
       setBalanceInfo(balance)
       setBalanceLoadError(false)
     } catch (error) {
+      if (requestId !== balanceRequestIdRef.current) return
       logger.warn('Failed to fetch balance:', error as Error)
       // Keep the last known balance and surface the failure with a retry instead of
       // silently clearing the card.
       setBalanceLoadError(true)
     } finally {
-      setIsLoadingData(false)
+      if (requestId === balanceRequestIdRef.current) {
+        setIsLoadingData(false)
+      }
     }
   }, [])
 
@@ -301,6 +309,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
                       size="icon-sm"
                       aria-label={t('common.retry')}
                       className="size-6"
+                      disabled={isLoadingData}
                       onClick={() => void fetchData()}>
                       <RefreshCw className="size-3.5" />
                     </Button>

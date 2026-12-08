@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -136,6 +136,50 @@ describe('CherryInOauth balance card', () => {
 
     await user.click(screen.getByRole('button', { name: 'common.retry' }))
     await screen.findByText('$12.30')
+    expect(screen.queryByText('settings.provider.oauth.balance_load_failed')).not.toBeInTheDocument()
+  })
+
+  it('does not let a late failure hide a newer successful refresh', async () => {
+    const deferreds: Array<{ promise: Promise<unknown>; resolve: (v: unknown) => void; reject: (e: Error) => void }> =
+      []
+    mockSignedIn(() => {
+      let resolve!: (v: unknown) => void
+      let reject!: (e: Error) => void
+      const promise = new Promise((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      deferreds.push({ promise, resolve, reject })
+      return promise
+    })
+    const user = userEvent.setup()
+
+    render(<CherryInOauth providerId="cherryin" />)
+
+    await waitFor(() => expect(deferreds.length).toBe(1))
+    deferreds[0].resolve(balance)
+    await screen.findByText('$12.30')
+
+    // A top-up window focus refresh fails, surfacing the error state.
+    await user.click(screen.getByRole('button', { name: 'settings.provider.oauth.topup' }))
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(deferreds.length).toBe(2))
+    deferreds[1].reject(new Error('boom'))
+    await screen.findByText('settings.provider.oauth.balance_load_failed')
+
+    // Retry starts; before it settles, another top-up focus refresh overtakes it and succeeds.
+    await user.click(screen.getByRole('button', { name: 'common.retry' }))
+    await waitFor(() => expect(deferreds.length).toBe(3))
+    await user.click(screen.getByRole('button', { name: 'settings.provider.oauth.topup' }))
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(deferreds.length).toBe(4))
+    deferreds[3].resolve({ ...balance, balance: 99 })
+    await screen.findByText('$99.00')
+
+    // The older retry now fails late; it must not hide the newer successful refresh.
+    deferreds[2].reject(new Error('late failure'))
+    await waitFor(() => expect(deferreds.length).toBe(4))
+    expect(screen.getByText('$99.00')).toBeInTheDocument()
     expect(screen.queryByText('settings.provider.oauth.balance_load_failed')).not.toBeInTheDocument()
   })
 })
