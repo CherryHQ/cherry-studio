@@ -1,7 +1,7 @@
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
+import { SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { getWebSearchCapabilityTitleKey } from '@renderer/utils/webSearchProviderMeta'
 
@@ -37,6 +37,10 @@ const WebSearchSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={theme} innerClassName={webSearchFieldClassName}>
+      <SettingsPageHeader
+        title={t('settings.tool.websearch.title')}
+        description={t('settings.tool.websearch.description')}
+      />
       {featureSections.map((section) => {
         const defaultProvider =
           section.capability === 'fetchUrls'
@@ -56,7 +60,7 @@ const WebSearchSettings: FC = () => {
         const sectionTitleId = `web-search-${section.capability}-title`
 
         return (
-          <section key={section.capability} className="mt-4 first:mt-0" aria-labelledby={sectionTitleId}>
+          <section key={section.capability} className="mb-6" aria-labelledby={sectionTitleId}>
             <WebSearchProviderSetting
               key={selectedEntry.key}
               entry={selectedEntry}

@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/ai-sdk-provider",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "description": "Cherry Studio AI SDK provider bundle with CherryIN routing.",
   "keywords": [
     "ai-sdk",
@@ -39,7 +39,7 @@
   "scripts": {
     "build": "tsdown",
     "clean": "rm -rf dist",
-    "dev": "pnpm --workspace-root exec tsc -w -p packages/ai-sdk-provider/tsconfig.json",
+    "dev": "pnpm --workspace-root exec node ./node_modules/@typescript/native/bin/tsc -w -p packages/ai-sdk-provider/tsconfig.json",
     "prepublishOnly": "pnpm build",
     "test": "vitest run",
     "test:watch": "vitest"
@@ -49,9 +49,9 @@
     "@ai-sdk/provider-utils": "^4.0.48"
   },
   "devDependencies": {
-    "tsdown": "^0.22.14",
-    "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.0.1"
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc",
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "@ai-sdk/anthropic": "^3.0.71",

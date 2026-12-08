@@ -13,6 +13,7 @@ import {
   KeyRound,
   Loader2,
   LogIn,
+  LogOut,
   Terminal
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -51,6 +52,22 @@ import type { OutputFor } from '@shared/ipc/types'
 const loginIcons = { browser: CircleUserRound, enterprise: Building2, 'api-key': KeyRound, cloud: Cloud }
 
 type AccountResult = OutputFor<'ai.local_agents.read_account'>
+type AuthFlowKind = 'agent' | 'terminal' | 'cli'
+
+function authWaitingKey(flowKind: AuthFlowKind): 'local_agents.auth_waiting' | 'local_agents.auth_waiting_browser' {
+  switch (flowKind) {
+    case 'cli':
+      return 'local_agents.auth_waiting_browser'
+    case 'agent':
+    case 'terminal':
+      return 'local_agents.auth_waiting'
+    default: {
+      const exhaustive: never = flowKind
+      return exhaustive
+    }
+  }
+}
+
 const cachedAccounts = new Map<string, AccountResult>()
 
 export function clearLocalAgentAuthStatusCache(): void {
@@ -82,6 +99,9 @@ export function LocalAgentLogin({
   available,
   disabled,
   helpUrl,
+  canLogout,
+  onLogout,
+  onTerminalMethodLogin,
   onTerminalLogin,
   onConfigureCredentials,
   onAuthenticated
@@ -96,19 +116,30 @@ export function LocalAgentLogin({
   available: boolean
   disabled: boolean
   helpUrl?: string
-  onTerminalLogin?: (provider?: string) => Promise<void>
+  canLogout?: boolean
+  onLogout?: () => Promise<void>
+  onTerminalMethodLogin?: (methodId: string) => Promise<void>
+  onTerminalLogin?: (target?: string | { optionId: string }) => Promise<void>
   onConfigureCredentials?: () => void
   onAuthenticated: (config: LocalAgentConfiguration, account?: LocalAgentAccount) => Promise<void>
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [discovered, setDiscovered] = useState<{ signature: string; methods: LocalAgentAuthMethod[] }>()
+  const [discovered, setDiscovered] = useState<{
+    signature: string
+    methods: LocalAgentAuthMethod[]
+    canLogout?: boolean
+  }>()
   const signature = accountSignature(config, agent)
   const preset = getLocalAgentPreset(config.presetId)
   const account = preset?.account
-  const methods: readonly LocalAgentAuthMethod[] | undefined =
-    account?.methods ?? authMethods ?? (discovered?.signature === signature ? discovered.methods : undefined)
+  const authFailed = !!authenticationError && classifyLocalAgentError(authenticationError).kind === 'authentication'
+  const shouldDiscoverAuthMethods = authMethods === undefined || (authFailed && authMethods.length === 0)
+  const discoveredMatches = discovered?.signature === signature ? discovered : undefined
+  const discoveredMethods =
+    authMethods && (authMethods.length > 0 || !authFailed) ? authMethods : (discoveredMatches?.methods ?? authMethods)
+  const methods: readonly LocalAgentAuthMethod[] | undefined = account?.methods ?? discoveredMethods
   const methodNames: Record<string, Record<string, string>> = {
     'codebuddy-code': {
       iOA: 'iOA',
@@ -134,16 +165,27 @@ export function LocalAgentLogin({
             : declared?.name
       return { ...method, name: name ?? methodNames[config.presetId ?? '']?.[method.id] ?? method.name }
     })
+  const standardTerminalMethods = onTerminalMethodLogin
+    ? methods?.filter((method) => method.type === 'terminal' && !method.legacy)
+    : undefined
+  const terminalMethods = standardTerminalMethods?.filter(
+    (method) => !preset?.externalCredentialMethods?.includes(method.id)
+  )
+  const hiddenTerminalMethod = standardTerminalMethods?.find((method) =>
+    preset?.externalCredentialMethods?.includes(method.id)
+  )
   const cliOptions = preset?.cliLogin
   const providerLogin = !usableMethods?.length ? preset?.providerLogin : undefined
   const hasCliLoginFlow = Boolean(cliOptions?.length || providerLogin)
-  const canAuthenticate = Boolean(usableMethods?.length || hasCliLoginFlow)
+  const hasFallbackTerminalLogin = Boolean(hiddenTerminalMethod || onTerminalLogin)
+  const canAuthenticate = Boolean(usableMethods?.length || terminalMethods?.length || hasCliLoginFlow)
+  const supportsLogout = Boolean(onLogout && (canLogout || discoveredMatches?.canLogout))
+  const hasLoginAction = Boolean(canAuthenticate || hasFallbackTerminalLogin || onConfigureCredentials)
   const [provider, setProvider] = useState('')
   const [accountRead, setAccountRead] = useState<{
     signature: string
     result: AccountResult
   }>()
-  const authFailed = !!authenticationError && classifyLocalAgentError(authenticationError).kind === 'authentication'
   const canReadAccount = account?.canReadAccount || !!preset?.accountProbe
   const currentAccount = accountRead?.signature === signature ? accountRead.result : cachedAccounts.get(signature)
   const status = authFailed && !canReadAccount ? 'signed-out' : (currentAccount?.status ?? 'unknown')
@@ -206,18 +248,29 @@ export function LocalAgentLogin({
     }
   }, [available, canReadAccount, busy, signature, authenticationError, onRefresh])
   useEffect(() => {
-    if (!available || modelsLoading || authMethods !== undefined) return
+    if (!available || modelsLoading || !shouldDiscoverAuthMethods) return
     let active = true
     void ipcApi
       .request('ai.local_agents.check', JSON.parse(signature)[1])
       .then((result) => {
-        if (active && result.protocolInfo) setDiscovered({ signature, methods: result.protocolInfo.authMethods ?? [] })
+        if (!active || !result.protocolInfo) return
+        const authCapabilities = result.protocolInfo.capabilities?.auth
+        const supportsProtocolLogout =
+          typeof authCapabilities === 'object' &&
+          authCapabilities !== null &&
+          'logout' in authCapabilities &&
+          authCapabilities.logout != null
+        setDiscovered({
+          signature,
+          methods: result.protocolInfo.authMethods ?? [],
+          canLogout: supportsProtocolLogout
+        })
       })
       .catch(() => undefined)
     return () => {
       active = false
     }
-  }, [available, modelsLoading, authMethods, signature])
+  }, [available, modelsLoading, shouldDiscoverAuthMethods, signature])
 
   const [method, setMethod] = useState<string>()
   const [apiKey, setApiKey] = useState('')
@@ -232,7 +285,7 @@ export function LocalAgentLogin({
   const business = form === 'enterprise'
   const [error, setError] = useState<string>()
   const request = useRef<string | undefined>(undefined)
-  const activeFlowKind = useRef<'acp' | 'cli'>('acp')
+  const activeFlowKind = useRef<AuthFlowKind>('agent')
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const generation = useRef(0)
 
@@ -323,6 +376,12 @@ export function LocalAgentLogin({
   const chooseCliOption = (option: CliAuthOption) => {
     setOpen(true)
     setError(undefined)
+    if (option.kind === 'terminal') {
+      void runTerminalAction('cli', async () => {
+        await onTerminalLogin?.({ optionId: option.id })
+      })
+      return
+    }
     if (option.kind === 'api-key') {
       setMethod(option.id)
       setApiKey('')
@@ -360,7 +419,7 @@ export function LocalAgentLogin({
     }
 
     activeFlowKind.current =
-      cliOptions?.some((entry) => entry.id === methodId) || methodId === providerLogin?.id ? 'cli' : 'acp'
+      cliOptions?.some((entry) => entry.id === methodId) || methodId === providerLogin?.id ? 'cli' : 'agent'
 
     const current = ++generation.current
     const requestId = crypto.randomUUID()
@@ -411,14 +470,14 @@ export function LocalAgentLogin({
     }
   }
 
-  const terminalLogin = async () => {
+  const runTerminalAction = async (flowKind: Exclude<AuthFlowKind, 'agent'>, launch: () => Promise<void>) => {
     cancelRequest()
     const current = ++generation.current
-    activeFlowKind.current = 'cli'
+    activeFlowKind.current = flowKind
     setBusy(true)
     setError(undefined)
     try {
-      await onTerminalLogin?.(providerLogin && provider.trim() ? provider.trim() : undefined)
+      await launch()
       if (generation.current === current) {
         setMethod(undefined)
         setOpen(false)
@@ -428,6 +487,38 @@ export function LocalAgentLogin({
         showError(failure)
         setOpen(true)
       }
+    } finally {
+      if (generation.current === current) setBusy(false)
+    }
+  }
+
+  const terminalMethodLogin = (methodId: string) =>
+    runTerminalAction('terminal', async () => {
+      await onTerminalMethodLogin?.(methodId)
+    })
+
+  const terminalLogin = () =>
+    hiddenTerminalMethod && onTerminalMethodLogin
+      ? terminalMethodLogin(hiddenTerminalMethod.id)
+      : runTerminalAction('cli', async () => {
+          await onTerminalLogin?.(providerLogin && provider.trim() ? provider.trim() : undefined)
+        })
+
+  const handleLogout = async () => {
+    cancelRequest()
+    const current = ++generation.current
+    setBusy(true)
+    setError(undefined)
+    try {
+      await onLogout?.()
+      if (generation.current !== current) return
+      const result = { status: 'signed-out' } as const
+      cachedAccounts.set(signature, result)
+      setAccountRead({ signature, result })
+      setMethod(undefined)
+      setOpen(false)
+    } catch (failure) {
+      if (generation.current === current) toast.error(classifyLocalAgentError(failure).message)
     } finally {
       if (generation.current === current) setBusy(false)
     }
@@ -464,7 +555,10 @@ export function LocalAgentLogin({
       </Badge>
     )
   }
-  if (!canAuthenticate && !onTerminalLogin && !onConfigureCredentials) {
+  const showUnknownStatusLogout = Boolean(
+    !signedIn && supportsLogout && status === 'unknown' && !canReadAccount && !authFailed && freshCatalog
+  )
+  if (!hasLoginAction && !(signedIn && supportsLogout) && !showUnknownStatusLogout) {
     return signedIn ? (
       <Badge variant="outline" role="status" className="h-8 gap-1.5 rounded-lg border-border-subtle px-2.5 text-xs">
         <CheckCircle2 className="size-3.5 text-muted-foreground" />
@@ -473,13 +567,22 @@ export function LocalAgentLogin({
     ) : null
   }
   const triggerLogin = () => {
-    if (!canAuthenticate && onTerminalLogin && !onConfigureCredentials) void terminalLogin()
-    else if (!canAuthenticate && !onTerminalLogin && onConfigureCredentials) onConfigureCredentials()
+    if (!canAuthenticate && hasFallbackTerminalLogin && !onConfigureCredentials) void terminalLogin()
+    else if (!canAuthenticate && !hasFallbackTerminalLogin && onConfigureCredentials) onConfigureCredentials()
+    else if (
+      needsLogin &&
+      !usableMethods?.length &&
+      terminalMethods?.length === 1 &&
+      !hasCliLoginFlow &&
+      !onConfigureCredentials
+    )
+      void terminalMethodLogin(terminalMethods[0].id)
     else if (
       needsLogin &&
       usableMethods?.length === 1 &&
+      !terminalMethods?.length &&
       !cliOptions?.length &&
-      !onTerminalLogin &&
+      !hasFallbackTerminalLogin &&
       !onConfigureCredentials
     )
       chooseMethod(usableMethods[0].id)
@@ -529,22 +632,45 @@ export function LocalAgentLogin({
                 )}
               </DropdownMenuLabel>
             )}
-            <DropdownMenuItem disabled={disabled || busy} onSelect={triggerLogin}>
-              <LogIn className="size-3.5" />
-              {t('local_agents.reauthenticate')}
-            </DropdownMenuItem>
+            {hasLoginAction && (
+              <DropdownMenuItem disabled={disabled || busy} onSelect={triggerLogin}>
+                <LogIn className="size-3.5" />
+                {t('local_agents.reauthenticate')}
+              </DropdownMenuItem>
+            )}
+            {supportsLogout && (
+              <DropdownMenuItem disabled={disabled || busy} onSelect={() => void handleLogout()}>
+                <LogOut className="size-3.5" />
+                {t('local_agents.sign_out')}
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
-        <Button
-          variant="default"
-          size="sm"
-          className="h-8 shrink-0 gap-1.5 rounded-lg border border-transparent text-xs shadow-none"
-          disabled={disabled || busy}
-          onClick={triggerLogin}>
-          <LogIn className="size-3.5" />
-          {t('local_agents.sign_in')}
-        </Button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {hasLoginAction && (
+            <Button
+              variant="default"
+              size="sm"
+              className="h-8 shrink-0 gap-1.5 rounded-lg border border-transparent text-xs shadow-none"
+              disabled={disabled || busy}
+              onClick={triggerLogin}>
+              <LogIn className="size-3.5" />
+              {t('local_agents.sign_in')}
+            </Button>
+          )}
+          {showUnknownStatusLogout && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 shrink-0 gap-1.5 rounded-lg border-border-subtle text-xs shadow-none"
+              disabled={disabled || busy}
+              onClick={() => void handleLogout()}>
+              <LogOut className="size-3.5" />
+              {t('local_agents.sign_out')}
+            </Button>
+          )}
+        </div>
       )}
       <Dialog
         open={open}
@@ -577,15 +703,7 @@ export function LocalAgentLogin({
               ) : (
                 <p role="status" className="flex items-start gap-2.5 text-sm leading-relaxed text-muted-foreground">
                   <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin" />
-                  <span>
-                    {account && needsKey
-                      ? t('common.loading')
-                      : t(
-                          activeFlowKind.current === 'cli'
-                            ? 'local_agents.auth_waiting_browser'
-                            : 'local_agents.auth_waiting'
-                        )}
-                  </span>
+                  <span>{account && needsKey ? t('common.loading') : t(authWaitingKey(activeFlowKind.current))}</span>
                 </p>
               )}
               {authPrompt?.code && (
@@ -716,7 +834,13 @@ export function LocalAgentLogin({
                   className="h-auto justify-start gap-3 whitespace-normal px-3 py-2.5 text-left"
                   onClick={() => chooseCliOption(option)}>
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
-                    {option.kind === 'api-key' ? <KeyRound className="size-4" /> : <Globe className="size-4" />}
+                    {option.kind === 'api-key' ? (
+                      <KeyRound className="size-4" />
+                    ) : option.kind === 'terminal' ? (
+                      <Terminal className="size-4" />
+                    ) : (
+                      <Globe className="size-4" />
+                    )}
                   </span>
                   <span className="min-w-0 flex-1 space-y-0.5">
                     <span className="flex items-center gap-2 font-medium">
@@ -734,7 +858,7 @@ export function LocalAgentLogin({
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                 </Button>
               ))}
-              {config.presetId === 'opencode' && onTerminalLogin && (
+              {config.presetId === 'opencode' && hasFallbackTerminalLogin && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -761,7 +885,25 @@ export function LocalAgentLogin({
                   </Button>
                 )
               })}
-              {!canAuthenticate && onTerminalLogin && (
+              {terminalMethods?.map((methodItem) => (
+                <Button
+                  key={methodItem.id}
+                  variant="outline"
+                  className="h-auto min-h-12 justify-start gap-3 whitespace-normal px-3 py-2 text-left"
+                  onClick={() => void terminalMethodLogin(methodItem.id)}>
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
+                    <Terminal className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1 space-y-0.5">
+                    <span className="block font-medium">{methodItem.name}</span>
+                    {methodItem.description && (
+                      <span className="block text-xs font-normal text-muted-foreground">{methodItem.description}</span>
+                    )}
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                </Button>
+              ))}
+              {!canAuthenticate && hasFallbackTerminalLogin && (
                 <Button variant="outline" onClick={() => void terminalLogin()}>
                   {t('local_agents.auth_terminal_fallback')}
                 </Button>
@@ -806,17 +948,22 @@ export function LocalAgentLogin({
                 </a>
               </Button>
             )}
-            {onTerminalLogin && canAuthenticate && !method && (busy || config.presetId !== 'opencode') && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="gap-1.5 text-muted-foreground"
-                disabled={busy && activeFlowKind.current !== 'cli'}
-                onClick={() => void terminalLogin()}>
-                <Terminal className="size-3.5" />
-                {t('local_agents.auth_terminal_fallback')}
-              </Button>
-            )}
+            {hasFallbackTerminalLogin &&
+              canAuthenticate &&
+              !terminalMethods?.length &&
+              !cliOptions?.some((entry) => entry.kind === 'terminal') &&
+              !method &&
+              (busy || config.presetId !== 'opencode') && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="gap-1.5 text-muted-foreground"
+                  disabled={busy && activeFlowKind.current === 'agent'}
+                  onClick={() => void terminalLogin()}>
+                  <Terminal className="size-3.5" />
+                  {t('local_agents.auth_terminal_fallback')}
+                </Button>
+              )}
             <Button
               className="ml-auto"
               variant="outline"

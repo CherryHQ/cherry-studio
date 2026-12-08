@@ -20,8 +20,9 @@ export function ManagedLocalAgentDetails({
       modelList={modelList}
       renderActions={(config, disabled) => (
         <AgentWebUiControl
-          disabled={disabled || (!webUi.running && (!config.enabled || !webUi.canLaunch))}
+          disabled={disabled || (!webUi.running && !webUi.hasOwnedProcess && (!config.enabled || !webUi.canLaunch))}
           running={webUi.running}
+          hasOwnedProcess={webUi.hasOwnedProcess}
           pending={webUi.pending}
           onStart={webUi.onLaunch}
           onStop={webUi.canStop ? webUi.onStop : undefined}

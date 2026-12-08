@@ -36,6 +36,8 @@ export type ApprovalHostFacts = {
   }
   /** Cross-session delegation must originate in an interactive turn, even under full access. */
   readonly delegation?: 'interactive' | 'unattended'
+  /** Host-supplied denial reason when an approval-bound call cannot run unattended. */
+  readonly unattendedReason?: string
 }
 export type ApprovalAnswer =
   | { readonly kind: 'granted'; readonly args?: JsonValue }

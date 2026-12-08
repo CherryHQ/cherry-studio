@@ -1,7 +1,9 @@
+import { antigravityCli } from '@cherrystudio/agent-runtime-antigravity-acp/cli'
 import { claudeCli } from '@cherrystudio/agent-runtime-claude-code/cli'
 import { clineCli } from '@cherrystudio/agent-runtime-cline-acp/cli'
 import { codeBuddyCli } from '@cherrystudio/agent-runtime-codebuddy-acp/cli'
 import { codexCli } from '@cherrystudio/agent-runtime-codex/cli'
+import { dshCli, dshModelAddress } from '@cherrystudio/agent-runtime-deepseek-harness-acp/cli'
 import { glmCli } from '@cherrystudio/agent-runtime-glm-acp/cli'
 import { gooseCli } from '@cherrystudio/agent-runtime-goose-acp/cli'
 import { grokCli } from '@cherrystudio/agent-runtime-grok-acp/cli'
@@ -12,12 +14,13 @@ import { ompCli } from '@cherrystudio/agent-runtime-omp-acp/cli'
 import { openCodeCli } from '@cherrystudio/agent-runtime-opencode-acp/cli'
 import { piCli } from '@cherrystudio/agent-runtime-pi-acp/cli'
 import { poolsideCli } from '@cherrystudio/agent-runtime-poolside-acp/cli'
-import { qwenCli } from '@cherrystudio/agent-runtime-qwen-acp/cli'
+import { qwenCli, qwenModelId } from '@cherrystudio/agent-runtime-qwen-acp/cli'
 import { snowCli } from '@cherrystudio/agent-runtime-snow-acp/cli'
 import { vibeCli } from '@cherrystudio/agent-runtime-vibe-acp/cli'
 import { zcodeCli } from '@cherrystudio/agent-runtime-zcode-acp/cli'
 import type { CliModelConfig } from '@cherrystudio/agent-runtime/cli'
 import { CodeCli } from '@shared/types/codeCli'
+import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import type { CliConfigTarget, ModelConfiguredCli } from '@shared/utils/cliConfig'
 
 import { getLocalAgentPreset } from './localAgent'
@@ -102,4 +105,32 @@ const LOCAL_AGENT_LAUNCH_BINDINGS: Readonly<Record<string, LocalAgentLaunchBindi
 
 export function getLocalAgentLaunchBinding(presetId: string | undefined): LocalAgentLaunchBinding | undefined {
   return presetId ? LOCAL_AGENT_LAUNCH_BINDINGS[presetId] : undefined
+}
+
+/** Browser-safe CLI endpoint requirements projected from `/cli` runtime descriptors. */
+export const LOCAL_CLI_MODEL_ENDPOINTS = {
+  poolside: poolsideCli.modelEndpoints,
+  codebuddy: codeBuddyCli.modelEndpoints,
+  goose: gooseCli.modelEndpoints,
+  antigravity: antigravityCli.modelEndpoints,
+  poolsideTool: poolsideCli.modelConfig.tool,
+  codebuddyTool: codeBuddyCli.modelConfig.tool,
+  gooseTool: gooseCli.modelConfig.tool
+} as const
+
+export function formatLocalAgentGatewayModelAlias(
+  presetId: string | undefined,
+  providerId: string,
+  modelId: string
+): string | undefined {
+  if (presetId !== qwenCli.id || providerId.includes(':')) return undefined
+  return qwenModelId(formatGatewayModelId(providerId, modelId))
+}
+
+export function extractLocalAgentGatewayModelAddress(
+  presetId: string | undefined,
+  modelId: string,
+  route: string
+): string | undefined {
+  return presetId === dshCli.id ? dshModelAddress(modelId, route) : undefined
 }

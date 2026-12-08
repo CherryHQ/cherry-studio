@@ -16,6 +16,7 @@ import { isMac, isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { toAsarUnpackedPath } from '@main/utils/asar'
 import { appendBundledGitPathTail, mergeBinaryExecutionEnv } from '@main/utils/binaryEnv'
+import { findAllCommandsInEnv } from '@main/utils/commandResolver'
 import { removeEnvProxy } from '@main/utils/processRunner'
 import { getRawShellEnv, getShellEnv } from '@main/utils/shellEnv'
 import {
@@ -730,6 +731,9 @@ export class CodeCliService extends BaseService {
     const platform = process.platform
     const needsBatchCall =
       platform === 'win32' && ['.cmd', '.bat'].includes(path.extname(input.executable).toLowerCase())
+    if (Object.keys(input.env).some((key) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) {
+      throw new Error('Unsupported terminal environment variable')
+    }
     // POSIX args are single-quoted into the launch script. Batch args are double-quoted with % doubled
     // and trailing backslashes doubled so the C runtime does not read `\"` as a literal quote.
     if (input.args.some((arg) => /[\0\r\n]/.test(arg) || (platform === 'win32' && arg.includes('"'))))
@@ -1019,23 +1023,9 @@ export class CodeCliService extends BaseService {
 
         let foundTerminal: string | undefined
         for (const [terminal] of linuxTerminalCandidates) {
-          try {
-            // Check if terminal exists
-            const checkResult = spawn('which', [terminal], { stdio: 'pipe' })
-            await new Promise((resolve) => {
-              // A failed `which` spawn emits 'error'; without a listener that is
-              // an uncaught exception in the main process. Treat it as not found.
-              checkResult.on('error', () => resolve(-1))
-              checkResult.on('close', (code) => {
-                if (code === 0) {
-                  foundTerminal = terminal
-                }
-                resolve(code)
-              })
-            })
-            if (foundTerminal === terminal) break
-          } catch (error) {
-            // Continue trying next terminal
+          if ((await findAllCommandsInEnv(terminal, process.env)).length > 0) {
+            foundTerminal = terminal
+            break
           }
         }
 

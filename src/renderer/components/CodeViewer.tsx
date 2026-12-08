@@ -205,6 +205,16 @@ const CodeViewer = ({
   useLayoutEffect(() => {
     const root = shikiThemeRef.current
     if (!root) return
+    const isCurrentRoot = () => shikiThemeRef.current === root
+    const commitCapture = (nextCapture: typeof capture) =>
+      new Promise<void>((resolve) => {
+        captureCommitRef.current = resolve
+        setCapture(nextCapture)
+      })
+    const restoreScroll = (scrollTop: number) => {
+      const scroller = scrollerRef.current
+      if (scroller) scroller.scrollTop = scrollTop
+    }
     const prepare = async () => {
       const captureId = `${callerId}-capture`
       let captureTokens: HighlightResult | null = null
@@ -214,19 +224,13 @@ const CodeViewer = ({
       } finally {
         if (highlight) cleanupTokenizers(captureId)
       }
-      if (shikiThemeRef.current !== root) return () => {}
+      if (!isCurrentRoot()) return () => {}
       const scrollTop = scrollerRef.current?.scrollTop ?? 0
-      await new Promise<void>((resolve) => {
-        captureCommitRef.current = resolve
-        setCapture({ lines: rawLines, tokens: captureTokens })
-      })
+      await commitCapture({ lines: rawLines, tokens: captureTokens })
       return async () => {
-        if (shikiThemeRef.current !== root) return
-        await new Promise<void>((resolve) => {
-          captureCommitRef.current = resolve
-          setCapture(null)
-        })
-        if (scrollerRef.current) scrollerRef.current.scrollTop = scrollTop
+        if (!isCurrentRoot()) return
+        await commitCapture(null)
+        restoreScroll(scrollTop)
       }
     }
     const onPrepare = (event: Event) => {
@@ -955,10 +959,15 @@ const VirtualizedRow = memo(
         : [...tokens, { content: rawLine.slice(length), offset: length }]
     }, [rawLine, tokenLine])
     const indent = jsonIndent ? jsonIndentColumns(rawLine) : 0
+    // Keep most of the row available for text even when the JSON is deeply nested.
+    const guideWidth = wrapped ? `min(${indent}ch, 33cqi)` : `${indent}ch`
 
     return (
       <div
-        className="line flex min-h-(--line-height) w-full items-start leading-[var(--line-height)]"
+        className={cn(
+          'line flex min-h-(--line-height) w-full items-start leading-[var(--line-height)]',
+          wrapped && indent > 0 && '@container'
+        )}
         style={{
           contain: wrapped ? 'content' : 'none',
           willChange: !wrapped && !expanded ? 'transform' : 'auto'
@@ -978,7 +987,7 @@ const VirtualizedRow = memo(
               size="icon-sm"
               aria-label={foldLabel}
               aria-expanded={!folded}
-              className="h-[var(--line-height)] w-4 select-none text-current opacity-65 hover:opacity-100 focus-visible:opacity-100"
+              className="h-[var(--line-height)] w-4 text-current opacity-65 select-none hover:opacity-100 focus-visible:opacity-100"
               onClick={() => onToggleFold(index)}>
               {folded ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
             </Button>
@@ -1001,7 +1010,8 @@ const VirtualizedRow = memo(
               ? {
                   backgroundImage: `repeating-linear-gradient(to right, color-mix(in srgb, currentColor 24%, transparent) 0 1px, transparent 1px ${jsonIndent}ch)`,
                   backgroundRepeat: 'no-repeat',
-                  backgroundSize: `${indent}ch 100%`
+                  backgroundSize: `${guideWidth} 100%`,
+                  ...(wrapped && { paddingLeft: guideWidth, textIndent: `calc(-1 * ${guideWidth})` })
                 }
               : undefined
           }>

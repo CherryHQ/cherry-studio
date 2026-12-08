@@ -337,6 +337,7 @@ export async function buildClaudeCodeSessionSettings(
   // Opt-out, and only an explicit `false` counts: the runtime's own default stays in charge for
   // every other value (including an unreadable preference), so nothing changes unless asked.
   const hideCommitAttribution = application.get('PreferenceService').get('agent.commit_attribution.enabled') === false
+  const personalClaudeConfig = application.getPath('external.claude.config').split(path.sep).join('/')
 
   const settings: ClaudeCodeSettings = {
     cwd,
@@ -349,6 +350,8 @@ export async function buildClaudeCodeSessionSettings(
     settings: {
       autoCompactEnabled: true,
       cleanupPeriodDays: CLAUDE_SESSION_RETENTION_DAYS,
+      // The project instruction walk can reach the home directory even with an isolated CLAUDE_CONFIG_DIR.
+      claudeMdExcludes: [`${personalClaudeConfig}/CLAUDE.md`, `${personalClaudeConfig}/rules/**`],
       pluginConfigs: {
         'agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } }
       },
@@ -682,23 +685,22 @@ async function buildToolPermissions(
       const dialect = shellToolDialect(toolName)
       const checkShell = (command: string, mode: typeof permissionMode) =>
         checkCommand({ command, dialect: dialect ?? 'bash', cwd, builtinRole, permissionMode: mode })
-      const globalInstall =
-        toolName === 'Bash' && typeof input.command === 'string' && detectGlobalInstall(input.command) !== null
-      if (globalInstall && permissionMode === 'plan') {
-        return {
-          kind: 'deny' as const,
-          result: { behavior: 'deny', message: GLOBAL_INSTALL_PLAN_DENIAL } satisfies PermissionResult
-        }
-      }
-      const installApprovalHolds = globalInstall && permissionMode !== 'bypassPermissions'
-
       // Busy-session enqueue/steer cannot rebuild a connection's baked policy, so enforce the per-turn
       // no-responder denial at fire time too. It mirrors the guard table's headless rules — Full Access
       // lifts it for `bypassApproval: 'lift'` tools — instead of relying on the SDK skipping
       // `canUseTool` under bypassPermissions.
       const interactionState = application.get('AgentSessionRuntimeService').getInteractionState(session.id)
       if (dialect && typeof input.command === 'string') {
-        return checkShell(input.command, permissionMode).then(async (commandPolicy) => {
+        const commandStr = input.command
+        return checkShell(commandStr, permissionMode).then(async (commandPolicy) => {
+          const globalInstall = toolName === 'Bash' && (await detectGlobalInstall(commandStr, 'bash')) !== null
+          if (globalInstall && permissionMode === 'plan') {
+            return {
+              kind: 'deny' as const,
+              result: { behavior: 'deny', message: GLOBAL_INSTALL_PLAN_DENIAL } satisfies PermissionResult
+            }
+          }
+          const installApprovalHolds = globalInstall && permissionMode !== 'bypassPermissions'
           const shellGuard = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
             toolName,
             input,
@@ -730,7 +732,7 @@ async function buildToolPermissions(
         skillAccess,
         checkShell,
         undefined,
-        installApprovalHolds,
+        false,
         interactionState,
         undefined
       )

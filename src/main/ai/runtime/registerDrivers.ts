@@ -3,7 +3,10 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { claudeCommandCatalog } from '@cherrystudio/agent-runtime-claude-code/commands'
+import { hasPendingRestore } from '@data/db/restore/restoreJournal'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
+import { asHarnessContextId } from '@main/ai/agentSession/threadOwnership'
 import { AgentSessionForkError, type RuntimeForkInput, type RuntimeForkResult } from '@main/ai/runtime/fork'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
@@ -15,7 +18,6 @@ import {
 } from './claudeCode'
 import { LocalRuntimeDriver } from './LocalRuntimeDriver'
 import { listEntries, reclaimStale } from './orphanSessionReclaim'
-import { PiRuntimeDriver } from './pi/PiRuntimeDriver'
 import { PiDurableRuntimeDriver } from './piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from './registry'
 import type {
@@ -24,8 +26,25 @@ import type {
   AgentSessionRuntimeDriver,
   OrphanSessionReclaimOptions
 } from './types'
+import { mintVerifiedStorageReclaim, unlinkVerifiedStorage } from './verifiedStorageUnlink'
 
 const logger = loggerService.withContext('LazyClaudeCodeRuntimeDriver')
+
+function isSafeSinglePathSegment(segment: string): boolean {
+  return (
+    Boolean(segment.trim()) &&
+    segment === segment.trim() &&
+    segment !== '.' &&
+    segment !== '..' &&
+    !segment.includes('/') &&
+    !segment.includes('\\') &&
+    !segment.includes('\0')
+  )
+}
+
+function isDirectChildPath(parentDir: string, targetPath: string): boolean {
+  return path.dirname(targetPath) === parentDir && targetPath !== parentDir
+}
 
 class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly workspaceRelocation = claudeWorkspaceRelocation
@@ -142,6 +161,81 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     return { removed }
   }
 
+  /** Scoped autoGC for an explicitly reclaimable Claude transcript outside the send hot path. */
+  async reclaimTranscript(contextId: string, nativeThreadId: string, configDir?: string | null): Promise<string[]> {
+    if (hasPendingRestore() || !isSafeSinglePathSegment(nativeThreadId)) return []
+    const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
+    if (
+      contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
+      runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
+    ) {
+      return []
+    }
+    const roots = new Set<string>([application.getPath('feature.agents.claude.projects')])
+    let resolvedConfigDir = configDir ?? undefined
+    if (!resolvedConfigDir) {
+      try {
+        const ctx = contexts.context(contextId)
+        if (ctx.runtimeKind === 'claude-code') resolvedConfigDir = ctx.runtimeMeta?.configDir
+      } catch {
+        // Context row missing or unavailable; fall back to default Claude projects root.
+      }
+    }
+    if (resolvedConfigDir) {
+      roots.add(path.join(resolvedConfigDir, 'projects'))
+    }
+    const removed: string[] = []
+    for (const projectsRoot of roots) {
+      for (const projectEntry of await listEntries(projectsRoot)) {
+        if (!projectEntry.isDirectory()) continue
+        const projectDir = path.resolve(projectsRoot, projectEntry.name)
+        const jsonlTarget = path.resolve(projectDir, `${nativeThreadId}.jsonl`)
+        if (isDirectChildPath(projectDir, jsonlTarget)) {
+          try {
+            const stat = await fs.lstat(jsonlTarget)
+            if (stat.isFile() && !stat.isSymbolicLink()) {
+              if (
+                hasPendingRestore() ||
+                contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
+                runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
+              ) {
+                return removed
+              }
+              const proof = mintVerifiedStorageReclaim(asHarnessContextId(contextId), 'claude-code', jsonlTarget)
+              if (await unlinkVerifiedStorage(proof)) removed.push(jsonlTarget)
+            }
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+              logger.warn('Failed to reclaim Claude transcript file — retained for sweep', { jsonlTarget, error })
+            }
+          }
+        }
+        const subagentDir = path.resolve(projectDir, nativeThreadId)
+        if (isDirectChildPath(projectDir, subagentDir)) {
+          try {
+            const dirStat = await fs.lstat(subagentDir)
+            if (dirStat.isDirectory() && !dirStat.isSymbolicLink()) {
+              if (
+                hasPendingRestore() ||
+                contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
+                runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
+              ) {
+                return removed
+              }
+              const proof = mintVerifiedStorageReclaim(asHarnessContextId(contextId), 'claude-code', subagentDir)
+              if (await unlinkVerifiedStorage(proof)) removed.push(subagentDir)
+            }
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+              logger.warn('Failed to reclaim Claude subagent dir — retained for sweep', { subagentDir, error })
+            }
+          }
+        }
+      }
+    }
+    return removed
+  }
+
   /** Pure filesystem work like the sweep above, so it never loads the implementation either. */
   readTranscriptEvidence(resumeToken: string, maxEntries: number): Promise<Record<string, unknown>[] | undefined> {
     return readClaudeTranscriptEvidence(application.getPath('feature.agents.claude.projects'), resumeToken, maxEntries)
@@ -157,6 +251,5 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
 export function registerRuntimeDrivers(): void {
   runtimeDriverRegistry.register(new LocalRuntimeDriver())
   runtimeDriverRegistry.register(new LazyClaudeCodeRuntimeDriver())
-  runtimeDriverRegistry.register(new PiRuntimeDriver())
   runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
 }

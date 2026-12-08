@@ -9,15 +9,15 @@ import type {
   RuntimeLoginRequest,
   SubscriptionUsageResult
 } from '@cherrystudio/agent-runtime'
-import { minimaxCli } from '@cherrystudio/agent-runtime-minimax-acp/cli'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalSessionBinding } from '@main/ai/agentSession/localContext'
-import { resolveLocalRuntimeAccount } from '@main/ai/runtime/LocalRuntimeDriver'
+import { logoutLocalAgent, resolveLocalRuntimeAccount } from '@main/ai/runtime/LocalRuntimeDriver'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import {
   getLocalAgentPreset,
+  getLocalRuntimeCapabilities,
   type LocalAgentAccount,
   type LocalAgentConfiguration,
   type LocalAgentRuntime
@@ -68,7 +68,7 @@ function redactAuthMessage(message: string, config: LocalAgentConfiguration, sec
 @ServicePhase(Phase.Background)
 @DependsOn(['BinaryManager'])
 export class LocalAgentAuthService extends BaseService {
-  private readonly shutdown = new AbortController()
+  private shutdown = new AbortController()
   private readonly usageRequests = new Map<string, Promise<SubscriptionUsageResult>>()
   private readonly accountGenerations = new Map<string, number>()
   private readonly pending = new Map<string, AuthAttempt>()
@@ -157,6 +157,54 @@ export class LocalAgentAuthService extends BaseService {
       throw new Error(
         redactAuthMessage(cause instanceof Error ? cause.message : String(cause), config, options?.secret)
       )
+    } finally {
+      this.bumpAccountGeneration(owner)
+      clearTimeout(timer)
+      this.pending.delete(key)
+    }
+  }
+
+  async logout(draft: LocalAgentConfiguration, agentId?: string): Promise<void> {
+    this.shutdown.signal.throwIfAborted()
+    const resolved = agentId ? agentProviderService.getBinding(agentId) : undefined
+    const saved = resolved && resolveLocalAgentCredentials(resolved)
+    if (agentId && (!saved || !agentService.agentExists(agentId))) throw new Error('Local agent is unavailable')
+    const config = saved ?? draft
+    const owner = credentialOwner(config)
+    if ([...this.pending.values()].some((attempt) => attempt.owner === owner))
+      throw new Error('Authentication is already in progress')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new Error('Request timed out')), 30_000)
+    const key = JSON.stringify(['logout', randomUUID()])
+    this.bumpAccountGeneration(owner)
+    const attempt: AuthAttempt = {
+      owner,
+      async cancel() {
+        controller.abort(new Error('Authentication cancelled'))
+        await work.catch(() => {})
+      }
+    }
+    this.pending.set(key, attempt)
+    const work = (async () => {
+      await logoutLocalAgent(config, controller.signal)
+      controller.signal.throwIfAborted()
+      if (agentId && resolved) {
+        const updated = agentService.updateAgent(
+          agentId,
+          {},
+          {
+            localAccount: null,
+            expectedLocalProvider: { providerId: resolved.providerId, encryptedEnv: resolved.encryptedEnv }
+          }
+        )
+        if (!updated) throw new Error('Local agent is unavailable')
+      }
+    })()
+    try {
+      await work
+    } catch (error) {
+      const cause = controller.signal.aborted ? controller.signal.reason : error
+      throw new Error(redactAuthMessage(cause instanceof Error ? cause.message : String(cause), config))
     } finally {
       this.bumpAccountGeneration(owner)
       clearTimeout(timer)
@@ -272,7 +320,8 @@ export class LocalAgentAuthService extends BaseService {
         ? application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId).info?.activeModel?.id
         : undefined
     const activeModel = sessionModel()
-    if (config.presetId === minimaxCli.id && !activeModel) return { status: 'unsupported' }
+    if (getLocalRuntimeCapabilities(config.presetId).requiresActiveModelForSubscriptionUsage && !activeModel)
+      return { status: 'unsupported' }
     const runtime = activeModel ? { ...config, nativeModel: activeModel } : config
     const owner = credentialOwner(runtime)
     if ([...this.pending.values()].some((attempt) => attempt.owner === owner) || this.shutdown.signal.aborted)
@@ -301,7 +350,7 @@ export class LocalAgentAuthService extends BaseService {
           generation !== this.accountGenerations.get(owner) ||
           !current ||
           current.sourceModelViaGateway ||
-          (current.presetId === minimaxCli.id && !currentModel) ||
+          (getLocalRuntimeCapabilities(current.presetId).requiresActiveModelForSubscriptionUsage && !currentModel) ||
           subscriptionRouteKey(current, currentModel) !== routeKey
         )
           return { status: 'unavailable' }
@@ -314,6 +363,10 @@ export class LocalAgentAuthService extends BaseService {
     const work = read().finally(() => this.usageRequests.delete(key))
     this.usageRequests.set(key, work)
     return work
+  }
+
+  protected onInit() {
+    this.shutdown = new AbortController()
   }
 
   protected async onStop() {

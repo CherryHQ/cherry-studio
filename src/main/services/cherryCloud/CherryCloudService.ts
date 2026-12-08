@@ -18,6 +18,7 @@ import {
   Signal
 } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
+import { desktopRegionService } from '@main/services/DesktopRegionService'
 import { CHERRY_CLOUD_MODEL_GROUP, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import {
   createUniqueModelId,
@@ -121,7 +122,7 @@ function emptyState(): CherryCloudState {
 }
 
 export function resolveCherryCloudApiOrigin(): string {
-  return resolveConfiguredCloudOrigin() ?? CLOUD_API_ORIGINS[application.get('DesktopRegionService').getEdition()]
+  return resolveConfiguredCloudOrigin() ?? CLOUD_API_ORIGINS[desktopRegionService.getEdition()]
 }
 
 function platformName(): 'darwin' | 'windows' | 'linux' {
@@ -223,7 +224,7 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise
 
 @Injectable('CherryCloudService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['PowerService', 'DesktopRegionService'])
+@DependsOn(['PowerService'])
 export class CherryCloudService extends BaseService {
   private readonly _onStatusChanged = new Emitter<CherryCloudStatus>()
   public readonly onStatusChanged: Event<CherryCloudStatus> = this._onStatusChanged.event
@@ -393,7 +394,7 @@ export class CherryCloudService extends BaseService {
     const configuredOrigin = resolveConfiguredCloudOrigin()
     let apiOrigin = configuredOrigin
     if (!apiOrigin) {
-      const edition = await application.get('DesktopRegionService').resolveLoginEdition(operation.controller.signal)
+      const edition = await desktopRegionService.resolveLoginEdition(operation.controller.signal)
       this.assertLifecycleGeneration(lifecycleGeneration)
       this.assertAuthorizationOperation(operation)
       apiOrigin = CLOUD_API_ORIGINS[edition]
@@ -1580,7 +1581,7 @@ export class CherryCloudService extends BaseService {
     this.resetAccountFacts()
     this.clearSessionExpiryTimer()
     try {
-      application.get('DesktopRegionService').resetToSystemEdition()
+      desktopRegionService.resetToSystemEdition()
     } catch (error) {
       logger.warn('Failed to reset the desktop region after sign-out', { error })
     }
@@ -1667,7 +1668,7 @@ export class CherryCloudService extends BaseService {
   }
 
   private async restoreSession(): Promise<void> {
-    const stored = application.get('DesktopRegionService').takeStartupCredentials()
+    const stored = desktopRegionService.takeStartupCredentials()
     if (!stored) return
 
     const device = { publicKey: stored.devicePublicKey, privateKey: stored.devicePrivateKey }
@@ -1701,7 +1702,7 @@ export class CherryCloudService extends BaseService {
     const edition = getAccountEdition(origin)
     if (!edition) return
     try {
-      application.get('DesktopRegionService').setEdition(edition)
+      desktopRegionService.setEdition(edition)
     } catch (error) {
       logger.warn('Failed to apply desktop account region', { error })
     }
