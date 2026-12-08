@@ -8,6 +8,7 @@ import {
   AccordionTrigger,
   Button,
   Checkbox,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -308,20 +309,23 @@ export default function SandboxDialog({
                             disabled={busy !== null}
                           />
                         </div>
-                        <div className="flex items-center gap-2">
-                          <Checkbox
-                            id="sandbox-rpc-callback"
-                            checked={allowCallback}
-                            onCheckedChange={(checked) => {
-                              setAllowCallback(checked === true)
-                              setRequests((previous) => ({ ...previous, rpc: undefined }))
-                            }}
-                            disabled={busy !== null}
-                          />
+                        <ControlRow
+                          as="div"
+                          control={
+                            <Checkbox
+                              id="sandbox-rpc-callback"
+                              checked={allowCallback}
+                              onCheckedChange={(checked) => {
+                                setAllowCallback(checked === true)
+                                setRequests((previous) => ({ ...previous, rpc: undefined }))
+                              }}
+                              disabled={busy !== null}
+                            />
+                          }>
                           <Label htmlFor="sandbox-rpc-callback">
                             {t('settings.about.sandbox.interactive.allow_callback')}
                           </Label>
-                        </div>
+                        </ControlRow>
                       </>
                     ) : (
                       <>

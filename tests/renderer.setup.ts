@@ -773,6 +773,8 @@ vi.mock('@cherrystudio/ui', async () => {
     }) => React.createElement('div', { ...props, 'data-testid': 'dropzone' }, children),
     DropzoneEmptyState: ({ children }) => React.createElement(React.Fragment, null, children),
     Kbd: ({ children, ...props }) => React.createElement('kbd', { ...props }, children),
+    ControlRow: MockCherrystudioUI.ControlRow,
+    ControlSlot: MockCherrystudioUI.ControlSlot,
     Checkbox: ({ checked, onCheckedChange, ...props }) =>
       React.createElement('input', {
         ...props,

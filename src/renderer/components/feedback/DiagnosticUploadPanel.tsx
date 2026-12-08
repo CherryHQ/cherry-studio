@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Button, Checkbox, DialogFooter, ScrollArea, Textarea } from '@cherrystudio/ui'
+import { Alert, Button, Checkbox, ControlRow, DialogFooter, ScrollArea, Textarea } from '@cherrystudio/ui'
 import CopyButton from '@renderer/components/CopyButton'
 import { ipcApi } from '@renderer/ipc'
 import { loggerService } from '@renderer/services/LoggerService'
@@ -272,26 +272,34 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
               ) : null}
             </section>
 
-            <label className="flex cursor-pointer items-start gap-3 text-sm" htmlFor="diagnostic-acknowledgement">
-              <Checkbox
-                id="diagnostic-acknowledgement"
-                checked={acknowledged}
-                disabled={isBusy}
-                onCheckedChange={(checked) => setAcknowledged(checked === true)}
-              />
+            <ControlRow
+              className="gap-3"
+              htmlFor="diagnostic-acknowledgement"
+              control={
+                <Checkbox
+                  id="diagnostic-acknowledgement"
+                  checked={acknowledged}
+                  disabled={isBusy}
+                  onCheckedChange={(checked) => setAcknowledged(checked === true)}
+                />
+              }>
               <span>{t('settings.about.diagnostics.report.acknowledgement')}</span>
-            </label>
+            </ControlRow>
 
             {chatTopicId ? (
-              <label className="flex cursor-pointer items-start gap-3 text-sm" htmlFor="diagnostic-chat-history">
-                <Checkbox
-                  id="diagnostic-chat-history"
-                  checked={includeChatRecords}
-                  disabled={isBusy}
-                  onCheckedChange={(checked) => setIncludeChatRecords(checked === true)}
-                />
+              <ControlRow
+                className="gap-3"
+                htmlFor="diagnostic-chat-history"
+                control={
+                  <Checkbox
+                    id="diagnostic-chat-history"
+                    checked={includeChatRecords}
+                    disabled={isBusy}
+                    onCheckedChange={(checked) => setIncludeChatRecords(checked === true)}
+                  />
+                }>
                 <span>{t('settings.about.diagnostics.report.include_chat_history')}</span>
-              </label>
+              </ControlRow>
             ) : null}
           </form>
         )}
