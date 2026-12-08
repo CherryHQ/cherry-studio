@@ -76,7 +76,7 @@ The charters imply a direction; dependencies flow toward the business-agnostic f
 
 Two dependencies cut across **every** directory and are **not** layering edges — they are ambient infrastructure access: `@logger` (logging) and `@application` (the DI container / service locator). A raw import scan shows almost everything "depending on `core`" only because of these two; the rules above concern direct module imports between domains.
 
-There is no automated enforcement of the **internal** direction edges above yet (unlike the `import/no-restricted-paths` zones proposed for the renderer in [Renderer Architecture §5](./renderer.md)); direction is held by convention and review. The **external** main↔renderer boundary (no renderer imports) *is* enforced — see the rule above.
+Apart from the `data/` → `ai/` zone in the data-layer rule above (exception tracked in §7), the **internal** direction edges above have no automated enforcement yet (unlike the `import/no-restricted-paths` zones proposed for the renderer in [Renderer Architecture §5](./renderer.md)); direction is held by convention and review. The **external** main↔renderer boundary (no renderer imports) *is* enforced — see the rule above.
 
 ## 4. Closed Top-Level Governance
 
@@ -125,7 +125,7 @@ This page describes the **target**. Where current code does not yet match it, th
 | Area | Current | Target |
 |---|---|---|
 | legacy `ipc.ts` | v1 IPC registration at the process root, coexisting with IpcApi | domains migrate into `ipc/` (IpcApi) incrementally until `ipc.ts` is retired (§1) |
-| `data/` → `ai/` | The DataApi handler `data/api/handlers/agentSessionMessages.ts` imports `readHistoryActions` from `ai/agentSession/fork`. Fork and edit eligibility depends on each runtime driver's checkpoint validator. The lint zone excepts only this import | `data/` imports nothing from `ai/`. The handler returns stored rows, and `ai/` serves `historyActions` through its own read (§3) |
+| `data/` → `ai/` | The DataApi handler `data/api/handlers/agentSessionMessages.ts` imports `readHistoryActions` from `ai/agentSession/fork`. Fork and edit eligibility depends on each runtime driver's checkpoint validator. Lint allows only the `fork` barrel and only its `readHistoryActions` export | `data/` imports nothing from `ai/`. The handler returns stored rows, and `ai/` serves `historyActions` through its own read (§3) |
 
 By-design edges are **not** deviations and are deliberately omitted: `@logger` / `@application` ambient access from any tier (§3).
 

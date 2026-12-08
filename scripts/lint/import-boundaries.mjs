@@ -330,7 +330,7 @@ export const overrides = [
     rules: {
       'import-boundaries/no-restricted-paths': [
         'error',
-        { basePath: ROOT_DIR, zones: [{ ...DATA_BELOW_AI_ZONE, except: ['./agentSession/fork'] }] }
+        { basePath: ROOT_DIR, zones: [{ ...DATA_BELOW_AI_ZONE, except: ['./agentSession/fork/index.ts'] }] }
       ]
     }
   },
@@ -934,6 +934,13 @@ export const overrides = [
               regex: '.*',
               importNames: ['application', 'runtimeDriverRegistry', 'createPiDurableRuntime', 'openDurableStorage'],
               message: 'History readers receive only the read capability.'
+            }
+          ],
+          paths: [
+            {
+              name: '@main/ai/agentSession/fork',
+              allowImportNames: ['readHistoryActions'],
+              message: 'The data/ → ai/ deviation covers only readHistoryActions. architecture/main-process.md §7.'
             }
           ]
         }
