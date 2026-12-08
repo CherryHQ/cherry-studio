@@ -54,6 +54,7 @@
   "pr.checks.autofix": "請 Agent 自動修復",
   "pr.checks.empty": "此 Pull Request 尚無狀態檢查。",
   "pr.checks.empty_log": "尚無失敗日誌輸出。",
+  "pr.checks.run_log_fallback": "目前顯示整個工作流程執行的失敗日誌",
   "pr.checks.view_log": "日誌",
   "pr.merge.blocked_conflicts": "請先解決合併衝突後再合併",
   "pr.merge.blocked_draft": "請先將草稿 PR 標記為準備就緒後再合併",

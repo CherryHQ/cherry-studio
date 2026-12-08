@@ -37,14 +37,14 @@ export function computeGitActionMenu(status: WorkspaceGitHubStatus | null): GitA
     quickAction = {
       kind: 'commit',
       labelKey: 'header.quick.commit',
-      disabled: false,
+      disabled: status.hasConflicts,
       warnDefaultBranch: status.isDefaultBranch
     }
   } else if (status.ahead > 0) {
     quickAction = {
       kind: 'push',
       labelKey: 'header.quick.push',
-      disabled: false,
+      disabled: status.hasConflicts,
       warnDefaultBranch: status.isDefaultBranch
     }
   } else if (status.behind > 0) {
@@ -54,7 +54,7 @@ export function computeGitActionMenu(status: WorkspaceGitHubStatus | null): GitA
       disabled: false,
       warnDefaultBranch: false
     }
-  } else if (status.pr) {
+  } else if (status.pr?.state === 'OPEN') {
     quickAction = {
       kind: 'view_pr',
       labelKey: 'header.quick.view_pr',
@@ -65,7 +65,7 @@ export function computeGitActionMenu(status: WorkspaceGitHubStatus | null): GitA
     quickAction = {
       kind: 'create_pr',
       labelKey: 'header.quick.create_pr',
-      disabled: false,
+      disabled: status.hasConflicts,
       warnDefaultBranch: false
     }
   } else {
@@ -78,23 +78,24 @@ export function computeGitActionMenu(status: WorkspaceGitHubStatus | null): GitA
   }
 
   const canCommitOrPush = status.dirtyCount > 0 || status.ahead > 0 || !status.hasUpstream
+  const hasOpenPr = status.pr?.state === 'OPEN'
   const menuItems: GitMenuActionItem[] = [
     {
       id: 'commit',
       labelKey: 'header.menu.commit',
-      disabled: status.dirtyCount === 0,
+      disabled: status.hasConflicts || status.dirtyCount === 0,
       warnDefaultBranch: status.isDefaultBranch
     },
     {
       id: 'commit_push',
       labelKey: 'header.menu.commit_push',
-      disabled: status.dirtyCount === 0 && status.ahead === 0 && status.hasUpstream,
+      disabled: status.hasConflicts || (status.dirtyCount === 0 && status.ahead === 0 && status.hasUpstream),
       warnDefaultBranch: status.isDefaultBranch
     },
     {
       id: 'create_pr',
       labelKey: 'header.menu.create_pr',
-      disabled: Boolean(status.pr) || (!canCommitOrPush && status.isDefaultBranch),
+      disabled: status.hasConflicts || hasOpenPr || (!canCommitOrPush && status.isDefaultBranch),
       warnDefaultBranch: status.isDefaultBranch
     },
     {

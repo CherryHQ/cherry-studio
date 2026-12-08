@@ -22,6 +22,7 @@ const baseStatus: WorkspaceGitHubStatus = {
   behind: 0,
   dirtyCount: 0,
   workingTreeClean: true,
+  hasConflicts: false,
   ghInstalled: true,
   ghAuthenticated: true,
   pr: null
@@ -71,6 +72,54 @@ describe('computeGitActionMenu', () => {
     const cleanMain = computeGitActionMenu({ ...baseStatus, branch: 'main', isDefaultBranch: true })
     expect(cleanMain.quickAction?.kind).toBe('commit')
     expect(cleanMain.quickAction?.disabled).toBe(true)
+  })
+
+  it('allows create_pr when existing PR is MERGED or CLOSED while keeping view_pr accessible', () => {
+    for (const state of ['MERGED', 'CLOSED'] as const) {
+      const model = computeGitActionMenu({
+        ...baseStatus,
+        pr: {
+          number: 88,
+          title: 'Old PR',
+          state,
+          isDraft: false,
+          url: 'https://github.com/CherryHQ/cherry-studio/pull/88',
+          headRefName: 'feat/github-plugin',
+          baseRefName: 'main',
+          reviewDecision: null,
+          checksTotal: 1,
+          checksPassed: 1,
+          checksFailed: 0,
+          checksPending: 0
+        }
+      })
+      expect(model.quickAction?.kind).toBe('create_pr')
+      expect(model.quickAction?.disabled).toBe(false)
+      expect(model.menuItems.find((item) => item.id === 'create_pr')?.disabled).toBe(false)
+      expect(model.menuItems.find((item) => item.id === 'view_pr')?.disabled).toBe(false)
+    }
+  })
+
+  it('disables commit, commit_push, and create_pr when workspace has unresolved conflicts', () => {
+    const conflicted = computeGitActionMenu({
+      ...baseStatus,
+      dirtyCount: 2,
+      workingTreeClean: false,
+      hasConflicts: true
+    })
+    expect(conflicted.quickAction?.kind).toBe('commit')
+    expect(conflicted.quickAction?.disabled).toBe(true)
+    expect(conflicted.menuItems.find((item) => item.id === 'commit')?.disabled).toBe(true)
+    expect(conflicted.menuItems.find((item) => item.id === 'commit_push')?.disabled).toBe(true)
+    expect(conflicted.menuItems.find((item) => item.id === 'create_pr')?.disabled).toBe(true)
+
+    const conflictedCleanCount = computeGitActionMenu({
+      ...baseStatus,
+      hasConflicts: true
+    })
+    expect(conflictedCleanCount.quickAction?.kind).toBe('create_pr')
+    expect(conflictedCleanCount.quickAction?.disabled).toBe(true)
+    expect(conflictedCleanCount.menuItems.find((item) => item.id === 'create_pr')?.disabled).toBe(true)
   })
 
   it('requires default-branch confirmation only for mutating commit/push/pr actions on default branch', () => {

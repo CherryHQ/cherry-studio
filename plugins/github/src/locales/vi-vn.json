@@ -54,6 +54,7 @@
   "pr.checks.autofix": "Autofix with Agent",
   "pr.checks.empty": "No status checks reported for this pull request.",
   "pr.checks.empty_log": "No failed log output available.",
+  "pr.checks.run_log_fallback": "Đang hiển thị nhật ký lỗi của toàn bộ lần chạy",
   "pr.checks.view_log": "Log",
   "pr.merge.blocked_conflicts": "Giải quyết xung đột hợp nhất trước khi hợp nhất",
   "pr.merge.blocked_draft": "Đánh dấu yêu cầu kéo nháp là sẵn sàng trước khi hợp nhất",

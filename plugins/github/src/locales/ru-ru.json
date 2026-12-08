@@ -54,6 +54,7 @@
   "pr.checks.autofix": "Исправить с Agent",
   "pr.checks.empty": "No status checks reported for this pull request.",
   "pr.checks.empty_log": "No failed log output available.",
+  "pr.checks.run_log_fallback": "Показаны журналы ошибок всего запуска",
   "pr.checks.view_log": "Log",
   "pr.merge.blocked_conflicts": "Устраните конфликты слияния перед объединением",
   "pr.merge.blocked_draft": "Отметьте черновик PR как готовый перед слиянием",

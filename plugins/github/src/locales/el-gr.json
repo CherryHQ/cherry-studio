@@ -54,6 +54,7 @@
   "pr.checks.autofix": "Autofix with Agent",
   "pr.checks.empty": "No status checks reported for this pull request.",
   "pr.checks.empty_log": "No failed log output available.",
+  "pr.checks.run_log_fallback": "Εμφάνιση αρχείων καταγραφής αποτυχίας ολόκληρης της εκτέλεσης",
   "pr.checks.view_log": "Log",
   "pr.merge.blocked_conflicts": "Επιλύστε τις διενέξεις συγχώνευσης πριν από τη συγχώνευση",
   "pr.merge.blocked_draft": "Σημειώστε το πρόχειρο pull request ως έτοιμο πριν από τη συγχώνευση",
