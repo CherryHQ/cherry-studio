@@ -2828,7 +2828,13 @@ export class AgentSessionRuntimeService extends BaseService {
       nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
       branchHead: entry.branchHead,
       ...this.inputCallbacks(entry, attemptId),
-      retryClose: (connection, sessionId) => this.closeRuntimeConnection(connection, sessionId, true)
+      // The owner's entry may still be closing; passing it lets a successful retry finish that close.
+      retryClose: (connection, sessionId) =>
+        this.closeRuntimeConnection(
+          connection,
+          [...this.allEntries()].find((owner) => this.currentConnection(owner) === connection) ?? sessionId,
+          true
+        )
     }
     const connection = await driver.connect(request).catch((error: unknown) => {
       if (error instanceof LocalAgentSessionRestoreError)

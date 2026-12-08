@@ -4843,47 +4843,63 @@ describe('AgentSessionRuntimeService', () => {
     await expect(service.drainInFlight({ timeoutMs: 1_000 })).resolves.toEqual({ stragglerIds: [] })
   })
 
-  const closeFailedParent = async (close: ReturnType<typeof vi.fn>) => {
+  const closeFailedParent = async (retry: (parent: ReturnType<typeof createAsyncQueue<any>>) => Promise<void>) => {
+    const parent = { ...createAsyncQueue<any>(), send: vi.fn() }
+    parent.close.mockRejectedValueOnce(new Error('release failed')).mockImplementationOnce(() => retry(parent))
     const fork = { ...createAsyncQueue<any>(), send: vi.fn() }
-    const parent = { close, send: vi.fn(), events: [] } as unknown as AgentRuntimeConnection
     runtimeDriverRegistry.register({
       type: 'pi-durable',
-      connect: vi.fn().mockImplementation(async (input: AgentRuntimeConnectInput) => {
-        await input.retryClose!(parent, 'session-1')
-        return fork
-      }),
+      connect: vi
+        .fn()
+        .mockResolvedValueOnce(parent)
+        .mockImplementationOnce(async (input: AgentRuntimeConnectInput) => {
+          await input.retryClose!(parent as unknown as AgentRuntimeConnection, 'session-1')
+          return fork
+        }),
       validateSession: vi.fn()
     })
     const service = new AgentSessionRuntimeService()
-    ;(service as any).failedClosures.set('session-1', new Set([parent]))
+    const turn = async (sessionId: string) => {
+      const handle = service.beginTurn({
+        ...baseTurnInput,
+        sessionId,
+        topicId: `agent-session:${sessionId}`,
+        agentType: 'pi-durable',
+        assistantMessageId: `assistant-${sessionId}`,
+        userMessage: userMessage(`user-${sessionId}`)
+      })
+      const reader = openChunkStream(service, {
+        sessionId,
+        turnId: handle.turnId,
+        signal: new AbortController().signal
+      }).getReader()
+      await reader.read()
+      return { handle, reader }
+    }
+    const first = await turn('session-1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(parent.send).toHaveBeenCalled()
+    parent.push({ type: 'turn-complete' })
+    await expect(first.reader.read()).resolves.toMatchObject({ done: true })
+    void terminalListener(first.handle).onDone({ status: 'success', isTopicDone: true })
+    const closing = service.closeSession('session-1')
+    await vi.advanceTimersByTimeAsync(0)
+    await closing
     expect(() => service.assertSessionEditable('session-1')).toThrow('close_failed')
-    const handle = service.beginTurn({
-      ...baseTurnInput,
-      sessionId: 'session-2',
-      topicId: 'agent-session:session-2',
-      agentType: 'pi-durable',
-      assistantMessageId: 'assistant-2',
-      userMessage: userMessage('user-2')
-    })
-    const reader = openChunkStream(service, {
-      sessionId: 'session-2',
-      turnId: handle.turnId,
-      signal: new AbortController().signal
-    }).getReader()
-    await reader.read()
+    expect(service.isSessionBusy('session-1')).toBe(true)
+    const { reader } = await turn('session-2')
     return { service, fork, reader }
   }
 
-  // Catches a fork reopening the shared Pi Durable store while its parent stays close_failed.
-  it("clears the parent's failed close once a fork's connect retries it", async () => {
+  // Catches a fork reopening the shared Pi Durable store while its parent's failed close stays retained.
+  it("finishes the parent's failed close once a fork's connect retries it", async () => {
     vi.useFakeTimers()
     try {
-      const close = vi.fn().mockResolvedValue(undefined)
-      const { service, fork } = await closeFailedParent(close)
+      const { service, fork } = await closeFailedParent(async (parent) => parent.end())
       await vi.advanceTimersByTimeAsync(0)
 
       expect(fork.send).toHaveBeenCalled()
-      expect(close).toHaveBeenCalledOnce()
+      expect(service.isSessionBusy('session-1')).toBe(false)
       expect(() => service.assertSessionEditable('session-1')).not.toThrow()
       const closing = service.closeSession('session-2')
       await vi.advanceTimersByTimeAsync(0)
@@ -4900,8 +4916,7 @@ describe('AgentSessionRuntimeService', () => {
   it("settles a fork's connect and teardown at the close deadline while its parent's close retry stalls", async () => {
     vi.useFakeTimers()
     try {
-      const close = vi.fn().mockReturnValue(new Promise(() => {}))
-      const { service, fork, reader } = await closeFailedParent(close)
+      const { service, fork, reader } = await closeFailedParent(() => new Promise(() => {}))
       const refused = expect(reader.read()).rejects.toThrow('close_failed')
       await vi.advanceTimersByTimeAsync(20_001)
       await refused
