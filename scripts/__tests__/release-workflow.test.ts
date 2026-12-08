@@ -1797,4 +1797,66 @@ describe('release workflow gates', () => {
     expect(updateIndex).toBeGreaterThanOrEqual(0)
     expect(installIndex).toBeGreaterThan(updateIndex)
   })
+
+  it('restores and saves unit JS bundle caches in release workflow and gates pnpm install on full hit', () => {
+    const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
+    expect(workflow.on.workflow_dispatch.inputs.rebuild_bundle).toMatchObject({
+      type: 'boolean',
+      default: false
+    })
+
+    const bundleSteps = workflow.jobs.bundle.steps as Array<{
+      id?: string
+      name?: string
+      if?: string
+      uses?: string
+      run?: string
+      with?: Record<string, unknown>
+      env?: Record<string, string>
+    }>
+
+    const trustedToolsStep = bundleSteps.find((step) => step.name === 'Check out trusted cache scripts')
+    expect(trustedToolsStep?.with).toMatchObject({
+      ref: '${{ github.workflow_sha }}',
+      path: 'release-tools',
+      'sparse-checkout': 'scripts/release'
+    })
+
+    const restoreStep = bundleSteps.find((step) => step.id === 'js-cache')
+    expect(restoreStep?.env?.CHERRY_BUNDLE_CACHE_HELPER).toBe('release-tools/scripts/release/release-cos.py')
+    expect(restoreStep?.env?.CHERRY_REBUILD_BUNDLE).toBe('${{ inputs.rebuild_bundle }}')
+    expect(restoreStep?.run).toContain('restore-cache')
+
+    const installStep = bundleSteps.find((step) => step.name === 'Install Dependencies')
+    expect(installStep?.if).toBe("steps.js-cache.outputs.all-hit != 'true'")
+
+    const agentCacheStep = bundleSteps.find((step) => step.id === 'agent-runtimes-cache')
+    expect(agentCacheStep?.if).toBe(
+      "steps.js-cache.outputs.all-hit != 'true' && steps.js-cache.outputs.needs-agent-runtimes == 'true'"
+    )
+
+    const saveStep = bundleSteps.find((step) => step.name === 'Save JS bundle unit caches')
+    expect(saveStep?.if).toBe("steps.js-cache.outputs.all-hit != 'true'")
+    expect(saveStep?.run).toContain('save-cache')
+  })
+
+  it('caches ui-icons and passes CHERRY_SKIP_UI_ICONS in preview-release workflow', () => {
+    const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
+    const bundleSteps = workflow.jobs.bundle.steps as Array<{
+      id?: string
+      name?: string
+      uses?: string
+      with?: Record<string, unknown>
+      env?: Record<string, string>
+    }>
+
+    const uiIconsCache = bundleSteps.find((step) => step.id === 'ui-icons-cache')
+    expect(uiIconsCache?.uses).toBe('actions/cache@v6')
+    expect(uiIconsCache?.with?.path).toBe('out/ui-icons')
+
+    const buildStep = bundleSteps.find((step) => step.name === 'Build JS bundle')
+    expect(buildStep?.env?.CHERRY_SKIP_UI_ICONS).toBe(
+      "${{ steps.ui-icons-cache.outputs.cache-hit == 'true' && 'true' || 'false' }}"
+    )
+  })
 })

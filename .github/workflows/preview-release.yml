@@ -114,10 +114,26 @@ jobs:
         run: pnpm typecheck
         env:
           NODE_OPTIONS: --max-old-space-size=8192
+      - name: Restore agent-runtimes cache
+        id: agent-runtimes-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            packages/agent-behavior/dist
+            packages/agent-runtime*/dist
+          key: agent-runtimes-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'patches/**', 'packages/agent-behavior/**', 'packages/agent-runtime*/**', '!**/dist/**', '!**/node_modules/**') }}
+      - name: Restore ui-icons cache
+        id: ui-icons-cache
+        uses: actions/cache@v6
+        with:
+          path: out/ui-icons
+          key: ui-icons-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vite.ui-icons.config.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'patches/**', 'packages/ui/package.json', 'packages/ui/src/components/icons/models/**', 'packages/ui/src/components/icons/providers/**', 'packages/ui/src/components/icons/types.ts') }}
       - name: Build JS bundle
         run: pnpm run build:release
         env:
           NODE_OPTIONS: --max-old-space-size=8192
+          CHERRY_SKIP_AGENT_RUNTIMES: ${{ steps.agent-runtimes-cache.outputs.cache-hit == 'true' && 'true' || 'false' }}
+          CHERRY_SKIP_UI_ICONS: ${{ steps.ui-icons-cache.outputs.cache-hit == 'true' && 'true' || 'false' }}
           MAIN_VITE_CHERRYAI_CLIENT_SECRET: ${{ secrets.MAIN_VITE_CHERRYAI_CLIENT_SECRET }}
           MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET: ${{ secrets.MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET }}
           SENTRY_SOURCE_MAP_UPLOAD: "true"
