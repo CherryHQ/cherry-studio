@@ -10,7 +10,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { loggerService } from '@logger'
 import type { FormattingState } from '@renderer/components/RichEditor/types'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
-import { toFileUrl } from '@shared/utils/file'
+import { toast } from '@renderer/services/toast'
+import { getFileExtension } from '@renderer/utils/file'
+import { imageExts, toFileUrl } from '@shared/utils/file'
 
 import { createRichEditorExtensions } from './createExtensions'
 import { blobToArrayBuffer, compressImage, shouldCompressImage } from './helpers/imageUtils'
@@ -22,6 +24,20 @@ const logger = loggerService.withContext('useRichEditor')
 function canAutoFocus(editor: Editor): boolean {
   const active = editor.view.dom.ownerDocument.activeElement
   return !active?.matches('input, textarea, [contenteditable="true"]') || editor.view.dom.contains(active)
+}
+
+function findClipboardImageFile(clipboardData: DataTransfer | null): File | undefined {
+  if (!clipboardData) return undefined
+  const isImageFile = (file: File): boolean =>
+    file.type.startsWith('image/') || (file.type === '' && imageExts.includes(getFileExtension(file.name)))
+  const matchedFile = Array.from(clipboardData.files ?? []).find(isImageFile)
+  if (matchedFile) return matchedFile
+  for (const item of Array.from(clipboardData.items ?? [])) {
+    if (item.kind !== 'file' || item.type !== '') continue
+    const file = item.getAsFile()
+    if (file && isImageFile(file)) return file
+  }
+  return undefined
 }
 
 export interface UseRichEditorOptions {
@@ -305,7 +321,8 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
         // First check if we're inside a code block - if so, insert plain text
         const { selection } = view.state
         const { $from } = selection
-        if ($from.parent.type.name === 'codeBlock') {
+        const isInCodeBlock = $from.parent.type.name === 'codeBlock'
+        if (isInCodeBlock) {
           const text = event.clipboardData?.getData('text/plain') || ''
           if (text) {
             const tr = view.state.tr.insertText(text, selection.from, selection.to)
@@ -331,6 +348,16 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
           }
         }
 
+        const bareImageFile =
+          !isInCodeBlock && !clipboardText && slice.content.size === 0
+            ? findClipboardImageFile(event.clipboardData)
+            : undefined
+
+        if (bareImageFile && enableImageInsertion) {
+          void handleImagePaste(bareImageFile)
+          return true
+        }
+
         // An image with nothing else to keep: swallow it rather than fall through. ProseMirror runs
         // `transformPasted` *before* handing us `slice`, so images are already stripped out of it;
         // when that leaves it empty, falling through has the default handling replace the selection
@@ -340,7 +367,12 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
         // containing an image commonly yields an `image/*` item *and* rich HTML whose text must
         // survive; conversely a clipboard's HTML text can sit entirely in tags ProseMirror ignores
         // (`<style>`, `<script>`), which must not count as something to keep.
-        if (!enableImageInsertion && (imageItem || htmlHasImage) && !clipboardText && slice.content.size === 0) {
+        if (
+          !enableImageInsertion &&
+          (imageItem || bareImageFile || htmlHasImage) &&
+          !clipboardText &&
+          slice.content.size === 0
+        ) {
           return true
         }
 
@@ -442,7 +474,12 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
     async (file: File) => {
       try {
         let processedFile: File | Blob = file
-        let extension = file.type.split('/')[1] ? `.${file.type.split('/')[1]}` : '.png'
+        const fileExt = getFileExtension(file.name)
+        let extension = file.type.split('/')[1]
+          ? `.${file.type.split('/')[1]}`
+          : imageExts.includes(fileExt)
+            ? fileExt
+            : '.png'
 
         // 如果图片需要压缩，先进行压缩
         if (shouldCompressImage(file)) {
@@ -501,6 +538,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
         logger.info('Image pasted and saved:', { id: entry.id })
       } catch (error) {
         logger.error('Failed to handle image paste:', error as Error)
+        toast.error(t('richEditor.imageUploader.uploadError'))
       }
     },
     [editor]
