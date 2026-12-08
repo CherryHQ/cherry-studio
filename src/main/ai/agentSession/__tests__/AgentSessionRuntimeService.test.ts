@@ -4758,6 +4758,44 @@ describe('AgentSessionRuntimeService', () => {
     expect(() => service.beginTurn(baseTurnInput)).toThrow('busy')
   })
 
+  // Catches a reconnect whose driver retried the failed close while the session stayed close_failed.
+  it('clears a failed idle close once the next connect retries it', async () => {
+    const first = { ...createAsyncQueue<any>(), send: vi.fn() }
+    first.close.mockRejectedValueOnce(new Error('release failed'))
+    const second = { ...createAsyncQueue<any>(), send: vi.fn() }
+    runtimeDriverRegistry.register({
+      type: 'test-runtime',
+      connect: vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second),
+      validateSession: vi.fn()
+    })
+    const service = new AgentSessionRuntimeService()
+    const turn = async (assistantMessageId: string, user: string) => {
+      const handle = service.beginTurn({ ...baseTurnInput, assistantMessageId, userMessage: userMessage(user) })
+      const reader = openChunkStream(service, {
+        sessionId: 'session-1',
+        turnId: handle.turnId,
+        signal: new AbortController().signal
+      }).getReader()
+      await reader.read()
+      return { handle, reader }
+    }
+    const firstTurn = await turn('assistant-1', 'user-1')
+    await vi.waitFor(() => expect(first.send).toHaveBeenCalled())
+    first.push({ type: 'turn-complete' })
+    await expect(firstTurn.reader.read()).resolves.toMatchObject({ done: true })
+    void terminalListener(firstTurn.handle).onDone({ status: 'success', isTopicDone: true })
+    first.end()
+    await vi.waitFor(() => expect(() => service.assertSessionEditable('session-1')).toThrow('close_failed'))
+
+    await turn('assistant-2', 'user-2')
+    await vi.waitFor(() => expect(second.send).toHaveBeenCalled())
+    expect(first.close).toHaveBeenCalledTimes(2)
+    await service.closeSession('session-1')
+
+    expect(() => service.assertSessionEditable('session-1')).not.toThrow()
+    await expect(service.drainInFlight({ timeoutMs: 1_000 })).resolves.toEqual({ stragglerIds: [] })
+  })
+
   it('blocks history rewrites after the close deadline and allows them once native teardown completes', async () => {
     vi.useFakeTimers()
     const activities = new Set<symbol>()

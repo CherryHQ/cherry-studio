@@ -2797,6 +2797,10 @@ export class AgentSessionRuntimeService extends BaseService {
     const driver = runtimeDriverRegistry.getAgentSessionDriver(entry.agentType)
     if (!driver) throw new Error(`Unsupported agent runtime type: ${entry.agentType}`)
 
+    // A driver may retry an earlier failed close on reconnect; retry it here so the close_failed gate sees it.
+    for (const failed of [...(this.failedClosures.get(entry.sessionId) ?? [])]) {
+      await this.closeRuntimeConnection(failed, entry.sessionId)
+    }
     this.hydrateResumeToken(entry)
     if (!this.isCurrentEntry(entry)) return false
     // A prewarmed native session belongs to its original directory, even before the first input.

@@ -260,12 +260,23 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   private async connectBranch(input: AgentRuntimeConnectInput, context: AgentSessionContextRow) {
     const storeId = context.durableStoreId
     if (!storeId) throw new Error('Pi Durable context requires durableStoreId')
-    // A failed release leaves its connection and a stopping owner in the slot; retry it outside
-    // the store queue, since release itself queues there.
-    for (const connection of [...this.slot(storeId).connections.values()]) {
-      if (connection.isClosing) await connection.close()
+    for (;;) {
+      const opened = await this.operations.queue(storeId, () => {
+        const slot = this.slot(storeId)
+        const existing = slot.connections.get(context.id)
+        // A release that stopped the owner and then failed keeps its connection and that owner in the slot.
+        const retryClose = existing?.isClosing
+          ? existing
+          : slot.owner?.isStopping
+            ? [...slot.connections.values()].find((connection) => connection.isClosing)
+            : undefined
+        return retryClose ? { retryClose } : this.open(slot, input, context)
+      })
+      if (!('retryClose' in opened)) return opened
+      // Release queues on this store, so retry outside it. The first call can join the release that just
+      // failed; the second one is the retry.
+      await opened.retryClose.close().catch(() => opened.retryClose.close())
     }
-    return this.operations.queue(storeId, () => this.open(this.slot(storeId), input, context))
   }
 
   private async open(
