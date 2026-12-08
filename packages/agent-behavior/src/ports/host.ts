@@ -133,7 +133,8 @@ export interface Observation {
  * P8. Settings read once per decision.
  *
  * The gate reads `permissionMode` and `attendance` with the thread of the conversation that made the call, a child's
- * included; answer a child's as its root conversation's (its permission mode and whether a person attends it).
+ * included; answer a child's as its root conversation's (its permission mode and whether a person attends it). A host
+ * may answer `'message'` for a background child while its root streams, so the child's ask never joins another reply.
  * `attendance` is `'unavailable'` only when nobody can respond: a call that needs approval is then blocked, so
  * answering it for a child whose root has a person attending denies every such call the child makes.
  *
