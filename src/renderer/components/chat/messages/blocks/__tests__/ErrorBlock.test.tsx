@@ -1144,6 +1144,63 @@ required service tier.`
   )
 
   it.each([
+    [
+      'en-US',
+      'Content blocked by safety system, please modify and retry',
+      'Response was blocked due to safety_settings (request id: req-26778)'
+    ],
+    [
+      'en-US',
+      'Content blocked by safety system, please modify and retry',
+      'Response was blocked due to safety settings (request id: req-26778)'
+    ],
+    [
+      'zh-CN',
+      '内容被安全系统拦截，请修改后重试',
+      'Response was blocked due to safety_settings (request id: req-26778)'
+    ],
+    ['zh-CN', '内容被安全系统拦截，请修改后重试', 'Response was blocked due to safety settings (request id: req-26778)']
+  ])(
+    'shows a serialized content rejection in %s with title %s: %s',
+    async (language, expectedTitle, providerMessage) => {
+      const user = userEvent.setup()
+      const catalog = language === 'zh-CN' ? zhCN : enUS
+      const openErrorDetail = vi.fn()
+      mocks.actions = { navigateErrorTarget: vi.fn(), openErrorDetail }
+      mocks.language = language
+      mocks.translations.set('error.diagnosis.content', catalog['error.diagnosis.content'])
+      mocks.translations.set('error.diagnosis.bad_request', catalog['error.diagnosis.bad_request'])
+      mocks.translations.set('error.diagnosis.go_to_settings', catalog['error.diagnosis.go_to_settings'])
+      mocks.translations.set('HTTP 400', catalog['error.http.400'])
+
+      const error = serializeError(
+        new APICallError({
+          message: 'Bad Request',
+          url: 'https://gateway.example.com/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: JSON.stringify({ error: { message: providerMessage } })
+        })
+      )
+
+      expect(error).toMatchObject({ statusCode: 400, providerErrorCategory: 'content', message: providerMessage })
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+      const title = screen.getByText(expectedTitle, { exact: true })
+      expect(title).toBeVisible()
+      expect(screen.queryByText(catalog['error.diagnosis.bad_request'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.getByText(providerMessage, { exact: true })).toBeVisible()
+      expect(screen.queryByText(catalog['error.http.400'], { exact: false })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+
+      await user.click(title)
+      expect(openErrorDetail).toHaveBeenCalledWith(
+        expect.objectContaining({ error: expect.objectContaining({ message: providerMessage }) })
+      )
+    }
+  )
+
+  it.each([
     "Invalid value for 'safety_settings[0].category': safety_settings are not supported for this model version.",
     'Invalid JSON payload received. Unknown name "safetySettings" at \'generation_config\': Cannot find field.',
     'Invalid JSON payload received. Invalid value at \'safety_settings[4].category\' (type.googleapis.com/google.ai.generativelanguage.v1beta.HarmCategory), "HARM_CATEGORY_CIVIC_INTEGRITY"'
