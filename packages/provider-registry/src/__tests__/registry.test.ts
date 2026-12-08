@@ -72,6 +72,29 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Atlas as a keyless local provider with all three chat protocols', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('atlas')
+
+    expect(provider).toMatchObject({
+      name: 'Atlas',
+      availableInEditions: ['global', 'cn'],
+      authOptional: true,
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'http://localhost:8888',
+          reasoningFormat: { type: 'openai-chat' }
+        },
+        'openai-responses': { adapterFamily: 'open-responses', baseUrl: 'http://localhost:8888' },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'http://localhost:8888' }
+      },
+      metadata: {
+        website: { docs: 'https://github.com/Atlas-Inf/atlas', official: 'https://atlasinference.dev' }
+      }
+    })
+  })
+
   it('preserves parameter size across namespaced and registry-tag IDs', () => {
     const registry = createRegistry(catalog())
 
