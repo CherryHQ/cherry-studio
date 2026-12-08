@@ -65,4 +65,16 @@ describe('structured shell syntax', () => {
     const oversized = await parseCommand('x'.repeat(65_537), dialect)
     expect(oversized.diagnostics).toMatchObject([{ reason: 'input-limit' }])
   })
+
+  it('normalizes a bash herestring split after a file redirection without hiding real syntax errors', async () => {
+    const valid = await parseCommand("sh >/dev/null <<< 'rm file'", 'bash')
+    expect(valid.diagnostics).toEqual([])
+    expect(valid.redirections).toMatchObject([
+      { operator: '>', target: { value: '/dev/null' } },
+      { operator: '<<<', raw: "<<< 'rm file'", target: { value: 'rm file' } }
+    ])
+
+    const invalid = await parseCommand('sh >/dev/null << < file', 'bash')
+    expect(invalid.diagnostics).toMatchObject([{ reason: 'syntax-error' }])
+  })
 })

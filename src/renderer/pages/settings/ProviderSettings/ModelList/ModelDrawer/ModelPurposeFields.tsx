@@ -2,6 +2,7 @@ import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
+  ControlRow,
   FieldLegend,
   FieldSet,
   Label,
@@ -70,22 +71,22 @@ export function ModelPurposeFields({
           const optionId = `${uid}-${option}`
           const label = PURPOSE_LABEL_KEYS[option]
           return (
-            <Label
+            <ControlRow
               key={option}
               htmlFor={optionId}
               className={cn(
-                'flex min-h-10 cursor-pointer items-start gap-3 rounded-lg border border-border-subtle px-3 py-2.5',
+                'min-h-10 gap-3 rounded-lg border border-border-subtle px-3 py-2.5 text-[13px] leading-snug font-medium select-none',
                 'transition-[background-color,border-color,box-shadow] duration-150 hover:bg-accent',
                 purpose === option && 'border-primary bg-accent'
-              )}>
-              <RadioGroupItem id={optionId} value={option} className="mt-0.5" />
+              )}
+              control={<RadioGroupItem id={optionId} value={option} />}>
               <span>
-                <span className="block text-[13px] text-foreground">{t(label.label)}</span>
+                <span className="block text-foreground">{t(label.label)}</span>
                 <span className="mt-0.5 block text-xs font-normal text-foreground-tertiary">
                   {t(label.description)}
                 </span>
               </span>
-            </Label>
+            </ControlRow>
           )
         })}
       </RadioGroup>

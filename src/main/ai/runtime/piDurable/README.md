@@ -25,7 +25,10 @@ failure retains its upstream error. Reopening also resumes generation interrupte
 prompt (`cherry.desktop` for roots and `cherry.desktop-child` with only workspace `project_context` and
 `cwd` for isolated subagents) and selected skills. Non-forked subagents use `childAgentConfig` by default
 (clearing `instructions` with `null`), while `fork: true` children and Agents with
-`configuration.subagent_context: 'inherit'` keep the parent's `agentConfig`. `durableMcp.ts` connects Cherry-selected MCP servers through
+`configuration.subagent_context: 'inherit'` keep the parent's `agentConfig`. For an Agent with a sandbox
+overlay, `durableSandbox.ts` runs `bash` calls through the MXC shell sandbox when it is available; see the
+[Shell sandbox](../../../../../docs/dev/references/ai/tool-approval.md#shell-sandbox) reference.
+`durableMcp.ts` connects Cherry-selected MCP servers through
 linked transports. Ordinary MCP tools start deferred; `tool_search` can find and load them
 for direct model calls. Scripts can discover and call them through native codemode before
 and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. Replay safety follows the server's explicit

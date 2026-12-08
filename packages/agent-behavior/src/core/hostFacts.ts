@@ -26,6 +26,8 @@ export type ApprovalHostFacts = {
   readonly permissionMode?: PermissionMode
   /** The host's destructive-command detector flagged the call. */
   readonly destructive: boolean
+  /** The call runs in an OS sandbox the host verified, so it needs no approval outside plan mode. */
+  readonly sandboxed?: boolean
   /** A host block enforced before every permission-mode shortcut, such as a mandatory command denial. */
   readonly mandatoryBlock?: string
   /** The host's command-policy check for a shell call; a grant is rejected if `context` changed meanwhile. */

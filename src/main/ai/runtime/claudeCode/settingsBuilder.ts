@@ -56,11 +56,12 @@ import {
 } from '@main/ai/toolApproval/builtinToolPolicy'
 import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall } from '@main/ai/toolApproval/dependencyGuard'
-import { resolveSandboxPolicy } from '@main/ai/toolApproval/sandboxPolicy'
+import { resolveSandbox } from '@main/ai/toolApproval/sandboxPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { isLinux } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
@@ -92,7 +93,11 @@ import {
 } from './guardRules'
 import { buildClaudeCodeHooks, surfaceExitPlanModeInput } from './hooks'
 import { buildMcpServers, buildMcpToolMetadata, warmAgentMcpToolCaches } from './mcpCatalog'
-import { toClaudeCodeSandboxSettings } from './sandboxSettings'
+import {
+  checkClaudeCodeSandboxAvailability,
+  claudeCodeSandboxTempRoots,
+  toClaudeCodeSandboxSettings
+} from './sandboxSettings'
 import { buildPluginDirectoryIndex } from './skillDependencies'
 import { decisionToPermissionResult } from './ToolApprovalRegistry'
 import type { ClaudeCodeSettings, McpToolDisplayMetadata } from './types'
@@ -205,7 +210,6 @@ export async function buildClaudeCodeSessionSettings(
   await prepareClaudeCodeWorkspaceDirectory(session)
   // Sealed agents exclude filesystem settings and native workspace instructions.
   const settingSources = capabilities.environment === 'sealed' ? [] : getSettingSources(provider)
-  const sandboxPolicy = resolveSandboxPolicy(capabilities.sandbox, application.getPath('sys.home'))
   const mcpWarmPromise = warmAgentMcpToolCaches(agent)
   const effectiveModelId = options?.effectiveModelId ?? session.model ?? agent.model ?? undefined
   const [agentDataPath, env, workspacePlugins] = await Promise.all([
@@ -213,6 +217,26 @@ export async function buildClaudeCodeSessionSettings(
     buildEnvironment(provider, agent),
     discoverPlugins(cwd, agent.id)
   ])
+  const homeDir = application.getPath('sys.home')
+  const resolvedSandbox = await resolveSandbox(capabilities.sandbox, {
+    homeDir,
+    sessionPaths: [cwd, agentDataPath, ...claudeCodeSandboxTempRoots(env)],
+    logsDir: application.getPath('app.logs'),
+    path: env.PATH
+  })
+  // The probe and a sandboxed CLI must find the same `bwrap` and `socat`.
+  const sandboxEnv = resolvedSandbox && isLinux ? { ...env, PATH: resolvedSandbox.trustedPath } : env
+  const sandboxAvailability = resolvedSandbox
+    ? await checkClaudeCodeSandboxAvailability(resolveClaudeExecutablePath(), sandboxEnv, cwd)
+    : undefined
+  if (sandboxAvailability?.available === true) env.PATH = sandboxEnv.PATH
+  if (sandboxAvailability?.available === false) {
+    logger.info('Shell sandbox unavailable; keeping per-call shell approval', {
+      sessionId: session.id,
+      reason: sandboxAvailability.reason
+    })
+  }
+  const sandboxPolicy = sandboxAvailability?.available === true ? resolvedSandbox?.policy : undefined
   const mcpWarm = await mcpWarmPromise
   const needsPrivateSkillPlugin = isExternalCliProvider(provider) || Boolean(builtinRole)
   const localPlugin = (pluginPath: string) => ({ type: 'local' as const, path: pluginPath, skipMcpDiscovery: true })
@@ -354,7 +378,7 @@ export async function buildClaudeCodeSessionSettings(
     pathToClaudeCodeExecutable: resolveClaudeExecutablePath(),
     systemPrompt,
     settingSources,
-    ...(sandboxPolicy ? { sandbox: toClaudeCodeSandboxSettings(sandboxPolicy) } : {}),
+    ...(sandboxPolicy ? { sandbox: toClaudeCodeSandboxSettings(sandboxPolicy, homeDir) } : {}),
     settings: {
       autoCompactEnabled: true,
       cleanupPeriodDays: CLAUDE_SESSION_RETENTION_DAYS,

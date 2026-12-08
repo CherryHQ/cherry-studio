@@ -7,7 +7,7 @@ import {
 } from '@main/ai/runtime/cli/installedCli'
 import { readInstalledPackageVersion } from '@main/ai/runtime/cli/installedVersion'
 import { resolveLocalRuntimeCliPolicy, resolveLocalRuntimeTerminalAuth } from '@main/ai/runtime/LocalRuntimeDriver'
-import { mergeEnvironment } from '@main/utils/env'
+import { getEnvironmentValue, mergeEnvironment } from '@main/utils/env'
 import {
   LOCAL_CLI_AGENT_PRESETS,
   type LocalAgentConfiguration,
@@ -52,11 +52,13 @@ export async function detectLocalAgents(): Promise<LocalAgentDetection[]> {
             : undefined,
         terminalPath: preset.terminalArgs && terminal.source !== 'none' ? terminal.path : undefined,
         version:
-          installed.source === 'none'
-            ? undefined
-            : 'version' in installed
-              ? installed.version
-              : await readInstalledPackageVersion(installed.path)
+          available.source === 'bundled'
+            ? available.version
+            : installed.source === 'none'
+              ? undefined
+              : 'version' in installed
+                ? installed.version
+                : await readInstalledPackageVersion(installed.path)
       }
     })
   )
@@ -125,6 +127,14 @@ export async function openLocalAgentTerminal(config: InputFor<'ai.local_agents.o
       ([key]) => envKeys.has(key) || key.toUpperCase() === 'PATH' || key.startsWith('MISE_')
     )
   )
+  // Cherry bundles a fixed Claude binary without UI updates, so suppress self-updater banners unless overridden.
+  if (
+    launch.source === 'bundled' &&
+    preset.executable === 'claude' &&
+    getEnvironmentValue(env, 'DISABLE_AUTOUPDATER') === undefined
+  ) {
+    env.DISABLE_AUTOUPDATER = '1'
+  }
   try {
     const result = await application.get('CodeCliService').openTerminal({
       executable: launch.executable,

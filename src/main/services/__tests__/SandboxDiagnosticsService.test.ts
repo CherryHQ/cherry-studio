@@ -17,11 +17,22 @@ import { sandboxRequestSchemas } from '@shared/ipc/schemas/sandbox'
 import { SandboxDiagnosticsService } from '../SandboxDiagnosticsService'
 import { SandboxService } from '../SandboxService'
 
-const { launch } = vi.hoisted(() => ({ launch: vi.fn() }))
+const { launch, probeMock, getHostSupportMock } = vi.hoisted(() => ({
+  launch: vi.fn(),
+  probeMock: vi.fn(),
+  getHostSupportMock: vi.fn(() => ({
+    supported: true as const,
+    platform: process.platform,
+    osRelease: '10.0.26100',
+    limitations: [] as string[]
+  }))
+}))
 vi.mock('@cherrystudio/sandbox', () => ({
   SandboxManager: class {
     start = launch
+    probe = probeMock
     dispose = vi.fn(async () => [])
+    getHostSupport = getHostSupportMock
   }
 }))
 
@@ -36,6 +47,13 @@ function fakeWindow(destroyed = false) {
 afterEach(() => {
   vi.restoreAllMocks()
   launch.mockReset()
+  probeMock.mockReset()
+  getHostSupportMock.mockReset().mockReturnValue({
+    supported: true,
+    platform: process.platform,
+    osRelease: '10.0.26100',
+    limitations: []
+  })
   BaseService.resetInstances()
 })
 
@@ -161,6 +179,71 @@ describe('SandboxDiagnosticsService', () => {
       win.webContents.emit('destroyed')
       await running
       expect(observedAbort).toBe(true)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('intercepts probe, run, diagnose and request cleanly without touching temp files on unsupported OS', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sandbox-diag-unsupported-'))
+    const win = fakeWindow()
+    const sandbox = new SandboxService()
+    const diagnostics = new SandboxDiagnosticsService()
+    const unsupportedReason = 'This adapter requires Windows 11 23H2 or newer; MXC officially supports 24H2+'
+
+    getHostSupportMock.mockReturnValue({
+      supported: false,
+      platform: 'win32',
+      osRelease: '10.0.19045',
+      code: 'UNSUPPORTED_OS_VERSION',
+      reason: unsupportedReason
+    } as never)
+
+    vi.mocked(application.getPath).mockImplementation((key) => {
+      if (key === 'feature.sandbox.temp') return root
+      if (key === 'app.exe_file') return process.execPath
+      throw new Error(`Unexpected path: ${key}`)
+    })
+    vi.mocked(application.get).mockImplementation(((name: string) => {
+      if (name === 'SandboxService') return sandbox
+      if (name === 'WindowManager') return { getWindow: (id: string) => (id === 'win-1' ? win : undefined) }
+      throw new Error(`Unexpected service: ${name}`)
+    }) as typeof application.get)
+
+    await sandbox._doInit()
+    await diagnostics._doInit()
+
+    try {
+      const probeResult = await diagnostics.probe()
+      expect(probeResult.status).toBe('unavailable')
+      expect(probeResult.hostSupport).toBe('unsupported_os_version')
+      expect(probeResult.reason).toBe(unsupportedReason)
+
+      const runResult = await diagnostics.run({ code: 'console.log(1)', timeoutMs: 5000 }, 'win-1')
+      expect(runResult.stdout).toBe('')
+      expect(runResult.stderr).toBe('')
+      expect(JSON.parse(runResult.report)).toMatchObject({
+        reason: 'startup-error',
+        target: { status: 'not-started' },
+        startupError: unsupportedReason
+      })
+
+      const diagnoseResult = await diagnostics.diagnose({ group: 'files' }, 'win-1')
+      expect(diagnoseResult.results).toEqual([
+        { id: 'backend', status: 'unsupported', expected: 'ready', actual: unsupportedReason }
+      ])
+
+      const requestResult = await diagnostics.request({ kind: 'rpc', value: 7, allowCallback: true }, 'win-1')
+      expect(requestResult.trace).toEqual([
+        expect.objectContaining({
+          step: 'error',
+          detail: expect.stringContaining(unsupportedReason)
+        })
+      ])
+
+      expect(launch).not.toHaveBeenCalled()
+      expect(probeMock).not.toHaveBeenCalled()
+      expect(await readdir(root)).toEqual([])
     } finally {
       await rm(root, { recursive: true, force: true })
     }

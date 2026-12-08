@@ -21,9 +21,29 @@ export class SandboxDiagnosticsService extends BaseService {
   }
 
   async probe(): Promise<OutputFor<'sandbox.probe'>> {
-    const assessment = await application.get('SandboxService').probe()
+    const sandbox = application.get('SandboxService')
+    const support = sandbox.getHostSupport()
+    const assessment = await sandbox.probe()
+    const hostSupport = support.supported
+      ? ('supported' as const)
+      : (support.code.toLowerCase() as 'unsupported_platform' | 'unsupported_os_version' | 'unsupported_node_version')
+    const joinedReason =
+      assessment.status !== 'ready'
+        ? [
+            ...assessment.requirements.map((requirement) => requirement.message),
+            ...assessment.checks.map((check) => check.reason ?? '')
+          ]
+            .filter(Boolean)
+            .join('; ')
+        : ''
+    const reason =
+      assessment.status !== 'ready' ? joinedReason || (!support.supported ? support.reason : undefined) : undefined
+    const hostLimitations = support.supported && support.limitations.length > 0 ? [...support.limitations] : undefined
     return {
       status: assessment.status,
+      hostSupport,
+      reason,
+      hostLimitations,
       report: JSON.stringify({ versions: process.versions, ...assessment }, null, 2)
     }
   }
@@ -51,6 +71,17 @@ export class SandboxDiagnosticsService extends BaseService {
   private async runDiagnostic(group: DiagnosticGroup, senderId: string | null, interaction?: DiagnosticInteraction) {
     return this.withRun(senderId, async (ownerId, signal) => {
       const sandbox = application.get('SandboxService')
+      const support = sandbox.getHostSupport()
+      if (!support.supported) {
+        const assessment = await sandbox.probe()
+        return {
+          results: [{ id: 'backend', status: 'unsupported' as const, expected: 'ready', actual: support.reason }],
+          trace: interaction
+            ? [{ step: 'error' as const, elapsedMs: 0, detail: JSON.stringify(assessment, null, 2) }]
+            : [],
+          report: JSON.stringify({ versions: process.versions, ...assessment }, null, 2)
+        }
+      }
       const cwd = await mkdtemp(path.join(sandbox.getTempRoot(), 'diagnostic-'))
       let removable = false
       const controller = new AbortController()
@@ -102,6 +133,25 @@ export class SandboxDiagnosticsService extends BaseService {
 
   private async execute(input: InputFor<'sandbox.run'>, ownerId: string, signal: AbortSignal) {
     const sandbox = application.get('SandboxService')
+    const support = sandbox.getHostSupport()
+    if (!support.supported) {
+      return {
+        stdout: '',
+        stderr: '',
+        report: JSON.stringify(
+          {
+            reason: 'startup-error',
+            target: { status: 'not-started' },
+            tree: 'gone',
+            cleanup: 'complete',
+            issues: [{ code: 'BACKEND_UNAVAILABLE', message: support.reason }],
+            startupError: support.reason
+          },
+          null,
+          2
+        )
+      }
+    }
     const cwd = await mkdtemp(path.join(sandbox.getTempRoot(), 'run-'))
     let removable = true
     try {

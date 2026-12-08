@@ -34,7 +34,7 @@ import {
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
 import {
   type GuardHit,
-  requestsSandboxEscape,
+  SANDBOX_ESCAPE_GUARD_RULE,
   type ToolGuardContext,
   type ToolGuardRule
 } from '@main/ai/toolApproval/toolGuards'
@@ -171,20 +171,8 @@ function commandDecision(ctx: ToolGuardContext): Promise<CommandCheck> | undefin
 }
 
 const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
-  {
-    // First so its reason wins ties with other asks: the card must say the command leaves the sandbox.
-    id: 'sandbox-escape',
-    bypassBehavior: 'skipInteractiveEffect',
-    match: { tool: 'Bash', when: (ctx) => (requestsSandboxEscape(ctx) ? {} : null) },
-    effect: 'ask',
-    reason: () => t('command_approval.sandbox_escape'),
-    headless: {
-      predicate: 'either',
-      reason:
-        'No one can approve running this command outside the sandbox in this turn. Keep it inside the sandbox, or leave the step for an interactive turn.',
-      skipHeadlessDenyInBypass: true
-    }
-  },
+  // First so its reason wins ties with other asks: the card must say the command leaves the sandbox.
+  SANDBOX_ESCAPE_GUARD_RULE,
   {
     id: 'command-policy-deny',
     bypassBehavior: 'enforce',
