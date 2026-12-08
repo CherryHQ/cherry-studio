@@ -403,6 +403,157 @@ it('settles the original Main reply when the CLI background wake is rejected', a
   expect(unexpected).toEqual([])
 }, 30000)
 
+it('expands explicit skill chips through Claude send and steer while model invocation stays restricted', async () => {
+  const target = 'ask-matt'
+  const ordinary = 'ordinary'
+  const promptText = 'Use the ask-matt skill.'
+  const prompt = `${promptText} Help with this type.`
+
+  async function skillDesktop(userOnly: boolean) {
+    const test = await desktop({
+      settingSources: ['project'],
+      tools: ['Skill'],
+      allowedTools: ['Skill'],
+      skills: [target, ordinary]
+    })
+    const workspace = await realpath(test.options.cwd)
+    for (const name of [target, ordinary]) {
+      const directory = path.join(workspace, '.claude', 'skills', name)
+      await mkdir(directory, { recursive: true })
+      await writeFile(
+        path.join(directory, 'SKILL.md'),
+        `---
+name: ${name}
+description: A native test skill.
+disable-model-invocation: ${name === target && userOnly}
+---
+Instructions for ${name}.
+`
+      )
+    }
+    const agentId = randomUUID()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+      .run()
+    dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, test.sessionId)).run()
+    const connection = await test.connect(undefined, undefined, true, {
+      sessionId: test.sessionId,
+      agentId,
+      modelId: 'native-test::claude-sonnet-4-6'
+    })
+    const skillPath = path.join(workspace, '.claude', 'skills', target, 'SKILL.md')
+    return { ...test, connection, skillPath }
+  }
+
+  type Desktop = Awaited<ReturnType<typeof desktop>>
+  type Request = Awaited<ReturnType<Desktop['request']>>
+
+  function currentText(request: Request) {
+    const content = request.body.messages.findLast((message) => message.role === 'user')?.content
+    return typeof content === 'string'
+      ? content
+      : content?.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
+  }
+
+  async function invokeSkill(test: Desktop, request: Request, name: string) {
+    const id = `toolu_skill_${name}`
+    request.reply.block({ type: 'tool_use', name: 'Skill', id, input: { skill: name } })
+    request.reply.finish('tool_use')
+    const response = await test.request()
+    const result = response.body.messages
+      .flatMap(({ content }) => (typeof content === 'string' ? [] : content))
+      .find((block) => block.type === 'tool_result' && block.tool_use_id === id)
+    expect(result).toBeDefined()
+    return { response, result }
+  }
+
+  const test = await skillDesktop(true)
+  const selected = () =>
+    messages.saveMessage({
+      sessionId: test.sessionId,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'text',
+              text: prompt,
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [
+                      { kind: 'skill', id: 'skill:ask-matt', label: 'ask-matt', promptText, index: 0, textOffset: 0 }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    })
+
+  const first = selected()
+  await test.connection.send({ message: first, context: [{ type: 'text', text: 'Historical requirement' }] })
+  const sent = await test.request()
+  expect(currentText(sent)).toContain('Historical requirement')
+  expect(currentText(sent)).toContain(JSON.stringify(test.skillPath))
+  expect(currentText(sent)).toContain('Help with this type.')
+  sent.reply.block({ type: 'text', text: 'Initial response' })
+  sent.reply.finish()
+  await test.wait('turn-complete')
+
+  const second = selected()
+  bindNativeInput(test.sessionId, test.connection.contextId!, second)
+  await expect(
+    test.connection.threadInput!.steer!.submit({
+      inputId: runtimeId(second.id),
+      message: second,
+      systemReminder: true
+    })
+  ).resolves.toMatchObject({ status: 'acknowledged' })
+  const steered = await test.request()
+  expect(currentText(steered)).toContain('The user sent the following message:')
+  expect(currentText(steered)).toContain(JSON.stringify(test.skillPath))
+  expect(currentText(steered)).toContain('Help with this type.')
+  steered.reply.block({ type: 'text', text: 'Steer response' })
+  steered.reply.finish()
+  await expect
+    .poll(() => test.events.filter((event) => event.type === 'turn-complete').length, { timeout: 15000 })
+    .toBe(2)
+  for (const { id, data } of [first, second]) {
+    expect(messages.getSessionMessage(test.sessionId, id).data.parts).toEqual(data.parts)
+  }
+
+  await test.connection.send(test.input(prompt))
+  const plain = await test.request()
+  expect(currentText(plain)).toContain(prompt)
+  expect(currentText(plain)).not.toContain(JSON.stringify(test.skillPath))
+  const rejected = await invokeSkill(test, plain, target)
+  expect(rejected.result).toMatchObject({ is_error: true })
+  const control = await invokeSkill(test, rejected.response, ordinary)
+  expect(control.result).not.toHaveProperty('is_error', true)
+  control.response.reply.block({ type: 'text', text: 'Tool checks complete' })
+  control.response.reply.finish()
+
+  if (!/disable-model-invocation|user.invocable|only.*(?:user|manual)/i.test(JSON.stringify(rejected.result))) {
+    const sameName = await skillDesktop(false)
+    await sameName.connection.send(sameName.input(prompt))
+    const enabled = await invokeSkill(sameName, await sameName.request(), target)
+    expect(enabled.result).not.toHaveProperty('is_error', true)
+    enabled.response.reply.block({ type: 'text', text: 'Same-name tool check complete' })
+    enabled.response.reply.finish()
+    await sameName.wait('turn-complete')
+  }
+  await expect
+    .poll(() => test.events.filter((event) => event.type === 'turn-complete').length, { timeout: 15000 })
+    .toBe(3)
+  expect(test.events.filter((event) => event.type === 'error')).toEqual([])
+}, 90000)
+
 it.runIf(hostCanSandbox)('re-checks sandbox settings before each turn on a live connection', async () => {
   const test = await desktop()
   const request = await ports.build()

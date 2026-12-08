@@ -57,6 +57,7 @@ import { imageExts } from '@shared/utils/file'
 import { isVisionModel } from '@shared/utils/model'
 
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
+import { withRuntimeSkillPrompt } from '../skillCommands'
 import type {
   AgentRuntimeConnectInput,
   AgentRuntimeConnection,
@@ -248,15 +249,7 @@ export abstract class ClaudeSdkConnection<
     }
     await this.checkInput()
 
-    const sdkMessage = await toSdkUserMessage(
-      withAgentContext(input.message, input.context),
-      this.resumeToken,
-      input.systemReminder,
-      {
-        supportsAttachmentReads: this.assistantFileToolsEnabled,
-        supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
-      }
-    )
+    const sdkMessage = await this.prepareSdkUserMessage(input)
     if (this.closing) throw new Error('Claude session is unavailable')
     const contextId = this.context!.id
     const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, contextId, {
@@ -284,6 +277,20 @@ export abstract class ClaudeSdkConnection<
       return
     }
     throw new Error(result.error?.message ?? result.status)
+  }
+
+  private async prepareSdkUserMessage({
+    message,
+    context,
+    systemReminder
+  }: AgentRuntimeCommand): Promise<SDKUserMessage> {
+    const promptMessage = this.localAgentProtocol
+      ? message
+      : await withRuntimeSkillPrompt(this.input.sessionId, message, { allowedSkillNames: this.spawnOptions?.skills })
+    return toSdkUserMessage(withAgentContext(promptMessage, context), this.resumeToken, systemReminder, {
+      supportsAttachmentReads: this.assistantFileToolsEnabled,
+      supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
+    })
   }
 
   private get isRunActive(): boolean {
@@ -352,10 +359,7 @@ export abstract class ClaudeSdkConnection<
           }
           let sdkMessage: SDKUserMessage
           try {
-            sdkMessage = await toSdkUserMessage(withAgentContext(message, context), this.resumeToken, systemReminder, {
-              supportsAttachmentReads: this.assistantFileToolsEnabled,
-              supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
-            })
+            sdkMessage = await this.prepareSdkUserMessage({ message, context, systemReminder })
           } catch (error) {
             return reject('not-dispatched', error instanceof Error ? error.message : String(error))
           }

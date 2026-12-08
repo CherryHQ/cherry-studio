@@ -4641,6 +4641,75 @@ describe('desktop Pi Durable connection', () => {
     expect(script.calls).toHaveLength(2)
   })
 
+  it('expands an explicit skill chip for Pi while keeping the user-only skill out of discovery', async () => {
+    const { sessionId } = input
+    const skills = [
+      { name: 'ask-matt', userOnly: true },
+      { name: 'ordinary', userOnly: false }
+    ]
+    snapshot.additionalSkillPaths = skills.map(({ name, userOnly }) => {
+      const dir = join(directory, '.claude', 'skills', name)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(
+        join(dir, 'SKILL.md'),
+        `---
+name: ${name}
+description: A native test skill.
+disable-model-invocation: ${userOnly}
+---
+Instructions.
+`
+      )
+      return dir
+    })
+    setScript([assistantReply('Selected skill reply'), assistantReply('Plain text reply')])
+    const promptText = 'Use the ask-matt skill.'
+    const prompt = `${promptText} Help with this type.`
+    const descriptor = join(snapshot.additionalSkillPaths[0], 'SKILL.md')
+    const selected = messages.saveMessage({
+      sessionId,
+      message: {
+        role: 'user',
+        data: {
+          parts: [
+            {
+              type: 'text',
+              text: prompt,
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [
+                      { kind: 'skill', id: 'skill:ask-matt', label: 'ask-matt', promptText, index: 0, textOffset: 0 }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    })
+    const plain = message(prompt)
+    const { connection, events } = await connect()
+    await connection.send({ message: selected })
+    await done(events, 5000)
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+    const first = script.calls[0]
+    const selectedContent = first.messages.findLast(({ role }) => role === 'user')?.content
+    expect(selectedContent).toContain(JSON.stringify(descriptor))
+    expect(selectedContent).toContain('Help with this type.')
+    const available = first.systemPrompt.match(/<available_skills>([\s\S]*?)<\/available_skills>/)?.[1]
+    expect(available).toContain('<name>ordinary</name>')
+    expect(available).not.toContain('ask-matt')
+
+    await connection.send({ message: plain })
+    await expect.poll(() => events.filter((event) => event.type === 'turn-complete').length, { timeout: 5000 }).toBe(2)
+    expect(script.calls[1].messages.findLast(({ role }) => role === 'user')?.content).toBe(prompt)
+    expect(messages.getSessionMessage(sessionId, selected.id).data.parts).toEqual(selected.data.parts)
+    expect(messages.getSessionMessage(sessionId, plain.id).data.parts).toEqual(plain.data.parts)
+  })
+
   it('saves a truncated Skill reply and completes its queued follow-up independently', async () => {
     const { sessionId } = input
     const skillDir = join(directory, '.agents', 'skills', 'review')

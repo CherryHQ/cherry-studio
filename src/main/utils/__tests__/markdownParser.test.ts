@@ -115,6 +115,22 @@ Body`
     expect(metadata.tools).toEqual(['Read', 'Grep'])
   })
 
+  it.each([
+    { frontmatter: 'disable-model-invocation: true\n', expected: true },
+    { frontmatter: 'disable-model-invocation: false\n', expected: undefined },
+    { frontmatter: '', expected: undefined }
+  ])('parses skill model invocation from frontmatter "$frontmatter"', async ({ frontmatter, expected }) => {
+    vi.mocked(fs.promises.readFile).mockResolvedValue(`---
+name: review
+${frontmatter}---
+Instructions.
+`)
+    const metadata = await parseSkillMetadata(resolvePath('/abs/skill'), 'skills/review', 'skills')
+
+    if (expected) expect(metadata).toHaveProperty('disableModelInvocation', expected)
+    else expect(metadata).not.toHaveProperty('disableModelInvocation')
+  })
+
   it('reads skill runtime fields and nested metadata version', async () => {
     vi.mocked(fs.promises.readFile).mockResolvedValue(`---
 name: parallel-web-search
