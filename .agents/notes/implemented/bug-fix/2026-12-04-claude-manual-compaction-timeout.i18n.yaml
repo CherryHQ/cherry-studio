@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-claude-manual-compaction-timeout.md
+2026-12-04-claude-manual-compaction-timeout.md: 2ab81e58e3d36bbdbd3fd623ea48de695fe5618b
+2026-12-04-claude-manual-compaction-timeout.zh.md: f8cc8539dae281356cfa3b961ff2a2b02b3b93ff

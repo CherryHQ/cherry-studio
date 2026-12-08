@@ -13,6 +13,7 @@ import { eq } from 'drizzle-orm'
 import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { runtimeId, type InputState } from '@cherrystudio/agent-runtime'
 import type { ClaudeThreadHandle } from '@cherrystudio/agent-runtime-claude-code'
 import { agentTable } from '@data/db/schemas/agent'
@@ -25,6 +26,8 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
+import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { savedChildView } from '@main/ai/agentSession/childArchive'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
@@ -34,10 +37,14 @@ import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProj
 import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { agentChatContextProvider } from '@main/ai/streamManager'
+import type { SendInput } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { AGENT_SESSION_COMPACTION_CACHE_KEY } from '@shared/ai/agentSessionCompaction'
+import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { ClaudeFeed } from '../../../../../../packages/agent-runtime-claude-code/src/observation'
@@ -174,10 +181,24 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
     expect(events.filter((event) => event.type === 'error')).toEqual([])
     return find()!
   }
-  return { ...test, sessionId, input, connect, events, wait, nativeInputs }
+  return {
+    ...test,
+    sessionId,
+    input,
+    connect,
+    events,
+    wait,
+    nativeInputs,
+    get requestCount() {
+      return test.requestCount
+    }
+  }
 }
 
-function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
+function setupBackgroundReply(
+  test: Awaited<ReturnType<typeof desktop>>,
+  onConnect?: (connection: AgentRuntimeConnection) => void
+) {
   const agentId = randomUUID()
   const modelId = 'native-test::claude-sonnet-4-6'
   dbh.db.insert(userProviderTable).values({ providerId: 'native-test', name: 'Test', orderKey: 'a0' }).run()
@@ -206,6 +227,7 @@ function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
     connect: async (input) => {
       const connection = await test.connect(undefined, undefined, false, input)
       vi.spyOn(connection, 'reconcile').mockResolvedValue('current')
+      onConnect?.(connection)
       return connection
     }
   })
@@ -227,6 +249,222 @@ function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
   })
   return { agentId, modelId, service, unexpected } as const
 }
+
+it.each(['confirmed', 'closed', 'close failed'] as const)(
+  'settles interactive /compact when the outcome is %s',
+  async (scenario) => {
+    const test = await desktop()
+    const { sessionId } = test
+    const topicId = `agent-session:${sessionId}`
+    const connections: AgentRuntimeConnection[] = []
+    const { agentId, modelId, service } = setupBackgroundReply(test, (connection) => connections.push(connection))
+    const cache = application.get('CacheService')
+    const compactionKey = AGENT_SESSION_COMPACTION_CACHE_KEY(sessionId)
+    const usageKey = AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(sessionId)
+    async function finishReply(
+      turnId: string,
+      signal: AbortSignal,
+      replyId: string,
+      listeners: SendInput['listeners']
+    ) {
+      const source = service.openTurnStream({ sessionId, turnId, signal })
+      if (source.kind !== 'messages') throw new Error('Expected message stream')
+      const result = await pipeMessageStream(
+        source,
+        signal,
+        { id: replyId, role: 'assistant' },
+        () => {},
+        () => {},
+        () => {}
+      )
+      if (result.threw) throw result.threw
+      for (const listener of listeners) await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+    }
+    const original = test.input('Preserve this context. '.repeat(500)).message
+    const prior = messages.saveMessage({
+      sessionId,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    const turn = service.beginTurn({
+      sessionId,
+      topicId,
+      agentId,
+      agentType: 'claude-code',
+      modelId,
+      assistantMessageId: prior.id,
+      userMessage: original,
+      headless: false
+    })
+    const priorReading = finishReply(turn.turnId, turn.abortController.signal, prior.id, turn.listeners)
+    const first = await test.request()
+    first.reply.block({ type: 'text', text: 'Prior successful reply' })
+    first.reply.finish()
+    await priorReading
+    await expect.poll(() => service.isSessionBusy(sessionId)).toBe(false)
+
+    const rows = () =>
+      dbh.db.select().from(sessionMessagesTable).where(eq(sessionMessagesTable.sessionId, sessionId)).all()
+    const checkPrior = () => {
+      expect(messages.getSessionMessage(sessionId, prior.id)).toMatchObject({
+        id: prior.id,
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Prior successful reply' }] }
+      })
+    }
+
+    if (scenario === 'confirmed') {
+      const usedTokens = () => {
+        const result = cache.getShared(usageKey)?.result
+        return result?.status === 'confirmed' ? result.value.used?.tokens : undefined
+      }
+      await expect.poll(usedTokens).toBeGreaterThan(0)
+      const before = usedTokens()
+      const compacting = service.runSlashCommand(sessionId, '/compact')
+      const request = await test.request()
+      request.reply.block({ type: 'text', text: '<summary>Preserved context.</summary>' })
+      request.reply.finish()
+      expect(await compacting).toMatchObject({ accepted: true })
+      expect(service.isSessionBusy(sessionId)).toBe(false)
+      await expect.poll(usedTokens).toBeGreaterThan(0)
+      expect(usedTokens()).not.toBe(before)
+      const head = messages.captureHead(sessionId)
+      const ancestry = readAgentSessionAncestry(dbh.db, sessionId, head)
+      expect(ancestry.map(({ id }) => id)).toContain(prior.id)
+      expect(messages.getSessionMessage(sessionId, head)).toMatchObject({
+        role: 'system',
+        status: 'success',
+        data: { parts: [{ type: 'data-compaction-anchor', data: { status: 'done', trigger: 'manual' } }] }
+      })
+      await service.closeSession(sessionId)
+      checkPrior()
+      expect(rows().filter(({ role }) => role === 'system')).toMatchObject([{ id: head, status: 'success' }])
+      expect(
+        rows()
+          .filter(({ role }) => role === 'assistant')
+          .map(({ id }) => id)
+      ).toEqual([prior.id])
+      return
+    }
+
+    const timeout = Promise.withResolvers<Awaited<ReturnType<NonNullable<AgentRuntimeConnection['compact']>>>>()
+    const connection = connections[0]
+    const resumeToken = service.inspect(sessionId)?.resumeToken
+    Object.defineProperty(connection, 'compact', { value: () => timeout.promise })
+    const close =
+      scenario === 'close failed'
+        ? vi.spyOn(connection, 'closeForEdit').mockRejectedValue(new Error('Native exit unconfirmed'))
+        : undefined
+    const deliveries = new AgentSessionDeliveryService()
+    const idle = vi.fn(() => deliveries.kick(sessionId))
+    const subscription = service.onRuntimeIdle(({ sessionId: idleSession }) => {
+      if (idleSession === sessionId) idle()
+    })
+    let deliveryReading: Promise<void> | undefined
+    const send = ({ models, listeners }: SendInput) => {
+      const { request, abortController } = models[0]
+      if (request.runtime?.kind !== 'agent-session' || !abortController || !request.messageId)
+        throw new Error('Expected an Agent Session delivery')
+      deliveryReading = finishReply(request.runtime.turnId, abortController.signal, request.messageId, listeners)
+      void deliveryReading.catch(() => {})
+    }
+    Object.assign(application.get('AiStreamManager'), {
+      withDispatchLock: (_topicId: string, dispatch: () => Promise<void>) => dispatch(),
+      whenTerminalDispatchSettled: async () => {},
+      hasLiveStream: () => false,
+      send
+    })
+    MockApplicationUtils.setService('ClaudeCodeTraceBridgeService', {
+      prepareTrace: async () => undefined,
+      refreshTraceContext: () => {}
+    })
+    try {
+      const compacting = service.runSlashCommand(sessionId, '/compact')
+      void compacting.catch(() => {})
+      await expect.poll(() => cache.getShared(compactionKey)?.status).toBe('compacting')
+      const senderSessionId = randomUUID()
+      const workspaceId = dbh.db
+        .select()
+        .from(agentSessionTable)
+        .where(eq(agentSessionTable.id, sessionId))
+        .get()!.workspaceId
+      dbh.db
+        .insert(agentSessionTable)
+        .values({ id: senderSessionId, agentId, workspaceId, name: 'Sender', orderKey: 'a1' })
+        .run()
+      const content = 'Distinct queued delivery after /compact'
+      const queued = deliveries.accept({
+        senderAgentId: agentId,
+        senderSessionId,
+        receiverSessionId: sessionId,
+        content
+      })
+      const deliveryStatus = () => messages.getSessionMessage(sessionId, queued.id).delivery?.status
+      await deliveries.drainSessionQueues([sessionId])
+      expect(deliveryStatus()).toBe('accepted')
+      expect(test.requestCount).toBe(1)
+      timeout.resolve({
+        status: 'unknown',
+        error: { operation: 'compact', code: 'compaction-timeout', message: 'Claude Code compact: compaction-timeout' }
+      })
+      const guidance = close
+        ? 'Compaction could not be confirmed, and the old runtime may still be running. Restart Cherry Studio before continuing this conversation.'
+        : 'Compaction could not be confirmed. Send a message to continue, or clear the draft and enter /compact again.'
+      expect(await compacting).toMatchObject({ accepted: false, notice: { severity: 'warning', title: guidance } })
+      expect(cache.getShared(compactionKey)).toEqual({ status: 'unknown', error: guidance })
+      expect(rows().filter(({ role }) => role === 'system')).toEqual([])
+      checkPrior()
+      if (close) {
+        expect(service.willContinueTopic(topicId)).toBe(false)
+        expect(service.isSessionBusy(sessionId)).toBe(true)
+        expect(() => service.assertSessionEditable(sessionId)).toThrow('close_failed')
+        expect(resumeToken).toBeDefined()
+        expect(service.listClaimedResumeTokens()).toContain(resumeToken)
+        expect(idle).not.toHaveBeenCalled()
+        await expect(
+          agentChatContextProvider.prepareDispatch(turn.listeners[0], {
+            trigger: 'submit-message',
+            topicId,
+            userMessageParts: [{ type: 'text', text: 'Blocked direct send' }]
+          })
+        ).rejects.toMatchObject({ reason: 'busy' })
+        deliveries.kick()
+        await deliveries.drainSessionQueues([sessionId])
+        expect(deliveryStatus()).toBe('accepted')
+        expect(connections).toEqual([connection])
+        expect(new Set(test.nativeInputs.map(({ inputId }) => inputId))).toEqual(new Set([original.id]))
+        expect(
+          rows()
+            .filter(({ role }) => role === 'assistant')
+            .map(({ id }) => id)
+        ).toEqual([prior.id])
+      } else {
+        await deliveries.drainSessionQueues([sessionId])
+        expect(messages.getSessionMessage(sessionId, queued.id).delivery).toMatchObject({ status: 'delivering' })
+        const request = await Promise.race([
+          test.request(),
+          deliveryReading!.then(() => {
+            throw new Error('The queued reply ended before its native request')
+          })
+        ])
+        expect(JSON.stringify(request.body.messages).split(content)).toHaveLength(2)
+        expect(connections).toHaveLength(2)
+        expect(test.children[0].exitCode).not.toBeNull()
+        request.reply.block({ type: 'text', text: 'Queued delivery received' })
+        request.reply.finish()
+        await deliveryReading
+        deliveries.kick()
+        await deliveries.drainSessionQueues([sessionId])
+        expect(deliveryStatus()).toBe('consumed')
+        expect(test.requestCount).toBe(2)
+      }
+    } finally {
+      timeout.resolve({ status: 'rejected', error: { operation: 'compact', code: 'closed', message: 'Closed' } })
+      subscription.dispose()
+      close?.mockRestore()
+    }
+  },
+  30000
+)
 
 it('continues product history and keeps SDK background notifications in one Main reply', async () => {
   const test = await desktop()
