@@ -31,6 +31,10 @@ interface ProviderErrorSource {
   data?: unknown
 }
 
+export class ProviderContextOverflowError extends APICallError {
+  readonly providerErrorCategory = 'context_length'
+}
+
 const SAFE_AI_SDK_STRING_FIELDS = [
   'statusText',
   'parameter',
@@ -79,6 +83,31 @@ function providerPayloadText(value: unknown): string {
   return actionableText(value)
 }
 
+function validationIssueText(...containers: Array<Record<string, unknown> | null>): string {
+  for (const container of containers) {
+    if (!Array.isArray(container?.issues)) continue
+    for (const issue of container.issues) {
+      if (!issue || typeof issue !== 'object' || Array.isArray(issue)) continue
+      const issueMessage = providerPayloadText(issue.message)
+      if (!issueMessage) continue
+
+      const rawPath = Array.isArray(issue.path)
+        ? issue.path
+            .filter(
+              (segment) => typeof segment === 'number' || (typeof segment === 'string' && segment.trim().length > 0)
+            )
+            .map((segment) => String(segment).trim())
+            .join('.')
+        : ''
+      const pathText = providerPayloadText(rawPath)
+      const combined = pathText ? `${pathText}: ${issueMessage}` : issueMessage
+      const safeText = providerPayloadText(combined)
+      if (safeText) return safeText
+    }
+  }
+  return ''
+}
+
 function payloadText(value: unknown, decodeDepth = 0): string {
   if (typeof value === 'string') {
     if (value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH || decodeDepth >= MAX_PROVIDER_ERROR_DECODE_DEPTH) return ''
@@ -97,6 +126,8 @@ function payloadText(value: unknown, decodeDepth = 0): string {
   const detailError =
     detail?.error && typeof detail.error === 'object' ? (detail.error as Record<string, unknown>) : null
 
+  const issueText = validationIssueText(error, payload, detailError, detail)
+  if (issueText) return issueText
   return (
     [error?.message, payload.message, detailError?.message, detail?.message, payload.msg, payload.detail, payload.error]
       .map(providerPayloadText)
@@ -129,14 +160,29 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
 }
 
 const CLAUDE_CODE_REJECTION_PREFIX = /^API Error: Request rejected \(\d{3}\) \u00b7 /
+const HTTP_STATUS_JSON_PREFIX =
+  /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
 
 /** Drops the `API Error: Request rejected (429) · ` prefix Claude Code puts before a provider's own rejection text. */
 export function stripClaudeCodeRejectionPrefix(text: string): string {
   return text.replace(CLAUDE_CODE_REJECTION_PREFIX, '')
 }
 
+// Claude Code formats HTTP rejections as `API Error: 400 {"error":{"message":"..."}}`;
+// extract the safe provider message instead of dropping the whole string as a container.
+function prefixedPayloadText(value: unknown): string {
+  if (typeof value !== 'string' || value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return ''
+  const trimmed = value.trimStart()
+  const stripped = trimmed.replace(HTTP_STATUS_JSON_PREFIX, '')
+  return stripped !== trimmed ? payloadText(stripped) : ''
+}
+
 export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
-  const text = payloadText(source.responseBody) || payloadText(source.data) || providerPayloadText(source.message)
+  const text =
+    payloadText(source.responseBody) ||
+    payloadText(source.data) ||
+    prefixedPayloadText(source.message) ||
+    providerPayloadText(source.message)
   return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
 }
 
@@ -250,16 +296,19 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
     const safeMessage = getSafeProviderErrorMessage(value)
     const diagnostic = apiResponseDiagnostic(value, depth)
     const message = diagnostic ?? safeMessage
-    const category = classifyErrorCategory({
-      text: [
-        payloadText(value.responseBody),
-        payloadText(value.data),
-        providerPayloadText(value.message),
-        providerErrorCodes(value.responseBody),
-        providerErrorCodes(value.data)
-      ].join('\n'),
-      status: value.statusCode
-    })
+    const category =
+      value instanceof ProviderContextOverflowError
+        ? value.providerErrorCategory
+        : classifyErrorCategory({
+            text: [
+              payloadText(value.responseBody),
+              payloadText(value.data),
+              providerPayloadText(value.message),
+              providerErrorCodes(value.responseBody),
+              providerErrorCodes(value.data)
+            ].join('\n'),
+            status: value.statusCode
+          })
     return {
       name: value.name,
       message,

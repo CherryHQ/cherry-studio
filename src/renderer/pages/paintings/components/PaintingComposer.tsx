@@ -32,8 +32,8 @@ import { fileToComposerToken } from '@renderer/components/composer/variants/shar
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useModels } from '@renderer/hooks/useModel'
-import { FILE_TYPE } from '@renderer/types/file'
 import type { Model } from '@shared/data/types/model'
+import { FILE_TYPE } from '@shared/types/file'
 import { imageExts } from '@shared/utils/file'
 import { isEditImageModel } from '@shared/utils/model'
 
@@ -194,7 +194,7 @@ const PaintingParamsButton: FC<{
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" side="top" className="w-[min(300px,calc(100vw-2rem))] rounded-[8px] p-3">
+      <PopoverContent align="start" side="top" className="w-[min(300px,calc(100vw-2rem))] p-3">
         <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto pr-1">
           <PaintingSettings
             painting={painting}

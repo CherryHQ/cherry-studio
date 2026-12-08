@@ -15,15 +15,14 @@
  * @see https://docs.anthropic.com/en/api/messages-streaming
  */
 
+import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type {
   ContentBlock,
-  InputJSONDelta,
   Message,
   MessageDeltaUsage,
   RawContentBlockDeltaEvent,
   RawContentBlockStartEvent,
   RawContentBlockStopEvent,
-  RawMessageDeltaEvent,
   RawMessageStartEvent,
   RawMessageStopEvent,
   RawMessageStreamEvent,
@@ -43,7 +42,7 @@ import { loggerService } from '@logger'
 
 import { googleReasoningCache, openRouterReasoningCache } from '../../reasoningCache'
 import type { GatewayUsageMetadata, StreamAdapterOptions } from '../interfaces'
-import { BaseStreamAdapter } from './BaseStreamAdapter'
+import { BaseStreamAdapter, remainingToolArguments } from './BaseStreamAdapter'
 
 const logger = loggerService.withContext('AiSdkToAnthropicSse')
 
@@ -59,11 +58,6 @@ const NULL_INFERENCE_GEO = null
 const NULL_SERVICE_TIER = null
 const NULL_CONTAINER = null
 
-type ThinkingUsage = { output_tokens_details?: { thinking_tokens: number } }
-type AnthropicStreamEvent =
-  | Exclude<RawMessageStreamEvent, RawMessageDeltaEvent>
-  | (Omit<RawMessageDeltaEvent, 'usage'> & { usage: MessageDeltaUsage & ThinkingUsage })
-
 /**
  * Adapter that converts AI SDK fullStream events to Anthropic SSE events
  *
@@ -73,14 +67,17 @@ type AnthropicStreamEvent =
  * const outputStream = adapter.transform(aiSdkStream)
  * ```
  */
-export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent> {
+export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent> {
   private readonly toClientToolName?: (toolName: string) => string
+  private readonly captureReplay?: StreamAdapterOptions['captureReplay']
   /** Split cache writes from the cache-inclusive input total for Anthropic usage. */
   private cacheWriteTokens?: number
+  private stopSequence: string | null = null
 
   constructor(options: StreamAdapterOptions) {
     super(options)
     this.toClientToolName = options.toClientToolName
+    this.captureReplay = options.captureReplay
   }
 
   /**
@@ -94,6 +91,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
     const usage: Usage = {
       input_tokens: this.state.inputTokens,
       output_tokens: 0,
+      output_tokens_details: null,
       cache_creation: NULL_CACHE_CREATION,
       cache_creation_input_tokens: 0,
       cache_read_input_tokens: 0,
@@ -108,6 +106,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       role: 'assistant',
       content: [],
       container: NULL_CONTAINER,
+      diagnostics: null,
       model: this.state.model,
       stop_details: null,
       stop_reason: null,
@@ -133,13 +132,16 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       // === Text Events ===
       case 'text-start':
         this.startTextBlock()
+        this.captureReplayMetadata(this.state.textBlockIndex, chunk.providerMetadata)
         break
 
       case 'text-delta':
         this.emitTextDelta(chunk.delta || '')
+        this.captureReplayMetadata(this.state.textBlockIndex, chunk.providerMetadata)
         break
 
       case 'text-end':
+        this.captureReplayMetadata(this.state.textBlockIndex, chunk.providerMetadata)
         this.stopTextBlock()
         break
 
@@ -147,6 +149,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       case 'reasoning-start': {
         const redactedData = chunk.providerMetadata?.anthropic?.redactedData
         this.startThinkingBlock(chunk.id, typeof redactedData === 'string' ? redactedData : undefined)
+        this.captureReplayMetadata(this.state.thinkingBlocks.get(chunk.id), chunk.providerMetadata)
         break
       }
 
@@ -154,33 +157,43 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
         // @ai-sdk/anthropic delivers the signature on an empty-delta chunk's metadata.
         this.captureThinkingSignature(chunk.id, chunk.providerMetadata)
         this.emitThinkingDelta(chunk.delta || '', chunk.id)
+        this.captureReplayMetadata(this.state.thinkingBlocks.get(chunk.id), chunk.providerMetadata)
         break
 
       case 'reasoning-end':
         this.captureThinkingSignature(chunk.id, chunk.providerMetadata)
+        this.captureReplayMetadata(this.state.thinkingBlocks.get(chunk.id), chunk.providerMetadata)
         this.stopThinkingBlock(chunk.id)
         break
 
       // === Tool Events ===
       // Client runtimes validate object arguments and feed tool errors back to the model.
       // Preserve provider signatures for the next native turn.
+      case 'tool-input-start':
+        this.startToolCall(chunk.toolCallId, chunk.toolName)
+        break
+
+      case 'tool-input-delta':
+        this.appendToolArguments(chunk.toolCallId, chunk.inputTextDelta)
+        break
+
       case 'tool-input-error':
       case 'tool-input-available': {
-        const toolName = this.toClientToolName?.(chunk.toolName) ?? chunk.toolName
-        const meta = chunk.providerMetadata as Record<string, any> | undefined
+        const meta = chunk.providerMetadata
         const thoughtSignature = meta?.google?.thoughtSignature
-        if (googleReasoningCache && typeof thoughtSignature === 'string') {
+        if (!this.captureReplay && typeof thoughtSignature === 'string') {
           googleReasoningCache.set(`google-${chunk.toolCallId}`, thoughtSignature)
         }
         const reasoningDetails = meta?.openrouter?.reasoning_details
-        if (openRouterReasoningCache && Array.isArray(reasoningDetails)) {
-          openRouterReasoningCache.set(`openrouter-${chunk.toolCallId}`, JSON.parse(JSON.stringify(reasoningDetails)))
+        if (!this.captureReplay && Array.isArray(reasoningDetails)) {
+          openRouterReasoningCache.set(`openrouter-${chunk.toolCallId}`, reasoningDetails)
         }
         this.handleToolCall({
           toolCallId: chunk.toolCallId,
-          toolName,
+          toolName: chunk.toolName,
           args: chunk.input
         })
+        this.captureReplayMetadata(this.state.toolBlocks.get(chunk.toolCallId), chunk.providerMetadata)
         break
       }
 
@@ -189,6 +202,12 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
         break
 
       case 'finish':
+        if (this.captureReplay) {
+          const blocks = this.buildNonStreamingResponse().content
+          this.captureReplay(
+            blocks.map((block, index) => ({ block, metadata: this.state.blocks.get(index)?.providerMetadata }))
+          )
+        }
         this.handleFinish(chunk)
         break
 
@@ -200,15 +219,29 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
         throw new Error(chunk.errorText)
 
       default:
-        // start / start-step / finish-step / tool-input-start / tool-input-delta /
+        // start / start-step / finish-step /
         // source-url / file / abort — no Anthropic SSE equivalent, ignore safely.
         break
+    }
+  }
+
+  private captureReplayMetadata(index: number | null | undefined, metadata: SharedV3ProviderMetadata | undefined) {
+    if (!this.captureReplay || index == null || !metadata) return
+    const block = this.state.blocks.get(index)
+    if (!block) return
+    block.providerMetadata ??= {}
+    for (const [key, options] of Object.entries(metadata)) {
+      block.providerMetadata[key] = { ...block.providerMetadata[key], ...options }
     }
   }
 
   /** Track cumulative usage from the `message-metadata` projection. */
   private applyUsageMetadata(metadata: GatewayUsageMetadata | undefined): void {
     if (!metadata) return
+    const stopSequence = metadata.providerMetadata?.anthropic?.stopSequence
+    if (metadata.rawFinishReason === 'stop_sequence' && typeof stopSequence === 'string') {
+      this.stopSequence = stopSequence
+    }
     if (metadata.stats?.inputTokens !== undefined) this.state.inputTokens = metadata.stats.inputTokens
     if (metadata.stats?.outputTokens !== undefined) this.state.outputTokens = metadata.stats.outputTokens
     if (metadata.stats?.inputTokenDetails?.cacheReadTokens !== undefined) {
@@ -419,69 +452,45 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
     }
   }
 
-  private handleToolCall(chunk: { toolCallId: string; toolName: string; args: unknown }): void {
-    const { toolCallId, toolName, args } = chunk
-
-    if (this.state.toolBlocks.has(toolCallId)) {
-      return
-    }
-
+  private startToolCall(toolCallId: string, name: string): number {
+    const known = this.state.toolBlocks.get(toolCallId)
+    if (known !== undefined) return known
     const index = this.allocateBlockIndex()
+    const toolName = this.toClientToolName?.(name) ?? name
     this.state.toolBlocks.set(toolCallId, index)
-
-    // Default arg-less tool calls to `{}` — `JSON.stringify(undefined)` is `undefined`,
-    // which would drop `partial_json` from the emitted `input_json_delta`.
-    const inputJson = JSON.stringify(args ?? {})
-
-    this.state.blocks.set(index, {
-      type: 'tool_use',
-      index,
-      started: true,
-      content: inputJson,
-      toolId: toolCallId,
-      toolName,
-      toolInput: inputJson
-    })
-
-    // Emit content_block_start for tool_use
-    const contentBlock: ToolUseBlock = {
-      type: 'tool_use',
-      id: toolCallId,
-      name: toolName,
-      input: {},
-      caller: { type: 'direct' }
-    }
-
-    const startEvent: RawContentBlockStartEvent = {
+    this.state.blocks.set(index, { type: 'tool_use', index, started: true, content: '', toolId: toolCallId, toolName })
+    this.emit({
       type: 'content_block_start',
       index,
-      content_block: contentBlock
-    }
+      content_block: { type: 'tool_use', id: toolCallId, name: toolName, input: {}, caller: { type: 'direct' } }
+    })
+    return index
+  }
 
-    this.emit(startEvent)
+  private appendToolArguments(toolCallId: string, partialJson: string): void {
+    const index = this.state.toolBlocks.get(toolCallId)
+    if (index === undefined || !partialJson) return
+    const block = this.state.blocks.get(index)!
+    if (block.toolInput !== undefined) return
+    block.content += partialJson
+    this.emit({ type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: partialJson } })
+  }
 
-    // Emit the full input as a delta
-    const delta: InputJSONDelta = {
-      type: 'input_json_delta',
-      partial_json: inputJson
-    }
-
-    const deltaEvent: RawContentBlockDeltaEvent = {
-      type: 'content_block_delta',
-      index,
-      delta
-    }
-
-    this.emit(deltaEvent)
-
-    // Emit content_block_stop
-    const stopEvent: RawContentBlockStopEvent = {
-      type: 'content_block_stop',
-      index
-    }
-
-    this.emit(stopEvent)
-
+  private handleToolCall({
+    toolCallId,
+    toolName,
+    args
+  }: {
+    toolCallId: string
+    toolName: string
+    args: unknown
+  }): void {
+    const index = this.startToolCall(toolCallId, toolName)
+    const block = this.state.blocks.get(index)!
+    if (block.toolInput !== undefined) return
+    this.appendToolArguments(toolCallId, remainingToolArguments(block.content, args))
+    block.toolInput = block.content
+    this.emit({ type: 'content_block_stop', index })
     this.state.stopReason = 'tool_use'
   }
 
@@ -489,6 +498,10 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
     // `finish` may also carry the final usage projection.
     this.applyUsageMetadata(chunk.messageMetadata as GatewayUsageMetadata | undefined)
 
+    if (chunk.finishReason === 'stop' && this.stopSequence !== null) {
+      this.state.stopReason = 'stop_sequence'
+      return
+    }
     switch (chunk.finishReason) {
       case 'length':
         this.state.stopReason = 'max_tokens'
@@ -502,7 +515,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       case 'stop':
       case 'other':
       default:
-        this.state.stopReason = this.state.toolBlocks.size > 0 ? 'tool_use' : 'end_turn'
+        this.state.stopReason = this.state.stopReason === 'tool_use' ? 'tool_use' : 'end_turn'
     }
   }
 
@@ -518,14 +531,22 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
     for (const reasoningId of this.state.thinkingBlocks.keys()) {
       this.stopThinkingBlock(reasoningId)
     }
+    // Close any open tool_use blocks (e.g. truncated mid-arguments by max_tokens)
+    // without populating `toolInput`, so `buildNonStreamingResponse()` skips truncated JSON.
+    for (const index of this.state.toolBlocks.values()) {
+      const block = this.state.blocks.get(index)
+      if (block?.type === 'tool_use' && block.toolInput === undefined) {
+        this.emit({ type: 'content_block_stop', index })
+      }
+    }
+    this.state.toolBlocks.clear()
 
     // Emit message_delta with final stop reason and usage
     const inputUsage = this.splitAnthropicInputUsage()
-    const usage: MessageDeltaUsage & ThinkingUsage = {
+    const usage: MessageDeltaUsage = {
       output_tokens: this.state.outputTokens,
-      ...(this.state.reasoningTokens !== undefined
-        ? { output_tokens_details: { thinking_tokens: this.state.reasoningTokens } }
-        : {}),
+      output_tokens_details:
+        this.state.reasoningTokens !== undefined ? { thinking_tokens: this.state.reasoningTokens } : null,
       input_tokens: inputUsage.inputTokens,
       // The usage projection carries cache reads/writes on `inputTokenDetails`
       // (split above); there is no breakdown when the runtime reports totals only.
@@ -534,13 +555,13 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       server_tool_use: null
     }
 
-    const messageDeltaEvent: AnthropicStreamEvent = {
+    const messageDeltaEvent: RawMessageStreamEvent = {
       type: 'message_delta',
       delta: {
         container: NULL_CONTAINER,
         stop_details: null,
         stop_reason: (this.state.stopReason as StopReason) || 'end_turn',
-        stop_sequence: null
+        stop_sequence: this.state.stopReason === 'stop_sequence' ? this.stopSequence : null
       },
       usage
     }
@@ -585,6 +606,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
           })
           break
         case 'tool_use':
+          if (block.toolInput === undefined) break
           content.push({
             type: 'tool_use',
             id: block.toolId!,
@@ -603,16 +625,16 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       role: 'assistant',
       content,
       container: NULL_CONTAINER,
+      diagnostics: null,
       model: this.state.model,
       stop_details: null,
       stop_reason: (this.state.stopReason as StopReason) || 'end_turn',
-      stop_sequence: null,
+      stop_sequence: this.state.stopReason === 'stop_sequence' ? this.stopSequence : null,
       usage: {
         input_tokens: inputUsage.inputTokens,
         output_tokens: this.state.outputTokens,
-        ...(this.state.reasoningTokens !== undefined
-          ? { output_tokens_details: { thinking_tokens: this.state.reasoningTokens } }
-          : {}),
+        output_tokens_details:
+          this.state.reasoningTokens !== undefined ? { thinking_tokens: this.state.reasoningTokens } : null,
         cache_creation: NULL_CACHE_CREATION,
         cache_creation_input_tokens: inputUsage.cacheCreationInputTokens,
         cache_read_input_tokens: inputUsage.cacheReadInputTokens ?? 0,

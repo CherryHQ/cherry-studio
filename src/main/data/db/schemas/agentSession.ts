@@ -1,6 +1,8 @@
 import { sql } from 'drizzle-orm'
 import { type AnySQLiteColumn, check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
+import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
+
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
 import { agentTable } from './agent'
 import { agentWorkspaceTable } from './agentWorkspace'
@@ -18,6 +20,8 @@ export const agentSessionTable = sqliteTable(
     agentId: text().references(() => agentTable.id, { onDelete: 'set null' }),
     /** Per-session model override; null follows the parent agent's model. */
     model: text().references(() => userModelTable.id, { onDelete: 'set null' }),
+    /** Per-session Local Agent model override; null follows the Local Agent's default. */
+    localModel: text({ mode: 'json' }).$type<LocalAgentModelSelection>(),
     name: text().notNull(),
     // Whether the name was manually edited by user.
     isNameManuallyEdited: integer({ mode: 'boolean' }).notNull().default(false),
@@ -30,6 +34,7 @@ export const agentSessionTable = sqliteTable(
     isTaskReuseTarget: integer({ mode: 'boolean' }).notNull().default(false),
     traceId: text(),
     activeNodeId: text(),
+    lastPos: integer().notNull().default(0),
     ...orderKeyColumns,
     // Dedicated conversation activity time. Name, owner, workspace and order
     // changes must not move this column.

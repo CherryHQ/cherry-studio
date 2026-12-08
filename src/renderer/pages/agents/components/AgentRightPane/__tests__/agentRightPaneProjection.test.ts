@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { getSubagentTaskStatus } from '@renderer/components/chat/messages/tools/agent'
 import { getPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 import {
   buildAgentRightPaneStatus,
   buildAgentToolFlowProjection,
-  findLatestAgentPreviewUrl
+  findAgentPreviewUrlCandidates
 } from '../agentRightPaneProjection'
 
 const message = (id: string, parts: CherryMessagePart[]): CherryUIMessage =>
@@ -148,11 +147,11 @@ describe('agent right pane projections', () => {
       ]
 
       expect(
-        findLatestAgentPreviewUrl([message('m1', firstParts), message('m2', latestParts)], {
+        findAgentPreviewUrlCandidates([message('m1', firstParts), message('m2', latestParts)], {
           m1: firstParts,
           m2: latestParts
-        })
-      ).toBe('http://127.0.0.1:4173/dashboard')
+        })[0]
+      ).toMatchObject({ type: 'url', url: 'http://127.0.0.1:4173/dashboard' })
     })
 
     it('normalizes wildcard hosts to a browser-reachable loopback address', () => {
@@ -167,7 +166,9 @@ describe('agent right pane projections', () => {
         )
       ]
 
-      expect(findLatestAgentPreviewUrl([message('m1', parts)], { m1: parts })).toBe('http://localhost:8000/')
+      expect(findAgentPreviewUrlCandidates([message('m1', parts)], { m1: parts })).toMatchObject([
+        { type: 'url', url: 'http://localhost:8000/' }
+      ])
     })
 
     it('ignores user text, remote URLs, and URLs from unrelated tool output', () => {
@@ -177,7 +178,7 @@ describe('agent right pane projections', () => {
         toolPart('bash-1', 'Bash', undefined, 'output-available', undefined, 'Docs: https://example.com')
       ]
 
-      expect(findLatestAgentPreviewUrl([message('m1', parts)], { m1: parts })).toBeNull()
+      expect(findAgentPreviewUrlCandidates([message('m1', parts)], { m1: parts })).toEqual([])
     })
   })
 
@@ -216,40 +217,37 @@ describe('agent right pane projections', () => {
     )
   })
 
-  it.each([
-    ['in_progress', 'invoking'],
-    ['completed', 'done'],
-    ['error', 'error'],
-    ['stopped', 'cancelled']
-  ] as const)('preserves nested task status %s across flow projection', (status, expected) => {
-    const started: CherryMessagePart = {
-      type: 'data-agent-task-event',
-      data: { event: 'started', taskId: 'nested-task', toolUseId: 'child', status: 'in_progress' }
-    }
-    const updated: CherryMessagePart = {
-      type: 'data-agent-task-event',
-      data: { event: 'notification', taskId: 'nested-task', status }
-    }
-    const unrelated: CherryMessagePart = {
-      type: 'data-agent-task-event',
-      data: { event: 'started', taskId: 'other-task', toolUseId: 'other', status: 'in_progress' }
-    }
-    const parts = [
-      toolPart('root', 'Agent'),
-      toolPart('child', 'Agent', 'root', 'output-available', {}, { status: 'async_launched' }),
-      started,
-      unrelated
-    ]
-    const projection = buildAgentToolFlowProjection(
-      [message('m1', parts), message('m2', [updated])],
-      { m1: parts, m2: [updated] },
-      'root'
-    )
-    const flowParts = projection.partsByMessageId['root:agent-flow-assistant']
+  it.each(['in_progress', 'completed', 'error', 'stopped'] as const)(
+    'preserves nested task status %s across flow projection',
+    (status) => {
+      const started: CherryMessagePart = {
+        type: 'data-agent-task-event',
+        data: { event: 'started', taskId: 'nested-task', toolUseId: 'child', status: 'in_progress' }
+      }
+      const updated: CherryMessagePart = {
+        type: 'data-agent-task-event',
+        data: { event: 'notification', taskId: 'nested-task', status }
+      }
+      const unrelated: CherryMessagePart = {
+        type: 'data-agent-task-event',
+        data: { event: 'started', taskId: 'other-task', toolUseId: 'other', status: 'in_progress' }
+      }
+      const parts = [
+        toolPart('root', 'Agent'),
+        toolPart('child', 'Agent', 'root', 'output-available', {}, { status: 'async_launched' }),
+        started,
+        unrelated
+      ]
+      const projection = buildAgentToolFlowProjection(
+        [message('m1', parts), message('m2', [updated])],
+        { m1: parts, m2: [updated] },
+        'root'
+      )
+      const flowParts = projection.partsByMessageId['root:agent-flow-assistant']
 
-    expect(flowParts.filter((part) => part.type === 'data-agent-task-event')).toEqual([started, updated])
-    expect(getSubagentTaskStatus(flowParts, 'child', 'done')).toBe(expected)
-  })
+      expect(flowParts.filter((part) => part.type === 'data-agent-task-event')).toEqual([started, updated])
+    }
+  )
 
   it('uses a lazily resolved selected output and preserves child parts untouched', () => {
     const deferred = { $deferredToolResult: { topicId: 't1', messageId: 'm1', toolCallId: 'root' } }
@@ -320,6 +318,284 @@ describe('agent right pane projections', () => {
     expect(assistantParts.map((part) => part.text).filter(Boolean)).toEqual(['child agent text'])
     expect(JSON.stringify(assistantParts)).not.toContain('Async agent launched successfully')
     expect(JSON.stringify(assistantParts)).not.toContain('/tmp/task-1.output')
+  })
+
+  it('projects legacy ACP child handoff as user message and strips parentToolCallId while suppressing redundant raw output', () => {
+    const selected = {
+      type: 'dynamic-tool',
+      toolCallId: 'acp-delegate',
+      toolName: 'ACP: Delegate research',
+      state: 'output-available',
+      input: {
+        localAcpTool: {
+          title: 'Delegate research',
+          kind: 'other',
+          resultField: 'content',
+          content: [{ type: 'session', sessionId: 'child-1' }]
+        }
+      },
+      output: [{ type: 'session', sessionId: 'child-1' }]
+    } as unknown as CherryMessagePart
+    const handoff = {
+      type: 'data-acp-session-message',
+      id: 'sm-1',
+      data: {
+        messageId: 'm-1',
+        senderSessionId: 'root',
+        recipientSessionId: 'child-1',
+        content: [{ type: 'text', text: 'Inspect files' }],
+        parentToolCallId: 'acp-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childRich = {
+      type: 'data-acp-content',
+      id: 'rc-1',
+      data: {
+        content: { type: 'resource_link', uri: 'https://example.com', name: 'spec' },
+        reasoning: false,
+        parentToolCallId: 'acp-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childReply = textPart('Child findings', 'acp-delegate')
+    const parts = [selected, handoff, childRich, childReply]
+
+    const projection = buildAgentToolFlowProjection([message('m1', parts)], { m1: parts }, 'acp-delegate')
+    expect(projection.messages.map((m) => ({ id: m.id, role: m.role }))).toEqual([
+      { id: 'acp-delegate:agent-flow-prompt', role: 'user' },
+      { id: 'acp-delegate:agent-flow-assistant', role: 'assistant' }
+    ])
+    expect(projection.partsByMessageId['acp-delegate:agent-flow-prompt']).toEqual([
+      { type: 'text', text: 'Inspect files' }
+    ])
+    const assistantParts = projection.partsByMessageId['acp-delegate:agent-flow-assistant']
+    expect(assistantParts).toEqual([
+      {
+        type: 'data-acp-content',
+        id: 'rc-1',
+        data: {
+          content: { type: 'resource_link', uri: 'https://example.com', name: 'spec' },
+          reasoning: false
+        }
+      },
+      expect.objectContaining({ type: 'text', text: 'Child findings' })
+    ])
+    expect(JSON.stringify(assistantParts)).not.toContain('"sessionId":"child-1"')
+  })
+
+  it('projects canonical parent-child session messages into user/assistant turns and leaves peer messages intact', () => {
+    const selected = {
+      type: 'dynamic-tool',
+      toolCallId: 'ext-delegate',
+      toolName: 'Delegate research',
+      state: 'output-available',
+      input: {
+        externalTool: {
+          title: 'Delegate research',
+          kind: 'other',
+          resultField: 'content',
+          content: [{ type: 'session', sessionId: 'child-1' }]
+        }
+      },
+      output: [{ type: 'session', sessionId: 'child-1' }]
+    } as unknown as CherryMessagePart
+    const handoff1 = {
+      type: 'data-agent-session-message',
+      id: 'sm-2',
+      data: {
+        messageId: 'm-2',
+        senderSessionId: 'root',
+        recipientSessionId: 'child-1',
+        content: [
+          { type: 'text', text: 'Canonical ' },
+          { type: 'text', text: 'inspect' }
+        ],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childRich = {
+      type: 'data-external-content',
+      id: 'rc-2',
+      data: {
+        content: { type: 'resource_link', uri: 'https://example.com/2', name: 'spec-2' },
+        reasoning: false,
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childToParent1 = {
+      type: 'data-agent-session-message',
+      id: 'sm-3',
+      data: {
+        messageId: 'm-3',
+        senderSessionId: 'child-1',
+        recipientSessionId: 'root',
+        content: [
+          { type: 'text', text: 'Reply part 1.' },
+          { type: 'resource_link', uri: 'https://example.com/out', name: 'out' }
+        ],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const handoff2 = {
+      type: 'data-agent-session-message',
+      id: 'sm-4',
+      data: {
+        messageId: 'm-4',
+        senderSessionId: 'root',
+        recipientSessionId: 'child-1',
+        content: [{ type: 'text', text: 'Follow-up check' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childToParent2 = {
+      type: 'data-acp-session-message',
+      id: 'sm-5',
+      data: {
+        messageId: 'm-5',
+        senderSessionId: 'child-1',
+        recipientSessionId: 'root',
+        content: [{ type: 'text', text: 'Legacy child reply' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const peerOnly = {
+      type: 'data-agent-session-message',
+      id: 'sm-peer',
+      data: {
+        messageId: 'm-peer',
+        senderSessionId: 'child-2',
+        recipientSessionId: 'child-3',
+        content: [{ type: 'text', text: 'Peer note' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const parts = [selected, handoff1, childRich, childToParent1, handoff2, childToParent2, peerOnly]
+
+    const projection = buildAgentToolFlowProjection([message('m1', parts)], { m1: parts }, 'ext-delegate')
+    expect(projection.messages.map((m) => ({ id: m.id, role: m.role }))).toEqual([
+      { id: 'ext-delegate:agent-flow-prompt', role: 'user' },
+      { id: 'ext-delegate:agent-flow-assistant', role: 'assistant' },
+      { id: 'ext-delegate:agent-flow-user:1', role: 'user' },
+      { id: 'ext-delegate:agent-flow-assistant:1', role: 'assistant' }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-prompt']).toEqual([
+      { type: 'text', text: 'Canonical inspect' }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-assistant']).toEqual([
+      {
+        type: 'data-external-content',
+        id: 'rc-2',
+        data: {
+          content: { type: 'resource_link', uri: 'https://example.com/2', name: 'spec-2' },
+          reasoning: false
+        }
+      },
+      { type: 'text', text: 'Reply part 1.' },
+      {
+        type: 'data-external-content',
+        id: 'sm-3:content:1',
+        data: {
+          content: { type: 'resource_link', uri: 'https://example.com/out', name: 'out' },
+          reasoning: false
+        }
+      }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-user:1']).toEqual([
+      { type: 'text', text: 'Follow-up check' }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-assistant:1']).toEqual([
+      { type: 'text', text: 'Legacy child reply' },
+      {
+        type: 'data-agent-session-message',
+        id: 'sm-peer',
+        data: {
+          messageId: 'm-peer',
+          senderSessionId: 'child-2',
+          recipientSessionId: 'child-3',
+          content: [{ type: 'text', text: 'Peer note' }]
+        }
+      }
+    ])
+  })
+
+  it('preserves a repeated parent follow-up turn with the same text as the initial prompt after a child reply', () => {
+    const selected = toolPart(
+      'ext-delegate',
+      'Task',
+      undefined,
+      'output-available',
+      {
+        prompt: 'Canonical inspect',
+        externalTool: {
+          title: 'Delegate research',
+          kind: 'other',
+          resultField: 'content',
+          content: [{ type: 'session', sessionId: 'child-1' }]
+        }
+      },
+      [{ type: 'session', sessionId: 'child-1' }]
+    )
+    const handoff1 = {
+      type: 'data-agent-session-message',
+      id: 'sm-1',
+      data: {
+        messageId: 'm-1',
+        senderSessionId: 'root',
+        recipientSessionId: 'child-1',
+        content: [{ type: 'text', text: 'Canonical inspect' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childToParent1 = {
+      type: 'data-agent-session-message',
+      id: 'sm-2',
+      data: {
+        messageId: 'm-2',
+        senderSessionId: 'child-1',
+        recipientSessionId: 'root',
+        content: [{ type: 'text', text: 'First child reply' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const handoff2 = {
+      type: 'data-agent-session-message',
+      id: 'sm-3',
+      data: {
+        messageId: 'm-3',
+        senderSessionId: 'root',
+        recipientSessionId: 'child-1',
+        content: [{ type: 'text', text: 'Canonical inspect' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+    const childToParent2 = {
+      type: 'data-agent-session-message',
+      id: 'sm-4',
+      data: {
+        messageId: 'm-4',
+        senderSessionId: 'child-1',
+        recipientSessionId: 'root',
+        content: [{ type: 'text', text: 'Second child reply' }],
+        parentToolCallId: 'ext-delegate'
+      }
+    } as unknown as CherryMessagePart
+
+    const parts = [selected, handoff1, childToParent1, handoff2, childToParent2]
+    const projection = buildAgentToolFlowProjection([message('m1', parts)], { m1: parts }, 'ext-delegate')
+    expect(projection.messages.map((m) => ({ id: m.id, role: m.role }))).toEqual([
+      { id: 'ext-delegate:agent-flow-prompt', role: 'user' },
+      { id: 'ext-delegate:agent-flow-assistant', role: 'assistant' },
+      { id: 'ext-delegate:agent-flow-user:0', role: 'user' },
+      { id: 'ext-delegate:agent-flow-assistant:1', role: 'assistant' }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-user:0']).toEqual([
+      { type: 'text', text: 'Canonical inspect' }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-assistant']).toEqual([
+      { type: 'text', text: 'First child reply' }
+    ])
+    expect(projection.partsByMessageId['ext-delegate:agent-flow-assistant:1']).toEqual([
+      { type: 'text', text: 'Second child reply' }
+    ])
   })
 
   it.each([true, false])('renders Pi child content once without its background=%s control receipt', (background) => {
@@ -1459,5 +1735,77 @@ describe('agent right pane projections', () => {
     expect(status.runTasks).toEqual([
       expect.objectContaining({ id: 'agent-1', status: 'pending', activeText: undefined })
     ])
+  })
+
+  it('propagates canStop capability flag onto projected runTasks', () => {
+    const parts = [
+      {
+        type: 'data-agent-task-event',
+        data: { event: 'started', taskId: 'c-no', status: 'in_progress', title: 'No stop', canStop: false }
+      },
+      {
+        type: 'data-agent-task-event',
+        data: { event: 'started', taskId: 'c-yes', status: 'in_progress', title: 'Can stop', canStop: true }
+      }
+    ] as unknown as CherryMessagePart[]
+    const status = buildAgentRightPaneStatus([message('m1', parts)], { m1: parts })
+    expect(status.runTasks).toEqual([
+      expect.objectContaining({ id: 'c-no', canStop: false }),
+      expect.objectContaining({ id: 'c-yes', canStop: true })
+    ])
+  })
+
+  it('projects clickable detached subagent flows when only task events and parented child parts exist', () => {
+    const parts = [
+      {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'started',
+          taskId: 'child-arch-1',
+          toolUseId: 'call_spawn_1',
+          taskType: 'subagent',
+          subagentType: 'gpt-6.2-sol',
+          title: 'architecture',
+          status: 'in_progress'
+        }
+      },
+      {
+        type: 'data-agent-session-message',
+        data: {
+          messageId: 'child-user-1',
+          senderSessionId: 'root-thread',
+          recipientSessionId: 'child-arch-1',
+          content: [{ type: 'text', text: 'Inspect main/renderer layout' }],
+          parentToolCallId: 'call_spawn_1'
+        }
+      },
+      toolPart('child-cmd-1', 'commandExecution', 'call_spawn_1', 'output-available', {
+        externalTool: { title: 'ls src/main', kind: 'execute', status: 'completed' }
+      }),
+      {
+        type: 'text',
+        text: 'Main process lives under src/main.',
+        providerMetadata: { cherry: { parentToolCallId: 'call_spawn_1' } }
+      }
+    ] as unknown as CherryMessagePart[]
+
+    const status = buildAgentRightPaneStatus([message('m1', parts)], { m1: parts })
+    expect(status.runTasks).toEqual([
+      expect.objectContaining({
+        id: 'child-arch-1',
+        toolUseId: 'call_spawn_1',
+        title: 'architecture',
+        subagentType: 'gpt-6.2-sol',
+        activeText: undefined,
+        status: 'in_progress'
+      })
+    ])
+
+    const flow = buildAgentToolFlowProjection([message('m1', parts)], { m1: parts }, 'call_spawn_1')
+    expect(flow.messages.map((item) => item.role)).toEqual(['user', 'assistant'])
+    expect(flow.partsByMessageId['call_spawn_1:agent-flow-prompt']).toEqual([
+      { type: 'text', text: 'Inspect main/renderer layout' }
+    ])
+    expect(flow.partsByMessageId['call_spawn_1:agent-flow-assistant']).toHaveLength(2)
   })
 })

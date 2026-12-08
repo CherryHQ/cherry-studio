@@ -36,7 +36,8 @@ The primitive is separate from FileManager because its identity and lifecycle di
 
 ### 1.1 Relationship to DirectoryWatcher
 
-`FileObservationService` creates native watchers through its private `WatchScope` helper. The
+`FileObservationService` acquires native watchers through its private `WatchScope` helper. One
+service-owned Node Worker runs the native watcher operations, including synchronous closure. The
 builder receives the service explicitly from the manager, acquires a compatible scope, and awaits
 readiness before scanning. It releases the lease when disposed and never creates a native watcher.
 
@@ -51,7 +52,10 @@ src/main/services/file/
 ├── observation/
 │   ├── FileObservationService.ts
 │   └── WatchScope.ts
-├── watcher.ts
+├── watcher.ts                    # Main adapter and shared worker host
+├── watcherProtocol.ts            # private worker messages and structured filters
+├── watcherWorker.ts              # worker entry and scope routing
+├── nativeWatcher.ts              # chokidar handles, filtering and fallback
 └── tree/
     ├── builder.ts                 # scan, tree/index mutation, observation lease
     ├── DirectoryTreeManager.ts    # shared builders and per-window consumers
@@ -110,11 +114,9 @@ predicate. They include common dependency/build/editor directories and OS metada
 force-excluded. When `respectGitignore` is enabled, user rules are added after defaults for the
 builder predicate, then `.git` is re-applied so it cannot be unignored.
 
-The two scanners do not have perfectly symmetric opt-out semantics. `search.ts` lets ripgrep apply
-its normal ignore discovery and always supplies the default negative globs. Therefore
-`respectGitignore: false` skips the builder/chokidar `.gitignore` predicate but does not pass
-`--no-ignore` to the initial ripgrep scan. Do not document that option as a guarantee that ignored
-files appear in the initial snapshot.
+Notes, chat note references, and the knowledge base note picker set `respectGitignore: false`
+so locally ignored notes appear when the notebook opens. The initial ripgrep scan uses
+`--no-ignore` for these trees and still applies its default exclusion globs and hidden-file policy.
 
 The builder checks the predicate again after the initial scan and on every watcher event. Extension
 filtering remains a builder rule because directories must stay present even when their files are

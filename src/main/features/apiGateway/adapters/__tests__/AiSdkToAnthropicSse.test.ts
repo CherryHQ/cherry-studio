@@ -2,7 +2,7 @@ import type { RawMessageStreamEvent } from '@anthropic-ai/sdk/resources/messages
 import type { FinishReason, UIMessageChunk } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import { googleReasoningCache } from '../../reasoningCache'
+import { googleReasoningCache, openRouterReasoningCache } from '../../reasoningCache'
 import { AnthropicMessageConverter } from '../converters/AnthropicMessageConverter'
 import { AnthropicSseFormatter } from '../formatters/AnthropicSseFormatter'
 import { AiSdkToAnthropicSse } from '../stream/AiSdkToAnthropicSse'
@@ -273,6 +273,102 @@ describe('AiSdkToAnthropicSse', () => {
         return false
       })
       expect(toolBlocks.length).toBe(1)
+    })
+
+    it('closes open tool_use blocks before message_delta when a stream truncates mid-arguments', async () => {
+      const adapter = new AiSdkToAnthropicSse({ model: 'test:model' })
+      const stream = createMockStream([
+        {
+          type: 'tool-input-available',
+          toolCallId: 'call_done',
+          toolName: 'read_file',
+          input: { path: 'a.ts' }
+        },
+        {
+          type: 'tool-input-start',
+          toolCallId: 'call_cut',
+          toolName: 'write_file'
+        },
+        {
+          type: 'tool-input-delta',
+          toolCallId: 'call_cut',
+          inputTextDelta: '{"path":"a.ts","content":"cut'
+        },
+        createFinish('length')
+      ])
+
+      const events = await collectEvents(adapter.transform(stream))
+      const cutStart = events.find(
+        (e) =>
+          e.type === 'content_block_start' && e.content_block.type === 'tool_use' && e.content_block.id === 'call_cut'
+      )
+      expect(cutStart).toBeDefined()
+      const cutIndex = cutStart && cutStart.type === 'content_block_start' ? cutStart.index : -1
+
+      const stopsForDone = events.filter((e) => e.type === 'content_block_stop' && e.index === 0)
+      const stopsForCut = events.filter((e) => e.type === 'content_block_stop' && e.index === cutIndex)
+      expect(stopsForDone).toHaveLength(1)
+      expect(stopsForCut).toHaveLength(1)
+
+      const cutStopPos = events.findIndex((e) => e.type === 'content_block_stop' && e.index === cutIndex)
+      const messageDeltaPos = events.findIndex((e) => e.type === 'message_delta')
+      const messageStopPos = events.findIndex((e) => e.type === 'message_stop')
+      expect(cutStopPos).toBeGreaterThan(-1)
+      expect(cutStopPos).toBeLessThan(messageDeltaPos)
+      expect(messageDeltaPos).toBeLessThan(messageStopPos)
+      expect(events[messageDeltaPos]).toMatchObject({
+        type: 'message_delta',
+        delta: { stop_reason: 'max_tokens' }
+      })
+
+      // Non-streaming builder must keep completed tools and safely skip truncated JSON
+      const nonStreaming = adapter.buildNonStreamingResponse()
+      expect(nonStreaming.stop_reason).toBe('max_tokens')
+      expect(nonStreaming.content).toEqual([
+        expect.objectContaining({ type: 'tool_use', id: 'call_done', name: 'read_file', input: { path: 'a.ts' } })
+      ])
+    })
+
+    it('replays the reasoning available at each call while sharing finalized provider details', () => {
+      const model = 'openrouter:test'
+      const adapter = new AiSdkToAnthropicSse({ model })
+      const encrypted = { type: 'reasoning.encrypted', data: 'opaque', extension: { version: 2 } }
+      const tail = { type: 'reasoning.text', text: 'first', signature: 'sig' }
+      const details = [encrypted, tail]
+      function publish(toolCallId: string) {
+        adapter.transformChunk({
+          type: 'tool-input-available',
+          toolName: 'Bash',
+          toolCallId,
+          input: {},
+          providerMetadata: { openrouter: { reasoning_details: details } }
+        })
+      }
+      publish('reason_1')
+      tail.text += ' second'
+      details.push({ ...encrypted, data: 'next' })
+      publish('reason_2')
+
+      const [message] = new AnthropicMessageConverter({ openRouterReasoningCache }).toUIMessages({
+        model,
+        max_tokens: 1024,
+        messages: [
+          {
+            role: 'assistant',
+            content: [
+              { type: 'tool_use', id: 'reason_1', name: 'Bash', input: {} },
+              { type: 'tool_use', id: 'reason_2', name: 'Bash', input: {} }
+            ]
+          }
+        ]
+      })
+      const replay = message.parts.map(
+        (part) => part.type === 'dynamic-tool' && part.callProviderMetadata?.openrouter?.reasoning_details
+      )
+      expect(replay).toEqual([[encrypted, { ...tail, text: 'first' }], details])
+      for (const captured of replay) {
+        expect(Array.isArray(captured) && captured[0]).toBe(encrypted)
+      }
     })
 
     // Anthropic's wire format has nowhere to carry Gemini's thought signature, and
@@ -709,12 +805,14 @@ describe('AiSdkToAnthropicSse', () => {
           content: [],
           model: 'test',
           container: null,
+          diagnostics: null,
           stop_details: null,
           stop_reason: null,
           stop_sequence: null,
           usage: {
             input_tokens: 10,
             output_tokens: 0,
+            output_tokens_details: null,
             cache_creation: null,
             cache_creation_input_tokens: 0,
             cache_read_input_tokens: 0,

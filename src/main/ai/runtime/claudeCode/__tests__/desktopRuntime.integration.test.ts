@@ -4,7 +4,8 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { startup, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, startup, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
@@ -22,20 +23,25 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
+import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
-import { ChildThreadProjection, savedChildView } from '@main/ai/agentSession/ChildThreadProjection'
+import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
+import { bindNativeInput } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { ClaudeFeed } from '../../../../../../packages/agent-runtime-claude-code/src/observation'
+import { ClaudeOwner } from '../../../../../../packages/agent-runtime-claude-code/src/owner'
 import { fixture, spawnChild } from '../../../../../../packages/agent-runtime-claude-code/tests/nativeFixture'
 import { assistantMessage, wireProcess } from '../../../../../../packages/agent-runtime-claude-code/tests/wireFixture'
 import type { AgentRuntimeConnection, AgentRuntimeEvent, AgentRuntimeConnectInput } from '../../types'
@@ -98,7 +104,7 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1'
       }
     },
-    settings: {},
+    settings: { mcpServers: options.mcpServers },
     sdkModelId: 'claude-sonnet-4-6',
     connectionConfig: {
       rebuildSignature: 'native-test',
@@ -161,11 +167,9 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
     type: T,
     predicate: (event: Extract<AgentRuntimeEvent, { type: T }>) => boolean = () => true
   ) => {
+    const hasType = (event: AgentRuntimeEvent): event is Extract<AgentRuntimeEvent, { type: T }> => event.type === type
     const find = () =>
-      events.find(
-        (event): event is Extract<AgentRuntimeEvent, { type: T }> =>
-          event.type === type && predicate(event as Extract<AgentRuntimeEvent, { type: T }>)
-      )
+      events.find((event): event is Extract<AgentRuntimeEvent, { type: T }> => hasType(event) && predicate(event))
     await expect.poll(() => find() ?? events.find((event) => event.type === 'error'), { timeout: 15000 }).toBeDefined()
     expect(events.filter((event) => event.type === 'error')).toEqual([])
     return find()!
@@ -173,8 +177,7 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
   return { ...test, sessionId, input, connect, events, wait, nativeInputs }
 }
 
-it('continues product history and keeps SDK background notifications in one Main reply', async () => {
-  const test = await desktop()
+function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
   const agentId = randomUUID()
   const modelId = 'native-test::claude-sonnet-4-6'
   dbh.db.insert(userProviderTable).values({ providerId: 'native-test', name: 'Test', orderKey: 'a0' }).run()
@@ -222,6 +225,12 @@ it('continues product history and keeps SDK background notifications in one Main
     runtimeDriverRegistry.clearForTest()
     BaseService.resetInstances()
   })
+  return { agentId, modelId, service, unexpected } as const
+}
+
+it('continues product history and keeps SDK background notifications in one Main reply', async () => {
+  const test = await desktop()
+  const { agentId, modelId, service, unexpected } = setupBackgroundReply(test)
   test.input('Remember historical mango')
   const historical = messages.saveMessage({
     sessionId: test.sessionId,
@@ -242,7 +251,6 @@ it('continues product history and keeps SDK background notifications in one Main
     userMessage: user,
     headless: true
   })
-  await service.primeConnection(test.sessionId)
   const source = service.openTurnStream({
     sessionId: test.sessionId,
     turnId: handle.turnId,
@@ -250,9 +258,10 @@ it('continues product history and keeps SDK background notifications in one Main
   })
   if (source.kind !== 'messages') throw new Error('Expected message stream')
   const reading = pipeMessageStream(
-    source.stream,
+    source,
     handle.abortController.signal,
-    { id: reply.id, role: 'assistant', parts: [] },
+    { id: reply.id, role: 'assistant' },
+    () => {},
     () => {},
     () => {}
   )
@@ -310,6 +319,84 @@ it('continues product history and keeps SDK background notifications in one Main
   ).toEqual(['Delegated reviews', 'First review received', 'Final combined summary'])
   expect(service.isSessionBusy(test.sessionId)).toBe(false)
   expect(unexpected).toEqual([])
+  expect(mockMainLoggerService.warn).not.toHaveBeenCalledWith(
+    'Background result attribution is unknown',
+    expect.anything()
+  )
+}, 30000)
+
+it('settles the original Main reply when the CLI background wake is rejected', async () => {
+  const test = await desktop()
+  const { agentId, modelId, service, unexpected } = setupBackgroundReply(test)
+  const user = test.input('Run a background review').message
+  const reply = messages.saveMessage({
+    sessionId: test.sessionId,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const handle = service.beginTurn({
+    sessionId: test.sessionId,
+    topicId: `agent-session:${test.sessionId}`,
+    agentId,
+    agentType: 'claude-code',
+    modelId,
+    assistantMessageId: reply.id,
+    userMessage: user,
+    headless: true
+  })
+  const source = service.openTurnStream({
+    sessionId: test.sessionId,
+    turnId: handle.turnId,
+    signal: handle.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const reading = pipeMessageStream(
+    source,
+    handle.abortController.signal,
+    { id: reply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  const request = await test.request()
+  const callId = 'toolu_rejected_review'
+  request.reply.block(spawnChild(callId, true))
+  request.reply.finish('tool_use')
+  const requests = [await test.request(), await test.request()]
+  const parent = requests.find((value) => JSON.stringify(value.body.messages).includes(`"tool_use_id":"${callId}"`))!
+  const child = requests.find((value) => value !== parent)!
+  parent.reply.block({ type: 'text', text: 'Delegated review' })
+  parent.reply.finish()
+  await expect.poll(() => test.nativeInputs.some((input) => input.outcome === 'completed')).toBe(true)
+  expect(service.isSessionBusy(test.sessionId)).toBe(true)
+
+  test.refuseRequests(400, { type: 'error', error: { type: 'invalid_request_error', message: 'Wake rejected' } })
+  child.reply.block({ type: 'text', text: 'Review complete' })
+  child.reply.finish()
+  const { threw, finalMessage } = await reading
+  expect(threw?.error).toMatchObject({ statusCode: 400, message: expect.stringContaining('Wake rejected') })
+  expect(finalMessage?.id).toBe(reply.id)
+  expect(finalMessage?.parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'Delegated review' }))
+  for (const listener of handle.listeners)
+    await listener.onError({ status: 'error', error: serializeError(threw!.error), finalMessage }, threw!.error)
+
+  const rows = dbh.db
+    .select()
+    .from(sessionMessagesTable)
+    .where(eq(sessionMessagesTable.sessionId, test.sessionId))
+    .all()
+    .filter((row) => row.role === 'assistant')
+  expect(rows.map((row) => row.id)).toEqual([reply.id])
+  const saved = messages.getSessionMessage(test.sessionId, reply.id)
+  expect(saved.status).toBe('error')
+  expect(saved.data.parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'Delegated review' }))
+  expect(saved.data.parts).toContainEqual(
+    expect.objectContaining({
+      type: 'data-error',
+      data: expect.objectContaining({ message: expect.stringContaining('Wake rejected') })
+    })
+  )
+  expect(service.isSessionBusy(test.sessionId)).toBe(false)
+  expect(unexpected).toEqual([])
 }, 30000)
 
 // A native priority input must roll the host only when consumed; the child owns its own stored output.
@@ -319,11 +406,26 @@ it('joins native steer to the shared answer while keeping foreground child histo
   const connection = await test.connect()
   await connection.send(first)
   const request = await test.request()
+  using refresh = vi.spyOn(ClaudeOwner.prototype, 'refresh')
   request.reply.block(spawnChild('toolu_desktop'))
   request.reply.finish('tool_use')
   const child = await test.request()
+  await expect
+    .poll(() => childTimeline(test.sessionId, 'toolu_desktop')?.snapshot().messages[0])
+    .toMatchObject({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Child toolu_desktop' }]
+    })
+  expect(refresh).not.toHaveBeenCalled()
   const second = test.input('Use the revised requirement')
-  expect(connection.redirect!({ ...second, systemReminder: true })).toBe(true)
+  bindNativeInput(test.sessionId, connection.contextId!, second.message)
+  await expect(
+    connection.threadInput!.steer!.submit({
+      inputId: runtimeId(second.message.id),
+      ...second,
+      systemReminder: true
+    })
+  ).resolves.toMatchObject({ status: 'acknowledged' })
   await expect
     .poll(() =>
       test.nativeInputs.some((state) => state.inputId === second.message.id && state.facts.includes('dispatch-started'))
@@ -364,7 +466,7 @@ it('joins native steer to the shared answer while keeping foreground child histo
     ...new Map(test.nativeInputs.filter((state) => state.outcome).map((state) => [state.inputId, state])).values()
   ]
   expect(replies.map((state) => state.inputId)).toEqual(expect.arrayContaining([first.message.id, second.message.id]))
-  const context = contexts.findChild(test.sessionId, 'toolu_desktop')!
+  const context = contexts.context(contexts.childArchive(test.sessionId, 'toolu_desktop')!.id)
   expect(context).toBeDefined()
   await expect.poll(() => JSON.stringify(savedChildView(context).messages)).toContain('Independent child answer')
 
@@ -390,12 +492,20 @@ it('accepts steer across native completion and closes the actual subprocess', as
   request.reply.finish()
   await test.wait('turn-complete')
   const second = test.input('Next')
-  expect(connection.redirect!(second)).toBe(true)
+  bindNativeInput(test.sessionId, connection.contextId!, second.message)
+  await expect(
+    connection.threadInput!.steer!.submit({
+      inputId: runtimeId(second.message.id),
+      ...second
+    })
+  ).resolves.toMatchObject({ status: 'acknowledged' })
   const next = await test.request()
   next.reply.block({ type: 'text', text: 'Second answer' })
   next.reply.finish()
   await expect.poll(() => test.events.filter((event) => event.type === 'turn-complete').length).toBe(2)
-  expect(test.events.filter((event) => event.type === 'steer-boundary')).toHaveLength(1)
+  expect(test.events.filter((event) => event.type === 'run-started')).toEqual([
+    expect.objectContaining({ inputIds: [second.message.id] })
+  ])
   await connection.closeForEdit!()
   expect(test.children.every((child) => child.exitCode !== null || child.signalCode !== null)).toBe(true)
   expect(test.events.filter((event) => event.type === 'error')).toEqual([])
@@ -410,11 +520,19 @@ it.each(['backup', 'close'] as const)(
     const connection = await test.connect()
     await connection.send(input)
     const request = await test.request()
+    using refresh = vi.spyOn(ClaudeOwner.prototype, 'refresh')
     request.reply.block(spawnChild('toolu_background_desktop', true))
     request.reply.finish('tool_use')
     const requests = [await test.request(), await test.request()]
     const parent = requests.find((value) => JSON.stringify(value.body.messages).includes('tool_result'))!
     const child = requests.find((value) => value !== parent)!
+    const opening = () => childTimeline(test.sessionId, 'toolu_background_desktop')?.snapshot().messages[0]
+    await expect.poll(opening).toMatchObject({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Child toolu_background_desktop' }]
+    })
+    const liveOpening = opening()
+    expect(refresh).not.toHaveBeenCalled()
     parent.reply.block({ type: 'text', text: 'Parent done' })
     parent.reply.finish()
     await test.wait('turn-complete')
@@ -465,7 +583,7 @@ it.each(['backup', 'close'] as const)(
     await Promise.all([closing, draining])
     if (mode === 'backup')
       expect(test.children.some((child) => child.exitCode === null && child.signalCode === null)).toBe(true)
-    const context = contexts.findChild(test.sessionId, 'toolu_background_desktop')!
+    const context = contexts.context(contexts.childArchive(test.sessionId, 'toolu_background_desktop')!.id)
     await expect.poll(() => JSON.stringify(savedChildView(context).messages)).toContain('Late child block two')
     const childResponses = test.events
       .filter((event) => event.type === 'response-start')
@@ -487,10 +605,11 @@ it.each(['backup', 'close'] as const)(
     await new Promise((resolve) => setTimeout(resolve, 160))
     expect(dbh.sqlite.prepare('SELECT total_changes() AS count').get()).toEqual(changes)
     await connection.close()
-    const reopened = await test.connect()
-    await expect.poll(async () => Boolean(await reopened.childProjection!('toolu_background_desktop'))).toBe(true)
-    const projection = await reopened.childProjection!('toolu_background_desktop')
+    await test.connect()
+    await expect.poll(() => Boolean(childTimeline(test.sessionId, 'toolu_background_desktop'))).toBe(true)
+    const projection = childTimeline(test.sessionId, 'toolu_background_desktop')
     expect(projection!.snapshot().canSubmit).toBe(false)
+    expect(projection!.snapshot().messages[0]).toEqual(liveOpening)
     expect(projection!.snapshot().messages).toEqual(saved)
   },
   30000
@@ -562,8 +681,8 @@ it('restores nested children under their immediate parent after an attachment fa
   rootResult.reply.block({ type: 'text', text: 'Root answer' })
   rootResult.reply.finish()
   await test.wait('turn-complete')
-  const outer = contexts.findChild(test.sessionId, 'toolu_outer')!
-  const inner = contexts.findChild(test.sessionId, 'toolu_inner')!
+  const outer = contexts.context(contexts.childArchive(test.sessionId, 'toolu_outer')!.id)
+  const inner = contexts.context(contexts.childArchive(test.sessionId, 'toolu_inner')!.id)
   expect(inner.parentContextId).toBe(outer.id)
   await expect.poll(() => JSON.stringify(savedChildView(inner).messages)).toContain('Grandchild answer')
   expect(
@@ -583,14 +702,10 @@ it('restores nested children under their immediate parent after an attachment fa
       return originalAttach.call(this)
     })
   try {
-    const reopened = await test.connect()
+    await test.connect()
     await expect.poll(() => failed).toBe(true)
     expect(savedChildView(contexts.context(inner.id)).messages).toEqual(saved)
-    const projections = await Promise.all([
-      reopened.childProjection!('toolu_inner'),
-      reopened.childProjection!('toolu_inner')
-    ])
-    for (const projection of projections) expect(projection?.snapshot().messages).toEqual(saved)
+    expect(childTimeline(test.sessionId, 'toolu_inner')?.snapshot().messages).toEqual(saved)
     expect(contexts.children(outer.id).filter((context) => context.spawnToolCallId === 'toolu_inner')).toHaveLength(1)
   } finally {
     attach.mockRestore()
@@ -623,7 +738,7 @@ it('stops one background child while its sibling persists its answer', async () 
   await stopped.reply.closed
   kept.reply.block({ type: 'text', text: 'Sibling survived' })
   kept.reply.finish()
-  const context = contexts.findChild(test.sessionId, 'toolu_keep')!
+  const context = contexts.context(contexts.childArchive(test.sessionId, 'toolu_keep')!.id)
   await expect.poll(() => JSON.stringify(savedChildView(context).messages)).toContain('Sibling survived')
   expect(test.events.filter((event) => event.type === 'error')).toEqual([])
 }, 30000)
@@ -750,9 +865,13 @@ it.each(['managed', 'external', 'failure', 'history'])(
 
 // Switching input ownership to the package must retain native images and tool-readable attachment paths.
 it('submits native image blocks and local document paths through the common owner', async () => {
-  const test = await desktop()
+  const test = await desktop({ mcpServers: { 'assistant-files': createSdkMcpServer({ name: 'assistant-files' }) } })
   const attachment = `${test.options.cwd}/details.txt`
   await writeFile(attachment, 'Local attachment')
+  const fileEntryId = randomUUID()
+  const managedPath = path.join(test.directory, `${fileEntryId}.txt`)
+  await writeFile(managedPath, 'Managed attachment')
+  MockApplicationUtils.setService('FileManager', { getPhysicalPath: () => managedPath })
   const image = (
     await sharp({ create: { width: 20, height: 20, channels: 3, background: '#123456' } })
       .png()
@@ -766,7 +885,25 @@ it('submits native image blocks and local document paths through the common owne
         status: 'success',
         data: {
           parts: [
-            { type: 'text', text: 'Inspect these attachments' },
+            {
+              type: 'text',
+              text: 'Inspect these attachments',
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [{ id: 'file:report', kind: 'file', label: 'report.txt', index: 0, textOffset: 0 }]
+                  }
+                }
+              }
+            },
+            {
+              type: 'file',
+              filename: 'report.txt',
+              mediaType: 'text/plain',
+              url: '',
+              providerMetadata: { cherry: { fileEntryId, fileTokenSourceId: 'report' } }
+            },
             { type: 'file', mediaType: 'image/png', url: `data:image/png;base64,${image}` },
             { type: 'file', mediaType: 'text/plain', filename: 'details.txt', url: pathToFileURL(attachment).href }
           ]
@@ -787,11 +924,12 @@ it('submits native image blocks and local document paths through the common owne
     })
   )
   expect(sentText).toContain('Inspect these attachments')
+  expect(sentText).toContain(`"report.txt" (handle: ${createAssistantFileAttachmentHandle(fileEntryId)})`)
   request.reply.block({ type: 'text', text: 'Attachments received' })
   request.reply.finish()
   await test.wait('turn-complete')
   const saved = dbh.db.select().from(sessionMessagesTable).where(eq(sessionMessagesTable.id, input.message.id)).get()
-  expect(saved).toMatchObject({ inputContextId: expect.any(String), nativeInputId: expect.any(String) })
+  expect(saved).toMatchObject({ inputContextId: expect.any(String), nativeInputId: null })
   expect(test.nativeInputs.some((state) => state.inputId === input.message.id && state.outcome === 'completed')).toBe(
     true
   )
@@ -804,7 +942,7 @@ it.each(['rejected', 'unsupported', 'unknown'] as const)(
     const connection = await test.connect()
     const user = test.input('not accepted')
     const handle = (connection as unknown as { handle: ClaudeThreadHandle }).handle
-    vi.spyOn(handle.claude, 'submit').mockResolvedValue({
+    vi.spyOn(handle.claude.input!.followUp!, 'submit').mockResolvedValue({
       status,
       inputId: runtimeId(user.message.id),
       error: { operation: 'submit', code: 'fixture', message: status }
@@ -829,12 +967,12 @@ it.each(['rejected', 'unsupported', 'unknown'] as const)(
 it('creates a reserved empty Claude branch and reopens it after its first answer', async () => {
   const test = await desktop()
   const original = prepareClaudeBranch(test.sessionId, test.configDir)
-  contexts.bindContext(original.id, original.nativeThreadId!)
+  contexts.activateContext(original.id, original.nativeThreadId!, { supersedeSession: false })
   const edited = test.input('Edited first request')
   const nativeId = randomUUID()
   dbh.db.transaction((tx) => {
-    reserveClaudeBranchTx(tx, test.sessionId, edited.message.id, nativeId)
-    messages.setEditRuntimeTx(tx, test.sessionId, edited.message.id, nativeId)
+    const reserved = reserveClaudeBranchTx(tx, test.sessionId, edited.message.id, nativeId)
+    messages.stampMessageContextTx(tx, test.sessionId, [edited.message.id], reserved.id)
   })
   const request = await ports.build()
   ports.build.mockImplementation(async (_sessionId: string, resume?: string | null) => ({
@@ -850,7 +988,7 @@ it('creates a reserved empty Claude branch and reopens it after its first answer
   await connection.closeForEdit!()
   expect(messages.getLastRuntimeResumeToken(test.sessionId, edited.message.id)).toBe(nativeId)
   const selected = prepareClaudeBranch(test.sessionId, test.configDir)
-  expect(selected).toMatchObject({ nativeThreadId: nativeId, bindingState: 'bound' })
+  expect(selected).toMatchObject({ nativeThreadId: nativeId, status: 'active' })
   expect(contexts.context(original.id).nativeThreadId).toBe(original.nativeThreadId)
   test.events.length = 0
   const reopened = await test.connect(nativeId, edited.message.id)
@@ -862,10 +1000,96 @@ it('creates a reserved empty Claude branch and reopens it after its first answer
   await test.wait('turn-complete')
 }, 30000)
 
+it.each(['missing archive', 'invalid token', 'missing binding'])(
+  'rebuilds Claude context from the selected product history after %s',
+  async (failure) => {
+    const test = await desktop()
+    const token = failure === 'invalid token' ? 'invalid-session-id' : randomUUID()
+    const previous = test.input('Remember the blue notebook')
+    const original = prepareClaudeBranch(test.sessionId, test.configDir, token, previous.message.id)
+    if (failure === 'missing archive') contexts.activateContext(original.id, token, { supersedeSession: false })
+    if (failure === 'missing binding') dbh.db.transaction((tx) => contexts.detachBranchTx(tx, original.id))
+    const answer = messages.saveMessage({
+      sessionId: test.sessionId,
+      contextId: original.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Notebook saved' }] } }
+    })
+    const request = await ports.build()
+    ports.build.mockImplementation(async (_sessionId: string, resume?: string | null) => ({
+      ...request,
+      options: { ...request.options, resume: resume ?? undefined }
+    }))
+    const next = test.input('What should you remember?')
+    if (failure === 'missing archive') {
+      dbh.db.transaction((tx) => {
+        messages.bindInputContextTx(tx, test.sessionId, next.message.id, original.id)
+        tx.update(sessionMessagesTable)
+          .set({ nativeInputId: 'stale-input' })
+          .where(eq(sessionMessagesTable.id, next.message.id))
+          .run()
+      })
+    }
+    const connection = await test.connect(undefined, answer.id)
+    expect(connection.contextId).not.toBe(original.id)
+    await connection.send({
+      ...next,
+      context: await readSessionHistory(test.sessionId, next.message.id, connection.contextId)
+    })
+    const response = await test.request()
+    expect(JSON.stringify(response.body.messages)).toContain('Remember the blue notebook')
+    expect(JSON.stringify(response.body.messages)).toContain('Notebook saved')
+    response.reply.block({ type: 'text', text: 'Context recovered' })
+    response.reply.finish()
+    await test.wait('turn-complete')
+    expect(messages.inputBinding(test.sessionId, next.message.id)).toMatchObject({ contextId: connection.contextId })
+    expect(messages.inputBinding(test.sessionId, next.message.id)?.nativeInputId).not.toBe('stale-input')
+    await connection.closeForEdit!()
+    const reopened = await test.connect(undefined, answer.id)
+    expect(reopened.contextId).toBe(connection.contextId)
+    const followup = test.input('Continue again')
+    expect(await readSessionHistory(test.sessionId, followup.message.id, reopened.contextId)).toBeUndefined()
+  },
+  30000
+)
+
+it('reuses the original Claude archive with a stale hint or missing product binding', async () => {
+  const test = await desktop()
+  const first = await test.connect()
+  await first.send(test.input('Remember the blue notebook'))
+  const response = await test.request()
+  response.reply.block({ type: 'text', text: 'Notebook saved' })
+  response.reply.finish()
+  await test.wait('turn-complete')
+  await first.closeForEdit!()
+  const original = contexts.context(first.contextId!)
+  const answer = messages.saveMessage({
+    sessionId: test.sessionId,
+    contextId: original.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Notebook saved' }] } }
+  })
+  const reopened = await test.connect('stale-token', answer.id)
+  expect(reopened.contextId).toBe(original.id)
+  await reopened.closeForEdit!()
+  dbh.db.transaction((tx) => contexts.detachBranchTx(tx, original.id))
+
+  const restored = await test.connect('stale-token', answer.id)
+  expect(restored.contextId).not.toBe(original.id)
+  expect(contexts.context(restored.contextId!).nativeThreadId).not.toBe(original.nativeThreadId)
+  const next = test.input('What should you remember?')
+  const history = await readSessionHistory(test.sessionId, next.message.id, restored.contextId)
+  expect(history).toBeDefined()
+  test.events.length = 0
+  await restored.send({ ...next, context: history })
+  const continuation = await test.request()
+  expect(JSON.stringify(continuation.body.messages)).toContain('Remember the blue notebook')
+  continuation.reply.block({ type: 'text', text: 'Context kept' })
+  continuation.reply.finish()
+  await test.wait('turn-complete')
+}, 30000)
+
 // A slow desktop observer must settle from a recovered baseline after the bounded feed folds its result.
 it('recovers current content and one terminal result after observer overflow, then accepts another input', async () => {
   const test = await desktop()
-  const connection = await test.connect()
   const observed: { feed?: ClaudeFeed } = {}
   const publish = ClaudeFeed.prototype.publish
   const feedSpy = vi.spyOn(ClaudeFeed.prototype, 'publish').mockImplementation(function (
@@ -877,22 +1101,32 @@ it('recovers current content and one terminal result after observer overflow, th
     if (native?.some((entry) => entry.source === 'live' && entry.message.type === 'assistant')) observed.feed = this
     return publish.call(this, events, native, ...rest)
   })
-  const original = ThreadMessageProjection.prototype.accept
+  const observe = ClaudeFeed.prototype.observe
   const paused = Promise.withResolvers<void>()
   const resume = Promise.withResolvers<void>()
   let held = false
   const spy = vi
-    .spyOn(ThreadMessageProjection.prototype, 'accept')
-    .mockImplementation(async function (this: ThreadMessageProjection, event, refresh) {
-      const events = 'type' in event ? [event] : event
-      if (!held && events.some((item) => item.type === 'message.upsert' && item.message.role === 'assistant')) {
-        held = true
-        paused.resolve()
-        await resume.promise
-      }
-      return original.call(this, event, refresh)
+    .spyOn(ClaudeFeed.prototype, 'observe')
+    .mockImplementation(function (this: ClaudeFeed, sink, needsRecovery) {
+      return observe.call(
+        this,
+        async (batch) => {
+          if (
+            needsRecovery &&
+            !held &&
+            batch.events.some((event) => event.type === 'message.reconcile' && event.message.role === 'assistant')
+          ) {
+            held = true
+            paused.resolve()
+            await resume.promise
+          }
+          await sink(batch)
+        },
+        needsRecovery
+      )
     })
   try {
+    const connection = await test.connect()
     const first = test.input('Produce many blocks')
     await connection.send(first)
     const request = await test.request()
@@ -1025,7 +1259,6 @@ it.each(['unmappable child', 'root compaction'] as const)(
       userMessage: user,
       headless: true
     })
-    await service.primeConnection(test.sessionId)
     const source = service.openTurnStream({
       sessionId: test.sessionId,
       turnId: handle.turnId,
@@ -1034,12 +1267,13 @@ it.each(['unmappable child', 'root compaction'] as const)(
     if (source.kind !== 'messages') throw new Error('Expected message stream')
     let current = ''
     const reading = pipeMessageStream(
-      source.stream,
+      source,
       handle.abortController.signal,
-      { id: reply.id, role: 'assistant', parts: [] },
+      { id: reply.id, role: 'assistant' },
       (message) => {
         current = JSON.stringify(message.parts)
       },
+      () => {},
       () => {}
     )
     await expect.poll(() => wire.inputs.length).toBe(1)
@@ -1055,6 +1289,7 @@ it.each(['unmappable child', 'root compaction'] as const)(
     await test.wait('message-projection', (event) =>
       JSON.stringify(event.projection.messages).includes('Earlier root content')
     )
+    const readArchive = vi.spyOn(nativeHandle!.claude, 'archive')
     if (scenario === 'unmappable child') {
       wire.send(
         assistantMessage(sessionId, [text('Unmappable child content')], {
@@ -1063,7 +1298,6 @@ it.each(['unmappable child', 'root compaction'] as const)(
         })
       )
     } else {
-      // A fabricated process has no native archive, so boundary refresh cannot read native storage.
       wire.send({
         type: 'stream_event',
         uuid: randomUUID(),
@@ -1072,10 +1306,6 @@ it.each(['unmappable child', 'root compaction'] as const)(
         event: { type: 'message_start', message: { ...baseline.message, content: [] } }
       })
       await test.wait('context-usage', (event) => event.result.status === 'confirmed')
-      expect(await nativeHandle!.claude.archive()).toMatchObject({
-        status: 'rejected',
-        error: { code: 'native-storage-missing' }
-      })
       const beforeBoundary = test.events.length
       wire.send({
         type: 'system',
@@ -1111,6 +1341,7 @@ it.each(['unmappable child', 'root compaction'] as const)(
     )
     expect(projected.projection.live).toContain(continuation.uuid)
     await expect.poll(() => current).toContain('Main continues')
+    if (scenario === 'root compaction') expect(readArchive.mock.calls).toEqual([])
     expect(service.isSessionBusy(test.sessionId)).toBe(true)
     if (scenario === 'unmappable child')
       wire.send(assistantMessage(sessionId, [text('Main finishes')], { user_message_uuid: inputId }))
@@ -1130,6 +1361,8 @@ it.each(['unmappable child', 'root compaction'] as const)(
       usage: {
         input_tokens: 1,
         output_tokens: 1,
+        output_tokens_details: { thinking_tokens: 0 },
+        fallback_credit: null,
         cache_creation_input_tokens: 0,
         cache_read_input_tokens: 0,
         cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
@@ -1169,10 +1402,11 @@ it.each(['unmappable child', 'root compaction'] as const)(
 )
 
 // Committed sources use bare UUIDs; historical content cannot satisfy the current turn's salvage threshold.
-it.each(['current-answer', 'history-only', 'user-only'])(
+it.each(['current-answer', 'history-only', 'user-only', 'pending-background-result'])(
   'salvages only current assistant output after native JSON truncation (%s)',
   async (source) => {
     const historyOnly = source === 'history-only'
+    const pendingBackgroundResult = source === 'pending-background-result'
     const wire = wireProcess()
     const test = await desktop({ spawnClaudeCodeProcess: () => wire.process })
     const connection = await test.connect()
@@ -1203,6 +1437,8 @@ it.each(['current-answer', 'history-only', 'user-only'])(
         usage: {
           input_tokens: 1,
           output_tokens: 1,
+          output_tokens_details: { thinking_tokens: 0 },
+          fallback_credit: null,
           cache_creation_input_tokens: 0,
           cache_read_input_tokens: 0,
           cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
@@ -1225,7 +1461,10 @@ it.each(['current-answer', 'history-only', 'user-only'])(
       [
         {
           type: 'text',
-          text: source === 'current-answer' ? 'Current answer'.repeat(60) : 'Short current answer',
+          text:
+            source === 'current-answer' || pendingBackgroundResult
+              ? 'Current answer'.repeat(60)
+              : 'Short current answer',
           citations: null
         }
       ],
@@ -1238,6 +1477,16 @@ it.each(['current-answer', 'history-only', 'user-only'])(
     }
     wire.send(current)
     await test.wait('message-projection', (event) => event.projection.live.includes(current.uuid))
+    if (pendingBackgroundResult) {
+      wire.send({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        uuid: randomUUID(),
+        session_id: context.nativeThreadId!,
+        tasks: [{ task_id: 'child', run_id: 'run-1', task_type: 'local_agent', description: 'work' }]
+      })
+      await test.wait('background-tasks', (event) => event.tasks.some((task) => task.id === 'child'))
+    }
     const archiveDir = path.join(
       test.configDir,
       'projects',
@@ -1358,6 +1607,8 @@ it.each([
       usage: {
         input_tokens: 1,
         output_tokens: 0,
+        output_tokens_details: { thinking_tokens: 0 },
+        fallback_credit: null,
         cache_creation_input_tokens: 0,
         cache_read_input_tokens: 0,
         cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
@@ -1446,6 +1697,71 @@ it.each([
   },
   30000
 )
+
+it('re-evaluates pending tool approvals during reconcile while keeping AskUserQuestion pending', async () => {
+  const modelId = 'native-test::claude-sonnet-4-6'
+  const { permissionMode, allowDangerouslySkipPermissions } = createClaudeCodeQueryOptions({
+    modelId,
+    settings: { permissionMode: 'default' }
+  })
+  const test = await desktop({ permissionMode, allowDangerouslySkipPermissions, tools: ['Write'] })
+  const agentId = randomUUID()
+  dbh.db
+    .insert(agentTable)
+    .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+    .run()
+  const agent = agentService.getAgent(agentId)!
+  const snapshot = await createClaudeAgentToolPolicySnapshot({
+    ...agent,
+    configuration: { ...agent.configuration, permission_mode: 'default' }
+  })
+  const built = await ports.build()
+  built.settings.toolPolicySnapshot = snapshot
+  built.connectionConfig.live.toolPolicy.permissionMode = 'default'
+  const connection = await test.connect(undefined, undefined, true, { sessionId: test.sessionId, agentId, modelId })
+
+  const writeResolve = vi.fn()
+  const askResolve = vi.fn()
+  const { toolApprovalRegistry } = await import('@main/ai/toolApproval/ToolApprovalRegistry')
+  toolApprovalRegistry.register({
+    approvalId: 'claude-pending-write',
+    sessionId: test.sessionId,
+    toolCallId: 'tu-write',
+    toolName: 'Write',
+    originalInput: { file_path: 'a.txt', content: 'x' },
+    presentation: 'stream',
+    reevaluate: async () =>
+      snapshot.getPermissionMode() === 'bypassPermissions' ? { approved: true, reevaluated: true } : undefined,
+    resolve: writeResolve
+  })
+  toolApprovalRegistry.register({
+    approvalId: 'claude-pending-ask',
+    sessionId: test.sessionId,
+    toolCallId: 'tu-ask',
+    toolName: 'AskUserQuestion',
+    originalInput: { questions: [] },
+    presentation: 'stream',
+    resolve: askResolve
+  })
+
+  await connection.send(test.input('Wait for reconcile'))
+  await test.request()
+
+  const { live } = built.connectionConfig
+  ports.derive.mockResolvedValueOnce({
+    ok: true,
+    config: {
+      ...built.connectionConfig,
+      live: { ...live, toolPolicy: { ...live.toolPolicy, permissionMode: 'bypassPermissions' } }
+    }
+  })
+  expect(await connection.reconcile({ modelId })).toBe('patched')
+  expect(writeResolve).toHaveBeenCalledWith({ approved: true, reevaluated: true })
+  expect(askResolve).not.toHaveBeenCalled()
+  expect(toolApprovalRegistry.peek('claude-pending-write')).toBeUndefined()
+  expect(toolApprovalRegistry.peek('claude-pending-ask')).toBeDefined()
+  toolApprovalRegistry.abort(test.sessionId, 'test-cleanup')
+}, 30000)
 
 it('interrupts an active native request before retiring its owner and permits a new connection', async () => {
   const test = await desktop()

@@ -1,18 +1,32 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 
-import type { Observation, OperationResult, Subagent, Thread } from '@cherrystudio/agent-runtime'
+import type { Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+
+import { formatRuntimeCommand } from '@cherrystudio/agent-runtime'
+import type {
+  InputDraft,
+  InputId,
+  ThreadInput,
+  SubmitResult,
+  Observation,
+  OperationResult,
+  Subagent,
+  Thread
+} from '@cherrystudio/agent-runtime'
 
 import { isUuid, nativeIdentity, rejected, runtimeError } from './identity'
 import { ClaudeOwner } from './owner'
 import type { ClaudeProjection } from './projection'
 import type {
+  ClaudeInput,
   ClaudeCodeRuntime,
   ClaudeCodeRuntimeOptions,
-  ClaudeObservationSink,
   ClaudeSessionOptions,
   ClaudeThreadHandle
 } from './types'
+
+const builtinMessageCommands = new Set(['init', 'pr-comments', 'review', 'security-review', 'team-onboarding'])
 
 export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): ClaudeCodeRuntime {
   options = { ...options }
@@ -52,10 +66,16 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
   ): ClaudeThreadHandle => {
     let released = false
     const observations = new Set<Observation>()
-    const observe = async (sink: ClaudeObservationSink): Promise<OperationResult<Observation>> => {
+    let skillCatalog: Promise<ReadonlySet<string>> | undefined
+    const control = <T>(operation: string, invoke: (query: Query) => Promise<T>): Promise<OperationResult<T>> =>
+      released || agentId
+        ? Promise.resolve(rejected(operation, agentId ? 'child-control' : 'released'))
+        : owner.control(projection, operation, invoke)
+
+    const observe: ClaudeThreadHandle['claude']['observe'] = async (sink, needsRecovery) => {
       if (released) return rejected('observe', 'released')
       try {
-        const native = projection.feed.observe(sink)
+        const native = projection.feed.observe(sink, needsRecovery)
         const observation = {
           drain: () => native.drain(),
           stop: async () => {
@@ -69,23 +89,34 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
         return rejected('observe', 'closed')
       }
     }
-    const submit: ClaudeThreadHandle['claude']['submit'] = (inputId, content, whenBusy) =>
-      released || agentId
-        ? Promise.resolve({
-            status: agentId ? 'unsupported' : 'rejected',
-            inputId,
-            error: runtimeError('submit', agentId ? 'child-input' : 'released')
-          })
-        : owner.submit(projection, inputId, content, whenBusy)
+    function bindInput<D extends { inputId: InputId }>(
+      content: (draft: D) => SDKUserMessage['message']['content']
+    ): ThreadInput<D> | undefined {
+      if (agentId) return undefined
+      const send = (draft: D, priority: 'steer' | 'follow-up'): Promise<SubmitResult> =>
+        released
+          ? Promise.resolve({ status: 'rejected', inputId: draft.inputId, error: runtimeError('submit', 'released') })
+          : owner.submit(projection, draft.inputId, content(draft), priority)
+      return {
+        steer: { whenIdle: 'may-start', submit: (draft) => send(draft, 'steer') },
+        followUp: { persistence: 'volatile', submit: (draft) => send(draft, 'follow-up') }
+      }
+    }
+    const claudeInput = bindInput<ClaudeInput>((draft) => draft.content)
+    const commandInput = claudeInput?.followUp
     return {
       thread: projection.thread,
+      compact: agentId
+        ? undefined
+        : async (instructions) =>
+            released ? rejected('compact', 'released') : owner.compact(projection, instructions),
       contextUsage: async () => {
         if (released) return rejected('contextUsage', 'released')
         if (agentId) return { status: 'unsupported', error: runtimeError('contextUsage', 'child-control') }
         const result = await owner.contextUsage(projection)
         return released ? rejected('contextUsage', 'released') : result
       },
-      input: agentId ? undefined : { submit: (input) => submit(input.inputId, input.text, input.whenBusy) },
+      input: bindInput<InputDraft>((draft) => draft.text),
       interrupt: agentId
         ? undefined
         : () => (released ? Promise.resolve(rejected('interrupt', 'released')) : owner.interrupt(projection)),
@@ -148,15 +179,38 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
           released || agentId
             ? rejected('start', agentId ? 'child-control' : 'released')
             : owner.connect(projection, warm),
-        supportedCommands: () =>
-          released || agentId
-            ? Promise.resolve(rejected('supportedCommands', agentId ? 'child-control' : 'released'))
-            : owner.control(projection, 'supportedCommands', (query) => query.supportedCommands()),
-        setPermissionMode: (mode) =>
-          released || agentId
-            ? Promise.resolve(rejected('setPermissionMode', agentId ? 'child-control' : 'released'))
-            : owner.control(projection, 'setPermissionMode', (query) => query.setPermissionMode(mode)),
-        submit,
+        supportedCommands: (refresh) =>
+          control('supportedCommands', async (query) => {
+            if (!skillCatalog || refresh) {
+              skillCatalog = query.reloadSkills().then(
+                ({ skills }) => new Set(skills?.map(({ name }) => name)),
+                () => new Set<string>()
+              )
+            }
+            const skills = await skillCatalog
+            const commands = await query.supportedCommands()
+            const builtins = new Set(commands.filter(({ builtin }) => builtin).map(({ name }) => name))
+            return commands.flatMap((command) => {
+              if (command.builtin) {
+                return [
+                  builtinMessageCommands.has(command.name) ? { ...command, submitAsMessage: true as const } : command
+                ]
+              }
+              if (builtins.has(command.name)) return []
+              return [
+                skills.has(command.name)
+                  ? { ...command, skill: true as const }
+                  : { ...command, submitAsMessage: true as const }
+              ]
+            })
+          }),
+        executeCommand:
+          commandInput &&
+          ((command) => commandInput.submit({ inputId: command.inputId, content: formatRuntimeCommand(command) })),
+        supportedModels: () => control('supportedModels', (query) => query.supportedModels()),
+        setEffort: (effort) => control('setEffort', (query) => query.applyFlagSettings({ effortLevel: effort })),
+        setPermissionMode: (mode) => control('setPermissionMode', (query) => query.setPermissionMode(mode)),
+        input: claudeInput,
         observe,
         archive: (options) =>
           released ? Promise.resolve(rejected('archive', 'released')) : owner.archive(projection, options?.refresh),
@@ -169,6 +223,11 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
     }
   }
   const runtime: ClaudeCodeRuntime = {
+    async lookupInput(thread, inputId) {
+      if (closed || thread.backendId !== options.backendId) return undefined
+      const { sessionId } = nativeIdentity(thread)
+      return (await owners.get(sessionId))?.lookupInput(thread, inputId)
+    },
     async create(config) {
       if (closed) return rejected('create', 'closed')
       try {
@@ -194,7 +253,10 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
             if (!config || closed) return undefined
             const owner = build(config, sessionId, false)
             try {
-              await owner.refresh(sessionId)
+              if (!(await owner.refresh(sessionId))) {
+                live.delete(owner)
+                return undefined
+              }
             } catch (error) {
               live.delete(owner)
               throw error
