@@ -105,7 +105,15 @@ const ActiveProcessHeader = React.memo(function ActiveProcessHeader({
   const elapsedText = formatPlaceholderElapsed(elapsedMs, t)
   const summary = t('message.processing').replace(/(?:\.{3}|…)\s*$/u, '')
 
-  return <ToolBlockGroupHeaderContent items={toolItems} elapsedText={elapsedText} summary={summary} preferSummary />
+  return (
+    <ToolBlockGroupHeaderContent
+      items={toolItems}
+      elapsedText={elapsedText}
+      summary={summary}
+      preferSummary
+      isLiveProgress
+    />
+  )
 })
 
 /** The top-level process group across both active and completed message phases. */

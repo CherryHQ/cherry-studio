@@ -18,8 +18,16 @@ vi.mock('react-i18next', () => ({
 }))
 
 vi.mock('../ToolBlockGroup', () => ({
-  ToolBlockGroupHeaderContent: ({ elapsedText, summary }: { elapsedText?: string; summary?: string }) => (
-    <div data-testid="process-header">
+  ToolBlockGroupHeaderContent: ({
+    elapsedText,
+    summary,
+    isLiveProgress
+  }: {
+    elapsedText?: string
+    summary?: string
+    isLiveProgress?: boolean
+  }) => (
+    <div data-testid="process-header" data-live-progress={String(Boolean(isLiveProgress))}>
       {summary} {elapsedText}
     </div>
   )
@@ -71,9 +79,11 @@ describe('MessageProcessGroup', () => {
       </MessageProcessGroup>
     )
 
+    expect(screen.getByTestId('process-header')).toHaveAttribute('data-live-progress', 'true')
     expect(screen.getByTestId('process-header')).toHaveTextContent('0 seconds')
 
     void act(() => vi.advanceTimersByTime(399))
+    expect(screen.getByTestId('process-header')).toHaveAttribute('data-live-progress', 'true')
     expect(screen.getByTestId('process-header')).toHaveTextContent('0 seconds')
 
     void act(() => vi.advanceTimersByTime(1))
