@@ -22,7 +22,6 @@ files:
   - "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**" # ClaudeCodeBinaryService downloads the native runtime on demand
   - "!**/{.vscode,.yarn,.yarn-lock,.github,.cursorrules,.prettierrc}"
   - "!electron.vite.config.{js,ts,mjs,cjs}}"
-  - "!electron.vite.main-domains.config.ts"
   - "!electron.vite.pi.config.ts"
   - "!vite.ui-icons.config.ts"
   - "!electron-builder.*.config.cjs"
