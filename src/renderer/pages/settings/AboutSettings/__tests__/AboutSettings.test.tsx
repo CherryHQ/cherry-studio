@@ -124,6 +124,8 @@ describe('AboutSettings diagnostics entry', () => {
     await renderAboutSettings()
 
     expect(screen.queryByText('System diagnostics')).not.toBeInTheDocument()
+    expect(screen.queryByText('settings.about.sandbox.title')).not.toBeInTheDocument()
+    expect(document.getElementById('setting-about-sandbox')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'settings.about.debug.open' }))
     expect(mocks.request).toHaveBeenCalledWith('system.toggle_dev_tools')
   })
