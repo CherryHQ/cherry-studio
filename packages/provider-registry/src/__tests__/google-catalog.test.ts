@@ -90,8 +90,9 @@ describe('Google model catalog', () => {
     const generateSupports = {
       aspectRatio: {
         type: 'enum',
-        default: 'ASPECT_1_1',
+        default: 'auto',
         options: [
+          'auto',
           'ASPECT_1_1',
           'ASPECT_1_4',
           'ASPECT_1_8',

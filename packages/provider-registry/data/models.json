@@ -10840,8 +10840,9 @@
             "maxInputImages": 14,
             "supports": {
               "aspectRatio": {
-                "default": "ASPECT_1_1",
+                "default": "auto",
                 "options": [
+                  "auto",
                   "ASPECT_1_1",
                   "ASPECT_1_4",
                   "ASPECT_1_8",
@@ -10882,8 +10883,9 @@
             "maxInputImages": 14,
             "supports": {
               "aspectRatio": {
-                "default": "ASPECT_1_1",
+                "default": "auto",
                 "options": [
+                  "auto",
                   "ASPECT_1_1",
                   "ASPECT_1_4",
                   "ASPECT_1_8",
@@ -25388,5 +25390,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "478fccd808bcf753"
+  "version": "aaa3ed44813f0ad0"
 }

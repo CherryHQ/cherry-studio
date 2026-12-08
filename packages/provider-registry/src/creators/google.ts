@@ -4,8 +4,9 @@ import { defineCreator } from './types'
 
 const nanoBanana3Supports = {
   aspectRatio: {
-    default: 'ASPECT_1_1',
+    default: 'auto',
     options: [
+      'auto',
       'ASPECT_1_1',
       'ASPECT_1_4',
       'ASPECT_1_8',
