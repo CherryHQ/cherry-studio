@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "Reject",
   "deviceConnections.claims.title": "Pairing request",
   "deviceConnections.description": "Connect mobile devices over a local, company or VPN network. Connections are encrypted and bound to each paired device.",
+  "deviceConnections.devices.empty": "No paired devices yet.",
   "deviceConnections.devices.loadError": "Failed to load paired devices.",
   "deviceConnections.devices.paired_on": "Paired {{date}}",
   "deviceConnections.devices.revoke": "Revoke access",

@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "거절",
   "deviceConnections.claims.title": "페어링 요청",
   "deviceConnections.description": "로컬 네트워크, 사내 네트워크 또는 VPN을 통해 모바일 기기를 연결합니다. 각 연결은 암호화되며 페어링한 기기에 연결됩니다.",
+  "deviceConnections.devices.empty": "아직 페어링된 기기가 없습니다.",
   "deviceConnections.devices.loadError": "페어링된 기기를 불러오지 못했습니다.",
   "deviceConnections.devices.paired_on": "{{date}}에 페어링됨",
   "deviceConnections.devices.revoke": "접근 권한 취소",
