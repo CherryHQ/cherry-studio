@@ -35,7 +35,8 @@ const {
     setPermissionRequestHandler: vi.fn(),
     setUserAgent: vi.fn(),
     webRequest: {
-      onBeforeRequest: vi.fn()
+      onBeforeRequest: vi.fn(),
+      onHeadersReceived: vi.fn()
     }
   })
   const platformState = { isMac: false, isWin: false, isLinux: false, isDev: false }
@@ -992,6 +993,7 @@ describe('MainWindowService', () => {
       ])
         await expect(dispatch(url)).resolves.toEqual({ cancel: true })
       await expect(dispatch('blob:https://example.com/fixture', 'image')).resolves.toEqual({ cancel: false })
+      expect(agentBrowserSessionMock.webRequest.onHeadersReceived).toHaveBeenCalledTimes(1)
       expect(agentBrowserSessionMock.setPermissionCheckHandler.mock.calls[0][0]()).toBe(false)
       expect(agentBrowserSessionMock.on.mock.calls.some(([event]) => event === 'will-download')).toBe(false)
     })
