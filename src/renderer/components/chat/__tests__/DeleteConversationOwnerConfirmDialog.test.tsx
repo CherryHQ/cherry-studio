@@ -720,6 +720,42 @@ describe('permanent deletion confirmation', () => {
       await waitFor(() => expect(onConfirm).toHaveBeenCalled())
       expect(ipcRequest).not.toHaveBeenCalledWith('agent.workspace.environment.release', expect.anything())
     })
+
+    it('forwards environment and sessionId through permanentDeletePopup to offer remove-or-keep and release', async () => {
+      const user = userEvent.setup()
+      const action = vi.fn().mockResolvedValue(undefined)
+      inspectWith({ risks: [] })
+      render(<PopupHost />)
+
+      let result!: Promise<boolean>
+      act(() => {
+        result = permanentDeletePopup.show({
+          kind: 'conversation',
+          target: 'session',
+          workspace,
+          environment,
+          sessionId: 'session-1',
+          name: 'Deploy',
+          action
+        })
+      })
+
+      expect(await screen.findByRole('checkbox', { name: 'Also remove the isolated copy' })).toBeChecked()
+      expect(ipcRequest).toHaveBeenCalledWith('agent.workspace.environment.inspect_release', {
+        environmentId: 'env-1',
+        excludeSessionId: 'session-1'
+      })
+
+      await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+      await expect(result).resolves.toBe(true)
+      expect(action).toHaveBeenCalledOnce()
+      expect(ipcRequest).toHaveBeenCalledWith('agent.workspace.environment.release', {
+        environmentId: 'env-1',
+        keepFiles: false,
+        force: false,
+        options: { deleteBranch: true }
+      })
+    })
   })
 
   it('does not delete a conversation until the permanent action is confirmed', async () => {
