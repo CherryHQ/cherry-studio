@@ -2,7 +2,7 @@ import type { ItemId, ThreadId } from '@cherrystudio/agent-runtime'
 
 import type { Effect, Step, TxOp } from '../decisions'
 import type { ConversationFacts, HistoryEntry, SubagentRunRecord } from '../facts'
-import { currentGoal, roundOf } from '../goal/goalHistory'
+import { currentGoal, roundOf, userStoppedLastRun } from '../goal/goalHistory'
 import { goalRecord } from '../goal/goalTools'
 import type { CallInputs } from '../hostFacts'
 import { armSeq, keys } from '../keys'
@@ -98,6 +98,14 @@ export function decideOnOpen(
   if (pending.length > 0)
     ops.push(facts.live.idle ? quietDelivery({ ...facts, history }, pending) : ensureDriver(facts))
   return { ops, effects, result: null }
+}
+
+/**
+ * The harness's message for a tool call it aborted, when a person's Stop aborted it; `undefined` for any other abort.
+ * The harness words every abort alike, and a model that cannot tell a Stop apart redoes the stopped work unasked.
+ */
+export function abortedCallMessage(history: readonly HistoryEntry[], tool: string): string | undefined {
+  return userStoppedLastRun(history) ? `Tool ${tool} was stopped by the user` : undefined
 }
 
 /** `foregroundOnly`: the stop leaves background work running, so its results still wake the agent. */

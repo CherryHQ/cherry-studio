@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { admitRound, decideAtIdle } from '../../../src/core/driver/idle'
 import {
+  abortedCallMessage,
   decideOnOpen,
   decidePermissionModeChanged,
   decideStopSubagent,
@@ -21,6 +22,7 @@ import {
   marker,
   run,
   runEntry,
+  turnStop,
   usage,
   user
 } from '../history'
@@ -152,6 +154,17 @@ describe('decideUserStop (R5)', () => {
   // Catches a stop with no turn to name stopping whatever runs, which a repeated request would do to a later turn.
   it('stops nothing when no turn has begun', () => {
     expect(decideUserStop(facts([]), inputs(), 'req').effects).toEqual([])
+  })
+})
+
+// Catches a model that cannot tell a person's Stop from another abort and redoes the stopped work, and a message that
+// blames the person for an abort they did not cause.
+describe('abortedCallMessage', () => {
+  it('names the person only when their stop ended the current turn', () => {
+    const stopped = [user('first'), assistant('x'), turnStop('user', true)]
+    expect(abortedCallMessage(stopped, 'subagent')).toBe('Tool subagent was stopped by the user')
+    expect(abortedCallMessage([user('first'), assistant('x'), turnStop('reopen')], 'bash')).toBeUndefined()
+    expect(abortedCallMessage([...stopped, user('second')], 'bash')).toBeUndefined()
   })
 })
 
