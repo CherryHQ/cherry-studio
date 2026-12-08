@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -365,5 +369,54 @@ describe('WorkspaceEnvironmentService', () => {
     )
     expect(envRows()[0].releasedAt).not.toBeNull()
     expect(provisionerState(envId)).toBeUndefined()
+  })
+
+  // Catches releaseUnreferenced or explicit release deleting a directory also claimed by an ordinary workspace.
+  it('protects directories claimed by an ordinary agent_workspace from sweep and non-keepFiles release', async () => {
+    const sharedDir = mkdtempSync(path.join(tmpdir(), 'cherry-shared-env-ws-'))
+    try {
+      // Register ordinary workspace first at the same directory (matching symlink/canonical paths too).
+      agentWorkspaceService.findOrCreateByPath(sharedDir)
+      vi.mocked(provisioner.provision).mockResolvedValueOnce({
+        path: sharedDir,
+        name: 'shared',
+        state: { source: '/tmp/env-parent' }
+      })
+      const session = await create({ operationId: 'op-shared', options: { label: 'shared' } })
+      const envId = session.environmentId!
+      dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+
+      expect(agentWorkspaceEnvironmentService.listUnreferenced()).toEqual([])
+      expect(await service.inspectRelease(envId)).toMatchObject({ available: true, inUse: true })
+
+      await service.releaseUnreferenced()
+      expect(provisioner.release).not.toHaveBeenCalled()
+      expect(envRows().find((row) => row.id === envId)?.releasedAt).toBeNull()
+
+      await expect(service.release(envId, { keepFiles: false, force: true, options: {} })).rejects.toMatchObject({
+        code: WorkspaceEnvironmentErrorCode.IN_USE
+      })
+      expect(provisioner.release).not.toHaveBeenCalled()
+      expect(envRows().find((row) => row.id === envId)?.releasedAt).toBeNull()
+
+      // keepFiles release stops tracking the environment without touching the shared directory.
+      await service.release(envId, { keepFiles: true, force: false, options: {} })
+      expect(envRows().find((row) => row.id === envId)?.releasedAt).not.toBeNull()
+    } finally {
+      rmSync(sharedDir, { recursive: true, force: true })
+    }
+  })
+
+  // Catches registering an active environment path as an ordinary workspace while unreleased, while allowing after keepFiles release.
+  it('prevents registering an unreleased environment path as an ordinary workspace until released', async () => {
+    const session = await create({ operationId: 'op-block-ws', options: { label: 'isolated' } })
+    const envId = session.environmentId!
+    const envPath = session.environment!.path
+
+    expect(() => agentWorkspaceService.findOrCreateByPath(envPath)).toThrow(/active workspace environment/)
+
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+    await service.release(envId, { keepFiles: true, force: false, options: {} })
+    expect(agentWorkspaceService.findOrCreateByPath(envPath).path).toBe(envPath)
   })
 })

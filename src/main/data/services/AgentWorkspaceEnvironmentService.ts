@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { agentSessionTable as sessionsTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import {
   type AgentWorkspaceEnvironmentRow,
   agentWorkspaceEnvironmentTable
@@ -14,6 +15,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
+import { nearestExistingRealPathSync } from '@main/utils/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -49,6 +51,16 @@ function normalizeEnvironmentPath(rawPath: string): string {
 
 function defaultEnvironmentName(envPath: string): string {
   return path.basename(envPath) || envPath
+}
+
+function canonicalPathKeys(rawPath: string): string[] {
+  const resolved = path.resolve(rawPath)
+  try {
+    const real = nearestExistingRealPathSync(resolved)
+    return real === resolved ? [resolved] : [resolved, real]
+  } catch {
+    return [resolved]
+  }
 }
 
 export class AgentWorkspaceEnvironmentService {
@@ -168,10 +180,25 @@ export class AgentWorkspaceEnvironmentService {
       .map(rowToAgentWorkspaceEnvironment)
   }
 
-  /** Unreleased environments with no bound session rows (neither active nor trashed). */
+  /** True when an existing `agent_workspace` row claims `targetPath` (exact or canonical symlink match). */
+  isClaimedByWorkspace(targetPath: string): boolean {
+    const db = application.get('DbService').getDb()
+    return this.isClaimedByWorkspaceTx(db, targetPath)
+  }
+
+  isClaimedByWorkspaceTx(tx: DbOrTx, targetPath: string): boolean {
+    const targetKeys = new Set(canonicalPathKeys(targetPath))
+    return tx
+      .select({ path: agentWorkspaceTable.path })
+      .from(agentWorkspaceTable)
+      .all()
+      .some((row) => canonicalPathKeys(row.path).some((key) => targetKeys.has(key)))
+  }
+
+  /** Unreleased environments with no bound session rows (neither active nor trashed) and no ordinary workspace claim. */
   listUnreferenced(): AgentWorkspaceEnvironmentEntity[] {
     const db = application.get('DbService').getDb()
-    return db
+    const rows = db
       .select()
       .from(agentWorkspaceEnvironmentTable)
       .where(
@@ -182,11 +209,27 @@ export class AgentWorkspaceEnvironmentService {
               .select({ id: sessionsTable.id })
               .from(sessionsTable)
               .where(eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
+          ),
+          notExists(
+            db
+              .select({ id: agentWorkspaceTable.id })
+              .from(agentWorkspaceTable)
+              .where(eq(agentWorkspaceTable.path, agentWorkspaceEnvironmentTable.path))
           )
         )
       )
       .orderBy(asc(agentWorkspaceEnvironmentTable.createdAt), asc(agentWorkspaceEnvironmentTable.id))
       .all()
+    if (rows.length === 0) return []
+    const claimedKeys = new Set(
+      db
+        .select({ path: agentWorkspaceTable.path })
+        .from(agentWorkspaceTable)
+        .all()
+        .flatMap((row) => canonicalPathKeys(row.path))
+    )
+    return rows
+      .filter((row) => !canonicalPathKeys(row.path).some((key) => claimedKeys.has(key)))
       .map(rowToAgentWorkspaceEnvironment)
   }
 
