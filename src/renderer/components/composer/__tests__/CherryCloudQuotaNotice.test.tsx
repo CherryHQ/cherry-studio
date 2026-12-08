@@ -18,11 +18,12 @@ const request = vi.mocked(window.api.ipcApi.request)
 beforeEach(() => vi.clearAllMocks())
 
 describe('CherryCloudQuotaNotice', () => {
-  it('starts a subscription from the exhausted free quota notice', async () => {
+  it('explains the daily free limit and starts a subscription from it', async () => {
     render(
       <CherryCloudQuotaNotice exhaustion={{ reason: 'quota_exhausted', isFreeModel: true, isSubscribed: false }} />
     )
 
+    expect(screen.getByText('这是免费模型，每天有使用次数限制，请明天再试或切换订阅模型')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '去订阅' }))
 
     expect(startCherryCloudSubscription).toHaveBeenCalledOnce()
@@ -33,6 +34,7 @@ describe('CherryCloudQuotaNotice', () => {
       <CherryCloudQuotaNotice exhaustion={{ reason: 'quota_exhausted', isFreeModel: false, isSubscribed: true }} />
     )
 
+    expect(screen.getByText('套餐额度已用完，待重置')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '查看用量' }))
     await userEvent.click(screen.getByRole('button', { name: '切换模型' }))
 

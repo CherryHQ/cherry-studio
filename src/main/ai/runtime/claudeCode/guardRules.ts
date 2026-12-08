@@ -78,17 +78,19 @@ function shellCommand(ctx: ToolGuardContext): string | undefined {
   return typeof command === 'string' && command.trim() ? command : undefined
 }
 
-const globalInstallCommand = (ctx: ToolGuardContext): GuardHit | null => {
+const globalInstallCommand = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
   const command = shellCommand(ctx)
-  if (!command) return null
-  const reason = detectGlobalInstall(command)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!command || !dialect) return null
+  const reason = await detectGlobalInstall(command, dialect)
   return reason ? { evidence: reason } : null
 }
 
-const miseMutationCommand = (ctx: ToolGuardContext): GuardHit | null => {
+const miseMutationCommand = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
   const command = shellCommand(ctx)
-  if (!command) return null
-  const reason = detectMiseMutation(command)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!command || !dialect) return null
+  const reason = await detectMiseMutation(command, dialect)
   return reason ? { evidence: reason } : null
 }
 

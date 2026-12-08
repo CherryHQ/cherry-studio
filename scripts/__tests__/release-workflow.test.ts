@@ -1739,6 +1739,7 @@ describe('release workflow gates', () => {
   // The workflow step under test is a bash script authored for GitHub-hosted
   // ubuntu runners. On Windows `bash` resolves to WSL or Git Bash, neither of
   // which can consume the Windows-style RUNNER_TEMP path this test passes in.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture feeds POSIX paths to Bash.
   it.skipIf(process.platform === 'win32')(
     'restores the frozen release head and keeps only prepared metadata changes',
     () => {
@@ -1781,4 +1782,19 @@ describe('release workflow gates', () => {
       ])
     }
   )
+
+  it.each([
+    ['release-target.yml', 'package'],
+    ['nightly-build.yml', 'nightly-build'],
+    ['preview-release.yml', 'build']
+  ])('runs apt-get update before apt-get install in %s Build Linux step', (workflowFile, jobName) => {
+    const workflow = parse(fs.readFileSync(path.join(workflowRoot, workflowFile), 'utf8'))
+    const buildLinuxStep = workflow.jobs[jobName].steps.find((step: { name?: string }) => step.name === 'Build Linux')
+
+    expect(buildLinuxStep?.run).toBeDefined()
+    const updateIndex = buildLinuxStep.run.indexOf('apt-get update')
+    const installIndex = buildLinuxStep.run.indexOf('apt-get install')
+    expect(updateIndex).toBeGreaterThanOrEqual(0)
+    expect(installIndex).toBeGreaterThan(updateIndex)
+  })
 })

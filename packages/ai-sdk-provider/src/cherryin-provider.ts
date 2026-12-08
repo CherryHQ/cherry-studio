@@ -120,7 +120,11 @@ const isQwenImageModel = (modelId: string) => {
 const stripGooglePrefix = (modelId: string) => modelId.replace(/^google\//i, '')
 const isGoogleImageModel = (modelId: string) => {
   const normalized = stripGooglePrefix(modelId).toLowerCase()
-  return normalized.startsWith('imagen-') || (normalized.startsWith('gemini-') && normalized.includes('image'))
+  return (
+    normalized.startsWith('imagen-') ||
+    normalized.startsWith('gemini-nano-banana-') ||
+    (normalized.startsWith('gemini-') && normalized.includes('image'))
+  )
 }
 const isGoogleGeminiImageModel = (modelId: string) => stripGooglePrefix(modelId).toLowerCase().startsWith('gemini-')
 
@@ -440,7 +444,7 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
     })
 
   const createImageModel = (modelId: string, settings: OpenAIProviderSettings = {}) => {
-    if (isGoogleImageModel(modelId)) {
+    if (endpointType === 'gemini' || isGoogleImageModel(modelId)) {
       const googleProvider = createGoogleGenerativeAI({
         apiKey: resolveApiKey(options),
         baseURL: geminiBaseURL,

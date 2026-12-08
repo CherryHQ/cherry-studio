@@ -3269,8 +3269,12 @@ describe('AgentRightPane', () => {
         return (
           <>
             <output aria-label="active session">{session}</output>
-            <button onClick={() => requestNavigation?.(() => setSession('B'))}>Session B</button>
-            <button onClick={() => setSession('C')}>Session C</button>
+            <button type="button" onClick={() => requestNavigation?.(() => setSession('B'))}>
+              Session B
+            </button>
+            <button type="button" onClick={() => setSession('C')}>
+              Session C
+            </button>
             <TestAgentRightPane
               defaultOpen
               sessionId={session}
