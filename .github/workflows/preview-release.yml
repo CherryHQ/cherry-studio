@@ -98,7 +98,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-pnpm-
-      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || 'unknown' }}"
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || (steps.dependencies.outputs.cache-matched-key != '' && 'restore-key-hit' || 'miss') }}"
         run: ":"
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
@@ -205,12 +205,14 @@ jobs:
             ${{ runner.os }}-${{ runner.os == 'macOS' && 'universal' || runner.arch }}-pnpm-
             ${{ runner.os }}-${{ runner.arch }}-pnpm-
 
-      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || 'unknown' }}"
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || (steps.dependencies.outputs.cache-matched-key != '' && 'restore-key-hit' || 'miss') }}"
         shell: bash
         run: ":"
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @cherrystudio/agent-behavior... --filter @cherrystudio/agent-runtime-claude-code... --filter @cherrystudio/agent-runtime-pi-durable... --filter @cherrystudio/sandbox... run build
 
       - name: Set preview version
         shell: bash

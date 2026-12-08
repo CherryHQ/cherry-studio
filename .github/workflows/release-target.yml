@@ -72,7 +72,7 @@ jobs:
             ${{ runner.os }}-${{ runner.os == 'macOS' && 'universal' || runner.arch }}-pnpm-
             ${{ runner.os }}-${{ runner.arch }}-pnpm-
 
-      - name: "Dependency cache: ${{ fromJSON(inputs.target).platform == 'windows' && 'persistent-local' || steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || 'unknown' }}"
+      - name: "Dependency cache: ${{ fromJSON(inputs.target).platform == 'windows' && 'persistent-local' || (steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || (steps.dependencies.outputs.cache-matched-key != '' && 'restore-key-hit' || 'miss')) }}"
         shell: bash
         run: ":"
 
@@ -87,7 +87,9 @@ jobs:
           node -e 'for (const directory of ["dist", "out"]) require("node:fs").rmSync(directory, { recursive: true, force: true })'
 
       - name: Install Dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @cherrystudio/agent-behavior... --filter @cherrystudio/agent-runtime-claude-code... --filter @cherrystudio/agent-runtime-pi-durable... --filter @cherrystudio/sandbox... run build
 
       - name: Cache verified Linux SQLite artifacts
         if: fromJSON(inputs.target).platform == 'linux'

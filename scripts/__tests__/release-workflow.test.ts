@@ -1880,6 +1880,16 @@ describe('release workflow gates', () => {
     expect(publishTools.with['fetch-depth']).toBe(0)
 
     const targetWorkflow = parse(fs.readFileSync(path.join(workflowRoot, 'release-target.yml'), 'utf8'))
+    const targetCacheLabel = targetWorkflow.jobs.package.steps.find((step: { name?: string }) =>
+      step.name?.startsWith('Dependency cache: ')
+    )
+    const targetInstall = targetWorkflow.jobs.package.steps.find(
+      (step: { name?: string }) => step.name === 'Install Dependencies'
+    )
+    expect(targetCacheLabel?.name).toContain('restore-key-hit')
+    expect(targetCacheLabel?.name).toContain('miss')
+    expect(targetInstall?.run).toContain('pnpm install --frozen-lockfile --ignore-scripts')
+    expect(targetInstall?.run).toContain('@cherrystudio/sandbox...')
     const savePnpm = targetWorkflow.jobs.package.steps.find(
       (step: { name?: string }) => step.name === 'Save pnpm dependencies'
     )
@@ -1890,6 +1900,16 @@ describe('release workflow gates', () => {
     expect(electronCache?.uses).toBe('actions/cache/restore@v6')
 
     const previewWorkflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
+    const previewCacheLabel = previewWorkflow.jobs.build.steps.find((step: { name?: string }) =>
+      step.name?.startsWith('Dependency cache: ')
+    )
+    const previewInstall = previewWorkflow.jobs.build.steps.find(
+      (step: { name?: string }) => step.name === 'Install dependencies'
+    )
+    expect(previewCacheLabel?.name).toContain('restore-key-hit')
+    expect(previewCacheLabel?.name).toContain('miss')
+    expect(previewInstall?.run).toContain('pnpm install --frozen-lockfile --ignore-scripts')
+    expect(previewInstall?.run).toContain('@cherrystudio/agent-behavior...')
     const selectTargets = previewWorkflow.jobs.resolve.steps.find(
       (step: { name?: string }) => step.name === 'Select preview targets'
     )

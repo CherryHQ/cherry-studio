@@ -272,7 +272,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-pnpm-
-      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || 'unknown' }}"
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || (steps.dependencies.outputs.cache-matched-key != '' && 'restore-key-hit' || 'miss') }}"
         if: steps.js-cache.outputs.all-hit != 'true'
         run: ":"
       - name: Install Dependencies
