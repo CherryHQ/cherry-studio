@@ -123,6 +123,7 @@ export const PROVIDER_ICON_LOADERS = {
   notebooklm: () => import('./notebooklm').then(({ NotebooklmIcon }) => NotebooklmIcon),
   nousresearch: () => import('./nousresearch').then(({ NousresearchIcon }) => NousresearchIcon),
   nvidia: () => import('./nvidia').then(({ NvidiaIcon }) => NvidiaIcon),
+  oceantoken: () => import('./oceantoken/oceantoken').then(({ OceantokenIcon }) => OceantokenIcon),
   ocoolai: () => import('./ocoolai').then(({ OcoolaiIcon }) => OcoolaiIcon),
   ollama: () => import('./ollama').then(({ OllamaIcon }) => OllamaIcon),
   omlx: () => import('./omlx/omlx').then(({ OmlxIcon }) => OmlxIcon),

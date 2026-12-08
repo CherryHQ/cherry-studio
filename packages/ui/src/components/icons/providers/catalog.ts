@@ -123,6 +123,7 @@ import { NomicIcon } from './nomic'
 import { NotebooklmIcon } from './notebooklm'
 import { NousresearchIcon } from './nousresearch'
 import { NvidiaIcon } from './nvidia'
+import { OceantokenIcon } from './oceantoken/oceantoken'
 import { OcoolaiIcon } from './ocoolai'
 import { OllamaIcon } from './ollama'
 import { OmlxIcon } from './omlx/omlx'
@@ -301,6 +302,7 @@ export const PROVIDER_ICON_CATALOG = {
   notebooklm: NotebooklmIcon,
   nousresearch: NousresearchIcon,
   nvidia: NvidiaIcon,
+  oceantoken: OceantokenIcon,
   ocoolai: OcoolaiIcon,
   ollama: OllamaIcon,
   omlx: OmlxIcon,

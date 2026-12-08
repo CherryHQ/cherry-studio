@@ -120,6 +120,7 @@ import { meta as nomicMeta } from './nomic/meta'
 import { meta as notebooklmMeta } from './notebooklm/meta'
 import { meta as nousresearchMeta } from './nousresearch/meta'
 import { meta as nvidiaMeta } from './nvidia/meta'
+import { meta as oceantokenMeta } from './oceantoken/meta'
 import { meta as ocoolaiMeta } from './ocoolai/meta'
 import { meta as ollamaMeta } from './ollama/meta'
 import { meta as omlxMeta } from './omlx/meta'
@@ -298,6 +299,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   notebooklm: notebooklmMeta,
   nousresearch: nousresearchMeta,
   nvidia: nvidiaMeta,
+  oceantoken: oceantokenMeta,
   ocoolai: ocoolaiMeta,
   ollama: ollamaMeta,
   omlx: omlxMeta,
