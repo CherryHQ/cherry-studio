@@ -1,6 +1,7 @@
 import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { mcpServerService } from '@data/services/McpServerService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
@@ -92,6 +93,7 @@ export async function prepareDurableDesktop(
     effectiveLanguage: snapshot.effectiveLanguage,
     modelName: snapshot.model.name ?? snapshot.model.id,
     channelLinked: snapshot.linkedChannel !== null,
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
     disabledTools: disabled,
     knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
     skillPaths: snapshot.additionalSkillPaths,
@@ -175,9 +177,19 @@ export async function prepareDurableDesktop(
       cwd,
       instructions: prompt.instructions
     }
+    const isGenUiTool = (name: string) => {
+      const tool = mcp.metadata.get(name)
+      return tool !== undefined && isGenUiToolName(tool.name, tool.serverId)
+    }
+    // An isolated child task's parent reads only its final text and never sees a drawn UI. A child that inherits
+    // the parent's config keeps the tool, and piApprovalFacts denies its call instead.
     const childAgentConfig: AgentChange = {
       extensions: installed.filter((extension) => extension.name !== rootDesktopName),
-      tools: { remove: disabledTools },
+      tools: {
+        remove: installed
+          .flatMap((extension) => extension.tools ?? [])
+          .filter((tool) => isDisabled(tool.name) || isGenUiTool(tool.name))
+      },
       cwd,
       instructions: null
     }

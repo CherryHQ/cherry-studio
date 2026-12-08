@@ -2,11 +2,20 @@ import { resolve } from 'node:path'
 
 import Anthropic from '@anthropic-ai/sdk'
 import type { Message, MessageCreateParamsNonStreaming, MessageParam } from '@anthropic-ai/sdk/resources/messages'
+import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
+import { ModelRuntime } from '@earendil-works/pi-coding-agent'
+import { createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable'
+import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
+import { obj, opt, str } from '@earendil-works/pi-schema'
 import { setupTestDatabase } from '@test-helpers/db'
+import { tempDir } from '@test-helpers/piGateway'
+import { createTestBehavior } from '@test-helpers/piTestSupport'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { type InputState, runtimeId } from '@cherrystudio/agent-runtime'
+import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
@@ -19,6 +28,7 @@ import { AiService } from '@main/ai/AiService'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import { resolveReplayRouteId } from '@main/ai/provider/sdkConfig'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
+import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import type * as CustomFetch from '@main/ai/utils/customFetch'
@@ -1531,5 +1541,203 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(JSON.stringify(events)).toContain('Check the tool')
     expect(upstreamUrls).toHaveLength(1)
     expect(upstreamUrls[0]).toContain('https://anthropic.test/v1/messages')
+  })
+
+  it('recovers through Pi Durable when DeepSeek streams read tool arguments missing a closing brace', async () => {
+    const modelId = 'deepseek-v4.1-flash'
+    addModel(modelId, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const toolCallId = 'call_00_xs1zztwpo8ktcrouvo8saapg'
+    const malformedArgs = '{"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
+    const validArgs = `${malformedArgs}}`
+    const upstreamRequests: Array<{
+      messages: Array<{ role: string; content?: unknown; tool_call_id?: string }>
+    }> = []
+
+    const sseResponse = (chunks: Array<{ delta: object; finish_reason: string | null }>) => {
+      const lines = chunks.map(
+        (choice) =>
+          `data: ${JSON.stringify({
+            id: `chatcmpl-${upstreamRequests.length}`,
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: modelId,
+            choices: [{ index: 0, ...choice }]
+          })}\n\n`
+      )
+      return new Response(`${lines.join('')}data: [DONE]\n\n`, {
+        headers: { 'content-type': 'text/event-stream' }
+      })
+    }
+
+    mocks.transport.mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ role: string; content?: unknown; tool_call_id?: string }>
+      }
+      upstreamRequests.push(body)
+      if (upstreamRequests.length === 1) {
+        return sseResponse([
+          {
+            delta: {
+              role: 'assistant',
+              tool_calls: [
+                {
+                  index: 0,
+                  id: toolCallId,
+                  type: 'function',
+                  function: { name: 'read', arguments: '{"path": "/tmp/az_ax2.png",' }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  function: { arguments: ' "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"' }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ])
+      }
+      if (upstreamRequests.length === 2) {
+        return sseResponse([
+          {
+            delta: {
+              role: 'assistant',
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_fixed',
+                  type: 'function',
+                  function: { name: 'read', arguments: validArgs }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ])
+      }
+      return sseResponse([{ delta: { role: 'assistant', content: '已确认开关状态' }, finish_reason: 'stop' }])
+    })
+
+    const executed: unknown[] = []
+    const readTool = defineTool({
+      name: 'read',
+      description: 'Read a file',
+      parameters: obj({ path: str(), intent: opt(str()) }),
+      async execute(args) {
+        executed.push(args)
+        return { output: [{ type: 'text', text: 'image loaded' }] }
+      }
+    })
+
+    const objectTransports = createGatewayObjectTransports({
+      agentContext: {
+        agentSessionId: mocks.sessionId,
+        reasoningEffort: 'default',
+        fastMode: false,
+        resolveUsage: () => undefined
+      }
+    })
+    const nativeStream = await loadPiApiStreamSimple('openai-completions')
+    const modelRuntime = await ModelRuntime.create({
+      credentials: new InMemoryCredentialStore(),
+      modelsPath: null,
+      refreshOnCreate: false
+    })
+    modelRuntime.registerProvider('wire', {
+      api: 'openai-completions',
+      apiKey: 'cherry-object-transport',
+      baseUrl: 'http://cherry-runtime.invalid',
+      models: [
+        {
+          id: `wire:${modelId}`,
+          name: modelId,
+          api: 'openai-completions',
+          baseUrl: 'http://cherry-runtime.invalid',
+          reasoning: true,
+          input: ['text'],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 32_000,
+          maxTokens: 4_096
+        }
+      ],
+      streamSimple: (model, context, options) =>
+        nativeStream(model, context, {
+          ...options,
+          maxRetries: 0,
+          objectTransports
+        })
+    })
+    const registeredModel = modelRuntime.getModel('wire', `wire:${modelId}`)!
+    const registry = createRegistry()
+    registry.install(defineExtension({ name: 'test-tools', tools: [readTool] }))
+    const created = await createPiDurableRuntime({
+      backendId: runtimeId('gateway-prod-fixture'),
+      openStorage: async () => new MemoryStorage(),
+      harness: {
+        models: modelRuntime,
+        registry,
+        settings: { retry: { enabled: false } },
+        onReport: () => {}
+      },
+      behavior: createTestBehavior(registeredModel)
+    })
+    if (created.status !== 'confirmed') throw new Error(created.error.message)
+    const runtime = created.value
+    try {
+      const opened = await runtime.create({
+        ownership: { kind: 'ownerless' },
+        agent: {
+          model: { provider: registeredModel.provider, modelId: registeredModel.id },
+          instructions: 'You are Cherry.',
+          cwd: tempDir('prod-read-recovery')
+        }
+      })
+      if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+      const handle = opened.value
+      const inputs = new Map<string, InputState>()
+      const observed = await handle.observe((event) => {
+        if (event.type === 'snapshot') {
+          for (const input of event.inputs) if (input.inputId) inputs.set(input.inputId, input)
+        } else if (event.type === 'input.changed' && event.input.inputId) inputs.set(event.input.inputId, event.input)
+      })
+      if (observed.status !== 'confirmed') throw new Error(observed.error.message)
+
+      const inputId = runtimeId<'input'>('check-accessibility')
+      const submitted = await handle.input.submit!({ inputId, text: '检查辅助功能开关状态' })
+      if (submitted.status !== 'acknowledged') throw new Error(submitted.error.message)
+      await runtime.settled()
+      await observed.value.drain()
+
+      const inputState = inputs.get(inputId)
+      const archived = await handle.archive()
+      if (archived.status !== 'confirmed') throw new Error(archived.error.message)
+
+      expect(executed).toEqual([{ path: '/tmp/az_ax2.png', intent: '确认辅助功能列表中 Cherry Studio 的开关状态' }])
+      expect(upstreamRequests).toHaveLength(3)
+      const toolErrorMsg = upstreamRequests[1].messages.find((m) => m.role === 'tool' && m.tool_call_id === toolCallId)
+      expect(toolErrorMsg).toBeDefined()
+      const errorContent =
+        typeof toolErrorMsg?.content === 'string' ? toolErrorMsg.content : JSON.stringify(toolErrorMsg?.content)
+      expect(errorContent).toContain('Invalid arguments for tool "read"')
+      expect(errorContent).toContain("Expected ',' or '}' after property value in JSON at position 69")
+      expect(errorContent).toContain(malformedArgs)
+      expect(inputState?.outcome).toBe('completed')
+      expect(archived.value.messages.flatMap((message) => message.parts)).toContainEqual(
+        expect.objectContaining({ type: 'dynamic-tool', toolCallId, state: 'output-error' })
+      )
+      expect(archived.value.messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
+        { type: 'text', text: '已确认开关状态' }
+      ])
+    } finally {
+      await runtime.shutdown()
+    }
   })
 })

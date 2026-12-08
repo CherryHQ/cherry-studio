@@ -152,6 +152,8 @@ export interface ChatConversationControlsSnapshot {
   mentionedModels: Model[]
   mentionedModelSelectorValue: Model[]
   lockedMentionedModels: Model[]
+  /** The models a send from the composer requests; empty leaves the choice to the topic's assistant. */
+  submittedMentionedModels: Model[]
   mentionedModelMultiSelectMode: boolean
   onModelSelect: (model: Model | undefined) => void
   onMentionedModelsSelect: (models: Model[]) => void
@@ -905,6 +907,7 @@ const ChatComposerInner = ({
       mentionedModels,
       mentionedModelSelectorValue,
       lockedMentionedModels,
+      submittedMentionedModels,
       mentionedModelMultiSelectMode,
       onModelSelect: handleModelSelect,
       onMentionedModelsSelect: handleMentionedModelsSelect,
@@ -920,6 +923,7 @@ const ChatComposerInner = ({
       mentionedModelMultiSelectMode,
       mentionedModelSelectorValue,
       mentionedModels,
+      submittedMentionedModels,
       supportsImageInput,
       scopeKey
     ]

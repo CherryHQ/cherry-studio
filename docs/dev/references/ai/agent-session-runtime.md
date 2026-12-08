@@ -1271,7 +1271,7 @@ sections: `agent_identity`, `project_context`, `skills`, `mcp_instructions`, and
 When `configureChild` configures a non-forked (`fork: false`) subagent, it uses `childAgentConfig` by
 default — selecting `cherry.desktop-child`, clearing `instructions` (`null`), and keeping coding,
 `codemode`, `tool-search`, MCP, disabled-tool filters, and model-scoped `tool_intent` from
-`cherry.behavior`. This excludes parent Agent System Prompt instructions, persona/memory files
+`cherry.behavior`. It also removes `render_ui`, because the parent reads only the child's final text. This excludes parent Agent System Prompt instructions, persona/memory files
 (`SOUL.md`, `USER.md`, `FACT.md`), the parent skill catalog, and MCP server instructions from isolated
 subagents. A forked subagent (`fork: true`) or an Agent with explicit opt-in
 `configuration.subagent_context: 'inherit'` (default `'clean'`) retains the parent's `agentConfig` so

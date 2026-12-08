@@ -103,9 +103,6 @@ const {
     relaunch: vi.fn(),
     forceExit: vi.fn(),
     get: vi.fn((name: string) => {
-      if (name === 'DesktopRegionService') {
-        return { getEdition }
-      }
       if (name === 'PreferenceService') {
         return {
           get: (key: string) => prefValues[key],
@@ -167,6 +164,10 @@ vi.mock('@logger', () => ({
 
 vi.mock('@application', () => ({
   application: applicationMock
+}))
+
+vi.mock('@main/services/DesktopRegionService', () => ({
+  desktopRegionService: { getEdition }
 }))
 
 vi.mock('electron', () => ({

@@ -91,6 +91,7 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     agent,
     agentDataPath,
     effectiveLanguage: getEffectiveAgentLanguage(agent),
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
     instructionsSlot: AGENT_INSTRUCTIONS_SLOT
   }
   if (agent.type === 'claude-code') {

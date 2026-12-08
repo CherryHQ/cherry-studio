@@ -332,7 +332,8 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
     toolName: string
     args: unknown
   }): void {
-    const call = this.toolCalls.get(toolCallId) ?? this.startToolCall(toolCallId, toolName, JSON.stringify(args ?? {}))
+    const call =
+      this.toolCalls.get(toolCallId) ?? this.startToolCall(toolCallId, toolName, remainingToolArguments('', args))
     if (call.completed) return
     this.appendToolArguments(toolCallId, remainingToolArguments(call.arguments, args))
     call.completed = true
