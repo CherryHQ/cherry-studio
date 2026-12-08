@@ -12,12 +12,16 @@ import type { IpcHandlersFor } from '@shared/ipc/types'
 const logger = loggerService.withContext('navigationHandlers')
 
 export const navigationHandlers: IpcHandlersFor<typeof navigationRequestSchemas> = {
-  'navigation.open_route_in_main': async ({ path }) => {
+  'navigation.open_route_in_main': async ({ path, focus }) => {
     if (!isAllowedRoute(path)) {
       logger.warn('Blocked navigation to disallowed route', { path })
       return
     }
-    openRouteInMainWindow(path)
+    if (focus === undefined) {
+      openRouteInMainWindow(path)
+    } else {
+      openRouteInMainWindow(path, { focus })
+    }
   },
   // The main renderer's mount effects have flushed: every useIpcOn listener is
   // registered for protocol dispatch.

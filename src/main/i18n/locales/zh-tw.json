@@ -119,6 +119,8 @@
   "appMenu.zoomOut": "縮小",
   "backup.restore.failed": "還原失敗",
   "backup.restore.retry": "備份未能還原。已保留原有資料。請重新嘗試還原。",
+  "browser.popout.send_selection": "傳送選取文字至對話",
+  "browser.popout.target_unavailable": "請切回來源對話以傳送選取文字",
   "chat.cherryai.sign_in_required": "登入 CherryAI 後才能使用此模型",
   "chat.conversation.new": "新對話",
   "code.cli_config.invalid_model_list": "{{tool}} 設定中的 {{field}} 必須是清單，請檢查 CLI 設定檔。",

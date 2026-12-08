@@ -10,6 +10,8 @@ export interface OpenTabOptions {
   position?: 'after-active' | 'end'
   /** Force open a new tab even if one with the same URL exists */
   forceNew?: boolean
+  /** Activate the tab (defaults to true). */
+  activate?: boolean
   /** Tab title (defaults to URL path) */
   title?: string
   /** Tab type (defaults to 'route') */

@@ -1,16 +1,22 @@
+import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { app, session } from 'electron'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { app, screen, session } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
+import { topicTable } from '@data/db/schemas/topic'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { browserHistoryService } from '@data/services/BrowserHistoryService'
 import { BaseService, Signal } from '@main/core/lifecycle'
 
 import { BrowserSessionService } from '../BrowserSessionService'
 import * as browserProfiles from '../import/browserProfiles'
 import { createGuest } from './guestFixture'
+import { createPopoutHarness, popoutDisplay, popoutInput } from './popoutFixture'
 
 let events: EventEmitter
 let service: BrowserSessionService
@@ -31,6 +37,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await service._doStop()
+  MockApplicationUtils.resetServices()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -241,6 +248,83 @@ describe('Ordinary browser popup lifecycle', () => {
     expect(handler({ url } as Electron.HandlerDetails)).toEqual({ action: 'deny' })
     expect(openTab).not.toHaveBeenCalled()
     expect(mock.isDestroyed()).toBe(false)
+  })
+})
+
+describe('Browser pop-out coexistence', () => {
+  const database = setupTestDatabase()
+
+  it('keeps standalone debugger ownership and ordinary popup routing while a pop-out is live', async () => {
+    await database.db.insert(agentTable).values({
+      id: 'popout-agent',
+      type: 'claude-code',
+      name: 'Pop-out agent',
+      instructions: '',
+      orderKey: 'a0'
+    })
+    const { id: sessionId } = agentSessionService.create({
+      agentId: 'popout-agent',
+      name: 'Pop-out conversation',
+      workspace: { type: 'system' }
+    })
+    const harness = createPopoutHarness()
+    await service._doStop()
+    MockApplicationUtils.setService('WindowManager', harness.manager)
+    MockApplicationUtils.setService('SubWindowService', { createWindow: harness.createSubWindow })
+    const openBrowserTab = vi.fn()
+    MockApplicationUtils.setService('MainWindowService', {
+      attachBrowserWebviewSecurityProfiles: vi.fn(),
+      openBrowserTab
+    })
+    Object.assign(screen, { getDisplayMatching: () => popoutDisplay })
+    vi.mocked(screen.getAllDisplays).mockReturnValue([popoutDisplay as Electron.Display])
+    await service._doInit()
+
+    const managed = createGuest(100)
+    managed.mock.getURL.mockReturnValue('https://managed.example/active')
+    const controlled = await service.acquire(managed.guest, 'mcp', { ownership: 'managed', close: managed.mock.close })
+    const { windowId } = service.popout.open(popoutInput(sessionId), 'source')
+    const topicId = randomUUID()
+    await database.db.insert(topicTable).values({ id: topicId, name: 'Independent conversation', orderKey: 'a0' })
+    const topicWindow = service.popout.open({ ...popoutInput(topicId), scope: 'topic' }, 'source')
+    const opened = harness.windows.get(windowId)!
+    const { guest, mock } = createGuest(101)
+    mock.getType.mockReturnValue('webview')
+    mock.getURL.mockReturnValue('https://popout.example/current')
+    Object.assign(mock, {
+      session: session.fromPartition('persist:agent-browser'),
+      hostWebContents: opened.webContents,
+      isLoadingMainFrame: () => true
+    })
+    events.emit('web-contents-created', {}, guest)
+    opened.webContents.emit('did-attach-webview', {}, guest)
+
+    expect(() => service.attachPane({ sessionId, pageId: randomUUID(), webviewId: guest.id }, windowId)).toThrow(
+      'not_allowed'
+    )
+    await controlled.send('Runtime.enable')
+    expect(service.get(100)).toBe(controlled)
+    expect(service.get(101)).toBeUndefined()
+    const popup = vi.mocked(guest.setWindowOpenHandler).mock.calls[0][0]
+    expect(popup({ url: 'https://ordinary.example/popup' } as Electron.HandlerDetails)).toEqual({ action: 'deny' })
+    expect(openBrowserTab).toHaveBeenCalledWith('https://ordinary.example/popup')
+    expect(guest.getURL()).toBe('https://popout.example/current')
+    expect(managed.guest.getURL()).toBe('https://managed.example/active')
+
+    harness.close(windowId)
+    expect(service.popout.isPopoutWindow(topicWindow.windowId)).toBe(true)
+    harness.close(topicWindow.windowId)
+    expect(service.get(100)).toBe(controlled)
+    expect(managed.guest.isDestroyed()).toBe(false)
+    expect(managed.guest.getURL()).toBe('https://managed.example/active')
+    expect(application.get('IpcApiService').send).toHaveBeenCalledWith(
+      'source',
+      'browser.popout.redocked',
+      expect.objectContaining({
+        sessionId,
+        url: 'https://popout.example/current'
+      })
+    )
   })
 })
 

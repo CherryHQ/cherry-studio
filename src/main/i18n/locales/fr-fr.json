@@ -119,6 +119,8 @@
   "appMenu.zoomOut": "Dézoomer",
   "backup.restore.failed": "La restauration a échoué",
   "backup.restore.retry": "La sauvegarde n’a pas été restaurée. Vos données précédentes ont été conservées. Veuillez réessayer la restauration.",
+  "browser.popout.send_selection": "Envoyer le texte sélectionné à la conversation",
+  "browser.popout.target_unavailable": "Revenez à la conversation d’origine pour envoyer le texte sélectionné",
   "chat.cherryai.sign_in_required": "Connectez-vous à Cherry AI pour utiliser ce modèle",
   "chat.conversation.new": "Nouvelle conversation",
   "code.cli_config.invalid_model_list": "{{field}} dans la configuration de {{tool}} doit être une liste. Vérifiez le fichier de configuration CLI.",

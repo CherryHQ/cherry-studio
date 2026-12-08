@@ -1,5 +1,7 @@
 import { createContext, use } from 'react'
 
+import type { SubWindowBrowserPopoutData } from '@shared/types/subWindow'
+
 /**
  * How the page is framed by its host window.
  * - `embedded`: rendered inside the main window below the tab bar (the default).
@@ -9,6 +11,7 @@ export type WindowFrameMode = 'embedded' | 'window'
 
 export interface WindowFrame {
   mode: WindowFrameMode
+  browserPopout?: SubWindowBrowserPopoutData
 }
 
 const EMBEDDED_FRAME: WindowFrame = { mode: 'embedded' }

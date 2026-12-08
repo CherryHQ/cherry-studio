@@ -6,11 +6,14 @@ import { Activity, useLayoutEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@renderer/data/CacheService'
+import { ipcApi } from '@renderer/ipc'
 import {
   agentBrowserRuntimeService as runtime,
   topicBrowserRuntimeService as topicRuntime
 } from '@renderer/services/AgentBrowserRuntimeService'
+import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
+import type { EventPayload } from '@shared/ipc/types'
 import type { BrowserCursorState } from '@shared/types/browserCursor'
 
 import { AgentBrowserRuntimeHost } from '../AgentBrowserRuntimeHost'
@@ -440,5 +443,78 @@ describe('AgentBrowserRuntimeHost', () => {
     act(() => runtime.ensure('session-a', 'http://localhost:5174/', 'agent-dev-preview'))
     expect(view.getByTestId('webview-browser-guest')).not.toBe(preview)
     await act(async () => {})
+  })
+  it('restores two pop-outs to their original scopes and pages in reverse close order', async () => {
+    bridge.tabs.push({ id: 'tab-topic', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Topic' })
+    render(<Harness visible={false} />)
+    const redock = (event: EventPayload<'browser.popout.redocked'>) =>
+      act(async () => bridge.listeners.get('browser.popout.redocked')?.(event))
+    await redock({
+      scope: 'topic',
+      sessionId: 'topic-a',
+      pageId: 'guide',
+      url: 'https://example.com/guide#latest',
+      securityProfile: 'agent-browser',
+      focusSource: false
+    })
+    await redock({
+      scope: 'agent',
+      sessionId: 'session-a',
+      pageId: 'preview',
+      previewKey: 'preview-project',
+      url: 'http://localhost:3000/editor',
+      securityProfile: 'agent-dev-preview',
+      focusSource: true
+    })
+    expect(topicRuntime.get('topic-a')).toMatchObject({
+      pageId: 'guide',
+      sourceUrl: 'https://example.com/guide#latest'
+    })
+    expect(runtime.get('session-a')).toMatchObject({
+      pageId: 'preview',
+      previewKey: 'preview-project',
+      sourceUrl: 'http://localhost:3000/editor',
+      securityProfile: 'agent-dev-preview'
+    })
+    expect(topicRuntime.getPendingReveal('topic-a')).toEqual({ userInitiated: false })
+    expect(runtime.getPendingReveal('session-a')).toEqual({ userInitiated: true })
+  })
+
+  it('opens an orphaned preview as a browser tab retaining its isolated profile', () => {
+    const opened = vi.fn((event: Event) => event.preventDefault())
+    window.addEventListener(OPEN_MAIN_ROUTE_EVENT, opened, { once: true })
+    render(<AgentBrowserRuntimeHost />)
+    const redock: EventPayload<'browser.popout.redocked'> = {
+      scope: 'agent',
+      sessionId: 'closed-session',
+      pageId: 'preview',
+      url: 'http://localhost:3000/editor?q=a#details',
+      securityProfile: 'agent-dev-preview',
+      focusSource: false
+    }
+    act(() => bridge.listeners.get('browser.popout.redocked')?.(redock))
+    expect(opened).toHaveBeenCalledOnce()
+    const { path } = (opened.mock.calls[0][0] as OpenMainRouteEvent).detail
+    expect(path).toBe(`/app/browser?${new URLSearchParams({ url: redock.url, profile: redock.securityProfile })}`)
+  })
+
+  it('opens an orphaned browser page in the main window without requesting focus on native close', () => {
+    using request = vi.spyOn(ipcApi, 'request')
+    render(<AgentBrowserRuntimeHost />)
+    const redock: EventPayload<'browser.popout.redocked'> = {
+      scope: 'agent',
+      sessionId: 'closed-session',
+      pageId: 'docs',
+      url: 'https://example.com/docs',
+      securityProfile: 'agent-browser',
+      focusSource: false
+    }
+
+    act(() => bridge.listeners.get('browser.popout.redocked')?.(redock))
+
+    expect(request).toHaveBeenCalledWith('navigation.open_route_in_main', {
+      path: `/app/browser?${new URLSearchParams({ url: redock.url })}`,
+      focus: false
+    })
   })
 })

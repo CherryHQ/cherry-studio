@@ -29,6 +29,7 @@ import type { FileMetadata } from '@renderer/types/file'
 import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY } from '@shared/ai/composerFollowups'
 import type { LocalAgentSelection } from '@shared/ai/localAgent'
 import type { AgentConfiguration } from '@shared/data/api/schemas/agents'
@@ -1095,9 +1096,9 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.rootPanelLeadingItems).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: 'composer:screenshot' })])
     )
-    const scopeKey = mocks.ipcApiRequest.mock.calls.findLast(([route]) => route === 'chat.screenshot.target')?.[1]
-      .scopeKey
-    expect(scopeKey).toBeTruthy()
+    const target = mocks.ipcApiRequest.mock.calls.findLast(([route]) => route === 'chat.screenshot.target')?.[1]
+    expect(target).toEqual({ scopeKey: expect.any(String), conversationKey: buildAgentSessionTopicId('session-1') })
+    const { scopeKey } = target
     const capture = {
       deliveryId: 'agent-capture',
       scopeKey,
@@ -6517,6 +6518,57 @@ describe('AgentComposer', () => {
       86400000
     )
     expect(toast.errorFromException).not.toHaveBeenCalled()
+  })
+
+  it('routes pop-out selection and annotation edits to the originating agent draft', () => {
+    const view = render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    const annotation = {
+      id: '123e4567-e89b-42d3-a456-426614174000',
+      comment: 'Fix this button',
+      element: { selector: '#submit', tagName: 'button', text: 'Submit', ariaLabel: null, role: 'button' }
+    }
+    const page = { url: 'https://example.com/checkout', title: 'Checkout' }
+    const source = { scope: 'agent', sessionId: 'session-1' }
+    const selection = { kind: 'quote', text: 'Selected checkout text' }
+    const deliver = (payload: unknown, origin = source) =>
+      act(() => mocks.screenshotListeners.get('browser.popout.shared')?.({ ...origin, payload }))
+
+    deliver(selection, { scope: 'topic', sessionId: 'session-1' })
+    expect(mocks.insertToken).not.toHaveBeenCalled()
+    deliver(selection)
+    expect(mocks.insertToken).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'quote',
+        description: selection.text
+      })
+    )
+    for (const updated of [false, true]) {
+      const comment = updated ? 'Revised checkout note' : annotation.comment
+      deliver({ kind: 'annotation', annotation: { ...annotation, comment }, page, updated })
+      expect(mocks.insertToken).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id: `webview-annotation:${annotation.id}`,
+          kind: 'webviewAnnotation',
+          label: comment,
+          promptText: expect.stringContaining(comment)
+        }),
+        updated
+      )
+    }
+
+    view.unmount()
+    expect(mocks.ipcApiRequest).toHaveBeenCalledWith('chat.screenshot.target', {
+      scopeKey: null,
+      conversationKey: null
+    })
   })
 
   it('inserts quoted selected text as a quote token from the main-window quote IPC', async () => {

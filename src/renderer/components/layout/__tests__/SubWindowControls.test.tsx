@@ -3,6 +3,8 @@ import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Tab } from '@renderer/hooks/tab'
+import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
+import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
 import { SubWindowControls } from '../SubWindowControls'
 
@@ -76,5 +78,24 @@ describe('SubWindowControls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
     expect(mocks.request).toHaveBeenCalledWith('tab.attach', tab)
+  })
+  it('returns a browser pop-out to its conversation and focuses the source window', () => {
+    render(
+      <WindowFrameContext
+        value={{
+          mode: 'window',
+          browserPopout: {
+            scope: 'topic',
+            sessionId: 'topic-1',
+            pageId: 'docs',
+            securityProfile: WebviewSecurityProfile.AgentBrowser
+          }
+        }}>
+        <SubWindowControls />
+      </WindowFrameContext>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'webview.popout.redock' }))
+    expect(mocks.request).toHaveBeenCalledExactlyOnceWith('browser.popout.redock', { focusSource: true })
   })
 })

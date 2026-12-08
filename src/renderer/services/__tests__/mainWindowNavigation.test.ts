@@ -63,6 +63,23 @@ describe('openRoute', () => {
 
     expect(ipcRequestMock).toHaveBeenCalledWith('navigation.open_route_in_main', { path: '/knowledge?base=1' })
   })
+
+  it('includes focus false in a handled main-route event', () => {
+    const handler = vi.fn((event: Event) => event.preventDefault())
+    window.addEventListener(OPEN_MAIN_ROUTE_EVENT, handler, { once: true })
+
+    openRoute('/app/browser', undefined, { focus: false })
+
+    const event = handler.mock.calls[0][0] as OpenMainRouteEvent
+    expect(event.detail).toEqual({ path: '/app/browser', focus: false })
+    expect(ipcRequestMock).not.toHaveBeenCalled()
+  })
+
+  it('includes focus false in the IPC fallback when the event is unhandled', () => {
+    openRoute('/app/browser', undefined, { focus: false })
+
+    expect(ipcRequestMock).toHaveBeenCalledWith('navigation.open_route_in_main', { path: '/app/browser', focus: false })
+  })
 })
 
 describe('openSettingsTab', () => {

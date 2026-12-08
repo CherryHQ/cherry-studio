@@ -1,10 +1,14 @@
 import { Client, InMemoryTransport, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
+import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { app, BrowserWindow, nativeTheme } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { BaseService, Signal } from '@main/core/lifecycle'
 
 import { BrowserSessionService } from '../../BrowserSessionService'
@@ -17,10 +21,12 @@ import { handleReset } from '../../mcp/tools/reset'
 import type { WindowInfo } from '../../mcp/types'
 import { BrowserSessionError } from '../../session/BrowserSessionError'
 import { createGuest } from '../guestFixture'
+import { createPopoutHarness, popoutInput } from '../popoutFixture'
 
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
   const { createGuest } = await import('../guestFixture')
+  const { popoutDisplay } = await import('../popoutFixture')
   const { default: snapshotFixture } = await import('../fixtures/form.json')
   const sessions = new Map<string, InstanceType<typeof EventEmitter>>()
   let sequence = 100
@@ -149,6 +155,10 @@ vi.mock('electron', async () => {
         return sessions.get(partition)
       }
     },
+    screen: {
+      getDisplayMatching: () => popoutDisplay,
+      getAllDisplays: () => [popoutDisplay]
+    },
     BrowserWindow: Window,
     BrowserView: View,
     app: Object.assign(new EventEmitter(), { isReady: vi.fn(() => true), whenReady: vi.fn(async () => undefined) }),
@@ -161,34 +171,39 @@ let service: BrowserSessionService
 let controllers: CdpBrowserController[]
 const windows = new Map<string, BrowserWindow>()
 let sequence = 0
+let popout: ReturnType<typeof createPopoutHarness>
 beforeEach(async () => {
   BaseService.resetInstances()
   service = new BrowserSessionService()
-  await service._doInit()
   controllers = []
+  popout = createPopoutHarness()
   windows.clear()
   vi.mocked(app.isReady).mockReturnValue(true)
   vi.mocked(application.get).mockImplementation((name) => {
     if (name === 'BrowserSessionService') return service
     if (name === 'WindowManager')
       return {
+        ...popout.manager,
         open: () => {
           const id = String(++sequence)
           windows.set(id, new BrowserWindow())
           return id
         },
-        getWindow: (id: string) => windows.get(id),
+        getWindow: (id: string) => windows.get(id) ?? popout.manager.getWindow(id),
         close: (id: string) => {
+          if (popout.windows.has(id)) return popout.manager.close(id)
           windows.get(id)?.close()
-          windows.delete(id)
+          return windows.delete(id)
         }
       } as never
     return application.getContainer().get(name)
   })
+  await service._doInit()
 })
 afterEach(async () => {
   for (const controller of controllers) await controller.dispose()
   await service._doStop()
+  MockApplicationUtils.resetServices()
 })
 async function connectBrowserEndpoint(name: string): Promise<Client> {
   const endpoint = await service.createMcpEndpoint()
@@ -845,5 +860,49 @@ describe('MCP browser on shared sessions', () => {
     await service._doStop()
     expect(mock.isDestroyed()).toBe(false)
     expect(mock.debugger.isAttached()).toBe(false)
+  })
+})
+
+describe('MCP control while a browser pop-out is open', () => {
+  const database = setupTestDatabase()
+
+  it('keeps the MCP popup, source page, and pop-out independent across commands and close', async () => {
+    await database.db.insert(agentTable).values({
+      id: 'mcp-popout-agent',
+      type: 'claude-code',
+      name: 'Pop-out agent',
+      instructions: '',
+      orderKey: 'a0'
+    })
+    const { id } = agentSessionService.create({
+      agentId: 'mcp-popout-agent',
+      name: 'Pop-out conversation',
+      workspace: { type: 'system' }
+    })
+    MockApplicationUtils.setService('SubWindowService', { createWindow: popout.createSubWindow })
+    MockApplicationUtils.setService('MainWindowService', { attachBrowserWebviewSecurityProfiles: vi.fn() })
+    const { windowId } = service.popout.open(popoutInput(id), 'source')
+    const mainPage = controller()
+    const opened = await mainPage.open('https://source.example/path')
+    const { session } = await mainPage.getSession(false, opened.tabId)
+    const handlePopup = vi.mocked(session.guest.setWindowOpenHandler).mock.calls[0][0]
+
+    expect(handlePopup({ url: 'https://child.example/popup' } as Electron.HandlerDetails)).toEqual({ action: 'deny' })
+    const childId = await mainPage.takeNewTabId(false, opened.tabId)
+    expect(childId).toBeTruthy()
+    expect(await mainPage.execute('document.title', 5000, false, childId)).toBe('child.example')
+    expect((await mainPage.listTabs()).map(({ tabId }) => tabId)).toEqual([opened.tabId, childId])
+    const child = await mainPage.getSession(false, childId)
+    expect(child.session.guest.getURL()).toBe('https://child.example/popup')
+    expect(service.popout.isPopoutWindow(windowId)).toBe(true)
+    expect(popout.createSubWindow).toHaveBeenCalledOnce()
+
+    popout.close(windowId)
+    expect(service.popout.isPopoutWindow(windowId)).toBe(false)
+    expect(windows.size).toBe(1)
+    expect(session.guest.isDestroyed()).toBe(false)
+    expect(session.guest.getURL()).toBe('https://source.example/path')
+    expect(await mainPage.execute('document.title', 5000, false, opened.tabId)).toBe('source.example')
+    expect(await mainPage.execute('document.title', 5000, false, childId)).toBe('child.example')
   })
 })

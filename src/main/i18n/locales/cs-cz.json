@@ -119,6 +119,8 @@
   "appMenu.zoomOut": "Oddálit",
   "backup.restore.failed": "Obnovení selhalo",
   "backup.restore.retry": "Záloha nebyla obnovena. Předchozí data byla zachována. Zkuste obnovení znovu.",
+  "browser.popout.send_selection": "Odeslat vybraný text do konverzace",
+  "browser.popout.target_unavailable": "Pro odeslání vybraného textu se vraťte do původní konverzace",
   "chat.cherryai.sign_in_required": "Pro použití tohoto modelu se přihlaste k Cherry AI",
   "chat.conversation.new": "Nový chat",
   "code.cli_config.invalid_model_list": "Konfigurace {{tool}}: {{field}} musí být seznam. Zkontrolujte konfigurační soubor CLI.",

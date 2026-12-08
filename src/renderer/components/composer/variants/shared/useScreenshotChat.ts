@@ -51,14 +51,14 @@ export function useScreenshotChat({
   useEffect(() => {
     if (!active || !isActiveTab) return
     void ipcApi
-      .request('chat.screenshot.target', { scopeKey: target })
+      .request('chat.screenshot.target', { scopeKey: target, conversationKey: scopeKey })
       .catch((error) => logger.error('Failed to register screenshot target', error))
     return () => {
       void ipcApi
-        .request('chat.screenshot.target', { scopeKey: null })
+        .request('chat.screenshot.target', { scopeKey: null, conversationKey: null })
         .catch((error) => logger.error('Failed to clear screenshot target', error))
     }
-  }, [active, isActiveTab, target])
+  }, [active, isActiveTab, scopeKey, target])
   const receiver = useRef({ active: false, target, isBlocked, actionsRef, setFiles, closeQuickPanel })
   receiver.current = { active: active && isActiveTab, target, isBlocked, actionsRef, setFiles, closeQuickPanel }
   const mounted = useRef(false)

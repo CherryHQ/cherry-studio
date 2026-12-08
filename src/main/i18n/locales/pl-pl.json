@@ -119,6 +119,8 @@
   "appMenu.zoomOut": "Pomniejsz",
   "backup.restore.failed": "Przywracanie nie powiodło się",
   "backup.restore.retry": "Kopia zapasowa nie została przywrócona. Poprzednie dane zostały zachowane. Spróbuj przywrócić ponownie.",
+  "browser.popout.send_selection": "Wyślij zaznaczony tekst do rozmowy",
+  "browser.popout.target_unavailable": "Wróć do pierwotnej rozmowy, aby wysłać zaznaczony tekst",
   "chat.cherryai.sign_in_required": "Zaloguj się do Cherry AI, aby korzystać z tego modelu",
   "chat.conversation.new": "Nowy czat",
   "code.cli_config.invalid_model_list": "Konfiguracja {{tool}}: {{field}} musi być listą. Sprawdź plik konfiguracyjny CLI.",

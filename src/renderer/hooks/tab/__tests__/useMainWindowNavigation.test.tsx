@@ -325,6 +325,14 @@ describe('useMainWindowNavigation', () => {
     expect(mocks.setActiveTab).toHaveBeenCalledWith('settings-1')
   })
 
+  it('opens a background tab when open_route_requested sets focus to false', () => {
+    render(<MainWindowNavigationHarness />)
+
+    mocks.ipcListeners.get('navigation.open_route_requested')?.({ to: '/app/browser', focus: false })
+
+    expect(mocks.openTab).toHaveBeenCalledWith('/app/browser', { activate: false })
+  })
+
   it('opens settings again when init data request id changes', () => {
     const { rerender } = render(<MainWindowNavigationHarness />)
 
@@ -368,6 +376,19 @@ describe('useMainWindowNavigation', () => {
     )
 
     expect(mocks.openTab).toHaveBeenCalledWith('/agents')
+  })
+
+  it('opens a background tab when the main-route event sets focus to false', () => {
+    render(<MainWindowNavigationHarness />)
+
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MAIN_ROUTE_EVENT, {
+        cancelable: true,
+        detail: { path: '/app/browser', focus: false }
+      })
+    )
+
+    expect(mocks.openTab).toHaveBeenCalledWith('/app/browser', { activate: false })
   })
 
   it('removes the main-route event bridge on unmount', () => {

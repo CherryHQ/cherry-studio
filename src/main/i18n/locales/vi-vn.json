@@ -119,6 +119,8 @@
   "appMenu.zoomOut": "Thu nhỏ",
   "backup.restore.failed": "Khôi phục thất bại",
   "backup.restore.retry": "Không thể khôi phục bản sao lưu. Dữ liệu trước đó của bạn đã được giữ lại. Vui lòng thử khôi phục lại.",
+  "browser.popout.send_selection": "Gửi văn bản đã chọn vào cuộc trò chuyện",
+  "browser.popout.target_unavailable": "Quay lại cuộc trò chuyện ban đầu để gửi văn bản đã chọn",
   "chat.cherryai.sign_in_required": "Đăng nhập Cherry AI để dùng mô hình này",
   "chat.conversation.new": "Cuộc trò chuyện mới",
   "code.cli_config.invalid_model_list": "{{field}} trong cấu hình {{tool}} phải là một danh sách. Hãy kiểm tra tệp cấu hình CLI.",

@@ -272,3 +272,16 @@ export interface LocalAgentModelCacheEntry {
 }
 /** Doctor Agent analysis state; see `@shared/types/doctorAgent`. */
 export type CacheDoctorAgentState = DoctorAgentState
+
+export interface BrowserPopoutDisplayBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+  isMaximized?: boolean
+}
+
+export interface BrowserPopoutBoundsCache {
+  lastDisplayId?: string
+  byDisplay: Record<string, BrowserPopoutDisplayBounds>
+}

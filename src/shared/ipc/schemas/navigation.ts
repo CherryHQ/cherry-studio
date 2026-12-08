@@ -72,7 +72,8 @@ export const navigationRequestSchemas = {
   // outside ALLOWED_ROUTE_PREFIXES (mainWindowNavigation.ts) are warn-and-dropped.
   'navigation.open_route_in_main': defineRoute({
     input: z.object({
-      path: z.string()
+      path: z.string(),
+      focus: z.boolean().optional()
     }),
     output: z.void()
   }),
@@ -117,7 +118,7 @@ export type NavigationEventSchemas = {
   // link, another window, app menu). The main-window shell decides how to land
   // it (settings singleton tab vs regular openTab). Fact-style name on purpose —
   // events report what happened; requests give orders.
-  'navigation.open_route_requested': { to: string }
+  'navigation.open_route_requested': { to: string; focus?: boolean }
   // Directed to each live full-chrome TabsProvider for an event-time snapshot.
   'navigation.conversation_ownership_requested': {
     requestId: string

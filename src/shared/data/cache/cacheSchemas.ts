@@ -668,6 +668,7 @@ export type MainPersistCacheSchema = {
   // a @main enum (no reverse import), so the key type is `string`; the
   // windowBoundsTracker is the sole writer and controls which keys appear.
   'window.bounds': Record<string, CacheValueTypes.WindowBoundsState>
+  'browser.popout.bounds': CacheValueTypes.BrowserPopoutBoundsCache
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
 }
 
@@ -680,6 +681,7 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'cherryin.models.last_attempt_at': null,
   'internal.persist_probe': 0,
   'window.bounds': {},
+  'browser.popout.bounds': { byDisplay: {} },
   'local_agent.session_overrides': {}
 }
 

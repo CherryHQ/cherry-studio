@@ -1,12 +1,27 @@
 import type { MenuItemConstructorOptions } from 'electron'
 import { Menu } from 'electron'
 
+import { application } from '@application'
 import { t } from '@main/i18n'
 
 class ContextMenu {
   public contextMenu(w: Electron.WebContents) {
     w.on('context-menu', (_event, properties) => {
       const template: MenuItemConstructorOptions[] = this.createEditMenuItems(properties)
+      const selection = properties.selectionText.trim()
+      if (selection) {
+        const popout = application.getExisting('BrowserSessionService')?.popout
+        const context = popout?.getSelectionContext(w)
+        if (context) {
+          const label = context.enabled ? t('browser.popout.send_selection') : t('browser.popout.target_unavailable')
+          template.push({
+            id: 'browser-popout-send-selection',
+            label,
+            enabled: context.enabled,
+            click: () => popout?.shareSelection(w, selection)
+          })
+        }
+      }
       const filtered = template.filter((item) => item.visible !== false)
       if (filtered.length > 0) {
         let template = [...filtered, ...this.createInspectMenuItems(w)]

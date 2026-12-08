@@ -10,10 +10,18 @@ import type { ScreenshotChatEventSchemas } from '@shared/ipc/schemas/screenshotC
 import type { WindowId } from '@shared/ipc/types'
 import type { ScreenshotResultData } from '@shared/types/screenshot'
 
+interface CaptureOrigin {
+  windowId: WindowId
+  conversationKey: string
+}
+
+type CaptureOriginResolver = (sourceWindowId: WindowId) => CaptureOrigin | undefined
+
 interface Delivery {
   windowId: WindowId
   mediaId: string
   bytes: Uint8Array
+  conversationKey?: string
   payload: ScreenshotChatEventSchemas['chat.screenshot.attachment']
   outcome?: boolean
   settle?: (accepted: boolean) => void
@@ -24,7 +32,8 @@ interface Delivery {
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['ScreenshotOverlayService', 'WindowManager', 'MediaProtocolService'])
 export class ScreenshotChatService extends BaseService {
-  private targets = new Map<WindowId, string>()
+  private targets = new Map<WindowId, { scopeKey: string; conversationKey?: string }>()
+  private captureOriginResolver?: CaptureOriginResolver
   private lastWindowId: WindowId | null = null
   private deliveries = new Map<string, Delivery>()
 
@@ -46,32 +55,107 @@ export class ScreenshotChatService extends BaseService {
     this.targets.clear()
   }
 
-  setTarget(windowId: WindowId, scopeKey: string | null): void {
+  setTarget(windowId: WindowId, scopeKey: string | null, conversationKey?: string | null): void {
     if (scopeKey === null) this.targets.delete(windowId)
     else {
-      this.targets.set(windowId, scopeKey)
+      this.targets.set(windowId, { scopeKey, conversationKey: conversationKey ?? undefined })
       const focused = BrowserWindow.getFocusedWindow()
       if (focused && application.get('WindowManager').getWindowId(focused) === windowId) this.lastWindowId = windowId
+    }
+    for (const delivery of this.deliveries.values()) {
+      if (
+        delivery.windowId === windowId &&
+        delivery.conversationKey !== undefined &&
+        (delivery.conversationKey !== conversationKey || delivery.payload.scopeKey !== scopeKey)
+      ) {
+        delivery.outcome = false
+        this.release(delivery)
+      }
+    }
+  }
+
+  registerCaptureOriginResolver(resolver: CaptureOriginResolver): () => void {
+    this.captureOriginResolver = resolver
+    return () => {
+      if (this.captureOriginResolver === resolver) this.captureOriginResolver = undefined
+    }
+  }
+
+  hasMatchingTarget(windowId: WindowId, conversationKey: string): boolean {
+    const window = application.get('WindowManager').getWindow(windowId)
+    const target = this.targets.get(windowId)
+    return !!window && !window.isDestroyed() && !!target?.scopeKey && target.conversationKey === conversationKey
+  }
+
+  async deliverPngToTarget(
+    windowId: WindowId,
+    conversationKey: string,
+    pngBytes: Uint8Array,
+    text: string,
+    options?: { focusTargetWindow?: boolean }
+  ): Promise<boolean> {
+    if (!this.hasMatchingTarget(windowId, conversationKey)) return false
+    const consumer = this.createDeliveryConsumer(windowId, this.targets.get(windowId)!.scopeKey, {
+      conversationKey,
+      focusTargetWindow: options?.focusTargetWindow
+    })
+    try {
+      await consumer.submit({ pngBytes, text })
+      return true
+    } finally {
+      consumer.dispose()
     }
   }
 
   async startCapture(sourceWindowId?: WindowId): Promise<void> {
     const manager = application.get('WindowManager')
     const focused = BrowserWindow.getFocusedWindow()
-    const windowId = sourceWindowId ?? (focused ? manager.getWindowId(focused) : this.lastWindowId)
-    const window = windowId && manager.getWindow(windowId)
-    const scopeKey = windowId && this.targets.get(windowId)
-    if (!windowId || !window || window.isDestroyed() || !scopeKey) {
-      await application.get('ScreenshotOverlayService').startCapture(sourceWindowId)
+    const activeWindowId = sourceWindowId ?? (focused ? manager.getWindowId(focused) : undefined)
+    const origin = activeWindowId ? this.captureOriginResolver?.(activeWindowId) : undefined
+    const overlay = application.get('ScreenshotOverlayService')
+    if (origin) {
+      const target = this.targets.get(origin.windowId)
+      if (!target || !this.hasMatchingTarget(origin.windowId, origin.conversationKey)) {
+        await overlay.startCapture(undefined)
+        return
+      }
+      await overlay.startCapture(undefined, this.createDeliveryConsumer(origin.windowId, target.scopeKey, origin))
       return
     }
 
+    const windowId = activeWindowId ?? (focused ? undefined : this.lastWindowId)
+    const window = windowId && manager.getWindow(windowId)
+    const target = windowId && this.targets.get(windowId)
+    if (!windowId || !window || window.isDestroyed() || !target || !target.scopeKey) {
+      await overlay.startCapture(sourceWindowId)
+      return
+    }
+    await overlay.startCapture(sourceWindowId, this.createDeliveryConsumer(windowId, target.scopeKey))
+  }
+
+  private createDeliveryConsumer(
+    windowId: WindowId,
+    scopeKey: string,
+    options?: { conversationKey?: string; focusTargetWindow?: boolean }
+  ) {
+    const window = application.get('WindowManager').getWindow(windowId)
     let delivery: Delivery | undefined
-    await application.get('ScreenshotOverlayService').startCapture(sourceWindowId, {
-      submit: async (result: ScreenshotResultData & { text: string }) => {
-        if (window.isDestroyed() || (!delivery && this.targets.get(windowId) !== scopeKey)) {
+    return {
+      submit: async (result: Pick<ScreenshotResultData, 'pngBytes'> & { text: string }) => {
+        const target = this.targets.get(windowId)
+        const matchesScope = target?.scopeKey === scopeKey
+        if (
+          !window ||
+          window.isDestroyed() ||
+          (options?.conversationKey !== undefined
+            ? !matchesScope || target?.conversationKey !== options.conversationKey
+            : !delivery && !matchesScope)
+        ) {
+          if (delivery) this.release(delivery)
+          delivery = undefined
           throw new Error('The capture chat is no longer available')
         }
+
         if (delivery?.outcome === false) {
           this.release(delivery)
           delivery = undefined
@@ -84,51 +168,14 @@ export class ScreenshotChatService extends BaseService {
           throw new Error('Retry the original screenshot while its delivery is unconfirmed')
         }
         if (!delivery) {
-          const media = application.get('MediaProtocolService')
-          const bytes = Buffer.from(result.pngBytes)
-          const mediaId = media.store(MediaKind.Image, bytes, 'image/png')
-          delivery = {
-            windowId,
-            mediaId,
-            bytes,
-            payload: {
-              deliveryId: randomUUID(),
-              imageUrl: media.getUrl(MediaKind.Image, mediaId),
-              name: `screenshot_${dayjs().format('YYYYMMDD_HHmmss')}.png`,
-              size: result.pngBytes.byteLength,
-              text: result.text,
-              scopeKey
-            }
-          }
-          this.deliveries.set(delivery.payload.deliveryId, delivery)
+          delivery = this.createDelivery(windowId, scopeKey, result.pngBytes, result.text, options?.conversationKey)
         }
         const current = delivery
-        const accepted =
-          current.outcome ??
-          (await new Promise<boolean>((resolve, reject) => {
-            const timer = setTimeout(() => {
-              current.settle = undefined
-              reject(new Error('Screenshot delivery has not been confirmed; retry without changing the content'))
-            }, 10000)
-            current.settle = (accepted) => {
-              clearTimeout(timer)
-              current.settle = undefined
-              resolve(accepted)
-            }
-            try {
-              application.get('IpcApiService').send(windowId, 'chat.screenshot.attachment', current.payload)
-            } catch (error) {
-              clearTimeout(timer)
-              current.settle = undefined
-              this.release(current)
-              delivery = undefined
-              reject(error)
-            }
-          }))
+        const accepted = current.outcome ?? (await this.awaitDelivery(current))
         this.release(current)
         delivery = undefined
         if (!accepted) throw new Error('The chat could not accept the complete screenshot and message')
-        if (!window.isDestroyed()) {
+        if (options?.focusTargetWindow !== false && !window.isDestroyed()) {
           if (window.isMinimized()) window.restore()
           window.show()
           window.focus()
@@ -137,6 +184,57 @@ export class ScreenshotChatService extends BaseService {
       dispose: () => {
         if (delivery) this.release(delivery)
         delivery = undefined
+      }
+    }
+  }
+
+  private createDelivery(
+    windowId: WindowId,
+    scopeKey: string,
+    pngBytes: Uint8Array,
+    text: string,
+    conversationKey?: string
+  ): Delivery {
+    const media = application.get('MediaProtocolService')
+    const bytes = Buffer.from(pngBytes)
+    const mediaId = media.store(MediaKind.Image, bytes, 'image/png')
+    const delivery: Delivery = {
+      windowId,
+      mediaId,
+      bytes,
+      conversationKey,
+      payload: {
+        deliveryId: randomUUID(),
+        imageUrl: media.getUrl(MediaKind.Image, mediaId),
+        name: `screenshot_${dayjs().format('YYYYMMDD_HHmmss')}.png`,
+        size: bytes.byteLength,
+        text,
+        scopeKey
+      }
+    }
+    this.deliveries.set(delivery.payload.deliveryId, delivery)
+    return delivery
+  }
+
+  private awaitDelivery(delivery: Delivery): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        delivery.settle = undefined
+        reject(new Error('Screenshot delivery has not been confirmed; retry without changing the content'))
+      }, 10000)
+      delivery.settle = (accepted) => {
+        clearTimeout(timer)
+        delivery.settle = undefined
+        resolve(accepted)
+      }
+      try {
+        application.get('IpcApiService').send(delivery.windowId, 'chat.screenshot.attachment', delivery.payload)
+      } catch (error) {
+        clearTimeout(timer)
+        delivery.settle = undefined
+        delivery.outcome = false
+        this.release(delivery)
+        reject(error)
       }
     })
   }
@@ -162,8 +260,8 @@ export class ScreenshotChatService extends BaseService {
   }
 
   private release(delivery: Delivery): void {
+    if (!this.deliveries.delete(delivery.payload.deliveryId)) return
     delivery.settle?.(false)
-    this.deliveries.delete(delivery.payload.deliveryId)
     application.get('MediaProtocolService').remove(MediaKind.Image, delivery.mediaId)
   }
 }

@@ -1559,6 +1559,57 @@ describe('ChatComposer', () => {
     expect(mocks.files?.[0].blob).toBeInstanceOf(Blob)
   })
 
+  it('routes a pop-out selection and annotation updates to the source chat across conversation switches', () => {
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    const source = { scope: 'topic', sessionId: topic.id }
+    const page = { url: 'https://example.com/docs', title: 'Docs' }
+    const annotation = {
+      id: '123e4567-e89b-42d3-a456-426614174000',
+      comment: 'Explain this section',
+      element: { selector: '#intro', tagName: 'section', text: 'Intro', ariaLabel: null, role: null }
+    }
+    const deliver = (payload: unknown) =>
+      act(() => mocks.eventListeners.get('browser.popout.shared')?.({ ...source, payload }))
+    expect(ipcRequestMock).toHaveBeenCalledWith('chat.screenshot.target', {
+      scopeKey: expect.any(String),
+      conversationKey: topic.id
+    })
+
+    deliver({ kind: 'quote', text: 'Selected documentation' })
+    expect(mocks.insertToken).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'quote',
+        description: 'Selected documentation'
+      })
+    )
+    deliver({ kind: 'annotation', annotation, page, updated: false })
+    const tokenId = `webview-annotation:${annotation.id}`
+    expect(mocks.insertToken).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: tokenId,
+        kind: 'webviewAnnotation',
+        label: annotation.comment
+      }),
+      false
+    )
+    const update = { kind: 'annotation', annotation: { ...annotation, comment: 'Revised note' }, page, updated: true }
+    view.rerender(<ChatComposer topic={{ ...topic, id: 'other-topic' }} onSend={vi.fn()} />)
+    mocks.insertToken.mockClear()
+    deliver(update)
+    expect(mocks.insertToken).not.toHaveBeenCalled()
+
+    view.rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    deliver(update)
+    expect(mocks.insertToken).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        id: tokenId,
+        kind: 'webviewAnnotation',
+        label: 'Revised note'
+      }),
+      true
+    )
+  })
+
   it('inserts quoted selected text as a quote token from the main-window quote IPC', async () => {
     vi.mocked(cacheService.get).mockReturnValue({
       text: 'Existing draft',

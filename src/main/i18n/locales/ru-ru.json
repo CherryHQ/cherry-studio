@@ -119,6 +119,8 @@
   "appMenu.zoomOut": "Уменьшить",
   "backup.restore.failed": "Восстановление не удалось",
   "backup.restore.retry": "Резервная копия не восстановлена. Ваши прежние данные сохранены. Повторите восстановление.",
+  "browser.popout.send_selection": "Отправить выделенный текст в беседу",
+  "browser.popout.target_unavailable": "Вернитесь в исходную беседу, чтобы отправить выделенный текст",
   "chat.cherryai.sign_in_required": "Войдите в Cherry AI, чтобы использовать эту модель",
   "chat.conversation.new": "Новый чат",
   "code.cli_config.invalid_model_list": "Поле {{field}} в конфигурации {{tool}} должно быть списком. Проверьте файл конфигурации CLI.",

@@ -1,4 +1,18 @@
 import type { Tab, TabType } from '../data/cache/cacheValueTypes'
+import type { WebviewSecurityProfile } from '../utils/webviewSecurity'
+
+export type BrowserPopoutSecurityProfile =
+  | typeof WebviewSecurityProfile.AgentBrowser
+  | typeof WebviewSecurityProfile.AgentDevPreview
+  | typeof WebviewSecurityProfile.AgentHtmlArtifact
+
+export interface SubWindowBrowserPopoutData {
+  scope: 'agent' | 'topic'
+  sessionId: string
+  pageId: string
+  securityProfile: BrowserPopoutSecurityProfile
+  previewKey?: string
+}
 
 /**
  * Initialization payload for a detached SubWindow.
@@ -21,4 +35,5 @@ export type SubWindowInitData = {
   icon?: string
   type?: TabType
   isPinned?: boolean
+  browserPopout?: SubWindowBrowserPopoutData
 }

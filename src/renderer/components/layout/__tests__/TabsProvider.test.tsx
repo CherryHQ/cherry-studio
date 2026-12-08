@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, useRef } from 'react'
 import type * as ReactI18next from 'react-i18next'
@@ -11,6 +11,8 @@ import { TAB_LIMITS } from '@renderer/services/TabLruManager'
 import type * as RouteTitle from '@renderer/utils/routeTitle'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
+import type { IpcEventName } from '@shared/ipc/schemas/ipcSchemas'
+import type { EventPayload } from '@shared/ipc/types'
 
 let currentLanguage = 'en'
 
@@ -129,7 +131,7 @@ vi.mock('@renderer/hooks/useWindowInitData', () => ({
 }))
 
 import { useCloseConversationTabs, useMainWindowNavigation, useTabsContext } from '@renderer/hooks/tab'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 
 import { migratePinnedTabs, TabsProvider } from '../TabsProvider'
 
@@ -445,6 +447,105 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+})
+
+describe('browser popout fallback tabs', () => {
+  const url = 'https://example.com/'
+  const route = '/app/browser?url=https%3A%2F%2Fexample.com%2F'
+  const topicId = 'closed-topic'
+
+  function renderTabs(initialDefaultTab: Tab | null = HOME_TAB) {
+    pinnedTabsValue = []
+    return renderHook(
+      () => {
+        useMainWindowNavigation()
+        return useTabsContext()
+      },
+      {
+        wrapper: ({ children }) => <TabsProvider initialDefaultTab={initialDefaultTab}>{children}</TabsProvider>
+      }
+    ).result
+  }
+
+  function emit<E extends IpcEventName>(name: E, payload: EventPayload<E>) {
+    const handler = vi.mocked(useIpcOn).mock.calls.findLast(([event]) => event === name)?.[1]
+    if (!handler) throw new Error(`Missing subscription for ${name}`)
+    act(() => handler(payload))
+  }
+
+  function renderAfterClosingSource() {
+    const tabs = renderTabs()
+    act(() => {
+      tabs.current.openTab(`/app/chat?topicId=${topicId}`, { id: 'source' })
+    })
+    act(() => {
+      tabs.current.setActiveTab('home')
+      tabs.current.closeTab('source')
+    })
+    return tabs
+  }
+
+  function redock(focusSource: boolean) {
+    emit('browser.popout.redocked', {
+      scope: 'topic',
+      sessionId: topicId,
+      pageId: 'page-1',
+      url,
+      securityProfile: 'agent-browser',
+      focusSource
+    })
+  }
+
+  it('restores a closed source’s browser in the background and wakes it when selected', () => {
+    const tabs = renderAfterClosingSource()
+
+    redock(false)
+
+    expect(tabs.current.activeTabId).toBe('home')
+    const browser = tabs.current.tabs.find((tab) => tab.url === route)
+    expect(browser).toMatchObject({ isDormant: true })
+
+    act(() => tabs.current.setActiveTab(browser!.id))
+
+    expect(tabs.current.activeTab).toMatchObject({ url: route, isDormant: false })
+  })
+
+  it('activates the restored browser on an explicit re-dock after closing the source', () => {
+    const tabs = renderAfterClosingSource()
+
+    redock(true)
+
+    expect(tabs.current.activeTab).toMatchObject({ url: route, isDormant: false })
+  })
+
+  it('restores a cross-window route in the background when focus is false', () => {
+    const tabs = renderTabs()
+
+    emit('navigation.open_route_requested', { to: route, focus: false })
+
+    expect(tabs.current.activeTabId).toBe('home')
+    expect(tabs.current.tabs.find((tab) => tab.url === route)).toMatchObject({ isDormant: true })
+  })
+
+  it('activates a background open in an empty container and deduplicates it without switching tabs', () => {
+    const tabs = renderTabs(null)
+    expect(tabs.current.tabs).toHaveLength(0)
+
+    act(() => {
+      tabs.current.openTab(route, { id: 'browser', activate: false })
+    })
+    expect(tabs.current.activeTabId).toBe('browser')
+    expect(tabs.current.activeTab?.isDormant).toBe(false)
+
+    act(() => {
+      tabs.current.openTab(HOME_TAB.url, { id: 'home' })
+      tabs.current.updateTab('browser', { isDormant: true })
+      expect(tabs.current.openTab(route, { activate: false })).toBe('browser')
+    })
+
+    expect(tabs.current.activeTabId).toBe('home')
+    expect(tabs.current.tabs.filter((tab) => tab.url === route)).toMatchObject([{ id: 'browser', isDormant: true }])
+  })
 })
 
 describe('TabsProvider', () => {
