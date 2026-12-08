@@ -5655,6 +5655,7 @@
   "settings.mcp.builtinServersDescriptions.fetch": "MCP server for retrieving URL web content",
   "settings.mcp.builtinServersDescriptions.filesystem": "A Node.js server implementing the Model Context Protocol (MCP) for file system operations. Requires configuration of directories allowed for access.",
   "settings.mcp.builtinServersDescriptions.flomo": "Connect to flomo to quickly capture notes and ideas via AI. Requires flomo account authorization.",
+  "settings.mcp.builtinServersDescriptions.floo": "Floo - build and run production web apps with your agent: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP. Sign in through OAuth in your browser, or use a Floo API key.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Automatically install MCP service (beta)",
   "settings.mcp.builtinServersDescriptions.memory": "Persistent memory implementation based on a local knowledge graph. This enables the model to remember user-related information across different conversations. Requires configuring the MEMORY_FILE_PATH environment variable.",
   "settings.mcp.builtinServersDescriptions.no": "No description",
