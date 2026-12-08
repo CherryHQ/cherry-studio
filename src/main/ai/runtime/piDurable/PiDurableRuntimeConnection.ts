@@ -103,6 +103,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return this.context?.id
   }
 
+  get isClosing(): boolean {
+    return this.closing
+  }
+
   readonly retainWhileIdle = true
   readonly retainOnStop = true
   readonly usageCapture = { owner: 'provider-calls' as const }

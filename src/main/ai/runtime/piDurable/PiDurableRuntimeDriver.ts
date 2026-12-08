@@ -257,9 +257,14 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     return rebuilt
   }
 
-  private connectBranch(input: AgentRuntimeConnectInput, context: AgentSessionContextRow) {
+  private async connectBranch(input: AgentRuntimeConnectInput, context: AgentSessionContextRow) {
     const storeId = context.durableStoreId
     if (!storeId) throw new Error('Pi Durable context requires durableStoreId')
+    // A failed release leaves its connection and a stopping owner in the slot; retry it outside
+    // the store queue, since release itself queues there.
+    for (const connection of [...this.slot(storeId).connections.values()]) {
+      if (connection.isClosing) await connection.close()
+    }
     return this.operations.queue(storeId, () => this.open(this.slot(storeId), input, context))
   }
 
@@ -270,6 +275,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     recovery?: DurableRecoveryWork
   ) {
     const existing = slot.connections.get(context.id)
+    if (existing?.isClosing) throw new Error('Durable connection is still closing')
     if (existing) return existing
     const current = contexts.context(context.id)
     if (current.status === 'reclaimable' || !current.durableStoreId) {
