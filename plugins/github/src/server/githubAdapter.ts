@@ -305,9 +305,9 @@ export async function deleteMergedPrHeadBranch(opts: {
   readonly owner: string
   readonly repo: string
   readonly prNumber: number
-  readonly defaultBranch: string | null | undefined
+  readonly defaultBranch?: string | null
   readonly host: string
-  readonly cwd: string
+  readonly cwd?: string
   readonly signal?: AbortSignal
 }): Promise<boolean> {
   const repoSpec = formatRepoSpec({ host: opts.host, owner: opts.owner, repo: opts.repo })
@@ -3088,18 +3088,27 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async mergeRepoPullRequest(owner, repo, number, method, deleteBranch, headRefName, signal) {
+    async mergeRepoPullRequest(owner, repo, number, method, deleteBranch, _headRefName, signal) {
       assertValidOwnerRepo(owner, repo)
       const settings = await getSettings()
       const host = settings.githubHost
+      const repoSpec = formatRepoSpec({ host, owner, repo })
       try {
-        await cli.runGh(['pr', 'merge', String(number), '-R', `${owner}/${repo}`, `--${method}`], {
+        await cli.runGh(['pr', 'merge', String(number), '-R', repoSpec, `--${method}`], {
           host,
           signal,
           timeoutMs: 45_000
         })
-        if (deleteBranch && headRefName) {
-          await deleteRemoteBranchRef(owner, repo, headRefName, host, signal)
+        if (deleteBranch) {
+          await deleteMergedPrHeadBranch({
+            cli,
+            owner,
+            repo,
+            prNumber: number,
+            defaultBranch: null,
+            host,
+            signal
+          })
         }
       } catch (err) {
         mapAdapterError(err, 'Failed to merge pull request')

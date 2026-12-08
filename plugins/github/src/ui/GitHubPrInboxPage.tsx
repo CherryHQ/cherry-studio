@@ -711,7 +711,7 @@ export function GitHubPrInboxPage() {
             repo: activeTab.repo,
             number: activeTab.number,
             method,
-            deleteBranch: deleteBranchOnMerge,
+            deleteBranch: !activeDetail.isCrossRepository && deleteBranchOnMerge,
             headRefName: activeDetail.headRefName
           })
           .then(() => undefined),

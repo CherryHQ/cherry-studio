@@ -167,8 +167,8 @@ export function GitHubPrActionsMenu({
             </DropdownMenuRadioGroup>
 
             <DropdownMenuCheckboxItem
-              checked={deleteBranchOnMerge}
-              disabled={submitting}
+              checked={detail.isCrossRepository ? false : deleteBranchOnMerge}
+              disabled={submitting || detail.isCrossRepository}
               onSelect={(e) => e.preventDefault()}
               onCheckedChange={(checked) => onDeleteBranchChange(Boolean(checked))}
               className="text-xs">
