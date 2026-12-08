@@ -70,7 +70,7 @@ plugins/
 
 | 存储项 | 存储层与键 | 业务语义 |
 | --- | --- | --- |
-| Worktree 与目标分支绑定 | **`ctx.storage.entity`**（`plugin_entity_state`）；`(entityType: 'session', entityId: sessionId, namespace: 'worktree', key: repoKey)` | 不可丢失的会话配置：记录 `workspaceId`、`providerId`、`repoCommonDir`、`primaryRoot`、`worktreePath`、`branchName`、`targetBranch`、`managedByCherry` 及健康状态（`healthy` / `missing` / `invalid`）。新建会话时经 `PluginEntityWriteIntent` 与会话记录在同一 SQLite 事务内原子提交，永久删除会话时自动级联清理。 |
+| Worktree 与目标分支状态 | **`ctx.storage.entity`**（`plugin_entity_state`），作用于 `'workspace_environment'`（`agent.workspace.provisioner`）与 `'session'`（`namespace: 'worktree'`，`key: repoKey`） | 托管 worktree 的供给与身份状态（`repoRoot`、`commonDir`、`branch`、`baseRef`、`branchCreatedByCherry`）保存在 `workspace_environment` 实体（`agent.workspace.provisioner`）上，通过 `PluginEntityWriteIntent` 与环境创建同事务原子写入并在释放时清理；用户选择的 `targetBranch` 覆盖值以及非 worktree Git 绑定保存在会话级 `ctx.storage.entity` 中，并在永久删除会话时自动级联清理。 |
 | 代码托管账号元数据与令牌 | **`ctx.storage.kv`**（`plugin_kv`，键 `account:<providerId>:<host>`）+ **`ctx.secrets`**（`plugin_secret`，键 `token:<providerId>:<host>`） | 不可丢失的登录元数据（`{ authSource: 'gh-cli' | 'oauth-device' | 'pat', login, avatarUrl }`）存 `plugin_kv`，OAuth/PAT 令牌存仅主进程可见的 `plugin_secret`（对齐 Cherry 统一主进程 SQLite 凭据约定，不按表单独用 `safeStorage`）。`gh-cli` 模式按需调用 `gh auth token` 不落库；原始令牌绝不出主进程，也不进日志。 |
 | `TurnVcsSnapshot` | **主进程持久 `Cache`**（LRU 有界，不建 SQLite 表）；键 `(sessionId, repoKey, assistantMessageId)` | 可丢失且受 Git GC 约束的辅助状态：`{ beforeTreeOid, afterTreeOid, headOidBefore, headOidAfter, status, capturedAt }`。无引用松散 tree 对象本就会被 `git gc` 回收，放入持久缓存既支持重启回看又省去建表和迁移；OID 已被 GC 回收时展示“快照已过期”。 |
 | `ChangeReviewState` | **渲染层/主进程持久 `Cache`**（`usePersistCache`，LRU 有界，不建 SQLite 表）；键 `(sessionId, repoKey, scopeKey, filePath)` | 可丢失的 UI 审阅进度：`{ reviewedFingerprint, reviewedAt }`。跨刷新/重启保留，零 SQLite 迁移开销；后续编辑导致指纹失配时自动重置未审。 |
@@ -88,15 +88,15 @@ plugins/
 
 1. **新建会话与真工作区绑定**：
    - Git 仓库工作区中的会话默认运行在 **当前目录**；`plugins/vcs` 注册一个 `worktree` provisioner（[工作区环境](../architecture/2026-12-03-plugin-derived-workspaces.md)），宿主将其作为 **新建 Git Worktree** 提供，分支选项通过 `agentWorkspaceProvisionerOptionsSlot` 收集。
-   - 选择 **新建 Git Worktree** 时，provisioner 按 `origin/HEAD` -> `main`/`master` -> 当前分支顺序推导默认 `targetBranch`，生成新分支建议名（冲突时明确提示或加后缀），并在 `ctx.paths.data/worktrees/<repoHash>/<slug>`（或用户自定义目录）创建 worktree。宿主把该目录注册为仓库工作区下的 `agent_workspace_environment` 记录，并在同一个 SQLite 事务内提交它、会话（`workspace_id` 指向仓库工作区且 `environment_id` 指向该环境）以及 provisioner 状态 `PluginEntityWriteIntent`；提交失败或用户取消时调用 provisioner 的 `rollback`。
+   - 选择 **新建 Git Worktree** 时，provisioner 按 `origin/HEAD` -> `main`/`master` -> 当前分支顺序推导默认 `targetBranch`，生成新分支建议名（冲突时明确提示或加后缀），并在 `ctx.paths.data/worktrees/<repoHash>/<slug>`（或用户自定义目录）创建 worktree。宿主把该目录注册为仓库工作区下的 `agent_workspace_environment` 记录，并在同一个 SQLite 事务内提交它、会话（`workspace_id` 指向仓库工作区且 `environment_id` 指向该环境）以及 provisioner 状态 `PluginEntityWriteIntent`（`workspace_environment` 实体上的 `agent.workspace.provisioner`，保存 `repoRoot`、`commonDir`、`branch`、`baseRef`、`branchCreatedByCherry`）；提交失败或用户取消时调用 provisioner 的 `rollback`。
    - 所有智能体运行时（Pi Durable、Claude Code、Codex、ACP）、文件树、`Changes` 与 `PR` 面板统一作用于该 worktree 目录。
 2. **Target Branch 管理**：
    - 在会话顶栏（`agent.session.header`）、`Changes` 与 `PR` 面板展示可切换的 `targetBranch` 胶囊（如 `feat/auth -> main`）。
-   - 切换后持久化到 `ctx.storage.entity`（`namespace: 'worktree'`，非 worktree Git 会话同样持久化），即时驱动 `vs <targetBranch>` diff、提交列表范围、PR 匹配与 `Create PR` 的默认基准分支。
+   - 托管 worktree 的供给与身份状态（`repoRoot`、`commonDir`、`branch`、`baseRef`、`branchCreatedByCherry`）归属 `workspace_environment` 实体（`agent.workspace.provisioner`），而用户选择的 `targetBranch` 覆盖值（同时涵盖 worktree 与非 worktree Git 会话）以及非 worktree Git 绑定则持久化到会话级 `ctx.storage.entity`（`entityType: 'session'`，`namespace: 'worktree'`），并即时驱动 `vs <targetBranch>` diff、提交列表范围、PR 匹配与 `Create PR` 的默认基准分支。
 3. **健康检查、上下文注入与安全清理**：
    - 会话激活与回合前通过 `git rev-parse --git-common-dir` 与 `--show-toplevel` 复检仓库身份；显式支持 detached HEAD，不将其误判为分支错误。
    - 通过 `agent.context.provide` 在每回合注入精简的分支、`targetBranch`、worktree 路径与冲突状态；若 worktree 被外部删除或损坏，状态标为 `missing`/`invalid` 并注入不可用警告，禁止静默回退到主仓库目录继续写入。
-   - 会话移入回收站时**绝不**删除 worktree。释放工作区环境（永久删除对话框，或批量清理时对无风险 worktree 的扫描）经由 provisioner 的 `release`，它把脏工作区与未推送提交（`ahead > 0`）报告为风险，经用户明确确认后才执行 `git worktree remove`（仅在明确强制确认时传 `--force`）。
+   - 会话移入回收站时**绝不**删除 worktree。释放托管工作区环境（经由永久删除对话框，或经由宿主仅针对未引用且无风险环境的批量清理扫描）通过 provisioner 的 `release` 执行，且仅移除本地 worktree（绝不删除远端分支）：零未提交改动（`dirtyCount === 0`，排除 `node_modules/`/`dist/` 等被 `.gitignore` 忽略的构建产物）且零未推送提交（`ahead === 0`，即已推送至上游/远端或已合并）的干净 worktree 在批量清理扫描中属于无风险，而任何脏工作区或未推送提交（`ahead > 0`）都会报告为风险、在批量清理中保留在磁盘上不释放，且必须经用户明确确认后才执行 `git worktree remove`（仅在明确强制确认时传 `--force`）。
 
 ### 5. 业务逻辑：Per-Turn 快照与 `Changes` 右侧边栏
 
@@ -253,7 +253,7 @@ export interface CodeHostingProvider {
 以下验证所有者为模块职责，非具体个人。所有验收标准在对应实现 PR 落地前均为待验证状态。
 
 - AC1 — `packages/plugin-sdk` 严格保持宿主所有权（`.`、`./server`、`./server/session`、`./server/agent`、`./ui`、`./ui/agent`；开放 `PluginErrorCode`、`define*Hook`、`defineSlot`、`defineProvider` 加 `ctx.getProviders`、`defineServerPlugin`、`defineUiPlugin` 以及宿主桥接的 `/ui` Slot 与 Hooks）；`plugins/vcs` 与 `plugins/code-hosting` 各自持有 `./contract` SPI（`VcsProvider`、`CodeHostingProvider`），位于 `plugins/*` 下，具备独立 `tsconfig`、封闭 `exports`、`.oxlintrc.json` 边界约束（零宿主/深层导入、跨插件导入仅放行 `@cherrystudio/plugin-*/contract`、禁 `exec`/`execSync`、仅两个启动注册白名单文件允许引用具体插件）与边界及 Second-Plugin 防泄漏单测，通信仅经基于 oRPC 的 `plugin.rpc.*`/`plugin.event` 漏斗且零 Zod 运行时进入 Renderer (verification: unit, oxlint, boundary, and renderer tests; owner: plugin host and UI SDK)
-- AC2 — 在新建或已有 Git worktree 中启动智能体会话时，规范校验仓库身份并将新会话的真实工作区绑定到该 worktree，持久化 `(sessionId, repoKey)` 与 `targetBranch`，显式处理 detached HEAD 与外部删除状态，且会话移入回收站时不删除 worktree (verification: real Git fixture, database migration, and Electron tests; owner: VCS service and workspace)
+- AC2 — 在新建或已有 Git worktree 中启动智能体会话时，规范校验仓库身份，将会话的执行目录绑定到 `agent_workspace_environment` 的 worktree 根目录（同时保持 `workspace_id` 指向仓库工作区），在 `workspace_environment` 实体（`agent.workspace.provisioner`）持久化托管 worktree 的供给与身份状态（`repoRoot`、`commonDir`、`branch`、`baseRef`、`branchCreatedByCherry`），并在会话级 `ctx.storage.entity`（`(sessionId, repoKey)`）持久化用户选择的 `targetBranch` 覆盖值与非 worktree Git 绑定，显式处理 detached HEAD 与外部删除状态，且会话移入回收站时不删除 worktree (verification: real Git fixture, database migration, and Electron tests; owner: VCS service and workspace)
 - AC3 — 智能体回合开始与结束时通过 `agent.turn.before`/`after` 与临时 `GIT_INDEX_FILE` 按 `(sessionId, assistantMessageId, repoKey)` 采集 `beforeTreeOid` 与 `afterTreeOid` 存入主进程持久 `Cache`，不改写 `.git/index`、reflog 或提交记录（包含回合中途提交场景），在超时或超大仓库下降级为 `skipped-large` / `failed` 且不阻塞回合 (verification: real Git fixture and runtime hook tests; owner: VCS turn snapshot)
 - AC4 — `Changes` 右侧边栏支持按 `unstaged`、`staged`、`all working`、`vs targetBranch`（merge-base 三点 diff）、单个 `commit` 与 `per turn` 精确筛选，支持文件树与平铺视图切换，并使用 `@pierre/diffs` 渲染文件 diff (verification: renderer and Electron tests; owner: Changes panel)
 - AC5 — 点击快捷 **Reviewed** 按钮按 `(sessionId, repoKey, scopeKey, filePath)` 与 diff 指纹写入持久 `Cache`、更新已审计数及“隐藏已审”/“标记已审并跳下一个”，且文件再次修改后自动失效已审标记 (verification: unit and renderer tests; owner: Changes panel)
@@ -269,5 +269,5 @@ export interface CodeHostingProvider {
 - **大仓与未忽略产物下的回合快照开销**：在含大量未忽略构建目录的大仓中执行临时索引 `git add -A` 可能偏慢或产生松散对象。通过严格 `timeoutMs` 与未跟踪文件数上限（`skipped-large` 降级）、将快照放在流式输出热路径之外并依赖标准 Git GC 缓解。
 - **GitHub OAuth Device Flow Client ID**：RFC 8628 Device Flow 需要注册 GitHub OAuth App Client ID（无需 client secret）。在构建配置写入官方 Client ID 前，`gh` CLI 自动复用与 PAT 可开箱即用，Device Flow 同时支持可配置 Client ID。
 - **GitHub API 频率限制与超大 CI 日志**：多标签页轮询 PR 与时间线可能消耗配额，单次任务日志可达数十 MB。仅在 PR 面板可见激活时轮询，配合 ETag 条件请求与手动刷新，并对下发至渲染层和 Autofix 提示的日志执行尾部截断。
-- **Worktree 生命周期与磁盘占用**：长期创建托管 worktree 可能占用磁盘或被外部删除。会话激活时复检 worktree 健康状态，提供带未提交/未推送安全检查的显式清理，绝不自动删除未合并工作。
+- **Worktree 生命周期与磁盘占用**：长期创建托管 worktree 可能占用磁盘或被外部删除。会话激活时复检 worktree 健康状态，提供带未提交/未推送安全检查的显式清理，仅对未引用且干净的 worktree（`dirtyCount === 0`，排除被 `.gitignore` 忽略的构建产物，且 `ahead === 0`，仅删除本地 worktree 而绝不删除远端分支）允许批量清理扫描，绝不自动删除脏工作或未推送工作。
 - **并发 Git 索引锁冲突**：并发用户/智能体 `git` 命令与后台刷新可能竞争 `.git/index.lock`。快照使用独立临时 `GIT_INDEX_FILE`，只读查询附 `--no-optional-locks`，`VcsService` 对写操作按 `repoCommonDir` 串行排队。
