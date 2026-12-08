@@ -67,7 +67,6 @@ import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
-  DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY,
   LOCAL_MODEL_CAPABILITIES,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
@@ -444,13 +443,6 @@ const ModelCard: FC<ModelCardProps> = ({
     footerStatus = facts.length > 0 && <span className="truncate text-foreground-tertiary">{facts.join(' · ')}</span>
   }
 
-  // The catalog's default chat model is the one first-time users should start with.
-  const featured =
-    id === DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.llm &&
-    !ready &&
-    !notice &&
-    (fit === 'recommended' || fit === 'runnable')
-
   let action: ReactNode = null
   if (notice) {
     const resolve = () => {
@@ -467,7 +459,7 @@ const ModelCard: FC<ModelCardProps> = ({
   } else if (!ready || isChat) {
     action = (
       <Button
-        variant={featured ? 'default' : 'outline'}
+        variant="outline"
         size="sm"
         disabled={status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')}
         onClick={() => void download()}>
