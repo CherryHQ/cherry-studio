@@ -55,10 +55,16 @@ Decided per file part in `prepareChatMessages`
   Locally decoded PNG, JPEG, WebP, and GIF images with a short edge below the
   15 px attachment compatibility target are padded with opaque white before
   the request bytes leave the main process; stored FileEntry and persisted message
-  part bytes remain unchanged. Compliant images and inputs outside the strict
-  decoder, including remote URLs and AVIF/HEIC, pass through unchanged; images
-  that cannot be padded are also sent unchanged. Each decision (valid, rejected or
-  padded) is cached by a SHA-256 digest of the data URL in a bounded 512-entry
+  part bytes remain unchanged. Compliant images and remote URLs pass through
+  unchanged (remote URLs are never fetched or transcoded here). Locally decodable
+  images in a format vision providers reject are re-encoded before the request:
+  BMP always becomes PNG — its pixel offset and channel masks are read from the
+  file header, and a layout that cannot be decoded exactly uses the file failure
+  note instead of a colour-shifted image — while TIFF, AVIF, HEIC and SVG become
+  PNG when the source has alpha and JPEG otherwise. Undecodable bytes fall back to
+  the existing file failure note. Images that cannot be padded are also sent
+  unchanged. Each decision (valid, rejected, padded or transcoded) is cached by a
+  SHA-256 digest of the data URL in a bounded 512-entry
   LRU, so a history image repeated across model calls is decoded only once. This prevents providers such as
   Volcengine Ark from rejecting the whole request and aborting the turn when an
   image edge is below their minimum.
