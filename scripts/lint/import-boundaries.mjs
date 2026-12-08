@@ -888,7 +888,7 @@ export const overrides = [
   {
     files: [
       'src/main/ai/agentSession/childTimelines.ts',
-      'src/main/ai/agentSession/childArchive.ts',
+      'src/main/data/services/agentSessionChildArchive.ts',
       'src/main/ai/agentSession/fork/readHistoryActions.ts',
       'src/main/data/api/handlers/agentSessionMessages.ts',
       'src/main/ai/messages/ProjectionSubscriptions.ts'
