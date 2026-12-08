@@ -126,10 +126,15 @@ export function RemoteConnectionSettings({
     if (enabled || (await save({ mode: 'official', enabled: true }))) await login()
   }
 
-  const relayStatusNode = (() => {
-    if (relayChoice === 'off') {
-      return <span className="text-xs text-muted-foreground">{t('deviceConnections.relay.status.off')}</span>
-    }
+  const relayDescription =
+    relayChoice === 'off'
+      ? t('deviceConnections.relay.status.off')
+      : relayChoice === 'custom' && !isCustomActive
+        ? t('deviceConnections.relay.status.configureCustom')
+        : null
+
+  const relayInlineStatus = (() => {
+    if (relayChoice === 'off') return null
     if (relayChoice === 'official') {
       if (isAccountLoading) {
         return <span className="text-xs text-muted-foreground">{t('common.loading')}</span>
@@ -142,7 +147,7 @@ export function RemoteConnectionSettings({
       }
       if (isOfficialConnected) {
         return (
-          <span className="inline-flex items-center gap-2 text-xs text-success">
+          <span className="inline-flex items-center gap-1.5 text-xs text-success">
             <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-success" />
             {t('deviceConnections.relay.status.connected')}
           </span>
@@ -155,7 +160,7 @@ export function RemoteConnectionSettings({
     }
     if (isCustomConnected) {
       return (
-        <span className="inline-flex items-center gap-2 text-xs text-success">
+        <span className="inline-flex items-center gap-1.5 text-xs text-success">
           <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-success" />
           {t('deviceConnections.relay.status.connectedOrigin', { origin })}
         </span>
@@ -167,16 +172,23 @@ export function RemoteConnectionSettings({
     if (isCustomActive) {
       return <span className="text-xs text-muted-foreground">{t('deviceConnections.relay.status.connecting')}</span>
     }
-    return <span className="text-xs text-muted-foreground">{t('deviceConnections.relay.status.configureCustom')}</span>
+    return null
   })()
 
   return (
     <div className="flex flex-col gap-1">
       <section aria-label={t('deviceConnections.relay.section')}>
-        <SettingRow className="items-start sm:items-center">
+        <SettingRow>
           <div className="min-w-0 flex-1 space-y-1">
-            <FieldLabel htmlFor="device-connection-relay-mode">{t('deviceConnections.relay.section')}</FieldLabel>
-            <div aria-live="polite">{relayStatusNode}</div>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <FieldLabel htmlFor="device-connection-relay-mode">{t('deviceConnections.relay.section')}</FieldLabel>
+              {relayInlineStatus && (
+                <span aria-live="polite" className="min-w-0">
+                  {relayInlineStatus}
+                </span>
+              )}
+            </div>
+            {relayDescription && <p className="text-xs text-muted-foreground">{relayDescription}</p>}
           </div>
           <Select
             value={relayChoice}
@@ -280,36 +292,44 @@ export function RemoteConnectionSettings({
       <SettingDivider />
 
       <section aria-label={t('deviceConnections.lan.title')}>
-        <SettingRow className="items-start sm:items-center">
+        <SettingRow>
           <div className="min-w-0 flex-1 space-y-1">
-            <label
-              htmlFor="device-connection-lan-switch"
-              className="cursor-pointer text-sm font-medium text-foreground">
-              {t('deviceConnections.lan.title')}
-            </label>
-            <div aria-live="polite" className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <label
+                htmlFor="device-connection-lan-switch"
+                className="cursor-pointer text-sm font-medium text-foreground">
+                {t('deviceConnections.lan.title')}
+              </label>
               {isDirectReady ? (
-                discoveryUnavailable ? (
-                  <span className="text-xs text-warning">{t('deviceConnections.discovery.unavailable')}</span>
-                ) : (
-                  <span className="inline-flex items-center gap-2 text-xs text-success">
-                    <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-success" />
-                    {lanStatusAddress
-                      ? t('deviceConnections.lan.status.listeningAddress', { address: lanStatusAddress })
-                      : t('deviceConnections.lan.status.listeningAuto')}
-                  </span>
-                )
+                <span aria-live="polite" className="min-w-0">
+                  {discoveryUnavailable ? (
+                    <span className="text-xs text-warning">{t('deviceConnections.discovery.unavailable')}</span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-success">
+                      <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-success" />
+                      {lanStatusAddress
+                        ? t('deviceConnections.lan.status.listeningAddress', { address: lanStatusAddress })
+                        : t('deviceConnections.lan.status.listeningAuto')}
+                    </span>
+                  )}
+                </span>
               ) : isGatewayAvailable && isLanEnabled ? (
-                <>
+                <span aria-live="polite" className="inline-flex flex-wrap items-center gap-2">
                   <span className="text-xs text-warning">{t('deviceConnections.pairing.requiresRunning')}</span>
-                  <Button size="sm" variant="outline" loading={isLanBusy} onClick={() => onToggleLan(true)}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    loading={isLanBusy}
+                    onClick={() => onToggleLan(true)}>
                     {t('common.retry')}
                   </Button>
-                </>
-              ) : (
-                <span className="text-xs text-muted-foreground">{t('deviceConnections.lan.description')}</span>
-              )}
+                </span>
+              ) : null}
             </div>
+            {!isDirectReady && !(isGatewayAvailable && isLanEnabled) && (
+              <p className="text-xs text-muted-foreground">{t('deviceConnections.lan.description')}</p>
+            )}
           </div>
           <Switch
             id="device-connection-lan-switch"
