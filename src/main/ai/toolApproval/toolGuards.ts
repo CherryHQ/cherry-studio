@@ -42,6 +42,8 @@ export interface ToolGuardContext {
   readonly interaction: ToolGuardInteractionState
   /** Whether a subagent made the call; its caller reads only the subagent's final text. */
   readonly fromSubagent?: boolean
+  /** Whether the connection running this call has a verified Bash sandbox. */
+  readonly sandboxed?: boolean
   /** Live disabled predicate; returns false when no snapshot is bound (canUseTool fails closed). */
   readonly isDisabled: (toolName: string) => boolean
   /**
@@ -104,6 +106,18 @@ export interface ToolGuardDecision {
   effect: 'deny' | 'ask'
   reason: string
   ruleId: string
+}
+
+/** A Bash call that runs inside the connection's verified sandbox. */
+export function runsInSandbox(ctx: Pick<ToolGuardContext, 'toolName' | 'input' | 'sandboxed'>): boolean {
+  const escape = ctx.input?.dangerouslyDisableSandbox
+  // Anything but an absent or literal `false` flag counts as an escape, so a malformed one still asks.
+  return ctx.toolName === 'Bash' && ctx.sandboxed === true && (escape === undefined || escape === false)
+}
+
+/** A Bash call that asks to leave the connection's verified sandbox. */
+export function requestsSandboxEscape(ctx: ToolGuardContext): boolean {
+  return ctx.toolName === 'Bash' && ctx.sandboxed === true && !runsInSandbox(ctx)
 }
 
 function appliesToAgent(rule: ToolGuardRule, ctx: ToolGuardContext): boolean {
