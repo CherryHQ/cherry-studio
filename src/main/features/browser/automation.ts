@@ -7,6 +7,7 @@ import { pressKey, typeText } from './actions/keyboard'
 import { click, hover, scroll } from './actions/mouse'
 import { settleAction } from './actions/settle'
 import type { BrowserController } from './mcp/browserController'
+import { getWebContentsSecurityState } from './native/nativeSecurityAdapter'
 import { BrowserSessionError } from './session/BrowserSessionError'
 import { sanitizeSnapshotUrl } from './snapshot/serializeSnapshot'
 
@@ -66,6 +67,16 @@ export interface BrowserAutomationResult {
   images?: { data: string; mimeType: string }[]
 }
 
+const DANGEROUS_BLOCKED_OPERATIONS = new Set([
+  'evaluate',
+  'click',
+  'type',
+  'pressKey',
+  'selectOption',
+  'handleDialog',
+  'callWebTool'
+])
+
 export async function executeBrowserOperation(
   controller: BrowserController,
   name: string,
@@ -86,6 +97,9 @@ export async function executeBrowserOperation(
     focusInput: target.focusInput
   }
   const session = target.session
+  if (DANGEROUS_BLOCKED_OPERATIONS.has(name) && getWebContentsSecurityState(session.guest).level === 'dangerous') {
+    throw new BrowserSessionError('unsafe_page')
+  }
   if (name === 'evaluate')
     return {
       value: {
@@ -131,6 +145,7 @@ export async function executeBrowserOperation(
       tabId: target.tabId,
       url: sanitizeSnapshotUrl(session.guest.getURL()),
       title: session.guest.getTitle(),
+      securityLevel: getWebContentsSecurityState(session.guest).level,
       ...(session.pendingDialog ? { dialog: session.pendingDialog } : {}),
       ...session.takeEvents(),
       ...controller.takeHostEvents?.(target.tabId)

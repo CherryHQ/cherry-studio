@@ -153,4 +153,58 @@ describe('Browser history persistence', () => {
     browserHistoryService.clear()
     expect(dbh.db.select().from(browserVisitTable).all()).toEqual([])
   })
+
+  it('paginates ascending cursor visits without skipping same-timestamp ties', () => {
+    const idA = browserHistoryService.record({ url: 'https://a.example/', title: 'A', visitedAt: 100 })!
+    const idB = browserHistoryService.record({ url: 'https://b.example/', title: 'B', visitedAt: 100 })!
+    const idC = browserHistoryService.record({ url: 'https://c.example/', title: 'C', visitedAt: 200 })!
+
+    const first = browserHistoryService.listAfterCursor(null, 1)
+    expect(first.hasMore).toBe(true)
+    expect(first.items).toHaveLength(1)
+
+    const second = browserHistoryService.listAfterCursor(
+      { visitedAt: first.items[0].visitedAt, id: first.items[0].id },
+      1
+    )
+    expect(second.hasMore).toBe(true)
+    expect(second.items).toHaveLength(1)
+
+    const third = browserHistoryService.listAfterCursor(
+      { visitedAt: second.items[0].visitedAt, id: second.items[0].id },
+      10
+    )
+    expect(third.hasMore).toBe(false)
+    expect([first.items[0].id, second.items[0].id, ...third.items.map((r) => r.id)]).toEqual(
+      [idA, idB, idC].sort((x, y) => {
+        if (x === idC) return 1
+        if (y === idC) return -1
+        return x.localeCompare(y)
+      })
+    )
+  })
+
+  it('resets migration completion flag on degraded writes and removes URL groups via deleteByUrl', () => {
+    const cache = application.get('CacheService')
+    cache.setPersist('browser.history_migrated', true)
+
+    browserHistoryService.record({
+      url: 'https://degraded.example/a?token=secret#access_token=hidden',
+      title: 'A',
+      visitedAt: 100
+    })
+    expect(cache.getPersist('browser.history_migrated')).toBe(false)
+
+    cache.setPersist('browser.history_migrated', true)
+    expect(
+      browserHistoryService.importVisits([
+        { url: 'https://degraded.example/b', title: 'B', visitedAt: 200, source: 'chrome:Default' }
+      ])
+    ).toBe(1)
+    expect(cache.getPersist('browser.history_migrated')).toBe(false)
+
+    browserHistoryService.record({ url: 'https://keep.example/', title: 'Keep', visitedAt: 300 })
+    expect(browserHistoryService.deleteByUrl('https://degraded.example/a')).toBe(1)
+    expect(list().items.map((row) => row.url)).toEqual(['https://keep.example/', 'https://degraded.example/b'])
+  })
 })

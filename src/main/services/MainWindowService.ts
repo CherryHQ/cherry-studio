@@ -11,6 +11,7 @@ import { MCP_APP_PARTITION_PREFIX } from '@main/ai/mcp/mcpAppResource'
 import { installDevtoolsExtensions } from '@main/core/devtools'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isLinux, isLinuxWayland, isMac, isWin } from '@main/core/platform'
+import { markSelfHardenedSession } from '@main/core/security/selfHardenedSessions'
 import { isAppRendererUrl } from '@main/core/security/validateSender'
 import { focusNativeWindow } from '@main/core/window/nativeWindow'
 import { getTitleBarOverlay, syncTitleBarOverlayWithTheme } from '@main/core/window/titleBarOverlay'
@@ -358,15 +359,27 @@ export class MainWindowService extends BaseService {
   private setupAgentWebviewSessions() {
     this.setupRestrictedWebviewSession(
       getWebviewPartition(WebviewSecurityProfile.AgentBrowser),
-      ({ url, resourceType }) => {
+      (details) => {
+        const { url, resourceType } = details
         if (url === 'about:blank') return true
         const protocol = new URL(url).protocol
         if (resourceType !== 'mainFrame' && ['data:', 'blob:', 'ws:', 'wss:'].includes(protocol)) return true
         normalizeBrowserUrl(url)
-        return true
+        try {
+          return application.get('BrowserSessionService').downloads.shouldAllowBeforeRequest(details)
+        } catch {
+          return true
+        }
       },
       undefined,
-      true
+      true,
+      (details) => {
+        try {
+          return application.get('BrowserSessionService').downloads.shouldAllowHeadersReceived(details)
+        } catch {
+          return true
+        }
+      }
     )
     this.setupRestrictedWebviewSession(
       getWebviewPartition(WebviewSecurityProfile.AgentDevPreview),
@@ -384,7 +397,8 @@ export class MainWindowService extends BaseService {
     partition: string,
     isAllowed: (details: Electron.OnBeforeRequestListenerDetails) => boolean | Promise<boolean>,
     clearPolicy?: () => void,
-    allowDownloads = false
+    allowDownloads = false,
+    onHeadersReceived?: (details: Electron.OnHeadersReceivedListenerDetails) => boolean | Promise<boolean>
   ) {
     const restrictedSession = session.fromPartition(partition)
     const handleWillDownload = (event: Electron.Event) => event.preventDefault()
@@ -412,12 +426,33 @@ export class MainWindowService extends BaseService {
         callback({ cancel: true })
       }
     })
+    if (onHeadersReceived && typeof restrictedSession.webRequest.onHeadersReceived === 'function') {
+      markSelfHardenedSession(restrictedSession)
+      restrictedSession.webRequest.onHeadersReceived({ urls: ['<all_urls>'] }, (details, callback) => {
+        try {
+          const result = onHeadersReceived(details)
+          if (typeof result === 'boolean') {
+            callback({ cancel: !result })
+            return
+          }
+          void result.then(
+            (allowed) => callback({ cancel: !allowed }),
+            () => callback({ cancel: true })
+          )
+        } catch {
+          callback({ cancel: true })
+        }
+      })
+    }
 
     this.registerDisposable(() => {
       restrictedSession.setPermissionCheckHandler(null)
       restrictedSession.setPermissionRequestHandler(null)
       restrictedSession.removeListener('will-download', handleWillDownload)
       restrictedSession.webRequest.onBeforeRequest(null)
+      if (onHeadersReceived && typeof restrictedSession.webRequest.onHeadersReceived === 'function') {
+        restrictedSession.webRequest.onHeadersReceived(null)
+      }
       clearPolicy?.()
     })
   }

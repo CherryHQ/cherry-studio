@@ -84,7 +84,7 @@
     "postinstall": "node scripts/validation/postinstall.mjs",
     "prepare": "git config blame.ignoreRevsFile .git-blame-ignore-revs && node -e \"process.env.CI||require('child_process').execSync('prek install',{stdio:'inherit'})\"",
     "prepare:system-speech": "pnpm --filter @cherrystudio/system-speech prepare:native",
-    "rebuild:electron": "install-electron && electron-rebuild --force --only better-sqlite3",
+    "rebuild:electron": "node scripts/install-electron.mjs && electron-rebuild --force --only better-sqlite3",
     "skills:check": "tsx scripts/skills-check.ts",
     "skills:sync": "tsx scripts/skills-sync.ts",
     "smoke:utility-process": "tsx scripts/utility-process-smoke/run.ts",

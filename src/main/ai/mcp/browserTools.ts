@@ -18,7 +18,11 @@ export const BROWSER_TOOL_NAMES = [
   'handle_dialog',
   'console_messages',
   'network_requests',
-  'execute'
+  'execute',
+  'download',
+  'list_downloads',
+  'cancel_download',
+  'history_search'
 ] as const
 
 export type BrowserToolName = (typeof BROWSER_TOOL_NAMES)[number]

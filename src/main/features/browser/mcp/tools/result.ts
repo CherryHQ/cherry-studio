@@ -1,4 +1,5 @@
 import type { BrowserActionOptions } from '../../BrowserCursor'
+import { getWebContentsSecurityState } from '../../native/nativeSecurityAdapter'
 import { BrowserSessionError } from '../../session/BrowserSessionError'
 import type { GuestSession } from '../../session/GuestSession'
 import { sanitizeSnapshotUrl } from '../../snapshot/serializeSnapshot'
@@ -53,6 +54,7 @@ export async function browserResult(
           tabId,
           url: sanitizeSnapshotUrl(session.guest.isDestroyed() ? '' : session.guest.getURL()),
           title: session.guest.isDestroyed() ? '' : session.guest.getTitle(),
+          securityLevel: getWebContentsSecurityState(session.guest).level,
           ...(session.pendingDialog ? { dialog: session.pendingDialog } : {}),
           ...session.takeEvents(),
           ...controller.takeHostEvents?.(tabId),

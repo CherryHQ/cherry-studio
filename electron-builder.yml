@@ -252,7 +252,8 @@ publish:
   url: https://releases.cherry-ai.com
   useMultipleRangeRequest: false
 electronDownload:
-  mirror: https://npmmirror.com/mirrors/electron/
+  mirror: https://github.com/CherryHQ/electron/releases/download/
+  customDir: v45.2.2-20261217
 beforePack: scripts/packaging/before-pack.js
 afterPack: scripts/packaging/after-pack.js
 afterSign: scripts/packaging/notarize.js
