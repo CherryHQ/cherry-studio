@@ -6009,6 +6009,8 @@
   "settings.models.manage.models_not_listed": "{{count}} model listelenemedi.",
   "settings.models.manage.operation_failed": "Model işlemi başarısız oldu.",
   "settings.models.manage.remove_listed": "Tüm modelleri kaldır",
+  "settings.models.manage.remove_listed_confirm_content": "Bu işlem bu sağlayıcıdan {{count}} modeli kaldırır. Bu modelleri kullanan asistanlar ve ayarlar onları kaybeder. Bu işlem geri alınamaz.",
+  "settings.models.manage.remove_listed_confirm_title": "Tüm modeller kaldırılsın mı?",
   "settings.models.manage.remove_model": "Modeli sil",
   "settings.models.manage.remove_skipped_default_in_use": "{{count}} varsayılan model atlandı",
   "settings.models.manage.remove_whole_group": "Grubu sil",

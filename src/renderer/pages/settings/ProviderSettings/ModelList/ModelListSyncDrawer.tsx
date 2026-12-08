@@ -3,6 +3,7 @@ import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Tooltip } from '@cherrystudio/ui'
+import { popup } from '@renderer/services/popup'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -74,8 +75,25 @@ export default function ModelListSyncDrawer({
     : t('settings.models.manage.add_listed.label')
   const cleanStaleLabel = t('settings.models.manage.clean_stale_models')
 
-  const handleBulkAction = useCallback(() => {
+  const handleBulkAction = useCallback(async () => {
     if (isAllFilteredInProvider) {
+      if (removableFilteredModelIds.length === 0) {
+        return
+      }
+      // Bulk removal is destructive and irreversible: assistants, default models and other settings
+      // that reference these models lose them at once, so confirm with the count first.
+      const confirmed = await popup.confirm({
+        title: t('settings.models.manage.remove_listed_confirm_title'),
+        content: t('settings.models.manage.remove_listed_confirm_content', {
+          count: removableFilteredModelIds.length
+        }),
+        okText: t('settings.models.manage.remove_listed'),
+        okButtonProps: { danger: true },
+        centered: true
+      })
+      if (!confirmed) {
+        return
+      }
       void onRemoveModels(removableFilteredModelIds)
       return
     }
@@ -87,6 +105,7 @@ export default function ModelListSyncDrawer({
     onAddModels,
     onRemoveModels,
     removableFilteredModelIds,
+    t,
     view.filteredModels
   ])
 
@@ -147,7 +166,7 @@ export default function ModelListSyncDrawer({
                 (isAllFilteredInProvider && removableFilteredModelIds.length === 0)
               }
               className={modelSyncClasses.manageTitleActionButton}
-              onClick={handleBulkAction}>
+              onClick={() => void handleBulkAction()}>
               {isAllFilteredInProvider ? <ListMinus className="size-4" /> : <ListPlus className="size-4" />}
               <span>{bulkActionLabel}</span>
             </Button>

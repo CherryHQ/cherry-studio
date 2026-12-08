@@ -6009,6 +6009,8 @@
   "settings.models.manage.models_not_listed": "แสดงรายการ {{count}} โมเดลไม่ได้",
   "settings.models.manage.operation_failed": "ดำเนินการกับโมเดลไม่สำเร็จ",
   "settings.models.manage.remove_listed": "ลบโมเดลทั้งหมด",
+  "settings.models.manage.remove_listed_confirm_content": "การดำเนินการนี้จะลบโมเดล {{count}} รายการออกจากผู้ให้บริการนี้ ผู้ช่วยและการตั้งค่าที่ใช้โมเดลเหล่านี้จะสูญเสียโมเดลดังกล่าว การดำเนินการนี้ไม่สามารถยกเลิกได้",
+  "settings.models.manage.remove_listed_confirm_title": "ลบโมเดลทั้งหมดหรือไม่",
   "settings.models.manage.remove_model": "ลบโมเดล",
   "settings.models.manage.remove_skipped_default_in_use": "ข้าม {{count}} โมเดลเริ่มต้น",
   "settings.models.manage.remove_whole_group": "ลบกลุ่ม",

@@ -6089,6 +6089,8 @@
   "settings.models.manage.models_not_listed": "Не удалось отобразить модели в списке: {{count}}.",
   "settings.models.manage.operation_failed": "Не удалось выполнить операцию с моделью.",
   "settings.models.manage.remove_listed": "Удалить все модели",
+  "settings.models.manage.remove_listed_confirm_content": "У этого поставщика будет удалено моделей: {{count}}. Ассистенты и настройки, использующие эти модели, потеряют их. Это действие нельзя отменить.",
+  "settings.models.manage.remove_listed_confirm_title": "Удалить все модели?",
   "settings.models.manage.remove_model": "Удалить модель",
   "settings.models.manage.remove_skipped_default_in_use": "Пропущено моделей по умолчанию: {{count}}",
   "settings.models.manage.remove_whole_group": "Удалить всю группу",
