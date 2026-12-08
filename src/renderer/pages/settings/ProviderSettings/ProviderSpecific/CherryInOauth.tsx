@@ -46,6 +46,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [isLoadingData, setIsLoadingData] = useState(false)
   const [balanceInfo, setBalanceInfo] = useState<CherryInBalance | null>(null)
+  const [balanceLoadError, setBalanceLoadError] = useState(false)
   const [oauthTokenOverride, setOauthTokenOverride] = useState<boolean | null>(null)
   // `oauth.has_token` returns only a boolean — the access/refresh tokens stay in
   // the main process and never reach the renderer (null = status not loaded yet).
@@ -74,9 +75,12 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
     try {
       const balance = await ipcApi.request('cherryin.get_balance', { apiHost: CHERRYIN_OAUTH_SERVER })
       setBalanceInfo(balance)
+      setBalanceLoadError(false)
     } catch (error) {
       logger.warn('Failed to fetch balance:', error as Error)
-      setBalanceInfo(null)
+      // Keep the last known balance and surface the failure with a retry instead of
+      // silently clearing the card.
+      setBalanceLoadError(true)
     } finally {
       setIsLoadingData(false)
     }
@@ -87,6 +91,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
       void fetchData()
     } else {
       setBalanceInfo(null)
+      setBalanceLoadError(false)
     }
   }, [fetchData, hasOAuthToken])
 
@@ -287,6 +292,19 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
               <div className={cn(oauthCardClasses.inlineBalanceValue, 'text-foreground')}>
                 {isLoadingData && !balanceInfo ? (
                   <Skeleton className={`${oauthCardClasses.balanceValueSkeleton} h-5`} />
+                ) : balanceLoadError ? (
+                  <span className="flex items-center gap-1">
+                    <span className="text-destructive text-sm">{t('settings.provider.oauth.balance_load_failed')}</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t('common.retry')}
+                      className="size-6"
+                      onClick={() => void fetchData()}>
+                      <RefreshCw className="size-3.5" />
+                    </Button>
+                  </span>
                 ) : (
                   formatCurrency(balanceInfo?.balance)
                 )}

@@ -6377,6 +6377,7 @@
   "settings.provider.no_models_for_check": "没有可以被检测的模型（例如对话模型）",
   "settings.provider.not_checked": "未检测",
   "settings.provider.oauth.balance": "余额",
+  "settings.provider.oauth.balance_load_failed": "加载失败",
   "settings.provider.oauth.button": "使用 {{provider}} 账号登录",
   "settings.provider.oauth.cherryIn.logged_in": "已通过 OAuth 登录",
   "settings.provider.oauth.cherryIn.login_button": "CherryIN 授权登录",

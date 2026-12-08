@@ -6457,6 +6457,7 @@
   "settings.provider.no_models_for_check": "Brak dostępnych modeli do sprawdzenia (np. modeli czatu)",
   "settings.provider.not_checked": "Nie sprawdzono",
   "settings.provider.oauth.balance": "Saldo",
+  "settings.provider.oauth.balance_load_failed": "Nie udało się załadować",
   "settings.provider.oauth.button": "Zaloguj się przez {{provider}}",
   "settings.provider.oauth.cherryIn.logged_in": "Zalogowano przez OAuth",
   "settings.provider.oauth.cherryIn.login_button": "Autoryzuj w CherryIN",

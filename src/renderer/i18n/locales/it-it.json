@@ -6377,6 +6377,7 @@
   "settings.provider.no_models_for_check": "Nessun modello disponibile per la verifica (ad es. modelli di conversazione)",
   "settings.provider.not_checked": "Non verificato",
   "settings.provider.oauth.balance": "Saldo",
+  "settings.provider.oauth.balance_load_failed": "Caricamento non riuscito",
   "settings.provider.oauth.button": "Accedi con {{provider}}",
   "settings.provider.oauth.cherryIn.logged_in": "Accesso effettuato tramite OAuth",
   "settings.provider.oauth.cherryIn.login_button": "Autorizza con CherryIN",

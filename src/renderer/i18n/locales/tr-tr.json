@@ -6377,6 +6377,7 @@
   "settings.provider.no_models_for_check": "Kontrol edilebilecek model yok (ör. sohbet modelleri)",
   "settings.provider.not_checked": "Kontrol Edilmedi",
   "settings.provider.oauth.balance": "Bakiye",
+  "settings.provider.oauth.balance_load_failed": "Yüklenemedi",
   "settings.provider.oauth.button": "{{provider}} ile giriş yap",
   "settings.provider.oauth.cherryIn.logged_in": "OAuth üzerinden giriş yapıldı",
   "settings.provider.oauth.cherryIn.login_button": "CherryIN ile yetkilendir",

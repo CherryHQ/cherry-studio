@@ -6377,6 +6377,7 @@
   "settings.provider.no_models_for_check": "Không có mô hình nào khả dụng để kiểm tra (ví dụ: mô hình chat)",
   "settings.provider.not_checked": "Chưa kiểm tra",
   "settings.provider.oauth.balance": "Cân bằng",
+  "settings.provider.oauth.balance_load_failed": "Tải không thành công",
   "settings.provider.oauth.button": "Đăng nhập bằng {{provider}}",
   "settings.provider.oauth.cherryIn.logged_in": "Đã đăng nhập qua OAuth",
   "settings.provider.oauth.cherryIn.login_button": "Ủy quyền với CherryIN",

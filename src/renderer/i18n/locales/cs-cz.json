@@ -6381,6 +6381,7 @@
   "settings.provider.no_models_for_check": "Žádné modely k ověření (např. chatovací modely)",
   "settings.provider.not_checked": "Neověřeno",
   "settings.provider.oauth.balance": "Zůstatek",
+  "settings.provider.oauth.balance_load_failed": "Načtení se nezdařilo",
   "settings.provider.oauth.button": "Přihlásit se přes účet {{provider}}",
   "settings.provider.oauth.cherryIn.logged_in": "Přihlášeno přes OAuth",
   "settings.provider.oauth.cherryIn.login_button": "Autorizovat přes CherryIN",

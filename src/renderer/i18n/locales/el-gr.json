@@ -6377,6 +6377,7 @@
   "settings.provider.no_models_for_check": "Δεν υπάρχουν μοντέλα για έλεγχο (π.χ. μοντέλα συνομιλίας)",
   "settings.provider.not_checked": "Δεν ελέγχεται",
   "settings.provider.oauth.balance": "Υπόλοιπο",
+  "settings.provider.oauth.balance_load_failed": "Αποτυχία φόρτωσης",
   "settings.provider.oauth.button": "Σύνδεση με λογαριασμό {{provider}}",
   "settings.provider.oauth.cherryIn.logged_in": "Σύνδεση μέσω OAuth",
   "settings.provider.oauth.cherryIn.login_button": "Εξουσιοδότηση με CherryIN",

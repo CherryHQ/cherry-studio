@@ -6377,6 +6377,7 @@
   "settings.provider.no_models_for_check": "Aucun modèle détectable (par exemple, modèle de chat)",
   "settings.provider.not_checked": "Non vérifié",
   "settings.provider.oauth.balance": "Solde",
+  "settings.provider.oauth.balance_load_failed": "Échec du chargement",
   "settings.provider.oauth.button": "Se connecter avec {{provider}}",
   "settings.provider.oauth.cherryIn.logged_in": "Connecté via OAuth",
   "settings.provider.oauth.cherryIn.login_button": "Autoriser avec CherryIN",

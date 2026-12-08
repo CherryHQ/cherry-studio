@@ -6381,6 +6381,7 @@
   "settings.provider.no_models_for_check": "Nu există modele disponibile pentru verificare (de ex. modele chat)",
   "settings.provider.not_checked": "Neverificat",
   "settings.provider.oauth.balance": "Sold",
+  "settings.provider.oauth.balance_load_failed": "Încărcarea a eșuat",
   "settings.provider.oauth.button": "Conectare cu {{provider}}",
   "settings.provider.oauth.cherryIn.logged_in": "Conectat prin OAuth",
   "settings.provider.oauth.cherryIn.login_button": "Autorizează cu CherryIN",
