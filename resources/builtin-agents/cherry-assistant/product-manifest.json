@@ -86,6 +86,7 @@
       "/settings/dependencies",
       "/settings/device-connections",
       "/settings/file-processing",
+      "/settings/gen-ui",
       "/settings/general",
       "/settings/labs",
       "/settings/local-agents",

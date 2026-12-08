@@ -13,6 +13,7 @@ import {
   Globe,
   HardDrive,
   Info,
+  LayoutDashboard,
   MonitorSmartphone,
   MousePointer2,
   Package,
@@ -113,6 +114,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/browser',
     titleKey: 'settings.browser.title',
     icon: createElement(Globe),
+    groupKey: BUILTIN_TOOLS_GROUP_KEY
+  },
+  {
+    route: '/settings/gen-ui',
+    titleKey: 'settings.genUi.title',
+    icon: createElement(LayoutDashboard),
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {

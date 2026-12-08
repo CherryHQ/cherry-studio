@@ -203,6 +203,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'chat.default_model_id': string | null
     // target-key-definitions/complex/complex
+    'chat.gen_ui.enabled': boolean
+    // target-key-definitions/complex/complex
     'chat.input.context_usage_format': PreferenceTypes.ContextUsageDisplayFormat
     // target-key-definitions/complex/complex
     'chat.input.newline_shortcut': PreferenceTypes.ComposerShortcut | null
@@ -837,6 +839,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'chat.context_settings.max_messages': null,
     'chat.context_settings.truncate_threshold': 50000,
     'chat.default_model_id': null,
+    'chat.gen_ui.enabled': true,
     'chat.input.context_usage_format': 'compact',
     'chat.input.newline_shortcut': null,
     'chat.input.paste_long_text_as_file': false,

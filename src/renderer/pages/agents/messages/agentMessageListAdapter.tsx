@@ -157,6 +157,7 @@ interface AgentMessageListParams {
   openExternalUrl?: MessageListActions['openExternalUrl']
   previewInputFile?: MessageListActions['previewInputFile']
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
+  sendMessage?: MessageListActions['sendMessage']
   diagnosticReport?: DiagnosticReportConfig
   getMessageSiblings?: MessageListState['getMessageSiblings']
   setActiveBranch?: MessageListActions['setActiveBranch']
@@ -232,6 +233,7 @@ export function useAgentMessageListProviderValue({
   openExternalUrl,
   openDiagnosticReport,
   diagnosticReport,
+  sendMessage,
   deleteMessage,
   getMessageSiblings,
   setActiveBranch,
@@ -691,6 +693,7 @@ export function useAgentMessageListProviderValue({
       openArtifactFile,
       previewInputFile,
       openDiagnosticReport: normalInteractionsEnabled ? openDiagnosticReport : undefined,
+      sendMessage: normalInteractionsEnabled ? sendMessage : undefined,
       openCitationsPanel,
       isAgentToolFlowActive,
       openAgentToolFlow,
@@ -735,6 +738,7 @@ export function useAgentMessageListProviderValue({
       openArtifactFile,
       previewInputFile,
       openDiagnosticReport,
+      sendMessage,
       openBrowserUrl,
       openExternalUrl,
       isAgentToolFlowActive,

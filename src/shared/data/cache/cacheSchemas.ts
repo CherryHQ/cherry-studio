@@ -149,6 +149,8 @@ export type UseCacheSchema = {
   'chat.web_search.searching': boolean
   // Per-topic composer draft. Renderer memory only; app restart discards it.
   'chat.composer_draft.${topicId}': CacheValueTypes.CacheChatComposerDraft
+  // Unsent field values of a render_ui call, keyed by message and tool call. Renderer memory only; restart discards them.
+  'chat.gen_ui.draft.${messageId}.${toolCallId}': Record<string, unknown> | null
   // Message-list scroll position memory, keyed per topic / agent session.
   // `null` = follow the latest message (at bottom or never scrolled).
   'chat.scroll_anchor.${topicId}': CacheValueTypes.ChatScrollAnchor | null
@@ -254,6 +256,7 @@ export const DefaultUseCache: UseCacheSchema = {
     mentionedModelIds: [],
     modelMultiSelectMode: false
   },
+  'chat.gen_ui.draft.${messageId}.${toolCallId}': null,
   'chat.scroll_anchor.${topicId}': null,
   'ui.window.chat.sidebar.width': 275,
   'ui.window.chat.artifact_pane.width': 460,
@@ -667,6 +670,8 @@ export type MainPersistCacheSchema = {
   // windowBoundsTracker is the sole writer and controls which keys appear.
   'window.bounds': Record<string, CacheValueTypes.WindowBoundsState>
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
+  // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
+  'local_agent.subscription_usage.prewarm_agents': Record<string, number>
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
@@ -678,7 +683,8 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'cherryin.models.last_attempt_at': null,
   'internal.persist_probe': 0,
   'window.bounds': {},
-  'local_agent.session_overrides': {}
+  'local_agent.session_overrides': {},
+  'local_agent.subscription_usage.prewarm_agents': {}
 }
 
 // ============================================================================

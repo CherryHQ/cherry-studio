@@ -91,6 +91,7 @@ vi.mock('react-i18next', () => ({
         'settings.provider.title': zhCN['settings.provider.title'],
         'settings.computerUse.title': '电脑操作',
         'settings.browser.title': '浏览器',
+        'settings.genUi.title': '界面组件',
         'settings.tool.websearch.title': '网络搜索',
         'settings.prompts.title': '提示词',
         'settings.quickAssistant.title': '快捷助手',
@@ -270,7 +271,7 @@ describe('SettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/prompts' })
   })
 
-  it('shows the six built-in settings destinations in a secondary menu and preserves their routes', () => {
+  it('shows the seven built-in settings destinations in a secondary menu and preserves their routes', () => {
     locationMock.pathname = '/settings/browser'
     render(<SettingsPage />)
     const menu = within(screen.getByRole('navigation', { name: '内置工具' }))
@@ -278,6 +279,7 @@ describe('SettingsPage', () => {
       ['提示词', '/settings/prompts'],
       ['电脑操作', '/settings/computer-use'],
       ['浏览器', '/settings/browser'],
+      ['界面组件', '/settings/gen-ui'],
       ['网络搜索', '/settings/websearch'],
       ['文档处理', '/settings/file-processing'],
       ['OCR', '/settings/ocr']
