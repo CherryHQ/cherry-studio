@@ -4,6 +4,8 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 
+import type { ReadEntry } from 'tar'
+
 import { application } from '@application'
 import { loggerService } from '@logger'
 
@@ -194,11 +196,21 @@ async function extractPlatformFiles(
     return
   }
   const { extract } = await import('tar')
+  // node-tar refuses a link whose target is itself a link, which is how release archives
+  // chain `lib.dylib -> lib.1.dylib -> lib.1.1.1.dylib`; such links are recreated below.
+  const links: Array<{ name: string; target: string }> = []
   const options = {
     cwd: extractDir,
     strip: platform.tarballPrefix.split('/').filter(Boolean).length,
-    filter: (entryPath: string) =>
-      entryPath.startsWith(platform.tarballPrefix) && wanted.has(entryPath.slice(platform.tarballPrefix.length))
+    filter: (entryPath: string, entry: ReadEntry | fs.Stats) => {
+      const name = entryPath.slice(platform.tarballPrefix.length)
+      if (!entryPath.startsWith(platform.tarballPrefix) || !wanted.has(name)) return false
+      if ('type' in entry && entry.type === 'SymbolicLink') {
+        links.push({ name, target: entry.linkpath ?? '' })
+        return false
+      }
+      return true
+    }
   }
   if (tarballPath.endsWith('.tar.xz')) {
     const { default: xz } = await import('xz-decompress')
@@ -209,6 +221,10 @@ async function extractPlatformFiles(
     })
   } else {
     await extract({ ...options, file: tarballPath })
+  }
+  for (const { name, target } of links) {
+    if (!wanted.has(target)) throw new Error(`tarball link points outside the artifact: ${name} -> ${target}`)
+    await fs.promises.symlink(target, path.join(extractDir, name))
   }
   for (const file of wanted) {
     if (!fs.existsSync(path.join(extractDir, file))) {
