@@ -1,4 +1,4 @@
-import { BookOpen, Brush, Settings2, X } from 'lucide-react'
+import { BookOpen, Settings2 } from 'lucide-react'
 import { type FC, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -375,7 +375,16 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         tokens={tokens}
         managedTokenKinds={couldAddImageFile ? PAINTING_NO_MANAGED_TOKEN_KINDS : PAINTING_MANAGED_TOKEN_KINDS}
         onTokensChange={handleTokensChange}
-        topContent={couldAddImageFile ? <PaintingImageGallery /> : undefined}
+        topContent={
+          couldAddImageFile ? (
+            <PaintingImageGallery
+              maskEditable={maskEditable}
+              hasMask={hasMask}
+              onEditMask={() => setMaskEditorOpen(true)}
+              onClearMask={() => onConfigChange({ maskDataUrl: undefined })}
+            />
+          ) : undefined
+        }
         leadingContent={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
         placeholder={placeholder}
         sendDisabled={
@@ -432,52 +441,6 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
                   onConfigChange={onConfigChange}
                   onGenerateRandomSeed={onGenerateRandomSeed}
                 />
-                {maskEditable && (
-                  <div className="flex items-center">
-                    <Tooltip content={t('paintings.mask.edit')}>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        data-state={hasMask ? 'active' : 'inactive'}
-                        className={cn(
-                          COMPOSER_SELECTOR_BUTTON_CLASS,
-                          iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
-                          hasMask ? 'text-foreground' : 'text-muted-foreground'
-                        )}
-                        aria-label={hasMask ? t('paintings.mask.active') : t('paintings.mask.edit')}
-                        aria-haspopup="dialog"
-                        aria-expanded={maskEditorOpen}
-                        onClick={() => setMaskEditorOpen(true)}>
-                        <span className="relative inline-flex">
-                          <Brush className="size-4" />
-                          {hasMask && (
-                            <span
-                              aria-hidden
-                              className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-primary"
-                            />
-                          )}
-                        </span>
-                        <span className={cn(iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
-                          {hasMask ? t('paintings.mask.active') : t('paintings.mask.edit')}
-                        </span>
-                      </Button>
-                    </Tooltip>
-                    {hasMask && (
-                      <Tooltip content={t('paintings.mask.clear')}>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          className="text-muted-foreground"
-                          aria-label={t('paintings.mask.clear')}
-                          onClick={() => onConfigChange({ maskDataUrl: undefined })}>
-                          <X className="size-3.5" />
-                        </Button>
-                      </Tooltip>
-                    )}
-                  </div>
-                )}
                 <Tooltip content={t('settings.prompts.title')}>
                   <Button
                     ref={(element) => {

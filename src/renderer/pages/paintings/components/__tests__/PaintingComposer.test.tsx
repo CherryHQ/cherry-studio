@@ -43,6 +43,7 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => ({
     captured.surfaceProps = props
     return (
       <div>
+        {props.topContent}
         <textarea
           aria-label="prompt"
           value={props.text}
@@ -105,14 +106,40 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
 
 vi.mock('@renderer/hooks/useModel', () => ({
   useModels: () => ({
-    models: [{ providerId: 'openai', apiModelId: 'gpt-image-1', name: 'GPT Image', type: ['image_gen'] }]
+    models: [
+      { providerId: 'openai', apiModelId: 'gpt-image-1', name: 'GPT Image', type: ['image_gen'] },
+      { providerId: 'gemini', apiModelId: 'gemini-nano-banana-3', name: 'Nano Banana 3', type: ['image_gen'] }
+    ]
   })
 }))
 
 vi.mock('@shared/utils/model', () => ({ isEditImageModel: mockIsEditImageModel }))
 
 vi.mock('../PaintingImageGallery', () => ({
-  PaintingImageGallery: () => <div data-testid="painting-image-gallery" />,
+  PaintingImageGallery: ({
+    maskEditable,
+    hasMask,
+    onEditMask,
+    onClearMask
+  }: {
+    maskEditable?: boolean
+    hasMask?: boolean
+    onEditMask?: () => void
+    onClearMask?: () => void
+  }) => (
+    <div data-testid="painting-image-gallery">
+      {maskEditable && (
+        <button type="button" onClick={onEditMask}>
+          {hasMask ? 'paintings.mask.active' : 'paintings.mask.edit'}
+        </button>
+      )}
+      {maskEditable && hasMask && (
+        <button type="button" onClick={onClearMask}>
+          paintings.mask.clear
+        </button>
+      )}
+    </div>
+  ),
   PaintingImageAddButton: () => <button type="button" data-testid="painting-image-add" />
 }))
 
@@ -610,7 +637,9 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
       onConfigChange
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'paintings.mask.edit' }))
+    const maskButton = screen.getByRole('button', { name: 'paintings.mask.edit' })
+    expect(screen.getByTestId('painting-image-gallery')).toContainElement(maskButton)
+    fireEvent.click(maskButton)
     expect(screen.getByRole('dialog', { name: 'mask editor' })).toHaveAttribute(
       'data-image-url',
       'file:///tmp/base.png'

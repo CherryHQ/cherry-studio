@@ -205,4 +205,51 @@ describe('PaintingMaskEditorDialog', () => {
     expect(onApply).not.toHaveBeenCalled()
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
+
+  it('zooms in and resets the stage transform from toolbar controls', () => {
+    const { container } = renderEditor()
+    loadBaseImage(container)
+
+    const zoomOut = screen.getByRole('button', { name: 'preview.zoom_out' })
+    const zoomIn = screen.getByRole('button', { name: 'preview.zoom_in' })
+    const reset = screen.getByRole('button', { name: 'preview.reset' })
+    const stage = screen.getByTestId('painting-mask-stage')
+
+    expect(zoomOut).toBeDisabled()
+    expect(reset).toBeDisabled()
+    expect(stage.style.transform).toContain('scale(1)')
+
+    fireEvent.click(zoomIn)
+
+    expect(zoomOut).toBeEnabled()
+    expect(reset).toBeEnabled()
+    expect(stage.style.transform).toContain('scale(1.25)')
+
+    fireEvent.click(reset)
+
+    expect(zoomOut).toBeDisabled()
+    expect(reset).toBeDisabled()
+    expect(stage.style.transform).toContain('scale(1)')
+  })
+
+  it('pans without painting while Space is held, then paints normally after release', async () => {
+    const { container, onApply } = renderEditor()
+    const canvas = loadBaseImage(container)
+    const apply = screen.getByRole('button', { name: 'paintings.mask.apply' })
+
+    fireEvent.keyDown(window, { code: 'Space' })
+    firePointer(canvas, 'pointerdown', { clientX: 25, clientY: 25 })
+    firePointer(canvas, 'pointermove', { clientX: 60, clientY: 35 })
+    firePointer(canvas, 'pointerup', { clientX: 60, clientY: 35 })
+    expect(apply).toBeDisabled()
+
+    fireEvent.keyUp(window, { code: 'Space' })
+    paintDot(canvas, 25, 25)
+    expect(apply).toBeEnabled()
+    fireEvent.click(apply)
+
+    const mask = await readPixels(onApply.mock.calls[0][0])
+    expect(mask.at(50, 50)).toEqual(WHITE)
+    expect(mask.at(195, 95)).toEqual(BLACK)
+  })
 })
