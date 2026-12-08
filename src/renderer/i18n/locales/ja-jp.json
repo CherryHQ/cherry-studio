@@ -6010,6 +6010,8 @@
   "settings.models.filter.scroll_left": "モデルタイプを左にスクロール",
   "settings.models.filter.scroll_right": "モデルタイプを右にスクロール",
   "settings.models.list_title": "モデル",
+  "settings.models.manage.add_listed.confirm_content": "このプロバイダーにモデルを{{count}}件追加します。",
+  "settings.models.manage.add_listed.confirm_title": "すべてのモデルを追加しますか？",
   "settings.models.manage.add_listed.label": "すべてのモデルを追加",
   "settings.models.manage.add_partial_failure": "部分的な成功: {{added}}件を追加し、{{failed}}件が失敗しました",
   "settings.models.manage.add_success_enable_failed": "モデルが追加されましたが、プロバイダーを有効化できませんでした。",

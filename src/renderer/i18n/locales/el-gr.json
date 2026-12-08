@@ -6010,6 +6010,8 @@
   "settings.models.filter.scroll_left": "Κύλιση τύπων μοντέλων προς τα αριστερά",
   "settings.models.filter.scroll_right": "Κύλιση τύπων μοντέλων προς τα δεξιά",
   "settings.models.list_title": "Μοντέλα",
+  "settings.models.manage.add_listed.confirm_content": "Θα προστεθούν {{count}} μοντέλα σε αυτόν τον πάροχο.",
+  "settings.models.manage.add_listed.confirm_title": "Προσθήκη όλων των μοντέλων;",
   "settings.models.manage.add_listed.label": "Προσθήκη όλων των μοντέλων",
   "settings.models.manage.add_partial_failure": "Μερική επιτυχία: {{added}} προστέθηκαν, {{failed}} απέτυχαν",
   "settings.models.manage.add_success_enable_failed": "Προστέθηκαν μοντέλα, αλλά ο πάροχος δεν μπόρεσε να ενεργοποιηθεί.",

@@ -6010,6 +6010,8 @@
   "settings.models.filter.scroll_left": "向左滚动模型类型",
   "settings.models.filter.scroll_right": "向右滚动模型类型",
   "settings.models.list_title": "模型",
+  "settings.models.manage.add_listed.confirm_content": "将向此提供商添加 {{count}} 个模型。",
+  "settings.models.manage.add_listed.confirm_title": "添加全部模型？",
   "settings.models.manage.add_listed.label": "添加全部模型",
   "settings.models.manage.add_partial_failure": "部分添加成功:成功 {{added}} 个,失败 {{failed}} 个",
   "settings.models.manage.add_success_enable_failed": "模型已添加，但服务商启用失败。",
