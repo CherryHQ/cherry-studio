@@ -32,6 +32,9 @@ export function useLocalModel(id: LocalModelBundleId) {
     isStatusResolved: snapshot !== undefined,
     percent: snapshot?.percent ?? 0,
     remainingDownloadBytes: snapshot?.remainingDownloadBytes,
+    keptBytes: snapshot?.keptBytes,
+    stage: snapshot?.stage,
+    source: snapshot?.source,
     download,
     cancel,
     remove

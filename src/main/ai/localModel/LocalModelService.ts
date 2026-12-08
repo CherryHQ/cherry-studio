@@ -247,7 +247,15 @@ export class LocalModelService extends BaseService {
     const bundle = getModelBundle(id)
     if (bundle.runtime?.chat && snapshot.status !== 'downloading' && snapshot.status !== 'unsupported') {
       const size = localModelStorageService.chatDownloadSize(bundle)
-      if (size) snapshot = { ...snapshot, remainingDownloadBytes: size.weights + size.archives }
+      if (size) {
+        const totalWeights = bundle.files.reduce((sum, file) => sum + ('sizeBytes' in file ? file.sizeBytes : 0), 0)
+        const keptBytes = snapshot.status === 'ready' ? 0 : totalWeights - size.weights
+        snapshot = {
+          ...snapshot,
+          remainingDownloadBytes: size.weights + size.archives,
+          ...(keptBytes > 0 && { keptBytes })
+        }
+      }
     }
     cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, { ...snapshots, [id]: snapshot })
   }

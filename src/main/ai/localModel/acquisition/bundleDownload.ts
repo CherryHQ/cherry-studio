@@ -17,6 +17,8 @@ export interface BundleDownloadOptions {
   installDir: string
   /** 0–1 across `files`, weighted by {@link BundleFile.weight}. */
   onProgress?: (fraction: number) => void
+  /** Host of each mirror as a file starts fetching from it, including fallbacks. */
+  onSource?: (host: string) => void
 }
 
 /**
@@ -31,7 +33,7 @@ export async function downloadBundleFiles(
   files: readonly BundleFile[],
   options: BundleDownloadOptions
 ): Promise<void> {
-  const { sourceOrder, signal, installDir, onProgress } = options
+  const { sourceOrder, signal, installDir, onProgress, onSource } = options
   const totalWeight = files.reduce((sum, file) => sum + file.weight, 0)
   let doneWeight = 0
 
@@ -45,11 +47,12 @@ export async function downloadBundleFiles(
               .map((source) => resolveModelFileUrl(id, source.repo, source.remoteFile, source.revision))
           )
         : sourceOrder.map((id) => resolveModelFileUrl(id, file.repo, file.remoteFile))
-    await withMirrorFallback(urls, signal, `${bundle.id}/${file.key}`, (url) =>
-      writeBundleFile(file, url, path.join(installDir, file.relPath), signal, (fraction) =>
+    await withMirrorFallback(urls, signal, `${bundle.id}/${file.key}`, (url) => {
+      onSource?.(new URL(url).host)
+      return writeBundleFile(file, url, path.join(installDir, file.relPath), signal, (fraction) =>
         onProgress?.((doneWeight + file.weight * fraction) / totalWeight)
       )
-    )
+    })
     doneWeight += file.weight
     onProgress?.(doneWeight / totalWeight)
   }

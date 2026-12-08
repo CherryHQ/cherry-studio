@@ -6,11 +6,13 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY,
   LOCAL_MODEL_BUNDLE_IDS,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
 
+import { getModelBundle } from '../catalog/catalog'
 import type { InstallState } from '../catalog/types'
 
 const EMBEDDING = 'qwen3-embedding-0.6b'
@@ -24,12 +26,15 @@ vi.mock('../acquisition/llamaAcceleration', () => ({
   llamaBackendState: () => ({ usable: [], fellBackToCpu: false })
 }))
 
-const { scanBundleFiles, isArtifactReady, removeArtifactIfUnused, sweepStaleDownloads } = vi.hoisted(() => ({
-  scanBundleFiles: vi.fn(),
-  isArtifactReady: vi.fn(),
-  removeArtifactIfUnused: vi.fn(),
-  sweepStaleDownloads: vi.fn()
-}))
+const { scanBundleFiles, chatDownloadSize, isArtifactReady, removeArtifactIfUnused, sweepStaleDownloads } = vi.hoisted(
+  () => ({
+    scanBundleFiles: vi.fn(),
+    chatDownloadSize: vi.fn(),
+    isArtifactReady: vi.fn(),
+    removeArtifactIfUnused: vi.fn(),
+    sweepStaleDownloads: vi.fn()
+  })
+)
 
 const { terminateAsrRuntime, terminateOcrRuntime } = vi.hoisted(() => ({
   terminateAsrRuntime: vi.fn(async (after: () => Promise<unknown>) => after()),
@@ -57,6 +62,7 @@ vi.mock('@data/services/KnowledgeBaseService', () => ({
 vi.mock('../installation/LocalModelStorageService', () => ({
   localModelStorageService: {
     scanBundleFiles,
+    chatDownloadSize,
     legacyChatDir: () => null,
     chatRuntimeDir: () => null,
     isArtifactReady,
@@ -204,6 +210,23 @@ describe('status snapshots', () => {
       status: 'not_downloaded',
       percent: 0,
       hintCode: 'missing_shared_runtime'
+    })
+  })
+
+  it('reports the chat model files a resumed download will skip', () => {
+    const chat = DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.llm
+    const totalBytes = getModelBundle(chat).files.reduce(
+      (sum, file) => sum + ('sizeBytes' in file ? file.sizeBytes : 0),
+      0
+    )
+    onDisk({ [chat]: { status: 'incomplete', missingFiles: ['projector.gguf'] } })
+    chatDownloadSize.mockReturnValue({ weights: 1000, archives: 0, extracted: 0 })
+
+    localModelService.refreshStatus(chat)
+
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[chat]).toMatchObject({
+      remainingDownloadBytes: 1000,
+      keptBytes: totalBytes - 1000
     })
   })
 

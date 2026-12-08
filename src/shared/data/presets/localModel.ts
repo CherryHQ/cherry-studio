@@ -22,11 +22,22 @@ export type LocalModelErrorCode = (typeof LOCAL_MODEL_ERROR_CODES)[number]
 export const LOCAL_MODEL_STATUS_HINT_CODES = ['missing_shared_runtime'] as const
 export type LocalModelStatusHintCode = (typeof LOCAL_MODEL_STATUS_HINT_CODES)[number]
 
+/** What a `downloading` attempt is busy with: checking space and sources, fetching the
+ * shared runtime, or fetching the model's own files. */
+export const LOCAL_MODEL_DOWNLOAD_STAGES = ['preparing', 'runtime', 'weights'] as const
+export type LocalModelDownloadStage = (typeof LOCAL_MODEL_DOWNLOAD_STAGES)[number]
+
 /** Main-owned status projected to every renderer window through Shared Cache. */
 export interface LocalModelStatusSnapshot {
   status: LocalModelStatus
   percent: number
   remainingDownloadBytes?: number
+  /** Model files already on disk for a bundle that is not ready; resuming skips them. */
+  keptBytes?: number
+  /** Set only while `downloading`. */
+  stage?: LocalModelDownloadStage
+  /** Host of the mirror serving the model files, once the weights stage has picked one. */
+  source?: string
   errorCode?: LocalModelErrorCode
   hintCode?: LocalModelStatusHintCode
 }
