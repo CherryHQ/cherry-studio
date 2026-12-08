@@ -303,10 +303,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('content_filter') ||
     msg.includes('content_policy') ||
     msg.includes('content_policy_violation') ||
-    /safety(?!_?settings?\b)/.test(msg) ||
-    // Bare `safety_settings` usually names a rejected request field; keep explicit block declarations
-    // while excluding field-path syntax (`safety_settings[0]`, `safety_settings.category`).
-    /\bblocked due to safety_settings\b(?!\[|\.\w)/.test(msg) ||
+    /safety(?![_ ]?settings?\b)/.test(msg) ||
+    // Bare `safety_settings` / `safety settings` usually names a rejected request field;
+    // match only the standalone response-block declaration (with optional request id).
+    /\bresponse was blocked due to safety[_ ]settings\.?(?:$|"\s*[,}]| \(request id:)/m.test(msg) ||
     msg.includes('prohibited_content') ||
     msg.includes('responsible_ai') ||
     msg.includes('output_blocked') ||
