@@ -21,6 +21,7 @@ import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
+import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -1026,6 +1027,29 @@ describe('AgentComposer', () => {
     )
 
     expect(mocks.surfaceProps?.markdownLivePreview).toBe(enabled)
+  })
+
+  it('refreshes the idle placeholder in both language directions with a stable translator', () => {
+    const key = 'agent.input.placeholder'
+    let catalog = enUs
+    mocks.translate = (translationKey) => (translationKey === key ? catalog[key] : translationKey)
+    const props = {
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      sendMessage: mocks.sendMessage,
+      stop: mocks.stop,
+      isStreaming: false
+    }
+    const { rerender } = render(<AgentComposer {...props} />)
+    expect(mocks.surfaceProps?.placeholder).toBe(enUs[key])
+
+    catalog = zhCn
+    rerender(<AgentComposer {...props} />)
+    expect(mocks.surfaceProps?.placeholder).toBe(zhCn[key])
+
+    catalog = enUs
+    rerender(<AgentComposer {...props} />)
+    expect(mocks.surfaceProps?.placeholder).toBe(enUs[key])
   })
 
   it('blocks sending and shows the quota notice while the current model is out of quota', () => {
