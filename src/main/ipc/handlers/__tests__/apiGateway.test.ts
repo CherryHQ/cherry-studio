@@ -5,6 +5,7 @@ import { apiGatewayRequestSchemas } from '@shared/ipc/schemas/apiGateway'
 
 const { apiGatewayService } = vi.hoisted(() => ({
   apiGatewayService: {
+    getRuntimeAddress: vi.fn(),
     start: vi.fn(),
     stop: vi.fn(),
     restart: vi.fn(),
@@ -61,9 +62,22 @@ describe('apiGatewayHandlers', () => {
     )
   })
 
+  it('returns the current runtime address without changing persistent intent', async () => {
+    apiGatewayService.getRuntimeAddress.mockReturnValue({ host: '127.0.0.1', port: 24444 })
+
+    expect(await apiGatewayHandlers['api_gateway.get_runtime_address'](undefined, ctx)).toEqual({
+      host: '127.0.0.1',
+      port: 24444
+    })
+    expect(apiGatewayService.start).not.toHaveBeenCalled()
+  })
+
   it('start returns success when the service starts cleanly', async () => {
-    apiGatewayService.start.mockResolvedValue(undefined)
-    expect(await apiGatewayHandlers['api_gateway.start'](undefined, ctx)).toEqual({ success: true })
+    apiGatewayService.start.mockResolvedValue({ host: '127.0.0.1', port: 24444 })
+    expect(await apiGatewayHandlers['api_gateway.start'](undefined, ctx)).toEqual({
+      success: true,
+      address: { host: '127.0.0.1', port: 24444 }
+    })
   })
 
   it('start turns a service throw into { success: false, error }', async () => {
@@ -76,9 +90,12 @@ describe('apiGatewayHandlers', () => {
 
   it('stop and restart report success', async () => {
     apiGatewayService.stop.mockResolvedValue('stopped')
-    apiGatewayService.restart.mockResolvedValue(undefined)
+    apiGatewayService.restart.mockResolvedValue({ host: '127.0.0.1', port: 24444 })
     expect(await apiGatewayHandlers['api_gateway.stop'](undefined, ctx)).toEqual({ success: true, outcome: 'stopped' })
-    expect(await apiGatewayHandlers['api_gateway.restart'](undefined, ctx)).toEqual({ success: true })
+    expect(await apiGatewayHandlers['api_gateway.restart'](undefined, ctx)).toEqual({
+      success: true,
+      address: { host: '127.0.0.1', port: 24444 }
+    })
   })
 
   it('stop turns a service throw into { success: false, error }', async () => {

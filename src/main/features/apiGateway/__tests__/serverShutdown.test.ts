@@ -27,7 +27,8 @@ vi.mock('@application', async () => {
   const overrides = {
     PreferenceService: {
       // port 0 => OS picks a free port, so tests never collide.
-      get: (key: string) => (key.endsWith('port') ? 0 : '127.0.0.1')
+      get: (key: string) => (key.endsWith('port') ? 0 : '127.0.0.1'),
+      set: vi.fn(async () => undefined)
     },
     McpCatalogService: {
       warmToolsCache: mocks.warmToolsCache,
@@ -279,16 +280,23 @@ describe('ApiGateway listening scope', () => {
     }
   })
 
-  it('releases IPv4 when IPv6 cannot bind the shared port', async () => {
+  it('releases IPv4 when IPv6 cannot bind the shared port and recovers on a free port for public', async () => {
     const occupied = createServer()
     await new Promise<void>((resolve) => occupied.listen({ host: '::1', port: 0, ipv6Only: true }, resolve))
     const port = (occupied.address() as { port: number }).port
-    gateway = new ApiGateway({ host: '127.0.0.1', port })
     try {
-      await expect(gateway.start()).rejects.toMatchObject({ code: 'EADDRINUSE' })
-      expect(gateway.isRunning()).toBe(false)
-      expect(gateway.getHosts()).toEqual([])
+      const internal = new ApiGateway({ host: '127.0.0.1', port }, 'internal')
+      await expect(internal.start()).rejects.toMatchObject({ code: 'EADDRINUSE' })
+      expect(internal.isRunning()).toBe(false)
+      expect(internal.getHosts()).toEqual([])
       expect(await canConnect('127.0.0.1', port)).toBe(false)
+
+      gateway = new ApiGateway({ host: '127.0.0.1', port })
+      const address = await gateway.start()
+      expect(gateway.isRunning()).toBe(true)
+      expect(address.port).not.toBe(port)
+      expect(await canConnect('127.0.0.1', port)).toBe(false)
+      expect(await canConnect('127.0.0.1', address.port)).toBe(true)
     } finally {
       await new Promise<void>((resolve) => occupied.close(() => resolve()))
     }

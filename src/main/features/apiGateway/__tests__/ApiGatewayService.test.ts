@@ -52,6 +52,7 @@ vi.mock('../server', () => ({
       getPort: () => endpoint.port,
       getHost: () => host,
       getHosts: () => (host ? [host, ...(captured.ipv6Listening ? [host === '0.0.0.0' ? '::' : '::1'] : [])] : []),
+      getRuntimeAddress: () => (host ? { host, port: endpoint.port } : null),
       rebind: async (nextHost: string) => {
         host = undefined
         await mockRebind(nextHost)
@@ -594,17 +595,19 @@ describe('ApiGatewayService reconcile', () => {
     expect(service.isActivated).toBe(true)
   })
 
-  it('persists the intent when a start succeeds', async () => {
+  it('persists the intent when a start succeeds and exposes the runtime address', async () => {
     const service = new ApiGatewayService()
     await service._doInit()
+    expect(service.getRuntimeAddress()).toBeNull()
 
     const started = service.start()
     await vi.waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1))
     startResolvers[0]()
-    await started
+    await expect(started).resolves.toEqual({ host: '127.0.0.1', port: 23333 })
 
     expect(service.getCurrentConfig().enabled).toBe(true)
     expect(service.isActivated).toBe(true)
+    expect(service.getRuntimeAddress()).toEqual({ host: '127.0.0.1', port: 23333 })
   })
 
   // A re-bind must not resurrect a gateway another window disabled while the restart was queued:

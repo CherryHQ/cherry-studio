@@ -199,7 +199,11 @@ describe('useConfigPanelController', () => {
 
   describe('DeepSeek Harness selection', () => {
     it('applies the native model before enabling DeepSeek Harness', async () => {
-      const ensureRunning = vi.fn().mockResolvedValue(undefined)
+      const runningProvider = {
+        id: CLI_API_GATEWAY_PROVIDER_ID,
+        endpointConfigs: { 'anthropic-messages': { baseUrl: 'http://127.0.0.1:24444' } }
+      } as Provider
+      const ensureRunning = vi.fn().mockResolvedValue(runningProvider)
       const getApiKey = vi.fn().mockResolvedValue('gateway-key')
       const options = {
         ...baseOptions(),
@@ -230,14 +234,19 @@ describe('useConfigPanelController', () => {
       expect(ensureRunning).toHaveBeenCalled()
       expect(getApiKey).toHaveBeenCalled()
       expect(mocks.writeCliConfigDraft).toHaveBeenCalledWith(
-        expect.objectContaining({ cliTool: CodeCli.DEEPSEEK_HARNESS, modelId: 'deepseek::deepseek-chat' })
+        expect.objectContaining({
+          cliTool: CodeCli.DEEPSEEK_HARNESS,
+          modelId: 'deepseek::deepseek-chat',
+          gateway: { provider: runningProvider, apiKey: 'gateway-key' }
+        })
       )
     })
   })
 
   describe('Antigravity selection', () => {
     it('saves and enables a gateway model without starting it, reading its key, or writing CLI files', async () => {
-      const ensureRunning = vi.fn().mockResolvedValue(undefined)
+      const gatewayProvider = { id: CLI_API_GATEWAY_PROVIDER_ID } as Provider
+      const ensureRunning = vi.fn().mockResolvedValue(gatewayProvider)
       const getApiKey = vi.fn().mockRejectedValue(new Error('key should not be read'))
       const options = {
         ...baseOptions(),

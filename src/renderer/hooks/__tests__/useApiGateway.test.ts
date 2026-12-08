@@ -1,6 +1,6 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const ipcRequestMock = vi.hoisted(() => vi.fn())
@@ -37,5 +37,20 @@ describe('useApiGateway', () => {
     expect(result.current.apiGatewayConfig.enabled).toBe(false)
     // No `running → enabled` inference remains: `enabled` stays false after mount + effects.
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.api_gateway.enabled')).toBe(false)
+  })
+
+  it('returns the bound runtime address after starting', async () => {
+    ipcRequestMock.mockResolvedValue({ success: true, address: { host: '127.0.0.1', port: 24444 } })
+    const { result } = renderHook(() => useApiGateway())
+
+    await expect(act(() => result.current.startApiGateway())).resolves.toEqual({ host: '127.0.0.1', port: 24444 })
+  })
+
+  it('reads the runtime address without issuing a start command', async () => {
+    ipcRequestMock.mockResolvedValue({ host: '127.0.0.1', port: 24444 })
+    const { result } = renderHook(() => useApiGateway())
+
+    await expect(result.current.getApiGatewayRuntimeAddress()).resolves.toEqual({ host: '127.0.0.1', port: 24444 })
+    expect(ipcRequestMock).toHaveBeenCalledWith('api_gateway.get_runtime_address')
   })
 })

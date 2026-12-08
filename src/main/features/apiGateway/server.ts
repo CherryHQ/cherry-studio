@@ -2,6 +2,7 @@ import type { Server as HttpServer } from 'http'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import type { ApiGatewayRuntimeAddress } from '@shared/types/apiGateway'
 
 import { buildApp } from './app'
 import { McpSessionStore } from './McpSessionStore'
@@ -39,33 +40,121 @@ function settledWithin(promise: Promise<unknown>, ms: number): Promise<boolean> 
 export class ApiGateway {
   private readonly servers: NodeServerInfo[] = []
   private boundPort?: number
-  private readonly mcpSessions = new McpSessionStore()
+  private runtimeAddress: ApiGatewayRuntimeAddress | null = null
+  private startPromise: Promise<ApiGatewayRuntimeAddress> | null = null
+  private mcpSessions = new McpSessionStore()
 
   constructor(
     private readonly endpoint?: { host: string; port: number },
     private readonly surface: GatewaySurface = 'public'
   ) {}
 
-  async start(): Promise<void> {
-    if (this.isRunning()) return
+  async start(): Promise<ApiGatewayRuntimeAddress> {
+    if (this.startPromise) return this.startPromise
+    if (this.isRunning()) {
+      logger.warn('Server already running')
+      const address = this.getRuntimeAddress()
+      if (address) return address
+      throw new Error('Unified Gateway runtime address is unavailable')
+    }
+
+    this.startPromise = this.startInternal().finally(() => {
+      this.startPromise = null
+    })
+    return this.startPromise
+  }
+
+  private async startInternal(overrideAddress?: { host: string; port: number }): Promise<ApiGatewayRuntimeAddress> {
     const preferences = application.get('PreferenceService')
-    const port = this.endpoint?.port ?? preferences.get('feature.api_gateway.port')
-    const host = this.endpoint?.host ?? preferences.get('feature.api_gateway.host')
+    const configuredPort = preferences.get('feature.api_gateway.port')
+    const configuredHost = preferences.get('feature.api_gateway.host')
+    const host = overrideAddress?.host ?? this.endpoint?.host ?? configuredHost
+    const port = overrideAddress?.port ?? this.endpoint?.port ?? configuredPort
+
+    try {
+      const boundPort = await this.bindDualStack(host, port)
+      const retryAddress = await this.retryWithCurrentConfigIfChanged(
+        { host: configuredHost, port: configuredPort },
+        host,
+        'startup'
+      )
+      if (retryAddress) return retryAddress
+      const runtimeAddress = this.setRuntimeAddress(host, boundPort)
+      logger.info('API server started', { hosts: this.getHosts(), port: boundPort })
+      return runtimeAddress
+    } catch (error) {
+      if (this.surface !== 'public' || !this.isAddressInUseError(error) || port === 0) throw error
+
+      logger.warn('Configured API gateway port is occupied; selecting an available port', { host, port })
+      const fallbackPort = await this.bindDualStack(host, 0)
+      const retryAddress = await this.retryWithCurrentConfigIfChanged(
+        { host: configuredHost, port: configuredPort },
+        host,
+        'fallback'
+      )
+      if (retryAddress) return retryAddress
+
+      try {
+        await preferences.set('feature.api_gateway.port', fallbackPort)
+      } catch (persistError) {
+        await this.stop()
+        throw persistError
+      }
+      logger.info('API gateway port updated after conflict', { host, previousPort: port, port: fallbackPort })
+      return this.setRuntimeAddress(host, fallbackPort)
+    }
+  }
+
+  private async bindDualStack(host: string, port: number): Promise<number> {
     try {
       await this.listen(host, port)
-      this.boundPort = this.getPort()
+      const boundPort = this.getPort()
+      this.boundPort = boundPort
       try {
-        await this.listen(host === '0.0.0.0' ? '::' : '::1', this.boundPort)
+        await this.listen(host === '0.0.0.0' ? '::' : '::1', boundPort)
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
         if (code !== 'EAFNOSUPPORT' && code !== 'EADDRNOTAVAIL') throw error
         logger.info('IPv6 unavailable; listening on IPv4 only', { code })
       }
-      logger.info('API server started', { hosts: this.getHosts(), port: this.boundPort })
+      return boundPort
     } catch (error) {
       await this.stop()
       throw error
     }
+  }
+
+  private async retryWithCurrentConfigIfChanged(
+    previousConfigured: { host: string; port: number },
+    activeHost: string,
+    phase: 'startup' | 'fallback'
+  ): Promise<ApiGatewayRuntimeAddress | null> {
+    if (this.surface !== 'public') return null
+    const preferences = application.get('PreferenceService')
+    const currentPort = preferences.get('feature.api_gateway.port')
+    const currentHost = preferences.get('feature.api_gateway.host')
+    const hostChanged = this.endpoint === undefined && currentHost !== previousConfigured.host
+    const portChanged = currentPort !== previousConfigured.port
+    if (!hostChanged && !portChanged) return null
+
+    const nextHost = this.endpoint === undefined ? currentHost : activeHost
+    const nextPort = currentPort
+    logger.info(`API gateway config changed during ${phase}; retrying with the latest address`, {
+      host: nextHost,
+      port: nextPort
+    })
+    await this.stop()
+    this.mcpSessions = new McpSessionStore()
+    return this.startInternal({ host: nextHost, port: nextPort })
+  }
+
+  private setRuntimeAddress(host: string, port: number): ApiGatewayRuntimeAddress {
+    this.runtimeAddress = { host, port }
+    return { ...this.runtimeAddress }
+  }
+
+  private isAddressInUseError(error: unknown): boolean {
+    return error instanceof Error && 'code' in error && error.code === 'EADDRINUSE'
   }
 
   private async listen(host: string, port: number): Promise<void> {
@@ -136,6 +225,7 @@ export class ApiGateway {
     releaseListeners()
     try {
       await bindListeners(host)
+      this.setRuntimeAddress(host, port)
     } catch (error) {
       releaseListeners()
       try {
@@ -144,6 +234,8 @@ export class ApiGateway {
         releaseListeners()
         logger.warn('Failed to restore API Gateway listeners', restoreError as Error)
         this.servers.length = 0
+        this.boundPort = undefined
+        this.runtimeAddress = null
       }
       throw error
     }
@@ -164,6 +256,8 @@ export class ApiGateway {
       await Promise.all(this.servers.map((server) => this.closeHttpServer(server)))
     } finally {
       this.servers.length = 0
+      this.boundPort = undefined
+      this.runtimeAddress = null
       logger.info('API server stopped')
     }
   }
@@ -198,5 +292,9 @@ export class ApiGateway {
     const address = this.servers[0]?.raw.node.server.address()
     if (!address || typeof address === 'string') throw new Error('Unified Gateway is not listening on a TCP port')
     return address.port
+  }
+
+  getRuntimeAddress(): ApiGatewayRuntimeAddress | null {
+    return this.runtimeAddress ? { ...this.runtimeAddress } : null
   }
 }

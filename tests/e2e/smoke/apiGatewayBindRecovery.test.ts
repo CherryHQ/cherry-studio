@@ -58,28 +58,18 @@ test('Unified Gateway recovers from an occupied port through Settings', async ({
     })
     await start.click({ timeout: 60_000 })
 
-    const refusal = notifications.getByText(/EADDRINUSE/)
-    await expect(refusal).toBeVisible({ timeout: 60_000 })
-    for (const text of ['127.0.0.1', String(occupiedPort)]) {
-      await expect(refusal).toContainText(text)
-    }
-    await expect(stopped).toBeVisible()
-    await page.screenshot({ path: testInfo.outputPath('occupied-port.png') })
-
-    const available = createServer().listen(0, '127.0.0.1')
-    await once(available, 'listening')
-    const availablePort = (available.address() as AddressInfo).port
-    await new Promise<void>((resolve, reject) => available.close((error) => (error ? reject(error) : resolve())))
-    await port.fill(String(availablePort), { timeout: 60_000 })
-    await port.blur({ timeout: 60_000 })
-    await expect(panel.getByText(`http://127.0.0.1:${availablePort}/v1/chat/completions`, { exact: true })).toBeVisible(
+    await expect(notifications).toContainText('Unified Gateway started successfully', { timeout: 60_000 })
+    await expect(running).toBeVisible({ timeout: 60_000 })
+    await expect(port).not.toHaveValue(String(occupiedPort), { timeout: 60_000 })
+    const recoveredPort = Number(await port.inputValue())
+    expect(recoveredPort).toBeGreaterThan(0)
+    expect(recoveredPort).not.toBe(occupiedPort)
+    await expect(panel.getByText(`http://127.0.0.1:${recoveredPort}/v1/chat/completions`, { exact: true })).toBeVisible(
       {
         timeout: 60_000
       }
     )
-    await start.click({ timeout: 60_000 })
-    await expect(notifications).toContainText('Unified Gateway started successfully', { timeout: 60_000 })
-    await expect(running).toBeVisible({ timeout: 60_000 })
+    expect(occupied.listening).toBe(true)
     await page.screenshot({ path: testInfo.outputPath('recovered-port.png') })
   } finally {
     await new Promise<void>((resolve, reject) => occupied.close((error) => (error ? reject(error) : resolve())))

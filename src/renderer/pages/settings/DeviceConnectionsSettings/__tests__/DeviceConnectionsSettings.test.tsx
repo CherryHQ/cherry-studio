@@ -811,7 +811,7 @@ describe('DeviceConnectionsSettings', () => {
       apiGatewayRunning: false,
       startApiGateway: async () => {
         listening = started
-        return started
+        return started ? { host: '127.0.0.1', port: 23333 } : null
       }
     })
     requestMock.mockImplementation(async (name) => {

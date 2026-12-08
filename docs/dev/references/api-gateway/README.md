@@ -280,9 +280,9 @@ The gateway listens on `127.0.0.1` and `::1` by default at its configured port (
 `23333`). Allowing network access rebinds to all IPv4 / IPv6 interfaces (`0.0.0.0` and `::`).
 Two explicit listeners share that port and the MCP session store; the IPv6 socket uses `ipv6Only: true`.
 If IPv6 is unavailable, IPv4 remains usable and only its addresses are advertised.
-A port conflict fails startup and releases both listeners. Local HTTP and remote WebSocket clients share the port. Rebinding only
+An occupied configured public port (`EADDRINUSE`) releases any partial listener, retries on an OS-assigned available port, and persists the new port; other bind failures (such as `EACCES`) fail startup and release both listeners without changing the configured port. Local HTTP and remote WebSocket clients share the port. Rebinding only
 releases the listening handles; existing local streams and MCP sessions continue.
-An OS-refused bind (`EACCES` from `listen`) on the internal loopback gateway triggers up to two automatic retries, each with a fresh server and an OS-assigned port. Concurrent internal consumers share the same three-attempt budget. Failed starts release their listeners before retrying; exhaustion reports the final failed address/port and allows a later request to try again. Other errors are not retried automatically. The public gateway reports recovery guidance and keeps its configured port; change the port in Settings and click Start to retry.
+An OS-refused bind (`EACCES` from `listen`) on the internal loopback gateway triggers up to two automatic retries, each with a fresh server and an OS-assigned port. Concurrent internal consumers share the same three-attempt budget. Failed starts release their listeners before retrying; exhaustion reports the final failed address/port and allows a later request to try again. Other errors are not retried automatically. For `EACCES` on the public gateway, it reports recovery guidance and keeps its configured port; change the port in Settings and click Start to retry.
 Device pairing and LAN model API sharing have separate controls. Either can
 widen the listener, and disabling one leaves the other available. When both
 are off, the listener returns to loopback.
@@ -525,17 +525,19 @@ sharing intent. An explicit restart retains both network settings.
 `feature.api_gateway.endpoint`, cleared when stopped. The panel uses that endpoint while running
 and the configured host and port while stopped. **Main is authoritative**;
 the renderer reads it reactively with `useSharedCacheValue('feature.api_gateway.running')`.
-There is deliberately **no status/config pull IPC** — pulling running state or
-config over IPC would be an anti-pattern, since running lives in the shared
-cache and config lives in the Preference subsystem.
+There is deliberately **no general status/config pull IPC** — running state
+lives in the shared cache and config lives in the Preference subsystem. The
+only runtime lookup is `api_gateway.get_runtime_address`, used when a consumer
+needs the actual listener address after a port-conflict fallback.
 
 ### IpcApi commands and discovery
 
 | Route | Result | Handler |
 |---|---|---|
-| `api_gateway.start` | `{ success } \| { success:false, error }` | `ApiGatewayService.start()` |
+| `api_gateway.get_runtime_address` | `{ host, port } \| null` | `ApiGatewayService.getRuntimeAddress()` |
+| `api_gateway.start` | success includes `address: { host, port }` | `ApiGatewayService.start()` |
 | `api_gateway.stop` | success includes `outcome: 'stopped'` | `ApiGatewayService.stop()` |
-| `api_gateway.restart` | `{ success } \| { success:false, error }` | `ApiGatewayService.restart()` |
+| `api_gateway.restart` | success includes `address: { host, port }` | `ApiGatewayService.restart()` |
 | `api_gateway.lan.set_enabled` | `void`; failures use the standard IpcApi error channel | `ApiGatewayService.setLanEnabled(enabled)` |
 | `api_gateway.lan_http.set_enabled` | open or close LAN model API sharing | `ApiGatewayService.setLanHttpEnabled(enabled)` |
 | `api_gateway.lan_http.addresses` | reachable-interface URLs for the currently bound port | `ApiGatewayService.getLanHttpAddresses()` |

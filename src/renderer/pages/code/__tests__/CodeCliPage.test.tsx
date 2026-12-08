@@ -28,6 +28,7 @@ vi.mock('@renderer/hooks/useApiGateway', () => ({
   useApiGateway: () => ({
     apiGatewayConfig: { host: '127.0.0.1', port: 23333, apiKey: null },
     apiGatewayRunning: false,
+    getApiGatewayRuntimeAddress: vi.fn(),
     startApiGateway: vi.fn()
   })
 }))

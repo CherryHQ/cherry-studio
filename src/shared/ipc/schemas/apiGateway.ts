@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
 import { directEndpointSchema, relayEndpointSchema, remoteCapabilitiesSchema } from '@cherrystudio/remote-protocol'
-import type { ApiGatewayStatusResult, ApiGatewayStopResult } from '@shared/types/apiGateway'
+import type { ApiGatewayRuntimeAddress, ApiGatewayStatusResult, ApiGatewayStopResult } from '@shared/types/apiGateway'
 
 import { defineRoute } from '../define'
 
@@ -9,8 +9,16 @@ import { defineRoute } from '../define'
  * Start/stop/restart retain their legacy status results; pairing uses the standard IpcApi error channel.
  * Running state and config remain on their data-layer channels.
  */
+const runtimeAddressSchema: z.ZodType<ApiGatewayRuntimeAddress> = z.object({
+  host: z.string(),
+  port: z.number().int().min(0).max(65535)
+})
+
 const statusResultSchema: z.ZodType<ApiGatewayStatusResult> = z.union([
-  z.object({ success: z.literal(true) }),
+  z.object({
+    success: z.literal(true),
+    address: runtimeAddressSchema
+  }),
   z.object({ success: z.literal(false), error: z.string() })
 ])
 
@@ -22,6 +30,7 @@ const stopResultSchema: z.ZodType<ApiGatewayStopResult> = z.union([
 const addressOptionsSchema = z.array(z.object({ address: z.string(), interfaceName: z.string() }))
 
 export const apiGatewayRequestSchemas = {
+  'api_gateway.get_runtime_address': defineRoute({ input: z.void(), output: runtimeAddressSchema.nullable() }),
   'api_gateway.start': defineRoute({ input: z.void(), output: statusResultSchema }),
   'api_gateway.stop': defineRoute({ input: z.void(), output: stopResultSchema }),
   'api_gateway.restart': defineRoute({ input: z.void(), output: statusResultSchema }),

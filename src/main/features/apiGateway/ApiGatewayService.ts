@@ -17,7 +17,7 @@ import type { ServiceTierSelection } from '@shared/data/types/model'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import type { OutputFor } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import type { ApiGatewayConfig, ApiGatewayStopOutcome } from '@shared/types/apiGateway'
+import type { ApiGatewayConfig, ApiGatewayRuntimeAddress, ApiGatewayStopOutcome } from '@shared/types/apiGateway'
 import { gatewayClientOrigin, INTERNAL_CREDENTIAL_PREFIX } from '@shared/utils/apiGateway'
 import { REDACTED } from '@shared/utils/redaction'
 
@@ -250,7 +250,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
     await this.converge(enabled)
   }
 
-  async start(): Promise<void> {
+  async start(): Promise<ApiGatewayRuntimeAddress> {
     await this.applyIntent(true)
     if (!this.isActivated || !this.isRunning()) {
       const error = this.failureError('Failed to start Unified Gateway')
@@ -258,6 +258,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
       throw error
     }
     logger.info('API Gateway started successfully')
+    return this.requireRuntimeAddress()
   }
 
   async stop(): Promise<ApiGatewayStopOutcome> {
@@ -271,7 +272,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
     return 'stopped'
   }
 
-  async restart(): Promise<void> {
+  async restart(): Promise<ApiGatewayRuntimeAddress> {
     // Re-create the server (e.g. to apply a new host/port) as a stop→start through the same single
     // reconciler. A re-bind is not an intent change, so the persisted preference is left alone.
     await this.converge(false)
@@ -289,6 +290,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
       throw error
     }
     logger.info('API Gateway restarted successfully')
+    return this.requireRuntimeAddress()
   }
 
   /** Surface the reconciler's most recent transition error to an IPC caller, or a generic fallback. */
@@ -299,6 +301,16 @@ export class ApiGatewayService extends BaseService implements Activatable {
 
   isRunning(): boolean {
     return this.apiGateway?.isRunning() ?? false
+  }
+
+  getRuntimeAddress(): ApiGatewayRuntimeAddress | null {
+    return this.apiGateway?.isRunning() ? this.apiGateway.getRuntimeAddress() : null
+  }
+
+  private requireRuntimeAddress(): ApiGatewayRuntimeAddress {
+    const address = this.getRuntimeAddress()
+    if (!address) throw new Error('Unified Gateway runtime address is unavailable')
+    return address
   }
 
   async setLanEnabled(enabled: boolean): Promise<void> {

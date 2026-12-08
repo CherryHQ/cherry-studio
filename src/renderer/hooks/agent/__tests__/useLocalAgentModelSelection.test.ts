@@ -9,16 +9,18 @@ import { ipcApi } from '@renderer/ipc'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { createUniqueModelId } from '@shared/data/types/model'
+import type { ApiGatewayRuntimeAddress } from '@shared/types/apiGateway'
 import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { useLocalAgentModelSelection } from '../useLocalAgentModelSelection'
 
-const gatewayState = vi.hoisted(() => ({ start: vi.fn<() => Promise<boolean>>() }))
+const gatewayState = vi.hoisted(() => ({ start: vi.fn<() => Promise<ApiGatewayRuntimeAddress | null>>() }))
 vi.mock('@renderer/hooks/useApiGateway', () => ({
   useApiGateway: () => ({
     apiGatewayConfig: { host: '127.0.0.1', port: 23333, apiKey: null },
     apiGatewayRunning: false,
+    getApiGatewayRuntimeAddress: vi.fn(),
     startApiGateway: gatewayState.start
   })
 }))
@@ -54,7 +56,7 @@ let disk: Map<CliConfigTarget, string>
 afterEach(() => vi.unstubAllGlobals())
 beforeEach(() => {
   vi.stubGlobal('__APP_EDITION__', 'global')
-  gatewayState.start.mockResolvedValue(true)
+  gatewayState.start.mockResolvedValue({ host: '127.0.0.1', port: 23333 })
   vi.stubGlobal('api', { preference: { get: vi.fn().mockResolvedValue('gateway-secret') } })
   disk = new Map([['pi-settings', '{"theme":"dark"}']])
   MockUseDataApiUtils.mockQueryData('/providers', [provider] as never)
