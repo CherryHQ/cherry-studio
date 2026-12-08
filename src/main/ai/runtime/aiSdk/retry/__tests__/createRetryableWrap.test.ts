@@ -1,5 +1,10 @@
 import { createOpenAI } from '@ai-sdk/openai'
-import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
+import type {
+  LanguageModelV3,
+  LanguageModelV3CallOptions,
+  LanguageModelV3Prompt,
+  SharedV3ProviderOptions
+} from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, generateText, type ModelMessage, wrapLanguageModel } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
@@ -952,4 +957,176 @@ describe('createRetryableWrap', () => {
       ])
     }
   )
+
+  function continuationMismatch(): APICallError {
+    return new APICallError({
+      message: 'Tool continuation mismatch or expired',
+      url: 'https://api.test/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 409,
+      responseBody: JSON.stringify({ error: { message: 'Tool continuation mismatch or expired' } }),
+      isRetryable: true
+    })
+  }
+
+  /** A tool continuation whose assistant tool call carries (or does not carry) a Gemini thought signature. */
+  function signedContinuation(
+    signature?: 'google.thoughtSignature' | 'extra_content.google.thought_signature'
+  ): LanguageModelV3Prompt {
+    const opaque: SharedV3ProviderOptions =
+      signature === 'google.thoughtSignature'
+        ? { google: { thoughtSignature: 'tool-signature' } }
+        : signature
+          ? { openaiCompatible: { extra_content: { google: { thought_signature: 'tool-signature' } } } }
+          : {}
+    return [
+      { role: 'user', content: [{ type: 'text', text: 'Look up cedar' }] },
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'lookup-1',
+            toolName: 'lookup',
+            input: {},
+            providerOptions: { cherry: { replayRouteId: 'primary', replayBinding: 'opaque-state' }, ...opaque }
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        content: [
+          { type: 'tool-result', toolCallId: 'lookup-1', toolName: 'lookup', output: { type: 'text', value: 'Cedar' } }
+        ]
+      }
+    ]
+  }
+
+  /** The assistant tool call of `signedContinuation`, narrowed for assertions. */
+  function toolCallOf(params: LanguageModelV3CallOptions) {
+    const message = params.prompt[1]
+    if (message.role !== 'assistant') throw new Error('expected the assistant tool call')
+    const part = message.content[0]
+    if (part.type !== 'tool-call') throw new Error('expected a tool call')
+    return part
+  }
+
+  it.each(['google.thoughtSignature', 'extra_content.google.thought_signature'] as const)(
+    'resends a 409 tool continuation mismatch once over the full history without %s',
+    async (signature) => {
+      const calls: LanguageModelV3CallOptions[] = []
+      const generate = vi.fn(async (params: LanguageModelV3CallOptions) => {
+        calls.push(params)
+        if (calls.length === 1) {
+          throw signature === 'extra_content.google.thought_signature'
+            ? new APICallError({
+                message: 'http 409',
+                url: 'https://api.test/v1/chat/completions',
+                requestBodyValues: {},
+                statusCode: 409,
+                responseBody: 'TOOL CONTINUATION MISMATCH OR EXPIRED',
+                isRetryable: true
+              })
+            : continuationMismatch()
+        }
+        return okResult
+      })
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ maxAttempts: 3 }),
+        requestRepairRetries: 3
+      })!
+
+      await expect(
+        wrap(makeFakeLanguageModel('primary', generate)).doGenerate({
+          prompt: signedContinuation(signature),
+          providerOptions: {
+            google: { continuationToken: 'resume', thinkingConfig: { thinkingLevel: 'medium' } },
+            vertex: { continuationToken: 'resume' }
+          }
+        })
+      ).resolves.toBe(okResult)
+
+      expect(generate).toHaveBeenCalledTimes(2)
+      const [first, second] = calls.map(toolCallOf)
+      expect(JSON.stringify(first.providerOptions)).toContain('tool-signature')
+      expect(JSON.stringify(second.providerOptions)).not.toContain('tool-signature')
+      expect(second).toMatchObject({ type: 'tool-call', toolCallId: 'lookup-1', toolName: 'lookup', input: {} })
+      expect(calls[1].prompt).toHaveLength(3)
+      expect(calls[1].prompt[0]).toEqual(calls[0].prompt[0])
+      expect(calls[1].prompt[2]).toEqual(calls[0].prompt[2])
+      expect(calls[0].providerOptions?.google?.continuationToken).toBe('resume')
+      expect(calls[1].providerOptions?.google).toEqual({ thinkingConfig: { thinkingLevel: 'medium' } })
+      expect(calls[1].providerOptions?.vertex).toEqual({})
+      expect(JSON.stringify(calls[1].providerOptions)).not.toContain('continuationToken')
+      expect(calls[1].providerOptions?.cherry).toMatchObject({ omitReplayOpaqueState: true })
+    }
+  )
+
+  it('fails after exactly two calls when the resent history is rejected again', async () => {
+    vi.useFakeTimers()
+    try {
+      const failure = continuationMismatch()
+      const generate = vi.fn().mockRejectedValue(failure)
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ maxAttempts: 3 }),
+        requestRepairRetries: 3
+      })!
+      const pending = Promise.resolve(
+        wrap(makeFakeLanguageModel('primary', generate)).doGenerate({
+          prompt: signedContinuation('google.thoughtSignature')
+        })
+      ).catch((caught: unknown) => caught)
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      expect(await pending).toMatchObject({ lastError: failure, errors: [failure, failure] })
+      expect(generate).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not resend a tool continuation mismatch when the history carries no strippable opaque state', async () => {
+    const failure = continuationMismatch()
+    const generate = vi.fn().mockRejectedValue(failure)
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ maxAttempts: 3 }),
+      requestRepairRetries: 3
+    })!
+
+    await expect(
+      wrap(makeFakeLanguageModel('primary', generate)).doGenerate({ prompt: signedContinuation() })
+    ).rejects.toBe(failure)
+    expect(generate).toHaveBeenCalledTimes(1)
+  })
+
+  it('still retries a retryable 503 four times (1 + 3) on a signed history', async () => {
+    vi.useFakeTimers()
+    try {
+      const generate = vi.fn().mockRejectedValue(makeApiError(503))
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ maxAttempts: 3 }),
+        requestRepairRetries: 3
+      })!
+      const pending = Promise.resolve(
+        wrap(makeFakeLanguageModel('primary', generate)).doGenerate({
+          prompt: signedContinuation('google.thoughtSignature')
+        })
+      ).catch((caught: unknown) => caught)
+      await vi.advanceTimersByTimeAsync(10_000)
+      await pending
+
+      expect(generate).toHaveBeenCalledTimes(4)
+      expect(
+        generate.mock.calls.every(([params]) =>
+          JSON.stringify(toolCallOf(params).providerOptions).includes('tool-signature')
+        )
+      ).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

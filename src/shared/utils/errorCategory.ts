@@ -26,6 +26,7 @@ export const ERROR_CATEGORIES = [
   'mcp',
   'dsh',
   'parse',
+  'tool_continuation',
   'unknown'
 ] as const
 
@@ -477,6 +478,12 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('response stream ended without a finish reason.')
   ) {
     return 'parse'
+  }
+
+  // The gateway no longer recognises the tool continuation pinned to this turn (HTTP 409,
+  // `api_error` — #26937). The phrase is provider-specific, so nothing broader matches.
+  if (msg.includes('tool continuation mismatch or expired')) {
+    return 'tool_continuation'
   }
 
   // A provider's validation type marks a rejected request when no structured status survived

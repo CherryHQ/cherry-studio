@@ -748,3 +748,42 @@ describe('local provider resolution failures (#25414)', () => {
     }
   )
 })
+
+// #26937: the gateway rejects a pinned tool continuation with HTTP 409. The network is fine and
+// replaying the identical request cannot succeed, so the diagnostic needs its own category.
+describe('classifyErrorCategory tool continuation mismatch (#26937)', () => {
+  const diagnostic = 'Tool continuation mismatch or expired'
+  const body = '{"error":{"message":"Tool continuation mismatch or expired","type":"api_error","param":"","code":null}}'
+
+  it.each([undefined, 409])('classifies the gateway diagnostic as tool_continuation with status %s', (status) => {
+    expect(classifyErrorCategory({ text: diagnostic, status })).toBe('tool_continuation')
+    expect(classifyErrorCategory({ text: body, status })).toBe('tool_continuation')
+  })
+
+  it('matches the diagnostic case-insensitively inside wrappers', () => {
+    expect(classifyErrorCategory({ text: `Failed after 4 attempts. Last error: ${diagnostic.toUpperCase()}` })).toBe(
+      'tool_continuation'
+    )
+    expect(classifyErrorCategory({ text: `409: ${body}`, status: 409 })).toBe('tool_continuation')
+    // Second signature seen with a thought-signature continuation: the phrase sits only in the body.
+    expect(classifyErrorCategory({ text: 'TOOL CONTINUATION MISMATCH OR EXPIRED', status: 409 })).toBe(
+      'tool_continuation'
+    )
+  })
+
+  it('keeps a structured 5xx ahead of the diagnostic', () => {
+    expect(classifyErrorCategory({ text: body, status: 503 })).toBe('server')
+  })
+
+  // Only the exact provider phrase identifies the failure; the adjacent HTTP 400 route error from
+  // the same report is a different defect.
+  it.each([
+    'Conflict',
+    'Tool continuation mismatch',
+    'continuation expired',
+    'The route required to continue this tool call is unavailable'
+  ])('leaves other text unclassified: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(classifyErrorCategory({ text, status: 409 })).toBe('unknown')
+  })
+})

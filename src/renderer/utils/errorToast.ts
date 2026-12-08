@@ -33,6 +33,7 @@ export const errorToastPresentations: Record<ErrorCategory, ErrorToastPresentati
   mcp: { type: 'warning', action: 'mcp' },
   dsh: { type: 'info', action: 'retry' },
   parse: { type: 'warning' },
+  tool_continuation: { type: 'info', action: 'retry' },
   unknown: { type: 'error' }
 }
 

@@ -102,6 +102,7 @@ const errorCategoryKeys = new Map([
   ['region', 'settings.doctor.error_category.region'],
   ['server', 'settings.doctor.error_category.server'],
   ['stream', 'settings.doctor.error_category.stream'],
+  ['tool_continuation', 'settings.doctor.error_category.tool_continuation'],
   ['unknown', 'settings.doctor.error_category.unknown']
 ])
 
