@@ -19047,6 +19047,9 @@
     },
     {
       "apiModelId": "deepseek-ai/DeepSeek-R1-0528",
+      "limits": {
+        "contextWindow": 128000
+      },
       "modelId": "deepseek-r1",
       "pricing": {
         "cacheRead": {
@@ -19066,6 +19069,9 @@
     },
     {
       "apiModelId": "zai-org/GLM-4.6",
+      "limits": {
+        "contextWindow": 131072
+      },
       "modelId": "glm-4-6",
       "pricing": {
         "cacheRead": {
@@ -19164,6 +19170,9 @@
     },
     {
       "apiModelId": "meta-llama/Llama-3.3-70B-Instruct",
+      "limits": {
+        "contextWindow": 128000
+      },
       "modelId": "llama-3-3-70b-instruct",
       "pricing": {
         "cacheRead": {
@@ -19183,6 +19192,9 @@
     },
     {
       "apiModelId": "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8",
+      "capabilities": {
+        "remove": ["function-call"]
+      },
       "modelId": "llama-4-maverick-17b-128e-instruct",
       "pricing": {
         "cacheRead": {
@@ -19207,7 +19219,7 @@
       },
       "inputModalities": ["text"],
       "limits": {
-        "contextWindow": 128000
+        "contextWindow": 131072
       },
       "modelId": "mistral-nemo-instruct",
       "name": "Mistral Nemo Instruct 2407",
@@ -47256,5 +47268,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "91f26d33b00f480f"
+  "version": "159d6b9643693a77"
 }
