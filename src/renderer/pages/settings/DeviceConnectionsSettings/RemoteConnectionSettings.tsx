@@ -196,27 +196,27 @@ export function RemoteConnectionSettings({
         </SettingRow>
 
         {isOfficialSelected && isLoginRequired && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-subtle bg-background-subtle px-3 py-2.5">
+          <SettingRow className="mt-3">
             <span className="text-xs text-muted-foreground">{t('deviceConnections.relay.status.signInPrompt')}</span>
             <Button size="sm" disabled={isSaving} loading={isAuthorizing} onClick={() => void signIn()}>
               {t('deviceConnections.setup.login')}
             </Button>
-          </div>
+          </SettingRow>
         )}
 
         {isOfficialSelected && isPlanRequired && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-subtle bg-background-subtle px-3 py-2.5">
+          <SettingRow className="mt-3">
             <span className="text-xs text-warning">{t('deviceConnections.relay.status.entitlement_required')}</span>
             <Button size="sm" onClick={() => void startCherryCloudSubscription()}>
               {t('deviceConnections.relay.view_plans')}
             </Button>
-          </div>
+          </SettingRow>
         )}
 
         {relayChoice === 'custom' && (
           <form
             id="managed-relay-form"
-            className="mt-3 flex flex-col gap-3 rounded-lg border border-border-subtle bg-background-subtle p-3"
+            className="mt-3 flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault()
               void saveCustomAddress()
@@ -322,11 +322,7 @@ export function RemoteConnectionSettings({
           />
         </SettingRow>
 
-        {isDirectReady && (
-          <div className="mt-3 flex flex-col gap-3 rounded-lg border border-border-subtle bg-background-subtle p-3">
-            {addressControls}
-          </div>
-        )}
+        {isDirectReady && <div className="mt-3 flex flex-col gap-3">{addressControls}</div>}
       </section>
     </div>
   )
