@@ -130,12 +130,12 @@ const ErrorMessage: React.FC<{
   // resolution message adds no useful recovery detail.
   if (localModelFailure) return null
 
-  // Skip generic HTTP advice that conflicts with the diagnosis (429 quota, 400 content filter).
+  // Skip generic HTTP advice that conflicts with the diagnosis.
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
     !(errorStatus === 429 && category === 'quota') &&
-    !(errorStatus === 400 && category === 'content')
+    !(errorStatus === 400 && (category === 'content' || category === 'parse'))
   ) {
     return (
       <span>

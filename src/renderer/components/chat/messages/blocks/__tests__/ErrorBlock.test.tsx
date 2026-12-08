@@ -1180,6 +1180,52 @@ required service tier.`
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
   })
 
+  it.each(['en-US', 'zh-CN'] as const)(
+    'shows an invalid upstream JSON response as a parse failure in %s',
+    async (language) => {
+      const user = userEvent.setup()
+      const catalog = language === 'zh-CN' ? zhCN : enUS
+      const providerMessage = 'Invalid JSON response: Invalid JSON payload received from upstream model server'
+      const navigateErrorTarget = vi.fn()
+      const openErrorDetail = vi.fn()
+      mocks.actions = { navigateErrorTarget, openErrorDetail }
+      mocks.language = language
+      mocks.translations.set('error.diagnosis.parse', catalog['error.diagnosis.parse'])
+      mocks.translations.set('error.diagnosis.bad_request', catalog['error.diagnosis.bad_request'])
+      mocks.translations.set('error.diagnosis.go_to_settings', catalog['error.diagnosis.go_to_settings'])
+      mocks.translations.set('common.detail', catalog['common.detail'])
+      mocks.translations.set('HTTP 400', catalog['error.http.400'])
+
+      const error = serializeError(
+        new APICallError({
+          message: 'Bad Request',
+          url: 'https://gateway.example.com/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: JSON.stringify({ error: { message: providerMessage } })
+        })
+      )
+
+      expect(error).toMatchObject({ statusCode: 400, providerErrorCategory: 'parse', message: providerMessage })
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+      expect(screen.getByText(catalog['error.diagnosis.parse'])).toBeVisible()
+      expect(screen.queryByText(catalog['error.diagnosis.bad_request'])).not.toBeInTheDocument()
+      const description = screen.getByText(providerMessage, { exact: false })
+      expect(description).toBeVisible()
+      expect(description).not.toHaveTextContent(catalog['error.http.400'])
+      expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+
+      await user.click(screen.getByText(catalog['common.detail']))
+      expect(openErrorDetail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          error: expect.objectContaining({ message: providerMessage, statusCode: 400 }),
+          localizedErrorMessage: catalog['error.diagnosis.parse']
+        })
+      )
+    }
+  )
+
   it('keeps a code-only content rejection after provider payload redaction', () => {
     const providerMessage = 'Request declined.'
     mocks.actions = { navigateErrorTarget: vi.fn() }
