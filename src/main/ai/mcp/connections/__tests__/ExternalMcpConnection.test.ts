@@ -593,6 +593,35 @@ describe('ExternalMcpConnection legacy probe rejection', () => {
     }
   })
 
+  it('initializes directly when legacy mode is requested', async () => {
+    const handler = createLegacyHandler()
+    const methods: string[] = []
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      if (request.method === 'POST') methods.push((await request.clone().json()).method)
+      return fetchMcpHandler(handler, request)
+    })
+    try {
+      const connection = await createExternalMcpConnection({
+        server,
+        appVersion: '0.0.0-test',
+        events,
+        log: createLog(),
+        connectTimeoutMs: 5_000,
+        versionMode: 'legacy'
+      })
+      try {
+        expect(connection.era).toBe('legacy')
+        await expect(connection.listTools()).resolves.toMatchObject([{ name: 'mx_quote' }])
+        expect(methods.filter((method) => !method.startsWith('notifications/'))).toEqual(['initialize', 'tools/list'])
+      } finally {
+        await connection.close()
+      }
+    } finally {
+      await handler.close()
+    }
+  })
+
   it('connects and lists tools as legacy when server/discover closes without an HTTP response', async () => {
     const handler = createLegacyHandler()
     const methods: string[] = []
