@@ -4,7 +4,11 @@ import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { loggerService } from '@logger'
+import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { mcpErrorCodes } from '@shared/ipc/errors/mcp'
 import type { McpServerLogEntry } from '@shared/types/mcp'
 
 import McpSettings from '../McpSettings'
@@ -12,7 +16,6 @@ import { formatMcpLogs } from '../utils'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
-const mockUseMcpServer = vi.hoisted(() => vi.fn())
 const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
   invalidate: vi.fn(),
@@ -21,6 +24,8 @@ const mocks = vi.hoisted(() => ({
     vi.fn()
   ),
   request: vi.fn(),
+  popupError: vi.fn(),
+  readServer: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   updateMcpServer: vi.fn()
@@ -28,13 +33,6 @@ const mocks = vi.hoisted(() => ({
 
 let currentServer: McpServer
 let currentSearch: { autoEnable?: 'true' }
-
-// Keep the real useMcpServerMutations so the delete tests exercise the actual
-// remove flow (IPC channel + cache invalidation), not a stand-in.
-vi.mock('@renderer/hooks/useMcpServer', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useMcpServer: mockUseMcpServer
-}))
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
@@ -45,7 +43,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@renderer/services/popup', () => ({
   popup: {
     confirm: mocks.confirm,
-    error: vi.fn()
+    error: mocks.popupError
   }
 }))
 
@@ -59,7 +57,17 @@ vi.mock('@renderer/ipc', () => ({
 vi.mock('@renderer/data/hooks/useCache', () => ({ useSharedCacheValue: () => undefined }))
 vi.mock('@renderer/data/hooks/useDataApi', async (importOriginal) => {
   const actual = await importOriginal<object>()
-  return { ...actual, useInvalidateCache: () => mocks.invalidate }
+  return {
+    ...actual,
+    useQuery: (_path: string, { query }: { query: { id: string } }) => ({
+      data: { items: [mocks.readServer(query.id)] },
+      isLoading: false
+    }),
+    useMutation: (_method: string, path: string) => ({
+      trigger: ({ body }: { body: UpdateMcpServerDto }) => mocks.updateMcpServer(path, body)
+    }),
+    useInvalidateCache: () => mocks.invalidate
+  }
 })
 vi.mock('@renderer/services/toast', () => ({
   toast: {
@@ -89,11 +97,21 @@ vi.mock('@renderer/components/mcp/McpServerFields', async (importOriginal) => {
   return {
     ...actual,
     McpEndpointField: () => null,
-    McpIdentityFields: ({ form }: { form: { register: (name: 'name') => Record<string, unknown> } }) => (
-      <label>
-        Server name
-        <input {...form.register('name')} />
-      </label>
+    McpIdentityFields: ({
+      form
+    }: {
+      form: {
+        register: (name: 'name') => Record<string, unknown>
+        watch: (name: 'isActive') => boolean
+      }
+    }) => (
+      <>
+        <label>
+          Server name
+          <input {...form.register('name')} />
+        </label>
+        <output aria-label="Form active value">{String(form.watch('isActive'))}</output>
+      </>
     ),
     McpRuntimeFields: () => null,
     McpTransportFields: () => null
@@ -108,9 +126,50 @@ vi.mock('react-i18next', async (importOriginal) => {
   }
 })
 
+const spawnMessage = 'spawn /nonexistent/cherry-bogus-bin ENOENT'
+
+function renderWithPersistedActivation({
+  failWrite,
+  revalidatedActive,
+  failRequest = 'mcp.server.refresh_tools',
+  error = new IpcError(mcpErrorCodes.STDIO_SPAWN_ENOENT, spawnMessage),
+  stopError
+}: {
+  failWrite?: { active: boolean; error: Error }
+  revalidatedActive?: boolean
+  failRequest?: 'mcp.server.refresh_tools' | 'mcp.server.list_resources'
+  error?: Error
+  stopError?: Error
+} = {}) {
+  const serverId = currentServer.id
+  const snapshots = [currentServer.isActive]
+  const revalidate = () => {
+    rerender(<McpSettings />)
+  }
+  mocks.invalidate.mockImplementation(async () => {
+    if (revalidatedActive !== undefined) currentServer = { ...currentServer, isActive: revalidatedActive }
+    revalidate()
+  })
+  mocks.updateMcpServer.mockImplementation(async (path: string, body: UpdateMcpServerDto) => {
+    expect(path).toBe(`/mcp-servers/${serverId}`)
+    if (failWrite && failWrite.active === body.isActive) throw failWrite.error
+    currentServer = { ...currentServer, ...body }
+    if (body.isActive !== undefined) snapshots.push(body.isActive)
+    revalidate()
+  })
+  mocks.request.mockImplementation(async (route: string) => {
+    if (route === failRequest) throw error
+    if (route === 'mcp.server.stop' && stopError) throw stopError
+    return []
+  })
+  const { rerender } = render(<McpSettings />)
+  return { snapshots, serverId }
+}
+
 describe('McpSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.request.mockReset().mockResolvedValue([])
     currentServer = {
       id: 'protocol-server-id',
       name: 'protocol-server',
@@ -125,11 +184,7 @@ describe('McpSettings', () => {
     mocks.confirm.mockResolvedValue(false)
     mocks.invalidate.mockResolvedValue(undefined)
     mocks.updateMcpServer.mockResolvedValue(undefined)
-    mockUseMcpServer.mockImplementation(() => ({
-      server: currentServer,
-      isLoading: false,
-      updateMcpServer: mocks.updateMcpServer
-    }))
+    mocks.readServer.mockImplementation((id: string) => (currentServer.id === id ? currentServer : undefined))
   })
 
   it('consumes protocol auto-enable and shows the run confirmation once without enabling when canceled', async () => {
@@ -148,6 +203,150 @@ describe('McpSettings', () => {
       replace: true
     })
     expect(mocks.updateMcpServer).not.toHaveBeenCalled()
+  })
+
+  it('rolls back a manual spawn failure for a protocol-installed server', async () => {
+    currentSearch = {}
+    mocks.confirm.mockResolvedValue(true)
+    const { snapshots, serverId } = renderWithPersistedActivation()
+
+    await userEvent.setup().click(screen.getByRole('switch'))
+
+    await waitFor(() =>
+      expect(mocks.popupError).toHaveBeenCalledWith(expect.objectContaining({ content: spawnMessage }))
+    )
+    expect(snapshots).toEqual([false, true, false])
+    expect(mocks.readServer).toHaveBeenLastCalledWith(serverId)
+    expect(screen.getByRole('switch')).not.toBeChecked()
+    expect(mocks.popupError).toHaveBeenCalledTimes(1)
+    expect(mocks.request).toHaveBeenCalledWith('mcp.server.refresh_tools', { serverId })
+    expect(mocks.request.mock.calls.filter(([route]) => route === 'mcp.server.stop')).toEqual([
+      ['mcp.server.stop', { serverId }]
+    ])
+    for (const route of ['list_prompts', 'list_resources', 'list_resource_templates']) {
+      expect(mocks.request).not.toHaveBeenCalledWith(`mcp.server.${route}`, expect.anything())
+    }
+    expect(screen.getByLabelText('Form active value')).toHaveTextContent(/^false$/)
+  })
+
+  it('keeps protocol auto-enable active after the same spawn failure', async () => {
+    mocks.confirm.mockResolvedValue(true)
+    const { snapshots, serverId } = renderWithPersistedActivation()
+
+    await waitFor(() =>
+      expect(mocks.popupError).toHaveBeenCalledWith(expect.objectContaining({ content: spawnMessage }))
+    )
+    expect(mocks.confirm).toHaveBeenCalledTimes(1)
+    expect(snapshots).toEqual([false, true])
+    expect(screen.getByRole('switch')).toBeChecked()
+    expect(mocks.updateMcpServer).not.toHaveBeenCalledWith(`/mcp-servers/${serverId}`, { isActive: false })
+    expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.stop', expect.anything())
+  })
+
+  it.each([
+    { failRequest: 'mcp.server.refresh_tools', message: 'tools/list rejected' },
+    { failRequest: 'mcp.server.list_resources', message: 'list_resources rejected' }
+  ] as const)('keeps the row active when $failRequest rejects after connecting', async ({ failRequest, message }) => {
+    currentSearch = {}
+    currentServer = { ...currentServer, isTrusted: true }
+    const { snapshots, serverId } = renderWithPersistedActivation({ failRequest, error: new Error(message) })
+
+    await userEvent.setup().click(screen.getByRole('switch'))
+
+    await waitFor(() => expect(mocks.popupError).toHaveBeenCalledWith(expect.objectContaining({ content: message })))
+    expect(snapshots).toEqual([false, true])
+    expect(screen.getByRole('switch')).toBeChecked()
+    expect(screen.getByLabelText('Form active value')).toHaveTextContent(/^true$/)
+    expect(mocks.updateMcpServer).not.toHaveBeenCalledWith(`/mcp-servers/${serverId}`, { isActive: false })
+    expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.stop', expect.anything())
+  })
+
+  it('does not start or compensate if the enabling write fails', async () => {
+    currentSearch = {}
+    currentServer = { ...currentServer, isTrusted: true }
+    const error = new Error('enable failed')
+    const { snapshots, serverId } = renderWithPersistedActivation({ failWrite: { active: true, error } })
+
+    await userEvent.setup().click(screen.getByRole('switch'))
+
+    await waitFor(() =>
+      expect(mocks.popupError).toHaveBeenCalledWith(expect.objectContaining({ content: error.message }))
+    )
+    expect(snapshots).toEqual([false])
+    expect(screen.getByRole('switch')).not.toBeChecked()
+    expect(mocks.updateMcpServer.mock.calls).toEqual([[`/mcp-servers/${serverId}`, { isActive: true }]])
+    expect(mocks.request).not.toHaveBeenCalled()
+  })
+
+  it('uses the closed row read after the rollback write rejects', async () => {
+    currentSearch = {}
+    currentServer = { ...currentServer, isTrusted: true }
+    const error = new Error('rollback write failed')
+    const warn = vi.spyOn(loggerService, 'warn').mockImplementation(() => {})
+    const { snapshots, serverId } = renderWithPersistedActivation({
+      failWrite: { active: false, error },
+      revalidatedActive: false
+    })
+
+    await userEvent.setup().click(screen.getByRole('switch'))
+
+    await waitFor(() =>
+      expect(mocks.popupError).toHaveBeenCalledWith(expect.objectContaining({ content: spawnMessage }))
+    )
+    expect(snapshots).toEqual([false, true])
+    expect(mocks.updateMcpServer.mock.calls).toEqual([
+      [`/mcp-servers/${serverId}`, { isActive: true }],
+      [`/mcp-servers/${serverId}`, { isActive: false }]
+    ])
+    expect(mocks.invalidate).toHaveBeenCalledWith('/mcp-servers')
+    expect(mocks.invalidate.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.updateMcpServer.mock.invocationCallOrder[1]
+    )
+    expect(mocks.readServer).toHaveBeenLastCalledWith(serverId)
+    expect(mocks.readServer.mock.invocationCallOrder.at(-1)).toBeGreaterThan(
+      mocks.invalidate.mock.invocationCallOrder[0]
+    )
+    expect(screen.getByRole('switch')).not.toBeChecked()
+    expect(screen.getByLabelText('Form active value')).toHaveTextContent(/^false$/)
+    expect(warn).toHaveBeenCalledWith(expect.any(String), { serverId, error })
+    expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.stop', expect.anything())
+    expect(mocks.popupError).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['write', 'stop'] as const)('preserves the original spawn error when rollback %s fails', async (step) => {
+    currentSearch = {}
+    currentServer = { ...currentServer, isTrusted: true }
+    const error = new Error(`rollback ${step} failed`)
+    const warn = vi.spyOn(loggerService, 'warn').mockImplementation(() => {})
+    const writeFails = step === 'write'
+    const { snapshots, serverId } = renderWithPersistedActivation(
+      writeFails ? { failWrite: { active: false, error } } : { stopError: error }
+    )
+
+    await userEvent.setup().click(screen.getByRole('switch'))
+
+    await waitFor(() =>
+      expect(mocks.popupError).toHaveBeenCalledWith(expect.objectContaining({ content: spawnMessage }))
+    )
+    expect(mocks.popupError).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(expect.any(String), { serverId, error })
+    expect(mocks.updateMcpServer).toHaveBeenLastCalledWith(`/mcp-servers/${serverId}`, { isActive: false })
+    if (writeFails) {
+      expect(snapshots).toEqual([false, true])
+      expect(mocks.invalidate).toHaveBeenCalledWith('/mcp-servers')
+      expect(mocks.readServer.mock.invocationCallOrder.at(-1)).toBeGreaterThan(
+        mocks.invalidate.mock.invocationCallOrder[0]
+      )
+      expect(screen.getByRole('switch')).toBeChecked()
+      expect(screen.getByLabelText('Form active value')).toHaveTextContent(/^true$/)
+      expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.stop', expect.anything())
+    } else {
+      expect(snapshots).toEqual([false, true, false])
+      expect(mocks.readServer).toHaveBeenLastCalledWith(serverId)
+      expect(screen.getByRole('switch')).not.toBeChecked()
+      expect(screen.getByLabelText('Form active value')).toHaveTextContent(/^false$/)
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.stop', { serverId })
+    }
   })
 
   it('preserves edits for the same server ID and loads defaults for a different server ID', async () => {

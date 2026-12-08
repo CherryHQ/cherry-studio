@@ -85,6 +85,11 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     resolver: zodResolver(buildMcpSchema(t)) as any,
     defaultValues: initialFormValues
   })
+  const { setValue } = form
+  useEffect(() => {
+    setValue('isActive', server.isActive)
+  }, [server.isActive, setValue])
+
   const [loading, setLoading] = useState(false)
   const [isFormChanged, setIsFormChanged] = useState(false)
   const [loadingServer, setLoadingServer] = useState<string | null>(null)
@@ -299,7 +304,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     }
   }
 
-  const { removeMcpServer } = useMcpServerMutations(server.id)
+  const { removeMcpServer, refreshAfterManualEnable } = useMcpServerMutations(server.id)
   const onDeleteMcpServer = useCallback(async () => {
     try {
       const confirmed = await popup.confirm({
@@ -318,8 +323,9 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     }
   }, [removeMcpServer, t, navigate])
 
-  const onToggleActive = async (active: boolean) => {
+  const onToggleActive = async (active: boolean, source: 'manual' | 'protocol') => {
     if (!server) return
+    const wasActive = server.isActive
     if (isFormChanged && active) {
       await onSave()
       return
@@ -345,7 +351,20 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       if (active) {
         await updateMcpServer({ body: { isActive: true } })
         try {
-          await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
+          if (source === 'manual' && !wasActive) {
+            const failure = await refreshAfterManualEnable()
+            if (failure) {
+              if (failure.rolledBack) setValue('isActive', false)
+              void popup.error({
+                title: t('settings.mcp.startError'),
+                content: failure.error.message,
+                centered: true
+              })
+              return
+            }
+          } else {
+            await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
+          }
 
           const serverId = serverForUpdate.id
           const [localPrompts, localResources, localTemplates, version] = await Promise.all([
@@ -391,7 +410,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
   const autoEnableProtocolServer = useEffectEvent(() => {
     if (server && !server.isActive) {
-      void onToggleActive(true)
+      void onToggleActive(true, 'protocol')
     }
   })
 
@@ -647,7 +666,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                     checked={server.isActive}
                     key={server.id}
                     loading={loadingServer === server.id}
-                    onCheckedChange={onToggleActive}
+                    onCheckedChange={(active) => onToggleActive(active, 'manual')}
                   />
                 </Flex>
               </SettingTitle>

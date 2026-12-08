@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { McpStdioSpawnEnoentError } from '@main/ai/mcp/failureFacts'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { markReportingHandled } from '@shared/utils/errorReporting'
+
 const { appGetMock, pkg } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
   pkg: { uploadDxt: vi.fn(), uploadMcpb: vi.fn() }
@@ -23,9 +27,36 @@ beforeEach(() => {
 })
 
 describe('mcpHandlers', () => {
+  const spawnMessage = 'spawn /nonexistent/cherry-bogus-bin ENOENT'
+  const nativeSpawnError = () =>
+    Object.assign(new Error(spawnMessage), { code: 'ENOENT', syscall: 'spawn /nonexistent/cherry-bogus-bin' })
+
   it('refresh_tools delegates to the separate McpCatalogService with the caller windowId', async () => {
     await mcpHandlers['mcp.server.refresh_tools']({ serverId: 's' }, ctx)
     expect(catalog.refreshTools).toHaveBeenCalledWith('s', 'w1')
+  })
+
+  it.each([true, false])('serializes the stdio spawn failure with reporting marked: %s', async (handled) => {
+    const error = new McpStdioSpawnEnoentError(nativeSpawnError())
+    if (handled) markReportingHandled(error)
+    catalog.refreshTools.mockRejectedValueOnce(error)
+
+    const exposed = await mcpHandlers['mcp.server.refresh_tools']({ serverId: 's' }, ctx).catch(
+      (error: unknown) => error
+    )
+
+    expect(IpcError.from(exposed).toJSON()).toEqual({
+      code: 'MCP_STDIO_SPAWN_ENOENT',
+      message: spawnMessage,
+      ...(handled ? { reportingHandled: true } : {})
+    })
+  })
+
+  it('rethrows a native spawn-shaped error without stdio connection provenance', async () => {
+    const error = nativeSpawnError()
+    catalog.refreshTools.mockRejectedValueOnce(error)
+
+    await expect(mcpHandlers['mcp.server.refresh_tools']({ serverId: 's' }, ctx)).rejects.toBe(error)
   })
 
   it('abort_tool_call forwards the callId and isolation scope', async () => {

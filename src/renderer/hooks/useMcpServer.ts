@@ -7,6 +7,10 @@ import type { McpTool } from '@renderer/types/tool'
 import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { CreateMcpServerDto, ListMcpServersQuery } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { mcpErrorCodes } from '@shared/ipc/errors/mcp'
+
+const logger = loggerService.withContext('useMcpServer')
 
 /**
  * MCP servers list hook — data fetching with optional filters and create mutation.
@@ -118,6 +122,32 @@ export const useMcpServerMutations = (id: string) => {
 
   const invalidateCache = useInvalidateCache()
 
+  const refreshAfterManualEnable = useCallback(async () => {
+    try {
+      await ipcApi.request('mcp.server.refresh_tools', { serverId: id })
+      return
+    } catch (error) {
+      if (!(error instanceof IpcError) || error.code !== mcpErrorCodes.STDIO_SPAWN_ENOENT) throw error
+
+      try {
+        await updateMcpServer({ body: { isActive: false } })
+      } catch (writeError) {
+        logger.warn('Failed to roll back MCP server activation', { serverId: id, error: writeError })
+        await invalidateCache('/mcp-servers').catch((refreshError) =>
+          logger.warn('Failed to refresh MCP server after rollback write failed', { serverId: id, error: refreshError })
+        )
+        return { error, rolledBack: false }
+      }
+
+      await ipcApi
+        .request('mcp.server.stop', { serverId: id })
+        .catch((stopError) =>
+          logger.warn('Failed to stop MCP server after rollback', { serverId: id, error: stopError })
+        )
+      return { error, rolledBack: true }
+    }
+  }, [id, invalidateCache, updateMcpServer])
+
   const removeMcpServer = useCallback(async () => {
     await ipcApi.request('mcp.server.remove', { serverId: id })
     // The delete is committed once the IPC call returns — a failed cache
@@ -127,5 +157,5 @@ export const useMcpServerMutations = (id: string) => {
     )
   }, [id, invalidateCache])
 
-  return { updateMcpServer, removeMcpServer }
+  return { updateMcpServer, removeMcpServer, refreshAfterManualEnable }
 }

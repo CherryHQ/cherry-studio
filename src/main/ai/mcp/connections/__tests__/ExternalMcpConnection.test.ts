@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { SdkError, SdkErrorCode, SdkHttpError, UnauthorizedError } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { createMcpHandler, Server } from '@modelcontextprotocol/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -26,7 +27,7 @@ import { application } from '@application'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
-import { classifyMcpFailure } from '../../failureFacts'
+import { classifyMcpFailure, McpStdioSpawnEnoentError } from '../../failureFacts'
 import { McpAuthorizationCompleted, McpOAuthCoordinator } from '../../oauth/McpOAuthCoordinator'
 import { McpOAuthClientProvider } from '../../oauth/provider'
 import { oauthServerUrlHash } from '../../oauth/storage'
@@ -78,6 +79,82 @@ function createLegacyHandler() {
 beforeEach(() => {
   fetchMock.mockReset()
   openMock.mockReset()
+})
+
+describe('ExternalMcpConnection stdio spawn failures', () => {
+  const command = path.resolve(path.parse(process.cwd()).root, 'nonexistent', 'cherry bogus bin')
+  const message = `spawn ${command} ENOENT`
+  const connect = (stdioCommand = command, args?: string[]) =>
+    createExternalMcpConnection({
+      server: { id: 'stdio-test', name: 'Stdio test', type: 'stdio', command: stdioCommand, args, isActive: true },
+      appVersion: '0.0.0-test',
+      events,
+      log: createLog(),
+      connectTimeoutMs: 5_000
+    })
+
+  it('preserves the original error and errno when the SDK spawns a missing command', async () => {
+    const error = await connect().then(
+      (connection) => connection.close(),
+      (rejection: unknown) => rejection
+    )
+
+    expect(error).toBeInstanceOf(McpStdioSpawnEnoentError)
+    expect(error).toMatchObject({
+      message,
+      cause: { code: 'ENOENT', syscall: `spawn ${command}` }
+    })
+  })
+
+  it('preserves a late spawn ENOENT when stdio closes during the handshake', async () => {
+    const raw = Object.assign(new Error(message), { code: 'ENOENT', syscall: `spawn ${command}` })
+    const start = vi.spyOn(StdioClientTransport.prototype, 'start').mockResolvedValue(undefined)
+    const send = vi
+      .spyOn(StdioClientTransport.prototype, 'send')
+      .mockImplementation(async function (this: StdioClientTransport) {
+        setImmediate(() => {
+          this.onerror?.(raw)
+          this.onclose?.()
+        })
+      })
+    try {
+      const error = await connect().then(
+        (connection) => connection.close(),
+        (rejection: unknown) => rejection
+      )
+
+      expect(error).toBeInstanceOf(McpStdioSpawnEnoentError)
+      expect.soft((error as McpStdioSpawnEnoentError).cause).toBe(raw)
+      expect(error).toHaveProperty('message', message)
+    } finally {
+      send.mockRestore()
+      start.mockRestore()
+    }
+  })
+
+  it('preserves the SDK connection-closed error when a real stdio process exits early', async () => {
+    const error = await connect(process.execPath, ['-e', "process.stdin.once('data', () => process.exit(1))"]).then(
+      (connection) => connection.close(),
+      (rejection: unknown) => rejection
+    )
+
+    expect(error).toBeInstanceOf(SdkError)
+    expect(error).toHaveProperty('code', SdkErrorCode.ConnectionClosed)
+  })
+
+  it.each([
+    ['message only', new Error(message)],
+    ['file open', Object.assign(new Error(message), { code: 'ENOENT', syscall: `open ${command}` })],
+    ['permission denied', Object.assign(new Error(message), { code: 'EACCES', syscall: `spawn ${command}` })],
+    ['missing syscall command', Object.assign(new Error(message), { code: 'ENOENT', syscall: 'spawn ' })]
+  ] as const)('leaves %s errors unchanged at the stdio connection boundary', async (_scenario, error) => {
+    const start = vi.spyOn(StdioClientTransport.prototype, 'start').mockRejectedValueOnce(error)
+    try {
+      await expect(connect()).rejects.toBe(error)
+    } finally {
+      start.mockRestore()
+    }
+  })
 })
 
 describe('ExternalMcpConnection transport fallback policy', () => {
