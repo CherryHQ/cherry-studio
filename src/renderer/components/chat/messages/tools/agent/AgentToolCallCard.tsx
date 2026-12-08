@@ -1,8 +1,5 @@
-import { Check, ChevronRight, Circle, CircleStop, Loader2, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Tooltip } from '@cherrystudio/ui'
-import { cn } from '@renderer/utils/style'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { type ExternalToolPresentation, readExternalTool } from '@shared/ai/externalTool'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
@@ -23,6 +20,7 @@ import { AgentToolDisclosure, AgentToolDisclosureLabel } from './AgentToolDisclo
 import { getExternalToolDisclosure } from './ExternalTool'
 import { SessionCreateTool } from './SessionCreateTool'
 import { SessionSendTool } from './SessionSendTool'
+import { SubagentTaskRow } from './SubagentTaskRow'
 import { ToMarkdownTool } from './ToMarkdownTool'
 import { isValidAgentToolsType, renderTool } from './toolRendererRegistry'
 import { UnknownToolRenderer } from './UnknownToolRenderer'
@@ -114,66 +112,19 @@ function AgentToolCallCardContent({
           })
       : undefined
   if (openToolFlow) {
-    const requestedModel =
-      input && typeof input === 'object' && 'model' in input && typeof input.model === 'string'
-        ? input.model.trim()
-        : ''
     const title = getAgentToolFlowTitle(toolName, input) ?? t('agent.right_pane.info.subagents')
-    const running = status === 'streaming' || status === 'invoking'
-    const failed = hasError || status === 'error'
-    const Icon = failed
-      ? TriangleAlert
-      : running
-        ? Loader2
-        : status === 'done'
-          ? Check
-          : status === 'cancelled'
-            ? CircleStop
-            : Circle
-    const label = failed
-      ? t('message.tools.status.failed')
-      : running
-        ? t('message.tools.status.running')
-        : status === 'done'
-          ? t('common.completed')
-          : status === 'cancelled'
-            ? t('message.tools.cancelled')
-            : t('message.tools.pending')
     const selected = actions?.isAgentToolFlowActive?.(toolCallId ?? '') ?? false
     return (
-      <Tooltip content={title} delay={600} asChild>
-        <Button
-          variant="ghost"
-          aria-pressed={selected}
-          onClick={openToolFlow}
-          className={cn('h-8 w-full justify-start gap-2 rounded-md px-2 text-sm font-normal', selected && 'bg-accent')}>
-          <span
-            className={cn(
-              'flex shrink-0 items-center',
-              failed
-                ? 'text-error'
-                : status === 'done'
-                  ? 'text-success'
-                  : running
-                    ? 'text-info'
-                    : 'text-muted-foreground'
-            )}>
-            <Icon aria-hidden="true" className={cn('size-3.5', running && 'motion-safe:animate-spin')} />
-          </span>
-          <span className="min-w-0 flex-1 truncate text-left">{title}</span>
-          {requestedModel && (
-            <span className="max-w-[55%] truncate text-xs text-muted-foreground" title={requestedModel}>
-              {t('message.tools.subagent.requestedModel', { model: requestedModel })}
-            </span>
-          )}
-          {status === 'done' && !failed ? (
-            <span className="sr-only">{label}</span>
-          ) : (
-            <span className="shrink-0 text-xs text-muted-foreground">{label}</span>
-          )}
-          <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        </Button>
-      </Tooltip>
+      <SubagentTaskRow
+        toolCallId={toolCallId}
+        toolName={toolName}
+        title={title}
+        input={input}
+        status={status}
+        hasError={hasError}
+        selected={selected}
+        onOpenFlow={openToolFlow}
+      />
     )
   }
 
