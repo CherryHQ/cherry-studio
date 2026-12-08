@@ -2948,6 +2948,8 @@
   "local_agents.plan": "에이전트 계획",
   "local_agents.reauthenticate": "다시 로그인",
   "local_agents.session_message": "하위 에이전트 메시지",
+  "local_agents.session_message_from": "{{sender}}님의 메시지",
+  "local_agents.session_message_to": "{{recipient}}님에게 보낸 메시지",
   "local_agents.session_model.connect": "세션이 연결되면 모델을 변경할 수 있습니다.",
   "local_agents.session_model.current_only": "이 세션에서는 현재 모델만 사용할 수 있습니다.",
   "local_agents.session_model.unsupported": "이 세션은 모델 변경을 지원하지 않습니다.",

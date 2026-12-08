@@ -2053,9 +2053,18 @@ export class AcpConnection extends LocalConnection {
 
     const senderTitle = entry.senderSessionId ? this.subagents.get(entry.senderSessionId)?.title : undefined
     const recipientTitle = entry.recipientSessionId ? this.subagents.get(entry.recipientSessionId)?.title : undefined
+    const direction: CherrySubagentMessageMeta['direction'] =
+      rootSessionId && entry.recipientSessionId === rootSessionId && entry.senderSessionId !== rootSessionId
+        ? 'incoming'
+        : rootSessionId && entry.senderSessionId === rootSessionId && entry.recipientSessionId !== rootSessionId
+          ? 'outgoing'
+          : entry.senderSessionId && entry.recipientSessionId
+            ? 'peer'
+            : undefined
     const effectiveParentToolCallId = parentToolCallId ?? existingSlot?.parentToolCallId
     const subagentMessage: CherrySubagentMessageMeta = {
       messageId: entry.messageId,
+      ...(direction && { direction }),
       ...(entry.senderSessionId && { senderSessionId: entry.senderSessionId }),
       ...(senderTitle && { senderTitle }),
       ...(entry.recipientSessionId && { recipientSessionId: entry.recipientSessionId }),

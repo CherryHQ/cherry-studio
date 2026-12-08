@@ -170,6 +170,7 @@ export type CherryDataPartTypes = {
 /** Structured sender/recipient identity carried in `providerMetadata.cherry.subagentMessage`. */
 export interface CherrySubagentMessageMeta {
   messageId: string
+  direction?: 'incoming' | 'outgoing' | 'peer'
   senderSessionId?: string
   senderTitle?: string
   recipientSessionId?: string
@@ -341,6 +342,7 @@ const ComposerMessageSnapshotSchema: z.ZodType<ComposerMessageSnapshot> = z.obje
 
 export const CherrySubagentMessageMetaSchema: z.ZodType<CherrySubagentMessageMeta> = z.object({
   messageId: z.string(),
+  direction: z.enum(['incoming', 'outgoing', 'peer']).optional(),
   senderSessionId: z.string().optional(),
   senderTitle: z.string().optional(),
   recipientSessionId: z.string().optional(),

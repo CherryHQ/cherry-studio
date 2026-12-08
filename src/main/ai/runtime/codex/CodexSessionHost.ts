@@ -660,7 +660,8 @@ export class CodexSessionHost extends LocalConnection {
     messageId: string,
     senderSessionId: string,
     recipientSessionId: string,
-    text: string
+    text: string,
+    meta?: { senderTitle?: string; recipientTitle?: string; direction?: 'incoming' | 'outgoing' | 'peer' }
   ) {
     const trimmed = text.trim()
     if (!trimmed) return
@@ -674,7 +675,14 @@ export class CodexSessionHost extends LocalConnection {
         providerMetadata: {
           cherry: {
             parentToolCallId: flow.parentToolCallId,
-            subagentMessage: { messageId, senderSessionId, recipientSessionId }
+            subagentMessage: {
+              messageId,
+              senderSessionId,
+              recipientSessionId,
+              ...(meta?.direction && { direction: meta.direction }),
+              ...(meta?.senderTitle && { senderTitle: meta.senderTitle }),
+              ...(meta?.recipientTitle && { recipientTitle: meta.recipientTitle })
+            }
           }
         }
       },
@@ -707,7 +715,10 @@ export class CodexSessionHost extends LocalConnection {
     const rootThreadId = this.session?.id ?? 'main'
     if (entry.prompt && !entry.handoffSent) {
       entry.handoffSent = true
-      this.emitSubagentSessionMessage(flow, `${entry.threadId}:handoff`, rootThreadId, entry.threadId, entry.prompt)
+      this.emitSubagentSessionMessage(flow, `${entry.threadId}:handoff`, rootThreadId, entry.threadId, entry.prompt, {
+        recipientTitle: entry.title,
+        direction: 'outgoing'
+      })
     }
 
     const pending = this.pendingSubagentEvents.get(entry.threadId)
@@ -723,7 +734,10 @@ export class CodexSessionHost extends LocalConnection {
       this.closeSubagentFlowContent(flow)
       if (entry.message && entry.message.trim() !== entry.lastAssistantText?.trim()) {
         entry.lastAssistantText = entry.message
-        this.emitSubagentSessionMessage(flow, `${entry.threadId}:result`, entry.threadId, rootThreadId, entry.message)
+        this.emitSubagentSessionMessage(flow, `${entry.threadId}:result`, entry.threadId, rootThreadId, entry.message, {
+          senderTitle: entry.title,
+          direction: 'incoming'
+        })
       }
     }
   }

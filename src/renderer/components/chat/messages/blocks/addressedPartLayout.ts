@@ -124,7 +124,8 @@ export function layoutPart(
   kind: HistoryRun['kind'],
   keepInline: boolean,
   tool?: ToolRenderItem,
-  intentTitle?: string
+  intentTitle?: string,
+  sealAsProcess = false
 ): PartLayout {
   const { key, part } = entry
   const entries = single(key, entry)
@@ -144,7 +145,7 @@ export function layoutPart(
     hasIntent: !!intentTitle,
     folds: fold ? { first: fold } : undefined
   }
-  const process = kind === 'process'
+  const process = kind === 'process' || sealAsProcess
   const section: HistorySection = keepInline
     ? { key, kind: 'inline', entry }
     : { key, kind: 'process', runs: { first: run }, hasUnsettledPart }

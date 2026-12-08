@@ -2948,6 +2948,8 @@
   "local_agents.plan": "智慧體計畫",
   "local_agents.reauthenticate": "重新登入",
   "local_agents.session_message": "子代理訊息",
+  "local_agents.session_message_from": "來自 {{sender}} 的訊息",
+  "local_agents.session_message_to": "傳送給 {{recipient}} 的訊息",
   "local_agents.session_model.connect": "連接工作階段後即可切換模型。",
   "local_agents.session_model.current_only": "目前的工作階段僅提供正在使用的模型。",
   "local_agents.session_model.unsupported": "目前的工作階段不支援切換模型。",

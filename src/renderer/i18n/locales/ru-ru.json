@@ -2976,6 +2976,8 @@
   "local_agents.plan": "План агента",
   "local_agents.reauthenticate": "Войти снова",
   "local_agents.session_message": "Сообщение субагента",
+  "local_agents.session_message_from": "Сообщение от {{sender}}",
+  "local_agents.session_message_to": "Сообщение для {{recipient}}",
   "local_agents.session_model.connect": "Модель можно сменить после подключения сеанса.",
   "local_agents.session_model.current_only": "В этом сеансе доступна только текущая модель.",
   "local_agents.session_model.unsupported": "Этот сеанс не поддерживает смену модели.",

@@ -2948,6 +2948,8 @@
   "local_agents.plan": "智能体计划",
   "local_agents.reauthenticate": "重新登录",
   "local_agents.session_message": "子代理消息",
+  "local_agents.session_message_from": "来自 {{sender}} 的消息",
+  "local_agents.session_message_to": "发给 {{recipient}} 的消息",
   "local_agents.session_model.connect": "会话连接后即可切换模型。",
   "local_agents.session_model.current_only": "当前会话仅提供正在使用的模型。",
   "local_agents.session_model.unsupported": "当前会话不支持切换模型。",

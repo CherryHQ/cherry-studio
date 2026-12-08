@@ -2948,6 +2948,8 @@
   "local_agents.plan": "Ajan planı",
   "local_agents.reauthenticate": "Yeniden oturum aç",
   "local_agents.session_message": "Alt ajan mesajı",
+  "local_agents.session_message_from": "{{sender}} tarafından mesaj",
+  "local_agents.session_message_to": "{{recipient}} için mesaj",
   "local_agents.session_model.connect": "Oturum bağlandıktan sonra modeli değiştirebilirsiniz.",
   "local_agents.session_model.current_only": "Bu oturum yalnızca geçerli modeli sunuyor.",
   "local_agents.session_model.unsupported": "Bu oturum model değiştirmeyi desteklemiyor.",

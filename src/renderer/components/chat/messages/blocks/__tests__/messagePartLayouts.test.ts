@@ -738,18 +738,20 @@ it('groups markdown-only agent plans in process history and hides removed plans'
   expect(removedOnly).toEqual([])
 })
 
-it('renders non-empty session messages inline and hides empty ones', () => {
+it('folds session messages into process history when a main answer follows, without splitting tool groups, and keeps trailing ones inline otherwise', () => {
   const canonicalLayout = projectCompletedMessageParts(
     entries([
+      { type: 'dynamic-tool', toolCallId: 't1', toolName: 'Read', state: 'output-available' },
       {
         type: 'text',
-        text: 'Canonical',
+        text: 'Canonical summary',
         providerMetadata: {
           cherry: {
             subagentMessage: {
               messageId: 'm3',
-              senderSessionId: 'root',
-              recipientSessionId: 'child'
+              direction: 'incoming',
+              senderSessionId: 'child',
+              recipientSessionId: 'root'
             }
           }
         }
@@ -767,11 +769,35 @@ it('renders non-empty session messages inline and hides empty ones', () => {
           }
         }
       },
+      { type: 'dynamic-tool', toolCallId: 't2', toolName: 'Read', state: 'output-available' },
       { type: 'text', text: 'Done' }
     ])
   )
-  expect(indexes(historyEntries(canonicalLayout.items))).toEqual([])
-  expect(indexes(inlineEntries(canonicalLayout.items))).toEqual([0, 2])
+  expect(canonicalLayout.items.filter((item) => item.kind === 'process')).toHaveLength(1)
+  expect(indexes(historyEntries(canonicalLayout.items))).toEqual([0, 1, 3])
+  expect(indexes(inlineEntries(canonicalLayout.items))).toEqual([4])
+
+  const trailingOnlyLayout = projectCompletedMessageParts(
+    entries([
+      { type: 'dynamic-tool', toolCallId: 't1', toolName: 'Read', state: 'output-available' },
+      {
+        type: 'text',
+        text: 'Trailing summary',
+        providerMetadata: {
+          cherry: {
+            subagentMessage: {
+              messageId: 'm5',
+              direction: 'incoming',
+              senderSessionId: 'child',
+              recipientSessionId: 'root'
+            }
+          }
+        }
+      }
+    ])
+  )
+  expect(indexes(historyEntries(trailingOnlyLayout.items))).toEqual([0])
+  expect(indexes(inlineEntries(trailingOnlyLayout.items))).toEqual([1])
 
   const emptyOnly = projectLiveMessageParts(
     entries([
@@ -832,13 +858,22 @@ it('keeps canonical ACP AskUserQuestion parts inline instead of folding into pro
 })
 
 describe('classifyMessagePart and getPartHistoryKind', () => {
-  it('classifies hidden, report, process, inline, and content parts consistently', () => {
+  it('classifies hidden, report, subagent-message, process, inline, and content parts consistently', () => {
     const hiddenPart = { type: 'step-start' } as CherryMessagePart
     const reportPart = {
       type: 'dynamic-tool',
       toolCallId: 'rep-1',
       toolName: 'report_artifacts',
       state: 'output-available'
+    } as unknown as CherryMessagePart
+    const subagentMsgPart = {
+      type: 'text',
+      text: 'Summary from worker',
+      providerMetadata: {
+        cherry: {
+          subagentMessage: { messageId: 'm1', direction: 'incoming', senderSessionId: 's1' }
+        }
+      }
     } as unknown as CherryMessagePart
     const processToolPart = {
       type: 'dynamic-tool',
@@ -856,10 +891,12 @@ describe('classifyMessagePart and getPartHistoryKind', () => {
 
     expect(classifyMessagePart(hiddenPart)).toBe('hidden')
     expect(classifyMessagePart(reportPart)).toBe('report')
+    expect(classifyMessagePart(subagentMsgPart)).toBe('subagent-message')
     expect(classifyMessagePart(processToolPart)).toBe('process')
     expect(classifyMessagePart(askPart)).toBe('inline')
     expect(classifyMessagePart(textPart)).toBe('content')
     expect(classifyMessagePart(textPart, { keepIntermediateAssistantText: true })).toBe('inline')
+    expect(classifyMessagePart(subagentMsgPart, { keepIntermediateAssistantText: true })).toBe('subagent-message')
   })
 
   it('derives history run kinds for process, images, video, barrier, and content', () => {

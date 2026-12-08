@@ -2948,6 +2948,8 @@
   "local_agents.plan": "แผนของเอเจนต์",
   "local_agents.reauthenticate": "ลงชื่อเข้าใช้อีกครั้ง",
   "local_agents.session_message": "ข้อความเอเจนต์ย่อย",
+  "local_agents.session_message_from": "ข้อความจาก {{sender}}",
+  "local_agents.session_message_to": "ข้อความถึง {{recipient}}",
   "local_agents.session_model.connect": "คุณสามารถเปลี่ยนโมเดลได้เมื่อเชื่อมต่อเซสชันนี้แล้ว",
   "local_agents.session_model.current_only": "เซสชันนี้มีเฉพาะโมเดลปัจจุบัน",
   "local_agents.session_model.unsupported": "เซสชันนี้ไม่รองรับการเปลี่ยนโมเดล",

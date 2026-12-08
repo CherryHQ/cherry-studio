@@ -2948,6 +2948,8 @@
   "local_agents.plan": "Agent plan",
   "local_agents.reauthenticate": "Sign in again",
   "local_agents.session_message": "Subagent message",
+  "local_agents.session_message_from": "Message from {{sender}}",
+  "local_agents.session_message_to": "Message to {{recipient}}",
   "local_agents.session_model.connect": "You can switch models once this session is connected.",
   "local_agents.session_model.current_only": "This session only offers the current model.",
   "local_agents.session_model.unsupported": "This session does not support switching models.",

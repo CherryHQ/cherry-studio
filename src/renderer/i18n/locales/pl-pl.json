@@ -2976,6 +2976,8 @@
   "local_agents.plan": "Plan agenta",
   "local_agents.reauthenticate": "Zaloguj się ponownie",
   "local_agents.session_message": "Wiadomość podagenta",
+  "local_agents.session_message_from": "Wiadomość od {{sender}}",
+  "local_agents.session_message_to": "Wiadomość do {{recipient}}",
   "local_agents.session_model.connect": "Model można zmienić po połączeniu sesji.",
   "local_agents.session_model.current_only": "Ta sesja oferuje tylko bieżący model.",
   "local_agents.session_model.unsupported": "Ta sesja nie obsługuje zmiany modelu.",

@@ -2951,6 +2951,8 @@
   "local_agents.plan": "Planul agentului",
   "local_agents.reauthenticate": "Autentificare din nou",
   "local_agents.session_message": "Mesaj subagent",
+  "local_agents.session_message_from": "Mesaj de la {{sender}}",
+  "local_agents.session_message_to": "Mesaj către {{recipient}}",
   "local_agents.session_model.connect": "Poți schimba modelul după ce sesiunea se conectează.",
   "local_agents.session_model.current_only": "Această sesiune oferă doar modelul curent.",
   "local_agents.session_model.unsupported": "Această sesiune nu permite schimbarea modelului.",

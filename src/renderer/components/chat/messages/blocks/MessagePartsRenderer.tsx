@@ -13,7 +13,6 @@
  */
 import { isDataUIPart, isFileUIPart, isToolUIPart } from 'ai'
 import { maxBy } from 'es-toolkit'
-import { ArrowRight, MessageSquare } from 'lucide-react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
 import React, { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -52,12 +51,7 @@ import {
 import type { CompactionAnchorData } from '@shared/ai/compaction'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CherryMessagePart, ContentReference, ReasoningUIPart } from '@shared/data/types/message'
-import type {
-  CherryProviderMetadata,
-  CherrySubagentMessageMeta,
-  ComposerMessageSnapshot,
-  ComposerMessageToken
-} from '@shared/data/types/uiParts'
+import type { CherryProviderMetadata, ComposerMessageSnapshot, ComposerMessageToken } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema, type FileUrlString } from '@shared/types/file'
 import { fileUrlToPath } from '@shared/utils/file'
 
@@ -111,6 +105,7 @@ import CompactionAnchorBlock from './CompactionAnchorBlock'
 import ConversationResetBlock from './ConversationResetBlock'
 import ErrorBlock from './ErrorBlock'
 import { ImportedStatusBlock } from './ImportedStatusBlock'
+import { extractMessagePreview, SubagentSessionMessage } from './IncomingAgentMessage'
 import MainTextBlock, { buildUserMessagePreview } from './MainTextBlock'
 import MessageCompactionStatus from './MessageCompactionStatus'
 import MessageImageBlock, { type MessageImageSource } from './MessageImageBlock'
@@ -122,6 +117,7 @@ import {
   isHiddenPart,
   isReasoningMessagePart,
   isResultPart,
+  isSubagentSessionMessagePart,
   isSubstantiveAnswerPart,
   type MessagePartLayoutItem,
   type PartEntry,
@@ -421,6 +417,7 @@ interface RenderGroupedEntryOptions {
   settleActiveTools?: boolean
   settleStreamingReasoning?: boolean
   toolDisplay?: 'content' | 'disclosure'
+  openAgentToolFlow?: (input: { toolCallId: string; title?: string }) => void
 }
 
 const EMPTY_CITATION_PROJECTIONS: ReadonlyMap<CherryMessagePart, ResolvedCitationMarkers> = new Map()
@@ -737,6 +734,11 @@ function visiblePart(part: CherryMessagePart, id: string): boolean {
   const partType = part.type as string
   if (isHiddenPart(part)) return false
   if (partType === 'reasoning') return isReasoningMessagePart(part)
+  if (isSubagentSessionMessagePart(part)) {
+    return partType === 'file'
+      ? Boolean((part as { url?: string }).url)
+      : Boolean(part.type === 'text' && part.text?.trim())
+  }
   if (
     partType === 'text' ||
     partType === 'data-code' ||
@@ -837,38 +839,6 @@ function DownloadResourceLink({ url, filename }: { url: string; filename?: strin
     <a className="inline-block text-sm text-link hover:underline" download={filename || 'resource'} href={url}>
       {filename || t('common.download')}
     </a>
-  )
-}
-
-function SubagentSessionMessageFrame({
-  meta,
-  children
-}: {
-  meta: CherrySubagentMessageMeta
-  children: React.ReactNode
-}) {
-  const { t } = useTranslation()
-  const senderLabel = meta.senderTitle?.trim() || meta.senderSessionId?.trim()
-  const recipientLabel = meta.recipientTitle?.trim() || meta.recipientSessionId?.trim()
-  return (
-    <section
-      aria-label={t('local_agents.session_message')}
-      className="space-y-1.5 rounded-lg border border-border-subtle bg-muted/30 px-3 py-2 text-xs">
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground">
-        <MessageSquare aria-hidden="true" className="size-3.5 shrink-0" />
-        <span className="shrink-0 font-medium">{t('local_agents.session_message')}</span>
-        {(senderLabel || recipientLabel) && (
-          <span className="inline-flex min-w-0 items-center gap-1 text-foreground">
-            {senderLabel && <span className="truncate font-medium">{senderLabel}</span>}
-            {senderLabel && recipientLabel && (
-              <ArrowRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-            )}
-            {recipientLabel && <span className="truncate font-medium">{recipientLabel}</span>}
-          </span>
-        )}
-      </div>
-      {children}
-    </section>
   )
 }
 
@@ -994,9 +964,14 @@ function renderPart(
         />
       )
       return cherryMeta?.subagentMessage ? (
-        <SubagentSessionMessageFrame key={partId} meta={cherryMeta.subagentMessage}>
+        <SubagentSessionMessage
+          key={partId}
+          partId={partId}
+          meta={cherryMeta.subagentMessage}
+          previewText={extractMessagePreview(part.text)}
+          openAgentToolFlow={options?.openAgentToolFlow}>
           {textNode}
-        </SubagentSessionMessageFrame>
+        </SubagentSessionMessage>
       ) : (
         textNode
       )
@@ -1085,9 +1060,14 @@ function renderPart(
         }
       }
       return subagentMeta ? (
-        <SubagentSessionMessageFrame key={partId} meta={subagentMeta}>
+        <SubagentSessionMessage
+          key={partId}
+          partId={partId}
+          meta={subagentMeta}
+          previewText={filePart.filename?.trim() || undefined}
+          openAgentToolFlow={options?.openAgentToolFlow}>
           {fileNode}
-        </SubagentSessionMessageFrame>
+        </SubagentSessionMessage>
       ) : (
         fileNode
       )
@@ -1290,7 +1270,7 @@ function renderGroupedEntry(
       const partId = firstEntry.partId ?? `${message.id}-part-${firstEntry.index}`
       return (
         <AnimatedBlockWrapper key={groupKey} enableAnimation={enableAnimation}>
-          {renderPart(firstEntry.part, partId, message, isStreaming)}
+          {renderPart(firstEntry.part, partId, message, isStreaming, options)}
         </AnimatedBlockWrapper>
       )
     }
@@ -2043,18 +2023,16 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     if (!subagentEntries.length) return ids
     const spawnCallIds = new Set<string>()
     for (const entry of subagentEntries) {
-      for (const id of collectSubagentIdentifiersFromPart(entry.part)) ids.add(id)
       if (isToolUIPart(entry.part) && typeof entry.part.toolCallId === 'string' && entry.part.toolCallId) {
         spawnCallIds.add(entry.part.toolCallId)
       }
+      for (const id of collectSubagentIdentifiersFromPart(entry.part)) {
+        ids.add(id)
+      }
     }
     for (const part of messageParts) {
-      if (
-        part.type === 'data-agent-task-event' &&
-        part.data.toolUseId &&
-        spawnCallIds.has(part.data.toolUseId) &&
-        part.data.taskId
-      ) {
+      if (part.type !== 'data-agent-task-event' || !part.data.toolUseId || !part.data.taskId) continue
+      if (spawnCallIds.has(part.data.toolUseId)) {
         ids.add(part.data.taskId)
       }
     }
@@ -2134,7 +2112,8 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       onReadOnlyFilePreviewActivate: previewInputFile ? handleReadOnlyFilePreviewActivate : undefined,
       hiddenComposerTokens: displayProjection.hiddenImageTokens,
       onTextPlayoutSettledChange: handleTextPlayoutSettledChange,
-      onTextPartExpandedChange: handleTextPartExpandedChange
+      onTextPartExpandedChange: handleTextPartExpandedChange,
+      openAgentToolFlow
     }),
     [
       expandLiveToolSteps,
@@ -2148,7 +2127,8 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       readOnlyFilePreviews,
       handleReadOnlyFilePreviewActivate,
       previewInputFile,
-      displayProjection.hiddenImageTokens
+      displayProjection.hiddenImageTokens,
+      openAgentToolFlow
     ]
   )
   const canRenderReportArtifacts =
@@ -2487,28 +2467,31 @@ function useAddressedMessageParts(
         if (blank && part.state !== 'streaming') return { layout: { lastBody: partId } }
         const report = !!response && isReportArtifactsToolResponse(response)
         const role = classifyMessagePart(part, { keepIntermediateAssistantText })
+        const isSubagentMsg = role === 'subagent-message'
         const kind = getPartHistoryKind(part, report)
         const result = layoutPart(
           entry,
           kind,
           !report && role === 'inline',
           tool,
-          tool && hasToolIntent(tool) ? getToolFoldTitle(tool, t) : undefined
+          tool && hasToolIntent(tool) ? getToolFoldTitle(tool, t) : undefined,
+          isSubagentMsg
         )
         if (
           source ||
           report ||
           (cached && getLocalWrittenFilePaths([part]).length > 0) ||
-          (part.type === 'text' && (part.text.includes('[') || part.text.includes('【')))
+          (!isSubagentMsg && part.type === 'text' && (part.text.includes('[') || part.text.includes('【')))
         )
           result.side = single(partId, entry)
-        result.status = cached
-          ? 'usingTools'
-          : part.type === 'reasoning'
-            ? 'thinking'
-            : isResultPart(part) || text
-              ? 'generating'
-              : undefined
+        result.status =
+          cached || isSubagentMsg
+            ? 'usingTools'
+            : part.type === 'reasoning'
+              ? 'thinking'
+              : isResultPart(part) || text
+                ? 'generating'
+                : undefined
         if (!report && !blank) result.trailingAnswer = kind !== 'process' && isSubstantiveAnswerPart(part)
         if (blank) result.pending = single(partId, partId)
         else result.visible = !report && visiblePart(part, partId)
@@ -2517,7 +2500,7 @@ function useAddressedMessageParts(
             layout: result,
             beforeProcess: isEllipsisOnlyTextPart(part) && part.state !== 'streaming' ? { lastBody: partId } : undefined
           }
-        const meaningful = part.type === 'reasoning' || isToolUIPart(part) ? 'process' : 'content'
+        const meaningful = part.type === 'reasoning' || isToolUIPart(part) || isSubagentMsg ? 'process' : 'content'
         return { layout: result, first: meaningful, last: meaningful }
       }),
     [hasTaskList, hoistAttachments, hoistFiles, keepIntermediateAssistantText, reader, t]

@@ -2948,6 +2948,8 @@
   "local_agents.plan": "Plan del agente",
   "local_agents.reauthenticate": "Volver a iniciar sesión",
   "local_agents.session_message": "Mensaje del subagente",
+  "local_agents.session_message_from": "Mensaje de {{sender}}",
+  "local_agents.session_message_to": "Mensaje para {{recipient}}",
   "local_agents.session_model.connect": "Puedes cambiar de modelo cuando se conecte esta sesión.",
   "local_agents.session_model.current_only": "Esta sesión solo ofrece el modelo actual.",
   "local_agents.session_model.unsupported": "Esta sesión no admite el cambio de modelo.",

@@ -3715,5 +3715,147 @@ describe('MessagePartsRenderer', () => {
         .map((node) => node.getAttribute('data-tool-name'))
       expect(renderedToolNames).toEqual(['Read', 'stop_subagent', 'wait'])
     })
+
+    it('folds subagent summary into process history as a collapsed Message from <sender> disclosure when a main answer follows', () => {
+      const openAgentToolFlow = vi.fn()
+      const parts = [
+        toolPart('read-1', 'output-available', 'Read'),
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'spawn-1',
+          toolName: 'Agent',
+          state: 'output-available',
+          input: { description: 'Audit runtime', prompt: 'Audit runtime' },
+          output: { sessionId: 'worker-1' },
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'subagent',
+                rawName: 'Agent',
+                title: 'Audit runtime',
+                description: 'Audit runtime',
+                sessionId: 'worker-1'
+              }
+            }
+          }
+        },
+        {
+          type: 'text',
+          text: '# Findings\nAll 38 renderer tests passed without regressions.',
+          state: 'done',
+          providerMetadata: {
+            cherry: {
+              subagentMessage: {
+                messageId: 'msg-child-summary',
+                direction: 'incoming',
+                senderSessionId: 'worker-1',
+                recipientSessionId: 'root-session'
+              }
+            }
+          }
+        },
+        toolPart('read-2', 'output-available', 'Read'),
+        { type: 'text', text: 'Final synthesis ready.', state: 'done' }
+      ] as unknown as CherryMessagePart[]
+
+      renderParts(parts, msg({ id: 'msg-subagent-msg-folded' }), { openAgentToolFlow })
+
+      expect(screen.getByText('Final synthesis ready.')).toBeInTheDocument()
+      expect(screen.queryByTestId('subagent-session-message')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+
+      const messageFrame = screen.getByTestId('subagent-session-message')
+      const toggle = within(messageFrame).getByRole('button', { expanded: false })
+      expect(toggle).toHaveTextContent('local_agents.session_message_from')
+      expect(toggle).toHaveTextContent('Findings')
+      expect(screen.queryByText(/All 38 renderer tests passed without regressions\./)).not.toBeInTheDocument()
+
+      fireEvent.click(within(messageFrame).getByRole('button', { name: 'message.tools.subagentControl.openSubagent' }))
+      expect(openAgentToolFlow).toHaveBeenCalledWith({ toolCallId: 'spawn-1', title: 'Audit runtime' })
+
+      fireEvent.click(toggle)
+      expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByText(/All 38 renderer tests passed without regressions\./)).toBeInTheDocument()
+    })
+
+    it('keeps trailing subagent summary visible outside the fold as collapsed Message from <sender> when no main answer follows', () => {
+      const parts = [
+        toolPart('read-1', 'output-available', 'Read'),
+        {
+          type: 'text',
+          text: 'Completed audit report for worker-1.',
+          state: 'done',
+          providerMetadata: {
+            cherry: {
+              subagentMessage: {
+                messageId: 'msg-trailing-summary',
+                direction: 'incoming',
+                senderSessionId: 'worker-1',
+                senderTitle: 'Audit worker',
+                recipientSessionId: 'root-session'
+              }
+            }
+          }
+        }
+      ] as unknown as CherryMessagePart[]
+
+      renderParts(parts, msg({ id: 'msg-subagent-msg-trailing' }))
+
+      const messageFrame = screen.getByTestId('subagent-session-message')
+      const toggle = within(messageFrame).getByRole('button', { expanded: false })
+      expect(toggle).toHaveTextContent('local_agents.session_message_from')
+      expect(toggle).toHaveTextContent('Completed audit report for worker-1.')
+
+      fireEvent.click(toggle)
+      expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    })
+
+    it('renders outgoing and peer subagent message headers distinctly without nesting open buttons', () => {
+      const parts = [
+        {
+          type: 'text',
+          text: 'Focus on renderer tests.',
+          state: 'done',
+          providerMetadata: {
+            cherry: {
+              subagentMessage: {
+                messageId: 'msg-out',
+                direction: 'outgoing',
+                senderSessionId: 'root-session',
+                recipientSessionId: 'worker-1',
+                recipientTitle: 'Worker One'
+              }
+            }
+          }
+        },
+        {
+          type: 'text',
+          text: 'Peer handoff payload.',
+          state: 'done',
+          providerMetadata: {
+            cherry: {
+              subagentMessage: {
+                messageId: 'msg-peer',
+                direction: 'peer',
+                senderSessionId: 'worker-1',
+                senderTitle: 'Worker One',
+                recipientSessionId: 'worker-2',
+                recipientTitle: 'Worker Two'
+              }
+            }
+          }
+        }
+      ] as unknown as CherryMessagePart[]
+
+      renderParts(parts, msg({ id: 'msg-subagent-msg-directions' }))
+
+      const frames = screen.getAllByTestId('subagent-session-message')
+      expect(frames).toHaveLength(2)
+      expect(within(frames[0]).getByRole('button', { expanded: false })).toHaveTextContent(
+        'local_agents.session_message_to'
+      )
+      expect(within(frames[1]).getByRole('button', { expanded: false })).toHaveTextContent('Worker OneWorker Two')
+    })
   })
 })
