@@ -18,6 +18,7 @@ import { meta as alayanewMeta } from './alayanew/meta'
 import { meta as allenaiMeta } from './allenai/meta'
 import { meta as antAfuMeta } from './ant-afu/meta'
 import { meta as anthropicMeta } from './anthropic/meta'
+import { meta as atlaraMeta } from './atlara/meta'
 import { meta as applicationMeta } from './application/meta'
 import { meta as arceeAiMeta } from './arcee-ai/meta'
 import { meta as awsBedrockMeta } from './aws-bedrock/meta'
@@ -196,6 +197,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   allenai: allenaiMeta,
   'ant-afu': antAfuMeta,
   anthropic: anthropicMeta,
+  atlara: atlaraMeta,
   application: applicationMeta,
   'arcee-ai': arceeAiMeta,
   'aws-bedrock': awsBedrockMeta,

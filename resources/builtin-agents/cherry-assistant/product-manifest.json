@@ -898,8 +898,8 @@
     }
   ],
   "providers": {
-    "version": "838dd44dfad6e333",
-    "count": 69,
+    "version": "fc13be2156da82a4",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -1176,6 +1176,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "atlara",
+        "name": "Atlara"
       }
     ]
   },
