@@ -169,18 +169,6 @@ pnpm exec oxfmt --write packages/provider-registry/data/*.json packages/provider
 The selected model must exist in the newly generated catalog; unknown IDs fail
 without writing artifacts. Omit `--model` for the usual full upstream refresh.
 
-To refresh one provider's offers without importing unrelated model or provider
-pricing drift, use `--provider` (repeat it for multiple providers). This still
-regenerates provider connections and capability indexes; it fetches upstream
-catalogs to resolve the selected provider's offers. New canonical models require
-the usual full refresh first. `--model` and `--provider`
-cannot be combined:
-
-```bash
-pnpm --filter @cherrystudio/provider-registry exec tsx scripts/generate-catalog.ts --write --provider cysuo
-pnpm exec oxfmt --write packages/provider-registry/data/*.json packages/provider-registry/src/patterns/*.gen.ts
-```
-
 From the monorepo root:
 
 ```bash
