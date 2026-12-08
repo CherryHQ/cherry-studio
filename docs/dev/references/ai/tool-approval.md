@@ -16,12 +16,13 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/index.ts
   - src/main/ai/toolApproval/commandPolicy/checkCommand.ts
   - src/main/ai/toolApproval/commandPolicy/policyEvaluator.ts
+  - src/main/ai/toolApproval/commandPolicy/readOnlyCommand.ts
   - src/main/ai/toolApproval/commandPolicy/commandParser.ts
   - src/main/ai/toolApproval/commandPolicy/commandSemantics.ts
   - src/main/ai/toolApproval/commandPolicy/policySchema.ts
   - src/main/ai/toolApproval/commandPolicy/command-policy.json
   - src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts
-  - src/main/ai/runtime/pi/piApprovalFacts.ts
+  - src/main/ai/runtime/piDurable/piApprovalFacts.ts
   - packages/agent-behavior/src/orchestration/gate.ts
   - src/main/ai/toolApproval/builtinToolPolicy.ts
   - src/main/ai/mcp/createMcpBridgeServer.ts
@@ -59,9 +60,11 @@ question nothing can receive. When Pi Durable resumes an interactive turn on sta
 a still-pending tool approval or Ask User Question registers a fresh interaction.
 Turns recorded without a desktop responder keep their headless behavior.
 
-Claude Code Plan Only omits built-in file mutation tools from the model's tool list.
-Switching into or out of Plan Only refreshes that list for the next turn. A switch
-into Plan Only during a turn also blocks file mutation calls immediately.
+Claude Code in Plan Mode omits built-in file mutation tools from the model's tool list.
+Switching into or out of Plan Mode refreshes that list for the next turn. A switch
+into Plan Mode during a turn also blocks file mutation calls and non-read-only `Bash`
+or `PowerShell` calls (including writes via redirections or pipelines) immediately via
+`PreToolUse` and `canUseTool`, while leaving provably read-only inspection commands available.
 
 MCP skill loading and file reads follow each Skill’s server-owned reading permission
 through ordinary tool approval. Unconfigured entries ask each time; Full Access skips
@@ -145,18 +148,20 @@ An applicable `deny` blocks every mode, including Full Access, and exposes no ap
 The built-in Assistant, Support and Doctor retain their destructive-operation denial; role
 scope is independent of a rule's effect. Children use their root's mode and protected role.
 
-A Bash rewrite proposed by RTK with exit code `3` (`Ask`) carries the rewritten command and
-requires per-call approval across modes, including `auto` and Full Access (`bypassPermissions`),
-showing the rewritten command before execution.
-
 Runtimes reach the policy only through the `commandPolicy` barrel's `checkCommand`. It takes
 the command, its dialect (from the tool name), cwd, built-in role and the root's permission
 mode, and returns `deny`, `ask` (only in `auto`) or `allow`, the localized policy reason, card
 evidence and a `context` fingerprint. A runtime compares the fingerprint after a grant instead
-of re-deriving the policy inputs. The built-in Assistant's feedback-submission guard also uses
-the barrel's `resolveInvocationCommands`, which returns every command an invocation runs
-(wrapped, substituted and nested-shell commands included) and whether any part stayed
-unresolved; it makes no policy decision of its own. The parser, semantic adapters, JSON document and the
+of re-deriving the policy inputs. The built-in Assistant's feedback-submission guard and the
+dependency-install guard (`dependencyGuard.ts`) also use
+the barrel's `resolveInvocationCommands`, which returns every command and redirection an invocation
+runs (wrapped, substituted and nested-shell commands included) and whether any part stayed
+unresolved; it makes no policy decision of its own. The Claude Code `shell-plan` guard uses
+user-data SQLite guard also use the barrel's `resolveInvocationCommands`, which returns every
+command, redirection and heredoc an invocation runs (wrapped, substituted and nested-shell
+commands included) and whether any part stayed unresolved; it makes no policy decision of its own. The Claude Code `shell-plan` guard uses
+`isReadOnlyCommand` from the same barrel to allow only provably read-only `Bash` and
+`PowerShell` invocations in `plan` mode. The parser, semantic adapters, JSON document and the
 built-in role's destructive-operation detector are private to the directory; lint rejects
 deep imports. Decisions are cached per command, dialect and role, because one call is
 checked by a hook, a permission callback and again after approval.
@@ -207,8 +212,9 @@ disabled tools, install and role-specific guards can independently tighten the o
 exposes an `autoApprove` action **only for MCP tools** — when an `mcpTool`
 descriptor is passed. It persists the opt-out by PATCHing the server's
 `disabledAutoApproveTools`, so the MCP settings page reflects it and
-subsequent calls of that tool skip the approval card. There is no generic
-per-tool default for non-MCP agent-runtime tools.
+subsequent calls skip the approval card in chat (and in Agent sessions when
+the session's permission mode allows automatic execution). There is no
+generic per-tool default for non-MCP agent-runtime tools.
 
 For what a single approval authorizes, see [External MCP per-call approval guarantees](#external-mcp-per-call-approval-guarantees).
 
@@ -328,9 +334,9 @@ Each new model tool call that reaches the per-call decision branch of
 `canUseTool` gets a fresh `approvalId`
 (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:513`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:599`).
 Dispatch consumes that approval entry once, without memoising by tool name or
-arguments (`src/main/ai/toolApproval/ToolApprovalRegistry.ts:88`). Pi and Pi
-Durable likewise give every approval registration a fresh ID
-(`src/main/ai/runtime/pi/piBehaviorHost.ts`), because a native call reference
+arguments (`src/main/ai/toolApproval/ToolApprovalRegistry.ts:88`). Pi Durable
+likewise gives every approval registration a fresh ID
+(`src/main/ai/runtime/piDurable/piBehaviorHost.ts`), because a native call reference
 repeats across Durable stores, including a new store in the same session. SDK permission
 suggestions (`permission_suggestions` / `permissionSuggestions`) are unused.
 The MCP portion of the pre-approved tool list contains built-in tool policies

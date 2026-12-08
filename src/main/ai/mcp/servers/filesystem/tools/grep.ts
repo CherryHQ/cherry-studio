@@ -8,7 +8,15 @@ import { isTextByContent } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import type { GrepMatch } from '../types'
-import { logger, MAX_GREP_MATCHES, MAX_LINE_LENGTH, runRipgrep, validatePath } from '../types'
+import {
+  logger,
+  MAX_GREP_MATCHES,
+  MAX_LINE_LENGTH,
+  MAX_READ_FILE_BYTES,
+  RIPGREP_TIMEOUT_MS,
+  streamRipgrep,
+  validatePath
+} from '../types'
 
 // Schema definition
 export const GrepToolSchema = z.object({
@@ -44,7 +52,12 @@ function decodeRipgrepText(value: unknown): string {
 }
 
 function parseRipgrepMatch(line: string): GrepMatch | null {
-  const message: unknown = JSON.parse(line)
+  let message: unknown
+  try {
+    message = JSON.parse(line)
+  } catch {
+    throw new Error('Unexpected ripgrep output format')
+  }
   if (!isRecord(message) || typeof message.type !== 'string') {
     throw new Error('Unexpected ripgrep output format')
   }
@@ -75,15 +88,28 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
 
   const searchPath = data.path || baseDir
   const validPath = await validatePath(searchPath, baseDir)
+  try {
+    await fs.stat(validPath)
+  } catch (error: unknown) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+      throw new Error(`Path not found: ${validPath}`)
+    }
+    throw error
+  }
 
   const matches: GrepMatch[] = []
   let truncated = false
-  let regex: RegExp
 
   // Build ripgrep arguments
   const rgArgs: string[] = [
     '--no-config',
     '--json',
+    '--no-messages',
+    // Falls back to PCRE2 for look-around and backreferences, which the default engine rejects.
+    '--engine',
+    'auto',
+    '--max-filesize',
+    String(MAX_READ_FILE_BYTES),
     '--ignore-case',
     '--glob',
     '!.git/**',
@@ -110,188 +136,64 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
   // literal search pattern instead of the preprocessor flag (arg-injection → RCE).
   rgArgs.push('--', data.pattern, validPath)
 
-  async function searchFile(filePath: string): Promise<void> {
-    if (matches.length >= MAX_GREP_MATCHES) {
-      truncated = true
-      return
-    }
-
-    try {
-      // Skip binary files
-      if (!(await isTextByContent(AbsoluteFilePathSchema.parse(filePath)))) {
-        return
-      }
-
-      const content = await fs.readFile(filePath, 'utf-8')
-      const lines = content.split('\n')
-
-      lines.forEach((line, index) => {
-        if (matches.length >= MAX_GREP_MATCHES) {
-          truncated = true
-          return
-        }
-
-        if (regex.test(line)) {
-          // Truncate long lines
-          const truncatedLine = line.length > MAX_LINE_LENGTH ? line.substring(0, MAX_LINE_LENGTH) + '...' : line
-
-          matches.push({
-            file: filePath,
-            line: index + 1,
-            content: truncatedLine.trim()
-          })
-        }
-      })
-    } catch (error) {
-      // Skip files we can't read
-    }
-  }
-
-  async function searchDirectory(dir: string): Promise<void> {
-    if (matches.length >= MAX_GREP_MATCHES) {
-      truncated = true
-      return
-    }
-
-    try {
-      const entries = await fs.readdir(dir, { withFileTypes: true })
-
-      for (const entry of entries) {
-        if (matches.length >= MAX_GREP_MATCHES) {
-          truncated = true
-          break
-        }
-
-        const fullPath = path.join(dir, entry.name)
-
-        // Skip common ignore patterns
-        if (entry.name.startsWith('.') && entry.name !== '.env.example') {
-          continue
-        }
-        if (['node_modules', 'dist', 'build', '__pycache__', '.git'].includes(entry.name)) {
-          continue
-        }
-
-        // Validate path to prevent symlink escapes
-        try {
-          await validatePath(fullPath, baseDir)
-        } catch {
-          logger.debug('Skipping path outside workspace root', { path: fullPath })
-          continue
-        }
-
-        if (entry.isFile()) {
-          // Check if file matches include pattern
-          if (data.include) {
-            const includePatterns = data.include.split(',').map((p) => p.trim())
-            const fileName = path.basename(fullPath)
-            const matchesInclude = includePatterns.some((pattern) => {
-              // Simple glob pattern matching
-              const regexPattern = pattern
-                .replace(/\*/g, '.*')
-                .replace(/\?/g, '.')
-                .replace(/\{([^}]+)\}/g, (_, group) => `(${group.split(',').join('|')})`)
-              return new RegExp(`^${regexPattern}$`).test(fileName)
-            })
-            if (!matchesInclude) {
-              continue
-            }
-          }
-
-          await searchFile(fullPath)
-        } else if (entry.isDirectory()) {
-          await searchDirectory(fullPath)
-        }
-      }
-    } catch (error) {
-      // Skip directories we can't read
-    }
-  }
-
-  // Perform the search
   const binaryFileCache = new Map<string, boolean>()
-  let usedRipgrep = false
-  try {
-    const rgResult = await runRipgrep(rgArgs)
-    if (rgResult.ok && (rgResult.exitCode === 0 || rgResult.exitCode === 1)) {
-      if (rgResult.exitCode === 1) {
-        usedRipgrep = true
-      } else {
-        const lines = rgResult.stdout.split('\n').filter(Boolean)
-        let parsedMatchCount = 0
-        for (const line of lines) {
-          const parsedMatch = parseRipgrepMatch(line)
-          if (!parsedMatch) {
-            continue
-          }
-          parsedMatchCount++
+  const rg = await streamRipgrep(rgArgs, { timeoutMs: RIPGREP_TIMEOUT_MS })
+  let sawOutput = false
+  for await (const line of rg.lines) {
+    if (!line) continue
+    sawOutput = true
+    const parsedMatch = parseRipgrepMatch(line)
+    if (!parsedMatch) continue
 
-          if (matches.length >= MAX_GREP_MATCHES) {
-            truncated = true
-            break
-          }
+    const absoluteFilePath = path.isAbsolute(parsedMatch.file)
+      ? parsedMatch.file
+      : path.resolve(baseDir, parsedMatch.file)
 
-          const absoluteFilePath = path.isAbsolute(parsedMatch.file)
-            ? parsedMatch.file
-            : path.resolve(baseDir, parsedMatch.file)
-
-          // Re-validate each result to filter out symlink escapes
-          try {
-            await validatePath(absoluteFilePath, baseDir)
-          } catch {
-            logger.debug('Skipping grep match outside workspace root', { file: absoluteFilePath })
-            continue
-          }
-
-          // ripgrep only auto-skips binary files it reaches by traversal; one named
-          // explicitly on the command line is searched up to its first NUL byte.
-          let binary = binaryFileCache.get(absoluteFilePath)
-          if (binary === undefined) {
-            binary = !(await isTextByContent(AbsoluteFilePathSchema.parse(absoluteFilePath)))
-            binaryFileCache.set(absoluteFilePath, binary)
-          }
-          if (binary) {
-            continue
-          }
-
-          const truncatedLine =
-            parsedMatch.content.length > MAX_LINE_LENGTH
-              ? parsedMatch.content.substring(0, MAX_LINE_LENGTH) + '...'
-              : parsedMatch.content
-
-          matches.push({
-            file: absoluteFilePath,
-            line: parsedMatch.line,
-            content: truncatedLine.trim()
-          })
-        }
-
-        if (parsedMatchCount > 0) {
-          usedRipgrep = true
-        }
-      }
+    // Re-validate each result to filter out symlink escapes
+    try {
+      await validatePath(absoluteFilePath, baseDir)
+    } catch {
+      logger.debug('Skipping grep match outside workspace root', { file: absoluteFilePath })
+      continue
     }
-  } catch {
-    matches.length = 0
-    truncated = false
-    usedRipgrep = false
+
+    // ripgrep only auto-skips binary files it reaches by traversal; one named
+    // explicitly on the command line is searched up to its first NUL byte.
+    let binary = binaryFileCache.get(absoluteFilePath)
+    if (binary === undefined) {
+      binary = !(await isTextByContent(AbsoluteFilePathSchema.parse(absoluteFilePath)))
+      binaryFileCache.set(absoluteFilePath, binary)
+    }
+    if (binary) continue
+
+    if (matches.length >= MAX_GREP_MATCHES) {
+      truncated = true
+      break
+    }
+
+    const truncatedLine =
+      parsedMatch.content.length > MAX_LINE_LENGTH
+        ? parsedMatch.content.substring(0, MAX_LINE_LENGTH) + '...'
+        : parsedMatch.content
+
+    matches.push({
+      file: absoluteFilePath,
+      line: parsedMatch.line,
+      content: truncatedLine.trim()
+    })
   }
 
-  if (!usedRipgrep) {
-    try {
-      // No `g` flag: this regex is reused with `.test(line)` per line, and a global
-      // regex carries `lastIndex` across calls — that silently skips matches on
-      // subsequent lines. Case-insensitive matching only.
-      regex = new RegExp(data.pattern, 'i')
-    } catch {
-      throw new Error(`Invalid regex pattern: ${data.pattern}`)
+  const result = await rg.result
+  if (!result.started) {
+    throw new Error('grep is unavailable: the bundled ripgrep binary could not be started')
+  }
+  if (!truncated && !result.timedOut) {
+    // A search that ran always prints a summary record, so exit 2 with no output means ripgrep rejected the pattern or arguments.
+    if (result.exitCode === 2 && !sawOutput) {
+      throw new Error(`grep failed: ${result.stderr.trim() || 'ripgrep exited with code 2'}`)
     }
-
-    const stats = await fs.stat(validPath)
-    if (stats.isFile()) {
-      await searchFile(validPath)
-    } else {
-      await searchDirectory(validPath)
+    if (result.exitCode !== 0 && result.exitCode !== 1 && result.exitCode !== 2) {
+      throw new Error(`grep failed: ripgrep exited with code ${result.exitCode}`)
     }
   }
 
@@ -322,6 +224,16 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
       output.push('')
       output.push(`(Results truncated to ${MAX_GREP_MATCHES} matches. Consider using a more specific pattern or path.)`)
     }
+  }
+
+  if (result.timedOut) {
+    output.push('')
+    output.push(
+      `(Search stopped after ${RIPGREP_TIMEOUT_MS / 1000}s; results may be incomplete. Narrow the path or include pattern.)`
+    )
+  } else if (!truncated && result.exitCode === 2) {
+    output.push('')
+    output.push('(Some paths could not be searched; results may be incomplete.)')
   }
 
   return {

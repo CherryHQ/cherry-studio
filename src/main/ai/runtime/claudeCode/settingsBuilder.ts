@@ -337,6 +337,7 @@ export async function buildClaudeCodeSessionSettings(
   // Opt-out, and only an explicit `false` counts: the runtime's own default stays in charge for
   // every other value (including an unreadable preference), so nothing changes unless asked.
   const hideCommitAttribution = application.get('PreferenceService').get('agent.commit_attribution.enabled') === false
+  const personalClaudeConfig = application.getPath('external.claude.config').split(path.sep).join('/')
 
   const settings: ClaudeCodeSettings = {
     cwd,
@@ -349,6 +350,8 @@ export async function buildClaudeCodeSessionSettings(
     settings: {
       autoCompactEnabled: true,
       cleanupPeriodDays: CLAUDE_SESSION_RETENTION_DAYS,
+      // The project instruction walk can reach the home directory even with an isolated CLAUDE_CONFIG_DIR.
+      claudeMdExcludes: [`${personalClaudeConfig}/CLAUDE.md`, `${personalClaudeConfig}/rules/**`],
       pluginConfigs: {
         'agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } }
       },
@@ -551,7 +554,9 @@ async function buildToolPermissions(
     const commandPolicy =
       dialect && typeof input.command === 'string' ? await checkShell(input.command, permissionMode) : undefined
     const globalInstall =
-      toolName === 'Bash' && typeof input.command === 'string' && detectGlobalInstall(input.command) !== null
+      toolName === 'Bash' &&
+      typeof input.command === 'string' &&
+      (await detectGlobalInstall(input.command, 'bash')) !== null
     if (globalInstall && permissionMode === 'plan') {
       return { behavior: 'deny', message: GLOBAL_INSTALL_PLAN_DENIAL }
     }
@@ -588,11 +593,8 @@ async function buildToolPermissions(
     }
     // Ordinary delegation is approved by PreToolUse. Reaching this callback means the SDK still
     // requires a user decision, even when matchedAskRule is absent.
-    const rtkApprovalRequired =
-      toolName === 'Bash' && sessionState().isBashRtkApprovalRequired(session.id, opts.toolUseID)
     const approvalHoldsInThisMode =
       commandRequiresApproval ||
-      rtkApprovalRequired ||
       installApprovalHolds ||
       policy?.approval === 'delegation' ||
       (policy?.approval === 'required' &&

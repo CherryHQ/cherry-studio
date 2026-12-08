@@ -20,20 +20,23 @@ import type * as SessionModule from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import type * as UsageRecordModule from '@data/services/AiUsageRecordService'
 import type { AgentSessionForkResources } from '@main/ai/agentSession/fork/resources'
-import { PiForkCheckpointSchema } from '@main/ai/runtime/pi/forkCheckpoint'
+import {
+  ACP_HOST_PERMISSION_MODE_ID,
+  getAcpHostPermissionModeSelection,
+  isAcpHostPermissionMode,
+  type AcpHostPermissionMode
+} from '@main/ai/runtime/acp/acpPermissionPolicy'
+import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
 import type { AgentRuntimeConnection, AgentRuntimeEvent, AgentRuntimeInput } from '@main/ai/runtime/types'
 import type { StreamDoneResult, StreamErrorResult, StreamPausedResult } from '@main/ai/streamManager'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { MessageRuntimeTimingCollector } from '@main/ai/streamManager/MessageRuntimeTimingCollector'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { MessagePartBody } from '@main/utils/MessagePartBody'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
-import {
-  ACP_HOST_PERMISSION_MODE_ID,
-  getAcpHostPermissionModeSelection,
-  isAcpHostPermissionMode,
-  type AcpHostPermissionMode,
-  type LocalAgentSelection
-} from '@shared/ai/localAgent'
+import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
+import { type LocalAgentSelection } from '@shared/ai/localAgent'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { CodeCli } from '@shared/types/codeCli'
 
 import type { AgentRuntimeConnectInput, AgentRuntimeUserInput } from '../../runtime/types'
@@ -153,6 +156,7 @@ vi.mock('@data/services/AgentSessionMessageService', async (importOriginal) => {
       findStoredToolOwners: mocks.findStoredToolOwners,
       hasSessionMessages: mocks.hasSessionMessages,
       hasSessionMessage: mocks.hasSessionMessage,
+      hasContextModelInput: agentSessionMessageService.hasContextModelInput.bind(agentSessionMessageService),
       applyToolApprovalDecision: mocks.applyToolApprovalDecision,
       retireAbandonedApproval: mocks.retireAbandonedApproval,
       getLastRuntimeResumeToken: mocks.getLastRuntimeResumeToken,
@@ -252,15 +256,12 @@ function saveSteerInputs(...messages: ReturnType<typeof userMessage>[]): string 
     .insert(agentSessionTable)
     .values({ id: 'session-1', workspaceId: 'workspace-1', name: 'Session', orderKey: 'a0' })
     .run()
-  const backend = contexts.ensureBackendTx(
-    dbh.db,
-    { version: 1, kind: 'claude-code', configDir: '/test/claude' },
-    'bound'
-  )
   const context = contexts.reserveBranchTx(dbh.db, {
     sessionId: 'session-1',
-    backendId: backend.id,
-    anchorMessageId: 'root'
+    runtimeKind: 'claude-code',
+    runtimeMeta: { configDir: '/test/claude' },
+    nativeThreadId: 'native-session',
+    status: 'active'
   })
   for (const { id, data } of messages)
     realMessages.saveMessage({ sessionId: 'session-1', message: { id, data, role: 'user', status: 'success' } })
@@ -589,11 +590,11 @@ describe('AgentSessionForkOperations recovery', () => {
 
   it('rejects a missing checkpoint before creating fork artifacts or rebuilding history', async () => {
     const messageId = randomUUID()
-    mocks.getAgent.mockReturnValueOnce({ id: 'fork-agent', type: 'pi' })
+    mocks.getAgent.mockReturnValueOnce({ id: 'fork-agent', type: 'pi-durable' })
     runtimeDriverRegistry.register({
-      type: 'pi',
+      type: 'pi-durable',
       validateSession() {},
-      isForkCheckpoint: (value) => PiForkCheckpointSchema.safeParse(value).success,
+      isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
       async connect() {
         throw new Error('History validation must not connect')
       },
@@ -697,6 +698,7 @@ describe('AgentSessionRuntimeService', () => {
       if (name === 'AnalyticsService') return { trackTokenUsage: mocks.trackTokenUsage }
       if (name === 'WindowManager') return { ...defaultServiceInstances.WindowManager, getWindow: mocks.getWindow }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast, send: vi.fn(), broadcastToType: vi.fn() }
+      if (name === 'ComposerFollowupQueueService') return defaultServiceInstances.ComposerFollowupQueueService
       throw new Error(`Unexpected application.get(${name})`)
     })
   })
@@ -706,7 +708,7 @@ describe('AgentSessionRuntimeService', () => {
     async (text) => {
       await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
       const service = new AgentSessionRuntimeService()
-      service.beginTurn({ ...baseTurnInput, agentType: 'pi' })
+      service.beginTurn({ ...baseTurnInput, agentType: 'pi-durable' })
       getEntry(service).connection = { close: vi.fn(), send: vi.fn(), events: [], predictPrompt: async () => text }
       service.markTurnTerminal('session-1', 'success')
       expect(
@@ -726,7 +728,7 @@ describe('AgentSessionRuntimeService', () => {
     async (reason) => {
       await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', reason !== 'disabled')
       const service = new AgentSessionRuntimeService()
-      service.beginTurn({ ...baseTurnInput, agentType: 'pi', headless: reason === 'headless' })
+      service.beginTurn({ ...baseTurnInput, agentType: 'pi-durable', headless: reason === 'headless' })
       const predictPrompt = vi.fn(async () => 'run tests')
       getEntry(service).connection = {
         close: vi.fn(),
@@ -755,7 +757,7 @@ describe('AgentSessionRuntimeService', () => {
     }
   )
 
-  it.each(['claude-code', 'pi', 'pi-durable'] as const)(
+  it.each(['claude-code', 'pi-durable'] as const)(
     'retains an in-flight %s prediction when the window loses focus',
     async (agentType) => {
       await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
@@ -801,6 +803,7 @@ describe('AgentSessionRuntimeService', () => {
       close: vi.fn(),
       send: vi.fn(),
       events: [],
+      localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'provider-1' },
       localSessionInfo: info,
       predictPrompt: () => new Promise<string>((resolve) => (finish = resolve))
     }
@@ -814,19 +817,114 @@ describe('AgentSessionRuntimeService', () => {
     const pending = service.predictPrompt(input)
     await Promise.resolve()
     info.activeModel = { id: 'native-b' }
-    service['handleRuntimeEvent'](entry, { type: 'local-session-info', info })
+    await service['handleRuntimeEvent'](entry, { type: 'local-session-info', info })
     info.activeModel = { id: 'native-a' }
-    service['handleRuntimeEvent'](entry, { type: 'local-session-info', info })
+    await service['handleRuntimeEvent'](entry, { type: 'local-session-info', info })
     finish('stale suggestion')
     expect(await pending).toEqual({ supported: true, text: '' })
     expect(await service.predictPrompt({ ...input, localModelId: 'native-b' })).toEqual({ supported: true, text: '' })
     await service.closeSession('session-1')
   })
 
+  it.each(['claude', 'grok-build'] as const)(
+    'runs prompt prediction for supported local preset %s',
+    async (presetId) => {
+      await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn({ ...baseTurnInput, agentType: 'local', modelId: 'runtime:agent-1' })
+      const predictPrompt = vi.fn(async () => 'run the tests')
+      getEntry(service).connection = {
+        close: vi.fn(),
+        send: vi.fn(),
+        events: [],
+        localRuntime: { presetId, enabled: true, args: [], env: {}, providerId: 'provider-1' },
+        localSessionInfo: { activeModel: { id: 'native-a' }, models: [], images: false, resume: true },
+        predictPrompt
+      }
+      service.markTurnTerminal('session-1', 'success')
+      expect(
+        await service.predictPrompt({
+          sessionId: 'session-1',
+          replyId: 'assistant-1',
+          localModelId: 'native-a',
+          requestId: crypto.randomUUID()
+        })
+      ).toEqual({ supported: true, text: 'run the tests' })
+      expect(predictPrompt).toHaveBeenCalledTimes(1)
+      await service.closeSession('session-1')
+    }
+  )
+
+  it.each(['codex', undefined] as const)(
+    'gates out prompt prediction for unsupported local preset %s',
+    async (presetId) => {
+      await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn({ ...baseTurnInput, agentType: 'local', modelId: 'runtime:agent-1' })
+      const predictPrompt = vi.fn(async () => 'should not run')
+      getEntry(service).connection = {
+        close: vi.fn(),
+        send: vi.fn(),
+        events: [],
+        localRuntime: { presetId, enabled: true, args: [], env: {}, providerId: 'provider-1' },
+        localSessionInfo: { activeModel: { id: 'native-a' }, models: [], images: false, resume: true },
+        predictPrompt
+      }
+      service.markTurnTerminal('session-1', 'success')
+      expect(
+        await service.predictPrompt({
+          sessionId: 'session-1',
+          replyId: 'assistant-1',
+          localModelId: 'native-a',
+          requestId: crypto.randomUUID()
+        })
+      ).toEqual({ supported: false, text: '' })
+      expect(predictPrompt).not.toHaveBeenCalled()
+      await service.closeSession('session-1')
+    }
+  )
+
+  it('downgrades runtime controls and predictPrompt when a declared preset connection omits predictPrompt', async () => {
+    await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn({ ...baseTurnInput, agentType: 'local', modelId: 'runtime:agent-1' })
+    const entry = getEntry(service)
+    const connection: AgentRuntimeConnection = {
+      close: vi.fn(),
+      send: vi.fn(),
+      reconcile: vi.fn(async () => 'current' as const),
+      events: (async function* () {})(),
+      localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'provider-1' },
+      localSessionInfo: { activeModel: { id: 'native-a' }, models: [], images: false, resume: true }
+    }
+    entry.connection = connection
+    entry.connectionGeneration = 'gen-1'
+    service['publishRuntimeControls'](entry, connection)
+    expect(mocks.cacheSetShared).toHaveBeenCalledWith(
+      AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('session-1'),
+      expect.objectContaining({
+        promptSuggestion: {
+          source: 'unavailable',
+          reason: 'Active session connection does not expose native prompt suggestions'
+        }
+      })
+    )
+    service.markTurnTerminal('session-1', 'success')
+    expect(
+      await service.predictPrompt({
+        sessionId: 'session-1',
+        replyId: 'assistant-1',
+        localModelId: 'native-a',
+        requestId: crypto.randomUUID()
+      })
+    ).toEqual({ supported: false, text: '' })
+    await service.closeSession('session-1')
+  })
+
   it('binds predictions to the completed reply and cancels them when a new turn starts', async () => {
     await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
     const service = new AgentSessionRuntimeService()
-    service.beginTurn({ ...baseTurnInput, agentType: 'pi' })
+    service.beginTurn({ ...baseTurnInput, agentType: 'pi-durable' })
     const entry = getEntry(service)
     let finish!: (text: string) => void
     let signal!: AbortSignal
@@ -849,7 +947,7 @@ describe('AgentSessionRuntimeService', () => {
     const pending = service.predictPrompt(input)
     const secondReader = service.predictPrompt({ ...input, requestId: crypto.randomUUID() })
     expect(predictPrompt).toHaveBeenCalledTimes(1)
-    service.beginTurn({ ...baseTurnInput, agentType: 'pi', assistantMessageId: 'assistant-2' })
+    service.beginTurn({ ...baseTurnInput, agentType: 'pi-durable', assistantMessageId: 'assistant-2' })
     expect(signal.aborted).toBe(true)
     finish('stale prediction')
     expect(await pending).toEqual({ supported: true, text: '' })
@@ -859,11 +957,11 @@ describe('AgentSessionRuntimeService', () => {
 
   it('blocks edits only on the source session until its fork settles', async () => {
     const service = new AgentSessionRuntimeService()
-    mocks.getAgent.mockReturnValueOnce({ id: 'fork-agent', type: 'pi' })
+    mocks.getAgent.mockReturnValueOnce({ id: 'fork-agent', type: 'pi-durable' })
     runtimeDriverRegistry.register({
-      type: 'pi',
+      type: 'pi-durable',
       validateSession() {},
-      isForkCheckpoint: (value) => PiForkCheckpointSchema.safeParse(value).success,
+      isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
       async connect() {
         throw new Error('History validation must not connect')
       },
@@ -3355,15 +3453,12 @@ describe('AgentSessionRuntimeService', () => {
           .insert(agentSessionTable)
           .values({ id: 'session-1', workspaceId: 'workspace-1', name: 'Session', orderKey: 'a0' })
           .run()
-        const backend = contexts.ensureBackendTx(
-          dbh.db,
-          { version: 1, kind: 'claude-code', configDir: '/test/claude' },
-          'bound'
-        )
         const context = contexts.reserveBranchTx(dbh.db, {
           sessionId: 'session-1',
-          backendId: backend.id,
-          anchorMessageId: 'root'
+          runtimeKind: 'claude-code',
+          runtimeMeta: { configDir: '/test/claude' },
+          nativeThreadId: 'native-session',
+          status: 'active'
         })
         const messageId = realMessages.saveMessage({
           sessionId: 'session-1',
@@ -3472,8 +3567,8 @@ describe('AgentSessionRuntimeService', () => {
         if (ambiguous) {
           const otherContext = contexts.reserveBranchTx(dbh.db, {
             sessionId: 'session-1',
-            backendId: backend.id,
-            anchorMessageId: 'other-root'
+            runtimeKind: 'claude-code',
+            runtimeMeta: { configDir: '/test/claude' }
           })
           const otherMessageId = realMessages.saveMessage({
             sessionId: 'session-1',
@@ -4754,20 +4849,24 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     expect(mocks.saveMessage).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         runtimeAnchor: undefined,
         sessionId: 'session-1',
-        runtimeResumeToken: 'resume-1',
-        message: {
+        nativeThreadId: 'resume-1',
+        partBody: expect.any(MessagePartBody),
+        message: expect.objectContaining({
           id: 'assistant-1',
           role: 'assistant',
           status: 'success',
-          data: { parts: [{ type: 'text', text: 'hi' }] },
+          data: {},
           modelId: 'claude-code::claude-sonnet-4-5'
-        }
-      },
+        })
+      }),
       { publishDataChange: true }
     )
+    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([
+      { type: 'text', text: 'hi' }
+    ])
   })
 
   it('records the saved message revision when an assistant turn completes', async () => {
@@ -4813,20 +4912,22 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     expect(mocks.saveMessage).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         runtimeAnchor: undefined,
         sessionId: 'session-1',
-        runtimeResumeToken: 'resume-1',
-        message: {
+        nativeThreadId: 'resume-1',
+        partBody: expect.any(MessagePartBody),
+        message: expect.objectContaining({
           id: 'assistant-1',
           role: 'assistant',
           status: 'paused',
-          data: { parts: [] },
+          data: {},
           modelId: 'claude-code::claude-sonnet-4-5'
-        }
-      },
+        })
+      }),
       { publishDataChange: true }
     )
+    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([])
   })
 
   it('routes runtime events from the selected driver into the active turn', async () => {
@@ -5072,12 +5173,26 @@ describe('AgentSessionRuntimeService', () => {
         if (configId === mode.id) mode.currentValue = value
         else if (configId === ACP_HOST_PERMISSION_MODE_ID && isAcpHostPermissionMode(value)) permission = value
         return this.localSessionInfo
+      },
+      async applyPermissionMode(nextMode: AgentPermissionMode) {
+        if (nextMode === 'plan' || mode.currentValue === 'plan') {
+          await this.setMode(mode.id, nextMode === 'plan' ? 'plan' : 'build')
+        }
+        if (nextMode !== 'plan' && isAcpHostPermissionMode(nextMode)) {
+          await this.setMode(ACP_HOST_PERMISSION_MODE_ID, nextMode)
+        }
+        return 'patched' as const
       }
     }
-    runtimeDriverRegistry.register({ type: 'local', connect: vi.fn(async () => connection), validateSession: vi.fn() })
+    runtimeDriverRegistry.register({
+      type: 'local',
+      commands: () => ({ liveCatalog: 'push' }),
+      connect: vi.fn(async () => connection),
+      validateSession: vi.fn()
+    })
 
     const service = new AgentSessionRuntimeService()
-    await service.listSessionCommands('session-1')
+    await service.refreshSessionCommands('session-1')
     for (const permission_mode of ['plan', 'acceptEdits'] as const) {
       const configuration = { permission_mode }
       const updated = { ...agent, configuration }
@@ -5162,11 +5277,12 @@ describe('AgentSessionRuntimeService', () => {
     }
     runtimeDriverRegistry.register({
       type: 'local',
+      commands: () => ({ liveCatalog: 'push' }),
       connect: vi.fn(async () => ({ ...connection, ...createAsyncQueue<AgentRuntimeEvent>() })),
       validateSession: vi.fn()
     })
 
-    await service.listSessionCommands('session-1')
+    await service.refreshSessionCommands('session-1')
     await service.setLocalConfigOption('session-1', 'permission_mode', 'bypassPermissions')
     await service.setLocalConfigOption('session-1', 'approval_mode', 'yolo')
     await service.setLocalConfigOption('session-1', 'permissions', 'accept-edits')
@@ -5179,7 +5295,7 @@ describe('AgentSessionRuntimeService', () => {
     replayedInfo.configOptions[2].currentValue = 'default'
     replayedInfo.configOptions[3].currentValue = 'brief'
 
-    await service.listSessionCommands('session-1')
+    await service.refreshSessionCommands('session-1')
     expect(connection.setConfigOption).toHaveBeenCalledWith('permission_mode', 'bypassPermissions')
     expect(connection.setConfigOption).toHaveBeenCalledWith('approval_mode', 'yolo')
     expect(connection.setConfigOption).toHaveBeenCalledWith('permissions', 'accept-edits')
@@ -5222,6 +5338,7 @@ describe('AgentSessionRuntimeService', () => {
     })
     runtimeDriverRegistry.register({
       type: 'local',
+      commands: () => ({ liveCatalog: 'push' }),
       connect: vi.fn().mockResolvedValue({
         ...createAsyncQueue<any>(),
         reconcile: vi.fn().mockResolvedValue('current'),
@@ -5231,7 +5348,7 @@ describe('AgentSessionRuntimeService', () => {
       validateSession: vi.fn()
     })
 
-    await service.listSessionCommands('session-1')
+    await service.refreshSessionCommands('session-1')
     await expect(service.setLocalThoughtLevel('session-1', 'claude-effort', 'high', 'opus')).rejects.toThrow(
       'no longer available'
     )
@@ -5240,7 +5357,7 @@ describe('AgentSessionRuntimeService', () => {
     await service.closeSession('session-1')
 
     replayedInfo.thoughtLevel.currentValue = 'default'
-    await service.listSessionCommands('session-1')
+    await service.refreshSessionCommands('session-1')
     expect(replayedInfo.thoughtLevel.currentValue).toBe('high')
     await service.closeSession('session-1')
   })
@@ -5276,6 +5393,7 @@ describe('AgentSessionRuntimeService', () => {
     const opened: string[] = []
     runtimeDriverRegistry.register({
       type: 'local',
+      commands: () => ({ liveCatalog: 'push' }),
       async connect(input: AgentRuntimeConnectInput) {
         const currentValue = input.localPermissionMode === 'plan' ? 'read-only' : 'workspace-write'
         opened.push(currentValue)
@@ -5357,6 +5475,7 @@ describe('AgentSessionRuntimeService', () => {
 
     runtimeDriverRegistry.register({
       type: 'local',
+      commands: () => ({ liveCatalog: 'push' }),
       async connect(input: AgentRuntimeConnectInput) {
         connects.push({ modelId: input.modelId, resumeToken: input.resumeToken })
         if (input.resumeToken && !persistedThreads.has(input.resumeToken)) {
@@ -5480,6 +5599,7 @@ describe('AgentSessionRuntimeService', () => {
 
     runtimeDriverRegistry.register({
       type: 'local',
+      commands: () => ({ liveCatalog: 'push' }),
       async connect() {
         const launchSignature = readDshConfig()
         const gatewayModel =
@@ -5541,14 +5661,15 @@ describe('AgentSessionRuntimeService', () => {
       const connect = vi.fn().mockResolvedValue(connection)
       runtimeDriverRegistry.register({
         type: 'claude-code',
+        commands: () => ({ liveCatalog: 'query' }),
         connect,
         validateSession: vi.fn()
       })
-      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1' })
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/workspace' } })
       mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'claude-code', model: baseTurnInput.modelId })
 
       const service = new AgentSessionRuntimeService()
-      await service.listSessionCommands('session-1')
+      await service.refreshSessionCommands('session-1')
 
       expect(connect).toHaveBeenCalledTimes(1)
       // The primed connection carries the session's trace context (resolved via ensureTraceId) so its
@@ -5559,6 +5680,13 @@ describe('AgentSessionRuntimeService', () => {
       await vi.waitFor(() =>
         expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.slash_commands.session-1', commands)
       )
+      const updated = [{ name: 'clear', description: 'Start a fresh conversation' }]
+      mocks.cacheGetShared.mockReturnValueOnce(commands)
+      connection.getSupportedCommands.mockResolvedValue(updated)
+      await expect(service.refreshSessionCommands('session-1')).resolves.toEqual(updated)
+      expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.slash_commands.session-1', updated)
+      expect(connect).toHaveBeenCalledTimes(1)
+
       // No turn was admitted — the entry sits idle and the stream manager was never asked to start one.
       expect(service.inspect('session-1')?.status).toBe('idle')
       expect(mocks.startRuntimeTurn).not.toHaveBeenCalled()
@@ -5598,7 +5726,7 @@ describe('AgentSessionRuntimeService', () => {
     it('is a no-op for a session whose agent was deleted', async () => {
       mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: null })
       const service = new AgentSessionRuntimeService()
-      await service.listSessionCommands('session-1')
+      await service.refreshSessionCommands('session-1')
       expect(service.inspect('session-1')).toBeUndefined()
     })
 
@@ -5924,58 +6052,61 @@ describe('AgentSessionRuntimeService', () => {
     await reader.cancel().catch(() => undefined)
   })
 
-  it.each(['pi', 'claude-code'])('resumes a native %s fork and sends only the new user messages', async (agentType) => {
-    mocks.getAgent.mockReturnValue({ id: 'agent-1', type: agentType, model: baseTurnInput.modelId })
-    mocks.getLastRuntimeResumeToken.mockReturnValue('native-child-token')
-    const events = createAsyncQueue<any>()
-    const connection = {
-      events: events.iterable,
-      send: vi.fn(),
-      close: vi.fn(async () => {
-        events.end()
-      }),
-      reconcile: vi.fn().mockResolvedValue('current')
+  it.each(['pi-durable', 'claude-code'] as const)(
+    'resumes a native %s fork and sends only the new user messages',
+    async (agentType) => {
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: agentType, model: baseTurnInput.modelId })
+      mocks.getLastRuntimeResumeToken.mockReturnValue('native-child-token')
+      const events = createAsyncQueue<any>()
+      const connection = {
+        events: events.iterable,
+        send: vi.fn(),
+        close: vi.fn(async () => {
+          events.end()
+        }),
+        reconcile: vi.fn().mockResolvedValue('current')
+      }
+      const connect = vi.fn().mockResolvedValue(connection)
+      runtimeDriverRegistry.register({
+        type: agentType,
+        connect,
+        validateSession: vi.fn()
+      })
+      const service = new AgentSessionRuntimeService()
+      const firstMessage = userMessage('first-user')
+      const first = service.beginTurn({ ...baseTurnInput, agentType, userMessage: firstMessage })
+      const reader = openChunkStream(service, {
+        sessionId: 'session-1',
+        turnId: first.turnId,
+        signal: new AbortController().signal
+      }).getReader()
+      await reader.read()
+      await vi.waitFor(() => expect(connection.send).toHaveBeenCalledOnce())
+      expect(connect).toHaveBeenCalledWith(expect.objectContaining({ resumeToken: 'native-child-token' }))
+      expect(connection.send.mock.calls[0][0]).toEqual({ message: firstMessage, systemReminder: false })
+      expect(connection.send.mock.calls[0][0].message.data.parts).toEqual([{ type: 'text', text: 'hello' }])
+      events.push({ type: 'turn-complete' })
+      await reader.read()
+      await terminalListener(first).onDone({ status: 'success', isTopicDone: true })
+      const secondMessage = userMessage('second-user')
+      const second = service.beginTurn({
+        ...baseTurnInput,
+        agentType,
+        assistantMessageId: 'assistant-2',
+        userMessage: secondMessage
+      })
+      const secondReader = openChunkStream(service, {
+        sessionId: 'session-1',
+        turnId: second.turnId,
+        signal: new AbortController().signal
+      }).getReader()
+      await secondReader.read()
+      await vi.waitFor(() => expect(connection.send).toHaveBeenCalledTimes(2))
+      expect(connection.send.mock.calls[1][0].message).toEqual(secondMessage)
+      void service.closeSession('session-1')
+      await secondReader.cancel().catch(() => undefined)
     }
-    const connect = vi.fn().mockResolvedValue(connection)
-    runtimeDriverRegistry.register({
-      type: agentType,
-      connect,
-      validateSession: vi.fn()
-    })
-    const service = new AgentSessionRuntimeService()
-    const firstMessage = userMessage('first-user')
-    const first = service.beginTurn({ ...baseTurnInput, agentType, userMessage: firstMessage })
-    const reader = openChunkStream(service, {
-      sessionId: 'session-1',
-      turnId: first.turnId,
-      signal: new AbortController().signal
-    }).getReader()
-    await reader.read()
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledOnce())
-    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ resumeToken: 'native-child-token' }))
-    expect(connection.send.mock.calls[0][0]).toEqual({ message: firstMessage, systemReminder: false })
-    expect(connection.send.mock.calls[0][0].message.data.parts).toEqual([{ type: 'text', text: 'hello' }])
-    events.push({ type: 'turn-complete' })
-    await reader.read()
-    await terminalListener(first).onDone({ status: 'success', isTopicDone: true })
-    const secondMessage = userMessage('second-user')
-    const second = service.beginTurn({
-      ...baseTurnInput,
-      agentType,
-      assistantMessageId: 'assistant-2',
-      userMessage: secondMessage
-    })
-    const secondReader = openChunkStream(service, {
-      sessionId: 'session-1',
-      turnId: second.turnId,
-      signal: new AbortController().signal
-    }).getReader()
-    await secondReader.read()
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledTimes(2))
-    expect(connection.send.mock.calls[1][0].message).toEqual(secondMessage)
-    void service.closeSession('session-1')
-    await secondReader.cancel().catch(() => undefined)
-  })
+  )
 
   it('hydrates the persisted resume token before connecting a cold historical session', async () => {
     mocks.getLastRuntimeResumeToken.mockReturnValue('resume-db')
@@ -6307,7 +6438,6 @@ describe('AgentSessionRuntimeService', () => {
 
       await vi.waitFor(() =>
         expect(connection.send).toHaveBeenCalledWith({
-          inputId: 'user-2',
           message: userMessage('user-2'),
           systemReminder: true
         })
@@ -6506,6 +6636,7 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     it('treats a reordered knowledge scope as unchanged and still folds the steer', async () => {
+      const steerId = randomUUID()
       // Scope identity is a set, not a sequence. If it ever degrades to an index-wise comparison this
       // steer gets queued as a whole new turn and the warm connection is torn down for nothing.
       const events = createAsyncQueue<any>()
@@ -6513,7 +6644,7 @@ describe('AgentSessionRuntimeService', () => {
       const connection = {
         events: events.iterable,
         send: vi.fn(),
-        contextId: saveSteerInputs(userMessage('user-2', ['kb-2', 'kb-1'])),
+        contextId: saveSteerInputs(userMessage(steerId, ['kb-2', 'kb-1'])),
         threadInput: steering(submitSteer),
         close: vi.fn(async () => {
           events.end()
@@ -6535,7 +6666,7 @@ describe('AgentSessionRuntimeService', () => {
       await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
       await vi.waitFor(() => expect(connection.send).toHaveBeenCalledOnce())
 
-      const reorderedScopeMessage = userMessage('user-2', ['kb-2', 'kb-1'])
+      const reorderedScopeMessage = userMessage(steerId, ['kb-2', 'kb-1'])
       service.enqueueUserMessage('session-1', reorderedScopeMessage)
 
       expect(submitSteer).toHaveBeenCalledWith({
@@ -6599,6 +6730,7 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     it('lets a static Agent binding override different composer selections for steer matching', async () => {
+      const steerId = randomUUID()
       mocks.getAgent.mockReturnValue({
         id: 'agent-1',
         type: 'test-runtime',
@@ -6610,7 +6742,7 @@ describe('AgentSessionRuntimeService', () => {
       const connection = {
         events: events.iterable,
         send: vi.fn(),
-        contextId: saveSteerInputs(userMessage('user-2', ['kb-2'])),
+        contextId: saveSteerInputs(userMessage(steerId, ['kb-2'])),
         threadInput: steering(submitSteer),
         close: vi.fn(async () => {
           events.end()
@@ -6632,7 +6764,7 @@ describe('AgentSessionRuntimeService', () => {
       await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
       await vi.waitFor(() => expect(connection.send).toHaveBeenCalledOnce())
 
-      const sameEffectiveScopeMessage = userMessage('user-2', ['kb-2'])
+      const sameEffectiveScopeMessage = userMessage(steerId, ['kb-2'])
       service.enqueueUserMessage('session-1', sameEffectiveScopeMessage)
 
       expect(submitSteer).toHaveBeenCalledWith({
@@ -6646,12 +6778,13 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     it('folds a live steer into the current turn without opening a second turn', async () => {
+      const steerId = randomUUID()
       const events = createAsyncQueue<any>()
       const submitSteer = vi.fn<Steer>(steering().steer.submit)
       const connection = {
         events: events.iterable,
         send: vi.fn(),
-        contextId: saveSteerInputs(userMessage('user-2')),
+        contextId: saveSteerInputs(userMessage(steerId)),
         threadInput: steering(submitSteer),
         close: vi.fn(async () => {
           events.end()
@@ -6680,10 +6813,10 @@ describe('AgentSessionRuntimeService', () => {
       })
 
       // Steer on a live turn → redirect injects it into the running turn: not queued, no new turn.
-      service.enqueueUserMessage('session-1', userMessage('user-2'))
+      service.enqueueUserMessage('session-1', userMessage(steerId))
       expect(submitSteer).toHaveBeenCalledWith({
-        inputId: 'user-2',
-        message: userMessage('user-2'),
+        inputId: steerId,
+        message: userMessage(steerId),
         systemReminder: true
       })
       expect(getEntry(service).pendingTurns).toHaveLength(0)
@@ -6693,11 +6826,12 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     it('queues a steer explicitly refused by the runtime with its original scope', async () => {
+      const steerId = randomUUID()
       const events = createAsyncQueue<any>()
       const connection = {
         events: events.iterable,
         send: vi.fn(),
-        contextId: saveSteerInputs(userMessage('user-2', ['kb-1'])),
+        contextId: saveSteerInputs(userMessage(steerId, ['kb-1'])),
         threadInput: steering(async ({ inputId }) => refuseSteer(inputId)),
         close: vi.fn(async () => {
           events.end()
@@ -6720,7 +6854,7 @@ describe('AgentSessionRuntimeService', () => {
       await vi.waitFor(() => expect(connection.send).toHaveBeenCalledOnce())
 
       // Steer redirected (stashed), but the turn calls no tool → the connection hands it back.
-      service.enqueueUserMessage('session-1', userMessage('user-2', ['kb-1']))
+      service.enqueueUserMessage('session-1', userMessage(steerId, ['kb-1']))
       expect(getEntry(service).pendingTurns).toHaveLength(0)
 
       await vi.waitFor(() => expect(getEntry(service).pendingTurns).toHaveLength(1))
@@ -6735,11 +6869,12 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     it('retains unknown input context across reconnect, resolves once, and fences retired callbacks', async () => {
+      const steerId = randomUUID()
       const oldEvents = createAsyncQueue<any>()
       const newEvents = createAsyncQueue<any>()
       const lookup = createDeferred<any>()
       const commands: string[] = []
-      const contextId = saveSteerInputs(userMessage('unknown-input'))
+      const contextId = saveSteerInputs(userMessage(steerId))
       const original = {
         events: oldEvents.iterable,
         send: (input: any) => {
@@ -6793,7 +6928,7 @@ describe('AgentSessionRuntimeService', () => {
         name: 'Captured author',
         model: { id: 'claude-sonnet-4-5', name: 'Model', provider: 'claude-code' }
       }
-      service.enqueueUserMessage('session-1', userMessage('unknown-input'), {
+      service.enqueueUserMessage('session-1', userMessage(steerId), {
         messageSnapshot: snapshot,
         headless: false
       })
@@ -6803,20 +6938,20 @@ describe('AgentSessionRuntimeService', () => {
       await service.closeSession('session-1')
       expect(getEntry(service)).toBe(entry)
       const reconnect = (service as any).ensureConnection(entry)
-      await vi.waitFor(() => expect(queried).toEqual({ contextId, inputId: 'unknown-input' }))
-      expect(entry.pendingInputs.get('unknown-input').input).toMatchObject({
+      await vi.waitFor(() => expect(queried).toEqual({ contextId, inputId: steerId }))
+      expect(entry.pendingInputs.get(steerId).input).toMatchObject({
         headless: false,
         messageSnapshot: { name: 'Captured author' }
       })
-      callbacks.onSteerInjected(['unknown-input'])
-      expect(entry.pendingInputs.get('unknown-input').contextId).toBe(contextId)
+      callbacks.onSteerInjected([steerId])
+      expect(entry.pendingInputs.get(steerId).contextId).toBe(contextId)
       expect(entry.runtimeState.execution.kind).toBe('idle')
       lookup.resolve({
         status: 'confirmed',
         value: {
           found: true,
           input: {
-            inputId: 'unknown-input',
+            inputId: steerId,
             facts: ['accepted', 'placed'],
             outcome: 'completed'
           }
@@ -6825,8 +6960,8 @@ describe('AgentSessionRuntimeService', () => {
       await reconnect
       expect(entry.pendingInputs.size).toBe(0)
       expect(entry.pendingTurns).toEqual([])
-      expect(commands).toEqual(['user-1', 'unknown-input'])
-      callbacks.onSteerInjected(['unknown-input'])
+      expect(commands).toEqual(['user-1', steerId])
+      callbacks.onSteerInjected([steerId])
       expect(entry.runtimeState.execution.kind).toBe('idle')
       await service.closeSession('session-1')
       await reader.cancel().catch(() => undefined)
@@ -6843,6 +6978,7 @@ describe('AgentSessionRuntimeService', () => {
       },
       {
         label: 'confirmed found=false',
+        resend: true,
         lookup: () => Promise.resolve({ status: 'confirmed' as const, value: { found: false as const } })
       },
       {
@@ -6862,31 +6998,36 @@ describe('AgentSessionRuntimeService', () => {
           })
       },
       {
-        label: 'confirmed unplaced input without outcome',
-        lookup: () =>
+        label: 'confirmed queued input without outcome',
+        lookup: (_contextId: string, inputId: string) =>
           Promise.resolve({
             status: 'confirmed' as const,
-            value: { found: true as const, input: { inputId: 'steer-input', facts: ['accepted', 'queued'] as const } }
+            value: { found: true as const, input: { inputId, facts: ['accepted', 'queued'] as const } }
           })
       },
       {
         label: 'lookupInput rejection',
         lookup: () => Promise.reject(new Error('lookup failed'))
       }
-    ])('recovers an unplaced steer across reconnect on $label without orphaning pendingInputs', async ({ lookup }) => {
+    ])('reconciles an unplaced steer across reconnect on $label', async ({ lookup, resend }) => {
+      const steer = userMessage(randomUUID())
+      const contextId = saveSteerInputs(steer)
       const oldEvents = createAsyncQueue<any>()
       const newEvents = createAsyncQueue<any>()
       const sentOnSuccessor: any[] = []
       const original = {
         events: oldEvents.iterable,
         send: vi.fn(),
-        redirect: vi.fn().mockReturnValue(true),
+        contextId,
+        threadInput: steering(),
+        lookupInput: vi.fn(),
         close: vi.fn(async () => {
           oldEvents.end()
         })
       }
       const successor = {
         events: newEvents.iterable,
+        contextId,
         send: vi.fn((input: any) => {
           sentOnSuccessor.push(input)
         }),
@@ -6922,16 +7063,15 @@ describe('AgentSessionRuntimeService', () => {
         name: 'Steer author',
         model: { id: 'claude-sonnet-4-5', name: 'Claude Sonnet', provider: 'claude-code' }
       } as any
-      service.enqueueUserMessage('session-1', userMessage('steer-input'), {
+      service.enqueueUserMessage('session-1', steer, {
         messageSnapshot: steerSnapshot,
         reasoningEffort: 'high',
         fastMode: true
       })
-      connect.mock.calls[0]?.[0].onInputPrepared('steer-input', 'original-context')
 
       const entry = getEntry(service)
       await service.closeSession('session-1')
-      expect(entry.pendingInputs?.has('steer-input')).toBe(true)
+      expect(entry.pendingInputs?.has(steer.id)).toBe(true)
 
       mocks.startRuntimeTurn.mockImplementationOnce((startInput: any) => {
         openChunkStream(service, {
@@ -6945,52 +7085,51 @@ describe('AgentSessionRuntimeService', () => {
       })
 
       await (service as any).ensureConnection(entry)
-      expect(successor.lookupInput).toHaveBeenCalledWith('original-context', 'steer-input')
-      expect(entry.pendingInputs?.size ?? 0).toBe(0)
-
-      await vi.waitFor(() =>
-        expect(sentOnSuccessor).toEqual([{ message: userMessage('steer-input'), systemReminder: true }])
-      )
-      expect(mocks.startRuntimeTurn).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          request: expect.objectContaining({
-            reasoningEffort: 'high',
-            fastMode: true
+      expect(successor.lookupInput).toHaveBeenCalledWith(contextId, steer.id)
+      if (resend) {
+        expect(entry.pendingInputs?.size ?? 0).toBe(0)
+        await vi.waitFor(() => expect(sentOnSuccessor).toEqual([{ message: steer, systemReminder: true }]))
+        expect(mocks.startRuntimeTurn).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              reasoningEffort: 'high',
+              fastMode: true
+            })
           })
-        })
-      )
+        )
+      } else {
+        expect(entry.pendingInputs?.has(steer.id)).toBe(true)
+        expect(realMessages.inputBinding('session-1', steer.id)?.contextId).toBe(contextId)
+        expect(sentOnSuccessor).toEqual([])
+      }
       await service.closeSession('session-1')
       await reader.cancel().catch(() => undefined)
     })
 
-    it('recovers a stale steer when onInputPrepared never ran or successor omits lookupInput', async () => {
+    it('retains a bound steer across reconnect when the successor cannot look it up', async () => {
+      const steer = userMessage(randomUUID())
+      const contextId = saveSteerInputs(steer)
       const oldEvents = createAsyncQueue<any>()
       const newEvents = createAsyncQueue<any>()
-      const sentOnSuccessor: any[] = []
       const original = {
         events: oldEvents.iterable,
         send: vi.fn(),
-        redirect: vi.fn().mockReturnValue(true),
+        contextId,
+        threadInput: steering(),
         close: vi.fn(async () => {
           oldEvents.end()
         })
       }
       const successor = {
         events: newEvents.iterable,
-        send: vi.fn((input: any) => {
-          sentOnSuccessor.push(input)
-        }),
-        reconcile: vi.fn().mockResolvedValue('current'),
+        send: vi.fn(),
+        contextId,
         close: vi.fn(async () => {
           newEvents.end()
         })
       }
       const connect = vi.fn().mockResolvedValueOnce(original).mockResolvedValueOnce(successor)
-      runtimeDriverRegistry.register({
-        type: 'test-runtime',
-        connect,
-        validateSession: vi.fn()
-      })
+      runtimeDriverRegistry.register({ type: 'test-runtime', connect, validateSession: vi.fn() })
       const service = new AgentSessionRuntimeService()
       const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
       const reader = openChunkStream(service, {
@@ -7001,44 +7140,29 @@ describe('AgentSessionRuntimeService', () => {
       await reader.read()
       await vi.waitFor(() => expect(original.send).toHaveBeenCalledOnce())
 
-      service.enqueueUserMessage('session-1', userMessage('steer-no-context'))
-      service.enqueueUserMessage('session-1', userMessage('steer-no-lookup'))
-      connect.mock.calls[0]?.[0].onInputPrepared('steer-no-lookup', 'original-context')
-
+      service.enqueueUserMessage('session-1', steer)
       const entry = getEntry(service)
       await service.closeSession('session-1')
-
-      mocks.startRuntimeTurn.mockImplementation((startInput: any) => {
-        const nextReader = openChunkStream(service, {
-          sessionId: 'session-1',
-          turnId: startInput.request.runtime.turnId,
-          signal: new AbortController().signal
-        }).getReader()
-        void nextReader.read().catch(() => undefined)
-      })
-
       await (service as any).ensureConnection(entry)
-      expect(entry.pendingInputs?.size ?? 0).toBe(0)
-      await vi.waitFor(() =>
-        expect(sentOnSuccessor).toContainEqual({ message: userMessage('steer-no-context'), systemReminder: true })
-      )
-      service.markTurnTerminal('session-1', 'success')
-      await vi.waitFor(() =>
-        expect(sentOnSuccessor).toContainEqual({ message: userMessage('steer-no-lookup'), systemReminder: true })
-      )
-      expect(entry.pendingInputs?.size ?? 0).toBe(0)
+
+      expect(entry.pendingInputs?.has(steer.id)).toBe(true)
+      expect(realMessages.inputBinding('session-1', steer.id)?.contextId).toBe(contextId)
+      expect(successor.send).not.toHaveBeenCalled()
       await service.closeSession('session-1')
       await reader.cancel().catch(() => undefined)
     })
 
     it('recovers an unplaced steer when an agent model update rebuilds the connection', async () => {
+      const steer = userMessage(randomUUID())
+      const contextId = saveSteerInputs(steer)
       const oldEvents = createAsyncQueue<any>()
       const newEvents = createAsyncQueue<any>()
       const sentOnSuccessor: any[] = []
       const original = {
         events: oldEvents.iterable,
         send: vi.fn(),
-        redirect: vi.fn().mockReturnValue(true),
+        contextId,
+        threadInput: steering(),
         reconcile: vi.fn().mockResolvedValue('rebuild'),
         close: vi.fn(async () => {
           oldEvents.end()
@@ -7046,14 +7170,12 @@ describe('AgentSessionRuntimeService', () => {
       }
       const successor = {
         events: newEvents.iterable,
+        contextId,
         send: vi.fn((input: any) => {
           sentOnSuccessor.push(input)
         }),
         reconcile: vi.fn().mockResolvedValue('current'),
-        lookupInput: vi.fn().mockResolvedValue({
-          status: 'unknown',
-          error: { operation: 'lookup-input', code: 'unavailable', message: 'unavailable' }
-        }),
+        lookupInput: vi.fn().mockResolvedValue({ status: 'confirmed', value: { found: false } }),
         close: vi.fn(async () => {
           newEvents.end()
         })
@@ -7074,8 +7196,7 @@ describe('AgentSessionRuntimeService', () => {
       await reader.read()
       await vi.waitFor(() => expect(original.send).toHaveBeenCalledOnce())
 
-      service.enqueueUserMessage('session-1', userMessage('steer-rebuild'))
-      connect.mock.calls[0]?.[0].onInputPrepared('steer-rebuild', 'original-context')
+      service.enqueueUserMessage('session-1', steer)
 
       // Turn 1 settles without placing the steer; then an agent update triggers a rebuild.
       service.markTurnTerminal('session-1', 'success')
@@ -7096,9 +7217,7 @@ describe('AgentSessionRuntimeService', () => {
       )
 
       const entry = getEntry(service)
-      await vi.waitFor(() =>
-        expect(sentOnSuccessor).toEqual([{ message: userMessage('steer-rebuild'), systemReminder: true }])
-      )
+      await vi.waitFor(() => expect(sentOnSuccessor).toEqual([{ message: steer, systemReminder: true }]))
       expect(entry.pendingInputs?.size ?? 0).toBe(0)
       expect(connect).toHaveBeenNthCalledWith(2, expect.objectContaining({ modelId: switchedModelId }))
       await service.closeSession('session-1')
@@ -7106,27 +7225,28 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     it('recovers an unplaced steer across stop-and-resume behind the resumed turn without orphaning pendingInputs', async () => {
+      const steer = userMessage(randomUUID())
+      const contextId = saveSteerInputs(steer)
       const oldEvents = createAsyncQueue<any>()
       const newEvents = createAsyncQueue<any>()
       const sentOnSuccessor: any[] = []
       const original = {
         events: oldEvents.iterable,
         send: vi.fn(),
-        redirect: vi.fn().mockReturnValue(true),
+        contextId,
+        threadInput: steering(),
         close: vi.fn(async () => {
           oldEvents.end()
         })
       }
       const successor = {
         events: newEvents.iterable,
+        contextId,
         send: vi.fn((input: any) => {
           sentOnSuccessor.push(input)
         }),
         reconcile: vi.fn().mockResolvedValue('current'),
-        lookupInput: vi.fn().mockResolvedValue({
-          status: 'unknown',
-          error: { operation: 'lookup-input', code: 'unavailable', message: 'unavailable' }
-        }),
+        lookupInput: vi.fn().mockResolvedValue({ status: 'confirmed', value: { found: false } }),
         close: vi.fn(async () => {
           newEvents.end()
         })
@@ -7147,8 +7267,7 @@ describe('AgentSessionRuntimeService', () => {
       await reader1.read()
       await vi.waitFor(() => expect(original.send).toHaveBeenCalledOnce())
 
-      service.enqueueUserMessage('session-1', userMessage('steer-before-stop'))
-      connect.mock.calls[0]?.[0].onInputPrepared('steer-before-stop', 'original-context')
+      service.enqueueUserMessage('session-1', steer)
       await service.stopSession('session-1', 'user-requested')
 
       const handle2 = service.beginTurn({
@@ -7184,7 +7303,7 @@ describe('AgentSessionRuntimeService', () => {
       await vi.waitFor(() =>
         expect(sentOnSuccessor).toEqual([
           { message: userMessage('user-2'), systemReminder: false },
-          { message: userMessage('steer-before-stop'), systemReminder: true }
+          { message: steer, systemReminder: true }
         ])
       )
       expect(entry.pendingInputs?.size ?? 0).toBe(0)
@@ -7193,7 +7312,7 @@ describe('AgentSessionRuntimeService', () => {
       await reader2.cancel().catch(() => undefined)
     })
 
-    it('recovers stale-generation steer-undelivered without dropping it in pendingInputValues', () => {
+    it('retains an old-generation input when placement is reported by a new generation', () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
       const entry = getEntry(service)
@@ -7202,22 +7321,23 @@ describe('AgentSessionRuntimeService', () => {
         ['stale-steer', { input: { message: userMessage('stale-steer'), systemReminder: true }, generation: 'old-gen' }]
       ])
 
-      ;(service as any).handleRuntimeEvent(entry, { type: 'steer-undelivered', inputIds: ['stale-steer'] })
+      ;(service as any).handleRuntimeEvent(entry, { type: 'steer-boundary', inputIds: ['stale-steer'] })
 
-      expect(entry.pendingInputs.size).toBe(0)
-      expect(entry.pendingTurns).toEqual([
-        expect.objectContaining({ message: expect.objectContaining({ id: 'stale-steer' }), steer: true })
-      ])
+      expect(entry.pendingInputs.has('stale-steer')).toBe(true)
+      expect(entry.currentTurn.taskIds).toEqual(['user-1'])
+      expect(entry.pendingTurns).toEqual([])
       void service.closeSession('session-1')
     })
 
     it('keeps gateway attribution on the active run before and after steer placement', async () => {
+      const steerId = randomUUID()
+      const secondSteerId = randomUUID()
       const events = createAsyncQueue<any>()
       const connection = {
         events: events.iterable,
         usageCapture: { owner: 'provider-calls' as const },
         send: vi.fn(),
-        contextId: saveSteerInputs(userMessage('user-2'), userMessage('user-3')),
+        contextId: saveSteerInputs(userMessage(steerId), userMessage(secondSteerId)),
         threadInput: steering(vi.fn<Steer>(steering().steer.submit)),
         close: vi.fn(async () => {
           events.end()
@@ -7249,8 +7369,8 @@ describe('AgentSessionRuntimeService', () => {
       await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
       await vi.waitFor(() => expect(connection.send).toHaveBeenCalledOnce())
 
-      const steerMessage = userMessage('user-2')
-      const secondSteerMessage = userMessage('user-3')
+      const steerMessage = userMessage(steerId)
+      const secondSteerMessage = userMessage(secondSteerId)
       const continuationSnapshot = {
         id: 'agent-1',
         name: 'Renamed Before Steer',
@@ -7275,7 +7395,6 @@ describe('AgentSessionRuntimeService', () => {
       events.push({ type: 'steer-boundary', inputIds: injected })
       await vi.waitFor(() => expect(getEntry(service).currentTurn.taskIds).toEqual(['user-1', ...injected]))
       expect(service.getActiveUsageContext('session-1')?.assistantMessageId).toBe('assistant-1')
-      expect(getEntry(service).pendingInputs.size).toBe(0)
       events.push({ type: 'turn-complete' })
       await expect(reader.read()).resolves.toMatchObject({ done: true })
       await terminalListener(handle).onDone({ status: 'success', isTopicDone: true })
@@ -7284,12 +7403,13 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     it('settles the original run when native completion arrives before the queued placement event', async () => {
+      const steerId = randomUUID()
       const events = createAsyncQueue<any>()
       const connection = {
         events: events.iterable,
         usageCapture: { owner: 'provider-calls' as const },
         send: vi.fn(),
-        contextId: saveSteerInputs(userMessage('user-2')),
+        contextId: saveSteerInputs(userMessage(steerId)),
         threadInput: steering(vi.fn<Steer>(steering().steer.submit)),
         close: vi.fn(async () => {
           events.end()
@@ -7311,7 +7431,7 @@ describe('AgentSessionRuntimeService', () => {
       await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
       await vi.waitFor(() => expect(connection.send).toHaveBeenCalledOnce())
 
-      const steerMessage = userMessage('user-2')
+      const steerMessage = userMessage(steerId)
       service.enqueueUserMessage('session-1', steerMessage)
       connect.mock.calls[0]?.[0].onSteerInjected([steerMessage.id])
       expect(getEntry(service).runtimeState.execution).toMatchObject({
@@ -7329,6 +7449,7 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     it('streams post-steer updates and usage through the original run', async () => {
+      const steerId = randomUUID()
       const events = createAsyncQueue<any>()
       const connection = {
         events: events.iterable,
@@ -7349,7 +7470,7 @@ describe('AgentSessionRuntimeService', () => {
           ]
         },
         send: vi.fn(),
-        contextId: saveSteerInputs(userMessage('user-2')),
+        contextId: saveSteerInputs(userMessage(steerId)),
         threadInput: steering(vi.fn<Steer>(steering().steer.submit)),
         close: vi.fn(async () => {
           events.end()
@@ -7400,8 +7521,8 @@ describe('AgentSessionRuntimeService', () => {
         )
       )
 
-      service.enqueueUserMessage('session-1', userMessage('user-2'))
-      events.push({ type: 'steer-boundary', inputIds: ['user-2'] })
+      service.enqueueUserMessage('session-1', userMessage(steerId))
+      events.push({ type: 'steer-boundary', inputIds: [steerId] })
       events.push(turnUsage(2))
       await expect(reader.read()).resolves.toMatchObject({
         value: { type: 'message-metadata', messageMetadata: { totalTokens: 2 } },
@@ -7667,27 +7788,27 @@ describe('AgentSessionRuntimeService', () => {
       failure: { version: 1, reasonCode: 'unknown', source: { layer: 'runtime' }, context: {} }
     })
     expect(mocks.saveMessage).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         runtimeAnchor: undefined,
         sessionId: 'session-1',
-        runtimeResumeToken: 'resume-init',
-        message: {
+        nativeThreadId: 'resume-init',
+        partBody: expect.any(MessagePartBody),
+        message: expect.objectContaining({
           id: 'assistant-1',
           role: 'assistant',
           status: 'error',
-          data: {
-            parts: [
-              {
-                type: 'data-error',
-                data: { name: 'Error', message: 'boom', stack: 'Error: boom', executionFailure: result.failure }
-              }
-            ]
-          },
+          data: {},
           modelId: 'claude-code::claude-sonnet-4-5'
-        }
-      },
+        })
+      }),
       { publishDataChange: true }
     )
+    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([
+      {
+        type: 'data-error',
+        data: { name: 'Error', message: 'boom', stack: 'Error: boom', executionFailure: result.failure }
+      }
+    ])
   })
 
   it('persists an active turn with the model captured when that turn began', async () => {
@@ -7717,19 +7838,21 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     expect(mocks.saveMessage).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         runtimeAnchor: undefined,
         sessionId: 'session-1',
-        message: {
+        partBody: expect.any(MessagePartBody),
+        message: expect.objectContaining({
           id: 'assistant-1',
           role: 'assistant',
           status: 'success',
-          data: { parts: [] },
+          data: {},
           modelId: 'claude-code::claude-sonnet-4-5'
-        }
-      },
+        })
+      }),
       { publishDataChange: true }
     )
+    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([])
   })
 
   it('starts queued turns with runtime request metadata and assistant seed', async () => {
@@ -7744,18 +7867,19 @@ describe('AgentSessionRuntimeService', () => {
     await (service as any).startNextTurn(entry)
 
     expect(mocks.saveMessage).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         sessionId: 'session-1',
         parentId: 'user-2',
+        partBody: expect.any(MessagePartBody),
         message: {
           id: expect.any(String),
           messageSnapshot: undefined,
           role: 'assistant',
           status: 'pending',
-          data: { parts: [] },
+          data: {},
           modelId: 'claude-code::claude-sonnet-4-5'
         }
-      },
+      }),
       { publishDataChange: true }
     )
     expect(mocks.startRuntimeTurn).toHaveBeenCalledWith({
@@ -7821,18 +7945,19 @@ describe('AgentSessionRuntimeService', () => {
     await (service as any).startNextTurn(entry)
 
     expect(mocks.saveMessage).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         sessionId: 'session-1',
         parentId: 'user-2',
+        partBody: expect.any(MessagePartBody),
         message: {
           id: expect.any(String),
           messageSnapshot: undefined,
           role: 'assistant',
           status: 'pending',
-          data: { parts: [] },
+          data: {},
           modelId: switchedModelId
         }
-      },
+      }),
       { publishDataChange: true }
     )
     expect(mocks.startRuntimeTurn).toHaveBeenCalledWith(

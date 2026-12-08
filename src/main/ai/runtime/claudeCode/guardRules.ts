@@ -24,7 +24,12 @@ import {
   resolveMcpSkillToolAccess,
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
-import { type CommandCheck, checkCommand, type CommandDialect } from '@main/ai/toolApproval/commandPolicy'
+import {
+  type CommandCheck,
+  checkCommand,
+  type CommandDialect,
+  isReadOnlyCommand
+} from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
 import type { GuardHit, ToolGuardContext, ToolGuardRule } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@main/ai/toolApproval/userDataSqliteGuard'
@@ -42,6 +47,8 @@ export const HEADLESS_INTERACTIVE_TOOL_DENIAL =
 export const GLOBAL_INSTALL_PLAN_DENIAL =
   'Plan mode is read-only: global package installation is not allowed. Exit plan mode before retrying.'
 export const FILE_WRITE_PLAN_DENIAL = 'Plan mode is read-only. Exit plan mode before editing files.'
+export const SHELL_PLAN_DENIAL =
+  'Plan mode is read-only: non-read-only shell commands are not allowed. Finish your plan and call ExitPlanMode before modifying files or state.'
 export const CLAUDE_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
 export const GLOBAL_INSTALL_UNATTENDED_DENIAL =
   'Global package installation requires approval and cannot run without a responder. Retry interactively or use Full Access.'
@@ -71,17 +78,19 @@ function shellCommand(ctx: ToolGuardContext): string | undefined {
   return typeof command === 'string' && command.trim() ? command : undefined
 }
 
-const globalInstallCommand = (ctx: ToolGuardContext): GuardHit | null => {
+const globalInstallCommand = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
   const command = shellCommand(ctx)
-  if (!command) return null
-  const reason = detectGlobalInstall(command)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!command || !dialect) return null
+  const reason = await detectGlobalInstall(command, dialect)
   return reason ? { evidence: reason } : null
 }
 
-const miseMutationCommand = (ctx: ToolGuardContext): GuardHit | null => {
+const miseMutationCommand = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
   const command = shellCommand(ctx)
-  if (!command) return null
-  const reason = detectMiseMutation(command)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!command || !dialect) return null
+  const reason = await detectMiseMutation(command, dialect)
   return reason ? { evidence: reason } : null
 }
 
@@ -239,6 +248,22 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     match: { when: (ctx) => (ctx.permissionMode === 'plan' ? globalInstallCommand(ctx) : null) },
     effect: 'deny',
     reason: GLOBAL_INSTALL_PLAN_DENIAL
+  },
+  {
+    id: 'shell-plan',
+    bypassBehavior: 'enforce',
+    match: {
+      when: async (ctx) => {
+        if (ctx.permissionMode !== 'plan') return null
+        const dialect = shellToolDialect(ctx.toolName)
+        if (!dialect) return null
+        const command = shellCommand(ctx)
+        if (!command) return {}
+        return (await isReadOnlyCommand(command, dialect)) ? null : {}
+      }
+    },
+    effect: 'deny',
+    reason: SHELL_PLAN_DENIAL
   },
   {
     id: 'global-install',

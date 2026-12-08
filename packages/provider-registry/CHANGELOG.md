@@ -1,5 +1,27 @@
 # @cherrystudio/provider-registry
 
+## 0.10.0
+
+### Minor Changes
+
+- [#26633](https://github.com/CherryHQ/cherry-studio/pull/26633) [`b012955`](https://github.com/CherryHQ/cherry-studio/commit/b012955e17052abdf9dc611c670909ea67d2d77a) Thanks [@ZhouYinLong-lab](https://github.com/ZhouYinLong-lab)! - Add StepFun `step-5` GA model with 5-level reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`).
+
+## 0.9.1
+
+### Patch Changes
+
+- [#26376](https://github.com/CherryHQ/cherry-studio/pull/26376) [`57af997`](https://github.com/CherryHQ/cherry-studio/commit/57af9974d28215bab8ebdd12fef0a48afe031f1f) Thanks [@ousugo](https://github.com/ousugo)! - Add MiniMax-M4 to the official MiniMax catalogs with model limits, regional pricing, and five reasoning levels.
+
+- [#24136](https://github.com/CherryHQ/cherry-studio/pull/24136) [`000996b`](https://github.com/CherryHQ/cherry-studio/commit/000996bb282af4684c23aa6b4f5279cf1d8ab3e3) Thanks [@SaladDay](https://github.com/SaladDay)! - Add MiniMax-H3-Image to the MiniMax catalog on the OpenAI image generation and edit endpoints.
+
+- [#26421](https://github.com/CherryHQ/cherry-studio/pull/26421) [`24af639`](https://github.com/CherryHQ/cherry-studio/commit/24af6393955be460954873877a4f14e2d83ba41e) Thanks [@VIOLETee0](https://github.com/VIOLETee0)! - Register GLM-5.4 with always-on low/high/max reasoning controls and its Zhipu/Z.ai effort wire contract so requests never send `thinking.type: "disabled"`.
+
+## 0.9.0
+
+### Minor Changes
+
+- [#25802](https://github.com/CherryHQ/cherry-studio/pull/25802) [`7ce629f`](https://github.com/CherryHQ/cherry-studio/commit/7ce629fac577a57b962aeb546c75414eb604a863) Thanks [@LWWZH](https://github.com/LWWZH)! - Add Command Code as a built-in model provider (OpenAI Chat Completions, Responses and Anthropic Messages via `https://api.commandcode.ai/provider/v1`), with its provider icon.
+
 ## 0.8.4
 
 ### Patch Changes

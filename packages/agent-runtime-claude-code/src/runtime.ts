@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import type { Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 
+import { formatRuntimeCommand } from '@cherrystudio/agent-runtime'
 import type {
   InputDraft,
   InputId,
@@ -24,6 +25,8 @@ import type {
   ClaudeSessionOptions,
   ClaudeThreadHandle
 } from './types'
+
+const builtinMessageCommands = new Set(['init', 'pr-comments', 'review', 'security-review', 'team-onboarding'])
 
 export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): ClaudeCodeRuntime {
   options = { ...options }
@@ -63,6 +66,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
   ): ClaudeThreadHandle => {
     let released = false
     const observations = new Set<Observation>()
+    let skillCatalog: Promise<ReadonlySet<string>> | undefined
     const control = <T>(operation: string, invoke: (query: Query) => Promise<T>): Promise<OperationResult<T>> =>
       released || agentId
         ? Promise.resolve(rejected(operation, agentId ? 'child-control' : 'released'))
@@ -98,6 +102,8 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
         followUp: { persistence: 'volatile', submit: (draft) => send(draft, 'follow-up') }
       }
     }
+    const claudeInput = bindInput<ClaudeInput>((draft) => draft.content)
+    const commandInput = claudeInput?.followUp
     return {
       thread: projection.thread,
       compact: agentId
@@ -173,11 +179,38 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
           released || agentId
             ? rejected('start', agentId ? 'child-control' : 'released')
             : owner.connect(projection, warm),
-        supportedCommands: () => control('supportedCommands', (query) => query.supportedCommands()),
+        supportedCommands: (refresh) =>
+          control('supportedCommands', async (query) => {
+            if (!skillCatalog || refresh) {
+              skillCatalog = query.reloadSkills().then(
+                ({ skills }) => new Set(skills?.map(({ name }) => name)),
+                () => new Set<string>()
+              )
+            }
+            const skills = await skillCatalog
+            const commands = await query.supportedCommands()
+            const builtins = new Set(commands.filter(({ builtin }) => builtin).map(({ name }) => name))
+            return commands.flatMap((command) => {
+              if (command.builtin) {
+                return [
+                  builtinMessageCommands.has(command.name) ? { ...command, submitAsMessage: true as const } : command
+                ]
+              }
+              if (builtins.has(command.name)) return []
+              return [
+                skills.has(command.name)
+                  ? { ...command, skill: true as const }
+                  : { ...command, submitAsMessage: true as const }
+              ]
+            })
+          }),
+        executeCommand:
+          commandInput &&
+          ((command) => commandInput.submit({ inputId: command.inputId, content: formatRuntimeCommand(command) })),
         supportedModels: () => control('supportedModels', (query) => query.supportedModels()),
         setEffort: (effort) => control('setEffort', (query) => query.applyFlagSettings({ effortLevel: effort })),
         setPermissionMode: (mode) => control('setPermissionMode', (query) => query.setPermissionMode(mode)),
-        input: bindInput<ClaudeInput>((draft) => draft.content),
+        input: claudeInput,
         observe,
         archive: (options) =>
           released ? Promise.resolve(rejected('archive', 'released')) : owner.archive(projection, options?.refresh),

@@ -22,7 +22,12 @@ import {
   mergePathSuffixes
 } from '@main/utils/binaryEnv'
 import { getBinaryName, isManagedBinaryPath } from '@main/utils/binaryResolver'
-import { findCommandInShellEnv, findExecutable, findMiseExecutable } from '@main/utils/commandResolver'
+import {
+  findAllCommandsInEnv,
+  findCommandInShellEnv,
+  findExecutable,
+  findMiseExecutable
+} from '@main/utils/commandResolver'
 import { isOutsidePath, isSameOrInside } from '@main/utils/file'
 import { CHINA_PIP_INDEXES, OFFICIAL_PIP_INDEX, CHINA_NPM_REGISTRY } from '@main/utils/packageRegistry'
 import { getInteractiveShellEnv, getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
@@ -745,6 +750,11 @@ export class BinaryManager extends BaseService {
     return snapshots
   }
 
+  public async tryClearDownloadCaches<T>(clear: () => Promise<T>): Promise<T | null> {
+    if (this.isShuttingDown || this.mutationMutex.isLocked()) return null
+    return this.mutationMutex.runExclusive(clear)
+  }
+
   public async getToolInstalledSizes(names: string[]): Promise<BinaryToolInstalledSizes> {
     const requested = [...new Set(names)]
     const empty = (): BinaryToolInstalledSizes => Object.fromEntries(requested.map((name) => [name, null]))
@@ -1103,17 +1113,7 @@ export class BinaryManager extends BaseService {
       }
     }
 
-    try {
-      const { stdout } = await execFileAsync('which', [binaryName], { encoding: 'utf-8', timeout: 5000 })
-      const systemPath = stdout.trim().split(/\r?\n/)[0]
-      if (systemPath && fs.existsSync(systemPath)) {
-        return systemPath
-      }
-    } catch {
-      // not on PATH
-    }
-
-    return null
+    return (await findAllCommandsInEnv(binaryName, process.env))[0] ?? null
   }
 
   // Intentionally isolates HOME/XDG to prevent mise from reading user-level

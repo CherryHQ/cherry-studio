@@ -8,9 +8,11 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
 import type { ClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
+import { t } from '@main/i18n'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
+import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import type {
   AgentRuntimeConnectInput,
   AgentRuntimeConnection,
@@ -86,7 +88,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     this.assistantFileToolsEnabled = Boolean(request.settings.mcpServers?.['assistant-files'])
     this.context = this.prepareContext(
       request.options.env,
-      request.options.resume ?? this.input.nativeSessionId,
+      storedResume ?? request.options.resume ?? this.input.nativeSessionId,
       this.input.branchHead,
       true
     )
@@ -143,7 +145,12 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       request.connectionConfig?.live.toolPolicy.mcps ?? [],
       this.mcpToolMetadata
     )
-    return this.startSdk(options, this.context, request.contextWindow, consumedWarmQuery)
+    try {
+      return await this.startSdk(options, this.context, request.contextWindow, consumedWarmQuery)
+    } catch (error) {
+      if (error instanceof LocalAgentSessionRestoreError) return unavailableNativeContext(this.context, error.message)
+      throw error
+    }
   }
 
   async reconcile(input: Parameters<AgentRuntimeConnection['reconcile']>[0]): Promise<AgentRuntimeReconcileResult> {
@@ -231,7 +238,8 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     await application.get('ClaudeCodeBinaryService').ensureExecutable()
     const cwd = session.workspace?.path
     if (!cwd) {
-      throw new AgentSessionWorkspaceError(`Agent session ${session.id} has no workspace configured`)
+      logger.warn('Agent session has no workspace configured', { sessionId: session.id })
+      throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.not_configured'))
     }
     await prepareClaudeCodeWorkspaceDirectory(session)
   }

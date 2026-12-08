@@ -31,6 +31,7 @@ import { Emitter, type Event } from '@main/core/lifecycle'
 import { getAppLanguage } from '@main/i18n'
 import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import { type LocalAgentModelSelection, LocalAgentModelSelectionSchema } from '@shared/ai/localAgent'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
@@ -106,6 +107,13 @@ type JoinedSessionRow = {
   importMetadata?: AgentSessionImportMetadata | null
   workspace: AgentWorkspaceRow
 }
+
+/**
+ * Caller-supplied hook run inside the trash transaction with the root sessions
+ * whose system workspace needs a background archive. Lets the lifecycle layer
+ * enqueue jobs atomically without this data service owning the side effect.
+ */
+export type ArchivedSystemWorkspacesHook = (tx: DbOrTx, sessionIds: string[]) => void
 
 export type AgentSessionDeletionOutcome = {
   deletedIds: string[]
@@ -221,8 +229,17 @@ export class AgentSessionService {
       .get()
     if (row?.owner) throw new Error('Child execution must be accessed through its native owner')
   }
-  private readonly sessionUpdated = new Emitter<{ sessionId: string }>()
-  readonly onSessionUpdated: Event<{ sessionId: string }> = this.sessionUpdated.event
+  private readonly sessionUpdated = new Emitter<{ sessionId: string; messagesChanged?: boolean }>()
+  readonly onSessionUpdated: Event<{ sessionId: string; messagesChanged?: boolean }> = this.sessionUpdated.event
+
+  notifyModelUpdated(sessionId: string): void {
+    this.notifyReadModelChange([sessionId], 'projection')
+    this.sessionUpdated.fire({ sessionId })
+  }
+
+  notifySessionUpdated(sessionId: string, messagesChanged = true): void {
+    this.sessionUpdated.fire({ sessionId, messagesChanged })
+  }
 
   notifyReadModelChange(
     sessionIds: readonly string[],
@@ -377,7 +394,8 @@ export class AgentSessionService {
     dto: CreateAgentSessionDto,
     type: AgentSessionType = 'conversation',
     createdAt = Date.now(),
-    taskId: string | null = null
+    taskId: string | null = null,
+    localModel: LocalAgentModelSelection | null = null
   ): void {
     this.assertAgentExistsTx(tx, dto.agentId)
     if (dto.model !== undefined && dto.model !== null && !isUniqueModelId(dto.model)) {
@@ -386,6 +404,24 @@ export class AgentSessionService {
     const [owner] = tx.select({ type: agentsTable.type }).from(agentsTable).where(eq(agentsTable.id, dto.agentId)).all()
     if (owner?.type === 'local' && !agentProviderService.isEnabledTx(tx, dto.agentId))
       throw DataApiErrorFactory.invalidOperation('create session', 'Local agent is disabled')
+    if (owner?.type === 'local' && dto.model != null) {
+      throw DataApiErrorFactory.invalidOperation(
+        'create session',
+        'Local agent sessions do not accept a provider model override'
+      )
+    }
+    if (localModel != null) {
+      if (owner?.type !== 'local') {
+        throw DataApiErrorFactory.invalidOperation(
+          'create session',
+          'Only local agent sessions accept a local model override'
+        )
+      }
+      const parsed = LocalAgentModelSelectionSchema.safeParse(localModel)
+      if (!parsed.success || parsed.data.kind === 'native-default') {
+        throw DataApiErrorFactory.invalidOperation('create session', 'Invalid local session model override')
+      }
+    }
 
     let workspaceId: string
     switch (dto.workspace.type) {
@@ -420,6 +456,7 @@ export class AgentSessionService {
       name: dto.name,
       description: dto.description,
       model: dto.model,
+      ...(localModel ? { localModel } : {}),
       taskId,
       workspaceId,
       createdAt,
@@ -482,6 +519,42 @@ export class AgentSessionService {
 
   getById(id: string, options?: { includeTaskReuse: boolean }) {
     return this.readById(id, undefined, options?.includeTaskReuse)
+  }
+
+  getLocalModel(sessionId: string): LocalAgentModelSelection | undefined {
+    return this.getLocalModelTx(application.get('DbService').getDb(), sessionId)
+  }
+
+  getLocalModelTx(tx: Pick<DbOrTx, 'select'>, sessionId: string): LocalAgentModelSelection | undefined {
+    const row = tx
+      .select({ localModel: sessionsTable.localModel })
+      .from(sessionsTable)
+      .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
+      .get()
+    if (!row?.localModel) return undefined
+    const parsed = LocalAgentModelSelectionSchema.safeParse(row.localModel)
+    return parsed.success && parsed.data.kind !== 'native-default' ? parsed.data : undefined
+  }
+
+  clearLocalModelsForAgentTx(tx: DbOrTx, agentId: string, kind?: 'cherry' | 'native'): string[] {
+    return tx
+      .update(sessionsTable)
+      .set({ localModel: null })
+      .where(
+        and(
+          eq(sessionsTable.agentId, agentId),
+          isNotNull(sessionsTable.localModel),
+          ...(kind
+            ? [
+                sql`json_valid(${sessionsTable.localModel})`,
+                sql`json_extract(${sessionsTable.localModel}, '$.kind') = ${kind}`
+              ]
+            : [])
+        )
+      )
+      .returning({ id: sessionsTable.id })
+      .all()
+      .map((row) => row.id)
   }
 
   isOrdinaryConversation(id: string): boolean {
@@ -786,6 +859,7 @@ export class AgentSessionService {
                 isNull(sessionsTable.deletedAt),
                 workspaceFilter,
                 dto.excludeSessionId ? notInArray(sessionsTable.id, [dto.excludeSessionId]) : undefined,
+                isNull(sessionsTable.localModel),
                 eq(sessionsTable.isNameManuallyEdited, false),
                 sql`trim(${sessionsTable.name}) = ''`,
                 sql`NOT EXISTS (
@@ -1093,6 +1167,40 @@ export class AgentSessionService {
     return true
   }
 
+  clearGeneratedName(id: string): boolean {
+    const result = application
+      .get('DbService')
+      .getDb()
+      .update(sessionsTable)
+      .set({ name: '', updatedAt: Date.now() })
+      .where(
+        and(
+          eq(sessionsTable.id, id),
+          isNull(sessionsTable.deletedAt),
+          eq(sessionsTable.isNameManuallyEdited, false),
+          sql`${sessionsTable.name} != ''`
+        )
+      )
+      .run()
+    if (!result.changes) return false
+    this.notifyReadModelChange([id], 'projection')
+    notifyDataApiDataChange([{ endpoint: '/ai-usage-records/local', kind: 'projection' }])
+    this.sessionUpdated.fire({ sessionId: id })
+    return true
+  }
+
+  advanceLastActivityAt(id: string, timestampMs: number): boolean {
+    if (!Number.isFinite(timestampMs) || timestampMs <= 0) return false
+    try {
+      application.get('DbService').withWriteTx((tx) => this.advanceLastActivityAtTx(tx, id, timestampMs))
+    } catch {
+      return false
+    }
+    this.notifyReadModelChange([id], 'projection')
+    this.sessionUpdated.fire({ sessionId: id })
+    return true
+  }
+
   update(id: string, dto: UpdateAgentSessionDto): AgentSessionEntity {
     const patch: UpdateAgentSessionDto = {}
     if (dto.name !== undefined) {
@@ -1139,8 +1247,24 @@ export class AgentSessionService {
       .all()
     if (!current) return { row: undefined, clearedTaskScheduleIds: [], artifactOwnershipChanged: false }
     if (patch.agentId !== undefined) this.assertAgentExistsTx(tx, patch.agentId)
-    if (patch.model !== undefined && patch.model !== null && !isUniqueModelId(patch.model)) {
-      throw DataApiErrorFactory.invalidOperation('update session', `unknown model: ${patch.model}`)
+    if (patch.model !== undefined && patch.model !== null) {
+      if (!isUniqueModelId(patch.model)) {
+        throw DataApiErrorFactory.invalidOperation('update session', `unknown model: ${patch.model}`)
+      }
+      const effectiveAgentId = patch.agentId ?? current.agentId
+      if (effectiveAgentId) {
+        const [effectiveOwner] = tx
+          .select({ type: agentsTable.type })
+          .from(agentsTable)
+          .where(eq(agentsTable.id, effectiveAgentId))
+          .all()
+        if (effectiveOwner?.type === 'local') {
+          throw DataApiErrorFactory.invalidOperation(
+            'update session',
+            'Local agent sessions do not accept a provider model override'
+          )
+        }
+      }
     }
 
     const previousAgentId = current.agentId
@@ -1156,7 +1280,6 @@ export class AgentSessionService {
           )
         )
         .all()
-      if (owners.some((owner) => owner.type === 'local')) this.assertSessionHasNoMessagesTx(tx, id)
       const target = owners.find((owner) => owner.id === patch.agentId)
       if (target?.type === 'local' && !agentProviderService.isEnabledTx(tx, target.id)) {
         throw DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled')
@@ -1170,10 +1293,10 @@ export class AgentSessionService {
             patch.model = null
           }
         } else if (
-          ['pi', 'pi-durable'].includes(typeOf.get(patch.agentId as string) ?? '') &&
-          !isPiServableUniqueModel(current.model)
+          typeOf.get(patch.agentId as string) === 'local' ||
+          (typeOf.get(patch.agentId as string) === 'pi-durable' && !isPiServableUniqueModel(current.model))
         ) {
-          // A deleted parent leaves no runtime type to compare; discard an override the new Pi agent
+          // A deleted parent leaves no runtime type to compare; discard an override the new agent
           // cannot serve so the session can use its default.
           patch.model = null
         }
@@ -1185,7 +1308,7 @@ export class AgentSessionService {
     }
     const [row] = tx
       .update(sessionsTable)
-      .set(patch)
+      .set(reassigned ? { ...patch, localModel: null } : patch)
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .returning()
       .all()
@@ -1374,7 +1497,11 @@ export class AgentSessionService {
 
   deleteByIdsWithImpact(
     ids: string[],
-    options: { permanent?: boolean; targetState?: 'active' | 'trashed' } = {}
+    options: {
+      permanent?: boolean
+      targetState?: 'active' | 'trashed'
+      onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
+    } = {}
   ): AgentSessionBatchDeletionOutcome {
     const uniqueIds = Array.from(new Set(ids))
     if (uniqueIds.length === 0) {
@@ -1383,7 +1510,9 @@ export class AgentSessionService {
 
     const result = application.get('DbService').withWriteTx((tx) => {
       if (options.permanent !== true) {
-        const { trashedIds, taskScheduleIds, deliveryResults } = this.trashByIdsTx(tx, uniqueIds)
+        const { trashedIds, taskScheduleIds, deliveryResults } = this.trashByIdsTx(tx, uniqueIds, {
+          onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
+        })
         return { deletedIds: trashedIds, taskScheduleIds, deliveryResults, purgedSystemWorkspacePaths: [] }
       }
 
@@ -1446,7 +1575,11 @@ export class AgentSessionService {
   trashByIdsTx(
     tx: DbOrTx,
     ids: string[],
-    options: { requireAll?: boolean; deletedAt?: number } = {}
+    options: {
+      requireAll?: boolean
+      deletedAt?: number
+      onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
+    } = {}
   ): { trashedIds: string[]; taskScheduleIds: string[]; deliveryResults: AgentSessionMessageEntity[] } {
     const children = chunk(ids, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
       tx
@@ -1484,13 +1617,38 @@ export class AgentSessionService {
       tx.update(sessionsTable).set({ deletedAt }).where(inArray(sessionsTable.id, idChunk)).run()
     }
     pinService.purgeForEntitiesTx(tx, 'session', trashedIds)
+    if (options.onArchivedSystemWorkspacesTx) {
+      const archivedSystemWorkspaceSessionIds = chunk(trashedIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
+        tx
+          .select({ id: sessionsTable.id })
+          .from(sessionsTable)
+          .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+          .where(
+            and(
+              inArray(sessionsTable.id, idChunk),
+              isNull(sessionsTable.ownerSessionId),
+              eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM)
+            )
+          )
+          .all()
+          .map((row) => row.id)
+      )
+      if (archivedSystemWorkspaceSessionIds.length > 0) {
+        options.onArchivedSystemWorkspacesTx(tx, archivedSystemWorkspaceSessionIds)
+      }
+    }
     return { trashedIds, taskScheduleIds, deliveryResults }
   }
 
   trashByAgentIdTx(
     tx: DbOrTx,
     agentId: string,
-    options: { validateAgent?: boolean; deletedAt?: number; sessionTypes?: readonly AgentSessionType[] } = {}
+    options: {
+      validateAgent?: boolean
+      deletedAt?: number
+      sessionTypes?: readonly AgentSessionType[]
+      onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
+    } = {}
   ): { trashedIds: string[]; taskScheduleIds: string[]; deliveryResults: AgentSessionMessageEntity[] } {
     if (options.validateAgent ?? true) this.assertAgentExistsTx(tx, agentId)
     const ids = tx
@@ -1506,7 +1664,8 @@ export class AgentSessionService {
       .all()
       .map((row) => row.id)
     return this.trashByIdsTx(tx, ids, {
-      deletedAt: options.deletedAt
+      deletedAt: options.deletedAt,
+      onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
     })
   }
 
@@ -1667,12 +1826,19 @@ export class AgentSessionService {
   /** Session type filtering applies only to trash moves; permanent deletion always includes all types. */
   deleteByAgentIdWithImpact(
     agentId: string,
-    options: { permanent?: boolean; sessionTypes?: readonly AgentSessionType[] } = {}
+    options: {
+      permanent?: boolean
+      sessionTypes?: readonly AgentSessionType[]
+      onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
+    } = {}
   ): AgentSessionDeletionOutcome {
     const deliveryResults: AgentSessionMessageEntity[] = []
     const result = application.get('DbService').withWriteTx((tx) => {
       if (options.permanent !== true) {
-        const trashed = this.trashByAgentIdTx(tx, agentId, { sessionTypes: options.sessionTypes })
+        const trashed = this.trashByAgentIdTx(tx, agentId, {
+          sessionTypes: options.sessionTypes,
+          onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
+        })
         deliveryResults.push(...trashed.deliveryResults)
         return { deletedIds: trashed.trashedIds, taskScheduleIds: trashed.taskScheduleIds, deliveryResults }
       }

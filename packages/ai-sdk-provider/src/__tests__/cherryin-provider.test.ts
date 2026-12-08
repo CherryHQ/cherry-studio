@@ -36,6 +36,37 @@ function captureRequest() {
   return { requests, fetch }
 }
 
+describe('CherryIN image routing', () => {
+  it('uses generateContent with the full Nano Banana 2.1 ID on the default chat endpoint', async () => {
+    const { requests, fetch } = captureRequest()
+    const provider = createCherryIn({
+      apiKey: 'test-key',
+      endpointType: 'openai',
+      geminiBaseURL: 'https://open.cherryin.ai/v1beta',
+      fetch
+    })
+    const model = provider.imageModel('google/gemini-nano-banana-2.1')
+    const prompt = 'A red apple on a white table.'
+
+    await expect(
+      model.doGenerate({
+        prompt,
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {}
+      })
+    ).rejects.toMatchObject({ statusCode: 400 })
+
+    expect(requests).toHaveLength(1)
+    expect(requests[0].url).toBe('https://open.cherryin.ai/v1beta/models/google/gemini-nano-banana-2.1:generateContent')
+    expect(requests[0].body.contents).toEqual([{ role: 'user', parts: [{ text: prompt }] }])
+  })
+})
+
 function successfulAnthropicFetch(): typeof globalThis.fetch {
   return async (_input, init) => {
     const message = {

@@ -1,10 +1,14 @@
 import { application } from '@application'
 import { resolveCliProgram } from '@main/ai/runtime/cli/cliProgram'
-import { inspectAgentInstallation, selectAvailableInstallation } from '@main/ai/runtime/cli/installedCli'
+import {
+  getClaudeSdkFallback,
+  inspectAgentInstallation,
+  selectAvailableInstallation
+} from '@main/ai/runtime/cli/installedCli'
 import { readInstalledPackageVersion } from '@main/ai/runtime/cli/installedVersion'
+import { resolveLocalRuntimeCliPolicy, resolveLocalRuntimeTerminalAuth } from '@main/ai/runtime/LocalRuntimeDriver'
 import { mergeEnvironment } from '@main/utils/env'
 import {
-  getLocalAgentProtocol,
   LOCAL_CLI_AGENT_PRESETS,
   type LocalAgentConfiguration,
   type LocalAgentDetection,
@@ -25,7 +29,8 @@ export async function detectLocalAgents(): Promise<LocalAgentDetection[]> {
   const unresolved = (command: string) => !snapshots[command] || snapshots[command].application?.status === 'unknown'
   return Promise.all(
     LOCAL_CLI_AGENT_PRESETS.map(async (preset) => {
-      const { available, installed } = await inspectAgentInstallation(preset, snapshots)
+      const { available: detected, installed } = await inspectAgentInstallation(preset, snapshots)
+      const available = detected.source === 'none' ? (getClaudeSdkFallback(preset.executable) ?? detected) : detected
       const terminal =
         preset.terminalCli && (available.source === 'none' || available.componentId !== preset.terminalCli.executable)
           ? await selectAvailableInstallation(preset.terminalCli, snapshots)
@@ -58,10 +63,7 @@ export async function detectLocalAgents(): Promise<LocalAgentDetection[]> {
 }
 
 export async function resolveLocalAgentCli(config: LocalAgentConfiguration, signal?: AbortSignal, bindModel = false) {
-  const policy =
-    getLocalAgentProtocol(config.presetId) === 'acp'
-      ? (await import('../../ai/runtime/acp/acpPresets')).acpPreset(config.presetId)
-      : undefined
+  const policy = await resolveLocalRuntimeCliPolicy(config)
   const { executable, source, env, modelBinding } = await resolveCliProgram(config, 'cli', signal, policy, {
     bindModel
   })
@@ -69,20 +71,55 @@ export async function resolveLocalAgentCli(config: LocalAgentConfiguration, sign
 }
 
 export async function openLocalAgentTerminal(config: InputFor<'ai.local_agents.open_terminal'>) {
+  let cliOptionArgs: readonly string[] | undefined
+  if (config.login) {
+    switch (config.login.kind) {
+      case 'terminal-method': {
+        const resolved = await resolveLocalRuntimeTerminalAuth(config, config.login.methodId)
+        return application.get('CodeCliService').openTerminal({
+          ...resolved,
+          directory: config.directory,
+          terminal: config.terminal
+        })
+      }
+      case 'cli-option': {
+        const preset = config.presetId ? localCliPresetById.get(config.presetId) : undefined
+        const { optionId } = config.login
+        const option = preset?.cliLogin?.find((entry) => entry.kind === 'terminal' && entry.id === optionId)
+        if (!option) throw new Error('This agent does not support the requested terminal login option')
+        cliOptionArgs = option.args
+        break
+      }
+      case 'provider':
+      case 'default':
+        break
+      default: {
+        const exhaustive: never = config.login
+        throw new Error(`Unsupported login mode: ${String(exhaustive)}`)
+      }
+    }
+  }
   const preset = config.presetId ? localCliPresetById.get(config.presetId) : undefined
   if (!preset || (!config.login && !preset.terminalArgs))
     throw new Error('This agent does not have a supported interactive CLI')
-  let args = config.login ? preset.loginArgs : preset.terminalArgs
+  let args = cliOptionArgs ?? (config.login ? preset.loginArgs : preset.terminalArgs)
   if (!args) throw new Error('This agent does not have a supported terminal login command')
-  if (typeof config.login === 'object') {
+  if (config.login?.kind === 'provider') {
     if (!preset.providerLogin) throw new Error('This login method does not accept a provider')
     args = [...args, config.login.provider]
-  } else if (config.login && preset.providerLogin) {
+  } else if (config.login?.kind === 'default' && preset.providerLogin) {
     throw new Error('Pi login requires a provider')
   }
-  const launch = await resolveLocalAgentCli(config, undefined, !config.login)
+  const [policy, launch] = await Promise.all([
+    resolveLocalRuntimeCliPolicy(config),
+    resolveLocalAgentCli(config, undefined, !config.login)
+  ])
   const binding = launch.modelBinding
-  const envKeys = new Set(['PATH', ...Object.keys(mergeEnvironment(preset.env, config.env, binding?.env))])
+  const envKeys = new Set([
+    'PATH',
+    ...Object.keys(mergeEnvironment(preset.env, config.env, binding?.env)),
+    ...(policy?.hostBinary?.envKey ? [policy.hostBinary.envKey] : [])
+  ])
   const env = Object.fromEntries(
     Object.entries(launch.env).filter(
       ([key]) => envKeys.has(key) || key.toUpperCase() === 'PATH' || key.startsWith('MISE_')
