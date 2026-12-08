@@ -32,7 +32,7 @@ import {
 } from '@shared/data/types/assistant'
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { isFunctionCallingModel } from '@shared/utils/model'
+import { getBaseModelName, isFunctionCallingModel } from '@shared/utils/model'
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
@@ -383,7 +383,11 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     input.getRepairUsagePlugins
   )
   if (request.contextOwner !== 'caller') {
-    applyResponsesInstructions(options, system, endpointType, sdkConfig.providerOptionsKey)
+    applyResponsesInstructions(options, system, endpointType, sdkConfig.providerOptionsKey, {
+      providerId: sdkConfig.providerId,
+      modelId: sdkConfig.modelId,
+      utilityTask: request.utilityTask
+    })
   }
 
   const hookParts = [...contributions.hookParts]
@@ -424,23 +428,53 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   }
 }
 
-/**
- * OpenAI Responses API expects the system prompt in the top-level `instructions`
- * field. The AI SDK only turns `system` into an input message and leaves
- * `instructions` empty, which lets relay servers inject their own default system
- * prompt and override the user's. Mirror the assembled system prompt there for
- * Responses-endpoint models, unless the user already set it explicitly. (#16008)
- */
+export interface ResponsesInstructionsTarget {
+  providerId?: string
+  modelId?: string
+  utilityTask?: boolean
+}
+
+const OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  'openai',
+  'azure-responses',
+  'cherryin',
+  'newapi',
+  'aihubmix'
+])
+
+const GPT_VERSION_PATTERN = /^gpt-(\d+)(?:\.(\d+)(?=[.-]|$)|-(\d{1,2})(?=[.-]|$)|(?=-|$))/i
+
+function isGpt62OrLaterModel(modelId: string): boolean {
+  const match = GPT_VERSION_PATTERN.exec(getBaseModelName(modelId))
+  if (!match) return false
+  const major = Number(match[1])
+  const minor = Number(match[2] ?? match[3] ?? 0)
+  return major > 6 || (major === 6 && minor >= 2)
+}
+
+function usesDeveloperMessageForResponsesInstructions(target: ResponsesInstructionsTarget | undefined): boolean {
+  if (!target || target.utilityTask) return false
+  if (!target.providerId || !OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS.has(target.providerId)) return false
+  return Boolean(target.modelId && isGpt62OrLaterModel(target.modelId))
+}
+
+/** Keeps GPT-6.2+ chat prompts inside the cacheable prefix and preserves relay instructions for legacy routes (#16008). */
 export function applyResponsesInstructions(
   options: AgentOptions,
   system: string | undefined,
   endpointType: EndpointType | undefined,
-  providerOptionsKey: string
+  providerOptionsKey: string,
+  target?: ResponsesInstructionsTarget
 ): void {
   if (!system || endpointType !== ENDPOINT_TYPE.OPENAI_RESPONSES) return
   const providerOptions = (options.providerOptions ??= {})
   const namespace = (providerOptions[providerOptionsKey] ??= {})
   if (namespace.instructions != null) return
+  if (usesDeveloperMessageForResponsesInstructions(target)) {
+    delete namespace.instructions
+    namespace.systemMessageMode = 'developer'
+    return
+  }
   namespace.instructions = system
   // `instructions` does not displace the system input message; without this the
   // whole prompt ships twice.
