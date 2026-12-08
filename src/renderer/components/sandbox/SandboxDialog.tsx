@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -96,6 +96,9 @@ export default function SandboxDialog({
   const [example, setExample] = useState<(typeof sandboxExamples)[number]>(sandboxExamples[0])
   const [code, setCode] = useState<string>(sandboxExamples[0].code)
   const [busy, setBusy] = useState<'probe' | 'run' | 'diagnose' | 'request' | null>(null)
+  const [envProbe, setEnvProbe] = useState<OutputFor<'sandbox.probe'> | null>(null)
+  const [envChecking, setEnvChecking] = useState(false)
+  const [envProbeError, setEnvProbeError] = useState('')
   const [result, setResult] = useState('')
   const [cases, setCases] = useState<CaseResult[]>([])
   const [selectedGroup, setSelectedGroup] = useState<Group>('rpc')
@@ -108,6 +111,30 @@ export default function SandboxDialog({
   const [origins, setOrigins] = useState('https://example.com')
   const [requests, setRequests] = useState<Partial<Record<'rpc' | 'network', OutputFor<'sandbox.request'>>>>({})
   const stopped = useRef(false)
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    setEnvChecking(true)
+    setEnvProbeError('')
+    void ipcApi
+      .request('sandbox.probe')
+      .then((probe) => {
+        if (cancelled) return
+        setEnvProbe(probe)
+      })
+      .catch((probeError) => {
+        if (cancelled) return
+        setEnvProbe(null)
+        setEnvProbeError(String(probeError))
+      })
+      .finally(() => {
+        if (!cancelled) setEnvChecking(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open])
 
   async function sendRequest() {
     if (selectedGroup !== 'rpc' && selectedGroup !== 'network') return
@@ -178,12 +205,19 @@ export default function SandboxDialog({
     setResult('')
     try {
       if (action === 'probe') {
-        setResult((await ipcApi.request('sandbox.probe')).report)
+        const probe = await ipcApi.request('sandbox.probe')
+        setEnvProbe(probe)
+        setEnvProbeError('')
+        setResult(probe.report)
       } else {
         const output = await ipcApi.request('sandbox.run', { code, timeoutMs: example.timeoutMs })
         setResult([output.stdout, output.stderr, output.report].filter(Boolean).join('\n'))
       }
     } catch (error) {
+      if (action === 'probe') {
+        setEnvProbe(null)
+        setEnvProbeError(String(error))
+      }
       setResult(String(error))
     } finally {
       setBusy(null)
@@ -199,6 +233,9 @@ export default function SandboxDialog({
     }
   }
 
+  const isUnsupportedHost = envProbe?.hostSupport !== undefined && envProbe.hostSupport !== 'supported'
+  const isEnvironmentBlocked = envChecking || (envProbe !== null && envProbe.status !== 'ready')
+  const hostLimitations = envProbe?.status === 'ready' ? (envProbe.hostLimitations ?? []) : []
   const interactive = selectedGroup === 'rpc' || selectedGroup === 'network'
   const request = interactive ? requests[selectedGroup] : undefined
   const visibleCases = cases.filter((item) => item.group === selectedGroup)
@@ -216,6 +253,40 @@ export default function SandboxDialog({
           <DialogTitle>{t('settings.about.sandbox.title')}</DialogTitle>
           <DialogDescription>{t('settings.about.sandbox.diagnostics.description')}</DialogDescription>
         </DialogHeader>
+        {envChecking && (
+          <p role="status" className="text-xs text-muted-foreground">
+            {t('settings.about.sandbox.checking')}
+          </p>
+        )}
+        {!envChecking && envProbe && envProbe.status !== 'ready' && (
+          <div
+            role="status"
+            className="space-y-1 rounded-lg border border-warning-border bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
+            <p className="font-medium">
+              {t(
+                isUnsupportedHost
+                  ? 'settings.about.sandbox.unsupported_os_title'
+                  : 'settings.about.sandbox.unavailable_title'
+              )}
+            </p>
+            {envProbe.reason && <p className="break-words">{envProbe.reason}</p>}
+          </div>
+        )}
+        {!envChecking && hostLimitations.length > 0 && (
+          <div
+            role="status"
+            className="space-y-1 rounded-lg border border-warning-border bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
+            <p className="font-medium">{t('settings.about.sandbox.experimental_host_title')}</p>
+            <p className="break-words">{hostLimitations.join(' ')}</p>
+          </div>
+        )}
+        {!envChecking && envProbeError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs break-words text-error-subtle-foreground">
+            {envProbeError}
+          </div>
+        )}
         <Tabs defaultValue="capabilities" className="min-h-0 gap-4">
           <TabsList className="h-auto shrink-0 flex-wrap">
             <TabsTrigger value="capabilities" disabled={busy !== null}>
@@ -230,17 +301,20 @@ export default function SandboxDialog({
             className="min-h-0 data-[state=active]:flex data-[state=active]:flex-col gap-4">
             <div className="flex shrink-0 flex-wrap items-center gap-3">
               {interactive && (
-                <Button disabled={busy !== null} onClick={() => void sendRequest()}>
+                <Button disabled={busy !== null || isEnvironmentBlocked} onClick={() => void sendRequest()}>
                   {t('settings.about.sandbox.interactive.send')}
                 </Button>
               )}
               <Button
                 variant={interactive ? 'outline' : 'default'}
-                disabled={busy !== null}
+                disabled={busy !== null || isEnvironmentBlocked}
                 onClick={() => void diagnose([selectedGroup])}>
                 {t('settings.about.sandbox.diagnostics.run_group')}
               </Button>
-              <Button variant="outline" disabled={busy !== null} onClick={() => void diagnose(groups)}>
+              <Button
+                variant="outline"
+                disabled={busy !== null || isEnvironmentBlocked}
+                onClick={() => void diagnose(groups)}>
                 {t('settings.about.sandbox.diagnostics.all')}
               </Button>
               <Button
@@ -464,10 +538,12 @@ export default function SandboxDialog({
           </TabsContent>
           <TabsContent value="script" className="min-h-0 data-[state=active]:flex data-[state=active]:flex-col gap-4">
             <div className="flex shrink-0 flex-wrap gap-3">
-              <Button disabled={busy !== null || !code.trim()} onClick={() => void execute('run')}>
+              <Button
+                disabled={busy !== null || isEnvironmentBlocked || !code.trim()}
+                onClick={() => void execute('run')}>
                 {t('settings.about.sandbox.run')}
               </Button>
-              <Button variant="outline" disabled={busy !== null} onClick={() => void execute('probe')}>
+              <Button variant="outline" disabled={busy !== null || envChecking} onClick={() => void execute('probe')}>
                 {t('settings.about.sandbox.probe')}
               </Button>
               <Button variant="outline" disabled={busy !== 'run'} onClick={() => void stop()}>

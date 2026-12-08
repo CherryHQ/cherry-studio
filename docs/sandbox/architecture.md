@@ -64,7 +64,7 @@ flowchart TB
     Guest -->|macOS proxy 模式的网络出口| Proxy
 ```
 
-`@microsoft/mxc-sdk@1.1.0` 在宿主内加载原生库并启动目标进程；Cherry 没有再启动一个自研沙盒管理进程，也不通过上游 MXC CLI 执行命令。目标必须是独立进程，OS 隔离约束施加在该进程上，宿主保留管理及执行授权方法的能力。
+`@microsoft/mxc-sdk@1.2.0` 在宿主内加载原生库并启动目标进程；Cherry 没有再启动一个自研沙盒管理进程，也不通过上游 MXC CLI 执行命令。目标必须是独立进程，OS 隔离约束施加在该进程上，宿主保留管理及执行授权方法的能力。
 
 RPC 使用 `vscode-jsonrpc@9.0.3`，通过 MXC 暴露的标准流传输。图中的 RPC 连线表示消息路径；实际字节经过 lease、输出队列和 Node 流适配。它不要求目标加载 MXC SDK，也不通过后端控制 API 分派业务方法。
 
@@ -106,9 +106,9 @@ RPC 使用 `vscode-jsonrpc@9.0.3`，通过 MXC 暴露的标准流传输。图中
 
 MXC 还提供运行所需的系统资源基线。`effectivePolicy.runtimeAccess` 当前概括报告该基线，并未逐文件列举所有额外访问。`limitations` 明示路径硬链接、Unix socket、进程组回收差异；2026-10-12 决策接受这些差异，不把它们作为启动阻断条件。
 
-Windows 根据 SDK 探测选择隔离层；本机使用 AppContainer/DACL，授权期间会修改目标路径 ACL，停止后回收。Node/Python 初始化需要 Win32k，因此请求 `ui.disable: false`，剪贴板和输入注入仍请求禁止；UI 隔离未专项验收，23H2 缺少新的 Job 输入注入限制。Windows SDK 1.0.0 实测未执行可写父目录内的 deny 覆盖；适配器对所有显式 denyRead/denyWrite 返回 POLICY_UNSUPPORTED，要求使用分开的授权目录。
+Windows 在 MXC 1.2.0 下仅使用原生 BaseContainer（PSEC），不再修改目标路径 ACL，并已移除早期 Tier 3 AppContainer/DACL 的 `setup:windows` / `wxc-host-prep` 回落路径；当原生探测未报告 `base-container` 时直接返回 `unavailable`。Node/Python 初始化需要 Win32k，因此请求 `ui.disable: false`，剪贴板和输入注入仍请求禁止；UI 隔离未专项验收，23H2 缺少新的 Job 输入注入限制。Windows SDK 1.0.0 实测未执行可写父目录内的 deny 覆盖；适配器仍对所有显式 `denyRead`/`denyWrite` 返回 `POLICY_UNSUPPORTED`，要求使用分开的授权目录，直到在 Windows CI 实测 BaseContainer 原生行为后另行评估放开。
 
-Tier 3 AppContainer/DACL 的 setup:windows 脚本保留为早期实验工具，不再维护或用于 CI。其 Null 设备初始化每次重启后需重新执行；probe 缺少初始化时仍返回 setup-required。原生验收改用 GitHub 托管的 windows-11-arm，要求 Windows 11 24H2+、实际 BaseContainer 隔离层及 public probe 就绪；Windows Server 只运行普通契约测试。该原生任务纳入必需 CI gate，环境不支持时失败，不回落到 Tier 3。23H2 x64 历史结果与新的 ARM64 验收不能互相替代。
+原生验收使用 GitHub 托管的 `windows-11-arm`，要求 Windows 11 24H2+、实际 BaseContainer 隔离层及 public probe 就绪；Windows Server 只运行普通契约测试。该原生任务纳入必需 CI gate，环境不支持时失败，不回落到 Tier 3。23H2 x64 历史结果与新的 ARM64 验收不能互相替代。
 
 ## 4. 原始标准流与双向 RPC
 

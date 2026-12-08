@@ -1,7 +1,7 @@
 # Sandbox package
 
 Independent `@cherrystudio/sandbox` package. The public macOS, Windows and Linux backends use
-`@microsoft/mxc-sdk@1.1.0`; the CLI and application callers share `SandboxManager`.
+`@microsoft/mxc-sdk@1.2.0`; the CLI and application callers share `SandboxManager`.
 Node and Python guests can call registered host methods and receive host requests
 through JSON-RPC 2.0 with Content-Length framing over standard input/output.
 
@@ -74,23 +74,15 @@ avoiding broad grants to the checkout and pnpm store. Windows Node guests use
 needs metadata access to ancestors outside the grants. This is an example runtime
 configuration, not an implicit change to commands passed to the API or CLI.
 
-Tier 3 AppContainer/DACL host preparation is a legacy experimental path. Cherry
-does not maintain it or run it in CI; native acceptance targets Windows 11 with
-BaseContainer. The retained setup command below documents the earlier 23H2
-experiment and is not a prerequisite for the supported CI path:
+MXC 1.2.0 requires native Windows 11 BaseContainer (PSEC) support and removed the legacy
+Tier 3 AppContainer/DACL host-prep fallback (`wxc-host-prep.exe` / `setup:windows`).
+Unsupported Windows hosts or non-`base-container` tiers are rejected with `unavailable`
+before launch without modifying host ACLs. On Windows 11, Python RPC can be run directly:
 
 ```powershell
-pnpm --filter @cherrystudio/sandbox setup:windows
 $env:SANDBOX_PYTHON = 'C:\path\to\python.exe'
 pnpm --filter @cherrystudio/sandbox demo:rpc --python
 ```
-
-The setup script invokes the packaged MXC host-prep tool. It adds non-inheriting
-metadata permissions at the system-drive root and prepares `\Device\Null`.
-Null-device preparation must be repeated after each reboot. Probe reports
-`setup-required` with administrator requirements when preparation is missing;
-starting refuses execution until setup succeeds. No automatic elevation or
-startup task is installed. See the [official host preparation guide](https://github.com/microsoft/mxc/blob/v1.0.0/docs/backends/process-container/host-prep.md).
 
 Windows streams require Node 24.21+ (24.x) or 26.8+. This checkout uses Electron
 44.9.3 with Node 24.22.0. Older embedded runtimes fail closed at probe/start.
@@ -291,13 +283,13 @@ JavaScript runner continues to use `network: deny`.
   `POLICY_UNSUPPORTED`. A native SDK reproduction read a denied file and wrote a
   readonly child under a writable parent. Use separate read-only and writable
   grants; do not rely on exceptions within writable grants until MXC is fixed.
-- Windows AppContainer/DACL temporarily edits grant ACLs; stop releases SDK
-  ownership and restores grant entries. System resources available to AppContainers
-  remain accessible. Win32k calls are enabled for runtime DLL initialization;
-  clipboard access and input injection are requested denied. UI isolation has not
-  been independently tested; 23H2 lacks the newer Job input-injection limit.
-  The Windows Job stopped a detached descendant in the local test, but the public
-  completion still reports `tree: unverified`, not a general certification.
+- Windows BaseContainer (PSEC) does not mutate host ACLs on granted directories.
+  System resources available to BaseContainer remain accessible. Win32k calls are
+  enabled for runtime DLL initialization; clipboard access and input injection are
+  requested denied. UI isolation has not been independently tested; 23H2 lacks the
+  newer Job input-injection limit. The Windows Job stopped a detached descendant in
+  the local test, but the public completion still reports `tree: unverified`, not a
+  general certification.
 
 These differences are disclosed in `policyPreview.limitations` / ready's effective
 policy. They do not prevent `probe: ready` under the accepted demo scope. Backend

@@ -107,7 +107,7 @@ const ready: SandboxProbe = {
   environment: { id: 'native', kind: 'native', os: 'macos' },
   checks: [],
   requirements: [],
-  backend: { id: 'mxc-seatbelt', version: '1.1.0' },
+  backend: { id: 'mxc-seatbelt', version: '1.2.0' },
   policyPreview: {} as never
 }
 
