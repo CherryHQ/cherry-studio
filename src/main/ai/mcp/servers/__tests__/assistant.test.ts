@@ -10,7 +10,8 @@ import path from 'node:path'
 import type { Client } from '@modelcontextprotocol/client'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { app } from 'electron'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   agentCreate: vi.fn(),
@@ -51,6 +52,7 @@ import { connectMcpTestClient } from '@test-helpers/mcp/client'
 
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import type { AssistantToolName } from '@main/ai/toolApproval/assistantToolNames'
+import { logInstanceId } from '@main/core/logger/logFileName'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { isAllowedNavigationPath } from '@shared/utils/navigationPath'
@@ -414,6 +416,48 @@ describe('isAllowedNavigationPath', () => {
     expect(isAllowedNavigationPath('/agents', allowedRoutes)).toBe(false)
     expect(isAllowedNavigationPath('/agents-legacy', allowedRoutes)).toBe(false)
     expect(isAllowedNavigationPath('/settings/provider?tab=models', allowedRoutes)).toBe(false)
+  })
+})
+
+describe('diagnose packaged logs', () => {
+  let directory: string
+
+  function writeLog(name: string, marker: string, mtime: number) {
+    const file = path.join(directory, name)
+    fs.writeFileSync(file, JSON.stringify({ level: 'warn', message: marker }))
+    fs.utimesSync(file, mtime, mtime)
+  }
+
+  beforeEach(() => {
+    Object.assign(app, { isPackaged: true })
+    onTestFinished(() => {
+      Object.assign(app, { isPackaged: false })
+    })
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-assistant-logs-'))
+    temporaryDirectories.push(directory)
+    mocks.applicationGetPath.mockReturnValue(directory)
+    writeLog('app.2026-10-09.log', 'legacy-marker', 300)
+    writeLog('app-error.2026-10-09.p1-1.jsonl.10', 'other-instance-marker', 200)
+  })
+
+  it.each(['logs', 'errors'])(
+    'reads only current startup shards for %s despite newer foreign files',
+    async (action) => {
+      writeLog(`app-error.2026-10-09.${logInstanceId}.jsonl.2`, 'current-shard-marker', 100)
+      const result = await callTool('diagnose', { action })
+
+      expect(result.isError).not.toBe(true)
+      const text = toolResultText(result)
+      expect(text).toContain('current-shard-marker')
+      expect(text).not.toContain('other-instance-marker')
+      expect(text).not.toContain('legacy-marker')
+    }
+  )
+
+  it.each(['logs', 'errors'])('returns no candidates for %s when this startup has no files', async (action) => {
+    const result = await callTool('diagnose', { action })
+
+    expect(toolResultText(result)).toBe('No log files found')
   })
 })
 

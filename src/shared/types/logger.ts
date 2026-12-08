@@ -35,7 +35,7 @@ export const LEVEL_MAP: Record<LogLevel, number> = {
 export const LOG_RETENTION_DAYS = [7, 14, 30, 90] as const
 
 /**
- * The longest retention a user can pick, and therefore the cap the rotating
- * transports keep as a backstop — LogRetentionService enforces the chosen value.
+ * The longest selectable retention window and the development transport backstop.
+ * LogRetentionService enforces the chosen value.
  */
 export const MAX_LOG_RETENTION_DAYS = Math.max(...LOG_RETENTION_DAYS)

@@ -37,7 +37,7 @@ CS_DIAGNOSTICS=1 "./Cherry Studio-<version>-<arch>.AppImage"
 
 ### Output
 
-Both dev and packaged runs write to the **app logs directory** exposed as `application.getPath('app.logs')`. With `CS_DEV_PROFILE_ROOT`, unpackaged runs use `{profileRoot}/logs`; otherwise development diverts the platform location with the same suffix as `userData` (`Dev` by default, replaced by `CS_DEV_USER_DATA_SUFFIX`). For example, macOS packaged runs use `~/Library/Logs/CherryStudio/` and default development runs use `~/Library/Logs/CherryStudioDev/`. Signals stream into `app.<date>.log`, and the CPU profile lands beside it as `boot-whenReady.cpuprofile`.
+Both dev and packaged runs write to the **app logs directory** exposed as `application.getPath('app.logs')`. With `CS_DEV_PROFILE_ROOT`, unpackaged runs use `{profileRoot}/logs`; otherwise development diverts the platform location with the same suffix as `userData` (`Dev` by default, replaced by `CS_DEV_USER_DATA_SUFFIX`). For example, macOS packaged runs use `~/Library/Logs/CherryStudio/` and default development runs use `~/Library/Logs/CherryStudioDev/`. In packaged builds, signals stream into `app.YYYY-MM-DD.p<PID>-<startup-ms>.jsonl` in that directory. Warnings and errors also go to `app-error.YYYY-MM-DD.p<PID>-<startup-ms>.jsonl` with the same startup identifier. Size rotation appends `.1`, `.2`, and so on after `.jsonl`. Development writes signals to `app.YYYY-MM-DD.log`. The CPU profile lands beside these logs as `boot-whenReady.cpuprofile`.
 
 ## Signals
 
@@ -58,7 +58,7 @@ The `slow-*` thresholds are defined in one place — `SLOW_THRESHOLD_MS` in `src
 
 ## Reading the CPU profile
 
-Written to `boot-whenReady.cpuprofile` in the app logs directory (next to `app.<date>.log`; `application.getPath('app.logs')`). Open in Chrome DevTools (Performance → Load profile) or VS Code's built-in `.cpuprofile` viewer. Sort by **self time** for true CPU attribution.
+Find `boot-whenReady.cpuprofile` in `application.getPath('app.logs')`. For example, on macOS a packaged run can produce `~/Library/Logs/CherryStudio/boot-whenReady.cpuprofile` alongside `app.2026-12-09.p12345-1796774400000.jsonl`. Open in Chrome DevTools (Performance → Load profile) or VS Code's built-in `.cpuprofile` viewer. Sort by **self time** for true CPU attribution.
 
 Sampling interval is 1000µs (V8 default). Do not lower it — 100µs oversamples ~10x and adds ~135ms of inspector overhead that only taxes the profiled whenReady phase, drowning out sub-100ms deltas.
 

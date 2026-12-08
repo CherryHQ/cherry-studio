@@ -1,10 +1,11 @@
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 
+import { parseLogFileName } from '@main/core/logger/logFileName'
 import { openReadableFileSnapshot } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-import { LOG_NAME, logMayOverlapRange, parseLogTimestampString, readRawLines } from '../sourceCollector'
+import { logMayOverlapRange, parseLogTimestampString, readRawLines } from '../sourceCollector'
 import type { DiagnosticTimeRange } from '../types'
 import type { ErrorLogScan, LogRecord, ScanLevel } from './types'
 
@@ -94,39 +95,41 @@ function isInRange(timestampMs: number, range: DiagnosticTimeRange): boolean {
   return timestampMs >= range.fromMs && timestampMs <= range.toMs
 }
 
-/** `app-error.2026-08-20.log.2` splits into its date-ordered base and its numeric shard index. */
-function shardKey(fileName: string): readonly [string, number] {
-  const match = /^(.*\.log)\.(\d+)$/.exec(fileName)
-  return match ? [match[1], Number(match[2])] : [fileName, 0]
-}
-
-/**
- * Reads every `app-error.*.log` file overlapping the range into LogRecords.
- * `logsDir` is injected (rather than resolved via `@application`) so tests can
- * point it at a temporary directory.
- */
+/** Reads warning and error log files overlapping the range, including rotated shards. */
 export async function collectErrorLogRecords(
   logsDir: string,
   range: DiagnosticTimeRange,
   signal?: AbortSignal
 ): Promise<ErrorLogScan> {
   signal?.throwIfAborted()
-  // Ring buffer over the newest records: overflow must drop the oldest, because the errors
-  // worth diagnosing are the ones the user just hit, not the ones that opened the window.
-  const ring: LogRecord[] = []
-  let oldest = 0
+  type RankedRecord = { record: LogRecord; order: number }
+  const retained: RankedRecord[] = []
+  const compareAge = (a: RankedRecord, b: RankedRecord) =>
+    a.record.timestampMs - b.record.timestampMs || a.order - b.order
+  let readCount = 0
   let unparsedLineCount = 0
   let skippedFileCount = 0
   let truncated = false
 
   const keep = (record: LogRecord): void => {
-    if (ring.length < MAX_SCAN_RECORDS) {
-      ring.push(record)
+    const entry = { record, order: readCount++ }
+    if (retained.length < MAX_SCAN_RECORDS) {
+      retained.push(entry)
       return
     }
-    ring[oldest] = record
-    oldest = (oldest + 1) % MAX_SCAN_RECORDS
     truncated = true
+    if (readCount === MAX_SCAN_RECORDS + 1) retained.sort(compareAge)
+    if (compareAge(entry, retained[0]) <= 0) return
+
+    let index = 0
+    for (let child = 1; child < retained.length; child = index * 2 + 1) {
+      const right = child + 1
+      if (right < retained.length && compareAge(retained[right], retained[child]) < 0) child = right
+      if (compareAge(entry, retained[child]) <= 0) break
+      retained[index] = retained[child]
+      index = child
+    }
+    retained[index] = entry
   }
 
   // Deliberately not caught: an unreadable logs directory is a scan outage, and swallowing it
@@ -134,24 +137,14 @@ export async function collectErrorLogRecords(
   const entries = await readdir(logsDir, { withFileTypes: true })
   signal?.throwIfAborted()
 
-  const fileNames = entries
-    .filter(
-      (entry) =>
-        entry.isFile() &&
-        entry.name.startsWith('app-error.') &&
-        LOG_NAME.test(entry.name) &&
-        logMayOverlapRange(entry.name, range)
-    )
-    .map((entry) => entry.name)
-    // Rotation creates each shard with the next index, so read them in numeric order: a plain
-    // sort puts `.log.10` before `.log.2` and lets older shards evict newer records from the ring.
-    .sort((a, b) => {
-      const [baseA, shardA] = shardKey(a)
-      const [baseB, shardB] = shardKey(b)
-      return baseA === baseB ? shardA - shardB : baseA < baseB ? -1 : 1
+  const files = entries
+    .flatMap((entry) => {
+      const log = entry.isFile() ? parseLogFileName(entry.name) : undefined
+      return log?.kind === 'app-error' && logMayOverlapRange(log.date, range) ? [{ name: entry.name, ...log }] : []
     })
+    .sort((a, b) => (a.base === b.base ? a.shard - b.shard : a.base < b.base ? -1 : 1))
 
-  for (const fileName of fileNames) {
+  for (const { name: fileName } of files) {
     signal?.throwIfAborted()
     let snapshot
     try {
@@ -187,7 +180,8 @@ export async function collectErrorLogRecords(
     }
   }
 
-  const records = truncated ? [...ring.slice(oldest), ...ring.slice(0, oldest)] : ring
+  if (readCount > MAX_SCAN_RECORDS) retained.sort((a, b) => a.order - b.order)
+  const records = retained.map(({ record }) => record)
   signal?.throwIfAborted()
   return { records, unparsedLineCount, skippedFileCount, truncated }
 }
