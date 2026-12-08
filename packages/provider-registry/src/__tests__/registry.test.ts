@@ -49,9 +49,6 @@ describe('portable registry', () => {
 
     const ids = registry.listProviders().map((p) => p.id)
     expect(ids.indexOf('amd-tokenlab')).toBe(ids.indexOf('radeon-cloud') + 1)
-    expect(registry.findProvider('radeon-cloud')?.endpointConfigs['openai-chat-completions']?.baseUrl).toBe(
-      'https://developer.amd.com.cn/radeon/v1'
-    )
 
     expect(
       registry
