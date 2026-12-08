@@ -5,10 +5,10 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { parse, stringify } from 'yaml'
 
-import { Checkbox, Input, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
+import { Checkbox, Input } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
 
 import { RICH_EDITOR_USER_COMMAND_META } from '../userCommandIntent'
 import { FrontMatterHostContext } from './frontMatterHostContext'
@@ -29,7 +29,6 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
   const [editingProperty, setEditingProperty] = useState<string | null>(null)
   const [newPropertyName, setNewPropertyName] = useState('')
   const [showAddProperty, setShowAddProperty] = useState(false)
-  const [openDropdown, setOpenDropdown] = useState<string | null>(null)
   const [arrayInputValues, setArrayInputValues] = useState<Record<string, string>>({})
   const [showArrayInput, setShowArrayInput] = useState<Record<string, boolean>>({})
 
@@ -276,48 +275,6 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
     }
   ]
 
-  const renderActionMenu = (property: ParsedProperty) => (
-    <div className="flex flex-col gap-1">
-      <button
-        type="button"
-        className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent"
-        onClick={() => {
-          setEditingProperty(property.key)
-          setOpenDropdown(null)
-        }}>
-        <Type size={14} />
-        {t('richEditor.frontMatter.editValue')}
-      </button>
-      <div className="-mx-1 my-1 h-px bg-border" />
-      <div className="px-2 py-1 text-xs text-muted-foreground">{t('richEditor.frontMatter.changeType')}</div>
-      {typeOptions.map((option) => (
-        <button
-          key={option.type}
-          type="button"
-          disabled={property.type === option.type}
-          className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
-          onClick={() => {
-            handleChangePropertyType(property.key, option.type)
-            setOpenDropdown(null)
-          }}>
-          {option.icon}
-          {option.label}
-        </button>
-      ))}
-      <div className="-mx-1 my-1 h-px bg-border" />
-      <button
-        type="button"
-        className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-destructive hover:bg-destructive hover:text-destructive-foreground"
-        onClick={() => {
-          handleDeleteProperty(property.key)
-          setOpenDropdown(null)
-        }}>
-        <Trash2 size={14} />
-        {t('richEditor.frontMatter.deleteProperty')}
-      </button>
-    </div>
-  )
-
   // Render property value based on type
   const renderPropertyValue = (property: ParsedProperty) => {
     const isEditing = editingProperty === property.key
@@ -467,24 +424,21 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
               </div>
               {renderPropertyValue(property)}
               <div className="mr-1 ml-auto flex items-center gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-                <Popover
-                  open={openDropdown === `action-${property.key}`}
-                  onOpenChange={(open) => {
-                    setOpenDropdown(open ? `action-${property.key}` : null)
-                  }}>
-                  <PopoverTrigger asChild>
-                    <button
-                      type="button"
-                      className="flex items-center rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                      onClick={(e) => e.stopPropagation()}
-                      title={t('richEditor.frontMatter.moreActions')}>
-                      <MoreHorizontal size={14} />
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverContent align="end" className="w-52 p-1">
-                    {renderActionMenu(property)}
-                  </PopoverContent>
-                </Popover>
+                <CommandPopupMenu
+                  location="webcontents.context"
+                  align="end"
+                  contentClassName="w-52"
+                  extraItems={buildPropertyMenuItems(property)}
+                  deferActionsUntilClosed>
+                  <button
+                    type="button"
+                    className="flex items-center rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    onClick={(e) => e.stopPropagation()}
+                    aria-label={t('richEditor.frontMatter.moreActions')}
+                    title={t('richEditor.frontMatter.moreActions')}>
+                    <MoreHorizontal size={14} />
+                  </button>
+                </CommandPopupMenu>
               </div>
             </div>
           </CommandContextMenu>
