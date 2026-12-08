@@ -64,6 +64,14 @@ export class SessionBrowserController extends BrowserPageController {
     return normalizeBrowserEntryUrl(url)
   }
 
+  getDownloadManager() {
+    return this.service.downloads
+  }
+
+  getHistoryBridge() {
+    return this.service.history
+  }
+
   async getSession(privateMode = false, tabId?: string) {
     return this.leaseMutex.runExclusive(async () => {
       this.operationSignal.throwIfAborted()

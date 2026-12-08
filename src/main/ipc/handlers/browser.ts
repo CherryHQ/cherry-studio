@@ -35,5 +35,35 @@ export const browserHandlers: IpcHandlersFor<typeof browserRequestSchemas> = {
   'browser.pane.detach': async ({ sessionId, scope, tabId }, { senderId }) =>
     application
       .get('BrowserSessionService')
-      [scope === 'topic' ? 'topicBrowser' : 'agentBrowser'].detach(sessionId, tabId, senderId)
+      [scope === 'topic' ? 'topicBrowser' : 'agentBrowser'].detach(sessionId, tabId, senderId),
+  'browser.security.get': async ({ webviewId }) => application.get('BrowserSessionService').getSecurityState(webviewId),
+  'browser.security.show_certificate': async ({ webviewId }) => ({
+    shown: application.get('BrowserSessionService').showCertificateViewer(webviewId)
+  }),
+  'browser.site_data.get': async ({ webviewId }) => application.get('BrowserSessionService').getSiteData(webviewId),
+  'browser.site_data.clear': async ({ webviewId }) => application.get('BrowserSessionService').clearSiteData(webviewId),
+  'browser.permissions.get': async ({ webviewId }) =>
+    application.get('BrowserSessionService').getSitePermissions(webviewId),
+  'browser.permissions.set': async ({ webviewId, permission, decision }) =>
+    application.get('BrowserSessionService').setSitePermission(webviewId, permission, decision),
+  'browser.permissions.reset': async ({ webviewId }) =>
+    application.get('BrowserSessionService').resetSitePermissions(webviewId),
+  'browser.permissions.respond': async ({ requestId, decision }) => ({
+    handled: application.get('BrowserSessionService').respondToPermissionPrompt(requestId, decision)
+  }),
+  'browser.downloads.list': async ({ webviewId }) => application.get('BrowserSessionService').listDownloads(webviewId),
+  'browser.downloads.cancel': async ({ downloadId }) => ({
+    cancelled: application.get('BrowserSessionService').cancelDownload(downloadId)
+  }),
+  'browser.downloads.open': async ({ downloadId }) => ({
+    opened: await application.get('BrowserSessionService').openDownload(downloadId)
+  }),
+  'browser.downloads.show_in_folder': async ({ downloadId }) => ({
+    shown: application.get('BrowserSessionService').showDownloadInFolder(downloadId)
+  }),
+  'browser.downloads.clear': async () => ({
+    cleared: application.get('BrowserSessionService').clearCompletedDownloads()
+  }),
+  'browser.history.autocomplete': async ({ prefix, limit }) =>
+    application.get('BrowserSessionService').autocompleteHistory(prefix, limit)
 }

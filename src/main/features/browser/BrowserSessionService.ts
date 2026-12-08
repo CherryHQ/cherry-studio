@@ -2,12 +2,17 @@ import { app, type BrowserWindow, dialog, session, webContents } from 'electron'
 
 import { application } from '@application'
 import { assistantDataService } from '@data/services/AssistantService'
-import { browserHistoryService } from '@data/services/BrowserHistoryService'
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
 import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
+import type {
+  BrowserSiteDataSummary,
+  BrowserSitePermissionDecision,
+  BrowserSitePermissionKey,
+  BrowserSitePermissionsSummary
+} from '@shared/ipc/schemas/browser'
 import type { BrowserImportOptions, BrowserImportResult } from '@shared/ipc/schemas/browserImport'
 import { getWebviewPartition, WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
@@ -16,11 +21,21 @@ import { BrowserControlSession } from './BrowserControlSession'
 import { captureBrowserFavicon, clearBrowserFavicons } from './browserFavicons'
 import { BrowserGuestRegistry, type BrowserGuestTarget } from './BrowserGuestRegistry'
 import type { SessionOwnership } from './browserUse'
+import { BrowserDownloadManager } from './download/BrowserDownloadManager'
+import { NativeBrowserHistoryBridge } from './history/NativeBrowserHistoryBridge'
 import { listBrowserProfiles } from './import/browserProfiles'
 import { emptyImportResult, importBrowserData } from './import/importBrowserData'
 import { AgentBrowserController } from './mcp/AgentBrowserController'
 import { BrowserServer } from './mcp/server'
 import { SessionBrowserController } from './mcp/SessionBrowserController'
+import { reportNativeBrowserApiStatus } from './native/browserApiContract'
+import {
+  getWebContentsSecurityState,
+  showWebContentsCertificateViewer,
+  subscribeWebContentsSecurityState,
+  toBrowserSecurityStateDto
+} from './native/nativeSecurityAdapter'
+import { BrowserPermissionManager } from './permissions/BrowserPermissionManager'
 import { BrowserSessionError } from './session/BrowserSessionError'
 import { GuestSession } from './session/GuestSession'
 import { trackBrowserHistory } from './trackBrowserHistory'
@@ -29,6 +44,31 @@ const logger = loggerService.withContext('BrowserSessionService')
 const MAX_GUESTS_PER_OWNER = 4
 const MAX_GUESTS_GLOBAL = 8
 const TEMPORARY_IDLE_MS = 5 * 60_000
+
+function trackFaviconsOnly(
+  guest: Electron.WebContents,
+  onFavicon: (url: string, candidates: string[], signal: AbortSignal) => void
+): () => void {
+  let pending = new AbortController()
+  const reset = () => {
+    pending.abort()
+    pending = new AbortController()
+  }
+  const onUpdate = (_event: Electron.Event, favicons: string[]) => {
+    if (!favicons.length || guest.isDestroyed()) return
+    const url = guest.getURL()
+    if (!url) return
+    reset()
+    onFavicon(url, favicons, pending.signal)
+  }
+  guest.on('did-navigate', reset)
+  guest.on('page-favicon-updated', onUpdate)
+  return () => {
+    reset()
+    guest.removeListener('did-navigate', reset)
+    guest.removeListener('page-favicon-updated', onUpdate)
+  }
+}
 
 interface SessionEntry {
   session: GuestSession
@@ -57,11 +97,55 @@ export class BrowserSessionService extends BaseService {
   private readonly agentServers = new Set<BrowserControlSession>()
   private readonly servers = new Set<BrowserServer | BrowserControlSession>()
   private readonly sessions = new Map<number, SessionEntry>()
+  readonly downloads = new BrowserDownloadManager()
+  readonly history = new NativeBrowserHistoryBridge()
+  readonly permissions = new BrowserPermissionManager()
 
   protected onInit(): void {
     this.shutdown = new AbortController()
     const guests = new Map<Electron.WebContents, () => void>()
     const ordinary = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentBrowser))
+    reportNativeBrowserApiStatus(ordinary)
+    this.registerDisposable(this.downloads.attachSession(ordinary, (guest) => this.sessions.has(guest.id)))
+    this.registerDisposable(
+      this.downloads.subscribe((downloads) => {
+        try {
+          application.get('IpcApiService').broadcast('browser.downloads.updated', { downloads })
+        } catch {
+          // Minimal unit-test containers may not register IpcApiService.
+        }
+      })
+    )
+    this.registerDisposable(this.history.attachSession(ordinary))
+    const promptWindows = new Map<string, string>()
+    this.registerDisposable(
+      this.permissions.attachSession(ordinary, {
+        onPrompt: (prompt, guest) => {
+          const hostWc = guest.hostWebContents
+          if (!hostWc || hostWc.isDestroyed()) return false
+          try {
+            const windowId = application.get('WindowManager').getWindowIdByWebContents(hostWc)
+            if (!windowId) return false
+            promptWindows.set(prompt.requestId, windowId)
+            application.get('IpcApiService').send(windowId, 'browser.permissions.prompt', prompt)
+            return true
+          } catch {
+            promptWindows.delete(prompt.requestId)
+            return false
+          }
+        },
+        onPromptCleared: (info) => {
+          const windowId = promptWindows.get(info.requestId)
+          promptWindows.delete(info.requestId)
+          if (!windowId) return
+          try {
+            application.get('IpcApiService').send(windowId, 'browser.permissions.prompt_cleared', info)
+          } catch {
+            // Host window or IpcApiService may already be tearing down.
+          }
+        }
+      })
+    )
     const profiles = [
       ordinary,
       session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentDevPreview)),
@@ -90,23 +174,42 @@ export class BrowserSessionService extends BaseService {
         }
         return { action: 'deny' }
       })
-      const release =
-        guest.session === ordinary
-          ? trackBrowserHistory(guest, true, (url, candidates, signal) => {
-              if (this.faviconCapture.signal.aborted) return
-              const task = captureBrowserFavicon(
-                guest,
-                url,
-                candidates,
-                AbortSignal.any([signal, this.shutdown.signal, this.faviconCapture.signal])
-              )
-              this.faviconTasks.add(task)
-              void task.finally(() => this.faviconTasks.delete(task))
+      const captureFavicon = (url: string, candidates: string[], signal: AbortSignal) => {
+        if (this.faviconCapture.signal.aborted) return
+        const task = captureBrowserFavicon(
+          guest,
+          url,
+          candidates,
+          AbortSignal.any([signal, this.shutdown.signal, this.faviconCapture.signal])
+        )
+        this.faviconTasks.add(task)
+        void task.finally(() => this.faviconTasks.delete(task))
+      }
+      const releaseHistory =
+        guest.session !== ordinary
+          ? () => {}
+          : this.history.isNativeActive
+            ? trackFaviconsOnly(guest, captureFavicon)
+            : trackBrowserHistory(guest, true, captureFavicon)
+      const releaseSecurity = subscribeWebContentsSecurityState(guest, (state) => {
+        const hostWc = guest.hostWebContents
+        if (!hostWc || hostWc.isDestroyed()) return
+        try {
+          const windowId = application.get('WindowManager').getWindowIdByWebContents(hostWc)
+          if (windowId) {
+            application.get('IpcApiService').send(windowId, 'browser.security.state', {
+              webviewId: guest.id,
+              state: toBrowserSecurityStateDto(state)
             })
-          : () => {}
+          }
+        } catch {
+          // Minimal unit-test containers may not register WindowManager/IpcApiService.
+        }
+      })
       const dispose = () => {
         if (!guest.isDestroyed()) guest.setWindowOpenHandler(() => ({ action: 'deny' }))
-        release()
+        releaseHistory()
+        releaseSecurity()
         guest.removeListener('destroyed', dispose)
         guests.delete(guest)
       }
@@ -226,7 +329,7 @@ export class BrowserSessionService extends BaseService {
             await profile.clearData({ dataTypes: ['cache'], avoidClosingConnections: true })
             await profile.clearCodeCaches({})
           } else {
-            browserHistoryService.clear()
+            await this.history.clear()
           }
           clearBrowserFavicons()
         } finally {
@@ -236,6 +339,7 @@ export class BrowserSessionService extends BaseService {
         await profile.clearStorageData()
         await profile.cookies.flushStore()
         profile.flushStorageData()
+        this.permissions.clearAll()
       }
     })
   }
@@ -283,6 +387,128 @@ export class BrowserSessionService extends BaseService {
 
   get(webContentsId: number): GuestSession | undefined {
     return this.sessions.get(webContentsId)?.session
+  }
+
+  getSecurityState(webContentsId: number) {
+    const guest = webContents.fromId(webContentsId)
+    if (!guest || guest.isDestroyed()) return null
+    return toBrowserSecurityStateDto(getWebContentsSecurityState(guest))
+  }
+
+  showCertificateViewer(webContentsId: number): boolean {
+    const guest = webContents.fromId(webContentsId)
+    if (!guest || guest.isDestroyed()) return false
+    return showWebContentsCertificateViewer(guest)
+  }
+
+  async getSiteData(webContentsId: number): Promise<BrowserSiteDataSummary | null> {
+    const guest = webContents.fromId(webContentsId)
+    if (!guest || guest.isDestroyed()) return null
+    let parsed: URL
+    try {
+      parsed = new URL(guest.getURL())
+    } catch {
+      return null
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+
+    const raw = await guest.session.cookies.get({ url: parsed.href })
+    const cookies = [...raw]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, 100)
+      .map((cookie) => ({
+        name: cookie.name,
+        domain: cookie.domain ?? parsed.hostname,
+        path: cookie.path ?? '/',
+        secure: Boolean(cookie.secure),
+        httpOnly: Boolean(cookie.httpOnly),
+        session: Boolean(cookie.session),
+        ...(cookie.expirationDate !== undefined ? { expirationDate: cookie.expirationDate } : {})
+      }))
+    return {
+      origin: parsed.origin,
+      cookieCount: raw.length,
+      cookies
+    }
+  }
+
+  async clearSiteData(webContentsId: number): Promise<{ cleared: boolean; origin: string | null }> {
+    const guest = webContents.fromId(webContentsId)
+    if (!guest || guest.isDestroyed()) return { cleared: false, origin: null }
+    let parsed: URL
+    try {
+      parsed = new URL(guest.getURL())
+    } catch {
+      return { cleared: false, origin: null }
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { cleared: false, origin: null }
+
+    await guest.session.clearStorageData({ origin: parsed.origin })
+    const remaining = await guest.session.cookies.get({ url: parsed.href })
+    await Promise.all(
+      remaining.map((cookie) => {
+        const domain = (cookie.domain ?? parsed.hostname).replace(/^\./, '')
+        const cookieUrl = `${cookie.secure ? 'https' : 'http'}://${domain}${cookie.path ?? '/'}`
+        return guest.session.cookies.remove(cookieUrl, cookie.name).catch(() => {})
+      })
+    )
+    await guest.session.cookies.flushStore()
+    guest.session.flushStorageData()
+    return { cleared: true, origin: parsed.origin }
+  }
+
+  listDownloads(webContentsId?: number) {
+    return this.downloads.listDownloads(webContentsId)
+  }
+
+  cancelDownload(downloadId: string): boolean {
+    return this.downloads.cancelDownload(downloadId)
+  }
+
+  openDownload(downloadId: string): Promise<boolean> {
+    return this.downloads.openDownload(downloadId)
+  }
+
+  showDownloadInFolder(downloadId: string): boolean {
+    return this.downloads.showDownloadInFolder(downloadId)
+  }
+
+  clearCompletedDownloads(): number {
+    return this.downloads.clearCompletedDownloads()
+  }
+
+  getSitePermissions(webContentsId: number): BrowserSitePermissionsSummary | null {
+    const guest = webContents.fromId(webContentsId)
+    if (!guest || guest.isDestroyed()) return null
+    return this.permissions.getPermissions(guest.getURL())
+  }
+
+  setSitePermission(
+    webContentsId: number,
+    permission: BrowserSitePermissionKey,
+    decision: BrowserSitePermissionDecision
+  ): BrowserSitePermissionsSummary | null {
+    const guest = webContents.fromId(webContentsId)
+    if (!guest || guest.isDestroyed()) return null
+    return this.permissions.setPermission(guest.getURL(), permission, decision)
+  }
+
+  resetSitePermissions(webContentsId: number): BrowserSitePermissionsSummary | null {
+    const guest = webContents.fromId(webContentsId)
+    if (!guest || guest.isDestroyed()) return null
+    return this.permissions.resetPermissions(guest.getURL())
+  }
+
+  respondToPermissionPrompt(requestId: string, decision: 'allow' | 'block' | 'dismiss'): boolean {
+    return this.permissions.respondToPrompt(requestId, decision)
+  }
+
+  autocompleteHistory(prefix: string, limit?: number) {
+    return this.history.autocomplete(prefix, limit)
+  }
+
+  searchHistory(options: { query?: string; limit?: number; startTime?: number; endTime?: number }) {
+    return this.history.search(options)
   }
 
   release(guest: Electron.WebContents, owner: string): void {

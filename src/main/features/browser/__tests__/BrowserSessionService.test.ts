@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { app, session } from 'electron'
+import { app, session, webContents } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -347,5 +347,175 @@ describe('Browser data cleanup', () => {
     await vi.waitFor(() =>
       expect(cache.getPersist('browser.favicons')['https://example.com']).toMatch(/^data:image\/png;base64,/)
     )
+  })
+})
+
+describe('Browser site info IPC helpers', () => {
+  it('returns sorted cookies for http(s) guests and rejects non-web URLs', async () => {
+    const cookiesGet = vi.fn().mockResolvedValue([
+      { name: 'z_session', value: '1', domain: '.github.com', path: '/', secure: true, httpOnly: true, session: true },
+      { name: 'a_pref', value: 'dark', domain: 'github.com', path: '/', secure: true, httpOnly: false, session: false }
+    ] as Electron.Cookie[])
+    const { guest, mock } = createGuest(610)
+    Object.assign(mock, {
+      session: { cookies: { get: cookiesGet } },
+      getURL: vi.fn(() => 'https://github.com/trending')
+    })
+    vi.spyOn(webContents, 'fromId').mockImplementation((id) => (id === 610 ? guest : undefined))
+
+    const summary = await service.getSiteData(610)
+    expect(summary).toEqual({
+      origin: 'https://github.com',
+      cookieCount: 2,
+      cookies: [
+        expect.objectContaining({ name: 'a_pref', domain: 'github.com', session: false }),
+        expect.objectContaining({ name: 'z_session', domain: '.github.com', httpOnly: true, session: true })
+      ]
+    })
+
+    mock.getURL.mockReturnValue('about:blank')
+    await expect(service.getSiteData(610)).resolves.toBeNull()
+    await expect(service.getSiteData(9999)).resolves.toBeNull()
+  })
+
+  it('clears origin storage and remaining cookies for the active guest', async () => {
+    const clearStorageSpy = vi.fn().mockResolvedValue(undefined)
+    const removeSpy = vi.fn().mockResolvedValue(undefined)
+    const flushCookiesSpy = vi.fn().mockResolvedValue(undefined)
+    const flushStorageSpy = vi.fn()
+    const { guest, mock } = createGuest(611)
+    Object.assign(mock, {
+      session: {
+        clearStorageData: clearStorageSpy,
+        flushStorageData: flushStorageSpy,
+        cookies: {
+          get: vi
+            .fn()
+            .mockResolvedValue([
+              { name: '_gh_sess', value: 'abc', domain: '.github.com', path: '/', secure: true, httpOnly: true }
+            ] as Electron.Cookie[]),
+          remove: removeSpy,
+          flushStore: flushCookiesSpy
+        }
+      },
+      getURL: vi.fn(() => 'https://github.com/explore')
+    })
+    vi.spyOn(webContents, 'fromId').mockImplementation((id) => (id === 611 ? guest : undefined))
+
+    await expect(service.clearSiteData(611)).resolves.toEqual({ cleared: true, origin: 'https://github.com' })
+    expect(clearStorageSpy).toHaveBeenCalledWith({ origin: 'https://github.com' })
+    expect(removeSpy).toHaveBeenCalledWith('https://github.com/', '_gh_sess')
+    expect(flushCookiesSpy).toHaveBeenCalled()
+    expect(flushStorageSpy).toHaveBeenCalled()
+  })
+
+  it('forwards native security-state-changed events to the host window', async () => {
+    const profile = session.fromPartition('persist:agent-browser')
+    const hostWc = { isDestroyed: () => false } as unknown as Electron.WebContents
+    const send = vi.fn()
+    const baseGet = Object.getPrototypeOf(application).get
+    const getSpy = vi.spyOn(application, 'get').mockImplementation(((name: string) => {
+      if (name === 'WindowManager') return { getWindowIdByWebContents: vi.fn(() => 'main') } as any
+      if (name === 'IpcApiService') return { send } as any
+      return baseGet.call(application, name)
+    }) as typeof application.get)
+    try {
+      const { guest, mock } = createGuest(612)
+      Object.assign(mock, {
+        getType: () => 'webview',
+        session: profile,
+        isLoadingMainFrame: () => true,
+        hostWebContents: hostWc,
+        getSecurityState: () => ({
+          level: 'secure',
+          schemeIsCryptographic: true,
+          certStatus: [],
+          displayedMixedContent: false,
+          ranMixedContent: false,
+          maliciousContentStatus: 'none'
+        })
+      })
+      events.emit('web-contents-created', {}, guest)
+      const nextState = {
+        level: 'warning',
+        schemeIsCryptographic: true,
+        certStatus: ['date-invalid'],
+        displayedMixedContent: true,
+        ranMixedContent: false,
+        maliciousContentStatus: 'none'
+      }
+      mock.emit('security-state-changed', {}, nextState)
+
+      expect(send).toHaveBeenCalledWith('main', 'browser.security.state', {
+        webviewId: 612,
+        state: nextState
+      })
+    } finally {
+      getSpy.mockRestore()
+    }
+  })
+
+  it('delegates showCertificateViewer to the native guest method and handles missing guests', () => {
+    const showCertificateViewer = vi.fn(() => true)
+    const { guest, mock } = createGuest(613)
+    Object.assign(mock, { showCertificateViewer })
+    vi.spyOn(webContents, 'fromId').mockImplementation((id) => (id === 613 ? guest : undefined))
+
+    expect(service.showCertificateViewer(613)).toBe(true)
+    expect(showCertificateViewer).toHaveBeenCalledTimes(1)
+    expect(service.showCertificateViewer(9999)).toBe(false)
+  })
+
+  it('forwards runtime permission requests to the host window and clears prompt on response', async () => {
+    const profile = session.fromPartition('persist:agent-browser')
+    let requestHandler: NonNullable<Parameters<Electron.Session['setPermissionRequestHandler']>[0]> | null = null
+    vi.spyOn(profile, 'setPermissionRequestHandler').mockImplementation((h) => {
+      requestHandler = h
+    })
+
+    BaseService.resetInstances()
+    const freshService = new BrowserSessionService()
+    await freshService._doInit()
+
+    const hostWc = { isDestroyed: () => false } as unknown as Electron.WebContents
+    const send = vi.fn()
+    const baseGet = Object.getPrototypeOf(application).get
+    const getSpy = vi.spyOn(application, 'get').mockImplementation(((name: string) => {
+      if (name === 'WindowManager') return { getWindowIdByWebContents: vi.fn(() => 'main') } as any
+      if (name === 'IpcApiService') return { send } as any
+      return baseGet.call(application, name)
+    }) as typeof application.get)
+
+    try {
+      const { guest, mock } = createGuest(614)
+      Object.assign(mock, {
+        hostWebContents: hostWc,
+        getURL: () => 'https://example.com/'
+      })
+
+      const reqCb = vi.fn()
+      requestHandler!(guest, 'notifications', reqCb, { requestingUrl: 'https://example.com/', isMainFrame: true })
+
+      expect(send).toHaveBeenCalledWith(
+        'main',
+        'browser.permissions.prompt',
+        expect.objectContaining({
+          webviewId: 614,
+          origin: 'https://example.com',
+          permissions: ['notifications']
+        })
+      )
+
+      const prompt = send.mock.calls[0][2]
+      expect(freshService.respondToPermissionPrompt(prompt.requestId, 'allow')).toBe(true)
+      expect(reqCb).toHaveBeenCalledWith(true)
+      expect(send).toHaveBeenCalledWith('main', 'browser.permissions.prompt_cleared', {
+        requestId: prompt.requestId,
+        webviewId: 614
+      })
+    } finally {
+      getSpy.mockRestore()
+      await freshService._doStop()
+    }
   })
 })
