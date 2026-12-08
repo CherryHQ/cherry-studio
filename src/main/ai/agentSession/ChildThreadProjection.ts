@@ -14,6 +14,16 @@ import {
   type ThreadHandle
 } from '@cherrystudio/agent-runtime'
 import type { AgentSessionContextRow, AgentSessionProjectionState } from '@data/db/schemas/agentSessionContext'
+import {
+  compose,
+  invalidateRemovedResults,
+  projectArchiveRow,
+  savedChildView,
+  savedMessages,
+  storedEqual,
+  type Composition,
+  type ProjectedArchiveRow
+} from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
@@ -28,16 +38,6 @@ import { toolResultValue, type DeferredToolResultRef } from '@shared/ai/transpor
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
-import {
-  compose,
-  invalidateRemovedResults,
-  projectArchiveRow,
-  savedChildView,
-  savedMessages,
-  storedEqual,
-  type Composition,
-  type ProjectedArchiveRow
-} from './childArchive'
 import { childTimelines } from './childTimelines'
 import { markLocalInput } from './nativeSubmission'
 import { ThreadMessageProjection, type MessageDecorator } from './ThreadMessageProjection'

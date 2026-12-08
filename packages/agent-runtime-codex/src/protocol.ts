@@ -460,6 +460,11 @@ export type ThreadResumeInitialTurnsPageParams = {
   itemsView?: TurnItemsView | null
 }
 
+export type ThreadReadParams = {
+  threadId: string
+  includeTurns?: boolean
+}
+
 export type ThreadResumeParams = {
   threadId: string
   history?: Array<ResponseItem> | null
@@ -954,6 +959,7 @@ export interface CodexRequestParams {
   'skills/list': SkillsListParams
   'config/read': ConfigReadParams
   'thread/start': ThreadStartParams
+  'thread/read': ThreadReadParams
   'thread/resume': ThreadResumeParams
   'thread/fork': ThreadForkParams
   'thread/name/set': ThreadSetNameParams

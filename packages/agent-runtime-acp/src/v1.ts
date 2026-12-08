@@ -12,6 +12,7 @@ export type {
   PromptCapabilities as AcpPromptCapabilities,
   SessionMessage as AcpSessionMessage,
   SessionMessageChunk as AcpSessionMessageChunk,
+  SessionNotification as AcpSessionNotification,
   SessionUpdate as AcpSessionUpdate,
   SubagentUpdate as AcpSubagentUpdate
 } from '@agentclientprotocol/sdk'
@@ -25,9 +26,11 @@ export {
 } from './host'
 export type {
   AcpAccountReader,
+  AcpBackgroundTask,
   AcpHarnessAdapter,
   AcpHarnessSession,
   AcpModelCatalogReader,
+  AcpPostSettleContinuationOptions,
   AcpSubscriptionUsageReader,
   AcpNativeTurn
 } from './harness'

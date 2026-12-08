@@ -14,6 +14,21 @@ export const catalogueReport = [
 
 export function conversationParts(origin: string, attachment: string, forkSource: string) {
   const data = {
+    'external-content': {
+      type: 'data-external-content',
+      data: {
+        content: { type: 'resource', resource: { uri: origin + '/inventory.txt', text: 'Fixture inventory' } },
+        reasoning: false
+      }
+    },
+    'agent-session-message': {
+      type: 'data-agent-session-message',
+      data: {
+        messageId: 'fixture-session-message',
+        recipientTitle: 'Fixture helper',
+        content: [{ type: 'text', text: 'Fixture session message' }]
+      }
+    },
     'acp-content': {
       type: 'data-acp-content',
       data: {

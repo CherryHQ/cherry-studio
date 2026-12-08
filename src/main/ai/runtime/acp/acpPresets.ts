@@ -17,12 +17,13 @@ import {
   type AcpModelCatalogReader,
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
-import { ampSubscriptionUsage, readAmpSkills } from '@cherrystudio/agent-runtime-amp-acp'
+import { ampAcpAdapter, ampSubscriptionUsage, readAmpSkills } from '@cherrystudio/agent-runtime-amp-acp'
 import { ampCli } from '@cherrystudio/agent-runtime-amp-acp/cli'
 import { antigravityPreset, createAntigravityAdapter } from '@cherrystudio/agent-runtime-antigravity-acp'
 import { clinePreset } from '@cherrystudio/agent-runtime-cline-acp'
 import { codeBuddyPreset } from '@cherrystudio/agent-runtime-codebuddy-acp'
 import {
+  copilotAcpAdapter,
   copilotModelProfile,
   readCopilotAccount,
   readCopilotSkills,
@@ -51,7 +52,7 @@ import { grokCli } from '@cherrystudio/agent-runtime-grok-acp/cli'
 import { hermesPreset } from '@cherrystudio/agent-runtime-hermes-acp'
 import { applyJunieGatewayModel } from '@cherrystudio/agent-runtime-junie-acp'
 import { junieCli } from '@cherrystudio/agent-runtime-junie-acp/cli'
-import { kimiAcpAdapter, kimiModelProfile, readKimiAccount } from '@cherrystudio/agent-runtime-kimi-acp'
+import { createKimiAcpAdapter, kimiModelProfile, readKimiAccount } from '@cherrystudio/agent-runtime-kimi-acp'
 import { kimiCli } from '@cherrystudio/agent-runtime-kimi-acp/cli'
 import { kiroAcpAdapter, readKiroSubscriptionUsage } from '@cherrystudio/agent-runtime-kiro-acp'
 import { kiroCli } from '@cherrystudio/agent-runtime-kiro-acp/cli'
@@ -62,6 +63,7 @@ import { museCodeCli } from '@cherrystudio/agent-runtime-muse-code-acp/cli'
 import { ompAcpAdapter, ompModelProfile } from '@cherrystudio/agent-runtime-omp-acp'
 import { attachOpenClawGateway, openClawPreset, openClawEnvironment } from '@cherrystudio/agent-runtime-openclaw-acp'
 import {
+  kiloAcpAdapter,
   kiloModelProfile,
   readKiloSkills,
   openCodeAcpAdapter,
@@ -74,7 +76,7 @@ import { piAcpAdapter, piModelProfile, preparePiAcpLaunch } from '@cherrystudio/
 import { poolsidePreset } from '@cherrystudio/agent-runtime-poolside-acp'
 import { readQoderSkills, readQoderSubscriptionUsage } from '@cherrystudio/agent-runtime-qoder-acp'
 import { qoderCli, qoderGlobalCli } from '@cherrystudio/agent-runtime-qoder-acp/cli'
-import { createQwenAcpAdapter, qwenPreset } from '@cherrystudio/agent-runtime-qwen-acp'
+import { createQwenAcpAdapter, qwenPreset, readQwenAccount } from '@cherrystudio/agent-runtime-qwen-acp'
 import { snowPreset } from '@cherrystudio/agent-runtime-snow-acp'
 import { readVibeAccount, vibeAcpAdapter, vibeModelProfile } from '@cherrystudio/agent-runtime-vibe-acp'
 import { zcodePreset } from '@cherrystudio/agent-runtime-zcode-acp'
@@ -97,7 +99,10 @@ import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { readAntigravityCheckpoint } from './antigravityCheckpoint'
+import { createAntigravityTranscriptWatcher } from './antigravitySubagent'
+import { createKimiSubagentWatcher, resolveKimiHome } from './kimiSubagent'
 import { readKiroQuotaIdentity } from './kiroQuotaIdentity'
+import { createQwenSubagentWatcher, resolveQwenProjectsDir } from './qwenSubagent'
 
 export type RequestDecision = <T>(
   target: { sessionId: string; toolCallId: string },
@@ -214,7 +219,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       subscriptionUsage: { transport: 'cli', executable: openCodeCli.executable, read: readOpenCodeGoSubscriptionUsage }
     }
   ],
-  ['kilo', { profile: kiloModelProfile, readSkills: readKiloSkills }],
+  ['kilo', { profile: kiloModelProfile, readSkills: readKiloSkills, protocol: kiloAcpAdapter }],
   [
     glmCli.id,
     {
@@ -225,7 +230,12 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     kimiCli.id,
     {
-      protocol: kimiAcpAdapter,
+      protocol: (_decide, launch) =>
+        createKimiAcpAdapter({
+          watchSubagents: createKimiSubagentWatcher(() =>
+            resolveKimiHome(launch.env, application.getPath('external.kimi.home'))
+          )
+        }),
       profile: kimiModelProfile,
       account: { transport: 'acp', read: readKimiAccount },
       subscriptionUsage: { transport: 'acp', read: readNegotiatedAcpUsage }
@@ -237,6 +247,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     {
       profile: copilotModelProfile,
       readSkills: readCopilotSkills,
+      protocol: copilotAcpAdapter,
       account: { transport: 'cli', read: readCopilotAccount },
       subscriptionUsage: { transport: 'cli', executable: copilotCli.executable, read: readCopilotSubscriptionUsage }
     }
@@ -252,6 +263,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     ampCli.id,
     {
+      protocol: ampAcpAdapter,
       async readSkills(launch, spawn, signal) {
         const executable = await findExecutableInEnv(ampCli.terminalCli.executable, { env: launch.env, signal })
         return executable ? readAmpSkills({ ...launch, executable }, spawn, signal) : []
@@ -310,13 +322,16 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
           launch.args.some((arg) => /^--?(?:gemini[-_]dir|app[-_]data[-_]dir|cli[-_]dir[-_]name)(?:=|$)/.test(arg))
         )
           return antigravityPreset.protocol
-        return createAntigravityAdapter((sessionId, after) => {
-          if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sessionId)) return
-          return readAntigravityCheckpoint(
-            application.getPath('external.antigravity.conversations', `${sessionId}.db`),
-            sessionId,
-            after
-          )
+        return createAntigravityAdapter({
+          readCheckpoint: (sessionId, after) => {
+            if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sessionId)) return
+            return readAntigravityCheckpoint(
+              application.getPath('external.antigravity.conversations', `${sessionId}.db`),
+              sessionId,
+              after
+            )
+          },
+          watchTranscript: createAntigravityTranscriptWatcher(() => application.getPath('external.antigravity.brain'))
         })
       },
       subscriptionUsage: 'unsupported'
@@ -387,7 +402,19 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       }
     }
   ],
-  [qwenPreset.id, { ...qwenPreset, protocol: () => createQwenAcpAdapter() }],
+  [
+    qwenPreset.id,
+    {
+      ...qwenPreset,
+      account: { transport: 'cli', read: readQwenAccount },
+      protocol: (_decide, launch) =>
+        createQwenAcpAdapter({
+          watchSubagents: createQwenSubagentWatcher(() =>
+            resolveQwenProjectsDir(launch.env, application.getPath('external.qwen.projects'))
+          )
+        })
+    }
+  ],
   [hermesPreset.id, hermesPreset],
   [
     kiroCli.id,
@@ -456,7 +483,13 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       protocol: {
         bind: () => ({
           // Command Code reserves this namespace for Skills that need a distinct name.
-          describeCommand: ({ name }) => (/^skill:\S+$/.test(name) ? { skill: true } : undefined)
+          describeCommand: ({ name, input }) => {
+            if (/^skill:\S+$/.test(name)) return { skill: true }
+            if (name === 'compact') return { argsAsMessage: true }
+            if (name !== 'herdr' && input?.hint === 'arguments') return { submitAsMessage: true }
+            return undefined
+          },
+          postSettleContinuation: true
         })
       }
     }
@@ -466,7 +499,36 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     {
       protocol: {
         bind: () => ({
-          describeCommand: ({ _meta }) => (_meta?.['cognition.ai/category'] === 'Skills' ? { skill: true } : undefined)
+          describeCommand: ({ name, _meta }) => {
+            if (_meta?.['cognition.ai/category'] === 'Skills') return { skill: true }
+            if (name === 'ask' || name === 'code' || name === 'smart' || name === 'bypass' || name === 'fast') {
+              return { argsAsMessage: true }
+            }
+            if (name === 'recap') return { submitAsMessage: true }
+            return undefined
+          }
+        })
+      }
+    }
+  ],
+  [
+    'atomcode',
+    {
+      protocol: {
+        bind: () => ({
+          describeCommand: ({ name, input }) => {
+            if (name === 'compact') return { argsAsMessage: true }
+            if (
+              name === 'init' ||
+              name === 'review' ||
+              name === 'worklog' ||
+              input?.hint === '[命令参数]' ||
+              input?.hint === '[给它的话]'
+            ) {
+              return { submitAsMessage: true }
+            }
+            return undefined
+          }
         })
       }
     }

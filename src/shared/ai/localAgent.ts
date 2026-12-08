@@ -221,7 +221,8 @@ export type LocalAgentProtocolInfo = z.infer<typeof LocalAgentProtocolInfoSchema
 export const LocalAgentTerminalLoginSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('default') }),
   z.strictObject({ kind: z.literal('provider'), provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) }),
-  z.strictObject({ kind: z.literal('terminal-method'), methodId: z.string().min(1) })
+  z.strictObject({ kind: z.literal('terminal-method'), methodId: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('cli-option'), optionId: z.string().min(1) })
 ])
 export type LocalAgentTerminalLogin = z.infer<typeof LocalAgentTerminalLoginSchema>
 

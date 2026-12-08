@@ -131,6 +131,7 @@ export abstract class ClaudeSdkConnection<
     | { state: 'attached' | 'closing'; resource: ClaudeChildResource }
   >()
   private runActive = false
+  private pendingSubmissions = 0
   private hasPendingBackgroundResults = false
   private pendingAdmissionContextId?: string
   private slashCommand?: {
@@ -245,6 +246,7 @@ export abstract class ClaudeSdkConnection<
     if (isFastSlashCommand(input)) {
       throw new Error('The /fast command is unavailable; use the host Fast control instead')
     }
+    await this.checkInput()
 
     const sdkMessage = await toSdkUserMessage(
       withAgentContext(input.message, input.context),
@@ -263,18 +265,29 @@ export abstract class ClaudeSdkConnection<
     })
     const operation = this.handle?.claude.input?.followUp
     if (!operation) throw new Error('Claude follow-up is unavailable')
-    this.runActive = true
-    const result = await operation.submit({ inputId: draft.inputId, content: sdkMessage.message.content })
+    this.pendingSubmissions++
+    let result: Awaited<ReturnType<typeof operation.submit>>
+    try {
+      result = await operation.submit({ inputId: draft.inputId, content: sdkMessage.message.content })
+    } finally {
+      this.pendingSubmissions--
+    }
     const admitted = applyNativeSubmissionResult(this.input.sessionId, contextId, result)
     if (result.status === 'acknowledged') {
+      this.runActive = true
       if (admitted) {
         this.context = admitted
         if (this.pendingAdmissionContextId === contextId) this.pendingAdmissionContextId = undefined
       } else if (this.context?.id === contextId && this.context.status === 'pending') {
         this.pendingAdmissionContextId = contextId
       }
+      return
     }
-    if (result.status !== 'acknowledged') throw new Error(result.error?.message ?? result.status)
+    throw new Error(result.error?.message ?? result.status)
+  }
+
+  private get isRunActive(): boolean {
+    return this.runActive || this.pendingSubmissions > 0
   }
 
   async executeCommand({ command, args, requestId, branchHead }: RuntimeSlashCommand) {
@@ -283,7 +296,7 @@ export abstract class ClaudeSdkConnection<
 
   async runSlashCommand(name: string, args: string, requestId: string, branchHead: string) {
     const executeCommand = this.handle?.claude.executeCommand
-    if (!executeCommand || this.closing || this.runActive || this.slashCommand)
+    if (!executeCommand || this.closing || this.isRunActive || this.slashCommand)
       throw new Error('Claude session is unavailable or busy')
     this.promptSuggestion.clear()
     this.currentSources.clear()
@@ -331,6 +344,12 @@ export abstract class ClaudeSdkConnection<
           const epoch = this.interruptEpoch
           const canSteer = () => !this.closing && this.handle === handle
           if (!canSteer()) return reject('closed', 'Claude session is unavailable')
+          try {
+            await this.checkInput()
+          } catch (error) {
+            // The host queues a rejected steer as the next turn, which runs the check again.
+            return reject('not-dispatched', error instanceof Error ? error.message : String(error))
+          }
           let sdkMessage: SDKUserMessage
           try {
             sdkMessage = await toSdkUserMessage(withAgentContext(message, context), this.resumeToken, systemReminder, {
@@ -696,7 +715,7 @@ export abstract class ClaudeSdkConnection<
       if (contextId === this.context?.id)
         this.hasPendingBackgroundResults = control.result.status !== 'confirmed' || control.result.value.length > 0
     } else if (control.type === 'input-boundary') {
-      this.eventQueue.push({ type: this.runActive ? 'steer-boundary' : 'run-started', inputIds: control.inputIds })
+      this.eventQueue.push({ type: this.isRunActive ? 'steer-boundary' : 'run-started', inputIds: control.inputIds })
       this.runActive = true
       this.currentSources.clear()
     } else if (control.type === 'autonomous-turn-state' && control.state === 'started') {
@@ -958,6 +977,8 @@ export abstract class ClaudeSdkConnection<
   }
 
   protected abstract disposeSettings(): void | Promise<void>
+  /** Runs before a turn or a steer is submitted; a throw keeps the input from the CLI. */
+  protected async checkInput(): Promise<void> {}
 
   protected acceptNative?(batch: ClaudeObservation): void
   protected commandAllowed(command: AgentSessionSlashCommand): boolean {
