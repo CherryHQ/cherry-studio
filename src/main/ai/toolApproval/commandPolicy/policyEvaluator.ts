@@ -45,6 +45,7 @@ export interface CommandPolicyDecision {
 const logger = loggerService.withContext('CommandPolicy')
 const defaultSnapshot = commandPolicySchema.safeParse(bundledPolicy)
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash'])
+const OUTPUT_REDIRECT_OPERATORS = new Set(['>', '>>', '>|', '>&', '&>', '&>>'])
 const INTERPRETERS = new Set([
   ...SHELLS,
   'node',
@@ -89,6 +90,10 @@ export function matchesCommandSelector(selector: CommandSelector, command: Comma
     (!selector.options?.anyOf || selector.options.anyOf.some(has)) &&
     (!selector.options?.noneOf || !selector.options.noneOf.some(has))
   )
+}
+
+function isOutputOnlyRedirection(redirection: CommandRedirection): boolean {
+  return OUTPUT_REDIRECT_OPERATORS.has(redirection.operator) && !/^0+[<>]/.test(redirection.raw.trimStart())
 }
 
 function appendSource(
@@ -147,6 +152,9 @@ function appendSource(
     analysis.commands.push(node)
     visit(node)
   }
+  const shells = commands.filter(
+    (command) => command.node.range.source === source && SHELLS.has(command.executable) && !command.inline
+  )
   for (const heredoc of parsed.heredocs) {
     const resolved = findHeredocConsumer(parsed, heredoc)
     const consumer = resolved && commands.find(({ node }) => node === resolved.node)
@@ -164,15 +172,24 @@ function appendSource(
     if (consumer.inline.language === 'bash' || consumer.inline.language === 'powershell')
       commands.push(...appendSource(analysis, heredoc.body, consumer.inline.language, depth + 1, heredoc.range))
   }
-  for (const command of commands.filter(({ executable }) => SHELLS.has(executable))) {
-    if (command.inline) continue
-    const redirect = parsed.redirections.find(({ pipeline }) => pipeline === command.node.pipeline)
-    if (redirect?.operator === '<<<' && redirect.target?.value !== undefined) {
-      command.inline = { language: 'bash', code: redirect.target.value, word: redirect.target }
-      commands.push(...appendSource(analysis, redirect.target.value, 'bash', depth + 1, redirect.range))
-    } else if (
-      redirect ||
-      commands.some((other) => other !== command && other.node.pipeline === command.node.pipeline)
+  for (const command of shells) {
+    const pipelineRedirects = parsed.redirections.filter(({ pipeline }) => pipeline === command.node.pipeline)
+    let hasUnresolvedInput = false
+    for (const redirect of pipelineRedirects) {
+      if (redirect.operator === '<<<') {
+        if (redirect.target?.value !== undefined) {
+          command.inline = { language: 'bash', code: redirect.target.value, word: redirect.target }
+          commands.push(...appendSource(analysis, redirect.target.value, 'bash', depth + 1, redirect.range))
+        } else {
+          hasUnresolvedInput = true
+        }
+      } else if (!isOutputOnlyRedirection(redirect)) {
+        hasUnresolvedInput = true
+      }
+    }
+    if (
+      hasUnresolvedInput ||
+      (!command.inline && commands.some((other) => other !== command && other.node.pipeline === command.node.pipeline))
     ) {
       analysis.diagnostics.push({ reason: 'unresolved-interpreter-input', range: command.node.range })
     }
