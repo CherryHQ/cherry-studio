@@ -325,7 +325,7 @@ Commands use one generic IPC surface (`local_model.*`), addressed by bundle id:
 
 | Route | Purpose |
 |---|---|
-| `list` | Everything installable, with each bundle's capability (and a chat model's memory fit) |
+| `list` | Everything installable, with each bundle's capability (and a chat model's memory fit), plus the `host` snapshot those fits were computed from (CPU, GPU name, total and available memory, free disk, the active backend, every chat backend's status, and whether a GPU runtime fell back to CPU) |
 | `get_status` / `download` / `cancel` / `remove` | That bundle's lifecycle |
 | `get_acceleration_capability` | Whether this platform has a hardware provider |
 
@@ -339,9 +339,14 @@ The renderer observes the map with the read-only `useSharedCacheValue` hook. On 
 snapshot; it ignores the response body. Disk remains the durable fact, Shared Cache is the
 cross-window projection, and an old RPC completion has no renderer state to overwrite.
 
-The settings cards render from `list`, one card per bundle grouped under its capability, with
-name and subtitle read from the capability's i18n keys. Shipping a new capability therefore needs no new route
-or handler, but does require the catalog, shared vocabulary and presentation described below.
+The settings cards render from `list`, one card per bundle. Chat models come first; the other
+capabilities follow as supporting models, each card labelled with its capability's i18n key. A
+capability filter, a download-state filter and a search box narrow the grid; chat models rated
+Incompatible (or unsupported on this platform) stay hidden behind a count until the user reveals
+them, searches for them, or filters by download state. The header button shows the `host`
+snapshot, lists the chat backends on demand, and holds the embedding/OCR acceleration switch. Shipping a new capability therefore
+needs no new route or handler, but does require the catalog, shared vocabulary and presentation
+described below.
 
 ## Adding a model
 
@@ -417,7 +422,7 @@ LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8
 
 Settings shows one localized use case per model and the rating as an icon and text. The remaining download size includes missing weights and the selected runtime archives. Before a transfer the installer checks available disk space for both the compressed archives and their extracted contents. On a shared volume it accounts for the archives being discarded before the weights arrive. Choosing a ready chat model opens the agent creation wizard with the local model selected.
 
-The settings button on an installed card opens a side panel, including a confirmed removal action.
+The settings item in an installed card's menu opens a side panel, including a confirmed removal action.
 Chat models have a read-only model ID, editable display name and group, and a streaming switch.
 Turning streaming off delivers the completed reply at once. The panel saves each field when
 editing finishes. Chat models also

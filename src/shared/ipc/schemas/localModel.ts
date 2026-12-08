@@ -45,10 +45,28 @@ export const localModelRequestSchemas = {
   }),
   // Everything installable, in catalog order. `capability` is what the cards render
   // their name/icon from, so a new bundle needs no component change. Chat models add the
-  // estimated memory at the default context size and how that fits this machine.
+  // estimated memory at the default context size and how that fits this machine; `host`
+  // is the machine snapshot those fit ratings were computed from.
   'local_model.list': defineRoute({
     input: z.void(),
     output: z.object({
+      host: z.object({
+        cpu: z.string(),
+        gpu: z.string().optional(),
+        totalBytes: z.number(),
+        availableBytes: z.number(),
+        diskFreeBytes: z.number().optional(),
+        backend: z.enum(['metal', 'cpu', 'cuda', 'vulkan']),
+        /** Every chat backend for this platform; `notApplicable` ones cannot run on this machine. */
+        engines: z.array(
+          z.object({
+            backend: z.enum(['metal', 'cpu', 'cuda', 'vulkan']),
+            status: z.enum(['active', 'available', 'notApplicable'])
+          })
+        ),
+        /** A GPU runtime failed to initialize and chat inference now runs on the CPU. */
+        fellBackToCpu: z.boolean()
+      }),
       models: z.array(
         z.object({
           id: z.enum(LOCAL_MODEL_BUNDLE_IDS),

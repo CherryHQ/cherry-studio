@@ -5,7 +5,7 @@ import path from 'node:path'
 import { graphics } from 'systeminformation'
 import { expect, it, vi } from 'vitest'
 
-import { hasWindowsCudaLibraries, readLlamaGpuMemory } from '../llamaAcceleration'
+import { hasWindowsCudaLibraries, readGpuName, readLlamaGpuMemory } from '../llamaAcceleration'
 
 vi.mock('systeminformation', () => ({ graphics: vi.fn() }))
 
@@ -41,4 +41,16 @@ it.each([
     if (!libraries.includes(path.basename(String(file)))) throw new Error('File not found')
   })
   expect(await hasWindowsCudaLibraries()).toBe(supported)
+})
+
+it('names the GPU the accelerated runtime targets rather than the first display adapter', async () => {
+  const adapter = { bus: 'PCIe', vram: 0, vramDynamic: false }
+  vi.mocked(graphics).mockResolvedValueOnce({
+    controllers: [
+      { ...adapter, vendor: 'Intel Corporation', model: 'Intel UHD Graphics' },
+      { ...adapter, vendor: 'NVIDIA', model: 'NVIDIA GeForce RTX 4070' }
+    ],
+    displays: []
+  })
+  expect(await readGpuName('cuda')).toBe('NVIDIA GeForce RTX 4070')
 })

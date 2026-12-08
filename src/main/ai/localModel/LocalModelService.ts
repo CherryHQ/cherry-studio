@@ -1,4 +1,6 @@
+import { statfs } from 'node:fs/promises'
 import os from 'node:os'
+import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -11,7 +13,12 @@ import type {
 } from '@shared/data/presets/localModel'
 import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 
-import { detectLlamaAcceleration, readLlamaGpuMemory } from './acquisition/llamaAcceleration'
+import {
+  detectLlamaAcceleration,
+  llamaBackendState,
+  readGpuName,
+  readLlamaGpuMemory
+} from './acquisition/llamaAcceleration'
 import { capabilityHooksFor } from './capabilities/capabilityHooks'
 import { type ChatModelHost, chatModelMemoryFit } from './capabilities/llm/memoryFit'
 import { ALL_MODEL_BUNDLE_IDS, defaultBundleForCapability, getModelBundle, getSharedArtifact } from './catalog/catalog'
@@ -21,6 +28,41 @@ import { localModelStorageService } from './installation/LocalModelStorageServic
 import { isLocalInferenceHardwareAccelerationSupported } from './runtime/inferenceAcceleration'
 
 const logger = loggerService.withContext('LocalModelService')
+
+type ChatBackend = ChatModelHost['backend']
+
+/** Every backend this platform can run chat models on, and which one is in use. */
+function chatBackends(active: ChatBackend) {
+  if (process.platform === 'darwin') {
+    return { engines: [{ backend: 'metal' as const, status: 'active' as const }], fellBackToCpu: false }
+  }
+  const { usable, fellBackToCpu } = llamaBackendState()
+  const engines = (['cuda', 'vulkan', 'cpu'] as const).map((backend) => ({
+    backend,
+    status:
+      backend === active
+        ? ('active' as const)
+        : backend === 'cpu' || usable.includes(backend)
+          ? ('available' as const)
+          : ('notApplicable' as const)
+  }))
+  return { engines, fellBackToCpu }
+}
+
+/** Free space on the volume chat model weights download to; the directory may not exist yet. */
+async function freeBytesForChatModels(): Promise<number | undefined> {
+  let dir = application.getPath(defaultBundleForCapability('llm').installDirKey)
+  for (;;) {
+    try {
+      const space = await statfs(dir)
+      return space.bavail * space.bsize
+    } catch {
+      const parent = path.dirname(dir)
+      if (parent === dir) return undefined
+      dir = parent
+    }
+  }
+}
 
 @Injectable('LocalModelService')
 @ServicePhase(Phase.Background)
@@ -94,7 +136,7 @@ export class LocalModelService extends BaseService {
       cpu: os.cpus()[0]?.model ?? '',
       backend: process.platform === 'darwin' ? 'metal' : (acceleration ?? 'cpu')
     }
-    return ALL_MODEL_BUNDLE_IDS.map((id) => {
+    const models = ALL_MODEL_BUNDLE_IDS.map((id) => {
       const { capability, runtime, files, requires } = getModelBundle(id)
       const weightBytes = files.every((file) => 'sizeBytes' in file)
         ? files.reduce((sum, file) => sum + file.sizeBytes, 0)
@@ -112,6 +154,13 @@ export class LocalModelService extends BaseService {
         }
       }
     })
+    // The same snapshot the fit ratings were computed from, so the page can explain them.
+    const { cpu, totalBytes, availableBytes, backend } = host
+    const [gpu, diskFreeBytes] = await Promise.all([readGpuName(acceleration), freeBytesForChatModels()])
+    return {
+      host: { cpu, gpu, totalBytes, availableBytes, diskFreeBytes, backend, ...chatBackends(backend) },
+      models
+    }
   }
 
   refreshStatus(id: LocalModelBundleId): ReturnType<BundleInstaller['getStatusInfo']> {

@@ -14,6 +14,27 @@ import type { ChatModelHost } from '../capabilities/llm/memoryFit'
 export type LlamaAcceleration = 'cuda' | 'vulkan'
 
 let selected: LlamaAcceleration | undefined
+/** GPU backends this machine can load, and whether one failed and installation fell back to CPU. */
+let usable: LlamaAcceleration[] = []
+let fellBackToCpu = false
+
+export function llamaBackendState(): { usable: readonly LlamaAcceleration[]; fellBackToCpu: boolean } {
+  return { usable, fellBackToCpu }
+}
+
+let gpuName: Promise<string | undefined> | undefined
+
+/** The display GPU's model name, preferring the vendor the accelerated runtime targets. */
+export function readGpuName(backend: LlamaAcceleration | undefined): Promise<string | undefined> {
+  return (gpuName ??= graphics()
+    .then(({ controllers }) => {
+      const vendor =
+        backend === 'cuda' ? /nvidia/i : backend === 'vulkan' ? /nvidia|amd|advanced micro devices|ati/i : /./
+      const named = controllers.filter((gpu) => gpu.model?.trim())
+      return (named.find((gpu) => vendor.test(gpu.vendor ?? '')) ?? named[0])?.model.trim()
+    })
+    .catch(() => undefined))
+}
 
 export function selectedLlamaAcceleration(): LlamaAcceleration | undefined {
   return selected
@@ -68,6 +89,7 @@ export async function hasWindowsCudaLibraries(): Promise<boolean> {
 }
 
 export function selectCpuFallback(): void {
+  if (selected) fellBackToCpu = true
   selected = undefined
   detection = Promise.resolve(undefined)
 }
@@ -86,10 +108,10 @@ export function detectLlamaAcceleration(): Promise<LlamaAcceleration | undefined
       const entry = createRequire(application.getPath('app.root') + '/').resolve('node-llama-cpp')
       const api: typeof LlamaApi = await import(pathToFileURL(entry).href)
       const supported = await api.getLlamaGpuTypes('supported')
-      if (nvidia && supported.includes('cuda') && (process.platform !== 'win32' || (await hasWindowsCudaLibraries())))
-        return 'cuda'
-      if (supported.includes('vulkan')) return 'vulkan'
-      return undefined
+      const cuda =
+        nvidia && supported.includes('cuda') && (process.platform !== 'win32' || (await hasWindowsCudaLibraries()))
+      usable = [...(cuda ? (['cuda'] as const) : []), ...(supported.includes('vulkan') ? (['vulkan'] as const) : [])]
+      return usable[0]
     })
     .catch(() => undefined)
     .then((backend) => (selected = backend)))
