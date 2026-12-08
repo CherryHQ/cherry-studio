@@ -2676,9 +2676,9 @@ export default function ComposerSurfaceRuntime({
       onFocusCapture={onVoiceTargetInteraction}
       className={cn(
         'inputbar-container relative transition-all duration-200 ease-in-out',
-        !embedded && 'border-[0.5px] border-border',
+        !embedded && 'border-[0.5px] border-border bg-composer-surface',
         !embedded && (isCompact && minimalHome ? 'rounded-full' : 'rounded-[20px]'),
-        !embedded && !minimalHome && 'bg-composer-surface shadow-sm',
+        !embedded && !minimalHome && 'shadow-sm',
         minimalHome && '[&_.composer-tiptap_.placeholder]:before:text-muted-foreground!',
         minimalHome && !embedded && !isEditingBorderHighlighted && !isDragging && 'focus-within:border-border-strong',
         isCompact || editingState || embedded ? 'pt-0' : 'pt-2',

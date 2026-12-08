@@ -373,10 +373,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       className={
         props.embedded
           ? 'inputbar-container relative'
-          : `inputbar-container relative rounded-[20px] border-[0.5px] pt-2 ${
-              minimalHome
-                ? 'border-border focus-within:border-border-strong'
-                : 'border-border bg-composer-surface shadow-sm'
+          : `inputbar-container relative rounded-[20px] border-[0.5px] border-border bg-composer-surface pt-2 ${
+              minimalHome ? 'focus-within:border-border-strong' : 'shadow-sm'
             } ${belowControls ? 'mb-0.5' : 'mb-3'}`
       }>
       {props.topContent}
