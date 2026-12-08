@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "拒絕",
   "deviceConnections.claims.title": "配對請求",
   "deviceConnections.description": "透過區域網路、企業網路或 VPN 連接手機。連線經過加密，並綁定至對應的已配對裝置。",
+  "deviceConnections.devices.empty": "尚未配對任何裝置。",
   "deviceConnections.devices.loadError": "無法載入已配對裝置。",
   "deviceConnections.devices.paired_on": "{{date}} 配對",
   "deviceConnections.devices.revoke": "撤銷存取",

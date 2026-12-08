@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "ปฏิเสธ",
   "deviceConnections.claims.title": "คำขอจับคู่",
   "deviceConnections.description": "เชื่อมต่ออุปกรณ์มือถือผ่านเครือข่ายท้องถิ่น เครือข่ายองค์กร หรือ VPN การเชื่อมต่อแต่ละครั้งจะเข้ารหัสและผูกกับอุปกรณ์ที่จับคู่",
+  "deviceConnections.devices.empty": "ยังไม่มีอุปกรณ์ที่จับคู่ไว้",
   "deviceConnections.devices.loadError": "โหลดรายการอุปกรณ์ที่จับคู่ไม่สำเร็จ",
   "deviceConnections.devices.paired_on": "จับคู่เมื่อ {{date}}",
   "deviceConnections.devices.revoke": "เพิกถอนการเข้าถึง",

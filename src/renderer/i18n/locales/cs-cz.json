@@ -1605,6 +1605,7 @@
   "deviceConnections.claims.reject": "Odmítnout",
   "deviceConnections.claims.title": "Žádost o párování",
   "deviceConnections.description": "Připojte mobilní zařízení přes místní nebo firemní síť či VPN. Připojení je šifrované a vázané na konkrétní spárované zařízení.",
+  "deviceConnections.devices.empty": "Zatím nejsou spárována žádná zařízení.",
   "deviceConnections.devices.loadError": "Spárovaná zařízení se nepodařilo načíst.",
   "deviceConnections.devices.paired_on": "Spárováno {{date}}",
   "deviceConnections.devices.revoke": "Odebrat přístup",

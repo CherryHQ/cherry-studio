@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "Rechazar",
   "deviceConnections.claims.title": "Solicitud de emparejamiento",
   "deviceConnections.description": "Conecta dispositivos móviles a través de una red local, corporativa o VPN. Cada conexión está cifrada y vinculada al dispositivo emparejado.",
+  "deviceConnections.devices.empty": "Aún no hay dispositivos emparejados.",
   "deviceConnections.devices.loadError": "No se pudieron cargar los dispositivos vinculados.",
   "deviceConnections.devices.paired_on": "Vinculado el {{date}}",
   "deviceConnections.devices.revoke": "Revocar acceso",

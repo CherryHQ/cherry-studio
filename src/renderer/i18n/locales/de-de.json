@@ -1603,6 +1603,7 @@
   "deviceConnections.claims.reject": "Ablehnen",
   "deviceConnections.claims.title": "Kopplungsanfrage",
   "deviceConnections.description": "Verbinde Mobilgeräte über ein lokales Netzwerk, ein Firmennetzwerk oder ein VPN. Jede Verbindung ist verschlüsselt und an das gekoppelte Gerät gebunden.",
+  "deviceConnections.devices.empty": "Noch keine gekoppelten Geräte.",
   "deviceConnections.devices.loadError": "Gekoppelte Geräte konnten nicht geladen werden.",
   "deviceConnections.devices.paired_on": "Gekoppelt am {{date}}",
   "deviceConnections.devices.revoke": "Zugriff widerrufen",

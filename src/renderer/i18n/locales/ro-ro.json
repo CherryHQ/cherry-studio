@@ -1605,6 +1605,7 @@
   "deviceConnections.claims.reject": "Respinge",
   "deviceConnections.claims.title": "Cerere de asociere",
   "deviceConnections.description": "Conectează dispozitive mobile printr-o rețea locală, de companie sau VPN. Fiecare conexiune este criptată și asociată dispozitivului împerecheat.",
+  "deviceConnections.devices.empty": "Nu există încă dispozitive asociate.",
   "deviceConnections.devices.loadError": "Dispozitivele asociate nu au putut fi încărcate.",
   "deviceConnections.devices.paired_on": "Asociat la {{date}}",
   "deviceConnections.devices.revoke": "Revocă accesul",
