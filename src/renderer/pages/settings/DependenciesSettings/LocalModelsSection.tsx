@@ -362,7 +362,7 @@ const FitBadge: FC<{ fit: LocalChatModelFit }> = ({ fit }) => {
   return (
     <Badge variant={variant} className="rounded-md px-1.5 py-0 text-[11px] leading-5 font-semibold">
       {/* Two-tone glyph: the filled body at low opacity under the full-strength outline. */}
-      <Icon aria-hidden="true" fill="currentColor" fillOpacity={0.25} />
+      <Icon className="text-current" aria-hidden="true" fill="currentColor" fillOpacity={0.25} />
       {t(labelKey)}
     </Badge>
   )
@@ -424,7 +424,7 @@ const ModelCard: FC<ModelCardProps> = ({
           notice === 'missingRuntime' ? 'text-info-subtle-foreground' : 'text-destructive'
         )}
         title={t(CARD_NOTICES[notice].fullKey)}>
-        <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+        <Icon className="size-3.5 shrink-0 text-current" aria-hidden="true" />
         <span className="truncate">{t(CARD_NOTICES[notice].shortKey)}</span>
         {notice === 'missingRuntime' && remainingDownloadBytes !== undefined && remainingDownloadBytes > 0 && (
           <span className="shrink-0">· {formatFileSize(remainingDownloadBytes)}</span>
@@ -497,7 +497,7 @@ const ModelCard: FC<ModelCardProps> = ({
           <CardLogo id={id} name={name} />
           {ready && (
             <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-success text-white ring-2 ring-card">
-              <Check className="size-2.5" strokeWidth={3.5} aria-hidden="true" />
+              <Check className="size-2.5 text-current" strokeWidth={3.5} aria-hidden="true" />
             </span>
           )}
         </div>
@@ -641,7 +641,7 @@ const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ hos
           </div>
           {host.fellBackToCpu && (
             <p className="flex items-start gap-1.5 rounded-md bg-warning-subtle px-2 py-1.5 text-warning-subtle-foreground">
-              <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+              <CircleAlert className="mt-px size-3.5 shrink-0 text-current" aria-hidden="true" />
               {t('settings.dependencies.localModels.engine.fallback')}
             </p>
           )}
