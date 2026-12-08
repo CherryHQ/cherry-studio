@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { trustedSandboxPath } from '../sandboxPolicy'
+import { resolveSandbox, trustedSandboxPath } from '../sandboxPolicy'
 
 describe('trustedSandboxPath', () => {
   let root: string
@@ -43,5 +43,48 @@ describe('trustedSandboxPath', () => {
     const sibling = path.join(root, 'workspace-tools')
 
     await expect(trustedSandboxPath(sibling, [path.join(root, 'workspace')])).resolves.toBe(sibling)
+  })
+})
+
+describe('resolveSandbox', () => {
+  const home = '/Users/probe'
+  const session = { homeDir: home, sessionPaths: [`${home}/work`], logsDir: `${home}/logs`, path: '/usr/bin' }
+
+  it('gives no sandbox to an Agent without an overlay', async () => {
+    await expect(resolveSandbox(undefined, session)).resolves.toBeUndefined()
+  })
+
+  it('reads the session paths, logs, trusted PATH entries and git config, without the PATH entries a session can plant into', async () => {
+    const resolved = await resolveSandbox(
+      { writablePaths: ['~/cache'] },
+      { ...session, path: [`${home}/work/node_modules/.bin`, `${home}/.local/bin`, '/usr/bin'].join(path.delimiter) }
+    )
+
+    expect(resolved?.trustedPath).toBe([`${home}/.local/bin`, '/usr/bin'].join(path.delimiter))
+    expect(resolved?.policy.readablePaths).toEqual([
+      `${home}/work`,
+      `${home}/cache`,
+      `${home}/logs`,
+      `${home}/.local/bin`,
+      '/usr/bin',
+      `${home}/.gitconfig`,
+      `${home}/.config/git/config`,
+      `${home}/.config/git/ignore`,
+      `${home}/.config/git/attributes`
+    ])
+  })
+
+  it.each([
+    ['the home directory', '~'],
+    ['the home directory by absolute path', '/Users/probe/'],
+    ['an ancestor of home', '/Users'],
+    ['the filesystem root', '/'],
+    ['a relative path', 'docs']
+  ])('drops an overlay readable path that is %s', async (_label, entry) => {
+    const resolved = await resolveSandbox({ readablePaths: [entry, '~/docs'] }, session)
+
+    expect(resolved?.policy.readablePaths).toContain(`${home}/docs`)
+    expect(resolved?.policy.readablePaths).not.toContain(entry)
+    expect(resolved?.policy.readablePaths.filter((readable) => home.startsWith(readable))).toEqual([])
   })
 })

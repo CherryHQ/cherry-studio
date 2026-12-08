@@ -10,6 +10,7 @@ import type { ClaudeLoadedSettings } from '@cherrystudio/agent-runtime-claude-co
 import type { SandboxPolicy } from '@main/ai/toolApproval/sandboxPolicy'
 import { isLinux, isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
+import { isSameOrInside } from '@main/utils/file'
 
 const SANDBOX_PROBE_TIMEOUT_MS = 5_000
 
@@ -17,9 +18,12 @@ export type ClaudeCodeSandboxAvailability = { available: true } | { available: f
 
 /**
  * Translates a resolved sandbox policy into the Claude Agent SDK `sandbox` option. The session's
- * cwd, `additionalDirectories` and temp directory are writable by the SDK's own defaults.
+ * cwd, `additionalDirectories` and temp directory are writable by the SDK's own defaults. The CLI
+ * reads everything outside `homeDir`; inside it, only `readablePaths` are re-allowed.
  */
-export function toClaudeCodeSandboxSettings(policy: SandboxPolicy): SandboxSettings {
+export function toClaudeCodeSandboxSettings(policy: SandboxPolicy, homeDir: string): SandboxSettings {
+  const { allowedDomains, deniedDomains, writablePaths, readablePaths, ...rest } = policy
+  rest satisfies Record<string, never>
   return {
     enabled: true,
     failIfUnavailable: true,
@@ -29,10 +33,14 @@ export function toClaudeCodeSandboxSettings(policy: SandboxPolicy): SandboxSetti
     network: {
       // Without it, Full Access silently allows unlisted hosts.
       strictAllowlist: true,
-      allowedDomains: [...policy.allowedDomains],
-      deniedDomains: [...policy.deniedDomains]
+      allowedDomains: [...allowedDomains],
+      deniedDomains: [...deniedDomains]
     },
-    filesystem: { allowWrite: [...policy.writablePaths] }
+    filesystem: {
+      allowWrite: [...writablePaths],
+      denyRead: [homeDir],
+      allowRead: readablePaths.filter((entry) => isSameOrInside(entry, homeDir))
+    }
   }
 }
 

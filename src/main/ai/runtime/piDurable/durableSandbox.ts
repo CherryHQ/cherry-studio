@@ -19,9 +19,15 @@ import type { createBashTool } from '@earendil-works/pi-durable/tools'
 import { application } from '@application'
 import type { SandboxCompletion, SandboxSpec } from '@cherrystudio/sandbox/types'
 import { loggerService } from '@logger'
-import { resolveSandboxPolicy, type SandboxOverlay, trustedSandboxPath } from '@main/ai/toolApproval/sandboxPolicy'
+import {
+  resolveSandbox,
+  type SandboxOverlay,
+  type SandboxPolicy,
+  trustedSandboxPath
+} from '@main/ai/toolApproval/sandboxPolicy'
 import { runsInSandbox } from '@main/ai/toolApproval/toolGuards'
 import { isMac, isWin } from '@main/core/platform'
+import { isSameOrInside } from '@main/utils/file'
 
 const logger = loggerService.withContext('DurableSandbox')
 
@@ -31,8 +37,6 @@ const SHELL = '/bin/bash'
 const OUTPUT_LIMIT_BYTES = 8 * 1024 * 1024
 // Contained calls run without a card and their output reaches the model, so they get no secrets.
 const ENV_ALLOWLIST = new Set(['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'TERM', 'TZ', 'COLORTERM'])
-// Git treats an unreadable global config as fatal, so every git command would fail without these.
-const GIT_CONFIG_FILES = ['.gitconfig', '.config/git/config', '.config/git/ignore', '.config/git/attributes']
 
 const GUIDANCE =
   'Commands run in a sandbox: they have no network access, can write only to the workspace, the Agent data directory and the temp directory, and can read little of the home directory. ' +
@@ -44,6 +48,28 @@ export interface DurableSandbox {
   /** Drops the `PATH` entries a session could plant a binary in, as for a contained call's own `PATH`. */
   trustedPath(value: string | undefined): Promise<string>
   close(): Promise<void>
+}
+
+/** Translates a resolved policy into MXC grants; `adapterReads` are paths MXC itself needs to run a shell. */
+export function toMxcGrants(policy: SandboxPolicy, sessionPaths: readonly string[], adapterReads: readonly string[]) {
+  // MXC denies every host, so allowed domains cannot widen the network.
+  // oxlint-disable-next-line no-unused-vars -- named only so a new policy field reaches the rest check
+  const { allowedDomains, deniedDomains, writablePaths, readablePaths, ...rest } = policy
+  rest satisfies Record<string, never>
+  const write = [...sessionPaths, ...writablePaths].filter(
+    (entry, index, all) => all.indexOf(entry) === index && existsSync(entry)
+  )
+  // A path granted both ways stays read-only under MXC, so writable paths are granted once, as writes.
+  const read = [...readablePaths, ...adapterReads].filter(
+    (entry, index, all) =>
+      all.indexOf(entry) === index &&
+      existsSync(entry) &&
+      !write.some((writablePath) => isSameOrInside(entry, writablePath))
+  )
+  return {
+    filesystem: { read, write, denyRead: [], denyWrite: [] },
+    network: { mode: 'deny' as const }
+  } satisfies Pick<SandboxSpec, 'filesystem' | 'network'>
 }
 
 /**
@@ -66,28 +92,24 @@ export async function prepareDurableSandbox(options: {
     })
     return undefined
   }
-  const home = application.getPath('sys.home')
-  const policy = resolveSandboxPolicy(overlay, home, true)!
   const tempRoot = application.getPath('feature.sandbox.temp')
   await mkdir(tempRoot, { recursive: true })
   const temp = await mkdtemp(path.join(tempRoot, 'agent-'))
-  const writable = [cwd, agentDataPath, temp, ...policy.writablePaths].filter((entry) => existsSync(entry))
-  const trustedPath = await trustedSandboxPath(shellEnv.PATH, writable)
-  // A path granted both ways stays read-only under MXC, so writable paths are granted once, as writes.
-  const readable = [
-    application.getPath('app.logs'),
-    ...trustedPath.split(path.delimiter),
-    ...(await developerDirectory()),
-    ...GIT_CONFIG_FILES.map((file) => path.join(home, file))
-  ].filter((entry, index, all) => entry && all.indexOf(entry) === index && existsSync(entry))
+  const { policy, trustedPath } = (await resolveSandbox(overlay, {
+    homeDir: application.getPath('sys.home'),
+    sessionPaths: [cwd, agentDataPath, temp],
+    logsDir: application.getPath('app.logs'),
+    path: shellEnv.PATH
+  }))!
+  const grants = toMxcGrants(policy, [cwd, agentDataPath, temp], await developerDirectory())
   const spec = (command: string, commandCwd: string, env: Record<string, string>, timeoutSeconds?: number) =>
     ({
       ownerId: sessionId,
       environmentId: 'native',
       runtimeProfileId: 'mxc-command-v1',
       command: { executable: SHELL, args: ['-c', command], cwd: commandCwd, env },
-      filesystem: { read: readable, write: writable, denyRead: [], denyWrite: [] },
-      network: { mode: 'deny' },
+      filesystem: grants.filesystem,
+      network: grants.network,
       channel: 'none',
       limits: {
         startupTimeoutMs: 15_000,
@@ -293,7 +315,7 @@ export async function prepareDurableSandbox(options: {
             : tool.execute(args, api, context)
       }
     },
-    trustedPath: (value) => trustedSandboxPath(value, writable),
+    trustedPath: (value) => trustedSandboxPath(value, grants.filesystem.write),
     close: () => rm(temp, { recursive: true, force: true })
   }
 }
