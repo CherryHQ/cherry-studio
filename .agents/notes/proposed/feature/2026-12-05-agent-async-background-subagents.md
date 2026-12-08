@@ -38,7 +38,7 @@ A successful native terminal settles an interactive reply even when background r
 
 ### Results return at the bottom
 
-A background result can wake an idle main agent after the launching reply has settled. In that case Main opens a new assistant row at the end of the current branch with turn origin `background-work`, instead of reopening the launching message. Its header shows a background-work label, like the existing goal-round label. A result that arrives while a reply is still open is folded by the native runtime into that run and stays in that reply. A background result never reopens a settled reply.
+A background result can wake an idle main agent after the launching reply has settled. In that case Main opens a new assistant row at the end of the current branch with turn origin `background-work`, instead of reopening the launching message. Its header shows a background-work label. Main saves the origin with the row, so the label stays after a restart, unlike the goal-round label, which lives only in a cache of the running session. A result that arrives while a reply is still open is folded by the native runtime into that run and stays in that reply. A background result never reopens a settled reply.
 
 ### Stop ends only the current turn
 
@@ -76,13 +76,13 @@ No timer forces the rebuild.
 
 ### Remote access
 
-Turns sent from a paired device are interactive and follow this Spec. The remote protocol carries what the desktop shows:
+Turns sent from a paired device are interactive and follow this Spec. The device shows what the desktop shows:
 
-- **Result rows carry their turn origin,** so the device shows the background-work label.
-- **The device can list running background tasks** and receives their events.
+- **Result rows carry their saved turn origin,** so the device shows the background-work label.
+- **The device lists running background tasks** and receives their changes live.
 - **A background approval that arrives after its reply settled is pushed live,** like an approval inside a streaming reply. Today such a card is only listed and answerable (`src/main/services/remoteAccess/README.md`).
 
-New wire fields are optional, so older desktops and older mobile clients keep working with newer peers in both directions. The mobile client adapts in the same release.
+Today's protocol cannot carry the task list or the live approval. Its live model assumes that session state changes inside a turn: every interaction belongs to an execution, and a change outside a turn reaches the device only through a history commit, which waits while another turn runs. Once replies settle before their background work ends, state also changes between turns. The protocol is reworked separately in #26918, which models session state that changes outside a turn and lets newer and older peers negotiate it. This Spec's remote part builds on that version. Older desktops and older mobile clients keep working with newer peers in both directions, and the mobile client adapts in the same release.
 
 ### Model guidance and documentation
 
@@ -105,13 +105,15 @@ Two details are still open. One is whether the card's expanded rows carry their 
 - **A header button with a right-pane page** (prototype variant C): the button shows the running count and opens a "Background tasks" page in the right pane, grouped as pending, running and finished. The task names stay out of sight until the user opens the pane. Not chosen for the first implementation.
 - **Move a running foreground subagent to the background:** Pi Durable needs native re-parenting for it. An experiment that gave every child a background owner worked, but it moved the turn-to-child abort cascade from native ownership into Cherry code. Deferred.
 - **Apply the same change to channel and headless turns:** nobody is watching them, and a later result would arrive on a channel as an unsolicited message. Deferred.
+- **Keep the turn origin only in a cache of the running session,** as the goal-round label does: after a restart, history would show several rows for one request with nothing to mark the background results, the confusion the label exists to prevent.
+- **Add optional fields to today's session snapshot** for the task list and a signal to list approvals again: older peers keep working, but the protocol keeps its turn-only live model. Approvals would still be pulled instead of pushed, and subagent output would have no place.
 - **Never ask from background subagents, denying like a headless turn:** the user's own ask rules would silently become denials, and under Ask Before Acting a background task could not run any command. Claude Code itself surfaces these prompts. Changing that is a permission-policy decision outside this Spec.
 
 ## Acceptance criteria
 
 - AC1 — In an interactive session on Claude Code and on Pi Durable, a reply whose main agent launched a background subagent and finished its turn settles: the composer shows Send and the session list stops showing streaming, while the subagent's task card in the launching message keeps updating. (verification: unit — Main reducer and runtime service owner; Electron — runtime integration owner)
 - AC2 — While that subagent runs, a newly sent message starts a new turn at once on both runtimes. (verification: unit — Main runtime service owner; Electron — runtime integration owner)
-- AC3 — A result that arrives while the session is idle produces a new assistant row at the end of the branch with the background-work label, and the launching message keeps its content; a result that arrives while a reply is open stays in that reply without an extra row. (verification: unit — Main handoff and subagent wake tests with `setupTestDatabase`; Electron — runtime integration owner)
+- AC3 — A result that arrives while the session is idle produces a new assistant row at the end of the branch with the background-work label, which remains after the app restarts, and the launching message keeps its content; a result that arrives while a reply is open stays in that reply without an extra row. (verification: unit — Main handoff and subagent wake tests with `setupTestDatabase`; Electron — runtime integration owner)
 - AC4 — Session Stop during a later turn ends that turn and its foreground subagents, while a running background subagent continues and its result later wakes the main agent; per-task Stop ends only its own task. A steer the model has not read when Stop arrives is shown as not sent, and nothing the user sent starts on its own after Stop. (verification: unit — Pi Durable connection and Claude Code owner tests; Electron — runtime integration owner)
 - AC5 — Headless turns keep the hold, the Stop behavior and the continuation into the same reply that exist before this change. (verification: unit — Main reducer and runtime service owner)
 - AC6 — A session with running background tasks shows a running indicator in the session list after its reply settles, and deleting or archiving it shows a confirmation that names those tasks instead of a busy error; confirming stops them and completes the deletion or archive. (verification: renderer — session list owner; Electron — runtime integration owner)
@@ -134,5 +136,5 @@ Two details are still open. One is whether the card's expanded rows carry their 
 - A stuck background task stays in the background task card and keeps the session-list indicator until the user stops it. That is visible, but it is not resolved automatically.
 - While background work runs, a rebuild-requiring change waits and an edit or a reassignment asks to stop the tasks. A long background task delays these actions, and the only immediate path ends the work.
 - A background shell that never ends, such as a dev server, keeps its session refusing channel messages and skipping scheduled runs, and keeps its deliveries waiting, until it ends or the user stops it.
-- The remote protocol change spans two repositories and releases. A peer without the matching version misses the label, the task list or the live approval.
+- The remote part waits for the protocol rework in #26918. Both span two repositories and releases, and a peer without the matching version misses the label, the task list or the live approval.
 - Under Ask Before Acting, every shell command of a background subagent asks. A long background run can then wait on approvals while the user works in another session, and the pending badge is the only signal outside it.
