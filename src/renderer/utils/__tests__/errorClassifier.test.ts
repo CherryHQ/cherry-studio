@@ -170,6 +170,59 @@ describe('classifyError', () => {
     expect(error.i18nKey).toBe('missing_finish_reason')
   })
 
+  // #26943: the main-process Cherry AI refusal carries the provider sign-in identity; Cherry AI signs in
+  // from Account settings. The class sits behind `@application` (unresolvable here), so reproduce its `name`
+  // and the identity fields `serializeError` forwards.
+  const makeSignInRefusal = (providerId: string): SerializedError =>
+    JSON.parse(
+      JSON.stringify(
+        serializeError(
+          Object.assign(new Error('Sign in to Cherry AI to use this model'), {
+            name: 'ModelUnavailableError',
+            i18nKey: 'chat.provider_sign_in_required',
+            providerId
+          })
+        )
+      )
+    )
+
+  it('routes the built-in Cherry AI sign-in refusal to Account settings', () => {
+    const error = { ...makeSignInRefusal('cherryai'), streamStage: 'response-stream' }
+
+    expect(classifyError(error, 'cherryai')).toEqual({
+      category: 'auth',
+      i18nKey: 'chat.input.quota_notice.sign_in_required',
+      navTarget: '/settings/profile'
+    })
+  })
+
+  it.each(['copilot', 'openai-codex'])(
+    'keeps provider sign-in recovery for %s on its provider settings page',
+    (providerId) => {
+      const error = { ...makeSignInRefusal(providerId), streamStage: 'response-stream' }
+
+      expect(classifyError(error, providerId)).toEqual({
+        category: 'auth',
+        i18nKey: 'error.chat.provider_sign_in_required',
+        navTarget: `/settings/provider?id=${encodeURIComponent(providerId)}`
+      })
+    }
+  )
+
+  it('keeps a message-only sign-in refusal on the stream diagnosis', () => {
+    const error = makeError({
+      name: 'ModelUnavailableError',
+      message: 'Sign in to Cherry AI to use this model',
+      streamStage: 'response-stream'
+    })
+
+    expect(classifyError(error, 'cherryai')).toEqual({
+      category: 'stream',
+      i18nKey: 'error.diagnosis.stream',
+      navTarget: null
+    })
+  })
+
   const groqBody = `service_tier auto is not available for this org. You can check your plan at
 [Billing - Plans](https://console.groq.com/settings/billing/plans), and upgrade to access the
 required service tier.`

@@ -1430,6 +1430,11 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         )
 
         await expect(request).rejects.toThrow(ModelUnavailableError)
+        await expect(request).rejects.toMatchObject({
+          name: 'ModelUnavailableError',
+          i18nKey: 'chat.provider_sign_in_required',
+          providerId: CHERRYAI_PROVIDER_ID
+        })
         expect(net.fetch).not.toHaveBeenCalled()
       }
     )
