@@ -496,4 +496,114 @@ describe('subscription usage caching and backoff', () => {
     await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
     expect(mocks.readCursorQuota).toHaveBeenCalledTimes(3)
   })
+
+  it('caches deadline backoff and preserves snapshot when pre-read account verification times out', async () => {
+    const agent = agentService.createAgentWithId('cursor-precheck-deadline', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'cursor',
+        enabled: true,
+        args: [],
+        env: {},
+        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
+      }
+    })
+    const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
+    mocks.readCursorQuota.mockResolvedValueOnce(snapshot)
+
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+    expect(mocks.readCursorAccount).toHaveBeenCalledTimes(2)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(5 * 60_000)
+    mocks.readCursorAccount.mockImplementationOnce(
+      (signal: AbortSignal) =>
+        new Promise((resolve) => {
+          signal.addEventListener('abort', () => resolve({ status: 'unknown' }), { once: true })
+        })
+    )
+
+    const timedOut = quotaService.readSubscriptionUsage(agent.id)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await expect(timedOut).resolves.toEqual(snapshot)
+    expect(mocks.readCursorAccount).toHaveBeenCalledTimes(3)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+    expect(mocks.readCursorAccount).toHaveBeenCalledTimes(3)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+  })
+
+  it('caches deadline backoff and discards unverified usage when post-read account verification times out', async () => {
+    const agent = agentService.createAgentWithId('cursor-postcheck-deadline', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'cursor',
+        enabled: true,
+        args: [],
+        env: {},
+        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
+      }
+    })
+    const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
+    const unverifiedFresh = { status: 'available' as const, readAt: 999, windows: [] }
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
+    mocks.readCursorQuota.mockResolvedValueOnce(snapshot).mockResolvedValueOnce(unverifiedFresh)
+
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+
+    vi.advanceTimersByTime(5 * 60_000)
+    mocks.readCursorAccount
+      .mockResolvedValueOnce({ status: 'signed-in', account: { id: 'user@example.test' } })
+      .mockImplementationOnce(
+        (signal: AbortSignal) =>
+          new Promise((resolve) => {
+            signal.addEventListener('abort', () => resolve({ status: 'unknown' }), { once: true })
+          })
+      )
+
+    const timedOut = quotaService.readSubscriptionUsage(agent.id)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await expect(timedOut).resolves.toEqual(snapshot)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+    expect(mocks.readCursorAccount).toHaveBeenCalledTimes(4)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+  })
+
+  it('discards snapshot without caching backoff on a genuine account mismatch', async () => {
+    const agent = agentService.createAgentWithId('cursor-account-mismatch', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'cursor',
+        enabled: true,
+        args: [],
+        env: {},
+        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
+      }
+    })
+    const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
+    mocks.readCursorQuota.mockResolvedValueOnce(snapshot)
+
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+
+    vi.advanceTimersByTime(5 * 60_000)
+    mocks.readCursorAccount.mockResolvedValueOnce({ status: 'signed-in', account: { id: 'other@example.test' } })
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual({ status: 'unavailable' })
+
+    // Next read can re-probe immediately because genuine mismatch is not cached as backoff.
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
+    mocks.readCursorQuota.mockResolvedValueOnce(snapshot)
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+  })
 })

@@ -445,11 +445,30 @@ export class LocalAgentAuthService extends BaseService {
           result = { status: 'unsupported' }
         } else {
           const expectedAccount = config.account?.accountId
-          const matchesAccount = async () =>
-            !expectedAccount || accountId(await account.readAccount?.(signal)) === expectedAccount
-          if (!(await matchesAccount())) return { status: 'unavailable' }
-          result = await account.readSubscriptionUsage(signal)
-          if (!(await matchesAccount())) return { status: 'unavailable' }
+          const verifyAccount = async (): Promise<'match' | 'mismatch' | 'deadline'> => {
+            if (!expectedAccount) return 'match'
+            if (!account.readAccount) return 'mismatch'
+            const currentAccount = await account.readAccount(signal)
+            if (accountId(currentAccount) === expectedAccount) return 'match'
+            if (
+              deadline.signal.aborted &&
+              !cancellation.aborted &&
+              (!currentAccount || currentAccount.status === 'unknown')
+            ) {
+              return 'deadline'
+            }
+            return 'mismatch'
+          }
+          const preCheck = await verifyAccount()
+          if (preCheck === 'mismatch') return { status: 'unavailable' }
+          if (preCheck === 'deadline') {
+            result = { status: 'unavailable' }
+          } else {
+            result = await account.readSubscriptionUsage(signal)
+            const postCheck = await verifyAccount()
+            if (postCheck === 'mismatch') return { status: 'unavailable' }
+            if (postCheck === 'deadline') result = { status: 'unavailable' }
+          }
         }
       } catch {
         result = { status: 'unavailable' }
