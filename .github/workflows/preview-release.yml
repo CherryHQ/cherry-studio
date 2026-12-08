@@ -71,16 +71,13 @@ jobs:
       - name: Validate preview tool preparation interface
         shell: bash
         run: |
+          node scripts/release/js-bundle.js check-source preview-source
           node -e 'const tools = require("./preview-source/scripts/download-binaries.js"); if (tools.PACKAGING_DOWNLOAD_VERSION !== 1) throw new Error("Preview source does not support packaging tool assets v1"); require("node:fs").accessSync("preview-source/scripts/release/prepare-tools.js")'
 
   bundle:
-    name: Build JS ${{ matrix.edition }}
+    name: Build JS bundle
     needs: resolve
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        edition: [global, cn]
-      fail-fast: false
     steps:
       - uses: actions/checkout@v7
         with:
@@ -118,7 +115,7 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=8192
       - name: Build JS bundle
-        run: pnpm run ${{ matrix.edition == 'cn' && 'build:release:cn' || 'build:release' }}
+        run: pnpm run build:release
         env:
           NODE_OPTIONS: --max-old-space-size=8192
           MAIN_VITE_CHERRYAI_CLIENT_SECRET: ${{ secrets.MAIN_VITE_CHERRYAI_CLIENT_SECRET }}
@@ -133,7 +130,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: release-js-${{ matrix.edition }}
+          name: release-js
           path: |
             out/
             release-bundle.json
@@ -142,20 +139,19 @@ jobs:
           retention-days: 3
 
       - name: Save pnpm dependencies
-        if: matrix.edition == 'global' && steps.dependencies.outputs.cache-hit != 'true'
+        if: steps.dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: ${{ steps.dependencies.outputs.cache-primary-key }}
 
   build:
-    name: Build preview ${{ matrix.edition }} (${{ matrix.target.platform }}-${{ matrix.target.arch }})
+    name: Build preview (${{ matrix.target.platform }}-${{ matrix.target.arch }})
     needs: [resolve, bundle]
     runs-on: ${{ matrix.target.os }}
     strategy:
       fail-fast: false
       matrix:
-        edition: [global, cn]
         target: ${{ fromJSON(needs.resolve.outputs.targets) }}
 
     steps:
@@ -222,9 +218,9 @@ jobs:
       - name: Download JS bundle
         uses: actions/download-artifact@v8
         with:
-          name: release-js-${{ matrix.edition }}
+          name: release-js
       - name: Verify JS bundle
-        run: node scripts/release/js-bundle.js verify ${{ matrix.edition }}
+        run: node scripts/release/js-bundle.js verify
 
       - name: Locate bundled tool asset cache
         id: tools
@@ -245,7 +241,7 @@ jobs:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
 
       - name: Save bundled tool assets
-        if: matrix.edition == 'global' && steps.tool-assets.outputs.cache-hit != 'true'
+        if: steps.tool-assets.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.tools.outputs.path }}
@@ -260,8 +256,9 @@ jobs:
       - name: Build Linux
         if: matrix.target.platform == 'linux'
         run: |
+          sudo apt-get update
           sudo apt-get install -y rpm libglib2.0-dev libgdk-pixbuf-2.0-dev libevdev-dev libxtst-dev libx11-dev libxfixes-dev libwayland-dev
-          pnpm exec electron-builder --linux --${{ matrix.target.arch }} --publish never ${{ matrix.edition == 'cn' && '--config electron-builder.cn.config.cjs' || '' }}
+          pnpm exec electron-builder --linux --${{ matrix.target.arch }} --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
           NODE_OPTIONS: --max-old-space-size=8192
@@ -270,7 +267,7 @@ jobs:
         if: matrix.target.platform == 'mac'
         run: |
           sudo -H pip install setuptools
-          pnpm exec electron-builder --mac --${{ matrix.target.arch }} --publish never ${{ matrix.edition == 'cn' && '--config electron-builder.cn.config.cjs' || '' }}
+          pnpm exec electron-builder --mac --${{ matrix.target.arch }} --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
           CSC_FOR_PULL_REQUEST: true
@@ -283,24 +280,22 @@ jobs:
 
       - name: Build Windows
         if: matrix.target.platform == 'windows'
-        run: pnpm exec electron-builder --win --x64 --arm64 --publish never ${{ matrix.edition == 'cn' && '--config electron-builder.cn.config.cjs' || '' }}
+        run: pnpm exec electron-builder --win --x64 --arm64 --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
           ELECTRON_BUILDER_7Z_FILTER: BCJ
           NODE_OPTIONS: --max-old-space-size=8192
 
-      - name: Validate edition preview artifacts
+      - name: Validate preview artifacts
         shell: bash
         env:
-          EDITION: ${{ matrix.edition }}
           PLATFORM: ${{ matrix.target.platform }}
           ARCH: ${{ matrix.target.arch }}
         run: |
           node <<'NODE'
-          const { validateEditionArtifacts } = require('./scripts/release/validate-edition-artifacts')
-          validateEditionArtifacts({
+          const { validateReleaseArtifacts } = require('./scripts/release/validate-release-artifacts')
+          validateReleaseArtifacts({
             distDirectory: 'dist',
-            edition: process.env.EDITION,
             platform: process.env.PLATFORM,
             architecture: process.env.ARCH === 'all' ? undefined : process.env.ARCH,
             productName: 'Cherry Studio',
@@ -333,7 +328,7 @@ jobs:
           retention-days: 3
 
       - name: Save pnpm dependencies
-        if: matrix.edition == 'global' && (matrix.target.platform == 'windows' || (matrix.target.platform == 'mac' && matrix.target.arch == 'x64')) && steps.dependencies.outputs.cache-hit != 'true'
+        if: (matrix.target.platform == 'windows' || (matrix.target.platform == 'mac' && matrix.target.arch == 'x64')) && steps.dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
@@ -359,12 +354,12 @@ jobs:
             const platforms = { win: 'Windows', mac: 'macOS', linux: 'Linux' };
             const rows = [];
             for (const artifact of artifacts.sort((a, b) => a.name.localeCompare(b.name))) {
-              const match = /^Cherry-Studio(-CN)?-(\d+\.\d+\.\d+-preview-[0-9a-f]{7})-(win|mac|linux)-(x64|arm64)(?:-setup\.exe|\.dmg|\.AppImage)$/.exec(artifact.name);
+              const match = /^Cherry-Studio-(\d+\.\d+\.\d+-preview-[0-9a-f]{7})-(win|mac|linux)-(x64|arm64)(?:-setup\.exe|\.dmg|\.AppImage)$/.exec(artifact.name);
               if (artifact.expired || !match) continue;
-              const [, cn, version, platform, arch] = match;
+              const [, version, platform, arch] = match;
               const size = `${(artifact.size_in_bytes / 1024 / 1024).toFixed(1)} MiB`;
               const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}/artifacts/${artifact.id}`;
-              rows.push(`| ${platforms[platform]} | ${cn ? 'CN' : 'Global'} | ${arch} | ${version} | ${size} | [Download](${url}) |`);
+              rows.push(`| ${platforms[platform]} | ${arch} | ${version} | ${size} | [Download](${url}) |`);
             }
             const lines = [
               '## Preview downloads',
@@ -375,8 +370,8 @@ jobs:
               ''
             ];
             if (rows.length) {
-              lines.push('| Platform | Edition | Architecture | Version | Size | Download |',
-                '| --- | --- | --- | --- | --- | --- |', ...rows);
+              lines.push('| Platform | Architecture | Version | Size | Download |',
+                '| --- | --- | --- | --- | --- |', ...rows);
             } else {
               lines.push('No preview installers are available. Check the build jobs for details.');
             }

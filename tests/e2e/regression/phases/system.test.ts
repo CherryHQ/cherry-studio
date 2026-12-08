@@ -108,7 +108,10 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await menu(tab('Knowledge Base'), 'Open in New Window')
     child = await app.window('/windows/subWindow/', knowledgeId!)
     const detachedKnowledge = child.locator('[data-ui~="knowledge.view"]:visible')
-    await expect(detachedKnowledge.getByRole('button', { name: 'New Knowledge Base', exact: true })).toBeVisible()
+    // The detached knowledge window either shows the base navigator ("New Knowledge Base")
+    // or, on a profile without bases, the empty-state create button ("Create Knowledge Base").
+    await expect(detachedKnowledge).toBeVisible()
+    await expect(detachedKnowledge.getByRole('button', { name: /(New|Create) Knowledge Base$/ })).toBeVisible()
     await expect(child.getByRole('button', { name: 'Back to Main Window', exact: true })).toBeVisible()
     await expect(tab('Knowledge Base')).toHaveCount(0)
     await expect(tabs).toHaveCount(1)
@@ -221,9 +224,10 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     expect(await devices()).toEqual([])
     await openSettingsSection(page, 'Device Connections')
     const settings = () => page.locator('[data-ui~="settings.view"]:visible')
-    const connectionHelp = 'Connect mobile devices over a local, company or VPN network.'
-    await settings().getByRole('img', { name: connectionHelp, exact: true }).hover()
-    await expect(page.getByRole('tooltip', { name: connectionHelp, exact: true })).toBeVisible()
+    const connectionHelp =
+      'Connect mobile devices over a local, company or VPN network. Connections are encrypted and bound to each paired device.'
+    // #26278 renders the settings description as body text; the help icon and its tooltip are gone.
+    await expect(settings().getByText(connectionHelp, { exact: true })).toBeVisible()
     const continueButton = () =>
       page.getByRole('button', { name: 'Already installed? Connect your device', exact: true })
     if (!(await continueButton().isVisible())) {
@@ -236,40 +240,43 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await screenshot('MP-141 mobile download guide')
     await continueButton().click()
     await expect(page.getByRole('button', { name: 'Download mobile app', exact: true })).toBeVisible()
-    await expect(
-      settings()
-        .getByText('Start the gateway in API Gateway settings before allowing network access.', { exact: true })
-        .first()
-    ).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Allow network access', exact: true })).toHaveCount(0)
-    await page.getByRole('button', { name: 'Open API Gateway settings', exact: true }).click()
-    await expect(settings().getByText('Stopped', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Start', exact: true }).click()
-    await expect(settings().getByText('Running', { exact: true })).toBeVisible()
-    await openSettingsSection(page, 'Device Connections')
-    await page.getByRole('button', { name: 'Allow network access', exact: true }).click()
-    await expect(settings().getByText('Network access is allowed', { exact: true })).toBeVisible()
-    await expect(
-      settings().getByText(
-        'Scan with the Cherry Studio mobile app. The invitation is single-use and expires in 2 minutes.',
-        { exact: true }
-      )
-    ).toBeVisible()
+    await page.getByRole('combobox', { name: 'Connection method', exact: true }).click()
+    await page.getByRole('option', { name: 'Custom', exact: true }).click()
+    await page.getByRole('radio', { name: 'LAN / VPN connection', exact: true }).click()
     const qr = () =>
       settings()
         .locator('svg')
-        .filter({ has: page.locator('title', { hasText: /^Pair a device$/ }) })
+        .filter({ has: page.locator('title', { hasText: /^Pair a phone$/ }) })
+    const toggleDescription =
+      'This starts the gateway if needed. Devices must pair and receive your approval to access this computer.'
+    await expect(settings().getByText(toggleDescription, { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Allow network access', exact: true })).toBeVisible()
+    await expect(qr()).toHaveCount(0)
+    await page.getByRole('button', { name: 'Allow network access', exact: true }).click()
+    const scanButton = () => page.getByRole('button', { name: 'Continue to scan', exact: true })
+    const backButton = () => page.getByRole('button', { name: 'Back to connection setup', exact: true })
+    await expect(scanButton()).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Disable network access', exact: true })).toBeVisible()
+    await expect(qr()).toHaveCount(0)
+    await scanButton().click()
+    await expect(
+      settings().getByText('Scan the code in Device Connections on your phone.', { exact: true })
+    ).toBeVisible()
     await expect(qr()).toBeVisible()
-    await expect(settings().getByText('No devices have been paired yet.', { exact: true })).toBeVisible()
+    // The devices group is hidden while the paired-device list is empty (#26278).
+    await expect(settings().getByText('Paired devices', { exact: true })).toHaveCount(0)
 
     const createdAt = Date.now()
     await expect(settings().getByText('QR code expired', { exact: true })).toBeVisible({ timeout: 130_000 })
     expect(Date.now() - createdAt).toBeGreaterThanOrEqual(115_000)
     await expect(qr()).toHaveCount(0)
     await screenshot('MP-141 invitation expired after two minutes')
-    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await page.getByRole('button', { name: 'Refresh QR code', exact: true }).click()
     await expect(qr()).toBeVisible()
     await expect(settings().getByText('QR code expired', { exact: true })).toHaveCount(0)
+    const refreshedQr = await qr().innerHTML()
+    await backButton().click()
+    await expect(qr()).toHaveCount(0)
     const connectionAddress = () => page.getByRole('combobox', { name: 'Connection address', exact: true })
     await connectionAddress().click()
     const options = page.getByRole('option')
@@ -277,33 +284,48 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     const selectedAddress = (await options.nth(1).innerText()).trim()
     await options.nth(1).click()
     await expect(connectionAddress()).toContainText(selectedAddress)
+    await scanButton().click()
+    await expect(qr()).toBeVisible()
+    await expect.poll(async () => qr().innerHTML()).not.toBe(refreshedQr)
     const oldQr = await qr().innerHTML()
+    await backButton().click()
     await page.getByRole('button', { name: 'Refresh addresses', exact: true }).click()
+    await expect(connectionAddress()).toBeEnabled()
+    await expect(qr()).toHaveCount(0)
     const unavailable = settings().getByText('The selected address is no longer available. Choose another address.', {
       exact: true
     })
-    // Refreshing can drop the address in use: the code then disappears and the alert replaces it.
-    await expect(qr().or(unavailable).first()).toBeVisible({ timeout: 30_000 })
     if (await unavailable.isVisible()) {
       await connectionAddress().click()
       await page.getByRole('option', { name: 'Automatic', exact: true }).click()
       await expect(unavailable).toHaveCount(0)
+    }
+    await scanButton().click()
+    // The selected interface can disappear between connection setup and invitation creation.
+    await expect(qr().or(unavailable).first()).toBeVisible({ timeout: 30_000 })
+    if (await unavailable.isVisible()) {
+      await backButton().click()
+      await connectionAddress().click()
+      await page.getByRole('option', { name: 'Automatic', exact: true }).click()
+      await expect(unavailable).toHaveCount(0)
+      await scanButton().click()
       await expect(qr()).toBeVisible()
-      await expect.poll(async () => qr().innerHTML()).not.toBe(oldQr)
       await screenshot('MP-141 address recovered after refresh')
-    } else {
-      await expect.poll(async () => qr().innerHTML()).not.toBe(oldQr)
     }
     await expect(qr()).toBeVisible()
+    await expect.poll(async () => qr().innerHTML()).not.toBe(oldQr)
+    await backButton().click()
     await connectionAddress().click()
     expect(await options.count()).toBeGreaterThan(1)
     await page.keyboard.press('Escape')
+    await scanButton().click()
     await expect(qr()).toBeVisible()
     expect(await devices()).toEqual([])
 
+    await backButton().click()
     await page.getByRole('button', { name: 'Disable network access', exact: true }).click()
-    await expect(settings().getByText('Network access is off', { exact: true })).toBeVisible()
-    await expect(settings().getByText('Allow network access to pair devices.', { exact: true })).toBeVisible()
+    await expect(settings().getByText(toggleDescription, { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Allow network access', exact: true })).toBeVisible()
     await expect(qr()).toHaveCount(0)
     const blockedPairing = await page.evaluate(() => window.api.ipcApi.request('api_gateway.remote.create_invitation'))
     expect(blockedPairing).toMatchObject({ ok: false })
@@ -312,10 +334,8 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await screenshot('MP-141 network access disabled and no paired devices')
     page = await app.restart()
     await openSettingsSection(page, 'Device Connections')
-    await expect(settings().getByText('Network access is off', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Allow network access', exact: true })).toBeVisible()
-    await expect(settings().getByText('Allow network access to pair devices.', { exact: true })).toBeVisible()
-    await expect(settings().getByText('No devices have been paired yet.', { exact: true })).toBeVisible()
+    expect(await page.evaluate(() => window.api.preference.get('feature.api_gateway.lan_http_enabled'))).toBe(false)
+    await expect(settings().getByText('Paired devices', { exact: true })).toHaveCount(0)
     expect(await devices()).toEqual([])
     expect(await page.evaluate(() => window.api.preference.get('feature.api_gateway.host'))).toBe(savedHost)
     await expect(qr()).toHaveCount(0)

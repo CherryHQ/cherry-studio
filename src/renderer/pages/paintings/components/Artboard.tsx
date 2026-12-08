@@ -174,6 +174,7 @@ const ArtboardPromptBar: FC<{
             </PopoverTrigger>
             <PopoverContent
               ref={promptPopoverContentRef}
+              surface="bare"
               side="bottom"
               sideOffset={2}
               onPointerEnter={(event) => {
@@ -195,18 +196,19 @@ const ArtboardPromptBar: FC<{
                 }
               }}
               role="dialog"
-              aria-label={t('common.prompt')}
-              className="max-h-80 w-fit max-w-md overflow-y-auto rounded-md border-0 bg-neutral-900 p-2 text-xs leading-relaxed text-neutral-50 shadow-md">
-              <CopyButton
-                textToCopy={prompt}
-                aria-label={t('common.copy')}
-                successFeedback="icon"
-                size={14}
-                color="inherit"
-                hoverColor="inherit"
-                className="float-right ml-0.5 size-5 justify-center rounded-md text-neutral-50 hover:bg-neutral-50/10 hover:text-neutral-50 focus-visible:bg-neutral-50/10 focus-visible:text-neutral-50 focus-visible:outline-none [&_svg]:stroke-neutral-50! [&_svg]:text-neutral-50!"
-              />
-              <span className="break-words whitespace-pre-wrap select-text">{prompt}</span>
+              aria-label={t('common.prompt')}>
+              <div className="max-h-80 w-fit max-w-md overflow-y-auto rounded-md bg-neutral-900 p-2 text-xs leading-relaxed text-neutral-50 shadow-md">
+                <CopyButton
+                  textToCopy={prompt}
+                  aria-label={t('common.copy')}
+                  successFeedback="icon"
+                  size={14}
+                  color="inherit"
+                  hoverColor="inherit"
+                  className="float-right ml-0.5 size-5 justify-center rounded-md text-neutral-50 hover:bg-neutral-50/10 hover:text-neutral-50 focus-visible:bg-neutral-50/10 focus-visible:text-neutral-50 focus-visible:outline-none [&_svg]:stroke-neutral-50! [&_svg]:text-neutral-50!"
+                />
+                <span className="break-words whitespace-pre-wrap select-text">{prompt}</span>
+              </div>
             </PopoverContent>
           </Popover>
         )}

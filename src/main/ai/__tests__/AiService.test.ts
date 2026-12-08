@@ -22,6 +22,8 @@ import { isGatewayRoutableModel } from '@shared/utils/model'
 
 import type * as ImageTransportRegistryModule from '../provider/custom/imageTransportRegistry'
 import type * as ListModelsModule from '../provider/listModels'
+import type { createRetryableWrap } from '../runtime/aiSdk/retry/createRetryableWrap'
+import type { readRetryPolicy } from '../runtime/aiSdk/retry/retryPolicy'
 import type { AiStreamRequest } from '../types/requests'
 import type * as CustomFetchModule from '../utils/customFetch'
 import { makeModel } from './fixtures/model'
@@ -50,10 +52,7 @@ const mockProviderGetByProviderId = vi.fn()
 const mockProviderGetRotatedApiKey = vi.fn()
 const mockProviderResolveApiKey = vi.fn()
 const mockModelGetByKey = vi.fn()
-const mockCreateRetryableWrap = vi.fn((options?: unknown): ((model: unknown) => unknown) | undefined => {
-  void options
-  return undefined
-})
+const mockCreateRetryableWrap = vi.fn<typeof createRetryableWrap>(() => undefined)
 const mockBuildFallbackModels = vi.fn((options?: unknown) => {
   void options
   return [] as unknown[]
@@ -62,7 +61,7 @@ const mockBuildApiKeyFallbackModels = vi.fn((options?: unknown) => {
   void options
   return [] as unknown[]
 })
-const mockReadRetryPolicy = vi.fn(() => ({
+const mockReadRetryPolicy = vi.fn<typeof readRetryPolicy>(() => ({
   enabled: true,
   maxAttempts: 3,
   backoffEnabled: true,
@@ -238,8 +237,9 @@ vi.mock('@main/data/services/AiUsageRecordService', async (importActual) => {
   }
 })
 
-vi.mock('../runtime/aiSdk/retry/createRetryableWrap', () => ({
-  createRetryableWrap: (options: unknown) => mockCreateRetryableWrap(options)
+vi.mock(import('../runtime/aiSdk/retry/createRetryableWrap'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createRetryableWrap: mockCreateRetryableWrap
 }))
 
 vi.mock('../runtime/aiSdk/retry/buildFallbackModels', () => ({
@@ -250,7 +250,8 @@ vi.mock('../runtime/aiSdk/retry/buildApiKeyFallbackModels', () => ({
   buildApiKeyFallbackModels: (options: unknown) => mockBuildApiKeyFallbackModels(options)
 }))
 
-vi.mock('../runtime/aiSdk/retry/retryPolicy', () => ({
+vi.mock(import('../runtime/aiSdk/retry/retryPolicy'), async (importOriginal) => ({
+  ...(await importOriginal()),
   readRetryPolicy: () => mockReadRetryPolicy()
 }))
 
@@ -1343,7 +1344,7 @@ describe('AiService', () => {
       webSearch: true,
       tools: [{ type: 'web_search' }]
     }
-    const defaults = { imageResolution: '1K', outputFormat: 'jpeg', background: 'auto', addWatermark: true }
+    const defaults = { imageResolution: '1K', outputFormat: 'jpeg', background: 'auto', addWatermark: false }
 
     function setup(providerId: string, modelId = target, presetProviderId?: string) {
       const service = createService()
@@ -1388,11 +1389,11 @@ describe('AiService', () => {
         expect(mockGenerateImage).toHaveBeenCalledTimes(1)
         expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
           n: 1,
-          providerOptions: { bytedance: { size: '1K', watermark: true, background: 'auto', outputFormat: 'jpeg' } }
+          providerOptions: { bytedance: { size: '1K', watermark: false, background: 'auto', outputFormat: 'jpeg' } }
         })
         expect(mockGenerateImage.mock.calls[0][2].providerOptions.bytedance).toEqual({
           size: '1K',
-          watermark: true,
+          watermark: false,
           background: 'auto',
           outputFormat: 'jpeg'
         })
@@ -1409,7 +1410,7 @@ describe('AiService', () => {
       } else {
         expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
           n: 1,
-          providerOptions: { bytedance: { size: '1K', watermark: true } }
+          providerOptions: { bytedance: { size: '1K', watermark: false } }
         })
       }
     })
@@ -1752,6 +1753,58 @@ describe('AiService', () => {
       expect(viaJob.mock.calls[0][0]).toMatchObject({ uniqueModelId: 'ppio::qwen-image' })
       expect(mockGenerateImage).not.toHaveBeenCalled()
     })
+  })
+
+  it.each([
+    ['dedicated base URL', 'https://embedding.fixture.invalid/v1'],
+    ['shared base URL', undefined]
+  ] as const)('uses the declared embeddings route when Responses is listed first (%s)', async (_, embeddingBaseUrl) => {
+    const sharedBaseUrl = 'https://chat.fixture.invalid/v1'
+    const expectedUrl = `${embeddingBaseUrl ?? sharedBaseUrl}/embeddings`
+    const provider = makeProvider({
+      id: 'fixture',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: sharedBaseUrl },
+        ...(embeddingBaseUrl && { [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]: { baseUrl: embeddingBaseUrl } })
+      }
+    })
+    const model = makeModel({
+      id: 'fixture::dual-mode-model',
+      providerId: provider.id,
+      apiModelId: 'dual-mode-model',
+      capabilities: [MODEL_CAPABILITY.EMBEDDING],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+    })
+    mockModelGetByKey.mockReturnValue(model)
+    mockProviderGetByProviderId.mockReturnValue(provider)
+    const { customFetch } = await import('../utils/customFetch')
+    vi.mocked(customFetch).mockImplementationOnce(async (input) =>
+      String(input) === expectedUrl
+        ? Response.json({ data: [{ embedding: [0.2, 0.3] }], usage: { prompt_tokens: 3 } })
+        : Response.json({ error: { message: 'Route not found' } }, { status: 404 })
+    )
+    mockEmbedMany.mockImplementationOnce(
+      async (
+        providerId: string,
+        settings: Parameters<typeof createOpenAICompatible>[0],
+        { model, values }: { model: string; values: string[] }
+      ) => {
+        expect(providerId).toBe('openai-compatible')
+        return createOpenAICompatible(settings).embeddingModel(model).doEmbed({ values })
+      }
+    )
+
+    await mockApplicationGet.withImplementation(
+      (name: string) => (name === 'PreferenceService' ? defaultServiceInstances.PreferenceService : undefined),
+      async () => {
+        const result = await createService().embedMany({ uniqueModelId: model.id, values: ['knowledge query'] })
+        expect(result.embeddings).toEqual([[0.2, 0.3]])
+      }
+    )
+    const [url, request] = vi.mocked(customFetch).mock.lastCall!
+    expect(String(url)).toBe(expectedUrl)
+    expect(JSON.parse(request?.body as string)).toMatchObject({ model: 'dual-mode-model', input: ['knowledge query'] })
   })
 
   // `embedMany`'s usage-record write had zero coverage before this: neither the payload
@@ -2431,7 +2484,7 @@ describe('AiService tool approval', () => {
     })
     mockCreateAgent.mockResolvedValue({ generate: mockAgentGenerate })
     mockBuildApiKeyFallbackModels.mockReturnValueOnce([keyFallback]).mockReturnValueOnce([keyFallback])
-    mockCreateRetryableWrap.mockReturnValue((model: unknown) => model)
+    mockCreateRetryableWrap.mockReturnValue((model) => model)
     mockReadRetryPolicy.mockReturnValue({
       enabled: false,
       maxAttempts: 3,
@@ -2493,7 +2546,7 @@ describe('AiService tool approval', () => {
     const service = createService()
     const primaryRepair = vi.fn().mockResolvedValue(null)
     const fallbackRepair = vi.fn().mockResolvedValue(null)
-    mockCreateRetryableWrap.mockReturnValueOnce((model: unknown) => model)
+    mockCreateRetryableWrap.mockReturnValueOnce((model) => model)
     vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
       sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },
       credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
@@ -2510,10 +2563,7 @@ describe('AiService tool approval', () => {
 
     await service.generateText({ uniqueModelId: 'test-provider::test-model', prompt: 'hello' } as never)
 
-    const retryOptions = mockCreateRetryableWrap.mock.calls[0][0] as {
-      onFallbackActivated: (fallback: { repairToolCall: typeof fallbackRepair }) => void
-      onPrimaryActivated: () => void
-    }
+    const retryOptions = mockCreateRetryableWrap.mock.calls[0][0]
     const agentOptions = mockCreateAgent.mock.calls[0][0] as {
       agentSettings: { experimental_repairToolCall: (options: never) => Promise<null> }
     }
@@ -2521,11 +2571,14 @@ describe('AiService tool approval', () => {
     await repair({} as never)
     expect(primaryRepair).toHaveBeenCalledOnce()
 
-    retryOptions.onFallbackActivated({ repairToolCall: fallbackRepair })
+    const fallbackModel = createOpenAICompatible({ name: 'test-fallback', baseURL: 'https://fixture.invalid' })(
+      'fallback'
+    )
+    retryOptions.onFallbackActivated!({ model: fallbackModel, repairToolCall: fallbackRepair })
     await repair({} as never)
     expect(fallbackRepair).toHaveBeenCalledOnce()
 
-    retryOptions.onPrimaryActivated()
+    retryOptions.onPrimaryActivated!()
     await repair({} as never)
     expect(primaryRepair).toHaveBeenCalledTimes(2)
   })
