@@ -2199,6 +2199,26 @@ describe('createGhCliGitHubAdapter', () => {
           })
         }
       }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            state: 'MERGED',
+            headRefName: 'feat/inbox',
+            headRefOid: 'abc1234567890abcdef1234567890abcdef123456',
+            isCrossRepository: false,
+            headRepository: { name: 'cherry-studio' },
+            headRepositoryOwner: { login: 'CherryHQ' }
+          })
+        }
+      }
+      if (args[0] === 'api' && args.includes('repos/CherryHQ/cherry-studio/git/ref/heads/feat/inbox')) {
+        return {
+          stdout: JSON.stringify({
+            ref: 'refs/heads/feat/inbox',
+            object: { sha: 'abc1234567890abcdef1234567890abcdef123456' }
+          })
+        }
+      }
       if (args[0] === 'pr' && args[1] === 'diff') {
         return { stdout: bigDiff }
       }
@@ -2219,8 +2239,58 @@ describe('createGhCliGitHubAdapter', () => {
     expect(diffRes.diff.length).toBe(512 * 1024)
 
     await adapter.mergeRepoPullRequest('CherryHQ', 'cherry-studio', 201, 'squash', true, 'feat/inbox')
-    expect(calls).toContainEqual(['pr', 'merge', '201', '-R', 'CherryHQ/cherry-studio', '--squash'])
-    expect(calls).toContainEqual(['api', '-X', 'DELETE', 'repos/CherryHQ/cherry-studio/git/refs/heads/feat/inbox'])
+    expect(calls).toContainEqual(['pr', 'merge', '201', '-R', 'github.com/CherryHQ/cherry-studio', '--squash'])
+    expect(calls).toContainEqual([
+      'api',
+      '--hostname',
+      'github.com',
+      '-X',
+      'DELETE',
+      'repos/CherryHQ/cherry-studio/git/refs/heads/feat/inbox'
+    ])
+  })
+
+  it('does not delete base-repository branch when merging a fork PR or unmerged PR via mergeRepoPullRequest', async () => {
+    const { provider } = createMockVcs()
+    const { runner: forkRunner, calls: forkCalls } = createMockGh((args) => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            state: 'MERGED',
+            headRefName: 'main',
+            headRefOid: 'abc1234567890abcdef1234567890abcdef123456',
+            isCrossRepository: true,
+            headRepository: { name: 'cherry-studio' },
+            headRepositoryOwner: { login: 'external-contributor' }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+
+    const forkAdapter = createGhCliGitHubAdapter(forkRunner, { getVcsProvider: () => provider })
+    await forkAdapter.mergeRepoPullRequest('CherryHQ', 'cherry-studio', 301, 'squash', true, 'main')
+    expect(forkCalls).toContainEqual(['pr', 'merge', '301', '-R', 'github.com/CherryHQ/cherry-studio', '--squash'])
+    expect(forkCalls.some((args) => args.includes('DELETE'))).toBe(false)
+
+    const { runner: queuedRunner, calls: queuedCalls } = createMockGh((args) => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            state: 'OPEN',
+            headRefName: 'feat/queued-pr',
+            headRefOid: 'abc1234567890abcdef1234567890abcdef123456',
+            isCrossRepository: false,
+            headRepository: { name: 'cherry-studio' },
+            headRepositoryOwner: { login: 'CherryHQ' }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+    const queuedAdapter = createGhCliGitHubAdapter(queuedRunner, { getVcsProvider: () => provider })
+    await queuedAdapter.mergeRepoPullRequest('CherryHQ', 'cherry-studio', 302, 'squash', true, 'feat/queued-pr')
+    expect(queuedCalls.some((args) => args.includes('DELETE'))).toBe(false)
   })
 
   it('lists account issues with query building, fetches detail, toggles state/assignee, and posts comments', async () => {
