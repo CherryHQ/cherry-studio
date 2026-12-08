@@ -827,4 +827,63 @@ describe('subscription usage lifecycle triggers', () => {
       usage: updated
     })
   })
+
+  it('records failure backoff after a post-turn account check deadline so the next turn does not probe immediately', async () => {
+    const agent = agentService.createAgentWithId('turn-account-deadline', {
+      name: 'Cursor Turn Deadline',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'cursor',
+        enabled: true,
+        args: [],
+        env: {},
+        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
+      }
+    })
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Turn Deadline Session',
+      workspace: { type: 'system' }
+    })
+
+    await quotaService._doInit()
+    const emitTurn = () => {
+      for (const listener of mocks.turnListeners) {
+        listener({ sessionId: session.id, assistantMessageId: 'm1', status: 'success', boundary: 'turn' })
+      }
+    }
+
+    mocks.readCursorAccount.mockImplementationOnce(
+      (signal: AbortSignal) =>
+        new Promise((resolve) => {
+          signal.addEventListener('abort', () => resolve({ status: 'unknown' }), { once: true })
+        })
+    )
+
+    emitTurn()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(mocks.readCursorAccount).toHaveBeenCalledTimes(1)
+    expect(mocks.readCursorQuota).not.toHaveBeenCalled()
+
+    // Second turn inside the 30s failure backoff window must not start another probe.
+    emitTurn()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.readCursorAccount).toHaveBeenCalledTimes(1)
+    expect(mocks.readCursorQuota).not.toHaveBeenCalled()
+
+    // Once failure backoff expires, the next turn probes and recovers.
+    const available = { status: 'available' as const, readAt: 300, windows: [] }
+    const broadcasted = Promise.withResolvers<void>()
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
+    mocks.readCursorQuota.mockResolvedValueOnce(available)
+    mocks.broadcast.mockImplementation((event) => {
+      if (event === 'ai.local_agents.subscription_usage_updated') broadcasted.resolve()
+    })
+
+    vi.advanceTimersByTime(30_000)
+    emitTurn()
+    await broadcasted.promise
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+  })
 })
