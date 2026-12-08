@@ -503,6 +503,22 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.settings).toMatchObject({ cleanupPeriodDays: 365_000 })
   })
 
+  it('excludes personal Claude instructions from the ancestor walk while allowing workspace settings', async () => {
+    const settings = await buildClaudeCodeSessionSettings(
+      {
+        id: 'session-1',
+        agentId: 'agent-1',
+        workspace: { type: 'user', path: '/workspace/project' }
+      } as never,
+      {} as never
+    )
+
+    expect(settings.settings).toMatchObject({
+      claudeMdExcludes: ['/app/external.claude.config/CLAUDE.md', '/app/external.claude.config/rules/**']
+    })
+    expect(settings.settingSources).toContain('project')
+  })
+
   it('only overrides commit attribution when the preference explicitly turns it off', async () => {
     const session = {
       id: 'session-1',
@@ -1708,6 +1724,253 @@ describe('buildClaudeCodeSessionSettings', () => {
         expect(mocks.approvalRegister).not.toHaveBeenCalled()
       }
     )
+
+    it('reevaluates parked Write and Bash approvals on permission mode change while keeping AskUserQuestion pending', async () => {
+      let currentMode = 'default'
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn((name: string) => ({
+          approval:
+            currentMode === 'bypassPermissions'
+              ? 'auto'
+              : currentMode === 'acceptEdits' && name === 'Write'
+                ? 'auto'
+                : 'prompt'
+        })),
+        isDisabled: vi.fn(() => false),
+        getPermissionMode: vi.fn(() => currentMode),
+        update: vi.fn(),
+        setPermissionMode: vi.fn((next: string) => {
+          currentMode = next
+        })
+      })
+      const originalGet = mocks.applicationGet.getMockImplementation()!
+      mocks.applicationGet.mockImplementation((name: string) =>
+        name === 'AgentSessionRuntimeService'
+          ? { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
+          : originalGet(name)
+      )
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+
+      // 1. Write parked in default -> bypassPermissions allows it; plan blocks it.
+      const writeInput = { file_path: '/workspace/project/out.txt', content: 'hi' }
+      const writePending = settings.canUseTool!('Write', writeInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-write',
+        requestId: 'req-write',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const writeReg = mocks.approvalRegister.mock.lastCall![0]
+      await expect(writeReg.reevaluate!()).resolves.toBeUndefined()
+      currentMode = 'plan'
+      await expect(writeReg.reevaluate!()).resolves.toMatchObject({ approved: false, reevaluated: true })
+      currentMode = 'bypassPermissions'
+      const writeDecision = await writeReg.reevaluate!()
+      expect(writeDecision).toEqual({ approved: true, reevaluated: true, updatedInput: writeInput })
+      if (!writeDecision) throw new Error('Expected writeDecision')
+      writeReg.resolve(writeDecision)
+      await expect(writePending).resolves.toEqual({ behavior: 'allow', updatedInput: writeInput })
+
+      // 2. Bash parked in default -> stays pending in acceptEdits, allowed in bypassPermissions without stale-context denial.
+      currentMode = 'default'
+      mocks.approvalRegister.mockClear()
+      const bashInput = { command: 'echo hello' }
+      const bashPending = settings.canUseTool!('Bash', bashInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-bash',
+        requestId: 'req-bash',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const bashReg = mocks.approvalRegister.mock.lastCall![0]
+      currentMode = 'acceptEdits'
+      await expect(bashReg.reevaluate!()).resolves.toBeUndefined()
+      currentMode = 'bypassPermissions'
+      const bashDecision = await bashReg.reevaluate!()
+      expect(bashDecision).toEqual({ approved: true, reevaluated: true, updatedInput: bashInput })
+      if (!bashDecision) throw new Error('Expected bashDecision')
+      bashReg.resolve(bashDecision)
+      await expect(bashPending).resolves.toEqual({ behavior: 'allow', updatedInput: bashInput })
+
+      // 3. AskUserQuestion never provides a mode-switch reevaluator.
+      mocks.approvalRegister.mockClear()
+      void settings.canUseTool!(
+        'AskUserQuestion',
+        { questions: [] },
+        {
+          signal: new AbortController().signal,
+          toolUseID: 'tu-ask',
+          requestId: 'req-ask',
+          matchedAskRule: undefined
+        }
+      )
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      expect(mocks.approvalRegister.mock.lastCall![0].reevaluate).toBeUndefined()
+    })
+
+    it('allows parked safe Bash on switch to auto while preserving explicit approval holds', async () => {
+      let currentMode = 'default'
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn((name: string) => ({
+          approval:
+            currentMode === 'bypassPermissions'
+              ? 'auto'
+              : currentMode === 'acceptEdits' && name === 'Write'
+                ? 'auto'
+                : 'prompt'
+        })),
+        isDisabled: vi.fn(() => false),
+        getPermissionMode: vi.fn(() => currentMode),
+        update: vi.fn(),
+        setPermissionMode: vi.fn((next: string) => {
+          currentMode = next
+        })
+      })
+      const originalGet = mocks.applicationGet.getMockImplementation()!
+      mocks.applicationGet.mockImplementation((name: string) =>
+        name === 'AgentSessionRuntimeService'
+          ? { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
+          : originalGet(name)
+      )
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+
+      // 1. Safe Bash parked in default -> auto allows it.
+      const safeInput = { command: 'echo hello' }
+      const safePending = settings.canUseTool!('Bash', safeInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-safe-bash',
+        requestId: 'req-safe-bash',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const safeReg = mocks.approvalRegister.mock.lastCall![0]
+      currentMode = 'auto'
+      const safeDecision = await safeReg.reevaluate!()
+      expect(safeDecision).toEqual({ approved: true, reevaluated: true, updatedInput: safeInput })
+      if (!safeDecision) throw new Error('Expected safeDecision')
+      safeReg.resolve(safeDecision)
+      await expect(safePending).resolves.toEqual({ behavior: 'allow', updatedInput: safeInput })
+
+      // 2. Global install Bash parked in default -> auto keeps it pending; bypassPermissions allows it.
+      currentMode = 'default'
+      mocks.approvalRegister.mockClear()
+      const installInput = { command: 'npm install -g left-pad' }
+      const installPending = settings.canUseTool!('Bash', installInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-install-bash',
+        requestId: 'req-install-bash',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const installReg = mocks.approvalRegister.mock.lastCall![0]
+      currentMode = 'auto'
+      await expect(installReg.reevaluate!()).resolves.toBeUndefined()
+      currentMode = 'bypassPermissions'
+      const installDecision = await installReg.reevaluate!()
+      expect(installDecision).toEqual({ approved: true, reevaluated: true, updatedInput: installInput })
+      if (!installDecision) throw new Error('Expected installDecision')
+      installReg.resolve(installDecision)
+      await expect(installPending).resolves.toEqual({ behavior: 'allow', updatedInput: installInput })
+
+      // 3. Safe Bash with explicit matchedAskRule parked in default -> auto keeps it pending.
+      currentMode = 'default'
+      mocks.approvalRegister.mockClear()
+      const askRulePending = settings.canUseTool!('Bash', safeInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-ask-rule-bash',
+        requestId: 'req-ask-rule-bash',
+        matchedAskRule: 'Bash(echo *)' as never
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const askRuleReg = mocks.approvalRegister.mock.lastCall![0]
+      currentMode = 'auto'
+      await expect(askRuleReg.reevaluate!()).resolves.toBeUndefined()
+      askRuleReg.resolve({ approved: false })
+      await expect(askRulePending).resolves.toMatchObject({ behavior: 'deny' })
+    })
+
+    it('denies parked Write on mode-switch reevaluation when Write has been disabled', async () => {
+      let currentMode = 'default'
+      const disabled = new Set<string>()
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn((name: string) => ({
+          approval:
+            currentMode === 'bypassPermissions'
+              ? 'auto'
+              : currentMode === 'acceptEdits' && name === 'Write'
+                ? 'auto'
+                : 'prompt'
+        })),
+        isDisabled: vi.fn((name: string) => disabled.has(name)),
+        getPermissionMode: vi.fn(() => currentMode),
+        update: vi.fn(),
+        setPermissionMode: vi.fn((next: string) => {
+          currentMode = next
+        })
+      })
+      const originalGet = mocks.applicationGet.getMockImplementation()!
+      mocks.applicationGet.mockImplementation((name: string) =>
+        name === 'AgentSessionRuntimeService'
+          ? { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
+          : originalGet(name)
+      )
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+
+      const writeInput = { file_path: '/workspace/project/out.txt', content: 'hi' }
+      const writePending = settings.canUseTool!('Write', writeInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-write-disabled',
+        requestId: 'req-write-disabled',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const writeReg = mocks.approvalRegister.mock.lastCall![0]
+
+      disabled.add('Write')
+      currentMode = 'acceptEdits'
+      await expect(writeReg.reevaluate!()).resolves.toEqual({
+        approved: false,
+        reevaluated: true,
+        reason: 'The Write tool is disabled for this agent.'
+      })
+      currentMode = 'bypassPermissions'
+      const decision = await writeReg.reevaluate!()
+      expect(decision).toEqual({
+        approved: false,
+        reevaluated: true,
+        reason: 'The Write tool is disabled for this agent.'
+      })
+      if (!decision) throw new Error('Expected deny decision')
+      writeReg.resolve(decision)
+      await expect(writePending).resolves.toEqual({
+        behavior: 'deny',
+        message: 'The Write tool is disabled for this agent.'
+      })
+    })
 
     it('denies non-read-only Bash via both PreToolUse and canUseTool in plan mode while passing read-only exploration', async () => {
       const settings = await installSettings('plan', 'stream')

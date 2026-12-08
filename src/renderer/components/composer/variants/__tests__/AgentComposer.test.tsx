@@ -30,7 +30,7 @@ import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/util
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY } from '@shared/ai/composerFollowups'
-import { getAcpHostPermissionModeSelection, type LocalAgentSelection } from '@shared/ai/localAgent'
+import type { LocalAgentSelection } from '@shared/ai/localAgent'
 import type { AgentConfiguration } from '@shared/data/api/schemas/agents'
 import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
@@ -67,6 +67,7 @@ const mocks = vi.hoisted(() => ({
   availabilityRevision: 1,
   screenshotEnabled: false,
   renderAsMarkdown: false,
+  promptSuggestionsEnabled: false,
   screenshotListeners: new Map<string, (payload: any) => void>(),
   draftText: 'hello',
   draftTokens: undefined as ComposerSerializedToken[] | undefined,
@@ -736,6 +737,7 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
       'chat.input.send_message_shortcut': 'Enter',
       'chat.input.context_usage_format': mocks.contextUsageFormat,
       'agent.input.toolbar.pinned_tools': mocks.pinnedToolIds,
+      'agent.input.suggestions.enabled': mocks.promptSuggestionsEnabled,
       'chat.message.render_as_markdown': mocks.renderAsMarkdown,
       'agent.session.display_mode': mocks.sessionLayout === 'classic' ? 'agent' : (mocks.sessionLayout ?? 'workdir')
     }
@@ -1716,8 +1718,22 @@ describe('AgentComposer', () => {
     mocks.toolLaunchers = [
       { id: 'permission-mode', kind: 'group', sources: ['popover'], label: 'Permission Mode', icon: null, submenu: [] }
     ]
+    const hostPermission: LocalAgentSelection = {
+      id: 'cherry:host-permissions',
+      currentValue: mode.currentValue === 'plan' ? 'plan' : 'default',
+      application: 'session',
+      hostManaged: true,
+      options: [
+        { value: 'default', name: 'Ask Before Acting', permissionMode: 'default' },
+        { value: 'acceptEdits', name: 'Auto-accept Edits', permissionMode: 'acceptEdits' },
+        { value: 'bypassPermissions', name: 'Full Access', permissionMode: 'bypassPermissions' },
+        ...(mode.options.some(({ permissionMode }) => permissionMode === 'plan')
+          ? [{ value: 'plan', name: 'Plan', permissionMode: 'plan' as const }]
+          : [])
+      ]
+    }
     mocks.ipcApiRequest.mockResolvedValue({
-      info: { models: [], images: true, resume: true, mode, hostPermission: getAcpHostPermissionModeSelection(mode) }
+      info: { models: [], images: true, resume: true, mode, hostPermission }
     })
     render(
       <AgentComposer
@@ -6220,6 +6236,7 @@ describe('AgentComposer', () => {
       generation: 'generation-1',
       compact: false,
       compactionSummary: 'available',
+      promptSuggestion: { source: 'sdk' },
       durableFollowUp: true
     })
     render(
@@ -7147,6 +7164,125 @@ describe('AgentComposer', () => {
         expect.objectContaining({ id: b.id, editing: true })
       ])
       expect(mocks.surfaceProps?.text, 'draining A must preserve B in the editor').toBe('B')
+    })
+  })
+
+  describe('prompt suggestion capability gating', () => {
+    const completedReply = {
+      id: 'reply-1',
+      role: 'assistant' as const,
+      parts: [{ type: 'text' as const, text: 'Done.' }],
+      metadata: { status: 'success' as const }
+    }
+
+    it('skips prediction requests for local presets without promptSuggestion support', async () => {
+      mocks.promptSuggestionsEnabled = true
+      mocks.draftText = ''
+      try {
+        mocks.ipcApiRequest.mockImplementation(async (route: string) => {
+          if (route === 'ai.local_agents.session_info') {
+            return { info: { activeModel: { id: 'gpt-5-codex' }, models: [], images: true, resume: true } }
+          }
+          return { supported: true, text: 'should not be called' }
+        })
+        render(
+          <AgentComposer
+            agentId="agent-codex"
+            sessionId="session-codex"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={false}
+            messages={[completedReply]}
+            resolvedAgent={{
+              ...createControlledAgent(),
+              id: 'agent-codex',
+              type: 'local',
+              localRuntime: { presetId: 'codex', enabled: true, args: [], env: {}, providerId: 'codex' }
+            }}
+            resolvedModel={undefined}
+          />
+        )
+        await waitFor(() =>
+          expect(mocks.ipcApiRequest).toHaveBeenCalledWith('ai.local_agents.session_info', {
+            sessionId: 'session-codex'
+          })
+        )
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(mocks.ipcApiRequest.mock.calls.some(([route]) => route === 'ai.agent.session.predict_prompt')).toBe(
+          false
+        )
+        expect(mocks.surfaceProps?.promptSuggestion).toBe('')
+      } finally {
+        mocks.promptSuggestionsEnabled = false
+      }
+    })
+
+    it('requests suggestions for grok-build and respects runtimeControls unavailability', async () => {
+      mocks.promptSuggestionsEnabled = true
+      mocks.draftText = ''
+      try {
+        mocks.ipcApiRequest.mockImplementation(async (route: string) => {
+          if (route === 'ai.local_agents.session_info') {
+            return { info: { activeModel: { id: 'grok-4' }, models: [], images: true, resume: true } }
+          }
+          if (route === 'ai.agent.session.predict_prompt') {
+            return { supported: true, text: 'run the tests' }
+          }
+          return undefined
+        })
+        const { rerender } = render(
+          <AgentComposer
+            agentId="agent-grok"
+            sessionId="session-grok"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={false}
+            messages={[completedReply]}
+            resolvedAgent={{
+              ...createControlledAgent(),
+              id: 'agent-grok',
+              type: 'local',
+              localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'grok' }
+            }}
+            resolvedModel={undefined}
+          />
+        )
+        await waitFor(() =>
+          expect(mocks.ipcApiRequest).toHaveBeenCalledWith(
+            'ai.agent.session.predict_prompt',
+            expect.objectContaining({ sessionId: 'session-grok', replyId: 'reply-1', localModelId: 'grok-4' })
+          )
+        )
+        await waitFor(() => expect(mocks.surfaceProps?.promptSuggestion).toBe('run the tests'))
+
+        MockUseCacheUtils.setSharedCacheValue('agent.session.runtime_controls.session-grok', {
+          generation: 'gen-1',
+          compact: false,
+          compactionSummary: 'if-reported',
+          promptSuggestion: { source: 'unavailable', reason: 'No predictPrompt' },
+          durableFollowUp: false
+        })
+        rerender(
+          <AgentComposer
+            agentId="agent-grok"
+            sessionId="session-grok"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={false}
+            messages={[completedReply]}
+            resolvedAgent={{
+              ...createControlledAgent(),
+              id: 'agent-grok',
+              type: 'local',
+              localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'grok' }
+            }}
+            resolvedModel={undefined}
+          />
+        )
+        await waitFor(() => expect(mocks.surfaceProps?.promptSuggestion).toBe(''))
+      } finally {
+        mocks.promptSuggestionsEnabled = false
+      }
     })
   })
 })

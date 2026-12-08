@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CommandSharedPreferencesContext } from '@renderer/hooks/command/useCommandRuntime'
 import type { ShortcutListItem } from '@renderer/hooks/command/useCommandShortcuts'
 import type * as RendererConstantModule from '@renderer/utils/platform'
 import type { PreferenceShortcutType } from '@shared/data/preference/preferenceTypes'
@@ -285,6 +286,31 @@ describe('ShortcutSettings shortcut recorder', () => {
         enabled: true
       })
     })
+  })
+
+  it('uses the saved binding of a hidden command when checking for conflicts', async () => {
+    render(
+      <CommandSharedPreferencesContext
+        value={{
+          shortcutPreferences: { 'screenshot.capture': { binding: ['F8'], enabled: true } },
+          menuPresentationMode: undefined
+        }}>
+        <ShortcutSettings />
+      </CommandSharedPreferencesContext>
+    )
+
+    fireEvent.click(screen.getByText('settings.shortcuts.press_shortcut'))
+    const recorder = screen.getByRole('button', { name: 'settings.shortcuts.press_shortcut' })
+    fireEvent.keyDown(recorder, { key: 'F8', code: 'F8' })
+    expect(shortcutsMock.updatePreference).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(recorder, { key: 'A', code: 'KeyA', ctrlKey: true, shiftKey: true })
+    await waitFor(() =>
+      expect(shortcutsMock.updatePreference).toHaveBeenCalledWith('shortcut.app.search', {
+        binding: ['CommandOrControl', 'Shift', 'A'],
+        enabled: true
+      })
+    )
   })
 
   it('records the produced character when the layout changes its physical key', async () => {

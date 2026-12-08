@@ -56,6 +56,7 @@ class FakeListener implements StreamListener {
   onDoneImpl?: (result: StreamDoneResult) => void | Promise<void>
   onPausedImpl?: (result: StreamPausedResult) => void | Promise<void>
   onErrorImpl?: (result: StreamErrorResult) => void | Promise<void>
+  onApprovalResolved?: (approvalId: string, toolCallId: string, approved: boolean) => void
 
   constructor(id: string, terminalPhase?: 'persistence' | 'cleanup') {
     this.id = id
@@ -3209,6 +3210,33 @@ describe('AiStreamManager', () => {
       const resumed = sharedCacheStore.get('topic.stream.statuses.a') as any
       expect(resumed?.status).toBe('streaming')
       expect(resumed?.awaitingApprovalAnchors).toHaveLength(0)
+    })
+
+    it('notifies alive listeners via onApprovalResolved and isolates listener exceptions', () => {
+      const broken = new FakeListener('remote:broken')
+      broken.onApprovalResolved = () => {
+        throw new Error('listener boom')
+      }
+      const healthy = new FakeListener('remote:healthy')
+      const resolved = vi.fn()
+      healthy.onApprovalResolved = resolved
+
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: req('a'),
+        listeners: [broken, healthy]
+      })
+      mgr.onChunk('a', 'provider-a::model-a', {
+        type: 'tool-approval-request',
+        toolCallId: 'tc-1',
+        approvalId: 'approval-1'
+      } as unknown as UIMessageChunk)
+
+      expect(mgr.resolveToolApproval('a', 'tc-1', 'approval-1', true)).toBe(true)
+      expect(resolved).toHaveBeenCalledExactlyOnceWith('approval-1', 'tc-1', true)
+      const status = sharedCacheStore.get('topic.stream.statuses.a') as any
+      expect(status?.awaitingApprovalAnchors).toHaveLength(0)
     })
 
     it('retires only the owning approval without a decision or input replay', async () => {

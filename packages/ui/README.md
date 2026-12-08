@@ -236,6 +236,20 @@ Web Worker; the app runs it in a worker. A worker must load the theme's `fontFac
 `renderMermaidSvg` does. It applies shared Cherry Studio colours through Mermaid's site configuration.
 The Markdown `withMermaid()` preset uses the same renderer for Streamdown.
 
+### Charts
+
+`@cherrystudio/ui/chart` draws bar, line and pie charts with ECharts, taking colours from the
+`--chart-*` theme variables and following theme changes. It is a separate entry so that the main
+component entry never loads ECharts; consumers usually load it lazily.
+
+### Generative UI
+
+`@cherrystudio/ui/gen-ui` renders a `render_ui` tool input as Cherry Studio components through
+json-render. `@cherrystudio/gen-ui-protocol` owns the catalog and reads the input leniently, so this
+entry only maps protocol elements to components and holds form values. Callers supply whether
+controls accept input, where a Button's message goes, and an optional draft. The Gen UI section of Storybook documents each catalog component, with controls
+generated from the protocol schema.
+
 ### Icon Generation
 
 Provider and Model logos are full-canvas tiles. Source SVGs own each brand's artwork scale and negative space;
@@ -293,7 +307,7 @@ pnpm icons:generate --type=providers --force
 - `--only=<name[,name]>` limits Provider or Model component and Avatar generation to the listed names.
 - `--force` bypasses the SVG hash cache.
 
-Provider and Model generation runs the SVG component stage first and the Avatar plus lookup-artifact stage second. The `posticons:generate` lifecycle script fixes the generated icon files with ESLint, then runs the repository formatter once after both stages complete. Internal scripts under `scripts/` are still available for pipeline development, but normal usage should go through `pnpm icons:generate`.
+Provider and Model generation runs the SVG component stage first and the Avatar plus lookup-artifact stage second. The `posticons:generate` lifecycle script fixes the generated icon files with Oxlint, then runs the repository formatter once after both stages complete. Internal scripts under `scripts/` are still available for pipeline development, but normal usage should go through `pnpm icons:generate`.
 
 ## Package Surface
 

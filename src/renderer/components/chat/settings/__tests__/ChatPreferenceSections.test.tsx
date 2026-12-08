@@ -157,6 +157,17 @@ describe('ChatPreferenceSections', () => {
     mocks.setPreference.mockClear()
   })
 
+  it('starts each section card with a setting row rather than a divider', () => {
+    const { container } = render(<ChatPreferenceSections />)
+
+    const sections = container.querySelectorAll('section')
+    expect(sections.length).toBeGreaterThan(0)
+    for (const section of sections) {
+      const card = section.children[1]
+      expect(card.firstElementChild?.tagName).not.toBe('HR')
+    }
+  })
+
   it('labels the auto code themes as the Cherry default while keeping the stored value', () => {
     render(<ChatPreferenceSections />)
 

@@ -149,7 +149,7 @@ describe('local agent settings navigation', () => {
     await waitFor(() =>
       expect(ipcApi.request).toHaveBeenCalledWith(
         'ai.local_agents.open_terminal',
-        expect.objectContaining({ presetId: 'trae', login: true })
+        expect.objectContaining({ presetId: 'trae', login: { kind: 'default' } })
       )
     )
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -230,7 +230,7 @@ describe('local agent settings navigation', () => {
 
     expect(ipcApi.request).toHaveBeenCalledWith(
       'ai.local_agents.open_terminal',
-      expect.objectContaining({ presetId: 'opencode', login: true })
+      expect.objectContaining({ presetId: 'opencode', login: { kind: 'default' } })
     )
     expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.authenticate', expect.anything())
 
@@ -241,6 +241,69 @@ describe('local agent settings navigation', () => {
     vi.mocked(ipcApi.request).mockClear()
     await userEvent.click(signedInButton)
     expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.open_terminal', expect.anything())
+  })
+
+  it('launches standard AuthMethodTerminal via terminal-method for opencode and custom non-preset ACP agents', async () => {
+    navigation.search = { id: 'opencode' }
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'opencode', path: '/test/opencode' }] as never
+      if (route === 'ai.local_agents.models')
+        return {
+          models: [{ id: 'opencode/model', name: 'Native test model' }],
+          authMethods: [{ id: 'opencode-login', name: 'Login with opencode', type: 'terminal', args: ['--login'] }]
+        } as never
+      if (route === 'ai.local_agents.read_account') return { status: 'signed-out' }
+      if (route === 'ai.local_agents.open_terminal') return { success: true } as never
+      return {
+        ok: true,
+        protocolInfo: {
+          authMethods: [{ id: 'opencode-login', name: 'Login with opencode', type: 'terminal', args: ['--login'] }]
+        }
+      } as never
+    })
+
+    const { unmount } = render(<LocalAgentDirectory />)
+    await userEvent.click(await screen.findByRole('button', { name: '登录' }))
+    await userEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: /在终端中配置 OpenCode Go 或其他服务/ })
+    )
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'ai.local_agents.open_terminal',
+      expect.objectContaining({ presetId: 'opencode', login: { kind: 'terminal-method', methodId: 'opencode-login' } })
+    )
+    unmount()
+
+    const customAgent = localAgent(
+      'Custom ACP',
+      { presetId: undefined, executableOverride: '/custom/acp', args: ['--acp'] },
+      'custom-acp'
+    )
+    publishAgent(customAgent)
+    navigation.search = { id: customAgent.id }
+    vi.mocked(ipcApi.request).mockClear()
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [] as never
+      if (route === 'ai.local_agents.models') throw new Error('Authentication required')
+      if (route === 'ai.local_agents.open_terminal') return { success: true } as never
+      return {
+        ok: true,
+        protocolInfo: {
+          authMethods: [{ id: 'custom-term', name: 'Custom Terminal Login', type: 'terminal', args: ['--auth'] }]
+        }
+      } as never
+    })
+
+    render(<LocalAgentDirectory />)
+    await userEvent.click(await screen.findByRole('button', { name: '登录' }))
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'ai.local_agents.open_terminal',
+      expect.objectContaining({
+        agentId: customAgent.id,
+        executableOverride: '/custom/acp',
+        args: ['--acp'],
+        login: { kind: 'terminal-method', methodId: 'custom-term' }
+      })
+    )
   })
 
   it('recognizes an existing Antigravity session and clears its status after authentication is rejected', async () => {
@@ -271,6 +334,36 @@ describe('local agent settings navigation', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '登录' })).toBeEnabled())
     expect(screen.queryByRole('button', { name: /已登录/ })).not.toBeInTheDocument()
     expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.authenticate', expect.anything())
+  })
+
+  it('signs out an Antigravity session through ai.local_agents.logout and clears fresh catalog login state', async () => {
+    navigation.search = { id: 'antigravity-acp' }
+    const methods = [{ id: 'oauth-personal', name: 'Google', type: 'agent' }]
+    let signedOut = false
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'antigravity-acp', path: '/test/agent' }] as never
+      if (route === 'ai.local_agents.models') {
+        if (signedOut) throw new Error('Authentication required')
+        return { models: [{ id: 'gemini', name: 'Gemini' }], authMethods: methods, logout: true } as never
+      }
+      if (route === 'ai.local_agents.read_account') return { status: 'unsupported' }
+      if (route === 'ai.local_agents.logout') {
+        signedOut = true
+        return undefined as never
+      }
+      return { protocolInfo: { authMethods: methods } } as never
+    })
+    const toastSuccess = vi.spyOn(toast, 'success')
+    render(<LocalAgentDirectory />)
+    await userEvent.click(await screen.findByRole('button', { name: '已登录' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: '退出登录' }))
+
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'ai.local_agents.logout',
+      expect.objectContaining({ presetId: 'antigravity-acp' })
+    )
+    expect(toastSuccess).toHaveBeenCalledWith('已退出登录')
+    expect(await screen.findByRole('button', { name: '登录' })).toBeVisible()
   })
 
   it('closes the sign-in dialog and reports a model refresh failure on the card after successful OAuth', async () => {
@@ -394,6 +487,7 @@ describe('local agent settings navigation', () => {
       vi.mocked(ipcApi.request).mockImplementation(async (method) => {
         if (method === 'ai.local_agents.detect') return [{ presetId, path: '/test/cli' }] as never
         if (method === route) return { status: 'running', owned: true, url } as never
+        if (method === 'ai.local_agents.web_open') return url as never
         return { models: [] } as never
       })
       const { rerender } = render(<LocalAgentDirectory />)

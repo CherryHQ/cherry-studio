@@ -4,6 +4,7 @@ import path from 'node:path'
 import { application } from '@application'
 import type { ApprovalHostFacts } from '@cherrystudio/agent-behavior'
 import type { JsonValue } from '@cherrystudio/agent-runtime'
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
 import { resolveMcpSkillToolAccess } from '@main/ai/toolApproval/builtinToolPolicy'
@@ -12,9 +13,9 @@ import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/d
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, normalizePiNativePathInput } from '@main/ai/toolApproval/userDataSqliteGuard'
+import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { canonicalizePathForContainment } from '@main/utils/file'
-import { rtkRewrite } from '@main/utils/rtk'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
@@ -26,12 +27,17 @@ export interface PiApprovalContext {
   getInteractionState(): ToolGuardInteractionState
   getPermissionMode(): AgentPermissionMode | undefined
   isDisabled(toolName: string): boolean
+  rewriteBashCommand?(command: string): Promise<string | null>
   autoApprovedTools: ReadonlySet<string>
   approvalRequiredTools: ReadonlySet<string>
   nonBypassableApprovalTools: ReadonlySet<string>
   delegationTools: ReadonlySet<string>
   builtinRole?: string
+  isMcpToolApprovalRequired?(toolName: string): boolean
 }
+
+export const MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL =
+  'This MCP tool requires manual approval in MCP settings and cannot run in an unattended turn. Turn on Auto Approve for this tool in MCP settings so unattended runs can use it when the agent permission mode allows, or retry interactively.'
 
 const BEHAVIOR_META_TOOLS = new Set([
   'AskUserQuestion',
@@ -48,7 +54,8 @@ const BEHAVIOR_META_TOOLS = new Set([
 export async function readPiApprovalFacts(
   ctx: PiApprovalContext,
   name: string,
-  input: Record<string, JsonValue>
+  input: Record<string, JsonValue>,
+  call: { fromSubagent?: boolean } = {}
 ): Promise<ApprovalHostFacts> {
   const browser = resolveBrowserToolPermission(name)
   const permissionClass = PI_BUILTIN_TOOLS.find((tool) => tool.name === name)?.permissionClass
@@ -60,6 +67,7 @@ export async function readPiApprovalFacts(
   const interaction = ctx.getInteractionState()
   const mode = ctx.getPermissionMode() ?? 'default'
   const skillAccess = resolveMcpSkillToolAccess(name, input)
+  const mcpApprovalRequired = ctx.isMcpToolApprovalRequired?.(name) === true
   const disabled = ctx.isDisabled(name) || browser === 'deny' || skillAccess?.enabled === false
   const sqlite = disabled
     ? undefined
@@ -71,11 +79,12 @@ export async function readPiApprovalFacts(
         workspacePath: ctx.workspacePath
       })
   const command = (name === 'bash' || name === 'powershell') && typeof input.command === 'string' ? input.command : ''
-  const globalInstall = command ? (detectGlobalInstall(command) ?? undefined) : undefined
-  const miseMutation = command ? (detectMiseMutation(command) ?? undefined) : undefined
+  const dialect = name === 'powershell' ? 'powershell' : 'bash'
+  const globalInstall = command ? ((await detectGlobalInstall(command, dialect)) ?? undefined) : undefined
+  const miseMutation = command ? ((await detectMiseMutation(command, dialect)) ?? undefined) : undefined
   const rewritten =
     name === 'bash' && !disabled && !sqlite && !globalInstall && !miseMutation && command
-      ? await rtkRewrite(command)
+      ? await ctx.rewriteBashCommand?.(command)
       : undefined
   const commandPolicy = command && !disabled ? await checkPiCommand(ctx, name, mode, command, rewritten) : undefined
   const guard = ctx.builtinRole
@@ -93,7 +102,13 @@ export async function readPiApprovalFacts(
       })
     : undefined
   const mandatoryBlock =
-    commandPolicy?.effect === 'deny' ? commandPolicy.reason : guard?.effect === 'deny' ? guard.reason : undefined
+    call.fromSubagent && isGenUiToolName(name)
+      ? GEN_UI_SUBAGENT_DENIAL
+      : commandPolicy?.effect === 'deny'
+        ? commandPolicy.reason
+        : guard?.effect === 'deny'
+          ? guard.reason
+          : undefined
   const policyAsk = commandPolicy?.effect === 'ask'
   return {
     category,
@@ -102,9 +117,11 @@ export async function readPiApprovalFacts(
       browser === 'allow' || (skillAccess ? skillAccess.approval === 'auto' : ctx.autoApprovedTools.has(name)),
     approvalRequired:
       (skillAccess ? skillAccess.approval === 'prompt' : ctx.approvalRequiredTools.has(name)) ||
+      mcpApprovalRequired ||
       policyAsk ||
       guard?.effect === 'ask',
     nonBypassable: ctx.nonBypassableApprovalTools.has(name),
+    ...(mcpApprovalRequired ? { unattendedReason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } : {}),
     withinAllowedRoots:
       (category === 'read' || category === 'edit') &&
       (await isToolPathInsideAllowedRoots(

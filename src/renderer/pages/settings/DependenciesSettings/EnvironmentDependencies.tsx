@@ -2,6 +2,7 @@ import { Icon } from '@iconify/react'
 import { useNavigate } from '@tanstack/react-router'
 import {
   ArrowBigUp,
+  ChevronDown,
   Download,
   ExternalLink,
   Eye,
@@ -30,6 +31,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Field,
   FieldDescription,
   FieldLabel,
@@ -37,8 +42,7 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
-  InputGroupInput,
-  SelectDropdown
+  InputGroupInput
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -551,6 +555,24 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
   )
 }
 
+const toolDescriptionKeys = new Map([
+  ['babeldoc-stream', 'settings.dependencies.tools.babeldoc-stream'],
+  ['bun', 'settings.dependencies.tools.bun'],
+  ['claude', 'settings.dependencies.tools.claude'],
+  ['codex', 'settings.dependencies.tools.codex'],
+  ['fd', 'settings.dependencies.tools.fd'],
+  ['gh', 'settings.dependencies.tools.gh'],
+  ['hermes', 'settings.dependencies.tools.hermes'],
+  ['lark-cli', 'settings.dependencies.tools.lark-cli'],
+  ['ntn', 'settings.dependencies.tools.ntn'],
+  ['openclaw', 'settings.dependencies.tools.openclaw'],
+  ['opencode', 'settings.dependencies.tools.opencode'],
+  ['pi', 'settings.dependencies.tools.pi'],
+  ['rg', 'settings.dependencies.tools.rg'],
+  ['rtk', 'settings.dependencies.tools.rtk'],
+  ['uv', 'settings.dependencies.tools.uv']
+])
+
 const BinaryToolPresetCard: FC<{
   tool: BinaryToolPreset
   source: ToolSource
@@ -581,7 +603,8 @@ const BinaryToolPresetCard: FC<{
   onRemove
 }) => {
   const { t } = useTranslation()
-  const description = t(`settings.dependencies.tools.${tool.name}`)
+  const descriptionKey = toolDescriptionKeys.get(tool.name)
+  const description = descriptionKey ? t(descriptionKey) : `settings.dependencies.tools.${tool.name}`
   const present = source !== 'none'
   const isBundled = source === 'bundled'
   const isSystem = source === 'system'
@@ -1086,11 +1109,8 @@ const UrlPresetField: FC<{
   const inputId = useId()
   const descriptionId = useId()
   const invalid = value.trim() !== '' && !isValidUrl(value.trim())
-  // The default preset's value is '' (no override); give it a non-empty
-  // dropdown id so selection isn't lost to empty-string falsiness.
-  const DEFAULT_ITEM_ID = '__default__'
   const items = presets.map((preset) => ({
-    id: preset.url || DEFAULT_ITEM_ID,
+    id: preset.labelKey,
     url: preset.url,
     label: t(preset.labelKey)
   }))
@@ -1110,25 +1130,30 @@ const UrlPresetField: FC<{
           onBlur={(event) => onCommit(event.target.value)}
           className={cn('min-w-0 flex-1', invalid && 'border-destructive')}
         />
-        <div className="w-44 shrink-0">
-          <SelectDropdown
-            items={items}
-            selectedId={null}
-            onSelect={(id) => {
-              const next = id === DEFAULT_ITEM_ID ? '' : id
-              onChange(next)
-              onCommit(next)
-            }}
-            placeholder={presetLabel}
-            renderSelected={() => null}
-            renderItem={(item) => (
-              <div className="flex min-w-0 flex-col">
-                <span className="truncate text-sm text-foreground">{item.label}</span>
-                {item.url && <span className="text-xs break-all text-muted-foreground">{item.url}</span>}
-              </div>
-            )}
-          />
-        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" className="w-44 shrink-0 justify-between font-normal">
+              <span className="truncate text-muted-foreground">{presetLabel}</span>
+              <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-w-80 min-w-(--radix-dropdown-menu-trigger-width)">
+            {items.map((item) => (
+              <DropdownMenuItem
+                key={item.id}
+                onSelect={() => {
+                  const next = item.url
+                  onChange(next)
+                  onCommit(next)
+                }}>
+                <div className="flex min-w-0 flex-col">
+                  <span className="truncate text-sm text-foreground">{item.label}</span>
+                  {item.url && <span className="text-xs break-all text-muted-foreground">{item.url}</span>}
+                </div>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       <FieldDescription id={descriptionId} className={cn(invalid && 'text-destructive')}>
         {invalid ? invalidHint : description}

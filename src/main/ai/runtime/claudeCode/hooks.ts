@@ -98,6 +98,7 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
       signal: options?.signal,
       supportsImages: ctx.supportsImages,
       interaction,
+      fromSubagent: input.agent_id !== undefined,
       isDisabled: (name) => snapshot?.isDisabled(name) ?? false,
       bashNoProgressRun: (command) => sessionState().getBashNoProgressRun(sessionId, command, input.agent_id)
     })

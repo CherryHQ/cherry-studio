@@ -152,10 +152,14 @@ Runtimes reach the policy only through the `commandPolicy` barrel's `checkComman
 the command, its dialect (from the tool name), cwd, built-in role and the root's permission
 mode, and returns `deny`, `ask` (only in `auto`) or `allow`, the localized policy reason, card
 evidence and a `context` fingerprint. A runtime compares the fingerprint after a grant instead
-of re-deriving the policy inputs. The built-in Assistant's feedback-submission guard also uses
+of re-deriving the policy inputs. The built-in Assistant's feedback-submission guard and the
+dependency-install guard (`dependencyGuard.ts`) also use
 the barrel's `resolveInvocationCommands`, which returns every command and redirection an invocation
 runs (wrapped, substituted and nested-shell commands included) and whether any part stayed
 unresolved; it makes no policy decision of its own. The Claude Code `shell-plan` guard uses
+user-data SQLite guard also use the barrel's `resolveInvocationCommands`, which returns every
+command, redirection and heredoc an invocation runs (wrapped, substituted and nested-shell
+commands included) and whether any part stayed unresolved; it makes no policy decision of its own. The Claude Code `shell-plan` guard uses
 `isReadOnlyCommand` from the same barrel to allow only provably read-only `Bash` and
 `PowerShell` invocations in `plan` mode. The parser, semantic adapters, JSON document and the
 built-in role's destructive-operation detector are private to the directory; lint rejects
@@ -208,8 +212,9 @@ disabled tools, install and role-specific guards can independently tighten the o
 exposes an `autoApprove` action **only for MCP tools** — when an `mcpTool`
 descriptor is passed. It persists the opt-out by PATCHing the server's
 `disabledAutoApproveTools`, so the MCP settings page reflects it and
-subsequent calls of that tool skip the approval card. There is no generic
-per-tool default for non-MCP agent-runtime tools.
+subsequent calls skip the approval card in chat (and in Agent sessions when
+the session's permission mode allows automatic execution). There is no
+generic per-tool default for non-MCP agent-runtime tools.
 
 For what a single approval authorizes, see [External MCP per-call approval guarantees](#external-mcp-per-call-approval-guarantees).
 

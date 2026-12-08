@@ -8,6 +8,7 @@ import { type MessagePartRows, messagePartEntries } from '@renderer/utils/messag
 import { extractOutputMetadata, isToolType, type ToolMetadata, type ToolType } from '@renderer/utils/message/toolOutput'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/builtinTools'
+import { extractExternalToolAskUserQuestion, hasExternalToolInput, readExternalTool } from '@shared/ai/externalTool'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { isDeferredToolOutput } from '@shared/ai/transport'
@@ -54,6 +55,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function extractExternalAskUserQuestionFromPart(part: ToolResponsePart) {
+  if (part.type !== 'dynamic-tool' || !isRecord(part.input)) return undefined
+  // Keep permission prompts with native options on the PermissionRequestComposer path.
+  if ('localPermissionOptions' in part.input) return undefined
+  const parsed = readExternalTool(getToolName(part), part.input)
+  if (!parsed) return undefined
+  return extractExternalToolAskUserQuestion(parsed, 'output' in part ? part.output : undefined)
+}
+
 /**
  * Canonical tool identity for a tool part: cherry-runtime parts (tagged via
  * `providerMetadata.cherry.transport`) map their runtime-native tool name onto the shared
@@ -62,6 +72,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function getCanonicalToolName(part: CherryMessagePart): string | undefined {
   if (!isToolUIPart(part as UIMessagePart<UIDataTypes, UITools>)) return undefined
   const toolPart = part as unknown as ToolResponsePart
+  if (extractExternalAskUserQuestionFromPart(toolPart)) return AgentToolsType.AskUserQuestion
   const toolName = getToolName(toolPart).trim()
   if (!toolName) return undefined
   if (
@@ -159,7 +170,7 @@ function hasCherryTransport(metadata: ProviderMetadata | undefined): boolean {
 
 function resolveToolType(part: ToolResponsePart, toolName: string, metadata?: ToolMetadata): ToolType {
   if (isMetaToolName(toolName)) return 'builtin'
-  if (toolName.startsWith('ACP: ')) return 'provider'
+  if (hasExternalToolInput(toolName, part.input)) return 'provider'
   if (AGENT_TOOL_NAMES.has(toolName) && hasCherryTransport(part.callProviderMetadata)) return 'provider'
   if (PI_RUNTIME_BUILTIN_TOOL_NAMES.has(toolName) && hasCherryTransport(part.callProviderMetadata)) return 'provider'
   if (metadata?.type) return metadata.type
@@ -260,7 +271,8 @@ export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: 
   const cherryMetadata = extractCherryToolMetadata(toolPart)
   const metadata = outputMetadata ?? cherryMetadata
   const toolType = resolveToolType(toolPart, toolName, metadata)
-  const response = status === 'error' ? normalizeErrorOutput(toolPart) : rawResponse
+  const externalAskUser = extractExternalAskUserQuestionFromPart(toolPart)
+  const response = status === 'error' ? normalizeErrorOutput(toolPart) : (externalAskUser?.output ?? rawResponse)
   const parentToolUseId = extractParentToolUseId(toolPart)
 
   const partialArguments =
@@ -296,7 +308,9 @@ export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: 
   const normalResponse: NormalToolResponse = {
     id: toolCallId,
     tool,
-    arguments: normalizeToolInput(toolPart) as NormalToolResponse['arguments'],
+    arguments: (externalAskUser
+      ? externalAskUser.input
+      : normalizeToolInput(toolPart)) as NormalToolResponse['arguments'],
     status,
     response,
     ...(approval ? { approval } : {}),

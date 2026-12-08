@@ -30,11 +30,14 @@ import { isLocalAllowDecision, LocalPermissionOptionsSchema } from '@shared/ai/l
 import { InterviewActionSchema, type NativeQuestionReply } from '@shared/ai/nativeInteraction'
 import { getPermissionRiskEffects } from '@shared/ai/permissionRisk'
 
+import { formatRemoteExternalToolName } from './agentQueries'
+
 type InteractionStatus = AgentInteractionSummary['status']
 type Submit = Extract<AgentInteractionResponse, { kind: 'submit' }>
 
 const question = questionInputSchema.shape.questions.element.extend({
   id: z.string().optional(),
+  allowCustomAnswer: z.boolean().optional(),
   options: z.array(
     questionInputSchema.shape.questions.element.shape.options.element.extend({ id: z.string().optional() })
   )
@@ -86,6 +89,7 @@ const internalArgs = new Set([
   'availableDecisions',
   'commandPolicy',
   'cherryApprovalExecution',
+  'externalTool',
   'localAcpTool',
   'risk'
 ])
@@ -124,7 +128,9 @@ export function describeInteraction(
     ...identity,
     kind: interactionKind(toolName),
     ...(resolvedToolName !== undefined && { toolName: resolvedToolName }),
-    summary: (toolName ?? t('remote.interaction.tool')).slice(0, 2048).toWellFormed(),
+    summary: (toolName ? formatRemoteExternalToolName(toolName, input) : t('remote.interaction.tool'))
+      .slice(0, 2048)
+      .toWellFormed(),
     hasForm: Boolean(form),
     inputDigest: computeInteractionDigest(identity.interactionId, identity.status, input, preview)
   }
@@ -158,7 +164,9 @@ function permissionOptions(input: unknown) {
 }
 
 function approvalBlocks(input: Record<string, unknown>): InteractionBlock[] {
-  const display = { ...recordOf(input.localAcpTool), ...input }
+  const external = recordOf(input.externalTool ?? input.localAcpTool)
+  const hasDirectArgs = Object.keys(input).some((key) => !internalArgs.has(key) && input[key] !== undefined)
+  const display = hasDirectArgs ? input : { ...external, ...input }
   const blocks: InteractionBlock[] = []
   const entries: [string, unknown][] = []
   for (const [key, value] of Object.entries(display)) {
@@ -317,7 +325,7 @@ export function projectInteractionForm(
         label: option.label,
         ...(option.description !== undefined && { description: option.description })
       })),
-      customText: { mode: 'note' }
+      ...(item.allowCustomAnswer !== false && { customText: { mode: 'note' } })
     }))
     const stepper = fields.length > 1
     const subtitle = !stepper ? input.questions[0]?.header || undefined : undefined
@@ -374,7 +382,7 @@ export function projectInteractionForm(
   return {
     version: 1,
     formType: configPreview?.ok ? 'config-change' : options.length ? 'local-permission' : 'tool-approval',
-    title: toolName,
+    title: formatRemoteExternalToolName(toolName, rawInput),
     blocks: configPreview?.ok ? configPreviewBlocks(configPreview) : approvalBlocks(input),
     ...(notices.length > 0 && { notices }),
     fields: [

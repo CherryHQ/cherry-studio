@@ -1,10 +1,140 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { extractLocalAcpRawInputCommand, extractLocalAcpRawInputPaths } from '@shared/ai/localAgent'
+import { hasPermissionModeChoices, selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
+import { extractExternalToolRawInputCommand, extractExternalToolRawInputPaths } from '@shared/ai/externalTool'
+import {
+  getLocalAgentLaunchMode,
+  getLocalAgentPreset,
+  type LocalAgentConfiguration,
+  type LocalAgentRuntime,
+  type LocalAgentSelection,
+  type LocalAgentSessionView
+} from '@shared/ai/localAgent'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import { acpPreset } from './acpPresets'
+
+export const ACP_HOST_PERMISSION_MODE_ID = 'cherry:host-permissions'
+export const ACP_NATIVE_PLAN_VALUE = 'cherry:native-plan'
+export const ACP_LAUNCH_PERMISSION_ID = 'cherry:launch-permissions'
+export const ACP_LAUNCH_BYPASS_VALUE = 'cherry:launch-bypass'
+const acpHostPermissionChoices = [
+  { value: 'default', name: 'Ask Before Acting', permissionMode: 'default' },
+  { value: 'acceptEdits', name: 'Auto-accept Edits', permissionMode: 'acceptEdits' },
+  { value: 'bypassPermissions', name: 'Full Access', permissionMode: 'bypassPermissions' }
+] as const
+export type AcpHostPermissionMode = (typeof acpHostPermissionChoices)[number]['value']
+
+export function getAcpNativePlanModes(mode?: LocalAgentSelection) {
+  if (mode?.application !== 'session') return undefined
+  const plan = mode.options.find((option) => option.permissionMode === 'plan' && !option.requiresConfirmation)
+  const work = mode.options.find((option) => option.permissionMode === 'default' && !option.requiresConfirmation)
+  return plan && work ? { configId: mode.id, plan: plan.value, work: work.value } : undefined
+}
+
+export function getAcpHostPermissionModeSelection(
+  nativeMode?: LocalAgentSelection,
+  selected?: AcpHostPermissionMode
+): LocalAgentSelection | undefined {
+  if (
+    hasPermissionModeChoices(nativeMode) &&
+    new Set(
+      nativeMode?.options.flatMap(({ permissionMode, value }) =>
+        permissionMode && permissionMode !== 'plan' ? [nativeMode.nativePermissionNames ? value : permissionMode] : []
+      )
+    ).size >= 2
+  )
+    return undefined
+  const native = selectedPermissionMode(nativeMode)
+  const plan = getAcpNativePlanModes(nativeMode)
+  return {
+    id: ACP_HOST_PERMISSION_MODE_ID,
+    currentValue:
+      plan && native === 'plan'
+        ? 'plan'
+        : (selected ?? (native && isAcpHostPermissionMode(native) ? native : 'default')),
+    application: 'session',
+    hostManaged: true,
+    options: plan
+      ? [...acpHostPermissionChoices, { value: 'plan', name: 'Plan', permissionMode: 'plan' }]
+      : [...acpHostPermissionChoices]
+  }
+}
+
+export function getAcpLaunchBypassArgs(config: Pick<LocalAgentConfiguration, 'presetId' | 'args'>) {
+  const preset = getLocalAgentPreset(config.presetId)
+  if (preset?.protocol !== 'acp') return
+  if (
+    config.args.length &&
+    (config.args.length !== preset.args.length || config.args.some((arg, i) => arg !== preset.args[i]))
+  )
+    return
+  return preset.permissionMode?.bypassArgs
+}
+
+export function getAcpLaunchPermission(
+  base: LocalAgentSelection | undefined,
+  enabled: boolean
+): LocalAgentSelection | undefined {
+  if (
+    !enabled &&
+    base?.id !== ACP_HOST_PERMISSION_MODE_ID &&
+    base?.options.some(({ permissionMode }) => permissionMode === 'bypassPermissions')
+  )
+    return
+  const options = base?.options.filter(({ permissionMode }) => permissionMode !== 'bypassPermissions') ?? [
+    acpHostPermissionChoices[0]
+  ]
+  return {
+    id: ACP_LAUNCH_PERMISSION_ID,
+    currentValue: enabled
+      ? ACP_LAUNCH_BYPASS_VALUE
+      : base?.currentValue === 'bypassPermissions'
+        ? 'default'
+        : (base?.currentValue ?? 'default'),
+    nativePermissionNames: base?.nativePermissionNames,
+    options: [
+      ...options,
+      {
+        ...acpHostPermissionChoices[2],
+        value: ACP_LAUNCH_BYPASS_VALUE,
+        usesCanonicalLabel: true,
+        requiresReconnect: true
+      }
+    ]
+  }
+}
+
+export function isAcpHostPermissionMode(value: string): value is AcpHostPermissionMode {
+  return acpHostPermissionChoices.some((choice) => choice.value === value)
+}
+
+export function buildAcpIdleSessionView(
+  config: LocalAgentRuntime,
+  context: { isOrdinaryConversation: boolean; isConnecting: boolean }
+): Pick<
+  Extract<LocalAgentSessionView, { info: null }>,
+  'connecting' | 'permissionUnavailable' | 'idleMode' | 'idleHostPermission' | 'idleLaunchPermission'
+> {
+  if (context.isOrdinaryConversation) {
+    return {
+      permissionUnavailable: true,
+      ...(context.isConnecting && { connecting: true as const })
+    }
+  }
+  const idleMode = getLocalAgentLaunchMode(config)
+  const idleHostPermission = getAcpHostPermissionModeSelection(idleMode)
+  const idleLaunchPermission = getAcpLaunchBypassArgs(config)
+    ? getAcpLaunchPermission(idleHostPermission ?? idleMode, false)
+    : undefined
+  return {
+    ...(context.isConnecting && { connecting: true as const }),
+    idleMode,
+    idleHostPermission,
+    idleLaunchPermission
+  }
+}
 
 export interface AcpPermissionToolLike {
   title?: string | null
@@ -88,7 +218,7 @@ export function classifyAcpToolKind(tool: AcpPermissionToolLike): 'read' | 'muta
   ) {
     return 'mutation'
   }
-  if (extractLocalAcpRawInputCommand(tool.rawInput)) return 'execute'
+  if (extractExternalToolRawInputCommand(tool.rawInput)) return 'execute'
   return 'other'
 }
 
@@ -110,7 +240,7 @@ export function extractAcpToolPaths(tool: AcpPermissionToolLike): string[] {
       }
     }
   }
-  for (const rawPath of extractLocalAcpRawInputPaths(tool.rawInput)) {
+  for (const rawPath of extractExternalToolRawInputPaths(tool.rawInput)) {
     paths.push(rawPath)
   }
   return paths

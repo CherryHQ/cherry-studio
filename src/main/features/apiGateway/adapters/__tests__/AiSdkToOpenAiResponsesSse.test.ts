@@ -424,6 +424,109 @@ describe('AiSdkToOpenAiResponsesSse', () => {
         expect(response.output[0]).toMatchObject({ type: 'message', status: 'incomplete' })
       }
     )
+
+    it.each(cases)(
+      'closes open function_call items as incomplete before response.incomplete on finishReason %s',
+      async (finishReason, reason) => {
+        const adapter = new AiSdkToOpenAiResponsesSse({ model: 'openai:gpt-4' })
+        const stream = createMockStream([
+          {
+            type: 'tool-input-available',
+            toolCallId: 'call_done',
+            toolName: 'read_file',
+            input: { path: 'a.ts' }
+          },
+          {
+            type: 'tool-input-start',
+            toolCallId: 'call_cut',
+            toolName: 'write_file'
+          },
+          {
+            type: 'tool-input-delta',
+            toolCallId: 'call_cut',
+            inputTextDelta: '{"path":"a.ts","content":"cut'
+          },
+          createFinish(finishReason)
+        ])
+
+        const events = await collectEvents(adapter.transform(stream))
+
+        const doneEventsForCompleted = events.filter(
+          (e) =>
+            e.type === 'response.output_item.done' && e.item.type === 'function_call' && e.item.call_id === 'call_done'
+        )
+        expect(doneEventsForCompleted).toHaveLength(1)
+
+        const cutArgsDonePos = events.findIndex(
+          (e) => e.type === 'response.function_call_arguments.done' && e.item_id === 'fc_call_cut'
+        )
+        const cutItemDonePos = events.findIndex(
+          (e) =>
+            e.type === 'response.output_item.done' && e.item.type === 'function_call' && e.item.call_id === 'call_cut'
+        )
+        const incompletePos = events.findIndex((e) => e.type === 'response.incomplete')
+
+        expect(cutArgsDonePos).toBeGreaterThan(-1)
+        expect(cutItemDonePos).toBeGreaterThan(cutArgsDonePos)
+        expect(incompletePos).toBeGreaterThan(cutItemDonePos)
+
+        expect(events[cutArgsDonePos]).toMatchObject({
+          type: 'response.function_call_arguments.done',
+          item_id: 'fc_call_cut',
+          name: 'write_file',
+          arguments: '{"path":"a.ts","content":"cut'
+        })
+        expect(events[cutItemDonePos]).toMatchObject({
+          type: 'response.output_item.done',
+          item: {
+            type: 'function_call',
+            id: 'fc_call_cut',
+            call_id: 'call_cut',
+            name: 'write_file',
+            arguments: '{"path":"a.ts","content":"cut',
+            status: 'incomplete'
+          }
+        })
+
+        const expectedOutput = [
+          expect.objectContaining({ type: 'function_call', call_id: 'call_done', status: 'completed' }),
+          expect.objectContaining({
+            type: 'function_call',
+            call_id: 'call_cut',
+            arguments: '{"path":"a.ts","content":"cut',
+            status: 'incomplete'
+          })
+        ]
+
+        const incompleteEvent = events[incompletePos]
+        expect(incompleteEvent.type === 'response.incomplete' && incompleteEvent.response.incomplete_details).toEqual({
+          reason
+        })
+        expect(incompleteEvent.type === 'response.incomplete' && incompleteEvent.response.output).toEqual(
+          expectedOutput
+        )
+        expect(adapter.buildNonStreamingResponse().output).toEqual(expectedOutput)
+      }
+    )
+
+    it('marks an uncompleted function_call as incomplete even when the stream finishes without length reason', async () => {
+      const adapter = new AiSdkToOpenAiResponsesSse({ model: 'openai:gpt-4' })
+      const stream = createMockStream([
+        { type: 'tool-input-start', toolCallId: 'call_abrupt', toolName: 'write_file' },
+        { type: 'tool-input-delta', toolCallId: 'call_abrupt', inputTextDelta: '{"path":"a.ts"' },
+        createFinish('stop')
+      ])
+
+      const events = await collectEvents(adapter.transform(stream))
+      const itemDone = events.find(
+        (e) =>
+          e.type === 'response.output_item.done' && e.item.type === 'function_call' && e.item.call_id === 'call_abrupt'
+      )
+      expect(itemDone).toMatchObject({
+        type: 'response.output_item.done',
+        item: { type: 'function_call', call_id: 'call_abrupt', status: 'incomplete' }
+      })
+    })
   })
 
   describe('Error Handling', () => {

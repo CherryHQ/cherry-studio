@@ -531,6 +531,15 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
     for (const reasoningId of this.state.thinkingBlocks.keys()) {
       this.stopThinkingBlock(reasoningId)
     }
+    // Close any open tool_use blocks (e.g. truncated mid-arguments by max_tokens)
+    // without populating `toolInput`, so `buildNonStreamingResponse()` skips truncated JSON.
+    for (const index of this.state.toolBlocks.values()) {
+      const block = this.state.blocks.get(index)
+      if (block?.type === 'tool_use' && block.toolInput === undefined) {
+        this.emit({ type: 'content_block_stop', index })
+      }
+    }
+    this.state.toolBlocks.clear()
 
     // Emit message_delta with final stop reason and usage
     const inputUsage = this.splitAnthropicInputUsage()

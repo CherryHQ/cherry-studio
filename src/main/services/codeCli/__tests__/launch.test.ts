@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import fs, { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import type { StdioProcess } from '@cherrystudio/agent-runtime/stdio'
 import { bindAccount } from '@main/ai/runtime/acp/acpDriver'
+import type * as AcpDriver from '@main/ai/runtime/acp/acpDriver'
 import { resolveAcpLaunch, resolveAcpModelLaunch } from '@main/ai/runtime/acp/acpLaunch'
 import { resolveClaudeLaunch } from '@main/ai/runtime/claudeCode/localClaudeLaunch'
 import { resolveCliProgram } from '@main/ai/runtime/cli/cliProgram'
@@ -33,6 +34,11 @@ const inventory = vi.hoisted(() => ({
   isWin: process.platform === 'win32',
   snapshots: {} as Record<string, BinaryToolSnapshot>,
   bundledGitDir: null as string | null
+}))
+const acpAuth = vi.hoisted(() => ({ resolveTerminalAuth: vi.fn() }))
+vi.mock('@main/ai/runtime/acp/acpDriver', async (importOriginal) => ({
+  ...(await importOriginal<typeof AcpDriver>()),
+  resolveTerminalAuth: acpAuth.resolveTerminalAuth
 }))
 vi.mock('@main/ai/runtime/stdioProcess', () => ({ spawnLocalAgentStdio: vi.fn() }))
 vi.mock('@main/core/platform', async (importOriginal) => ({
@@ -126,6 +132,7 @@ describe('local agent installation resolution', () => {
       .mockResolvedValue({ PATH: '/user/bin', MISE_DATA_DIR: '/user/mise', HOME: '/user/home' })
     inventory.openTerminal.mockReset()
     inventory.readConfigFiles.mockReset().mockResolvedValue([])
+    acpAuth.resolveTerminalAuth.mockReset()
     inventory.isWin = process.platform === 'win32'
     inventory.openTerminal.mockResolvedValue({ success: true })
     inventory.snapshots = {}
@@ -253,7 +260,7 @@ describe('local agent installation resolution', () => {
 
   it('signs into Antigravity through the same CLI used for ACP sessions', async () => {
     installSystemCommands('agy')
-    await openLocalAgentTerminal({ ...config, presetId: 'antigravity-acp', login: true })
+    await openLocalAgentTerminal({ ...config, presetId: 'antigravity-acp', login: { kind: 'default' } })
     expect(inventory.openTerminal).toHaveBeenCalledWith(
       expect.objectContaining({ executable: '/user/bin/agy', args: ['acp', '--login'] })
     )
@@ -455,13 +462,13 @@ agent_servers:
     await openLocalAgentTerminal({
       ...config,
       presetId,
-      login: presetId === 'pi-acp' ? { provider: 'openai-codex' } : true
+      login: presetId === 'pi-acp' ? { kind: 'provider', provider: 'openai-codex' } : { kind: 'default' }
     })
     expect(inventory.openTerminal).toHaveBeenCalledWith(expect.objectContaining({ executable: path, args }))
   })
 
   it('rejects login for a CLI without a terminal login command', async () => {
-    await expect(openLocalAgentTerminal({ ...config, presetId: 'kilo', login: true })).rejects.toThrow(
+    await expect(openLocalAgentTerminal({ ...config, presetId: 'kilo', login: { kind: 'default' } })).rejects.toThrow(
       'supported terminal login'
     )
     expect(inventory.openTerminal).not.toHaveBeenCalled()
@@ -796,68 +803,84 @@ agent_servers:
 
   it('requires ZCode host (zcode CLI, desktop bundle, or ZCODE_BIN) when launching zcode-acp', async () => {
     installSystemCommands('zcode-acp')
-    await expect(resolveLocalAgentLaunch({ ...config, presetId: 'zcode' })).rejects.toMatchObject({
-      code: 'LOCAL_AGENT_HOST_REQUIRED'
+    const realStat = fs.stat.bind(fs)
+    const hiddenHostPaths = new Set([
+      '/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs',
+      '/opt/ZCode/resources/glm/zcode.cjs',
+      '/usr/share/zcode/resources/glm/zcode.cjs'
+    ])
+    const statSpy = vi.spyOn(fs, 'stat').mockImplementation(async (targetPath, ...rest) => {
+      if (typeof targetPath === 'string' && hiddenHostPaths.has(targetPath)) {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      }
+      return realStat(targetPath, ...rest)
     })
+    try {
+      await expect(resolveLocalAgentLaunch({ ...config, presetId: 'zcode' })).rejects.toMatchObject({
+        code: 'LOCAL_AGENT_HOST_REQUIRED'
+      })
 
-    // ZCODE_BIN pointing to a real file unblocks launch even without PATH zcode
-    const customBin = path.join(directory, 'custom-zcode.cjs')
-    await writeFile(customBin, '#!/usr/bin/env node\n')
-    const viaEnv = await resolveLocalAgentLaunch({
-      ...config,
-      presetId: 'zcode',
-      env: { ZCODE_BIN: customBin }
-    })
-    expect(viaEnv.env.ZCODE_BIN).toBe(customBin)
-
-    // Non-existent ZCODE_BIN still fails instead of letting zcode-acp crash later
-    await expect(
-      resolveLocalAgentLaunch({
+      // ZCODE_BIN pointing to a real file unblocks launch even without PATH zcode
+      const customBin = path.join(directory, 'custom-zcode.cjs')
+      await writeFile(customBin, '#!/usr/bin/env node\n')
+      const viaEnv = await resolveLocalAgentLaunch({
         ...config,
         presetId: 'zcode',
-        env: { ZCODE_BIN: path.join(directory, 'missing-zcode.cjs') }
+        env: { ZCODE_BIN: customBin }
       })
-    ).rejects.toMatchObject({
-      code: 'LOCAL_AGENT_HOST_REQUIRED'
-    })
+      expect(viaEnv.env.ZCODE_BIN).toBe(customBin)
 
-    if (process.platform !== 'win32') {
-      // POSIX bundled desktop zcode.cjs under ~/Applications/ZCode.app
-      inventory.isWin = false
-      const macBundle = path.join(
-        directory,
-        'sys.home',
-        'Applications',
-        'ZCode.app',
-        'Contents',
-        'Resources',
-        'glm',
-        'zcode.cjs'
-      )
-      await mkdir(path.dirname(macBundle), { recursive: true })
-      await writeFile(macBundle, '// zcode\n')
-      const viaMacBundle = await resolveLocalAgentLaunch({ ...config, presetId: 'zcode' })
-      expect(viaMacBundle.executable).toBe('/user/bin/zcode-acp')
-      expect(viaMacBundle.env.ZCODE_BIN).toBe(macBundle)
+      // Non-existent ZCODE_BIN still fails instead of letting zcode-acp crash later
+      await expect(
+        resolveLocalAgentLaunch({
+          ...config,
+          presetId: 'zcode',
+          env: { ZCODE_BIN: path.join(directory, 'missing-zcode.cjs') }
+        })
+      ).rejects.toMatchObject({
+        code: 'LOCAL_AGENT_HOST_REQUIRED'
+      })
+
+      if (process.platform !== 'win32') {
+        // POSIX bundled desktop zcode.cjs under ~/Applications/ZCode.app
+        inventory.isWin = false
+        const macBundle = path.join(
+          directory,
+          'sys.home',
+          'Applications',
+          'ZCode.app',
+          'Contents',
+          'Resources',
+          'glm',
+          'zcode.cjs'
+        )
+        await mkdir(path.dirname(macBundle), { recursive: true })
+        await writeFile(macBundle, '// zcode\n')
+        const viaMacBundle = await resolveLocalAgentLaunch({ ...config, presetId: 'zcode' })
+        expect(viaMacBundle.executable).toBe('/user/bin/zcode-acp')
+        expect(viaMacBundle.env.ZCODE_BIN).toBe(macBundle)
+      }
+
+      // Windows bundled desktop zcode.cjs under LOCALAPPDATA/Programs/ZCode
+      inventory.isWin = true
+      const winBundle = path.join(directory, 'localappdata', 'Programs', 'ZCode', 'resources', 'glm', 'zcode.cjs')
+      await mkdir(path.dirname(winBundle), { recursive: true })
+      await writeFile(winBundle, '// zcode\n')
+      const viaWinBundle = await resolveLocalAgentLaunch({
+        ...config,
+        presetId: 'zcode',
+        env: { LOCALAPPDATA: path.join(directory, 'localappdata') }
+      })
+      expect(viaWinBundle.executable).toBe('/user/bin/zcode-acp')
+    } finally {
+      statSpy.mockRestore()
     }
-
-    // Windows bundled desktop zcode.cjs under LOCALAPPDATA/Programs/ZCode
-    inventory.isWin = true
-    const winBundle = path.join(directory, 'localappdata', 'Programs', 'ZCode', 'resources', 'glm', 'zcode.cjs')
-    await mkdir(path.dirname(winBundle), { recursive: true })
-    await writeFile(winBundle, '// zcode\n')
-    const viaWinBundle = await resolveLocalAgentLaunch({
-      ...config,
-      presetId: 'zcode',
-      env: { LOCALAPPDATA: path.join(directory, 'localappdata') }
-    })
-    expect(viaWinBundle.executable).toBe('/user/bin/zcode-acp')
   })
 
   it('opens Amp login with only the native CLI installed', async () => {
     installSystemCommands('amp')
     const selected = { ...config, presetId: 'amp-acp' } as const
-    await openLocalAgentTerminal({ ...selected, login: true })
+    await openLocalAgentTerminal({ ...selected, login: { kind: 'default' } })
     expect(inventory.openTerminal).toHaveBeenCalledWith(
       expect.objectContaining({ executable: '/user/bin/amp', args: ['login'] })
     )
@@ -912,5 +935,133 @@ agent_servers:
     installSystemCommands('amp')
     const launched = await resolveLocalAgentLaunch({ ...config, presetId: 'amp-acp' })
     expect(launched.executable).toBe('/user/bin/amp-acp')
+  })
+
+  it('launches terminal-method login resolved through the runtime adapter', async () => {
+    acpAuth.resolveTerminalAuth.mockResolvedValueOnce({
+      executable: '/custom/acp-agent',
+      args: ['--acp', '--login', '--sso'],
+      env: {
+        PATH: '/usr/bin',
+        CUSTOM_BASE: 'base',
+        OVERRIDE_ME: 'from-method',
+        EXTRA_VAR: 'enabled'
+      },
+      usesCherryExecutionEnv: false
+    })
+    inventory.openTerminal.mockResolvedValueOnce({ success: true })
+
+    await openLocalAgentTerminal({
+      ...config,
+      presetId: undefined,
+      executableOverride: '/custom/acp-agent',
+      args: ['--acp'],
+      env: { CUSTOM_BASE: 'base', OVERRIDE_ME: 'from-base' },
+      login: { kind: 'terminal-method', methodId: 'terminal-login' }
+    })
+
+    expect(acpAuth.resolveTerminalAuth).toHaveBeenCalledWith(
+      expect.objectContaining({ executableOverride: '/custom/acp-agent' }),
+      'terminal-login'
+    )
+    expect(inventory.openTerminal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        executable: '/custom/acp-agent',
+        args: ['--acp', '--login', '--sso'],
+        env: {
+          PATH: '/usr/bin',
+          CUSTOM_BASE: 'base',
+          OVERRIDE_ME: 'from-method',
+          EXTRA_VAR: 'enabled'
+        },
+        usesCherryExecutionEnv: false
+      })
+    )
+  })
+
+  it('rejects non-terminal-auth runtimes on terminal-method login', async () => {
+    await expect(
+      openLocalAgentTerminal({ ...config, presetId: 'codex', login: { kind: 'terminal-method', methodId: 'login' } })
+    ).rejects.toThrow('This agent does not support terminal login')
+    expect(inventory.openTerminal).not.toHaveBeenCalled()
+  })
+
+  it('launches Qwen cli-option terminal auth with the selected --auth-type flag and rejects unknown options', async () => {
+    installSystemCommands('qwen')
+    inventory.openTerminal.mockResolvedValueOnce({ success: true })
+
+    await openLocalAgentTerminal({
+      ...config,
+      presetId: 'qwen',
+      login: { kind: 'cli-option', optionId: 'qwen-oauth' }
+    })
+    expect(inventory.openTerminal).toHaveBeenCalledWith(
+      expect.objectContaining({ executable: '/user/bin/qwen', args: ['--auth-type=qwen-oauth'] })
+    )
+
+    await expect(
+      openLocalAgentTerminal({
+        ...config,
+        presetId: 'qwen',
+        login: { kind: 'cli-option', optionId: 'non-existent' }
+      })
+    ).rejects.toThrow('does not support the requested terminal login option')
+  })
+
+  it('launches ZCode terminal setup options and preserves auto-resolved ZCODE_BIN', async () => {
+    installSystemCommands('zcode-acp')
+    const bundlePath = inventory.isWin
+      ? path.join(directory, 'localappdata', 'Programs', 'ZCode', 'resources', 'glm', 'zcode.cjs')
+      : path.join(directory, 'sys.home', 'Applications', 'ZCode.app', 'Contents', 'Resources', 'glm', 'zcode.cjs')
+    await mkdir(path.dirname(bundlePath), { recursive: true })
+    await writeFile(bundlePath, '// zcode\n')
+    const realStat = fs.stat.bind(fs)
+    const hiddenHostPaths = new Set([
+      '/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs',
+      '/opt/ZCode/resources/glm/zcode.cjs',
+      '/usr/share/zcode/resources/glm/zcode.cjs'
+    ])
+    const statSpy = vi.spyOn(fs, 'stat').mockImplementation(async (targetPath, ...rest) => {
+      if (typeof targetPath === 'string' && hiddenHostPaths.has(targetPath)) {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      }
+      return realStat(targetPath, ...rest)
+    })
+    try {
+      const zcodeEnv: Record<string, string> = inventory.isWin
+        ? { LOCALAPPDATA: path.join(directory, 'localappdata') }
+        : {}
+      inventory.openTerminal.mockResolvedValue({ success: true })
+
+      await openLocalAgentTerminal({
+        ...config,
+        presetId: 'zcode',
+        env: zcodeEnv,
+        login: { kind: 'cli-option', optionId: 'zcode-bigmodel-setup' }
+      })
+      expect(inventory.openTerminal).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          executable: '/user/bin/zcode-acp',
+          args: ['setup', '--provider', 'bigmodel'],
+          env: expect.objectContaining({ ZCODE_BIN: bundlePath })
+        })
+      )
+
+      await openLocalAgentTerminal({
+        ...config,
+        presetId: 'zcode',
+        env: zcodeEnv,
+        login: { kind: 'cli-option', optionId: 'zcode-zai-setup' }
+      })
+      expect(inventory.openTerminal).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          executable: '/user/bin/zcode-acp',
+          args: ['setup', '--provider', 'zai'],
+          env: expect.objectContaining({ ZCODE_BIN: bundlePath })
+        })
+      )
+    } finally {
+      statSpy.mockRestore()
+    }
   })
 })
