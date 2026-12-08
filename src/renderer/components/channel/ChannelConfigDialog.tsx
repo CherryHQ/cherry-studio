@@ -21,6 +21,8 @@ type ChannelConfigDialogProps = Omit<ChannelFormProps, 'channel'> & {
   open: boolean
   channel: ChannelData | null
   onClose: () => void
+  /** Handles Enter on the name input after blur commits name edits. */
+  onNameSubmit?: () => void
   /** Settings' Agent binding and workspace, between the name and the platform fields. */
   children?: ReactNode
   footer?: ReactNode
@@ -33,6 +35,7 @@ export function ChannelConfigDialog({
   open,
   channel,
   onClose,
+  onNameSubmit,
   children,
   footer,
   onRemove,
@@ -84,6 +87,16 @@ export function ChannelConfigDialog({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   onBlur={saveName}
+                  onKeyDown={
+                    onNameSubmit
+                      ? (e) => {
+                          if (e.key !== 'Enter' || e.repeat || e.nativeEvent.isComposing || e.keyCode === 229) return
+                          e.preventDefault()
+                          e.currentTarget.blur()
+                          onNameSubmit()
+                        }
+                      : undefined
+                  }
                   className="h-8 text-sm"
                 />
               </div>
