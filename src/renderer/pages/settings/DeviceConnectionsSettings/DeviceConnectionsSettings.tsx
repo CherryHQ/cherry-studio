@@ -304,7 +304,7 @@ const DeviceConnectionsSettings: FC = () => {
     !isCreatingInvitation
       ? JSON.stringify({
           ...(invitationRelay
-            ? { v: 4, endpoints: invitation.endpoints, relay: invitationRelay }
+            ? { v: 4, endpoints: [], relay: invitationRelay }
             : invitation.advertisedEndpoint
               ? { v: 3, endpoints: invitation.endpoints }
               : {
@@ -547,7 +547,7 @@ const DeviceConnectionsSettings: FC = () => {
             value={qrPayload}
             size={180}
             className="h-auto max-w-full"
-            level="M"
+            level="L"
             title={t('deviceConnections.pairing.title')}
           />
         ) : isCreatingInvitation ? (

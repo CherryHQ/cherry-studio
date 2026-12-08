@@ -262,6 +262,26 @@ describe('DeviceConnectionsSettings', () => {
     expect(screen.queryByRole('combobox', { name: enUS['deviceConnections.pairing.address'] })).not.toBeInTheDocument()
   })
 
+  it('omits LAN endpoints from the Relay v4 QR payload even when LAN is enabled', async () => {
+    const relay = { origin: 'https://cherry-studio-relay.cherryai.com', targetId: 'd'.repeat(64) }
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', {
+      status: 'connected',
+      endpoint: relay
+    })
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'official')
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', true)
+    invitationMock.mockResolvedValue({
+      ...createInvitation('relay-with-lan'),
+      relay
+    })
+    render(<DeviceConnectionsSettings />)
+    await userEvent.setup().click(screen.getByRole('button', { name: enUS['deviceConnections.pairing.title'] }))
+    const qr = await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
+    const payload = JSON.parse(qr.getAttribute('data-value')!)
+    expect(payload).toMatchObject({ v: 4, endpoints: [], relay })
+    expect(JSON.stringify(payload)).not.toContain('192.168.1.8')
+  })
+
   it('exits onboarding after signing in and connecting Cherry Relay', async () => {
     const officialRelay = { origin: 'https://cherry-studio-relay.cherryai.com', targetId: 'b'.repeat(64) }
     accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
