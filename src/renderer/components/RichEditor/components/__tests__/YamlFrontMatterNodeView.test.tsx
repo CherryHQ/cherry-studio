@@ -99,7 +99,7 @@ describe('YamlFrontMatterNodeView property actions', () => {
 
     const del = mocks.popupMenus[0].extraItems.find((item) => 'id' in item && item.id === 'delete')
     expect(del && 'onSelect' in del).toBe(true)
-    if (del && 'onSelect' in del) void del.onSelect?.()
+    if (del && 'onSelect' in del) del.onSelect?.()
 
     expect(updateAttributes).toHaveBeenCalledTimes(1)
     const next = updateAttributes.mock.calls[0][0].content as string
