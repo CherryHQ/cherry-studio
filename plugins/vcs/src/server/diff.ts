@@ -8,6 +8,7 @@ import { type Git, GitCommandError } from './git'
 import { readPorcelainStatus } from './status'
 
 const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null'
+const EMPTY_TREE_OID = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 const MAX_PATCH_BYTES = 512 * 1024
 const MAX_UNTRACKED_STAT_BYTES = 5 * 1024 * 1024
 const MAX_UNTRACKED_SUMMARY_STATS = 200
@@ -83,7 +84,7 @@ async function resolveRevision(
     case 'working':
       return (await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, signal }))
         ? { subcommand: 'diff', args: ['HEAD'], includesUntracked: true }
-        : { subcommand: 'diff', args: ['--cached'], includesUntracked: true }
+        : { subcommand: 'diff', args: [EMPTY_TREE_OID], includesUntracked: true }
     case 'staged':
       return { subcommand: 'diff', args: ['--cached'], includesUntracked: false }
     case 'unstaged':

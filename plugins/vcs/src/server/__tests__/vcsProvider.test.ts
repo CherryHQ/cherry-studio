@@ -345,4 +345,99 @@ describe('createGitVcsProvider', () => {
     expect(created.head).toEqual({ kind: 'branch', name: 'feat/wt-link' })
     await provider.worktree.remove(repo, created.path)
   })
+
+  it('skips untracked files on unstage and handles unstage/discard before the first commit', async () => {
+    // Unstaging an untracked file alongside committing a tracked edit must succeed cleanly
+    await writeFile(path.join(repo, 'a.txt'), 'a1\na2\na3\n')
+    await writeFile(path.join(repo, 'untracked.txt'), 'draft\n')
+    await provider.unstage(repo, ['untracked.txt'])
+    await provider.stage(repo, ['a.txt'])
+    const { sha } = await provider.commit(repo, { message: 'feat: commit tracked only', paths: ['a.txt'] })
+    expect(sh(repo, 'show', '--name-only', '--format=', sha).split('\n')).toEqual(['a.txt'])
+    expect(await provider.getStatus(repo)).toMatchObject({ dirtyCount: 1, untrackedCount: 1 })
+
+    // Before first commit (unborn HEAD): unstage and discard staged additions (including re-edited AM files)
+    const unborn = path.join(tmp, 'unborn')
+    await mkdir(unborn)
+    sh(unborn, 'init', '-b', 'main')
+    await writeFile(path.join(unborn, 'first.txt'), 'v1\n')
+    await provider.stage(unborn, ['first.txt'])
+    await writeFile(path.join(unborn, 'first.txt'), 'v2\n')
+    await provider.unstage(unborn, ['first.txt', 'never-staged.txt'])
+    expect(await provider.getStatus(unborn)).toMatchObject({
+      dirtyCount: 1,
+      stagedCount: 0,
+      untrackedCount: 1
+    })
+
+    await writeFile(path.join(unborn, 'discard-me.txt'), 'bye\n')
+    await provider.stage(unborn, ['discard-me.txt'])
+    await provider.discard(unborn, ['discard-me.txt'])
+    expect(await provider.getStatus(unborn)).toMatchObject({ dirtyCount: 1, stagedCount: 0, untrackedCount: 1 })
+    expect(sh(unborn, 'ls-files')).toBe('')
+  })
+
+  it('unstages both sides of a rename, excludes it from selective commit, and restores on discard', async () => {
+    sh(repo, 'mv', 'a.txt', 'renamed-a.txt')
+    await writeFile(path.join(repo, 'c.txt'), 'c1\n')
+
+    await provider.unstage(repo, ['renamed-a.txt', 'a.txt'])
+    expect(await provider.getStatus(repo)).toMatchObject({ stagedCount: 0 })
+    await provider.stage(repo, ['c.txt'])
+    const { sha } = await provider.commit(repo, { message: 'feat: add c only', paths: ['c.txt'] })
+
+    expect(sh(repo, 'show', '--name-only', '--format=', sha).split('\n')).toEqual(['c.txt'])
+    expect(sh(repo, 'cat-file', '-p', `${sha}:a.txt`)).toBe('a1\na2')
+
+    // Re-stage rename and discard it: original file is restored and renamed target is removed
+    await provider.stage(repo, ['renamed-a.txt', 'a.txt'])
+    await provider.discard(repo, ['renamed-a.txt'])
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('a1\na2\n')
+    await expect(readFile(path.join(repo, 'renamed-a.txt'), 'utf8')).rejects.toThrow()
+    expect(await provider.getStatus(repo)).toMatchObject({ dirtyCount: 0 })
+  })
+
+  it('does not leak hidden staged edits when committing selected paths', async () => {
+    await writeFile(path.join(repo, 'hidden.ts'), 'staged-only\n')
+    await writeFile(path.join(repo, 'other.ts'), 'o1\n')
+    await provider.stage(repo, ['hidden.ts', 'other.ts'])
+    await provider.commit(repo, { message: 'chore: add ts files' })
+
+    // Stage an edit to hidden.ts, then restore its working copy to HEAD (invisible in working diff)
+    await writeFile(path.join(repo, 'hidden.ts'), 'hidden-staged-edit\n')
+    await provider.stage(repo, ['hidden.ts'])
+    await writeFile(path.join(repo, 'hidden.ts'), 'staged-only\n')
+
+    await writeFile(path.join(repo, 'other.ts'), 'o2\n')
+    await provider.stage(repo, ['other.ts'])
+    const { sha } = await provider.commit(repo, { message: 'fix: update other', paths: ['other.ts'] })
+
+    expect(sh(repo, 'show', '--name-only', '--format=', sha).split('\n')).toEqual(['other.ts'])
+    expect(sh(repo, 'show', `${sha}:hidden.ts`)).toBe('staged-only')
+    // Hidden staged edit remains intact in the index
+    expect(sh(repo, 'show', ':hidden.ts')).toBe('hidden-staged-edit')
+  })
+
+  it('shows working copy content in working diff before the first commit when a staged file is edited', async () => {
+    const unborn = path.join(tmp, 'unborn-diff')
+    await mkdir(unborn)
+    sh(unborn, 'init', '-b', 'main')
+
+    await writeFile(path.join(unborn, 'draft.ts'), 'staged-line\n')
+    await provider.stage(unborn, ['draft.ts'])
+    await writeFile(path.join(unborn, 'draft.ts'), 'newer-working-line\n')
+
+    const workingSummary = await provider.getDiffSummary(unborn, { kind: 'working' })
+    expect(workingSummary).toEqual([
+      { path: 'draft.ts', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false }
+    ])
+
+    const workingDiff = await provider.getFileDiff(unborn, { kind: 'working' }, 'draft.ts')
+    expect(workingDiff.patch).toContain('+newer-working-line')
+    expect(workingDiff.patch).not.toContain('+staged-line')
+
+    const stagedDiff = await provider.getFileDiff(unborn, { kind: 'staged' }, 'draft.ts')
+    expect(stagedDiff.patch).toContain('+staged-line')
+    expect(stagedDiff.patch).not.toContain('+newer-working-line')
+  })
 })

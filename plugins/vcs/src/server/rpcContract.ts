@@ -141,7 +141,13 @@ export const vcsRpcContract = {
     unstage: oc.input(WorkspacePathInput.extend({ paths: z.array(z.string()) })).output(OkOutput),
     discard: oc.input(WorkspacePathInput.extend({ paths: z.array(z.string()) })).output(OkOutput),
     commit: oc
-      .input(WorkspacePathInput.extend({ message: z.string(), amend: z.boolean().optional() }))
+      .input(
+        WorkspacePathInput.extend({
+          message: z.string(),
+          amend: z.boolean().optional(),
+          paths: z.array(z.string().min(1)).optional()
+        })
+      )
       .output(z.object({ sha: z.string() })),
     push: oc
       .input(
