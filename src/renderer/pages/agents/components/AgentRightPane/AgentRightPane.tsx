@@ -1841,6 +1841,7 @@ function AgentDetailsContent() {
           key={JSON.stringify([meta.agentId, meta.subscriptionUsageRevision])}
           agentId={meta.agentId}
           sessionId={sessionId}
+          cacheKey={meta.subscriptionUsageRevision}
         />
       )}
     </div>

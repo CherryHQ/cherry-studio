@@ -1,6 +1,7 @@
 import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
 import { Button, Progress, Tooltip } from '@cherrystudio/ui'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
@@ -9,73 +10,81 @@ import type { OutputFor } from '@shared/ipc/types'
 
 type SubscriptionUsage = OutputFor<'ai.local_agents.subscription_usage'>
 
-const cachedUsageByAgent = new Map<string, SubscriptionUsage>()
-
-export function resetAgentSubscriptionUsageCacheForTest() {
-  cachedUsageByAgent.clear()
-}
-
-export function AgentSubscriptionUsage({ agentId, sessionId }: { agentId: string; sessionId?: string }) {
+export function AgentSubscriptionUsage({
+  agentId,
+  sessionId,
+  cacheKey
+}: {
+  agentId: string
+  sessionId?: string
+  cacheKey?: string
+}) {
   const { t, i18n } = useTranslation()
   const titleId = useId()
-  const [state, setState] = useState<{ agentId: string; usage?: SubscriptionUsage }>(() => ({
-    agentId,
-    usage: cachedUsageByAgent.get(agentId)
-  }))
+  const sessionIdRef = useRef(sessionId)
+  sessionIdRef.current = sessionId
+  const lastSessionIdRef = useRef(sessionId)
   const [refreshing, setRefreshing] = useState(false)
-  const requestSeqRef = useRef(0)
-  const usage = state.agentId === agentId ? state.usage : cachedUsageByAgent.get(agentId)
+  const manualRefreshingRef = useRef(false)
 
-  const requestUsage = useCallback(
-    (force: boolean) => {
-      const seq = ++requestSeqRef.current
-      void ipcApi
-        .request('ai.local_agents.subscription_usage', {
-          agentId,
-          ...(sessionId && { sessionId }),
-          ...(force && { force: true })
-        })
-        .then(
-          (result) => {
-            if (requestSeqRef.current !== seq) return
-            // A background revalidation that times out reports unavailable; keep the last quota.
-            if (force || result.status !== 'unavailable' || cachedUsageByAgent.get(agentId)?.status !== 'available') {
-              cachedUsageByAgent.set(agentId, result)
-              setState({ agentId, usage: result })
-            }
-            if (force) setRefreshing(false)
-          },
-          () => {
-            if (requestSeqRef.current !== seq) return
-            if (force || !cachedUsageByAgent.has(agentId)) {
-              setState({ agentId, usage: { status: 'unavailable' } })
-            }
-            if (force) setRefreshing(false)
-          }
-        )
-    },
-    [agentId, sessionId]
+  const { data, error, isValidating, mutate } = useSWR<SubscriptionUsage>(
+    ['local-agent/subscription-usage', agentId, cacheKey ?? ''],
+    () =>
+      ipcApi.request('ai.local_agents.subscription_usage', {
+        agentId,
+        ...(sessionIdRef.current && { sessionId: sessionIdRef.current })
+      }),
+    {
+      revalidateOnMount: true,
+      revalidateOnFocus: !refreshing,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+      dedupingInterval: 0
+    }
   )
+
+  // Revalidate when switching sessions that share the same agent route without remounting.
+  useEffect(() => {
+    if (lastSessionIdRef.current === sessionId) return
+    lastSessionIdRef.current = sessionId
+    void mutate()
+  }, [mutate, sessionId])
 
   useIpcOn('ai.local_agents.subscription_usage_updated', (payload) => {
     if (payload.agentId !== agentId) return
-    requestSeqRef.current += 1
-    cachedUsageByAgent.set(payload.agentId, payload.usage)
-    setState({ agentId: payload.agentId, usage: payload.usage })
-    setRefreshing(false)
+    if (payload.usage.status === 'unsupported') {
+      void mutate(payload.usage, { revalidate: false })
+      return
+    }
+    // Revalidate the visible session's own route instead of overwriting with another session's payload.
+    if (isValidating || manualRefreshingRef.current) return
+    void mutate()
   })
 
-  useEffect(() => {
-    requestUsage(false)
-    const handleFocus = () => requestUsage(false)
-    window.addEventListener('focus', handleFocus)
-    return () => {
-      window.removeEventListener('focus', handleFocus)
-      requestSeqRef.current += 1
+  const handleRefresh = useCallback(() => {
+    if (manualRefreshingRef.current) return
+    manualRefreshingRef.current = true
+    setRefreshing(true)
+    void mutate(
+      async () => {
+        try {
+          return await ipcApi.request('ai.local_agents.subscription_usage', {
+            agentId,
+            ...(sessionIdRef.current && { sessionId: sessionIdRef.current }),
+            force: true
+          })
+        } catch {
+          return { status: 'unavailable' as const }
+        }
+      },
+      { revalidate: false, throwOnError: false }
+    ).finally(() => {
+      manualRefreshingRef.current = false
       setRefreshing(false)
-    }
-  }, [requestUsage])
+    })
+  }, [agentId, mutate])
 
+  const usage: SubscriptionUsage | undefined = data ?? (error ? { status: 'unavailable' } : undefined)
   if (!usage || usage.status === 'unsupported') return null
 
   const percent = new Intl.NumberFormat(i18n.resolvedLanguage, { maximumFractionDigits: 1 })
@@ -102,10 +111,7 @@ export function AgentSubscriptionUsage({ agentId, sessionId }: { agentId: string
             aria-label={refreshLabel}
             className="text-muted-foreground"
             disabled={refreshing}
-            onClick={() => {
-              setRefreshing(true)
-              requestUsage(true)
-            }}>
+            onClick={handleRefresh}>
             <RefreshCw className="size-3.5" strokeWidth={1.5} />
           </Button>
         </Tooltip>
