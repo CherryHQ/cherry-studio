@@ -95,6 +95,64 @@ function signFileWithRetry(options) {
 }
 
 const CACHEABLE_SIGN_EXTENSIONS = new Set(['.node', '.dll', '.exe'])
+const UPSTREAM_SIGNED_SKIP_EXTENSIONS = new Set(['.exe', '.dll'])
+
+async function hasEmbeddedPeSignature(filePath) {
+  const handle = await open(filePath, 'r')
+  try {
+    const header = Buffer.alloc(64)
+    const { bytesRead } = await handle.read(header, 0, header.length, 0)
+    if (bytesRead !== header.length) return false
+
+    const { size } = await handle.stat()
+    const peOffset = header.readUInt32LE(0x3c)
+    if (peOffset < 64 || peOffset > size - 24) return false
+
+    const peHeader = Buffer.alloc(24)
+    const { bytesRead: peBytesRead } = await handle.read(peHeader, 0, peHeader.length, peOffset)
+    if (peBytesRead !== peHeader.length || peHeader.readUInt32LE(0) !== 0x00004550) return false
+
+    const sizeOfOptionalHeader = peHeader.readUInt16LE(20)
+    const optOffset = peOffset + 24
+    if (sizeOfOptionalHeader < 136 || optOffset + 2 > size) return false
+
+    const optHeader = Buffer.alloc(Math.min(sizeOfOptionalHeader, 152))
+    const { bytesRead: optBytesRead } = await handle.read(optHeader, 0, optHeader.length, optOffset)
+    if (optBytesRead < 2) return false
+
+    const magic = optHeader.readUInt16LE(0)
+    const offsets =
+      magic === 0x010b
+        ? { numRvaOffset: 92, secDirOffset: 128, requiredSize: 136 }
+        : magic === 0x020b
+          ? { numRvaOffset: 108, secDirOffset: 144, requiredSize: 152 }
+          : null
+    if (!offsets || optBytesRead < offsets.requiredSize) return false
+    if (optHeader.readUInt32LE(offsets.numRvaOffset) <= 4) return false
+
+    // IMAGE_DIRECTORY_ENTRY_SECURITY stores a file offset (not an RVA) and byte size.
+    const securityOffset = optHeader.readUInt32LE(offsets.secDirOffset)
+    const securitySize = optHeader.readUInt32LE(offsets.secDirOffset + 4)
+    return securityOffset > 0 && securitySize > 0 && securityOffset + securitySize <= size
+  } finally {
+    await handle.close()
+  }
+}
+
+async function hasValidUpstreamSignature(filePath) {
+  if (!UPSTREAM_SIGNED_SKIP_EXTENSIONS.has(extname(filePath).toLowerCase())) return false
+  if (!filePath.split(/[\\/]/).includes('node_modules')) return false
+  if (!(await hasEmbeddedPeSignature(filePath))) return false
+
+  try {
+    // Verify trust locally via Windows Authenticode policy instead of trusting raw PE flags.
+    execSync(`signtool verify /pa /q "${filePath}"`, { stdio: 'pipe' })
+    return true
+  } catch {
+    console.warn(`Existing Authenticode signature is untrusted or invalid, re-signing: ${filePath}`)
+    return false
+  }
+}
 
 async function getSignedBinaryCachePath({ filePath, certPath, csp, keyContainer }) {
   const cacheDir = process.env.CHERRY_WIN_SIGN_CACHE_DIR?.trim()
@@ -129,6 +187,11 @@ exports.default = async function (configuration) {
 
         if (!certPath || !keyContainer || !csp) {
           throw new Error('CHERRY_CERT_PATH, CHERRY_CERT_KEY or CHERRY_CERT_CSP is not set')
+        }
+
+        if (await hasValidUpstreamSignature(path)) {
+          console.log('Skipping Windows signing for already-signed dependency:', path)
+          return
         }
 
         const cachedPath = await getSignedBinaryCachePath({ filePath: path, certPath, csp, keyContainer })

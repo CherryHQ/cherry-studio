@@ -24,6 +24,36 @@ function fixture(platform: string, name = 'node_modules/example/native.node'): s
   return file
 }
 
+function signedFixture(name: string, options: { pe32?: boolean } = {}): string {
+  const file = path.join(directory, name)
+  mkdirSync(path.dirname(file), { recursive: true })
+  const base = readFileSync(path.join(prebuilds, 'win32-x64', 'selection-hook.node'))
+  const certPayload = Buffer.alloc(24, 0xab)
+
+  if (options.pe32) {
+    const buf = Buffer.alloc(312)
+    base.copy(buf, 0, 0, 64)
+    buf.writeUInt32LE(64, 0x3c)
+    buf.writeUInt32LE(0x00004550, 64)
+    buf.writeUInt16LE(224, 64 + 20)
+    buf.writeUInt16LE(0x010b, 64 + 24)
+    buf.writeUInt32LE(16, 64 + 24 + 92)
+    buf.writeUInt32LE(buf.length, 64 + 24 + 128)
+    buf.writeUInt32LE(certPayload.length, 64 + 24 + 132)
+    writeFileSync(file, Buffer.concat([buf, certPayload]))
+    return file
+  }
+
+  const raw = Buffer.from(base)
+  const peOffset = raw.readUInt32LE(0x3c)
+  const optOffset = peOffset + 24
+  expect(raw.readUInt16LE(optOffset)).toBe(0x020b)
+  raw.writeUInt32LE(raw.length, optOffset + 144)
+  raw.writeUInt32LE(certPayload.length, optOffset + 148)
+  writeFileSync(file, Buffer.concat([raw, certPayload]))
+  return file
+}
+
 beforeEach(() => {
   directory = mkdtempSync(path.join(os.tmpdir(), 'cherry-win-sign-'))
   vi.stubEnv('WIN_SIGN', 'true')
@@ -228,4 +258,85 @@ describe('Windows signing format policy', () => {
     await sign({ path: appExe })
     expect(execSync).toHaveBeenCalledTimes(3)
   })
+
+  it.each([
+    { name: 'node_modules/ripgrep/bin/rg.exe', pe32: false },
+    { name: 'node_modules/example/vcruntime140.dll', pe32: false },
+    { name: 'node_modules/legacy/helper32.dll', pe32: true }
+  ])('skips verified upstream-signed third-party binary $name', async ({ name, pe32 }) => {
+    const commands: string[] = []
+    execSync.mockImplementation((command: string) => {
+      commands.push(command)
+      return Buffer.alloc(0)
+    })
+
+    const file = signedFixture(name, { pe32 })
+    const before = readFileSync(file)
+    await expect(sign({ path: file })).resolves.toBeUndefined()
+
+    expect(commands).toEqual([`signtool verify /pa /q "${file}"`])
+    expect(existsSync(`${file}.signed`)).toBe(false)
+    expect(readFileSync(file)).toEqual(before)
+  })
+
+  it('re-signs node_modules dll when upstream Authenticode verification fails', async () => {
+    const commands: string[] = []
+    execSync.mockImplementation((command: string) => {
+      commands.push(command)
+      if (command.startsWith('signtool verify')) {
+        throw new Error('SignTool Error: A certificate chain processed, but terminated in a root certificate')
+      }
+      const file = command.match(/"([^"]+)"$/)?.[1]
+      if (!file) throw new Error('Missing signing target')
+      writeFileSync(`${file}.signed`, readFileSync(file))
+      return Buffer.alloc(0)
+    })
+
+    const file = signedFixture('node_modules/example/untrusted.dll')
+    await expect(sign({ path: file })).resolves.toBeUndefined()
+
+    expect(commands[0]).toBe(`signtool verify /pa /q "${file}"`)
+    expect(commands[1]).toContain('signtool sign')
+    expect(existsSync(`${file}.signed`)).toBe(true)
+  })
+
+  it('does not invoke signtool verify for unsigned node_modules dll or exe', async () => {
+    const commands: string[] = []
+    execSync.mockImplementation((command: string) => {
+      commands.push(command)
+      const file = command.match(/"([^"]+)"$/)?.[1]
+      if (!file) throw new Error('Missing signing target')
+      writeFileSync(`${file}.signed`, readFileSync(file))
+      return Buffer.alloc(0)
+    })
+
+    for (const name of ['node_modules/example/unsigned.dll', 'node_modules/example/unsigned.exe']) {
+      commands.length = 0
+      const file = fixture('win32-x64', name)
+      await sign({ path: file })
+      expect(commands).toHaveLength(1)
+      expect(commands[0]).toContain('signtool sign')
+    }
+  })
+
+  it.each(['app.exe', 'resources/helper.exe', 'node_modules/example/native.node'])(
+    'always signs %s even when an embedded PE signature is present',
+    async (name) => {
+      const commands: string[] = []
+      execSync.mockImplementation((command: string) => {
+        commands.push(command)
+        const file = command.match(/"([^"]+)"$/)?.[1]
+        if (!file) throw new Error('Missing signing target')
+        writeFileSync(`${file}.signed`, readFileSync(file))
+        return Buffer.alloc(0)
+      })
+
+      const file = signedFixture(name)
+      await sign({ path: file })
+
+      expect(commands).toHaveLength(1)
+      expect(commands[0]).toContain('signtool sign')
+      expect(existsSync(`${file}.signed`)).toBe(true)
+    }
+  )
 })
