@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-07-native-browser-apis-and-browser-use.md
+2026-12-07-native-browser-apis-and-browser-use.md: 5103b29256d4bd6b98886b8432e58226494c7cea
+2026-12-07-native-browser-apis-and-browser-use.zh.md: fc2c790113b3ab261f6dcbf6aba9cb24e3fc0036
