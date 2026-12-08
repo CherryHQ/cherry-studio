@@ -829,6 +829,9 @@
             "type": "openai-chat"
           }
         },
+        "openai-embeddings": {
+          "adapterFamily": "newapi"
+        },
         "openai-image-edit": {
           "adapterFamily": "newapi"
         },
@@ -3001,5 +3004,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "cfc0462382e4c65d"
 }

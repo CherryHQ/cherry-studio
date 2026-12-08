@@ -13,6 +13,8 @@ import { generateImage, generateText, modelMessageSchema, NoImageGeneratedError,
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
+import type * as AiCoreModule from '@cherrystudio/ai-core'
+import { readProviderRegistry } from '@cherrystudio/provider-registry/node'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { t } from '@main/i18n'
 import type * as ImageDownloadModule from '@main/utils/downloadAsBase64'
@@ -24,6 +26,7 @@ import type * as ImageTransportRegistryModule from '../provider/custom/imageTran
 import type * as ListModelsModule from '../provider/listModels'
 import type { createRetryableWrap } from '../runtime/aiSdk/retry/createRetryableWrap'
 import type { readRetryPolicy } from '../runtime/aiSdk/retry/retryPolicy'
+import type { AppProviderSettingsMap } from '../types'
 import type { AiStreamRequest } from '../types/requests'
 import type * as CustomFetchModule from '../utils/customFetch'
 import { makeModel } from './fixtures/model'
@@ -439,6 +442,9 @@ describe('AiService', () => {
         throw new Error(`Unexpected service: ${name}`)
       })
       mockProviderGetByProviderId.mockReturnValue(makeProvider())
+      if (modality === 'embedding') {
+        mockModelGetByKey.mockReturnValue(makeModel({ name: 'Test Model', capabilities: [MODEL_CAPABILITY.EMBEDDING] }))
+      }
       const { customFetch } = await import('../utils/customFetch')
       vi.mocked(customFetch).mockResolvedValue(new Response(null, { status: 204 }))
       const sdkRequest = async (_providerId: string, settings: { fetch: FetchFunction }) => {
@@ -1755,56 +1761,120 @@ describe('AiService', () => {
     })
   })
 
-  it.each([
-    ['dedicated base URL', 'https://embedding.fixture.invalid/v1'],
-    ['shared base URL', undefined]
-  ] as const)('uses the declared embeddings route when Responses is listed first (%s)', async (_, embeddingBaseUrl) => {
-    const sharedBaseUrl = 'https://chat.fixture.invalid/v1'
-    const expectedUrl = `${embeddingBaseUrl ?? sharedBaseUrl}/embeddings`
-    const provider = makeProvider({
-      id: 'fixture',
-      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
-      endpointConfigs: {
-        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: sharedBaseUrl },
-        ...(embeddingBaseUrl && { [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]: { baseUrl: embeddingBaseUrl } })
-      }
+  describe('embedding HTTP routing', () => {
+    beforeEach(async () => {
+      mockApplicationGet.mockImplementation(
+        (name: keyof typeof defaultServiceInstances) => defaultServiceInstances[name]
+      )
+      const { embedMany } = await vi.importActual<typeof AiCoreModule>('@cherrystudio/ai-core')
+      mockEmbedMany.mockImplementation(
+        (...[providerId, settings, params]: Parameters<typeof embedMany<AppProviderSettingsMap>>) =>
+          embedMany<AppProviderSettingsMap>(providerId, settings, { ...params, onProviderCallStart: undefined })
+      )
     })
-    const model = makeModel({
-      id: 'fixture::dual-mode-model',
-      providerId: provider.id,
-      apiModelId: 'dual-mode-model',
-      capabilities: [MODEL_CAPABILITY.EMBEDDING],
-      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
-    })
-    mockModelGetByKey.mockReturnValue(model)
-    mockProviderGetByProviderId.mockReturnValue(provider)
-    const { customFetch } = await import('../utils/customFetch')
-    vi.mocked(customFetch).mockImplementationOnce(async (input) =>
-      String(input) === expectedUrl
-        ? Response.json({ data: [{ embedding: [0.2, 0.3] }], usage: { prompt_tokens: 3 } })
-        : Response.json({ error: { message: 'Route not found' } }, { status: 404 })
-    )
-    mockEmbedMany.mockImplementationOnce(
-      async (
-        providerId: string,
-        settings: Parameters<typeof createOpenAICompatible>[0],
-        { model, values }: { model: string; values: string[] }
-      ) => {
-        expect(providerId).toBe('openai-compatible')
-        return createOpenAICompatible(settings).embeddingModel(model).doEmbed({ values })
-      }
-    )
 
-    await mockApplicationGet.withImplementation(
-      (name: string) => (name === 'PreferenceService' ? defaultServiceInstances.PreferenceService : undefined),
-      async () => {
-        const result = await createService().embedMany({ uniqueModelId: model.id, values: ['knowledge query'] })
-        expect(result.embeddings).toEqual([[0.2, 0.3]])
-      }
-    )
-    const [url, request] = vi.mocked(customFetch).mock.lastCall!
-    expect(String(url)).toBe(expectedUrl)
-    expect(JSON.parse(request?.body as string)).toMatchObject({ model: 'dual-mode-model', input: ['knowledge query'] })
+    afterEach(() => {
+      mockEmbedMany.mockReset()
+    })
+
+    it.each([
+      { name: 'dedicated base URL', dedicatedHost: 'https://embedding.fixture.invalid/v1' },
+      { name: 'shared base URL' },
+      { name: 'legacy model without endpoint metadata', legacy: true },
+      { name: 'New API with a bare shared host', newApi: true },
+      { name: 'New API with legacy model metadata', newApi: true, legacy: true }
+    ])('posts to the embeddings route with $name', async ({ dedicatedHost, legacy, newApi }) => {
+      const sharedHost = 'https://gateway.fixture.invalid'
+      const preset = newApi
+        ? readProviderRegistry('packages/provider-registry/data/providers.json').providers.find(
+            ({ id }) => id === 'new-api'
+          )
+        : undefined
+      const provider = makeProvider({
+        id: 'fixture',
+        presetProviderId: preset?.id,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          ...preset?.endpointConfigs,
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+            ...preset?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_RESPONSES],
+            baseUrl: sharedHost
+          },
+          ...(dedicatedHost && { [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]: { baseUrl: dedicatedHost } })
+        }
+      })
+      const model = makeModel({
+        id: 'fixture::vector-model',
+        providerId: provider.id,
+        apiModelId: 'vector-model',
+        capabilities: legacy ? [MODEL_CAPABILITY.EMBEDDING] : [],
+        endpointTypes: legacy ? undefined : [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+      })
+      mockModelGetByKey.mockReturnValue(model)
+      mockProviderGetByProviderId.mockReturnValue(provider)
+      const { customFetch } = await import('../utils/customFetch')
+      const expectedUrl = `${dedicatedHost ?? `${sharedHost}/v1`}/embeddings`
+      vi.mocked(customFetch).mockImplementationOnce(async (input) =>
+        String(input) === expectedUrl
+          ? Response.json({ data: [{ embedding: [0.2, 0.3] }], usage: { prompt_tokens: 3 } })
+          : Response.json({ error: { message: 'Route not found' } }, { status: 404 })
+      )
+
+      const result = await createService().embedMany({ uniqueModelId: model.id, values: ['knowledge query'] })
+
+      expect(result.embeddings).toEqual([[0.2, 0.3]])
+      const [url, request] = vi.mocked(customFetch).mock.lastCall!
+      expect(String(url)).toBe(expectedUrl)
+      expect(request?.method).toBe('POST')
+      expect(JSON.parse(String(request?.body))).toMatchObject({ model: 'vector-model', input: ['knowledge query'] })
+    })
+
+    it('adds model and provider context to a 404 from the embedding route', async () => {
+      const provider = makeProvider({
+        id: 'fixture',
+        name: 'Test Gateway',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://gateway.fixture.invalid' }
+        }
+      })
+      const model = makeModel({
+        id: 'fixture::vector-model',
+        name: 'Vector Model',
+        providerId: provider.id,
+        capabilities: [MODEL_CAPABILITY.EMBEDDING]
+      })
+      mockModelGetByKey.mockReturnValue(model)
+      mockProviderGetByProviderId.mockReturnValue(provider)
+      const { customFetch } = await import('../utils/customFetch')
+      vi.mocked(customFetch).mockResolvedValueOnce(
+        Response.json({ error: { message: 'Route not found' } }, { status: 404 })
+      )
+
+      await expect(createService().embedMany({ uniqueModelId: model.id, values: ['query'] })).rejects.toMatchObject({
+        message: expect.stringMatching(/Vector Model.*Test Gateway/),
+        cause: { statusCode: 404 }
+      })
+      expect(String(vi.mocked(customFetch).mock.lastCall?.[0])).toBe('https://gateway.fixture.invalid/v1/embeddings')
+    })
+
+    it('names the unsupported model and provider before sending any request', async () => {
+      const provider = makeProvider({
+        id: 'fixture',
+        name: 'Test Gateway',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://gateway.fixture.invalid' } }
+      })
+      const model = makeModel({ id: 'fixture::chat-model', name: 'Chat Only', providerId: provider.id })
+      mockModelGetByKey.mockReturnValue(model)
+      mockProviderGetByProviderId.mockReturnValue(provider)
+      const { customFetch } = await import('../utils/customFetch')
+
+      await expect(createService().embedMany({ uniqueModelId: model.id, values: ['query'] })).rejects.toThrow(
+        /Chat Only.*Test Gateway/
+      )
+      expect(customFetch).not.toHaveBeenCalled()
+    })
   })
 
   // `embedMany`'s usage-record write had zero coverage before this: neither the payload

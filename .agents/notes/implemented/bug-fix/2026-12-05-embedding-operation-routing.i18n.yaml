@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-embedding-operation-routing.md
+2026-12-05-embedding-operation-routing.md: 6943ab66feb82065c1eb3f4a580926b7b1f38973
+2026-12-05-embedding-operation-routing.zh.md: 4e6dc1509d5b249e56b982b8e6c33786d2a84689

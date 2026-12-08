@@ -3,12 +3,14 @@ import { isDeepStrictEqual } from 'node:util'
 
 import type { CreateMessageRequestParamsBase, CreateMessageResult } from '@modelcontextprotocol/client'
 import {
+  APICallError,
   type EmbeddingModelUsage,
   type FinishReason,
   isToolUIPart,
   type LanguageModelUsage,
   type ModelMessage,
-  NoImageGeneratedError
+  NoImageGeneratedError,
+  NoSuchModelError
 } from 'ai'
 
 import { application } from '@application'
@@ -178,6 +180,10 @@ function bareModelKey(apiModelId: string | undefined): string {
   const id = apiModelId ?? ''
   const afterSlash = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
   return afterSlash.toLowerCase()
+}
+
+function createEmbeddingUnavailableError(provider: Provider, model: Model, cause?: unknown): Error {
+  return new Error(t('chat.embedding.unavailable', { model: model.name, provider: provider.name }), { cause })
 }
 
 function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSnapshot | undefined {
@@ -1518,7 +1524,15 @@ export class AiService extends BaseService {
         onProviderCallStart: () => createProviderCallHandler(usageContext()),
         ...(signal ? { abortSignal: signal } : {})
       })
-    )
+    ).catch((error: unknown) => {
+      if (
+        (NoSuchModelError.isInstance(error) && error.modelType === 'embeddingModel') ||
+        (APICallError.isInstance(error) && error.statusCode === 404)
+      ) {
+        throw createEmbeddingUnavailableError(provider, model, error)
+      }
+      throw error
+    })
 
     return { embeddings: result.embeddings, usage: result.usage }
   }
@@ -1805,13 +1819,11 @@ export class AiService extends BaseService {
   /** Transport resolution shared by every modality: provider, model, credential, wire model id. */
   private async resolveTransportFor(request: AsInProcess<AiRequest>, modality?: 'embedding') {
     const { provider, model, assistant } = this.getProviderAndModel(request)
-    const resolveEndpoint = modality === 'embedding' ? resolveEmbeddingEndpoint : resolveEffectiveEndpoint
-    const { sdkConfig, credentialReceipt } = await resolveSdkConfig(
-      provider,
-      model,
-      resolveEndpoint(provider, model),
-      request.apiKeyOverride
-    )
+    const endpoint =
+      modality === 'embedding' ? resolveEmbeddingEndpoint(provider, model) : resolveEffectiveEndpoint(provider, model)
+    if (!endpoint) throw createEmbeddingUnavailableError(provider, model)
+
+    const { sdkConfig, credentialReceipt } = await resolveSdkConfig(provider, model, endpoint, request.apiKeyOverride)
     applyHttpTrace(sdkConfig.providerSettings, { modelName: model.name ?? model.id })
     return { provider, model, assistant, sdkConfig, credentialReceipt }
   }

@@ -121,6 +121,7 @@
   "backup.restore.retry": "Die Sicherung wurde nicht wiederhergestellt. Ihre bisherigen Daten wurden beibehalten. Bitte versuchen Sie die Wiederherstellung erneut.",
   "chat.cherryai.sign_in_required": "Melde dich bei Cherry AI an, um dieses Modell zu nutzen",
   "chat.conversation.new": "Neuer Chat",
+  "chat.embedding.unavailable": "{{model}} bei {{provider}} kann keine Embeddings erzeugen. Prüfe die Embedding-Konfiguration des Anbieters oder wähle ein anderes Embedding-Modell.",
   "code.cli_config.invalid_model_list": "{{field}} in der Konfiguration von {{tool}} muss eine Liste sein. Prüfen Sie die CLI-Konfigurationsdatei.",
   "code.cli_config.missing_credentials": "Für {{tool}} fehlt ein API-Schlüssel oder API-Endpunkt.",
   "code.cli_config.model_conflict": "In {{tool}} existiert bereits ein benutzerdefiniertes Modell mit dieser ID. Bearbeiten Sie zuerst die CLI-Konfiguration.",
