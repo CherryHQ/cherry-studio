@@ -362,15 +362,19 @@ describe('parallel Range downloads', () => {
 
     expect(existsSync(dest)).toBe(false)
     expect(atomicTempFilesFor(dest)).toEqual([])
+    expect(existsSync(`${dest}.part`)).toBe(false)
+    expect(existsSync(`${dest}.part.json`)).toBe(false)
   })
 
-  it('cleans up temp artifacts immediately when aborted mid-Range download', async () => {
-    const big = Buffer.from('abort-range-download-fixture-0123456789')
+  it('preserves .part/.part.json when aborted mid-Range and resumes remaining chunks without re-fetching', async () => {
+    const big = Buffer.from('abort-range-resume-fixture-0123456789abcdefghij')
     const digest = await sha256Of(big)
     const controller = new AbortController()
+    const firstAttemptRanges: string[] = []
 
     vi.mocked(net.fetch).mockImplementation((async (_input: unknown, init?: RequestInit) => {
       const range = (init?.headers as Record<string, string>)?.Range ?? ''
+      firstAttemptRanges.push(range)
       const m = /^bytes=(\d+)-(\d+)$/.exec(range)!
       const start = Number(m[1])
       const end = Number(m[2])
@@ -381,17 +385,114 @@ describe('parallel Range downloads', () => {
       return partialResponse(big, start, end, big.length)
     }) as unknown as typeof net.fetch)
 
-    const dest = path.join(workDir, 'aborted.gguf')
+    const dest = path.join(workDir, 'resumed.gguf')
     await expect(
-      streamToFileVerified('https://mirror/aborted.gguf', dest, {
+      streamToFileVerified('https://mirror/resumed.gguf', dest, {
         sha256: digest,
         sizeBytes: big.length,
         signal: controller.signal,
-        rangeOptions: { minBytes: 16, chunkBytes: 10, concurrency: 2 }
+        rangeOptions: { minBytes: 16, chunkBytes: 10, concurrency: 1 }
       })
     ).rejects.toThrow('user cancelled')
 
     expect(existsSync(dest)).toBe(false)
+    expect(existsSync(`${dest}.part`)).toBe(true)
+    expect(existsSync(`${dest}.part.json`)).toBe(true)
+    expect(firstAttemptRanges).toEqual(['bytes=0-9', 'bytes=10-19'])
+
+    const resumedRanges: string[] = []
+    vi.mocked(net.fetch).mockImplementation((async (_input: unknown, init?: RequestInit) => {
+      const range = (init?.headers as Record<string, string>)?.Range ?? ''
+      resumedRanges.push(range)
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range)!
+      return partialResponse(big, Number(m[1]), Number(m[2]), big.length)
+    }) as unknown as typeof net.fetch)
+
+    await streamToFileVerified('https://mirror/resumed.gguf', dest, {
+      sha256: digest,
+      sizeBytes: big.length,
+      signal: new AbortController().signal,
+      rangeOptions: { minBytes: 16, chunkBytes: 10, concurrency: 2 }
+    })
+
+    expect(resumedRanges).not.toContain('bytes=0-9')
+    expect(resumedRanges[0]).toBe('bytes=10-19')
+    expect(readFileSync(dest)).toEqual(big)
+    expect(existsSync(`${dest}.part`)).toBe(false)
+    expect(existsSync(`${dest}.part.json`)).toBe(false)
+  })
+
+  it('resumes completed chunks when switching mirrors through withMirrorFallback', async () => {
+    const big = Buffer.from('mirror-switch-resume-fixture-0123456789ABCDEF')
+    const digest = await sha256Of(big)
+    const mirror2Ranges: string[] = []
+
+    vi.mocked(net.fetch).mockImplementation((async (input: unknown, init?: RequestInit) => {
+      const url = String(input)
+      const range = (init?.headers as Record<string, string>)?.Range ?? ''
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range)!
+      const start = Number(m[1])
+      const end = Number(m[2])
+      if (url.includes('mirror1')) {
+        if (start === 0) return partialResponse(big, start, end, big.length)
+        return { ok: false, status: 503, body: null, headers: { get: () => null } }
+      }
+      mirror2Ranges.push(range)
+      return partialResponse(big, start, end, big.length)
+    }) as unknown as typeof net.fetch)
+
+    const dest = path.join(workDir, 'switch.gguf')
+    await withMirrorFallback(
+      ['https://mirror1/f.gguf', 'https://mirror2/f.gguf'],
+      new AbortController().signal,
+      'f',
+      (u) =>
+        streamToFileVerified(u, dest, {
+          sha256: digest,
+          sizeBytes: big.length,
+          signal: new AbortController().signal,
+          rangeOptions: { minBytes: 16, chunkBytes: 12, concurrency: 1, maxChunkRetries: 0 }
+        })
+    )
+
+    expect(mirror2Ranges[0]).toBe('bytes=12-23')
+    expect(mirror2Ranges).not.toContain('bytes=0-11')
+    expect(readFileSync(dest)).toEqual(big)
+  })
+
+  it('aborts a stalled single-stream download and switches to the next mirror', async () => {
+    const payload = Buffer.from('single-stream-stall-recovery-fixture')
+    const digest = await sha256Of(payload)
+
+    vi.mocked(net.fetch).mockImplementation((async (input: unknown) => {
+      if (String(input).includes('stalled')) {
+        return {
+          ok: true,
+          headers: { get: () => null },
+          body: new ReadableStream<Uint8Array>({
+            start() {
+              // Keep stream open without sending bytes to trigger stallTimeoutMs.
+            }
+          })
+        }
+      }
+      return streamResponse(payload)
+    }) as unknown as typeof net.fetch)
+
+    const dest = path.join(workDir, 'stalled.bin')
+    await withMirrorFallback(
+      ['https://stalled.example/file.bin', 'https://healthy.example/file.bin'],
+      new AbortController().signal,
+      'stalled',
+      (url) =>
+        streamToFileVerified(url, dest, {
+          sha256: digest,
+          signal: new AbortController().signal,
+          stallTimeoutMs: 30
+        })
+    )
+
+    expect(readFileSync(dest)).toEqual(payload)
     expect(atomicTempFilesFor(dest)).toEqual([])
   })
 })

@@ -214,7 +214,10 @@ export class LocalModelStorageService {
     for (const file of bundle.files) {
       const target = this.bundleFilePath(bundle, file, installDir)
       const dir = path.dirname(target)
-      const prefix = `${path.basename(target)}.tmp-`
+      const base = path.basename(target)
+      const prefix = `${base}.tmp-`
+      const stat = fs.statSync(target, { throwIfNoEntry: false })
+      const alreadyInstalled = Boolean(stat?.isFile() && stat.size >= file.minBytes)
       let entries: string[]
       try {
         entries = await fs.promises.readdir(dir)
@@ -224,6 +227,9 @@ export class LocalModelStorageService {
       }
       for (const entry of entries) {
         if (entry.startsWith(prefix)) await fs.promises.rm(path.join(dir, entry), { force: true })
+        if (alreadyInstalled && (entry === `${base}.part` || entry === `${base}.part.json`)) {
+          await fs.promises.rm(path.join(dir, entry), { force: true })
+        }
       }
     }
     await Promise.all([...new Set(bundle.requires)].map((id) => this.sweepStaleArtifactStaging(id)))

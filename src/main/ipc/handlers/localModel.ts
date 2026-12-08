@@ -1,5 +1,5 @@
 import { application } from '@application'
-import { getLocalChatSettings, setLocalChatSettings } from '@main/ai/localModel'
+import { getLocalChatSettings, resolveDownloadSourcePreference, setLocalChatSettings } from '@main/ai/localModel'
 import { regionService } from '@main/services/RegionService'
 import type { localModelRequestSchemas } from '@shared/ipc/schemas/localModel'
 import type { IpcHandlersFor } from '@shared/ipc/types'
@@ -16,7 +16,7 @@ export const localModelHandlers: IpcHandlersFor<typeof localModelRequestSchemas>
   'local_model.download': async ({ id }) => ({
     result: await application
       .get('LocalModelService')
-      .download(id, async () => ((await regionService.isInChina()) ? 'china-first' : 'global-first'))
+      .download(id, () => resolveDownloadSourcePreference(regionService))
   }),
   'local_model.cancel': async ({ id }) => application.get('LocalModelService').cancel(id),
   'local_model.remove': async ({ id }) => application.get('LocalModelService').remove(id)
