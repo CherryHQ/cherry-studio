@@ -115,9 +115,7 @@ export async function createPiGatewayModelBinding(
         // Clamp known catalog values to the `u32` wire range so a stale row
         // can never produce an HTTP 422 deserialization failure (#26372).
         maxTokens:
-          model.maxOutputTokens == null
-            ? 0
-            : (clampOutputBudget(model.maxOutputTokens, model.maxOutputTokens) ?? 0),
+          model.maxOutputTokens == null ? 0 : (clampOutputBudget(model.maxOutputTokens, model.maxOutputTokens) ?? 0),
         ...(Object.keys(compat).length > 0 ? { compat } : {})
       }
     ],
