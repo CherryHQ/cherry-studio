@@ -1,9 +1,10 @@
+import { useCallback } from 'react'
+
 import { useMutation, useQuery } from '@data/hooks/useDataApi'
 import { resolveTemplate } from '@renderer/data/utils/dataApiPath'
 import type { ConcreteApiPaths } from '@shared/data/api/paths'
 import type { CreatePromptDto, PromptBindingParams, UpdatePromptDto } from '@shared/data/api/schemas/prompts'
 import type { Prompt, PromptBindingTarget } from '@shared/data/types/prompt'
-import { useCallback } from 'react'
 
 import type { ResourceAdapter, ResourceListQuery, ResourceListResult } from './types'
 
@@ -75,34 +76,7 @@ function getPromptBindingRefreshPaths(params: PromptBindingParams): ConcreteApiP
     params.targetType === 'assistant'
       ? { type: 'assistant', id: params.targetId }
       : { type: 'agent', id: params.targetId }
-  return [
-    '/prompts',
-    '/prompt-bindings',
-    getPromptBindingCollectionPath(target),
-    `/prompts/${params.id}/bindings` as ConcreteApiPaths
-  ]
-}
-
-export function usePromptBindingMutations(target: PromptBindingTarget) {
-  const { trigger: bindTrigger } = useMutation('PUT', '/prompts/:id/bindings/:targetType/:targetId', {
-    refresh: ({ args }) => getPromptBindingRefreshPaths(args!.params)
-  })
-  const { trigger: unbindTrigger } = useMutation('DELETE', '/prompts/:id/bindings/:targetType/:targetId', {
-    refresh: ({ args }) => getPromptBindingRefreshPaths(args!.params)
-  })
-
-  const bindPrompt = useCallback(
-    (id: string): Promise<void> =>
-      bindTrigger({ params: { id, targetType: target.type, targetId: target.id } }).then(() => undefined),
-    [bindTrigger, target.id, target.type]
-  )
-  const unbindPrompt = useCallback(
-    (id: string): Promise<void> =>
-      unbindTrigger({ params: { id, targetType: target.type, targetId: target.id } }).then(() => undefined),
-    [target.id, target.type, unbindTrigger]
-  )
-
-  return { bindPrompt, unbindPrompt }
+  return ['/prompts', '/prompt-bindings', getPromptBindingCollectionPath(target), `/prompts/${params.id}/bindings`]
 }
 
 export function usePromptTargetMutations(promptId: string) {

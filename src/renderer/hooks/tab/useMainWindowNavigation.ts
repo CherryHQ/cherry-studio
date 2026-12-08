@@ -1,12 +1,17 @@
+import { useCallback, useEffect, useRef } from 'react'
+
 import { useWindowInitData } from '@renderer/hooks/useWindowInitData'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { isSettingsPath, normalizeSettingsPath, type SettingsPath } from '@shared/data/types/settingsPath'
 import type { MainWindowInitData } from '@shared/types/mainWindow'
-import { useCallback, useEffect, useRef } from 'react'
 
 import { useTabs } from './useTabs'
+
+function redirectLegacyCodePath(path: string): string {
+  return path.replace(/^\/app\/code(?=\?|$)/, '/settings/local-agents')
+}
 
 function useOpenSettingsRoute() {
   const { tabs, openTab, setActiveTab, updateTab } = useTabs()
@@ -94,24 +99,71 @@ function useMainRouteEventBridge(handleRoute: (path: string) => void) {
  *   re-attached (openTabInMainWindow rebuilt the window around it); same
  *   request-id dedupe, delivered to `attachTab`.
  *
- * Settings paths land in the singleton settings tab; everything else goes
- * through `openTab`'s exact-URL dedupe.
+ * Settings and Notes requests reuse their existing tab, as do bare Knowledge, Chat and Agents
+ * requests; everything else goes through `openTab`'s exact-URL dedupe.
  */
+const BARE_REUSED_ROUTES: ReadonlySet<string> = new Set(['/app/knowledge', '/app/chat', '/app/agents'])
+
 export function useMainWindowNavigation() {
   const openSettingsRoute = useOpenSettingsRoute()
-  const { attachTab, openTab } = useTabs()
+  const { attachTab, openTab, tabs, updateTab, setActiveTab, activeTabId, closeTabs } = useTabs()
+  useEffect(() => {
+    const legacyTabs = tabs.filter((tab) => tab.type === 'route' && redirectLegacyCodePath(tab.url) !== tab.url)
+    if (!legacyTabs.length) return
+    const activeLegacy = legacyTabs.find((tab) => tab.id === activeTabId)
+    const settings = tabs.find((tab) => tab.type === 'route' && isSettingsPath(tab.url))
+    if (!settings) {
+      openSettingsRoute(normalizeSettingsPath(redirectLegacyCodePath((activeLegacy ?? legacyTabs[0]).url)))
+      if (!activeLegacy) setActiveTab(activeTabId)
+      return
+    }
+    if (activeLegacy) {
+      updateTab(settings.id, {
+        url: redirectLegacyCodePath(activeLegacy.url),
+        title: i18n.t('settings.title'),
+        icon: undefined
+      })
+    }
+    closeTabs(
+      legacyTabs.map((tab) => tab.id),
+      activeLegacy ? settings.id : activeTabId
+    )
+  }, [tabs, activeTabId, openSettingsRoute, updateTab, closeTabs, setActiveTab])
+  const pendingNotesTabIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    pendingNotesTabIdRef.current = null
+  }, [tabs])
   const initData = useWindowInitData<MainWindowInitData>()
   const handledNavigationRequestIdRef = useRef<number | null>(null)
 
   const handleRoute = useCallback(
-    (to: string) => {
+    (requestedPath: string) => {
+      const to = redirectLegacyCodePath(requestedPath)
       if (isSettingsPath(to)) {
         openSettingsRoute(to)
+      } else if (to.split('?')[0] === '/app/notes') {
+        const notesTab = tabs.find((tab) => tab.type === 'route' && tab.url.split('?')[0] === '/app/notes')
+        const notesTabId = notesTab?.id ?? pendingNotesTabIdRef.current
+        if (notesTabId) {
+          updateTab(notesTabId, { url: to })
+          setActiveTab(notesTabId)
+        } else {
+          pendingNotesTabIdRef.current = openTab(to)
+        }
+      } else if (BARE_REUSED_ROUTES.has(to)) {
+        // A bare request carries no entity to show. An open tab of that route always has a query appended
+        // (the Knowledge page writes `?baseId=`), so exact-URL dedupe would open another tab. Activate the
+        // open one and leave its URL alone: resetting it to the bare path would drop its selection.
+        const openTabOfRoute =
+          tabs.find((tab) => tab.id === activeTabId && tab.type === 'route' && tab.url.split('?')[0] === to) ??
+          tabs.find((tab) => tab.type === 'route' && tab.url.split('?')[0] === to)
+        if (openTabOfRoute) setActiveTab(openTabOfRoute.id)
+        else openTab(to)
       } else {
         openTab(to)
       }
     },
-    [openSettingsRoute, openTab]
+    [openSettingsRoute, openTab, tabs, activeTabId, updateTab, setActiveTab]
   )
 
   useIpcOn('navigation.open_route_requested', ({ to }) => handleRoute(to))

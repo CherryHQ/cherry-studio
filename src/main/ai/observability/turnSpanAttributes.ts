@@ -1,8 +1,10 @@
-import { loggerService } from '@logger'
 import type { Span } from '@opentelemetry/api'
-import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import { KB } from '@shared/utils/constants'
 import type { UIMessage } from 'ai'
+
+import { loggerService } from '@logger'
+import { getProviderModelId, type ExecutionId } from '@shared/ai/executionIdentity'
+import { parseUniqueModelId } from '@shared/data/types/model'
+import { KB } from '@shared/utils/constants'
 
 import type { CherryUIMessage } from '../streamManager'
 
@@ -20,11 +22,19 @@ const logger = loggerService.withContext('turnSpanAttributes')
  * Both helpers are best-effort — a malformed message must never break streaming.
  */
 
-/** Cap for captured prompt/answer text — debug content, gated on the dev-only trace store. */
-const MAX_CONTENT_CHARS = 8 * KB
+/** Cap for captured prompt text — debug content, gated on the dev-only trace store. */
+export const MAX_TURN_INPUT_CHARS = 8 * KB
+
+/**
+ * Cap for the captured final answer.
+ * Aligned with the HTTP trace body cap (`512KB`) so long streaming responses
+ * (e.g. ~8k chars, see issue #19564) are preserved in full, while a pathological
+ * single turn still cannot blow the trace store / IPC payload on its own.
+ */
+export const MAX_TURN_OUTPUT_CHARS = 512 * KB
 
 export interface TurnInputInfo {
-  modelId: UniqueModelId
+  modelId: ExecutionId
   topicId: string
   /** `chat` for a plain turn, `invoke_agent` when the turn drives an agent session. */
   operation: 'chat' | 'invoke_agent'
@@ -39,10 +49,12 @@ export function applyTurnInputAttributes(span: Span, info: TurnInputInfo): void 
     span.setAttribute('gen_ai.conversation.id', info.topicId)
     if (info.agentName) span.setAttribute('gen_ai.agent.name', info.agentName)
     const prompt = lastUserText(info.messages)
-    if (prompt) span.setAttribute('inputs', truncate(prompt, MAX_CONTENT_CHARS))
+    if (prompt) span.setAttribute('inputs', truncate(prompt, MAX_TURN_INPUT_CHARS))
     // Parse model id AFTER unconditional attributes — a malformed model id
     // must not wipe the attributes already set.
-    const { providerId, modelId } = parseUniqueModelId(info.modelId)
+    const providerModel = getProviderModelId(info.modelId)
+    if (!providerModel) return
+    const { providerId, modelId } = parseUniqueModelId(providerModel)
     if (providerId) span.setAttribute('gen_ai.provider.name', providerId)
     if (modelId) span.setAttribute('gen_ai.request.model', modelId)
   } catch (error) {
@@ -53,7 +65,7 @@ export function applyTurnInputAttributes(span: Span, info: TurnInputInfo): void 
 export function applyTurnOutputAttributes(span: Span, finalMessage: CherryUIMessage): void {
   try {
     const text = partsText(finalMessage.parts)
-    if (text) span.setAttribute('outputs', truncate(text, MAX_CONTENT_CHARS))
+    if (text) span.setAttribute('outputs', truncate(text, MAX_TURN_OUTPUT_CHARS))
     const toolCalls = countToolParts(finalMessage.parts)
     if (toolCalls > 0) span.setAttribute('cs.tool_calls', toolCalls)
   } catch (error) {
@@ -91,5 +103,7 @@ function countToolParts(parts: ReadonlyArray<{ type?: string }> | undefined): nu
 }
 
 function truncate(str: string, max: number): string {
-  return str.length > max ? `${str.slice(0, max)}…[truncated ${str.length - max} chars]` : str
+  const preview = str.length > max ? `${str.slice(0, max)}…[truncated ${str.length - max} chars]` : str
+  // Copy UTF-16 code units so the bounded preview cannot retain the full turn's backing string.
+  return Buffer.from(preview, 'utf16le').toString('utf16le')
 }

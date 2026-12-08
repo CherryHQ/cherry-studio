@@ -1,27 +1,20 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import type { ButtonHTMLAttributes, ReactElement, ReactNode } from 'react'
+import type * as React from 'react'
+import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { CodexConfigFields } from '../CodexConfigFields'
-import { GeminiConfigFields } from '../GeminiConfigFields'
 import { KimiConfigFields } from '../KimiConfigFields'
 import { OpenCodeConfigFields } from '../OpenCodeConfigFields'
 import { QwenConfigFields } from '../QwenConfigFields'
-
-type ReactTestRuntime = {
-  Children: {
-    map: <T>(children: ReactNode, fn: (child: ReactNode, index: number) => T) => T[] | null
-  }
-  cloneElement: (element: ReactElement<any>, props: Record<string, unknown>) => ReactElement
-  isValidElement: (value: unknown) => value is ReactElement
-}
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
 
 vi.mock('@cherrystudio/ui', async () => {
-  const React = (await vi.importActual('react')) as ReactTestRuntime
+  const { createContext, use } = await vi.importActual<typeof React>('react')
+  const SelectChangeContext = createContext<(value: string) => void>(() => {})
   return {
     Button: ({
       children,
@@ -51,33 +44,22 @@ vi.mock('@cherrystudio/ui', async () => {
       onValueChange: (value: string) => void
     }) => {
       return (
-        <div data-testid="select" data-value={value}>
-          {React.Children.map(children, (child) =>
-            React.isValidElement(child) ? React.cloneElement(child as ReactElement<any>, { onValueChange }) : child
-          )}
-        </div>
+        <SelectChangeContext value={onValueChange}>
+          <div data-testid="select" data-value={value}>
+            {children}
+          </div>
+        </SelectChangeContext>
       )
     },
-    SelectContent: ({ children, onValueChange }: { children: ReactNode; onValueChange?: (value: string) => void }) => (
-      <div>
-        {React.Children.map(children, (child) =>
-          React.isValidElement(child) ? React.cloneElement(child as ReactElement<any>, { onValueChange }) : child
-        )}
-      </div>
-    ),
-    SelectItem: ({
-      children,
-      value,
-      onValueChange
-    }: {
-      children: ReactNode
-      value: string
-      onValueChange?: (value: string) => void
-    }) => (
-      <button type="button" onClick={() => onValueChange?.(value)}>
-        {children}
-      </button>
-    ),
+    SelectContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+    SelectItem: ({ children, value }: { children: ReactNode; value: string }) => {
+      const onValueChange = use(SelectChangeContext)
+      return (
+        <button type="button" onClick={() => onValueChange(value)}>
+          {children}
+        </button>
+      )
+    },
     SelectTrigger: ({ children }: { children: ReactNode }) => <button type="button">{children}</button>,
     SelectValue: ({ placeholder }: { placeholder?: string }) => <span>{placeholder}</span>
   }
@@ -115,24 +97,6 @@ describe('CLI config provider fields', () => {
     expect(screen.queryByText('code.adv.opencode.thinking_budget_hint')).not.toBeInTheDocument()
 
     const advanced = render(<OpenCodeConfigFields config={{}} onChange={vi.fn()} section="advanced" />)
-    expect(advanced.container).toBeEmptyDOMElement()
-    advanced.unmount()
-    expect(container).not.toBeEmptyDOMElement()
-  })
-
-  it('renders only supported Gemini toggles', () => {
-    const { container } = render(<GeminiConfigFields config={{}} onChange={vi.fn()} />)
-
-    expect(screen.getByText('code.adv.gemini.vim_mode')).toBeInTheDocument()
-    expect(screen.getByText('code.adv.gemini.hide_banner')).toBeInTheDocument()
-    expect(screen.getByText('code.adv.gemini.disable_usage_stats')).toBeInTheDocument()
-    expect(screen.getByText('code.adv.gemini.checkpointing')).toBeInTheDocument()
-    expect(screen.getByText('code.adv.permission_mode')).toBeInTheDocument()
-    expect(screen.getByText('code.adv.permission_modes.auto_edit')).toBeInTheDocument()
-    expect(screen.queryByText('code.adv.gemini.approval_mode_hint')).not.toBeInTheDocument()
-    expect(screen.queryByText('code.adv.gemini.context_files_hint')).not.toBeInTheDocument()
-
-    const advanced = render(<GeminiConfigFields config={{}} onChange={vi.fn()} section="advanced" />)
     expect(advanced.container).toBeEmptyDOMElement()
     advanced.unmount()
     expect(container).not.toBeEmptyDOMElement()
@@ -203,13 +167,17 @@ describe('CLI config provider fields', () => {
     expect(onChange).toHaveBeenCalledWith({})
   })
 
-  it('writes Gemini approval mode selections', () => {
+  it('shows OpenCode default compaction as enabled and explicitly saves false when switched off', () => {
     const onChange = vi.fn()
-    render(<GeminiConfigFields config={{}} onChange={onChange} />)
-
-    fireEvent.click(screen.getByText('code.adv.permission_modes.auto_edit'))
-
-    expect(onChange).toHaveBeenCalledWith({ general: { defaultApprovalMode: 'auto_edit' } })
+    const { rerender } = render(<OpenCodeConfigFields config={{}} onChange={onChange} />)
+    const toggle = screen.getByRole('button', { name: 'code.adv.opencode.auto_compact' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(toggle)
+    expect(onChange).toHaveBeenLastCalledWith({ autoCompact: false })
+    rerender(<OpenCodeConfigFields config={{ autoCompact: false }} onChange={onChange} />)
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggle)
+    expect(onChange).toHaveBeenLastCalledWith({ autoCompact: true })
   })
 
   it('writes Qwen approval mode selections', () => {

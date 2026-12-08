@@ -1,9 +1,13 @@
-import {
-  createComposerClipboardFragment,
-  readComposerClipboardFragment
-} from '@renderer/utils/message/composerClipboard'
 import { describe, expect, it } from 'vitest'
 
+import {
+  COMPOSER_CLIPBOARD_FRAGMENT_MIME,
+  createComposerClipboardFragment,
+  createComposerRichClipboardContentFromParts,
+  readComposerClipboardFragment
+} from '@renderer/utils/message/composerClipboard'
+
+import { createComposerUserMessageParts } from '../composerDraft'
 import {
   createComposerMarkedTextPasteContent,
   createComposerPlainTextPasteContent,
@@ -31,6 +35,37 @@ const resolveKnowledgeBaseMarker = (marker: string) =>
     : null
 
 describe('composer paste handling', () => {
+  it('keeps a linked quote navigable when copied from a sent message and pasted into the composer', () => {
+    const promptText = '<blockquote>Quoted passage</blockquote>'
+    const parts = createComposerUserMessageParts({
+      text: promptText,
+      tokens: [
+        {
+          id: 'quote:1',
+          kind: 'quote',
+          label: 'Quote',
+          description: 'Quoted passage',
+          sourceMessageId: 'original-message',
+          promptText,
+          index: 0,
+          textOffset: 0
+        }
+      ]
+    })
+    const clipboard = createComposerRichClipboardContentFromParts(parts)
+    const fragment = readComposerClipboardFragment(clipboard?.customFormats?.[COMPOSER_CLIPBOARD_FRAGMENT_MIME] ?? '')
+    const paste = getComposerClipboardPasteOverride(fragment, {})
+    expect(paste?.content).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'composerToken',
+          attrs: expect.objectContaining({ sourceMessageId: 'original-message' })
+        })
+      ])
+    )
+    expect(clipboard?.html).not.toContain('original-message')
+    expect(clipboard?.plainText).not.toContain('original-message')
+  })
   it('preserves LF newlines as composer hard breaks', () => {
     expect(createComposerPlainTextPasteContent('a\nb')).toEqual([
       { type: 'text', text: 'a' },
@@ -216,6 +251,18 @@ describe('composer paste handling', () => {
     expect(getComposerPlainTextPasteOverride('', {})).toBeNull()
   })
 
+  it('respects a custom long-text threshold instead of the default', () => {
+    const belowCustom = 'x'.repeat(2000)
+    expect(getComposerPlainTextPasteOverride(belowCustom, {})).toBeNull()
+    expect(getComposerPlainTextPasteOverride(belowCustom, { longTextThreshold: 2500 })).toEqual([
+      { type: 'text', text: belowCustom }
+    ])
+    expect(getComposerPlainTextPasteOverride('x'.repeat(2600), { longTextThreshold: 2500 })).toBeNull()
+    expect(
+      getComposerPlainTextPasteOverride('x'.repeat(2000), { inlineLongText: true, longTextThreshold: 2500 })
+    ).toEqual([{ type: 'text', text: belowCustom }])
+  })
+
   it('downgrades private file tokens with path-only payloads to fallback text', () => {
     const fragment = readComposerClipboardFragment(
       JSON.stringify({
@@ -244,6 +291,26 @@ describe('composer paste handling', () => {
       content: [{ type: 'text', text: 'report.pdf' }],
       files: []
     })
+  })
+
+  it('preserves all lines when an unresolved token falls back to a large text fragment', () => {
+    const text = 'x\n'.repeat(70000)
+    const result = getComposerClipboardPasteOverride(
+      {
+        version: 1,
+        segments: [
+          {
+            type: 'token',
+            token: { id: 'skill:missing', kind: 'skill', label: 'Missing skill' },
+            fallbackText: text
+          }
+        ]
+      },
+      {}
+    )
+
+    expect(result?.content.map((node) => (node.type === 'hardBreak' ? '\n' : node.text)).join('')).toBe(text)
+    expect(result?.files).toEqual([])
   })
 
   it('restores private folder tokens from a session-authored fragment', () => {
@@ -350,9 +417,5 @@ describe('composer paste handling', () => {
       ],
       files: []
     })
-  })
-
-  it('delegates text longer than the long-text threshold to the file handler', () => {
-    expect(getComposerPlainTextPasteOverride('a'.repeat(1501), {})).toBeNull()
   })
 })

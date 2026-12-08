@@ -1,12 +1,14 @@
-import { Button } from '@cherrystudio/ui'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Trash2 } from 'lucide-react'
 import { memo, type RefObject, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
+import { FileIcon } from '@renderer/components/icons/FileIcon'
+
 import { FileContextMenu, type FileContextMenuActions } from './FileContextMenu'
 import type { FileItem } from './fileDisplay'
-import { getFormatLabel, typeBgColors, typeIconColors, typeIcons } from './fileDisplay'
+import { getFileIconPath, getFormatLabel, typeBgColors, typeIconColors } from './fileDisplay'
 import { InlineRename } from './InlineRename'
 
 const GRID_GAP_PX = 12
@@ -46,24 +48,24 @@ export const FileGrid = memo(function FileGrid({
   files,
   onOpen,
   onDelete,
-  isTrash,
   menuActions,
   scrollRef,
   onLayoutChange,
   renamingId,
   onRenameConfirm,
-  onRenameCancel
+  onRenameCancel,
+  deleteDisabled = false
 }: {
   files: FileItem[]
   onOpen: (file: FileItem) => void
   onDelete: (id: string) => void
-  isTrash: boolean
   menuActions: FileContextMenuActions
   scrollRef: RefObject<HTMLDivElement | null>
   onLayoutChange?: () => void
   renamingId: string | null
   onRenameConfirm: (id: string, name: string) => void
   onRenameCancel: () => void
+  deleteDisabled?: boolean
 }) {
   const { t } = useTranslation()
   const columnCount = useGridColumnCount(scrollRef)
@@ -103,19 +105,19 @@ export const FileGrid = memo(function FileGrid({
               transform: `translateY(${virtualRow.start}px)`
             }}>
             {row.map((file) => {
-              const Icon = typeIcons[file.type]
+              const iconPath = getFileIconPath(file)
               const isRenaming = renamingId === file.id
               const isImage = file.type === 'image'
               const previewUrl = isImage && !file.isMissing ? file.previewUrl : undefined
               const shapeClass = isImage ? 'aspect-square' : 'h-24'
               return (
-                <FileContextMenu key={file.id} file={file} isTrash={isTrash} actions={menuActions}>
+                <FileContextMenu key={file.id} file={file} actions={menuActions} deleteDisabled={deleteDisabled}>
                   <div
                     onClick={() => {
                       if (isRenaming || file.isMissing) return
                       onOpen(file)
                     }}
-                    className="group relative cursor-pointer rounded-lg border border-border-subtle bg-card p-1 transition-colors hover:border-border-strong hover:bg-accent">
+                    className="group relative cursor-pointer rounded-lg border border-border-subtle bg-card p-1 transition-[color,border-color] hover:border-border-strong hover:bg-accent">
                     <div
                       className={`${shapeClass} relative flex items-center justify-center overflow-hidden rounded-md border border-border-subtle ${typeBgColors[file.type]}`}>
                       {previewUrl ? (
@@ -126,10 +128,10 @@ export const FileGrid = memo(function FileGrid({
                           className="h-full w-full object-contain"
                         />
                       ) : (
-                        <Icon size={24} strokeWidth={1.2} className={typeIconColors[file.type]} />
+                        <FileIcon path={iconPath} width={24} height={24} className={typeIconColors[file.type]} />
                       )}
                       {!isImage && (
-                        <span className="absolute top-1.5 left-1.5 rounded bg-background/70 px-1.5 py-px font-medium text-muted-foreground text-xs tracking-wide backdrop-blur-sm">
+                        <span className="absolute top-1.5 left-1.5 rounded bg-background/70 px-1.5 py-px text-xs font-medium tracking-wide text-muted-foreground backdrop-blur-sm">
                           {getFormatLabel(file.format)}
                         </span>
                       )}
@@ -142,6 +144,7 @@ export const FileGrid = memo(function FileGrid({
                         <Button
                           variant="ghost"
                           size="icon-sm"
+                          disabled={deleteDisabled}
                           onClick={(e) => {
                             e.stopPropagation()
                             onDelete(file.id)
@@ -150,7 +153,7 @@ export const FileGrid = memo(function FileGrid({
                             file.origin === 'external' ? t('files.remove_from_library') : t('files.delete.label')
                           }
                           title={file.origin === 'external' ? t('files.remove_from_library') : t('files.delete.label')}
-                          className="!text-muted-foreground hover:!text-destructive size-6 min-h-0 rounded bg-background/80 p-0 shadow-xs backdrop-blur-sm transition-colors">
+                          className="size-6 min-h-0 rounded bg-background/80 p-0 !text-muted-foreground shadow-xs backdrop-blur-sm transition-colors hover:!text-destructive">
                           <Trash2 className="size-3" />
                         </Button>
                       </div>
@@ -164,12 +167,14 @@ export const FileGrid = memo(function FileGrid({
                           className="w-full px-1.5 text-center"
                         />
                       ) : (
-                        <p className="truncate font-medium text-foreground text-sm leading-5" title={file.name}>
+                        <p
+                          className="truncate text-sm leading-5 font-medium text-foreground"
+                          title={file.sourcePath ?? file.name}>
                           {file.name}
                         </p>
                       )}
                       <div className="flex items-center gap-1">
-                        <span className="text-muted-foreground text-xs leading-4">{file.size}</span>
+                        <span className="text-xs leading-4 text-muted-foreground">{file.size}</span>
                       </div>
                     </div>
                   </div>

@@ -1,21 +1,34 @@
+import { readdirSync, readFileSync } from 'fs'
+import { createRequire } from 'node:module'
+import { join, resolve } from 'path'
+
+import { sentryVitePlugin } from '@sentry/vite-plugin'
+import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
-import react from '@vitejs/plugin-react-swc'
+import react from '@vitejs/plugin-react'
 import { CodeInspectorPlugin } from 'code-inspector-plugin'
 import { defineConfig } from 'electron-vite'
-import { readdirSync, readFileSync } from 'fs'
-import { join, resolve } from 'path'
 import { visualizer } from 'rollup-plugin-visualizer'
 import type { Plugin } from 'vite'
 import { parse } from 'yaml'
 
-// assert not supported by biome
+// Import attributes are not supported by the current Electron config loader.
 // import pkg from './package.json' assert { type: 'json' }
 import pkg from './package.json'
 import { buildFlatContractCss } from './packages/ui/scripts/build-theme-css'
 import { chunkExportGuardPlugin } from './scripts/checkChunkExports'
+import { claudeCodeBinaryManifest } from './scripts/claudeCodeBinaryManifest'
 import { uiContractPlugin } from './scripts/uiContract/vitePlugin'
-import { APP_EDITIONS, type AppEdition } from './src/shared/types/appEdition'
 import { parseReleaseHistory, validateCurrentReleaseHistory } from './src/shared/utils/releaseNotes'
+import { getSentryBuildContext } from './src/shared/utils/sentry'
+
+const { buildSelectionPanel, sourcePath: selectionPanelSource } = createRequire(import.meta.url)(
+  './native/selection-panel/build'
+)
+
+const { buildExternalApp, sourceFiles: externalAppSources } = createRequire(import.meta.url)(
+  './native/external-app/build.cjs'
+)
 
 type ElectronBuilderConfig = {
   releaseInfo?: {
@@ -43,29 +56,51 @@ const visualizerPlugin = (type: 'renderer' | 'main') => {
 const isDev = process.env.NODE_ENV === 'development'
 const isProd = process.env.NODE_ENV === 'production'
 
-export function resolveRendererEdition(value: string | undefined): AppEdition {
-  const edition = value?.trim().toLowerCase() || 'global'
-  if (APP_EDITIONS.includes(edition as AppEdition)) return edition as AppEdition
-  throw new Error(`Unsupported renderer edition: ${edition}`)
+const SENTRY_UPLOAD_ENV_KEYS = ['SENTRY_AUTH_TOKEN', 'SENTRY_ORG', 'SENTRY_PROJECT'] as const
+
+export function resolveSentryBuildSettings(env: NodeJS.ProcessEnv) {
+  const sourceMapUploadEnabled = env.NODE_ENV === 'production' && env.SENTRY_SOURCE_MAP_UPLOAD === 'true'
+  const missingUploadEnv = sourceMapUploadEnabled ? SENTRY_UPLOAD_ENV_KEYS.filter((key) => !env[key]?.trim()) : []
+
+  if (missingUploadEnv.length > 0) {
+    throw new Error(`Sentry production builds require: ${missingUploadEnv.join(', ')}`)
+  }
+
+  return { sourceMapUploadEnabled }
 }
 
-const rendererEdition = resolveRendererEdition(process.env.CHERRY_EDITION)
+const rendererEdition = 'global'
+const sentryBuildContext = getSentryBuildContext(pkg.name, pkg.version, rendererEdition)
+const { sourceMapUploadEnabled } = resolveSentryBuildSettings(process.env)
+const sentrySourceMap = sourceMapUploadEnabled ? ('hidden' as const) : isDev
+export const sentrySourceMapPlugins = (outputDirectory: 'main' | 'preload' | 'renderer' | 'utility-process') =>
+  sourceMapUploadEnabled
+    ? sentryVitePlugin({
+        authToken: process.env.SENTRY_AUTH_TOKEN,
+        org: process.env.SENTRY_ORG,
+        project: process.env.SENTRY_PROJECT,
+        telemetry: false,
+        release: {
+          name: sentryBuildContext.release,
+          create: false,
+          finalize: false,
+          setCommits: false
+        },
+        sourcemaps: {
+          filesToDeleteAfterUpload: `./out/${outputDirectory}/**/*.map`
+        }
+      })
+    : []
 
-// Bundle/externalize split for the main process: everything in `dependencies` is
-// marked `external` below (kept in node_modules of the packaged app), and everything
-// NOT in `dependencies` (i.e. in `devDependencies`) is bundled into the main bundle by
-// rollup. The API gateway's Elysia stack (`elysia`, `@elysia/*`) is intentionally in
-// `devDependencies` for exactly this reason — it is pure JS and bundles cleanly. Do NOT
-// move it to `dependencies`: that would externalize it, and since devDependencies are
-// pruned from production packages, the packaged app would fail at runtime with
-// MODULE_NOT_FOUND (no test catches this). See docs/references/api-gateway/README.md.
+// `dependencies` stay external and ship whole; everything else is bundled. Only R1–R4 packages
+// belong there: see "Main-Process Dependencies" in CLAUDE.md.
 const mainExternalDependencies = [
   ...Object.keys(pkg.dependencies),
   // optionalDependencies too: platform-gated natives (e.g. node-mac-permissions) are real import
   // targets, not napi sub-packages, so rollup would fail on the .node; production keeps them installed.
   ...Object.keys(pkg.optionalDependencies ?? {})
 ]
-const mainExternalModules = ['bufferutil', 'utf-8-validate', 'electron', ...mainExternalDependencies]
+export const mainExternalModules = ['bufferutil', 'utf-8-validate', 'electron', ...mainExternalDependencies]
 
 export const isMainExternalModule = (id: string) => {
   return mainExternalModules.some((moduleId) => id === moduleId || id.startsWith(`${moduleId}/`))
@@ -95,30 +130,100 @@ const miniAppThemeAssetPlugin = (): Plugin => ({
   }
 })
 
+const commandParserAssetsPlugin = (): Plugin => ({
+  name: 'cherry-command-parser-assets',
+  apply: 'build',
+  buildStart() {
+    const require = createRequire(import.meta.url)
+    for (const filename of ['tree-sitter.wasm', 'tree-sitter-bash.wasm', 'tree-sitter-powershell.wasm']) {
+      const source = readFileSync(require.resolve(`@vscode/tree-sitter-wasm/wasm/${filename}`))
+      this.emitFile({ type: 'asset', fileName: `assets/command-parsers/${filename}`, source })
+    }
+  }
+})
+
+/** Shared with the utility-process entries build, which must resolve identically. */
+export const mainResolveAlias = {
+  '@main': resolve('src/main'),
+  '@application': resolve('src/main/core/application/Application'),
+  '@data': resolve('src/main/data'),
+  '@shared': resolve('src/shared'),
+  '@logger': resolve('src/main/core/logger/LoggerService'),
+  '@cherrystudio/ai-core/provider': resolve('packages/aiCore/src/core/providers'),
+  '@cherrystudio/ai-core/built-in/plugins': resolve('packages/aiCore/src/core/plugins/built-in'),
+  '@cherrystudio/ai-core': resolve('packages/aiCore/src'),
+  '@cherrystudio/ai-sdk-provider': resolve('packages/ai-sdk-provider/src'),
+  '@cherrystudio/provider-registry/data': resolve('packages/provider-registry/src/bundled-catalog'),
+  '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
+  '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
+  '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
+  '@cherrystudio/web-search/providers/zhipu': resolve('packages/web-search/src/providers/zhipu.ts'),
+  '@cherrystudio/web-search/providers/tavily': resolve('packages/web-search/src/providers/tavily.ts'),
+  '@cherrystudio/web-search/providers/searxng': resolve('packages/web-search/src/providers/searxng.ts'),
+  '@cherrystudio/web-search/providers/exa': resolve('packages/web-search/src/providers/exa.ts'),
+  '@cherrystudio/web-search/providers/exa-mcp': resolve('packages/web-search/src/providers/exaMcp.ts'),
+  '@cherrystudio/web-search/providers/bocha': resolve('packages/web-search/src/providers/bocha.ts'),
+  '@cherrystudio/web-search/providers/stepfun': resolve('packages/web-search/src/providers/stepfun.ts'),
+  '@cherrystudio/web-search/providers/querit': resolve('packages/web-search/src/providers/querit.ts'),
+  '@cherrystudio/web-search/providers/jina': resolve('packages/web-search/src/providers/jina.ts'),
+  '@cherrystudio/web-search/providers/firecrawl': resolve('packages/web-search/src/providers/firecrawl.ts'),
+  '@cherrystudio/web-search/providers/crawl4ai': resolve('packages/web-search/src/providers/crawl4ai.ts'),
+  '@cherrystudio/web-search/providers/parallel': resolve('packages/web-search/src/providers/parallel.ts'),
+  '@cherrystudio/web-search/providers/serply': resolve('packages/web-search/src/providers/serply.ts'),
+  '@cherrystudio/web-search/providers/yuanbao': resolve('packages/web-search/src/providers/yuanbao.ts'),
+  '@cherrystudio/web-search/providers/deepseek': resolve('packages/web-search/src/providers/deepseek.ts'),
+  '@cherrystudio/web-search/providers/desearch': resolve('packages/web-search/src/providers/desearch.ts'),
+  '@cherrystudio/web-search/providers/searchapi': resolve('packages/web-search/src/providers/searchapi.ts'),
+  '@cherrystudio/web-search/providers/serpkite': resolve('packages/web-search/src/providers/serpkite.ts'),
+  '@cherrystudio/web-search/tools/config': resolve('packages/web-search/src/tools/config.ts'),
+  '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
+  '@cherrystudio/web-search/tools/content': resolve('packages/web-search/src/tools/content.ts'),
+  '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+  '@test-mocks': resolve('tests/__mocks__'),
+  '@test-helpers': resolve('tests/helpers')
+}
+
 export default defineConfig({
   main: {
-    plugins: [chunkExportGuardPlugin(), miniAppThemeAssetPlugin(), ...visualizerPlugin('main')],
+    define: {
+      __APP_EDITION__: JSON.stringify(rendererEdition),
+      __CLAUDE_CODE_BINARY_MANIFEST__: JSON.stringify(claudeCodeBinaryManifest(__dirname))
+    },
+    plugins: [
+      {
+        name: 'cherry-selection-panel',
+        buildStart() {
+          this.addWatchFile(selectionPanelSource)
+          if (process.env.CHERRY_RELEASE_JS_ONLY !== 'true') buildSelectionPanel()
+        }
+      },
+      {
+        name: 'cherry-external-app',
+        apply: 'build',
+        buildStart() {
+          for (const file of externalAppSources) this.addWatchFile(file)
+          if (process.env.CHERRY_RELEASE_JS_ONLY !== 'true') buildExternalApp()
+        }
+      },
+      chunkExportGuardPlugin(),
+      miniAppThemeAssetPlugin(),
+      commandParserAssetsPlugin(),
+      ...visualizerPlugin('main'),
+      ...sentrySourceMapPlugins('main')
+    ],
     resolve: {
-      alias: {
-        '@main': resolve('src/main'),
-        '@application': resolve('src/main/core/application/Application'),
-        '@data': resolve('src/main/data'),
-        '@shared': resolve('src/shared'),
-        '@logger': resolve('src/main/core/logger/LoggerService'),
-        '@cherrystudio/ai-core/provider': resolve('packages/aiCore/src/core/providers'),
-        '@cherrystudio/ai-core/built-in/plugins': resolve('packages/aiCore/src/core/plugins/built-in'),
-        '@cherrystudio/ai-core': resolve('packages/aiCore/src'),
-        '@cherrystudio/ai-sdk-provider': resolve('packages/ai-sdk-provider/src'),
-        '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
-        '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
-        '@test-mocks': resolve('tests/__mocks__'),
-        '@test-helpers': resolve('tests/helpers')
-      }
+      alias: [
+        ...Object.entries(mainResolveAlias).map(([find, replacement]) => ({ find, replacement })),
+        // file-stream-rotator requires Moment's callable CommonJS export, not its ESM namespace.
+        { find: /^moment$/, replacement: 'moment/moment.js' }
+      ]
     },
     build: {
+      externalizeDeps: {
+        include: mainExternalModules
+      },
       lib: { entry: resolve(__dirname, 'src/main/main.ts') },
-      rollupOptions: {
-        external: isMainExternalModule,
+      rolldownOptions: {
         output: {
           manualChunks: (id) => {
             // conf removes its containing file from require.cache; isolate it so the app entry stays cached.
@@ -127,41 +232,43 @@ export default defineConfig({
             // facade chunk, leaving createOpenAI undefined at runtime. Keep it alone.
             if (id.includes('/node_modules/@ai-sdk/openai/')) return 'ai-sdk-openai'
             return undefined
-          }
+          },
+          comments: isProd ? { legal: false } : undefined
         },
         onwarn(warning, warn) {
           if (warning.code === 'COMMONJS_VARIABLE_IN_ESM') return
           warn(warning)
         }
       },
-      sourcemap: isDev
+      sourcemap: sentrySourceMap
     },
-    esbuild: isProd ? { legalComments: 'none' } : {},
     optimizeDeps: {
       noDiscovery: isDev
     }
   },
   preload: {
-    plugins: [
-      react({
-        tsDecorators: true
-      })
-    ],
+    plugins: [...sentrySourceMapPlugins('preload')],
     resolve: {
       alias: {
-        '@shared': resolve('src/shared')
+        '@shared': resolve('src/shared'),
+        '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
+        '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
       }
     },
     build: {
-      sourcemap: isDev,
-      rollupOptions: {
+      externalizeDeps: false,
+      isolatedEntries: true,
+      sourcemap: sentrySourceMap,
+      rolldownOptions: {
         // Unlike renderer which auto-discovers entries from HTML files,
         // preload requires explicit entry point configuration for multiple scripts
         input: {
           preload: resolve(__dirname, 'src/preload/preload.ts'),
+          databaseUpgrade: resolve(__dirname, 'src/preload/databaseUpgrade.ts'),
           simplest: resolve(__dirname, 'src/preload/simplest.ts'), // Minimal preload
-          miniApp: resolve(__dirname, 'src/preload/miniApp.ts'), // MiniApp `<webview>` guests
-          miniAppBridge: resolve(__dirname, 'src/preload/miniAppBridge.ts') // Local mini app guests (`window.cherry`)
+          webview: resolve(__dirname, 'src/preload/webview.ts'), // Site `<webview>` guests
+          miniAppBridge: resolve(__dirname, 'src/preload/miniAppBridge.ts'), // Local mini app guests (`window.cherry`)
+          mcpAppGuest: resolve(__dirname, 'src/preload/mcpAppGuest.ts')
         },
         external: ['electron'],
         output: {
@@ -186,12 +293,11 @@ export default defineConfig({
         routesDirectory: resolve('src/renderer/routes'),
         generatedRouteTree: resolve('src/renderer/routeTree.gen.ts')
       }),
-      (async () => (await import('@tailwindcss/vite')).default())(),
-      react({
-        tsDecorators: true
-      }),
+      tailwindcss(),
+      react(),
       ...(isDev ? [CodeInspectorPlugin({ bundler: 'vite' })] : []), // 只在开发环境下启用 CodeInspectorPlugin
-      ...visualizerPlugin('renderer')
+      ...visualizerPlugin('renderer'),
+      ...sentrySourceMapPlugins('renderer')
     ],
     resolve: {
       alias: {
@@ -204,8 +310,33 @@ export default defineConfig({
         '@cherrystudio/ai-core': resolve('packages/aiCore/src'),
         '@cherrystudio/extension-table-plus': resolve('packages/extension-table-plus/src'),
         '@cherrystudio/ai-sdk-provider': resolve('packages/ai-sdk-provider/src'),
+        '@cherrystudio/provider-registry/data': resolve('packages/provider-registry/src/bundled-catalog'),
         '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
         '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
+        '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
+        '@cherrystudio/web-search/providers/zhipu': resolve('packages/web-search/src/providers/zhipu.ts'),
+        '@cherrystudio/web-search/providers/tavily': resolve('packages/web-search/src/providers/tavily.ts'),
+        '@cherrystudio/web-search/providers/searxng': resolve('packages/web-search/src/providers/searxng.ts'),
+        '@cherrystudio/web-search/providers/exa': resolve('packages/web-search/src/providers/exa.ts'),
+        '@cherrystudio/web-search/providers/exa-mcp': resolve('packages/web-search/src/providers/exaMcp.ts'),
+        '@cherrystudio/web-search/providers/bocha': resolve('packages/web-search/src/providers/bocha.ts'),
+        '@cherrystudio/web-search/providers/stepfun': resolve('packages/web-search/src/providers/stepfun.ts'),
+        '@cherrystudio/web-search/providers/querit': resolve('packages/web-search/src/providers/querit.ts'),
+        '@cherrystudio/web-search/providers/jina': resolve('packages/web-search/src/providers/jina.ts'),
+        '@cherrystudio/web-search/providers/firecrawl': resolve('packages/web-search/src/providers/firecrawl.ts'),
+        '@cherrystudio/web-search/providers/crawl4ai': resolve('packages/web-search/src/providers/crawl4ai.ts'),
+        '@cherrystudio/web-search/providers/parallel': resolve('packages/web-search/src/providers/parallel.ts'),
+        '@cherrystudio/web-search/providers/serply': resolve('packages/web-search/src/providers/serply.ts'),
+        '@cherrystudio/web-search/providers/deepseek': resolve('packages/web-search/src/providers/deepseek.ts'),
+        '@cherrystudio/web-search/providers/desearch': resolve('packages/web-search/src/providers/desearch.ts'),
+        '@cherrystudio/web-search/providers/searchapi': resolve('packages/web-search/src/providers/searchapi.ts'),
+        '@cherrystudio/web-search/providers/serpkite': resolve('packages/web-search/src/providers/serpkite.ts'),
+        '@cherrystudio/web-search/tools/config': resolve('packages/web-search/src/tools/config.ts'),
+        '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
+        '@cherrystudio/web-search/tools/content': resolve('packages/web-search/src/tools/content.ts'),
+        '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+        '@cherrystudio/file-preview/core': resolve('packages/file-preview/src/core.ts'),
+        '@cherrystudio/file-preview/react': resolve('packages/file-preview/src/react.ts'),
         '@cherrystudio/ui/icons/providers': resolve('packages/ui/src/components/icons/providers'),
         '@cherrystudio/ui/icons': resolve('packages/ui/src/components/icons'),
         '@cherrystudio/ui': resolve('packages/ui/src'),
@@ -214,22 +345,29 @@ export default defineConfig({
     },
     optimizeDeps: {
       exclude: ['pyodide'],
-      esbuildOptions: {
-        target: 'esnext' // for dev
+      include: ['@plantuml/mcp-js/engine.js', 'pdfjs-dist/build/pdf.worker.mjs', '@pierre/diffs/worker/worker.js'],
+      rolldownOptions: {
+        transform: {
+          target: 'esnext' // for dev
+        }
       }
     },
     worker: {
       format: 'es'
     },
     build: {
+      sourcemap: sentrySourceMap,
       target: 'esnext', // for build
-      rollupOptions: {
+      rolldownOptions: {
         input: {
           index: resolve(__dirname, 'src/renderer/windows/main/index.html'),
           quickAssistant: resolve(__dirname, 'src/renderer/windows/quickAssistant/index.html'),
           selectionToolbar: resolve(__dirname, 'src/renderer/windows/selection/toolbar/index.html'),
           selectionAction: resolve(__dirname, 'src/renderer/windows/selection/action/index.html'),
-          migrationV2: resolve(__dirname, 'src/renderer/windows/migrationV2/index.html'),
+          selectionAgent: resolve(__dirname, 'src/renderer/windows/selection/agent/index.html'),
+          selectionCapsule: resolve(__dirname, 'src/renderer/windows/selection/capsule/index.html'),
+          databaseUpgrade: resolve(__dirname, 'src/renderer/windows/databaseUpgrade/index.html'),
+          legacyUpgrade: resolve(__dirname, 'src/renderer/windows/legacyUpgrade/index.html'),
           userDataRelocation: resolve(__dirname, 'src/renderer/windows/userDataRelocation/index.html'),
           subWindow: resolve(__dirname, 'src/renderer/windows/subWindow/index.html'),
           screenshot: resolve(__dirname, 'src/renderer/windows/screenshot/index.html')
@@ -239,6 +377,7 @@ export default defineConfig({
           warn(warning)
         },
         output: {
+          comments: isProd ? { legal: false } : undefined,
           advancedChunks: {
             // Without this, groups recursively capture dependencies — React
             // itself ends up inside an icon bucket and every window preloads it.
@@ -262,7 +401,6 @@ export default defineConfig({
           }
         }
       }
-    },
-    esbuild: isProd ? { legalComments: 'none' } : {}
+    }
   }
 })

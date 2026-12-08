@@ -1,3 +1,7 @@
+import type { ReactNode } from 'react'
+import { createContext, use, useCallback, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { loggerService } from '@logger'
 import { useProviderMutations } from '@renderer/hooks/useProvider'
 import { useModelCheckCredentials } from '@renderer/pages/settings/ProviderSettings/hooks/providerSetting/useModelCheckCredentials'
@@ -9,9 +13,6 @@ import type {
 import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
-import type { ReactNode } from 'react'
-import { createContext, use, useCallback, useMemo, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { useHealthCheck } from './useHealthCheck'
 
@@ -27,6 +28,7 @@ interface ModelListHealthRunContextValue {
   isHealthChecking: boolean
   isSingleModelChecking: boolean
   isModelChecking: boolean
+  completedModelStatuses: readonly ModelWithStatus[]
   singleModelResult: ModelWithStatus | null
   savingKeyId: string | null
   openModelCheck: () => void
@@ -115,6 +117,7 @@ export function ModelListHealthProvider({ providerId, children }: { providerId: 
       isHealthChecking,
       isSingleModelChecking,
       isModelChecking,
+      completedModelStatuses: all.completedModelStatuses,
       singleModelResult: single.singleModelResult,
       savingKeyId,
       openModelCheck,
@@ -128,6 +131,7 @@ export function ModelListHealthProvider({ providerId, children }: { providerId: 
       credentials.apiKeyEntries,
       credentials.canSelectApiKey,
       credentials.requiresApiKey,
+      all.completedModelStatuses,
       isHealthChecking,
       closeModelCheck,
       isModelChecking,

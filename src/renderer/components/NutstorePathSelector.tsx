@@ -1,9 +1,10 @@
+import { useCallback, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { Button, Input, RowFlex } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { FolderIcon as NutstoreFolderIcon } from '@renderer/components/icons/NutstoreIcons'
 import { popup } from '@renderer/services/popup'
-import { useCallback, useEffect, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 interface NewFolderProps {
   onConfirm: (name: string) => void
@@ -42,7 +43,7 @@ interface FolderProps {
 function Folder(props: FolderProps) {
   return (
     <div
-      className="flex max-w-full cursor-pointer items-center gap-2 px-1 transition-colors hover:bg-accent"
+      className="flex max-w-full cursor-pointer items-center gap-2 px-1 transition-[color] hover:bg-accent"
       onClick={() => props.onClick(props.path)}>
       <NutstoreFolderIcon className={folderIconClassName} />
       <span className="min-w-0 flex-1 truncate">{props.name}</span>
@@ -63,11 +64,14 @@ function FileList(props: FileListProps) {
   const folders = files.filter((file) => file.isDir).sort((a, b) => a.basename.localeCompare(b.basename, ['zh']))
 
   useEffect(() => {
+    let ignore = false
     async function fetchFiles() {
       try {
         const items = await props.fs.ls(props.path)
+        if (ignore) return
         setFiles(items)
       } catch (error) {
+        if (ignore) return
         if (error instanceof Error) {
           logger.error('Error fetching files:', error)
           void popup.error({
@@ -78,6 +82,9 @@ function FileList(props: FileListProps) {
       }
     }
     void fetchFiles()
+    return () => {
+      ignore = true
+    }
   }, [props.path, props.fs, t])
 
   return (

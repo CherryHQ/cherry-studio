@@ -10,8 +10,9 @@
  *    NOT notify subscribers; value changes and deletion tombstones do notify.
  *    Equality is judged against the raw physical entry, never TTL-aware.
  */
-import type { CacheEntry, CacheSyncMessage } from '@shared/data/cache/cacheTypes'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { CacheEntry, CacheSyncMessage } from '@shared/data/cache/cacheTypes'
 
 // Undo the global mock from renderer.setup.ts — we want the REAL CacheService
 vi.unmock('@data/CacheService')

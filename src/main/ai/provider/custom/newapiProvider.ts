@@ -13,16 +13,18 @@
  * The endpointType is set per-request via provider settings, based on the model's endpoint_type field.
  */
 import { AnthropicMessagesLanguageModel } from '@ai-sdk/anthropic/internal'
+import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { GoogleGenerativeAILanguageModel } from '@ai-sdk/google/internal'
-import { OpenAIResponsesLanguageModel } from '@ai-sdk/openai/internal'
 import {
   OpenAICompatibleChatLanguageModel,
   OpenAICompatibleEmbeddingModel,
   OpenAICompatibleImageModel
 } from '@ai-sdk/openai-compatible'
+import { OpenAIResponsesLanguageModel } from '@ai-sdk/openai/internal'
 import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3, RerankingModelV3 } from '@ai-sdk/provider'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
+
 import { applyReasoningModelMaxTokensConversion, OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
 
 export const NEWAPI_PROVIDER_NAME = 'newapi' as const
@@ -150,12 +152,19 @@ export function createNewApi(options: NewApiProviderSettings = {}): NewApiProvid
     })
 
   provider.imageModel = (modelId: string) =>
-    new OpenAICompatibleImageModel(modelId, {
-      provider: `${NEWAPI_PROVIDER_NAME}.image`,
-      url,
-      headers: authHeaders,
-      fetch: customFetch
-    })
+    endpointType === 'gemini'
+      ? createGoogleGenerativeAI({
+          baseURL,
+          apiKey: resolveApiKey(),
+          headers: { ...authHeaders(), 'x-goog-api-key': resolveApiKey() },
+          fetch: customFetch
+        }).image(modelId)
+      : new OpenAICompatibleImageModel(modelId, {
+          provider: `${NEWAPI_PROVIDER_NAME}.image`,
+          url,
+          headers: authHeaders,
+          fetch: customFetch
+        })
 
   provider.rerankingModel = (modelId: string) =>
     new OpenAICompatibleRerankingModel(modelId, {
@@ -165,5 +174,5 @@ export function createNewApi(options: NewApiProviderSettings = {}): NewApiProvid
       fetch: customFetch
     })
 
-  return provider as NewApiProvider
+  return provider
 }

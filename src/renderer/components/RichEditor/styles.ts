@@ -1,4 +1,3 @@
-import { cn } from '@renderer/utils/style'
 import {
   type ButtonHTMLAttributes,
   createElement,
@@ -8,11 +7,19 @@ import {
   useInsertionEffect
 } from 'react'
 
+import { cn } from '@renderer/utils/style'
+
 const STYLE_ID = 'cherry-rich-editor-style-helpers'
 
 const STYLE_CONTENT = `
 @layer app {
 .RichEditorWrapper {
+  --editor-padding: 12px 55px 12px 60px;
+  --editor-min-height: 120px;
+  --editor-font-size: 16px;
+  --editor-line-height: normal;
+  --editor-paragraph-margin: 1.1rem 0 0.5rem 0;
+  --editor-placeholder-font-style: italic;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -21,6 +28,13 @@ const STYLE_CONTENT = `
   background: var(--background);
   overflow-y: hidden;
   min-height: 0;
+}
+
+.RichEditorWrapper .tiptap::after {
+  content: '';
+  display: block;
+  height: 50px;
+  pointer-events: none;
 }
 
 .RichEditorWrapper .ProseMirror table,
@@ -51,6 +65,8 @@ const STYLE_CONTENT = `
 
 .ToolbarWrapper {
   display: flex;
+  /* The wrapper is a flex column: without this a growing note body squeezes the toolbar out of view. */
+  flex-shrink: 0;
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
@@ -171,7 +187,8 @@ const STYLE_CONTENT = `
   min-height: 100%;
 }
 
-.RichEditorContent .ProseMirror:not([contenteditable='true']) {
+.RichEditorContent .ProseMirror:not([contenteditable='true']),
+.RichEditorContent [data-front-matter-host][data-readonly='true'] {
   user-select: text;
   -webkit-user-select: text;
   -moz-user-select: text;
@@ -179,7 +196,8 @@ const STYLE_CONTENT = `
   cursor: text;
 }
 
-.RichEditorContent .ProseMirror:not([contenteditable='true']) * {
+.RichEditorContent .ProseMirror:not([contenteditable='true']) *,
+.RichEditorContent [data-front-matter-host][data-readonly='true'] * {
   user-select: text;
   -webkit-user-select: text;
   -moz-user-select: text;
@@ -528,8 +546,6 @@ export const RichEditorWrapper = ({
   })
 }
 RichEditorWrapper.displayName = 'RichEditorWrapper'
-
-export const ToolbarWrapper = createDivComponent('ToolbarWrapper', 'ToolbarWrapper')
 
 export const ToolbarButton = ({
   ref,

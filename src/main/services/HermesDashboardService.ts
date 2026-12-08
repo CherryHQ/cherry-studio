@@ -3,17 +3,24 @@ import { realpath } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import path from 'node:path'
 
+import { Mutex } from 'async-mutex'
+
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
+import { t } from '@main/i18n'
 import { getHermesHome } from '@main/services/codeCli'
-import { crossPlatformSpawn, terminateProcessTree, waitForProcessExit } from '@main/utils/processRunner'
+import {
+  createOutputTail,
+  crossPlatformSpawn,
+  terminateProcessTree,
+  waitForProcessExit
+} from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import type { HermesDashboardStartFailureReason, HermesDashboardStatus } from '@shared/ipc/schemas/hermesDashboard'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { redactSecretText } from '@shared/utils/redaction'
-import { Mutex } from 'async-mutex'
 
 const logger = loggerService.withContext('HermesDashboardService')
 
@@ -55,6 +62,7 @@ export class HermesDashboardService extends BaseService {
 
   protected onInit(): void {
     this.isLifecycleStopping = false
+    application.get('CacheService').setShared('feature.hermes_dashboard.status', this.getStatus())
   }
 
   protected async onStop(): Promise<void> {
@@ -70,7 +78,7 @@ export class HermesDashboardService extends BaseService {
   async writeConfigFiles<T>(write: () => Promise<T>): Promise<T> {
     return this.operationMutex.runExclusive(async () => {
       if (this.child || this.stoppingChild || this.status === 'starting' || this.status === 'running') {
-        throw new Error('Hermes Agent web UI is running, so its configuration cannot be changed')
+        throw new Error(t('code_cli.config.service_running', { tool: 'Hermes' }))
       }
       return write()
     })
@@ -215,11 +223,7 @@ export class HermesDashboardService extends BaseService {
   private updateStatus(status: HermesDashboardStatus, url?: string): void {
     this.status = status
     this.url = url
-    try {
-      application.get('IpcApiService').broadcast('hermes_dashboard.status_changed', this.getStatus())
-    } catch (error) {
-      logger.warn('Failed to broadcast Hermes Dashboard status', error as Error)
-    }
+    application.get('CacheService').setShared('feature.hermes_dashboard.status', this.getStatus())
   }
 
   private async stopOwnedProcessLocked(): Promise<void> {
@@ -232,6 +236,14 @@ export class HermesDashboardService extends BaseService {
     }
     this.stoppingChild = child
     try {
+      if (process.platform === 'win32') {
+        // Headless Windows console trees ignore non-forced taskkill /T, avoiding a 3s stall on stop.
+        await terminateProcessTree(child, true, 'Hermes Dashboard')
+        if (!(await waitForProcessExit(child, GRACEFUL_STOP_TIMEOUT_MS))) {
+          throw new Error('Hermes Dashboard did not exit after forced termination')
+        }
+        return
+      }
       await terminateProcessTree(child, false, 'Hermes Dashboard')
       if (await waitForProcessExit(child, GRACEFUL_STOP_TIMEOUT_MS)) return
 
@@ -302,10 +314,6 @@ function isHermesStatusBody(body: unknown): body is { hermes_home: string; gatew
   )
 }
 
-function appendBounded(current: string, chunk: Buffer | string): string {
-  return `${current}${chunk.toString()}`.slice(-OUTPUT_CAPTURE_LIMIT)
-}
-
 function sanitizeDiagnostic(value: string): string {
   return redactSecretText(value).slice(0, DIAGNOSTIC_LIMIT)
 }
@@ -327,8 +335,8 @@ function waitForReady(
   signal: AbortSignal
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    let stdout = ''
-    let stderr = ''
+    const stdout = createOutputTail(OUTPUT_CAPTURE_LIMIT)
+    const stderr = createOutputTail(OUTPUT_CAPTURE_LIMIT)
     let settled = false
     let checkingHealth = false
 
@@ -348,7 +356,7 @@ function waitForReady(
       if (settled) return
       settled = true
       cleanup()
-      const rawDiagnostic = [error.message, stderr, stdout].filter(Boolean).join('\n')
+      const rawDiagnostic = [error.message, stderr.read(), stdout.read()].filter(Boolean).join('\n')
       const diagnostic = sanitizeDiagnostic(rawDiagnostic)
       if (isMissingDashboardDependencyDiagnostic(rawDiagnostic)) {
         reject(
@@ -381,12 +389,8 @@ function waitForReady(
           checkingHealth = false
         })
     }
-    const onStdout = (chunk: Buffer) => {
-      stdout = appendBounded(stdout, chunk)
-    }
-    const onStderr = (chunk: Buffer) => {
-      stderr = appendBounded(stderr, chunk)
-    }
+    const onStdout = (chunk: Buffer) => stdout.append(chunk)
+    const onStderr = (chunk: Buffer) => stderr.append(chunk)
     const onError = (error: Error) => fail(error)
     const onAbort = () => fail(new Error('Hermes Dashboard startup was cancelled'))
     const onClose = (code: number | null, childSignal: NodeJS.Signals | null) =>

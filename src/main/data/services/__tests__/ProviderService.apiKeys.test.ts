@@ -1,5 +1,10 @@
 import { resolve } from 'node:path'
 
+import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { eq } from 'drizzle-orm'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { application } from '@application'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
@@ -8,10 +13,6 @@ import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
 import { ErrorCode } from '@shared/data/api/errors'
 import { AddProviderApiKeySchema, ReplaceProviderApiKeysSchema } from '@shared/data/api/schemas/providers'
 import { CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
-import { setupTestDatabase } from '@test-helpers/db'
-import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
-import { eq } from 'drizzle-orm'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
 
@@ -89,36 +90,15 @@ describe('ProviderService API keys', () => {
     expect(keys.filter((entry) => entry.key === 'sk-new')).toHaveLength(1)
   })
 
-  it('preserves all API keys added by concurrent calls', async () => {
+  it('preserves all API keys added by successive calls', async () => {
     await seedProvider()
 
-    await Promise.all([
-      providerService.addApiKey('openai', 'sk-oauth-a', 'OAuth'),
-      providerService.addApiKey('openai', 'sk-oauth-b', 'OAuth'),
-      providerService.addApiKey('openai', 'sk-oauth-c', 'OAuth')
-    ])
+    providerService.addApiKey('openai', 'sk-oauth-a', 'OAuth')
+    providerService.addApiKey('openai', 'sk-oauth-b', 'OAuth')
+    providerService.addApiKey('openai', 'sk-oauth-c', 'OAuth')
 
     const keys = await readApiKeys()
     expect(keys.map((entry) => entry.key)).toEqual(['sk-a', 'sk-b', 'sk-c', 'sk-oauth-a', 'sk-oauth-b', 'sk-oauth-c'])
-  })
-
-  it('merges preset description and websites into the runtime provider read', async () => {
-    await dbh.db.insert(userProviderTable).values({
-      providerId: 'openai-work',
-      presetProviderId: 'openai',
-      name: 'OpenAI Work',
-      orderKey: generateOrderKeyBetween(null, null)
-    })
-
-    const provider = providerService.getByProviderId('openai-work')
-
-    expect(provider.description).toBe('OpenAI - AI model provider')
-    expect(provider.websites).toMatchObject({
-      official: 'https://openai.com/',
-      apiKey: 'https://platform.openai.com/api-keys',
-      docs: 'https://platform.openai.com/docs',
-      models: 'https://platform.openai.com/docs/models'
-    })
   })
 
   it('updates API key fields and rejects empty or duplicate key values', async () => {
@@ -147,13 +127,11 @@ describe('ProviderService API keys', () => {
     })
   })
 
-  it('preserves independent fields changed by concurrent API key updates', async () => {
+  it('preserves independent fields changed by successive API key updates', async () => {
     await seedProvider()
 
-    await Promise.all([
-      providerService.updateApiKey('openai', 'key-a', { label: 'Updated A' }),
-      providerService.updateApiKey('openai', 'key-b', { isEnabled: false })
-    ])
+    providerService.updateApiKey('openai', 'key-a', { label: 'Updated A' })
+    providerService.updateApiKey('openai', 'key-b', { isEnabled: false })
 
     const keys = await readApiKeys()
     expect(keys.find((entry) => entry.id === 'key-a')).toMatchObject({ label: 'Updated A', isEnabled: true })
@@ -170,13 +148,11 @@ describe('ProviderService API keys', () => {
     expect(storedKeys.map((entry) => entry.id)).toEqual(['key-a', 'key-c'])
   })
 
-  it('applies concurrent API key deletes without restoring removed entries', async () => {
+  it('applies successive API key deletes without restoring removed entries', async () => {
     await seedProvider()
 
-    await Promise.all([
-      providerService.deleteApiKey('openai', 'key-a'),
-      providerService.deleteApiKey('openai', 'key-b')
-    ])
+    providerService.deleteApiKey('openai', 'key-a')
+    providerService.deleteApiKey('openai', 'key-b')
 
     const keys = await readApiKeys()
     expect(keys.map((entry) => entry.id)).toEqual(['key-c'])

@@ -1,7 +1,21 @@
-import type { AiStreamOpenRequest } from '@shared/ai/transport'
 import { describe, expect, it } from 'vitest'
 
+import type { AiStreamOpenRequest } from '@shared/ai/transport'
+
 import { aiRequestSchemas } from '../ai'
+
+describe('ai.agent.workspace.register schema', () => {
+  const schema = aiRequestSchemas['ai.agent.workspace.register'].input
+  it('normalizes registration input without accepting relative or invalid paths', () => {
+    expect(schema.parse({ path: ' /tmp/workspace ', name: ' Workspace ' })).toEqual({
+      path: '/tmp/workspace',
+      name: 'Workspace'
+    })
+    for (const path of ['relative/path', '', '   ', '/tmp/bad\0path'])
+      expect(schema.safeParse({ path }).success).toBe(false)
+    expect(schema.safeParse({ path: '/tmp/workspace', name: '  ' }).success).toBe(false)
+  })
+})
 
 // The AI IPC boundary validates `uniqueModelId` with the strict `UniqueModelIdSchema`
 // (`providerId::modelId`, separator at a real position, both parts well-formed), so a
@@ -48,6 +62,18 @@ describe('ai.stream.open IPC schema', () => {
         targetMode: 'reserved-branch'
       })
     ).toMatchObject({ targetMode: 'reserved-branch' })
+  })
+
+  // Zod drops unknown keys, so a missing field would silently turn a follow-up back into a steer.
+  it('preserves the agent follow-up intent at the renderer-to-main boundary', () => {
+    expect(
+      openStream.parse({
+        trigger: 'submit-message',
+        topicId: 'topic-1',
+        userMessageParts: [{ type: 'text', text: 'after this' }],
+        followUp: true
+      })
+    ).toMatchObject({ followUp: true })
   })
 
   it('rejects an unknown target mode', () => {
@@ -140,6 +166,19 @@ describe('ai.agent.create IPC schema', () => {
   })
 })
 
+describe('ai.agent.session.fork IPC schema', () => {
+  it('accepts only the source session and checkpoint message, rejecting history reconstruction', () => {
+    const forkSession = aiRequestSchemas['ai.agent.session.fork'].input
+    const input = {
+      sourceSessionId: '11111111-1111-4111-8111-111111111111',
+      messageId: '22222222-2222-4222-8222-222222222222'
+    }
+
+    expect(forkSession.parse(input)).toEqual(input)
+    expect(forkSession.safeParse({ ...input, allowHistoryRebuild: true }).success).toBe(false)
+  })
+})
+
 describe('ai.agent.session.delete IPC schema', () => {
   const deleteSessions = aiRequestSchemas['ai.agent.session.delete'].input
 
@@ -150,6 +189,16 @@ describe('ai.agent.session.delete IPC schema', () => {
     expect(
       deleteSessions.safeParse({ sessionIds: Array.from({ length: 201 }, (_, i) => `session-${i}`) }).success
     ).toBe(false)
+  })
+})
+
+describe('ai.agent.session.restore IPC schema', () => {
+  const restoreSession = aiRequestSchemas['ai.agent.session.restore'].input
+
+  it('requires exactly one non-empty Session id', () => {
+    expect(restoreSession.safeParse({ sessionId: 'session-1' }).success).toBe(true)
+    expect(restoreSession.safeParse({ sessionId: '' }).success).toBe(false)
+    expect(restoreSession.safeParse({ sessionId: 'session-1', extra: true }).success).toBe(false)
   })
 })
 
@@ -169,5 +218,80 @@ describe('ai.agent.support_session.create IPC schema', () => {
     expect(
       createSupportSessionResult.safeParse({ sessionId: 'feedback-session', agentId: 'cherry-support' }).success
     ).toBe(false)
+  })
+})
+
+describe('ai.agent.skill_session.create IPC schema', () => {
+  const createSkillSession = aiRequestSchemas['ai.agent.skill_session.create'].input
+  const createSkillSessionResult = aiRequestSchemas['ai.agent.skill_session.create'].output
+
+  it('requires one non-empty Skill id and rejects unrelated fields', () => {
+    expect(createSkillSession.parse({ skillId: 'skill-1' })).toEqual({ skillId: 'skill-1' })
+    expect(createSkillSession.safeParse({ skillId: '' }).success).toBe(false)
+    expect(createSkillSession.safeParse({ skillId: 'skill-1', agentId: 'agent-1' }).success).toBe(false)
+  })
+
+  it('returns only the prepared Session id', () => {
+    expect(createSkillSessionResult.parse({ sessionId: 'session-1' })).toEqual({ sessionId: 'session-1' })
+    expect(createSkillSessionResult.safeParse({ sessionId: 'session-1', skillId: 'skill-1' }).success).toBe(false)
+  })
+})
+
+describe('composer follow-up queue IPC schemas', () => {
+  const enqueue = aiRequestSchemas['ai.followups.enqueue'].input
+  const beginEdit = aiRequestSchemas['ai.followups.begin_edit'].input
+  const id = '11111111-1111-4111-8111-111111111111'
+  const validDraft = {
+    text: 'draft',
+    tokens: [{ id: 'token-1', kind: 'file', label: 'file.txt', index: 0, textOffset: 0 }]
+  }
+  const validPayload = {
+    text: 'draft',
+    userMessageParts: [{ type: 'text', text: 'draft' }],
+    attachments: [
+      {
+        fileTokenSourceId: 'source-1',
+        path: '/tmp/file.txt',
+        data: Uint8Array.from([1, 2]),
+        name: 'file.txt',
+        origin_name: 'file.txt',
+        ext: '.txt',
+        size: 2,
+        type: 'document'
+      }
+    ],
+    mentionedModels: ['openai::gpt-4o'],
+    reasoningEffort: 'default',
+    serviceTier: 'standard',
+    fastMode: false,
+    chatTarget: { parentAnchorId: null, mode: 'active-path' }
+  }
+
+  it('accepts the clone-safe draft and payload shape main reads', () => {
+    expect(enqueue.safeParse({ topicId: 'topic-1', draft: validDraft, payload: validPayload }).success).toBe(true)
+  })
+
+  it.each([
+    ['draft text', { draft: { ...validDraft, text: 3 } }],
+    ['draft tokens', { draft: { ...validDraft, tokens: {} } }],
+    ['payload parts', { payload: { ...validPayload, userMessageParts: {} } }],
+    [
+      'attachment path',
+      { payload: { ...validPayload, attachments: [{ ...validPayload.attachments[0], path: 'relative' }] } }
+    ],
+    [
+      'attachment bytes',
+      { payload: { ...validPayload, attachments: [{ ...validPayload.attachments[0], data: 'bytes' }] } }
+    ],
+    ['mentioned models', { payload: { ...validPayload, mentionedModels: ['bad-id'] } }]
+  ])('rejects a malformed enqueue %s before main can store it', (_name, patch) => {
+    expect(enqueue.safeParse({ topicId: 'topic-1', draft: validDraft, payload: validPayload, ...patch }).success).toBe(
+      false
+    )
+  })
+
+  it('rejects a malformed outgoing edit before main can change the queue', () => {
+    const outgoing = { id, draft: validDraft, payload: { ...validPayload, userMessageParts: null } }
+    expect(beginEdit.safeParse({ topicId: 'topic-1', id, outgoing }).success).toBe(false)
   })
 })

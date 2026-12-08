@@ -1,8 +1,7 @@
 /**
  * Builds the `wrapModel` closure that wraps a resolved chat model with
- * ai-retry: same-model transient retry on retryable API errors (429/503/529
- * and other `isRetryable` `APICallError`s, with backoff) first, then
- * cross-model fallback to the user-configured retry models.
+ * ai-retry: same-provider API-key failover on 401/429 first, same-model
+ * transient retry for other retryable API errors, then cross-model fallback.
  *
  * Fallbacks are built by the caller (`buildFallbackModels`) through
  * the same `buildAgentParams` pipeline as the primary, so each fallback model
@@ -10,31 +9,34 @@
  * (sampling / providerOptions / headers). This leaf only assembles the
  * ai-retry policy — it does not load providers/models itself.
  *
- * Strategy is a fixed internal policy (not user-configurable): same-model retry
- * on retryable errors, then cross-model fallback. The retry conditions use
- * ai-retry's condition-based API (`error.isRetryable(true).retry(...)`). The
- * `error.isRetryable(true)` condition matches retryable API errors only; it does
- * not handle `AbortSignal.timeout()` style `TimeoutError`s — Cherry's abort
- * signal is the user's cancel/request scope, so timeouts are deliberately not
- * retried here.
+ * API-key failover is independent of the model retry preference. The model
+ * retry condition does not handle request-scope timeout or abort errors.
  *
  * Streaming caveat: ai-retry can only retry/fall back before the first
  * content chunk is emitted; mid-stream errors surface as stream errors.
  */
-import type { LanguageModelV3 } from '@ai-sdk/provider'
-import { loggerService } from '@logger'
-import type { RetryPartData } from '@shared/data/types/uiParts'
-import { APICallError } from 'ai'
+import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
+import { APICallError, type ToolCallRepairFunction, type ToolSet, wrapLanguageModel } from 'ai'
 import {
   isErrorAttempt,
   type LanguageModel,
   type LanguageModelRetryCallOptions,
   type Retries,
-  type Retryable,
-  type RetryContext
+  type Retryable
 } from 'ai-retry'
-import { createRetryableModel, error } from 'ai-retry/language-model'
+import { and, createRetryableModel, error, not } from 'ai-retry/language-model'
 
+import { loggerService } from '@logger'
+import type { RetryPartData } from '@shared/data/types/uiParts'
+
+import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
+import { getTerminalModelError } from '../../../utils/retryError'
+import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
+import { chatTokenFieldRetry } from './chatTokenFieldRetry'
+import { insufficientCreditRetry } from './insufficientCreditRetry'
+import { outputTokenRetry } from './outputTokenRetry'
+import { responsesDeveloperRoleRetry } from './responsesDeveloperRoleRetry'
+import { createModelRetryEvents } from './retryEvents'
 import type { RetryPolicy } from './retryPolicy'
 
 const logger = loggerService.withContext('ModelRetry')
@@ -50,7 +52,10 @@ export type FallbackCallOptions = LanguageModelRetryCallOptions
 /** A resolved fallback: a fully-resolved (middleware-applied) model + its own params. */
 export interface RetryFallback {
   model: LanguageModelV3
+  replayRouteId?: string
+  requiresPlainReasoning?: boolean
   options?: FallbackCallOptions
+  repairToolCall?: ToolCallRepairFunction<ToolSet>
 }
 
 /**
@@ -62,6 +67,10 @@ export interface RetryFallback {
 export type FallbackResolver = () => Promise<RetryFallback | null>
 
 export interface CreateRetryableWrapOptions {
+  primaryReplayRouteId?: string
+  primaryRequiresPlainReasoning?: boolean
+  /** Same-provider, same-model alternatives using the remaining enabled API keys. */
+  apiKeyFallbacks?: FallbackResolver[]
   /**
    * Fallback resolvers in user-configured order. Each is invoked once (memoized)
    * after it successfully resolves. A `null` result is retried on the next
@@ -69,125 +78,278 @@ export interface CreateRetryableWrapOptions {
    */
   fallbacks: FallbackResolver[]
   retryPolicy: RetryPolicy
+  requestRepairRetries?: number
+  repairResponsesDeveloperRole?: boolean
   /** Stable request identifiers attached to retry diagnostics. */
   diagnosticContext?: Readonly<Record<string, unknown>>
   /** Invoked when retry starts or settles (e.g. to reconcile a live UI status part). */
   onRetryEvent?: (event: RetryPartData) => void
+  shouldRetryError?: (error: unknown) => boolean
+  /** Switches request-scoped helpers to the credential/model selected by a fallback. */
+  onFallbackActivated?: (fallback: RetryFallback) => void
+  /** Restores request-scoped helpers when a new operation starts from the primary model. */
+  onPrimaryActivated?: () => void
 }
 
 const RETRY_BASE_DELAY_MS = 1_000
 
-function describeAttempt(context: RetryContext<LanguageModelV3>): Extract<RetryPartData, { state: 'retrying' }> {
-  const { current, attempts } = context
-  let reason = 'unknown'
-  if (isErrorAttempt(current)) {
-    const { error } = current
-    if (APICallError.isInstance(error)) {
-      reason =
-        error.statusCode !== undefined
-          ? `http ${error.statusCode}: ${error.message}`
-          : `${error.name}: ${error.message}`
-    } else if (error instanceof Error) {
-      reason = `${error.name}: ${error.message}`
+function rememberFallback(resolve: FallbackResolver): FallbackResolver {
+  let result: Promise<RetryFallback | null> | undefined
+  return async () => {
+    result ??= resolve()
+    try {
+      const fallback = await result
+      if (!fallback) result = undefined
+      return fallback
+    } catch (error) {
+      result = undefined
+      throw error
     }
-  } else {
-    reason = 'result rejected'
   }
-  return { state: 'retrying', modelId: current.model.modelId, attempt: attempts.length + 1, reason }
+}
+
+function withActivation(model: LanguageModelV3, activate?: () => void): LanguageModelV3 {
+  if (!activate) return model
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      specificationVersion: 'v3',
+      transformParams: async ({ params }) => {
+        params.abortSignal?.throwIfAborted()
+        activate()
+        return params
+      }
+    }
+  })
 }
 
 /**
- * Returns a `wrapModel` closure when retry is enabled, otherwise `undefined`.
+ * Returns a wrapper when model retry or API-key failover is available.
  */
 export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLanguageModel | undefined {
-  if (!options.retryPolicy.enabled) return undefined
+  const apiKeyFallbacks = options.apiKeyFallbacks ?? []
+  const requestRepairs = options.requestRepairRetries
+    ? [
+        chatTokenFieldRetry(options.requestRepairRetries),
+        chatStreamOptionsRetry(options.requestRepairRetries),
+        ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
+        outputTokenRetry(options.requestRepairRetries),
+        insufficientCreditRetry(options.requestRepairRetries)
+      ]
+    : []
+  if (
+    !options.primaryReplayRouteId &&
+    !options.retryPolicy.enabled &&
+    !requestRepairs.length &&
+    !apiKeyFallbacks.length
+  ) {
+    return undefined
+  }
+
+  const fallbackResolvers = options.fallbacks.map(rememberFallback)
+  const credentialResolvers = apiKeyFallbacks.map(rememberFallback)
 
   // `max_attempts` is the number of RETRIES (matches the "Max retry attempts"
   // setting and the embedding/rerank AI SDK `maxRetries`). ai-retry counts the
   // original call in `maxAttempts`, so +1 yields that many same-model retries.
   const retryCount = options.retryPolicy.maxAttempts
   const backoffEnabled = options.retryPolicy.backoffEnabled
-
-  const retries: Retries<LanguageModel> = [
-    // Same-model transient retry on retryable errors: honors Retry-After headers,
-    // otherwise delay + backoff. (`.retry()` requires maxAttempts >= 2, which
-    // holds since retryCount >= 1.)
-    error
-      .isRetryable(true)
-      .retry({
-        maxAttempts: retryCount + 1,
-        delay: RETRY_BASE_DELAY_MS,
-        ...(backoffEnabled && { backoffFactor: 2 })
-      }),
-    // Cross-model fallback, tried in user-configured order (one attempt each).
-    // Resolved lazily on first failure (memoized) so the happy path pays nothing;
-    // each fallback carries its own middleware + params (a per-retry override).
-    // Error-only (like a plain-model fallback): ai-retry also evaluates function
-    // retryables on *result* attempts (content-filter etc.), so guard on
-    // `isErrorAttempt` to avoid resolving — and falsely retrying — on success.
-    ...options.fallbacks.map((resolveFallback): Retryable<LanguageModel> => {
-      let cached: Promise<RetryFallback | null> | undefined
-      return async (context) => {
-        if (!isErrorAttempt(context.current)) return undefined
-        cached ??= resolveFallback()
-        const fallback = await cached
-        if (!fallback) {
-          cached = undefined
-          return undefined
-        }
-        return fallback.options ? { model: fallback.model, options: fallback.options } : { model: fallback.model }
+  const transientRetry = and(
+    error((cause) => options.shouldRetryError?.(cause) !== false),
+    error.isRetryable(true),
+    ...(apiKeyFallbacks.length > 0 ? [not(error.statusCode(401, 429))] : [])
+  ).retry({
+    maxAttempts: retryCount + 1,
+    delay: RETRY_BASE_DELAY_MS,
+    ...(backoffEnabled && { backoffFactor: 2 })
+  })
+  const retryTransient: Retryable<LanguageModel> = async (context) => {
+    const retry = await transientRetry(context)
+    return (
+      retry && {
+        ...retry,
+        model: context.current.model,
+        options: requestRepairs.length ? context.current.options : retry.options
       }
-    })
+    )
+  }
+  const sameModelRetries: Retryable<LanguageModel>[] = [
+    ...requestRepairs,
+    ...(options.retryPolicy.enabled ? [retryTransient] : [])
   ]
+  const canSwitchModel = error(
+    (_cause, { current }) => !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
+  )
+  const crossModelRetries = options.retryPolicy.enabled
+    ? fallbackResolvers.map<Retryable<LanguageModel>>((resolve) => async (context) => {
+        if (!(await canSwitchModel.evaluate(context))) return
+        const fallback = await resolve()
+        if (!fallback) return
+        const required = getPendingReplayRoute(context.current.options.prompt, {
+          targetRequiresPlainReasoning: fallback.requiresPlainReasoning ?? true
+        })
+        if (required && required !== fallback.replayRouteId) return
+        const model = withActivation(fallback.model, () => options.onFallbackActivated?.(fallback))
+        const initialOptions = context.attempts[0].options
+        // ai-retry inherits unset options from the initial call.
+        const inheritedKeys = Object.keys(fallback.options ?? {}).filter(
+          (key) => fallback.options?.[key as keyof FallbackCallOptions] === undefined
+        ) as (keyof FallbackCallOptions & keyof LanguageModelV3CallOptions)[]
+        const isolatedModel = inheritedKeys.length
+          ? wrapLanguageModel({
+              model,
+              middleware: {
+                specificationVersion: 'v3',
+                transformParams: async ({ params: retryParams }) => ({
+                  ...retryParams,
+                  ...Object.fromEntries(
+                    inheritedKeys
+                      .filter((key) => Object.is(retryParams[key], initialOptions[key]))
+                      .map((key) => [key, undefined])
+                  )
+                })
+              }
+            })
+          : model
+        return { model: isolatedModel, options: fallback.options }
+      })
+    : []
 
   return (base) => {
-    let retryActive = false
-    const settleRetryStatus = () => {
-      if (!retryActive) return
-      retryActive = false
-      options.onRetryEvent?.({ state: 'settled' })
+    const primary = withActivation(base, options.onPrimaryActivated)
+    let activeCredential: { index: number; fallback: RetryFallback } | undefined
+    let exhaustedApiKeyError: APICallError | undefined
+
+    const createCall = async (
+      params: LanguageModelV3CallOptions,
+      events: ReturnType<typeof createModelRetryEvents>
+    ) => {
+      const onRetry = events.report
+      const wrapWithRetries = (model: LanguageModelV3, retries: Retries<LanguageModel>) =>
+        createRetryableModel({
+          model,
+          retries,
+          onRetry,
+          onError: events.reportError,
+          onFailure: (context) => {
+            if (context.attempts.length === 1 && !options.retryPolicy.enabled) return
+            const failure = context.error instanceof Error ? context.error : new Error(String(context.error))
+            logger.error('model call failed after retries', failure, {
+              ...options.diagnosticContext,
+              attempts: context.attempts.length,
+              lastModelId: context.current.model.modelId,
+              attemptErrors: context.attempts.flatMap((attempt) =>
+                isErrorAttempt(attempt)
+                  ? [
+                      {
+                        modelId: attempt.model.modelId,
+                        reason:
+                          attempt.error instanceof Error ? `${attempt.error.name}: ${attempt.error.message}` : 'unknown'
+                      }
+                    ]
+                  : []
+              )
+            })
+          }
+        })
+
+      const route = options.primaryReplayRouteId
+        ? getPendingReplayRoute(params.prompt, {
+            targetRequiresPlainReasoning: options.primaryRequiresPlainReasoning ?? true
+          })
+        : undefined
+      if (route && route !== options.primaryReplayRouteId) {
+        for (const resolve of fallbackResolvers) {
+          const fallback = await resolve()
+          if (fallback?.replayRouteId === route) {
+            const model = withActivation(fallback.model, () => options.onFallbackActivated?.(fallback))
+            return {
+              model: requestRepairs.length ? wrapWithRetries(model, requestRepairs) : model,
+              params: { ...params, ...fallback.options }
+            }
+          }
+        }
+        throw new ToolContinuationRouteError()
+      }
+
+      let selectedCredential = activeCredential
+      const wrapCredential = (candidate: NonNullable<typeof activeCredential>) => {
+        const model = withActivation(candidate.fallback.model, () => {
+          selectedCredential = candidate
+          activeCredential = candidate
+          options.onFallbackActivated?.(candidate.fallback)
+        })
+        return sameModelRetries.length ? createRetryableModel({ model, retries: sameModelRetries, onRetry }) : model
+      }
+
+      const keyPoolModel = credentialResolvers.length
+        ? createRetryableModel({
+            model: exhaustedApiKeyError
+              ? withActivation(base, () => {
+                  throw exhaustedApiKeyError
+                })
+              : selectedCredential
+                ? wrapCredential(selectedCredential)
+                : primary,
+            retries: [
+              async ({ current }) => {
+                if (!isErrorAttempt(current)) return
+                const error = getTerminalModelError(current.error)
+                if (!APICallError.isInstance(error) || (error.statusCode !== 401 && error.statusCode !== 429)) return
+                const index = (selectedCredential?.index ?? -1) + 1
+                const resolve = credentialResolvers[index]
+                if (!resolve) {
+                  exhaustedApiKeyError = error
+                  return
+                }
+                const fallback = await resolve()
+                if (!fallback) return
+                return {
+                  model: wrapCredential({ index, fallback }),
+                  options: fallback.options,
+                  maxAttempts: credentialResolvers.length + 1
+                }
+              }
+            ],
+            onRetry: (context) => onRetry(context, base.modelId),
+            onError: sameModelRetries.length || crossModelRetries.length ? undefined : events.reportError
+          })
+        : primary
+
+      const retries: Retries<LanguageModel> = [
+        // A replacement key already runs the same-model rules under its own attempt budget.
+        ...sameModelRetries.map<Retryable<LanguageModel>>(
+          (rule) => (context) =>
+            selectedCredential && context.current.model === keyPoolModel ? undefined : rule(context)
+        ),
+        ...crossModelRetries
+      ]
+      return { model: retries.length ? wrapWithRetries(keyPoolModel, retries) : keyPoolModel, params }
     }
 
-    return createRetryableModel({
+    return wrapLanguageModel({
       model: base,
-      retries,
-      onRetry: (context) => {
-        const event = describeAttempt(context)
-        const failedModelId = context.attempts.at(-1)?.model.modelId
-        if (failedModelId && failedModelId !== event.modelId) {
-          logger.warn('falling back to a different model', {
-            ...options.diagnosticContext,
-            failedModelId,
-            fallbackModelId: event.modelId,
-            attempt: event.attempt,
-            reason: event.reason
-          })
-        } else {
-          logger.info('retrying model call', { ...options.diagnosticContext, ...event })
+      middleware: {
+        specificationVersion: 'v3',
+        wrapGenerate: async ({ params }) => {
+          const events = createModelRetryEvents(options.onRetryEvent, options.diagnosticContext, params.abortSignal)
+          try {
+            const call = await createCall(params, events)
+            return await call.model.doGenerate(call.params)
+          } finally {
+            events.settle()
+          }
+        },
+        wrapStream: async ({ params }) => {
+          const events = createModelRetryEvents(options.onRetryEvent, options.diagnosticContext, params.abortSignal)
+          try {
+            const call = await createCall(params, events)
+            return events.observeStream(await call.model.doStream(call.params))
+          } catch (error) {
+            events.settle()
+            throw error
+          }
         }
-        retryActive = true
-        options.onRetryEvent?.(event)
-      },
-      onSuccess: settleRetryStatus,
-      onFailure: (context) => {
-        const failure = context.error instanceof Error ? context.error : new Error(String(context.error))
-        logger.error('model call failed after retries', failure, {
-          ...options.diagnosticContext,
-          attempts: context.attempts.length,
-          lastModelId: context.current.model.modelId,
-          attemptErrors: context.attempts.flatMap((attempt) =>
-            isErrorAttempt(attempt)
-              ? [
-                  {
-                    modelId: attempt.model.modelId,
-                    reason:
-                      attempt.error instanceof Error ? `${attempt.error.name}: ${attempt.error.message}` : 'unknown'
-                  }
-                ]
-              : []
-          )
-        })
-        settleRetryStatus()
       }
     })
   }

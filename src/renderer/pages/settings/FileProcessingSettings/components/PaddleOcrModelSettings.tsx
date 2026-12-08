@@ -1,8 +1,16 @@
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
-import { SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { useTranslation } from 'react-i18next'
 
-const PADDLEOCR_OCR_MODEL_OPTIONS = ['PP-OCRv6', 'PP-OCRv5'] as const
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
+import { SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+
+const PADDLEOCR_OCR_MODEL_OPTIONS = [
+  'PP-OCRv6',
+  'PP-OCRv5',
+  'PaddleOCR-VL-1.5',
+  'PaddleOCR-VL-1.6',
+  'PaddleOCR-VL'
+] as const
 const PADDLEOCR_DOCUMENT_MODEL_OPTIONS = [
   'PaddleOCR-VL-1.5',
   'PaddleOCR-VL-1.6',
@@ -24,28 +32,27 @@ export function PaddleOcrModelSettings({ feature, value, onChange }: PaddleOcrMo
   const selectedValue = trimmedValue || modelOptions[0]
 
   return (
-    <div className="flex flex-col gap-3 border-border-subtle border-t pt-4">
+    <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
       <SettingRow className="items-center gap-4 py-0">
         <SettingRowTitle className="w-24 shrink-0">
           {t('settings.tool.file_processing.processors.paddleocr.fields.parse_model')}
         </SettingRowTitle>
-        <div className="min-w-0 flex-1">
-          <Select value={selectedValue} onValueChange={onChange}>
-            <SelectTrigger
-              size="sm"
-              aria-label={t('settings.tool.file_processing.processors.paddleocr.fields.parse_model')}
-              className="w-full max-w-65">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="start" className="w-56">
-              {modelOptions.map((model) => (
-                <SelectItem key={model} value={model} className="text-sm">
-                  {model}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+        <Select value={selectedValue} onValueChange={onChange}>
+          <SelectTrigger
+            variant="ghost"
+            size="sm"
+            aria-label={t('settings.tool.file_processing.processors.paddleocr.fields.parse_model')}
+            className={settingsControlClasses.select}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end" className="w-56">
+            {modelOptions.map((model) => (
+              <SelectItem key={model} value={model} className="text-sm">
+                {model}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </SettingRow>
     </div>
   )

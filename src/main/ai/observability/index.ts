@@ -3,17 +3,17 @@ export { AiSdkSpanAdapter } from './adapters/aiSdk/aiSdkSpanAdapter'
 export type { ClaudeCodeTraceContext } from './adapters/claudeCode/ClaudeCodeOtlpAdapter'
 export { ClaudeCodeOtlpAdapter } from './adapters/claudeCode/ClaudeCodeOtlpAdapter'
 export { ClaudeCodeTraceBridgeService } from './adapters/claudeCode/ClaudeCodeTraceBridgeService'
+export { createPiTelemetry, getPiTraceContext } from './adapters/pi/piTelemetry'
 export { TRACER_NAME } from './constants'
 export type { AiTurnTraceHandle, AiTurnTraceMeta } from './core/AiTurnTrace'
 export {
   deriveRootSpanId,
-  endAgentRuntimeSpan,
-  startAgentRuntimeChildSpan,
+  type AgentRuntimeTraceContext,
   startAiChildTurnSpan,
   startAiTurnTrace
 } from './core/AiTurnTrace'
 export { TraceMethod, withSpanFunc } from './core/traceMethod'
-export { createHttpTraceFetch, type HttpTraceOptions } from './httpTraceFetch'
+export { applyHttpTrace, createHttpTraceFetch, type HttpTraceOptions } from './httpTraceFetch'
 export { NodeTraceService } from './runtime/NodeTraceService'
 export type { ObservabilitySink } from './sinks/ObservabilitySink'
 export { observabilitySinks } from './sinks/ObservabilitySinkRegistry'

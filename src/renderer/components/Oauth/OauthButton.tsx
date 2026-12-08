@@ -1,3 +1,6 @@
+import type { FC } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { Button } from '@cherrystudio/ui'
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import {
@@ -5,12 +8,10 @@ import {
   oauthWithAihubmix,
   oauthWithAiOnly,
   oauthWithPPIO,
-  oauthWithSiliconFlow
+  oauthWithTokenDance
 } from '@renderer/services/oauth'
 import { toast } from '@renderer/services/toast'
 import type { API_KEY_OAUTH_PROVIDER_IDS } from '@shared/utils/provider'
-import type { FC } from 'react'
-import { useTranslation } from 'react-i18next'
 
 /**
  * Per-provider "get API key" launchers, keyed by runtime id. Typed against
@@ -22,11 +23,11 @@ const API_KEY_OAUTH_LAUNCHERS: Record<
   (typeof API_KEY_OAUTH_PROVIDER_IDS)[number],
   (onSuccess: (key: string) => void) => void
 > = {
-  silicon: oauthWithSiliconFlow,
   aihubmix: oauthWithAihubmix,
   ppio: oauthWithPPIO,
   '302ai': oauthWith302AI,
-  aionly: oauthWithAiOnly
+  aionly: oauthWithAiOnly,
+  tokendance: oauthWithTokenDance
 }
 
 interface Props extends React.ComponentProps<typeof Button> {

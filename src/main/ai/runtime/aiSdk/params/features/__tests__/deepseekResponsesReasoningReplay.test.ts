@@ -1,14 +1,8 @@
 import type { LanguageModelV3Prompt } from '@ai-sdk/provider'
-import type { Model } from '@shared/data/types/model'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { LanguageModelMiddleware } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import type { RequestScope } from '../../scope'
-import {
-  createDeepseekResponsesReasoningReplayPlugin,
-  deepseekResponsesReasoningReplayFeature
-} from '../deepseekResponsesReasoningReplay'
+import { createDeepseekResponsesReasoningReplayPlugin } from '../deepseekResponsesReasoningReplay'
 
 async function getMiddleware(): Promise<LanguageModelMiddleware> {
   const plugin = createDeepseekResponsesReasoningReplayPlugin()
@@ -22,42 +16,13 @@ async function transform(prompt: LanguageModelV3Prompt): Promise<LanguageModelV3
   const middleware = await getMiddleware()
   const result = await middleware.transformParams!({
     type: 'stream',
-    params: { prompt } as any,
+    params: { prompt },
     model: {} as any
   })
   return result.prompt
 }
 
-const model = (id: string): Model => ({ id, apiModelId: id, providerId: 'cherryin', name: id }) as Model
-
 describe('deepseekResponsesReasoningReplay', () => {
-  describe('applies', () => {
-    const scope = (endpointType: string, modelId: string) =>
-      ({ endpointType, model: model(modelId) }) as unknown as RequestScope
-
-    it('activates for DeepSeek models on the Responses endpoint, including agent/ prefixed ids', () => {
-      expect(
-        deepseekResponsesReasoningReplayFeature.applies!(scope(ENDPOINT_TYPE.OPENAI_RESPONSES, 'deepseek-v4-flash'))
-      ).toBe(true)
-      expect(
-        deepseekResponsesReasoningReplayFeature.applies!(
-          scope(ENDPOINT_TYPE.OPENAI_RESPONSES, 'agent/deepseek-v4-flash')
-        )
-      ).toBe(true)
-    })
-
-    it('stays inactive for other endpoints and non-DeepSeek models', () => {
-      expect(
-        deepseekResponsesReasoningReplayFeature.applies!(
-          scope(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'deepseek-v4-flash')
-        )
-      ).toBe(false)
-      expect(deepseekResponsesReasoningReplayFeature.applies!(scope(ENDPOINT_TYPE.OPENAI_RESPONSES, 'gpt-5'))).toBe(
-        false
-      )
-    })
-  })
-
   describe('transformParams', () => {
     it('tags metadata-less assistant reasoning parts for raw passback', async () => {
       const prompt: LanguageModelV3Prompt = [
@@ -80,7 +45,7 @@ describe('deepseekResponsesReasoningReplay', () => {
       expect(assistant.content[1]).toEqual({ type: 'text', text: 'answer' })
     })
 
-    it('leaves reasoning parts with a native OpenAI round-trip alone', async () => {
+    it('tags item-backed reasoning for raw passback but preserves encrypted reasoning', async () => {
       const prompt: LanguageModelV3Prompt = [
         {
           role: 'assistant',
@@ -94,7 +59,7 @@ describe('deepseekResponsesReasoningReplay', () => {
       expect(result[0].content[0]).toEqual({
         type: 'reasoning',
         text: 'a',
-        providerOptions: { openai: { itemId: 'rs_1' } }
+        providerOptions: { openai: { itemId: 'rs_1', rawReasoningContent: true } }
       })
       expect(result[0].content[1]).toEqual({
         type: 'reasoning',
@@ -114,6 +79,18 @@ describe('deepseekResponsesReasoningReplay', () => {
       expect(result[0].content[0]).toMatchObject({
         providerOptions: { anthropic: { signature: 's' }, openai: { rawReasoningContent: true } }
       })
+    })
+
+    it('leaves an explicit Responses summary in summary form', async () => {
+      const prompt: LanguageModelV3Prompt = [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'Only the summary', providerOptions: { openai: { rawReasoningContent: false } } }
+          ]
+        }
+      ]
+      expect(await transform(prompt)).toEqual(prompt)
     })
 
     it('does not touch user messages', async () => {

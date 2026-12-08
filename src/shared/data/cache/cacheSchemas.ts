@@ -1,13 +1,34 @@
+import type { RelayEndpoint } from '@cherrystudio/remote-protocol'
+import type { AgentSessionFollowupQueue } from '@shared/ai/agentSessionFollowups'
+import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
+import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
+import type { ComposerFollowupAcceptance, ComposerFollowupQueueSnapshot } from '@shared/ai/composerFollowups'
+import type { LocalAgentSessionOverrides } from '@shared/ai/localAgent'
 import type { AiUsageRecordListSortBy, AiUsageRecordSortOrder } from '@shared/data/api/schemas/aiUsageRecords'
 import type { JobProgress, JobSnapshot } from '@shared/data/api/schemas/jobs'
 import type { LocalModelStatusSnapshots } from '@shared/data/presets/localModel'
+import type { ChannelStatus } from '@shared/data/types/channel'
+import type { FileProcessingTask } from '@shared/data/types/fileProcessing'
 import type { MiniAppRegion, TransientMiniApp } from '@shared/data/types/miniApp'
 import type { Currency } from '@shared/data/types/model'
-import type { AutoBackupType } from '@shared/types/backup'
+import type { CherryCloudPlanModel } from '@shared/ipc/schemas/cherryCloud'
+import type { AutoBackupEvent, AutoBackupType } from '@shared/types/backup'
+import type { BinaryToolSnapshot } from '@shared/types/binary'
 import type { AbsoluteFilePath } from '@shared/types/file'
+import type { CodeBuddyWebUiStatus, ManagedToolStatusState } from '@shared/types/managedTool'
+import type { SelectionAgentCapsule } from '@shared/types/selection'
+import type { MarketplaceSkillMember, SkillSubscriptionSnapshot } from '@shared/types/skillMarketplace'
+import type { StorageHealth } from '@shared/types/storageMonitor'
 
 import type { TopicStatusSnapshotEntry } from '../../ai/transport'
 import type * as CacheValueTypes from './cacheValueTypes'
+
+export type RemoteRelayState =
+  | { status: 'connected'; endpoint: RelayEndpoint }
+  | {
+      status: 'disabled' | 'connecting' | 'unavailable' | 'sign_in_required' | 'entitlement_required'
+      endpoint?: never
+    }
 
 /**
  * Cache Schema Definitions
@@ -118,7 +139,7 @@ export type ProcessKey<K extends string> = IsTemplateKey<K> extends true ? Expan
 
 export type UseCacheSchema = {
   // App state
-  'app.dist.update_state': CacheValueTypes.CacheAppUpdateState
+  'app.dist.update_state': Pick<CacheValueTypes.CacheAppUpdateState, 'ignore' | 'manualCheck'>
 
   'app.path.resources': string
 
@@ -128,9 +149,28 @@ export type UseCacheSchema = {
   'chat.web_search.searching': boolean
   // Per-topic composer draft. Renderer memory only; app restart discards it.
   'chat.composer_draft.${topicId}': CacheValueTypes.CacheChatComposerDraft
+  // Unsent field values of a render_ui call, keyed by message and tool call. Renderer memory only; restart discards them.
+  'chat.gen_ui.draft.${messageId}.${toolCallId}': Record<string, unknown> | null
   // Message-list scroll position memory, keyed per topic / agent session.
   // `null` = follow the latest message (at bottom or never scrolled).
   'chat.scroll_anchor.${topicId}': CacheValueTypes.ChatScrollAnchor | null
+  // Detached Chat/Agent windows keep pane state within their renderer process. These values are
+  // seeded from the matching persisted preference but never sync back to the main window.
+  'ui.window.chat.sidebar.width': number
+  'ui.window.chat.artifact_pane.width': number
+  'ui.window.chat.resource_pane.width': number
+  'ui.window.chat.profile_pane.width': number
+  'ui.window.chat.narrow_width': number
+  'ui.window.chat.right_pane_open_override': boolean | null
+  'ui.window.agent.right_pane_open_override': boolean | null
+
+  // Detached Chat/Agent windows keep list-group expansion within their renderer process. These
+  // values are seeded from the matching persisted preference but never sync back to the main window.
+  'ui.window.chat.topic.expansion.time': string[]
+  'ui.window.chat.topic.expansion.assistant': string[] | null
+  'ui.window.agent.session.expansion.time': string[]
+  'ui.window.agent.session.expansion.agent': string[] | null
+  'ui.window.agent.session.expansion.workdir': string[] | null
 
   // Knowledge recall test query history (session-only)
   'knowledge.recall.search_queries': Record<string, string[]>
@@ -139,15 +179,8 @@ export type UseCacheSchema = {
   'notes.active_file_path': AbsoluteFilePath | undefined
 
   // MiniApp management
-  'mini_app.opened_keep_alive': CacheValueTypes.CacheMiniAppType[]
-  'mini_app.current_id': string
-  /** Whether the mini app view is split into two panes. */
-  'mini_app.split_open': boolean
-  /** Mini app shown in the split pane. Empty while the pane awaits a pick. */
-  'mini_app.split_id': string
-  'mini_app.show': boolean
-  'mini_app.opened_oneoff': CacheValueTypes.CacheMiniAppType | null
   'mini_app.detected_region': MiniAppRegion | null
+  'mini_app.split': { appId: string | null } | null
 
   // Topic management
   'topic.renaming': string[]
@@ -155,8 +188,12 @@ export type UseCacheSchema = {
 
   // Agent management
   'agent.session.waiting_id_map': Record<string, boolean>
+  'local_agent.versions': Record<string, { path: string; current?: string; latest?: string; canUpgrade: boolean }>
+  'code_cli.versions': Record<string, { snapshot?: BinaryToolSnapshot; latest?: string }>
   // Per-session composer draft. Renderer memory only; app restart discards it.
   'agent.composer_draft.${sessionId}': CacheValueTypes.CacheAgentComposerDraft
+  // Unsubmitted AskUserQuestion answers. Renderer memory only; cleared on submit/dismiss.
+  'agent.ask_user_question_draft.${approvalId}': CacheValueTypes.CacheAskUserQuestionDraft
 
   // Translate page state management
   /** Input text */
@@ -193,6 +230,7 @@ export type UseCacheSchema = {
   'message.streaming.chat_session.${topicId}': any // { chat: Chat<CherryUIMessage> } (renderer memory-only)
   'message.ui.${messageId}': {
     foldSelected?: boolean
+    foldSelectedBranchId?: string | null
     multiModelMessageStyle?: string
     useful?: boolean
     disclosures?: Record<string, boolean>
@@ -202,12 +240,6 @@ export type UseCacheSchema = {
 export const DefaultUseCache: UseCacheSchema = {
   // App state
   'app.dist.update_state': {
-    info: null,
-    checking: false,
-    downloading: false,
-    downloaded: false,
-    downloadProgress: 0,
-    available: false,
     ignore: false,
     manualCheck: false
   },
@@ -224,18 +256,26 @@ export const DefaultUseCache: UseCacheSchema = {
     mentionedModelIds: [],
     modelMultiSelectMode: false
   },
+  'chat.gen_ui.draft.${messageId}.${toolCallId}': null,
   'chat.scroll_anchor.${topicId}': null,
+  'ui.window.chat.sidebar.width': 275,
+  'ui.window.chat.artifact_pane.width': 460,
+  'ui.window.chat.resource_pane.width': 275,
+  'ui.window.chat.profile_pane.width': 360,
+  'ui.window.chat.narrow_width': 800,
+  'ui.window.chat.right_pane_open_override': null,
+  'ui.window.agent.right_pane_open_override': null,
+  'ui.window.chat.topic.expansion.time': [],
+  'ui.window.chat.topic.expansion.assistant': null,
+  'ui.window.agent.session.expansion.time': [],
+  'ui.window.agent.session.expansion.agent': null,
+  'ui.window.agent.session.expansion.workdir': null,
   'knowledge.recall.search_queries': {},
   'notes.active_file_path': undefined,
 
   // MiniApp management
-  'mini_app.opened_keep_alive': [],
-  'mini_app.current_id': '',
-  'mini_app.split_open': false,
-  'mini_app.split_id': '',
-  'mini_app.show': false,
-  'mini_app.opened_oneoff': null,
   'mini_app.detected_region': null,
+  'mini_app.split': null,
 
   // Topic management
   'topic.renaming': [],
@@ -243,6 +283,8 @@ export const DefaultUseCache: UseCacheSchema = {
 
   // Agent management
   'agent.session.waiting_id_map': {},
+  'local_agent.versions': {},
+  'code_cli.versions': {},
   'agent.composer_draft.${sessionId}': {
     text: '',
     tokens: [],
@@ -250,6 +292,11 @@ export const DefaultUseCache: UseCacheSchema = {
     knowledgeBaseIds: [],
     workspaceKey: '',
     agentId: ''
+  },
+  'agent.ask_user_question_draft.${approvalId}': {
+    selectedAnswers: {},
+    customAnswers: {},
+    currentIndex: 0
   },
 
   // Translate page state management
@@ -281,25 +328,49 @@ export const DefaultUseCache: UseCacheSchema = {
  * Use shared cache schema for renderer hook
  */
 export type SharedCacheSchema = {
+  'app.dist.update_status': Omit<CacheValueTypes.CacheAppUpdateState, 'ignore' | 'manualCheck'>
   'chat.web_search.active_searches': CacheValueTypes.CacheActiveSearches
   'mcp.tools.${serverId}': CacheValueTypes.CacheMcpTool[]
   'mcp.status.${serverId}': CacheValueTypes.McpRuntimeStatus
+  'doctor.state.${scope}': CacheValueTypes.CacheDoctorState
+  'doctor.agent.${scope}': CacheValueTypes.CacheDoctorAgentState
+  'network.online': boolean
   // Runtime-only opt-out shared across windows; resets when the app exits.
   'agent.model_switch_confirmation.skipped': boolean
   'agent.session.compaction.${sessionId}': CacheValueTypes.CacheAgentSessionCompactionState
+  'agent.session.runtime_controls.${sessionId}': AgentSessionRuntimeControls | null
+  'agent.session.goal.${sessionId}': AgentSessionGoal | null
+  'agent.session.stream_topic.${sessionId}': string | null
+  'agent.session.followups.${topicId}': AgentSessionFollowupQueue
+  'agent.session.closing.${sessionId}': boolean
   'agent.session.api_retry.${sessionId}': CacheValueTypes.CacheAgentSessionApiRetryState
+  'agent.session.cost.${sessionId}': CacheValueTypes.CacheAgentSessionCost
   'agent.session.context_usage.${sessionId}': CacheValueTypes.CacheAgentSessionContextUsage
   'agent.session.slash_commands.${sessionId}': CacheValueTypes.CacheAgentSessionSlashCommands
   'agent.session.background_tasks.${sessionId}': CacheValueTypes.CacheAgentSessionBackgroundTasks
   'agent.session.task_events.${sessionId}': CacheValueTypes.CacheAgentSessionTaskEvents
-  'agent.session.flow_parts.${sessionId}.${messageId}': CacheValueTypes.CacheAgentSessionFlowParts
+  'agent.session.turn_origin.${sessionId}.${messageId}': CacheValueTypes.CacheAgentSessionTurnOrigin
+  'message.context.compacting.${messageId}': boolean
   'topic.stream.statuses.${topicId}': TopicStatusSnapshotEntry | null
+  'composer.followups.${topicId}': ComposerFollowupQueueSnapshot
+  'composer.followup_acceptance.${itemId}': ComposerFollowupAcceptance | null
   'topic.stream.last_seen_completion.${topicId}': number | null
+  'feature.openclaw.gateway_owned': boolean
   'feature.openclaw.gateway_status': CacheValueTypes.OpenClawGatewayStatus
+  'feature.deepseek_harness.status': ManagedToolStatusState
+  'feature.local_agent.web_ui.status': Record<string, ManagedToolStatusState>
+  'feature.codebuddy.web_ui.status': CodeBuddyWebUiStatus
+  'feature.hermes_dashboard.status': ManagedToolStatusState
   // API gateway  runtime running state.
   'feature.api_gateway.running': boolean
+  'feature.api_gateway.endpoint': { host: string; port: number } | null
+  'feature.remote_access.discovery_status': 'inactive' | 'starting' | 'available' | 'unavailable'
+  'feature.remote_access.relay_status': RemoteRelayState
+  'feature.api_gateway.lan_running': boolean
   // Main-owned, session-only local model status and download progress.
   'local_model.statuses': LocalModelStatusSnapshots
+  // Main-owned capsule stack of collapsed selection agent windows on one display, nearest the corner first.
+  'selection.agent_capsules.${displayId}': SelectionAgentCapsule[]
   'feature.binary.latest_versions': Record<string, string>
   // API key rotation state (cross-window, tracks last used key per provider)
   'web_search.provider.last_used_key.${providerId}': string
@@ -328,30 +399,71 @@ export type SharedCacheSchema = {
   // session. Null is the cache miss (see the `jobs.state` precedent above).
   'mini_app.transient_descriptor.${appId}': TransientMiniApp | null
   // Apps that want the user's attention, and why (a host-added permission, or an update).
-  // Written by `useWindowRuntime` only; identical in every window, hence shared.
+  // Main-owned runtime state, shared with every renderer window.
   'mini_app.attention': CacheValueTypes.CacheMiniAppAttention[]
+  'channel.status.${channelId}': ChannelStatus | null
+  'storage.health': StorageHealth
+  'backup.auto_sync.state.${type}': AutoBackupEvent | null
   // Directory copy progress for a knowledge item, main -> all windows. Like
   // embedding progress, the prepare job owns this runtime-only value.
   'knowledge.item.directory_copy_progress.${itemId}': number | null
+  // File-processing progress for a knowledge item, main -> all windows. KnowledgeService
+  // mirrors the progress of the task the item waits on here when it changes, so the row can
+  // show a percentage during the 'processing' wait; absence means the conversion has not started.
+  'knowledge.item.file_processing_progress.${itemId}': number | null
+  // A file-processing task's latest state, main -> all windows. FileProcessingService rewrites it on
+  // every change and lets only a terminal state expire; after that, ask `file_processing.get_task`.
+  'file_processing.task.${taskId}': FileProcessingTask | null
 }
 
 export const DefaultSharedCache: SharedCacheSchema = {
+  'app.dist.update_status': {
+    lastErrorKey: null,
+    info: null,
+    checking: false,
+    downloading: false,
+    downloaded: false,
+    downloadProgress: 0,
+    available: false
+  },
   'chat.web_search.active_searches': {},
   'mcp.tools.${serverId}': [],
   'mcp.status.${serverId}': { state: 'disabled', lastCheckedAt: 0 },
+  'doctor.state.${scope}': { status: 'idle' },
+  'doctor.agent.${scope}': { status: 'idle' },
+  'network.online': true,
   'agent.model_switch_confirmation.skipped': false,
   'agent.session.compaction.${sessionId}': null,
+  'agent.session.runtime_controls.${sessionId}': null,
+  'agent.session.goal.${sessionId}': null,
+  'agent.session.stream_topic.${sessionId}': null,
+  'agent.session.followups.${topicId}': { items: [], paused: false },
+  'agent.session.closing.${sessionId}': false,
   'agent.session.api_retry.${sessionId}': null,
+  'agent.session.cost.${sessionId}': null,
   'agent.session.context_usage.${sessionId}': null,
   'agent.session.slash_commands.${sessionId}': null,
   'agent.session.background_tasks.${sessionId}': [],
   'agent.session.task_events.${sessionId}': {},
-  'agent.session.flow_parts.${sessionId}.${messageId}': [],
+  'agent.session.turn_origin.${sessionId}.${messageId}': null,
+  'message.context.compacting.${messageId}': false,
   'topic.stream.statuses.${topicId}': null,
+  'composer.followups.${topicId}': { items: [], paused: false },
+  'composer.followup_acceptance.${itemId}': null,
   'topic.stream.last_seen_completion.${topicId}': null,
+  'feature.openclaw.gateway_owned': false,
   'feature.openclaw.gateway_status': 'stopped',
+  'feature.deepseek_harness.status': { status: 'stopped' },
+  'feature.local_agent.web_ui.status': {},
+  'feature.codebuddy.web_ui.status': { status: 'stopped', owned: false },
+  'feature.hermes_dashboard.status': { status: 'stopped' },
   'feature.api_gateway.running': false,
+  'feature.api_gateway.endpoint': null,
+  'feature.remote_access.discovery_status': 'inactive',
+  'feature.remote_access.relay_status': { status: 'disabled' },
+  'feature.api_gateway.lan_running': false,
   'local_model.statuses': {},
+  'selection.agent_capsules.${displayId}': [],
   'feature.binary.latest_versions': {},
   'web_search.provider.last_used_key.${providerId}': '',
   'ocr.provider.last_used_key.${providerId}': '',
@@ -362,7 +474,12 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'knowledge.item.embedding_progress.${itemId}': null,
   'mini_app.transient_descriptor.${appId}': null,
   'mini_app.attention': [],
-  'knowledge.item.directory_copy_progress.${itemId}': null
+  'channel.status.${channelId}': null,
+  'storage.health': { level: 'ok', freeBytes: 0, totalBytes: 0, checkedAt: 0 },
+  'backup.auto_sync.state.${type}': null,
+  'knowledge.item.directory_copy_progress.${itemId}': null,
+  'knowledge.item.file_processing_progress.${itemId}': null,
+  'file_processing.task.${taskId}': null
 }
 
 /**
@@ -370,6 +487,13 @@ export const DefaultSharedCache: SharedCacheSchema = {
  * This ensures type safety and prevents key conflicts
  */
 export type RendererPersistCacheSchema = {
+  'local_agent.model_catalogs': Record<string, CacheValueTypes.LocalAgentModelCacheEntry>
+  'ui.model_selector.presentation': 'popover' | 'dialog'
+  'ui.model_selector.cherryai_pinned': boolean
+  'ui.browser.import_prompt_hidden': boolean
+  // Set by the composer's "don't ask again" when another surface replaces a non-empty draft.
+  'ui.composer.prefill_confirm_hidden': boolean
+  'ui.browser.last_urls': Record<string, string>
   'ui.tab.pinned_tabs': CacheValueTypes.Tab[]
   // Open (unpinned) tabs and the active tab id, persisted so the tab session is restored on
   // restart. Main window only — written from TabsContext, gated on includePinnedTabs.
@@ -383,6 +507,13 @@ export type RendererPersistCacheSchema = {
   // Right-pane width for the topic/session list tab. Separate from the artifact pane's key so a
   // width dragged for an artifact never widens the list (and vice versa).
   'ui.chat.resource_pane.width': number
+  // Right-pane width for the Assistant / Agent profile; its own key so the other panes keep theirs.
+  'ui.chat.profile_pane.width': number
+  'ui.chat.narrow_width': number
+  // Generated Agent suggestions / Assistant opening questions, regenerated when the identity hash changes.
+  'ui.chat.profile_pane.starters': CacheValueTypes.ProfileStartersCache
+  // Assistant / Agent IDs whose suggestions or opening questions the user hid.
+  'ui.chat.profile_pane.hidden_starters': string[]
   // Recent composer inputs shared by chat and agent surfaces (MRU order, capped by the consumer)
   'ui.composer.input_history': string[]
   'ui.chat.last_used_assistant_id': string | null
@@ -403,11 +534,18 @@ export type RendererPersistCacheSchema = {
   'ui.agent.last_used_workspace_id': string | null
   // Kept separate so the assistant and agent surfaces don't bleed into each other.
   'ui.agent.right_pane_open_override': boolean | null
+  'ui.agent.details.open': boolean
   'ui.agent.session.expansion.time': string[]
   'ui.agent.session.expansion.agent': string[] | null
   'ui.agent.session.expansion.workdir': string[] | null
+  // Workspace paths whose file tree is unpinned in a wide Agent file pane; absent means pinned.
+  'ui.agent.file_pane.unpinned_tree_workspaces': string[]
+  // File tree column width in a wide Agent file pane, in pixels.
+  'ui.agent.file_pane.tree_width': number
   'settings.provider.last_selected_provider_id': string | null
   'settings.provider.filter_mode': 'all' | 'agent' | 'enabled' | 'disabled'
+  'settings.skills.enabled_only': boolean
+  'settings.device_connections.step': 'download' | 'connect' | 'complete'
   // Usage statistics view selections, persisted so leaving and re-entering the page restores
   // them. The heatmap drill-down date stays component-local: a stored past date would reopen
   // the page on an empty range.
@@ -424,6 +562,7 @@ export type RendererPersistCacheSchema = {
   'settings.usage.currency': Currency | null
   // MCP marketplace "available servers" fetched per provider; re-fetchable, so cached not stored
   'feature.mcp.provider_available_servers': CacheValueTypes.McpAvailableServers
+  'feature.marketplace.skill_catalog': CacheValueTypes.CacheMarketplaceSkillCatalog
   // Last successful external-open target per directory or file-extension scope.
   'external_app.target.preferences': CacheValueTypes.ExternalOpenTargetPreferences
   // Recently picked emojis (MRU order, capped to 32) shown at the top of the shared emoji picker
@@ -434,9 +573,20 @@ export type RendererPersistCacheSchema = {
   'ui.screenshot.annotation_color': string
   'ui.screenshot.annotation_stroke_width': number
   'ui.screenshot.annotation_font_size': number
+  // Set once any Subscribe touchpoint is used; hides the account-avatar subscription dot for good.
+  'ui.cherry_cloud.subscribe_prompt_seen': boolean
+  // Paid plan models last seen while signed in; the plans API needs a session, and the model picker
+  // keeps offering them as locked rows after sign-out.
+  'ui.cherry_cloud.plan_models': CherryCloudPlanModel[]
 }
 
 export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
+  'local_agent.model_catalogs': {},
+  'ui.model_selector.presentation': 'popover',
+  'ui.model_selector.cherryai_pinned': true,
+  'ui.browser.import_prompt_hidden': false,
+  'ui.composer.prefill_confirm_hidden': false,
+  'ui.browser.last_urls': {},
   'ui.tab.pinned_tabs': [],
   'ui.tab.normal_tabs': [],
   'ui.tab.active_tab_id': '',
@@ -444,8 +594,12 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.sidebar.docked_tabs': [],
   'ui.sidebar.width': 50, // keep in sync with SIDEBAR_ICON_WIDTH (renderer Sidebar/constants.ts)
   'ui.chat.sidebar.width': 275,
-  'ui.chat.artifact_pane.width': 460,
+  'ui.chat.artifact_pane.width': 280,
   'ui.chat.resource_pane.width': 275, // keep in sync with 'ui.chat.sidebar.width'
+  'ui.chat.profile_pane.width': 360,
+  'ui.chat.narrow_width': 800,
+  'ui.chat.profile_pane.starters': {},
+  'ui.chat.profile_pane.hidden_starters': [],
   'ui.composer.input_history': [],
   'ui.chat.last_used_assistant_id': null,
   'ui.chat.last_used_topic_id': null,
@@ -457,11 +611,16 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.agent.last_used_agent_id': null,
   'ui.agent.last_used_workspace_id': null,
   'ui.agent.right_pane_open_override': null,
+  'ui.agent.details.open': true,
   'ui.agent.session.expansion.time': [],
   'ui.agent.session.expansion.agent': null,
   'ui.agent.session.expansion.workdir': null,
+  'ui.agent.file_pane.unpinned_tree_workspaces': [],
+  'ui.agent.file_pane.tree_width': 256,
   'settings.provider.last_selected_provider_id': null,
   'settings.provider.filter_mode': 'all',
+  'settings.skills.enabled_only': false,
+  'settings.device_connections.step': 'download',
   'settings.usage.window': '30d',
   'settings.usage.group_by': 'provider',
   'settings.usage.chart_metric': 'tokens',
@@ -473,6 +632,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'settings.usage.entry_sort_order': 'desc',
   'settings.usage.currency': null,
   'feature.mcp.provider_available_servers': {},
+  'feature.marketplace.skill_catalog': null,
   'external_app.target.preferences': {},
   'ui.emoji.recently_used': [],
   'ui.screenshot.color_mode': 'hex',
@@ -480,7 +640,9 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   // or the overlay opens with no swatch, width or size marked as current.
   'ui.screenshot.annotation_color': '#F54A45',
   'ui.screenshot.annotation_stroke_width': 4,
-  'ui.screenshot.annotation_font_size': 20
+  'ui.screenshot.annotation_font_size': 20,
+  'ui.cherry_cloud.subscribe_prompt_seen': false,
+  'ui.cherry_cloud.plan_models': []
 }
 
 /**
@@ -491,9 +653,16 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
  * with, or readable by the renderer.
  */
 export type MainPersistCacheSchema = {
+  'skill.subscription.catalogs': Record<string, SkillSubscriptionSnapshot>
+  // ZIP-derived contents only; installed state still comes from the skill library.
+  'skill.marketplace.members': Record<string, MarketplaceSkillMember[]>
+  'browser.favicons': Record<string, string>
   // Last completed automatic-backup attempt (or manual backup) per backend.
   // AutoBackupService owns this restart-safe scheduling baseline.
   'backup.auto_sync.last_attempt_times': Record<AutoBackupType, number | null>
+  // Last processed Cherry Cloud notification position per account id; losing one only rebuilds that baseline.
+  'cherry_cloud.notification_cursors': Record<string, string>
+  'cherryin.models.last_attempt_at': number | null
   // Persist-layer self-test key: exercises the typed persist API and round-trip
   // tests for the generic mechanism, independent of any real consumer.
   'internal.persist_probe': number
@@ -502,12 +671,22 @@ export type MainPersistCacheSchema = {
   // a @main enum (no reverse import), so the key type is `string`; the
   // windowBoundsTracker is the sole writer and controls which keys appear.
   'window.bounds': Record<string, CacheValueTypes.WindowBoundsState>
+  'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
+  // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
+  'local_agent.subscription_usage.prewarm_agents': Record<string, number>
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
+  'skill.subscription.catalogs': {},
+  'skill.marketplace.members': {},
+  'browser.favicons': {},
   'backup.auto_sync.last_attempt_times': { webdav: null, s3: null, local: null, nutstore: null },
+  'cherry_cloud.notification_cursors': {},
+  'cherryin.models.last_attempt_at': null,
   'internal.persist_probe': 0,
-  'window.bounds': {}
+  'window.bounds': {},
+  'local_agent.session_overrides': {},
+  'local_agent.subscription_usage.prewarm_agents': {}
 }
 
 // ============================================================================

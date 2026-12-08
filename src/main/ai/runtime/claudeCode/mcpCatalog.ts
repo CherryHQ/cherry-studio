@@ -4,7 +4,8 @@
  * keeps a cold or dead server from stalling session start (issue #16242).
  */
 
-import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk'
+import type { McpSdkServerConfigWithInstance, McpServerConfig } from '@anthropic-ai/claude-agent-sdk'
+
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
@@ -18,6 +19,7 @@ import { toCamelCase } from '@shared/ai/tools/mcpToolName'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import type { UniqueModelId } from '@shared/data/types/model'
 import type { McpTool } from '@shared/types/mcp'
 
 import type { McpToolDisplayMetadata } from './types'
@@ -32,7 +34,8 @@ export function buildMcpServers(
   linkedChannelSnapshot?: LinkedChannelSnapshot,
   agentDataPath = session.workspace.path,
   selectedKnowledgeBaseIds: readonly string[] = [],
-  notificationContext?: AgentNotificationContext
+  notificationContext?: AgentNotificationContext,
+  effectiveModelId?: UniqueModelId | null
 ): Record<string, McpServerConfig> | undefined {
   const servers = buildAgentMcpServers(
     session,
@@ -42,24 +45,37 @@ export function buildMcpServers(
     linkedChannelSnapshot,
     agentDataPath,
     selectedKnowledgeBaseIds,
-    notificationContext
+    notificationContext,
+    effectiveModelId
   )
+
   return Object.fromEntries(
-    Object.entries(servers).map(([id, server]) => [id, { type: 'sdk', ...server } satisfies McpServerConfig])
+    Object.entries(servers).map(([id, { name, connect }]) => [
+      id,
+      {
+        type: 'sdk',
+        name,
+        // The SDK only calls `connect` on its own 2025-era transport; v2 serves that era.
+        instance: { connect } as unknown as McpSdkServerConfigWithInstance['instance']
+      } satisfies McpServerConfig
+    ])
   )
 }
 
 function addMcpToolMetadataAlias(
   metadataByName: Record<string, McpToolDisplayMetadata>,
+  ambiguousKeys: Set<string>,
   key: string | undefined,
   metadata: McpToolDisplayMetadata
 ): void {
   if (!key) return
+  if (metadataByName[key] && metadataByName[key].serverId !== metadata.serverId) ambiguousKeys.add(key)
   metadataByName[key] = metadata
 }
 
 function addMcpToolMetadataAliases(
   metadataByName: Record<string, McpToolDisplayMetadata>,
+  ambiguousKeys: Set<string>,
   server: McpServer,
   tool: McpTool
 ): void {
@@ -71,11 +87,11 @@ function addMcpToolMetadataAliases(
     description: tool.description
   }
 
-  addMcpToolMetadataAlias(metadataByName, tool.id, metadata)
-  addMcpToolMetadataAlias(metadataByName, `mcp__${server.id}__${tool.name}`, metadata)
-  addMcpToolMetadataAlias(metadataByName, `mcp__${server.id}__${toCamelCase(tool.name)}`, metadata)
-  addMcpToolMetadataAlias(metadataByName, `mcp__${server.name}__${tool.name}`, metadata)
-  addMcpToolMetadataAlias(metadataByName, `mcp__${toCamelCase(server.name)}__${tool.name}`, metadata)
+  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, tool.id, metadata)
+  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.id}__${tool.name}`, metadata)
+  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.id}__${toCamelCase(tool.name)}`, metadata)
+  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.name}__${tool.name}`, metadata)
+  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${toCamelCase(server.name)}__${tool.name}`, metadata)
 }
 
 // Session build reads MCP tools from cache-only `listTools` (sync, so a dead server can't stall
@@ -129,6 +145,8 @@ export async function buildMcpToolMetadata(
   if (!mcpIds?.length) return undefined
 
   const metadataByName: Record<string, McpToolDisplayMetadata> = {}
+  // Servers may share a display name; a name alias claimed by two of them would mislabel tool calls.
+  const ambiguousKeys = new Set<string>()
   const mcpService = application.get('McpCatalogService')
 
   for (const mcpId of mcpIds) {
@@ -136,14 +154,16 @@ export async function buildMcpToolMetadata(
       const server = mcpServerService.findByIdOrName(mcpId)
       if (!server) continue
 
-      const tools = mcpService.listTools(server.id)
+      const tools = mcpService.listTools(server.id, { audience: 'model' })
       for (const tool of tools) {
-        addMcpToolMetadataAliases(metadataByName, server, tool)
+        addMcpToolMetadataAliases(metadataByName, ambiguousKeys, server, tool)
       }
     } catch (error) {
       logger.warn('Failed to build MCP tool display metadata', { mcpId, error })
     }
   }
+
+  for (const key of ambiguousKeys) delete metadataByName[key]
 
   return Object.keys(metadataByName).length > 0 ? metadataByName : undefined
 }

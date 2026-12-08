@@ -1,7 +1,5 @@
 appId: com.kangfenmao.CherryStudio
 productName: Cherry Studio
-extraMetadata:
-  cherryEdition: global
 electronLanguages:
   - zh-CN
   - zh-TW
@@ -21,16 +19,21 @@ protocols:
       - cherrystudio
 files:
   - "**/*"
+  - "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**" # ClaudeCodeBinaryService downloads the native runtime on demand
   - "!**/{.vscode,.yarn,.yarn-lock,.github,.cursorrules,.prettierrc}"
   - "!electron.vite.config.{js,ts,mjs,cjs}}"
-  - "!electron-builder.cn.config.cjs"
+  - "!electron-builder.*.config.cjs"
+  - "!release-bundle.json"
+  - "!electron.vite.entries.config.ts"
   - "!.*"
   - "!components.json"
-  - "!**/{.eslintignore,.eslintrc.js,.eslintrc.json,.eslintcache,root.eslint.config.js,eslint.config.js,.eslintrc.cjs,.prettierignore,.prettierrc.yaml,eslint.config.mjs,dev-app-update.yml,CHANGELOG.md,README.md,biome.jsonc}"
+  - "!oxlint.config.mts"
+  - "!**/{.eslintignore,.eslintrc.js,.eslintrc.json,.eslintcache,root.eslint.config.js,eslint.config.js,.eslintrc.cjs,.prettierignore,.prettierrc.yaml,eslint.config.mjs,dev-app-update.yml,CHANGELOG.md,README.md,.oxfmtrc.json}"
   - "!**/{.env,.env.*,.npmrc,pnpm-lock.yaml}"
   - "!**/{tsconfig.json,tsconfig.tsbuildinfo,tsconfig.node.json,tsconfig.web.json}"
   - "!**/{.editorconfig,.jekyll-metadata}"
   - "!src"
+  - "!native"
   - "!config"
   - "!patches"
   - "!**/node_modules/**/*.cpp"
@@ -58,41 +61,41 @@ files:
   - "!**/amd/**"
   - "!**/{.DS_Store,Thumbs.db,thumbs.db,__pycache__}"
   - "!**/{LICENSE,license,LICENSE.*,*.LICENSE.txt,NOTICE.txt,README.md,readme.md,CHANGELOG.md}"
-  - "!node_modules/rollup-plugin-visualizer"
-  - "!node_modules/js-tiktoken"
-  - "!node_modules/@tavily/core/node_modules/js-tiktoken"
-  - "!node_modules/pdf-parse/lib/pdf.js/{v1.9.426,v1.10.88,v2.0.550}"
   - "!node_modules/mammoth/{mammoth.browser.js,mammoth.browser.min.js}"
-  - "!node_modules/selection-hook/prebuilds/**/*" # we rebuild .node, don't use prebuilds
+  - "!**/node_modules/better-sqlite3/{bin,build,deps,src}/**"
+  - "!**/node_modules/{selection-hook,@earendil-works/pi-coding-agent}/docs/**"
+  # node-gyp-build prefers build/Release over prebuilds/, so ship the prebuilds and drop the
+  # host-arch rebuild — a cross-built arm64 package would otherwise load the x86-64 binary (#20530).
+  - "!node_modules/selection-hook/build/**"
   - "!node_modules/selection-hook/node_modules" # we don't need what in the node_modules dir
   - "!node_modules/selection-hook/src" # we don't need source files
-  - "!**/node_modules/node-pty/build/**" # ship upstream prebuilds; the rebuilt binary needs GLIBC_2.34 and is never cross-compiled
   - "!node_modules/tesseract.js-core/{tesseract-core.js,tesseract-core.wasm,tesseract-core.wasm.js}" # we don't need source files
   - "!node_modules/tesseract.js-core/{tesseract-core-lstm.js,tesseract-core-lstm.wasm,tesseract-core-lstm.wasm.js}" # we don't need source files
-  - "!node_modules/tesseract.js-core/{tesseract-core-simd-lstm.js,tesseract-core-simd-lstm.wasm,tesseract-core-simd-lstm.wasm.js}" # we don't need source files
+  - "!node_modules/tesseract.js-core/{tesseract-core-simd.js,tesseract-core-simd.wasm,tesseract-core-simd.wasm.js}" # tesseract.js loads tesseract-core-simd-lstm (default LSTM_ONLY OEM on SIMD)
+  - "!**/node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js"
   - "!node_modules/onnxruntime-web/**" # transformers.js's browser/WASM backend; local inference always runs onnxruntime-node instead
   - "!node_modules/@huggingface/transformers/node_modules/onnxruntime-web/**" # same package, nested copy
   - "!node_modules/onnxruntime-node/bin/**" # native binary is downloaded on first use (Toolchain/onnxruntime), never bundled — see OnnxRuntimeBinaryService
+  - "!node_modules/sherpa-onnx-{darwin,linux,win}-*/**" # binaries are downloaded on first use; only the JS wrapper ships
   - "!**/*.{h,iobj,ipdb,tlog,recipe,vcxproj,vcxproj.filters,Makefile,*.Makefile}" # filter .node build files
   - "resources/**/*" # include all files in resources, and unpack them from asar for runtime access
   - "!resources/devtools/**" # dev-only extensions are loaded from source in development
 asarUnpack:
+  - "**/node_modules/@node-datachannel/*/**"
   - resources/**
   - "!resources/devtools/**"
   - "**/*.{metal,exp,lib}"
+  - "node_modules/@cursor/sdk-*/**" # Cursor locates platform executables by package path.
   - "node_modules/@img/sharp-*/**"
-  # DSH runs as an external Node process: bundle its JS and unpack only native/runtime files.
-  - "node_modules/@cherrystudio/dsh-bridge/dist/runtime/**"
   - "node_modules/sharp/**"
   - "node_modules/@img/colour/**"
   - "node_modules/detect-libc/**"
   - "node_modules/semver/**"
   - "node_modules/node-pty/**"
   - "node_modules/koffi/**"
+  - "node_modules/@microsoft/mxc-sdk/**"
   - "node_modules/@koromix/koffi-*/**"
-  - "node_modules/@deepseek-ai/dsh-sandbox-windows-acl/**"
-  - "node_modules/@deepseek-ai/node-addon-landlock-run*/**"
-  - "node_modules/@anthropic-ai/claude-agent-sdk-*/**" # native CLI binary must live on disk to be spawned
+  - "node_modules/yaml/**"
   - "node_modules/@silvia-odwyer/photon-node/**" # pi SDK WASM dep: photon_rs.js does fs.readFileSync(__dirname/photon_rs_bg.wasm)
   - "node_modules/@aiany/sqlite-vec-*/**" # sqlite-vec extension (.dylib/.so/.dll) is dlopen'd at runtime — must live on disk
   - "node_modules/@node-rs/xxhash-*/**" # native N-API binary must be unpacked for runtime loading
@@ -100,24 +103,38 @@ asarUnpack:
   - "node_modules/node-screenshots-*/**" # native N-API binary must be unpacked for runtime loading
   - "node_modules/node-mac-permissions/**" # native N-API binary must be unpacked for runtime loading
 extraResources:
+  - from: "out/pi-acp"
+    to: "pi-acp"
+  - from: "packages/ui/licenses"
+    to: "licenses/ui"
+  - from: "src/main/ai/voice/localAdapters/NOTICE.txt"
+    to: "voice-audio/NOTICE.txt"
   - from: "migrations/sqlite-drizzle"
     to: "migrations/sqlite-drizzle"
   - from: "packages/provider-registry/data"
     to: "provider-registry"
+  - from: "node_modules/pdfjs-dist/cmaps"
+    to: "pdfjs/cmaps"
+  - from: "node_modules/pdfjs-dist/standard_fonts"
+    to: "pdfjs/standard_fonts"
 win:
   executableName: Cherry Studio
   artifactName: ${productName}-${version}-${arch}-setup.${ext}
   extraResources:
+    # before-pack adds system-speech only for x64; extraResources .exe files use signtoolOptions below.
     - from: "node_modules/@aiany/sqlite-vec-windows-${arch}/vec0.dll"
       to: "app.asar.unpacked/node_modules/@aiany/sqlite-vec-windows-${arch}/vec0.dll"
   target:
     - target: nsis
     - target: portable
   signtoolOptions:
-    sign: scripts/win-sign.js
+    sign: scripts/packaging/win-sign.js
+    signingHashAlgorithms: [sha256]
+  signExts:
+    - .node
   verifyUpdateCodeSignature: false
 nsis:
-  # Preserve the existing global installer identity so either edition replaces the same Windows installation.
+  # Preserve the installer identity for in-place Windows upgrades.
   guid: 41a4ccd8-bcc0-5710-9eee-0e164da68057
   artifactName: ${productName}-${version}-${arch}-setup.${ext}
   shortcutName: ${productName}
@@ -127,26 +144,59 @@ nsis:
   oneClick: false
   include: build/nsis-installer.nsh
   buildUniversalInstaller: false
-  differentialPackage: false
+  differentialPackage: true
 portable:
   artifactName: ${productName}-${version}-${arch}-portable.${ext}
   buildUniversalInstaller: false
   # electron-builder 26.15.6 uses true for a unique $PLUGINSDIR on every launch.
   unpackDirName: true
 mac:
+  # Keep unchanged renderer assets reusable across macOS ZIP updates.
+  asarUnpack:
+    - "out/renderer/assets/*.{wasm,ttf,woff,woff2}"
+    - "node_modules/@techstark/opencv-js/dist/opencv.js"
+    - "node_modules/tesseract.js-core/*.wasm"
+  extraFiles:
+    - from: native/system-speech/dist/native/darwin-${arch}/cherry-system-speech
+      to: Helpers/cherry-system-speech
   entitlementsInherit: build/entitlements.mac.plist
+  sign: scripts/packaging/mac-sign.js
   notarize: false
   artifactName: ${productName}-${version}-${arch}.${ext}
   extendInfo:
-    - NSCameraUsageDescription: Application requests access to the device's camera.
-    - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
-    - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
-    - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
+    NSCameraUsageDescription: Application requests access to the device's camera.
+    NSMicrophoneUsageDescription: Application requests access to the device's microphone.
+    NSSpeechRecognitionUsageDescription: Cherry Studio transcribes voice recordings on this device.
+    NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
+    NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
+    NSCalendarsUsageDescription: Cherry Studio allows local MCP servers to read and manage your calendar events.
+    NSCalendarsFullAccessUsageDescription: Cherry Studio allows local MCP servers to read and manage your calendar events.
+    NSCalendarsWriteOnlyAccessUsageDescription: Cherry Studio allows local MCP servers to create calendar events.
+    NSRemindersUsageDescription: Cherry Studio allows local MCP servers to read and manage your reminders.
+    NSRemindersFullAccessUsageDescription: Cherry Studio allows local MCP servers to read and manage your reminders.
+    NSAppleEventsUsageDescription: Cherry Studio allows local MCP servers to control other applications using AppleScript.
   target:
     - target: dmg
     - target: zip
 dmg:
+  format: ULFO
   writeUpdateInfo: false
+  # PNGs are rendered from build/dmg-background.svg; Finder's title bar hides the bottom 32px.
+  background: build/dmg-background.png
+  window:
+    width: 600
+    height: 380
+  iconSize: 128
+  contents:
+    - x: 150
+      y: 154
+      type: file
+    - x: 450
+      y: 154
+      type: link
+      path: /Applications
+toolsets:
+  appimage: "1.0.3"
 linux:
   artifactName: ${productName}-${version}-${arch}.${ext}
   executableName: CherryStudio
@@ -169,77 +219,188 @@ rpm:
 publish:
   provider: generic
   url: https://releases.cherry-ai.com
+  useMultipleRangeRequest: false
 electronDownload:
   mirror: https://npmmirror.com/mirrors/electron/
-beforePack: scripts/before-pack.js
-afterPack: scripts/after-pack.js
-afterSign: scripts/notarize.js
-artifactBuildCompleted: scripts/artifact-build-completed.js
+beforePack: scripts/packaging/before-pack.js
+afterPack: scripts/packaging/after-pack.js
+afterSign: scripts/packaging/notarize.js
+artifactBuildCompleted: scripts/packaging/artifact-build-completed.js
 releaseInfo:
   releaseNotes: |
     <!--LANG:en-->
-    Cherry Studio 2.0.12 - Features, Fixes, and Improvements
+    Cherry Studio 2.2.6 - Agent Goals, Background Archives, and a Unified Desktop Build
 
     ✨ New Features
-    - [Settings] Settings gains a sidebar search: find any setting row across all sections (title/description/aliases, Chinese pinyin included), jump to it with scroll + highlight, full keyboard navigation.
-    - [Settings] Settings search now covers all sections with static settings rows, including MCP tabs.
-    - [Translation] The translate model now has its own temperature, top-p and reasoning effort settings, editable from the translation settings panel and the translate page toolbar.
-    - [Markdown] Markdown previews outside chat now use the same rich renderer as chat messages. In agent session messages and rendered artifact Markdown previews, workspace links open files in the artifact pane and directories in the system file manager; relative links resolve from the agent workspace root.
+    - [Agent] Agent chats show live `/goal` status above the composer with native Pause, Resume, and Clear controls for Pi, Pi Durable, and goal-enabled Codex; Pi Durable keeps `/goal` and its subcommands discoverable on a new session and while a goal runs.
+    - [Agent] Complete slash commands, subcommands, and Skills in the composer; commands such as `/compact` stay out of conversation history, while Skill invocations appear as user messages.
+    - [Agent] Archiving an Agent Session completes immediately while its system workspace is compressed in the background with crash-safe retry, and undo restores workspaces immediately.
+    - [Desktop] One desktop installer per platform and architecture; providers, models, and Mini Apps are available across regions, while your CherryAI account keeps its original region.
+    - [Chat] Drag the left or right edge of the centered conversation column to resize it symmetrically; double-click resets it to the default width.
+    - [Providers] Command Code is available as a built-in provider and only needs an API key.
+    - [Diagnostics] New sandbox diagnostics under About & Feedback check the environment and run bounded JavaScript with networking disabled.
 
     🐛 Bug Fixes
-    - [Cherry Cloud] Cherry Cloud models now honor server-declared capabilities, support configured OpenAI Chat Completions routes, and remain compatible with older model-list responses. Message token details now also show time to first token without requiring the expanded runtime breakdown.
-    - [Chat] Preserve partial chat responses and show a clear, retryable error when a provider stream ends without a finish reason.
-    - [Chat] Fix middle-click (autoscroll) scrolling in the chat message list so it no longer vibrates or jumps.
-    - [Chat] Sent image attachments now appear as compact filename chips with real image thumbnails, including after reopening a conversation.
-    - [Model Health] Model health check results no longer linger after leaving the provider page.
-    - [Filesystem MCP] Allow grep searches to use regular expression syntax supported by ripgrep.
-    - [Knowledge Base] Empty knowledge bases now appear in the knowledge list.
-    - [Chat Export] Prevent fraction denominators from being clipped when exporting conversations as images.
-    - [OpenClaw] Prevent the OpenClaw gateway from failing to start when Cherry Studio uses a socks5 proxy.
-    - [Web Search] Web fetch no longer sends localhost, LAN, or locally-unresolvable URLs to Jina Reader when the built-in fetch fails, regardless of the “Allow fetching local network addresses” setting.
-    - [Topics] Pinned topics and agent sessions now keep their text aligned with unpinned items in owner-grouped lists.
-    - [Agent] The task progress capsule now always tracks the main agent's task plan; todo lists written by spawned subagents no longer replace it.
-    - [Agent] Fixed the permission-mode popup showing two highlighted rows at once, and tooltips no longer pop up on their own when the panel opens.
-    - [PDF Preview] Preserve colors in colored PDF documents.
-    - [Models] Fix reasoning mode not being available for Xunfei MaaS (讯飞星辰) custom models — their model IDs are now recognized and expose the reasoning toggle/effort controls.
-    - [UI] Improved Skills detail scrolling and Sidebar avatar and title-bar alignment.
+    - [Agent] Claude Code plan mode now blocks mutating Bash and PowerShell commands; only provably read-only inspection commands are allowed.
+    - [Agent] RTK exit-code-3 (Ask) command rewrites are applied automatically again and no longer require a separate approval.
+    - [Agent] Claude Code mid-turn steering and runtime reminders keep their place through compatible gateway proxies and can reuse the earlier prompt cache, and Claude Code continues when a proxy explicitly rejects the developer role.
+    - [Agent] Switching models from the conversation top bar also updates the Agent's default model.
+    - [Agent] Pi Durable reports whether `/compact` changed the conversation.
+    - [Agent] Interrupted scheduled tasks and background jobs keep their recovery strategy during shutdown without false failures or lost retries.
+    - [Agent] System prompt variables preserve profile and model names that contain dollar signs or placeholder text.
+    - [Agent] The caret stays at the deletion point during synchronous Agent prompt updates.
+    - [Agent] Removed the Google Antigravity subscription quota from Session Details.
+    - [Chat] Inputs that exceed the model maximum length show conversation-too-long guidance instead of a generic request failure.
+    - [Chat] Explain why message deletion is unavailable while a reply is generating.
+    - [Chat] The configured long-text paste threshold is honored in the composer.
+    - [Chat] Confirming an IME candidate while renaming a conversation no longer leaves a stuck drag preview.
+    - [Chat] Chat and Work automatically recover from supported OpenAI-compatible output-token field errors while keeping the requested token budget.
+    - [Chat] Retry status is cleared when a retried stream is cancelled.
+    - [Chat] DeepSeek chat follow-ups no longer fail when text appears between a tool call and its result.
+    - [Chat] The close button on chat error cards shows on hover again.
+    - [Gateway] Gemini gateway requests work when tool parameters or structured output contain nested alternatives.
+    - [Gateway] API Gateway streams tool arguments as they arrive, so clients such as Claude Code show long tool calls while the model generates them.
+    - [Gateway] Unavailable CherryAI models are hidden in Unified Gateway and local agent model lists.
+    - [Gateway] The Spanish Launchpad gateway tile fits on one line, and a manually started OpenClaw gateway stays running after background agent checks finish.
+    - [Providers] Custom OpenAI-compatible chat requests no longer fail on `stream_options.include_usage`; the provider toggle is respected and the request retries once without the field.
+    - [Browser] Browser history search and address-bar suggestions find page titles with uppercase accented or non-Latin letters.
+    - [Browser] Expanded IPv6 loopback addresses without a protocol default to HTTP.
+    - [Browser] Confirming an IME candidate no longer saves an unfinished custom startup URL.
+    - [Usage] Free model usage rows show Free instead of a local price estimate.
+    - [Export] Overlapping Notion exports no longer create duplicate pages.
+    - [Export] Markdown exports preserve code such as C++ array subscripts when processing citations.
+    - [Export] Obsidian export keeps the chosen title and write mode when changing folders and uses the active vault.
+    - [Preview] The PlantUML code block toolbar no longer offers Copy as image before a diagram has rendered.
+    - [Preview] Offline PlantUML previews render diagrams that use the C4 standard library.
+    - [Paintings] Opening default model settings from the prompt dialog no longer leaves the app unresponsive.
+    - [Paintings] Seedream 5.5 starts with Add Watermark off for image generation and editing.
+    - [Paintings] Draft edits are preserved while an image is generating.
+    - [Notes] Saving selected chat text to Notes no longer corrupts note titles with emoji or other Unicode characters.
+    - [Notes] No more spurious "Failed to load note" toast after renaming, deleting, or moving the open note.
+    - [Notes] Merged table cells and their contents are preserved when saving and reopening rich-text tables.
+    - [Knowledge] Recall Test search history opens below the query field and leaves room to type.
+    - [Knowledge] Knowledge Base preserves Unicode text across chunk boundaries, handles UTF-16 and legacy encodings during indexing, and keeps note snapshot filenames valid. Reindex previously affected files to refresh search results.
+    - [Files] File extension detection is correct for extensionless files in folders whose names contain dots.
+    - [Files] Rounded file sizes display in the correct unit at unit boundaries.
+    - [Files] Workspace file search and Agent @ suggestions no longer omit files with multibyte names.
+    - [Files] The built-in filesystem tool leaves files intact when their encoding cannot be preserved during a partial edit.
+    - [Scheduled Tasks] Out-of-range intervals are reported before saving.
+    - [Dictation] A five-minute streaming dictation is no longer discarded when recording stops at the limit.
+    - [Editor] Tab enters the formatting toolbar once, and the arrow keys move between enabled formatting commands in Notes and knowledge-base note creation.
+    - [Editor] The formatting toolbar no longer shrinks out of view as a long note grows.
+    - [Editor] The code block download menu supports keyboard navigation and has an accessible label.
+    - [Editor] Word wrap is no longer disabled at the line-length limit for CRLF files.
+    - [Model Picker] Capability filters support keyboard navigation and announce their selected state.
+    - [MCP] MCP OAuth recovery connects OAuth-protected legacy and fallback-transport servers without probe or transport mismatch errors.
+    - [Backup] Backup cleanup keeps archives from other computers whose names share the same ending.
+    - [Backup] Restoring or deleting a nested S3 backup uses the selected file when its directory name repeats the backup root.
+    - [Data] Empty Archive keeps items moved to the archive after the original request, including after a pending cleanup resumes.
+    - [Data] Clear Cache removes more browser, mini-app, and toolchain download caches while preserving website data and installed tools.
+    - [Settings] The input method handles composing keystrokes in Settings search.
+    - [Web Search] Extracted web pages keep table rows and columns, including empty cells in comparison tables.
+    - [Updates] Release notes stay available when release history contains an invalid version number.
+    - [Subscription] Remaining quota no longer loses 0.01 percentage points at some exact percentages.
+    - [Diagnostics] Error details, diagnostics, and logs preserve large integers instead of failing to display.
+    - [Workspace] The Open with menus support keyboard navigation.
+    - [Code CLI] Code Mate notes that Claude Code auto mode's permission classifier follows Sonnet (or the main model), while Haiku only serves background titles and summaries.
+    - [Markdown] Link preview cards no longer overlap the page title with text inside the preview image.
+    - [Markdown] Mixed-case data URLs and image media types are recognized again.
 
     💄 Improvements
-    - [Input Fields] Number fields across settings, model options, MCP servers, assistants and painting parameters no longer show the browser's native spinner buttons, and no longer change value when the mouse wheel scrolls over a focused field. They step with the arrow keys, announce their allowed range to screen readers, and the API gateway port now tells you when a value is out of range instead of quietly applying a different one.
+    - [Privacy] The desktop app no longer sends subscription and product usage analytics to PostHog, and the privacy policy text is updated to match.
+    - [Upgrade] Clarified the legacy data migration prompt and added in-app upgrade guidance for Cherry Studio v1.9.13 (action required if you follow the manual legacy upgrade path).
 
     ⚡ Performance
-    - [Paintings] Improved painting history refresh performance by reusing unchanged hydrated records.
+    - [Performance] Primary Chat and Agents views stay mounted when switching pages, avoiding reloads and layout jumps.
+    - [Performance] Global Search opens faster without the full-screen blur; its panel, preview, and dialogs load on demand.
+    - [Performance] Faster cold start with deferred non-main window warmups, one-time tray icon decoding, and local model cleanup moved to the background.
+    - [Desktop] macOS updates download less unchanged renderer and OCR data, reducing update size.
 
     <!--LANG:zh-CN-->
-    Cherry Studio 2.0.12 - 新功能、修复与改进
+    Cherry Studio 2.2.6 - 智能体目标、后台归档与统一桌面版本
 
     ✨ 新功能
-    - [设置] 设置侧边栏新增搜索功能：可搜索所有设置项（标题/描述/别名，支持中文拼音），点击跳转并高亮显示，支持完整的键盘导航。
-    - [设置] 设置搜索现覆盖所有包含静态设置行的部分，包括 MCP 标签页。
-    - [翻译] 翻译模型现在可以单独设置温度、Top-P 和推理强度，在翻译设置面板和翻译页工具栏均可调整。
-    - [Markdown] 聊天外的 Markdown 预览现在使用与聊天消息相同的富渲染器。在智能体会话和渲染的产物 Markdown 预览中，工作区链接在产物面板中打开文件，目录在系统文件管理器中打开；相对链接从智能体工作区根目录解析。
+    - [智能体] 智能体对话会在输入框上方显示 `/goal` 目标的实时状态，并为 Pi、Pi Durable 和支持目标的 Codex 提供暂停、继续和清除的原生操作；Pi Durable 在新建会话和目标运行期间都能发现 `/goal` 及其子命令。
+    - [智能体] 输入框支持补全斜杠命令、子命令和 Skill；`/compact` 等命令不会进入会话历史，Skill 调用会以用户消息显示。
+    - [智能体] 归档智能体会话时无需等待系统工作区压缩，归档会立即完成，并在后台以可恢复的方式重试；撤销后工作区会立即恢复。
+    - [桌面端] 每个平台和架构只提供一个桌面安装包；服务商、模型和小程序可跨区域使用，CherryAI 账户仍保留原有区域。
+    - [对话] 可拖动居中对话栏的左右边缘对称调整宽度，双击恢复默认宽度。
+    - [服务商] 内置 Command Code 服务商，只需填写 API 密钥即可使用。
+    - [诊断] 在「关于与反馈」中新增沙箱诊断，可检查运行环境，并在禁用网络的情况下运行受限 JavaScript。
 
     🐛 问题修复
-    - [樱桃云] 樱桃云模型现在遵循服务器声明的功能，支持配置的 OpenAI Chat Completions 路由，并与旧版模型列表响应保持兼容。消息令牌详情现在也显示首个令牌时间，无需展开运行时明细。
-    - [对话] 当服务商流在没有结束原因的情况下终止时，保留部分对话响应并显示清晰的可重试错误。
-    - [对话] 修复聊天消息列表中的中键自动滚动不再抖动或跳跃。
-    - [对话] 发送的图片附件现在显示为紧凑的文件名芯片，带有真实的图片缩略图，包括重新打开对话后。
-    - [模型健康] 离开服务商页面后，模型健康检查结果不再残留。
-    - [文件系统 MCP] 允许 grep 搜索使用 ripgrep 支持的正则表达式语法。
-    - [知识库] 空知识库现在显示在知识库列表中。
-    - [对话导出] 防止导出对话图片时分数分母被裁剪。
-    - [OpenClaw] 防止 Cherry Studio 使用 socks5 代理时 OpenClaw 网关启动失败。
-    - [联网搜索] 当内置获取失败时，Web 获取不再将 localhost、局域网或本地无法解析的 URL 发送到 Jina Reader，无论”允许获取本地网络地址”设置如何。
-    - [话题] 固定的话题和智能体会话现在在按所有者分组的列表中与未固定项目保持文本对齐。
-    - [智能体] 任务进度胶囊现在始终跟踪主智能体的任务计划；子智能体编写的待办列表不再替换它。
-    - [智能体] 修复权限模式弹出窗口同时显示两个高亮行的问题，工具提示不再在面板打开时自动弹出。
-    - [PDF 预览] 在彩色 PDF 文档中保留颜色。
-    - [模型] 修复讯飞星辰自定义模型无法使用推理模式的问题 —— 其模型 ID 现在被识别并显示推理开关/强度控制。
-    - [界面] 改进技能详情滚动和侧边栏头像及标题栏对齐。
+    - [智能体] Claude Code 的计划模式现在会阻止写入型 Bash 和 PowerShell 命令，仅允许可证明为只读的查看命令。
+    - [智能体] RTK 退出码 3（Ask）的命令重写恢复自动应用，不再需要单独批准。
+    - [智能体] Claude Code 回合中的转向和运行时提醒在兼容网关代理上会保持原有位置并可复用此前的提示缓存；代理明确拒绝 developer 角色时 Claude Code 也能继续请求。
+    - [智能体] 从对话顶栏切换模型时，也会更新智能体的默认模型。
+    - [智能体] Pi Durable 执行 `/compact` 后会提示会话是否发生了压缩。
+    - [智能体] 关闭期间被中断的定时任务和后台任务会保留恢复策略，不再误报失败或丢失重试。
+    - [智能体] 系统提示词变量会保留包含美元符号或占位文本的配置名称和模型名称。
+    - [智能体] 同步更新智能体提示词时，光标会停留在删除位置。
+    - [智能体] 从会话详情中移除了 Google Antigravity 的订阅额度查询。
+    - [对话] 输入超过模型最大长度时会显示“对话过长”的可操作提示，而不再显示笼统的请求失败。
+    - [对话] 生成回复期间会说明为何不能删除消息。
+    - [对话] 输入框会遵循已配置的长文本粘贴阈值。
+    - [对话] 重命名会话时确认输入法候选词，不再造成拖动预览卡住。
+    - [对话] 对话和 Work 会从受支持的 OpenAI 兼容输出 token 字段错误中自动恢复，并保留所请求的 token 预算。
+    - [对话] 取消重试中的流式请求会清除重试状态。
+    - [对话] DeepSeek 对话在工具调用与其结果之间出现文本时，后续请求不再失败。
+    - [对话] 聊天错误卡片的关闭按钮在悬停时重新显示。
+    - [网关] 当工具参数或结构化输出包含嵌套可选类型（`anyOf`）时，Gemini 网关请求可正常工作。
+    - [网关] API 网关会在模型生成过程中流式发送工具参数，Claude Code 等客户端可实时看到较长的工具调用。
+    - [网关] 统一网关和本地智能体模型列表会隐藏当前不可用的 CherryAI 模型。
+    - [网关] 西班牙语启动台的网关磁贴可在一行内显示，手动启动的 OpenClaw 网关在后台智能体检查结束后仍保持运行。
+    - [服务商] 自定义 OpenAI 兼容对话请求不再因 `stream_options.include_usage` 失败；应用会遵循服务商开关，并在需要时去掉该字段重试一次。
+    - [浏览器] 浏览历史搜索和地址栏建议可正确找到包含大写重音或非拉丁字母的网页标题。
+    - [浏览器] 省略协议的完整 IPv6 回环地址会默认使用 HTTP。
+    - [浏览器] 确认输入法候选词时不再保存尚未完成的自定义启动页地址。
+    - [用量] 免费模型的用量记录会显示为「免费」，而不再显示本地估算费用。
+    - [导出] 重叠的 Notion 导出不再创建重复页面。
+    - [导出] Markdown 导出处理引用时会保留 C++ 数组下标等代码内容。
+    - [导出] Obsidian 导出在切换文件夹时会保留所选题名和写入模式，并使用当前活动的仓库。
+    - [预览] PlantUML 代码块工具栏在图表尚未渲染时不再提供无响应的「复制为图片」。
+    - [预览] 离线 PlantUML 预览可渲染使用 C4 标准库的图表。
+    - [绘画] 从提示词对话框打开默认模型设置后返回，应用不再无响应。
+    - [绘画] Seedream 5.5 在图像生成和编辑时默认关闭水印。
+    - [绘画] 图像生成过程中会保留绘画草稿的修改。
+    - [笔记] 将聊天选中文本保存到笔记时，标题中的表情符号和其他 Unicode 字符不再乱码。
+    - [笔记] 重命名、删除或移动当前打开的笔记后，不再出现错误的「加载笔记失败」提示。
+    - [笔记] 保存并重新打开富文本表格时，合并单元格及其内容会被保留。
+    - [知识库] 召回测试的搜索历史会在查询框下方展开，并为输入留出空间。
+    - [知识库] 知识库会在索引和分块边界保留 Unicode 文本，支持 UTF-16 和旧式编码，并保持笔记快照文件名有效。请重新索引受影响的文件以更新搜索结果。
+    - [文件] 修复目录名含点时无扩展名文件的后缀识别。
+    - [文件] 文件大小四舍五入到单位上限时会以正确单位显示。
+    - [文件] 工作区文件搜索和智能体 @ 建议不再遗漏中文等多字节文件名的文件。
+    - [文件] 内置文件系统工具在无法保留文件编码时会保持文件原样，不再造成有损重写。
+    - [定时任务] 保存前会提示超出有效范围的执行间隔。
+    - [听写] 流式听写在达到五分钟上限时不再被丢弃。
+    - [编辑器] 按 Tab 会整体进入格式工具栏一次，方向键可在笔记和知识库新建笔记中切换可用的格式命令。
+    - [编辑器] 笔记内容变长时，格式工具栏不再被挤出可视区域。
+    - [编辑器] 代码块下载菜单支持键盘操作，并带有可访问标签。
+    - [编辑器] CRLF 文件中行长恰好达到上限时，自动折行不再被误禁用。
+    - [模型选择器] 能力筛选标签支持键盘操作，并向辅助技术播报选中状态。
+    - [MCP] MCP OAuth 恢复可正常连接受 OAuth 保护的旧版和回退传输服务器，不再出现探测或传输不匹配错误。
+    - [备份] 清理旧备份时会保留其他电脑的备份，即使它们的名称结尾相同。
+    - [备份] 当目录名与备份根目录重复时，恢复或删除嵌套 S3 备份会使用所选文件。
+    - [数据] 「清空归档」会在原请求之后继续保留已移入归档的项目，包括等待中的清理在重启后恢复时。
+    - [数据] 「清除缓存」会清理更多浏览器、小程序和工具链下载缓存，同时保留网站数据和已安装工具。
+    - [设置] 设置搜索会让输入法处理组合按键。
+    - [联网搜索] 提取网页内容时会保留表格的行和列，包括对比表格中的空单元格。
+    - [更新] 发布历史包含无效版本号时，更新日志仍可正常加载。
+    - [订阅] 修复部分整百分比剩余额度被少显示 0.01 个百分点的问题。
+    - [诊断] 错误详情、诊断信息和日志会保留大整数，不再无法显示。
+    - [工作区] 「打开方式」菜单支持键盘操作。
+    - [代码 CLI] Code Mate 会说明 Claude Code 自动模式的权限分类器跟随 Sonnet（未设置时跟随主模型），Haiku 仅用于后台标题和摘要。
+    - [Markdown] 链接预览卡片不再让预览图片中的文字遮挡页面标题。
+    - [Markdown] 重新识别大小写混合的数据 URL 和图片媒体类型。
 
     💄 改进
-    - [输入字段] 设置、模型选项、MCP 服务器、助手和绘画参数中的数字字段不再显示浏览器的原生微调按钮，鼠标滚轮滚动聚焦字段时不再改变值。它们使用方向键步进，向屏幕阅读器宣布允许的范围，API 网关端口现在会告诉您值何时超出范围，而不是悄悄应用不同的值。
+    - [隐私] 桌面端不再向 PostHog 发送订阅和产品使用分析数据，隐私政策文本也已相应更新。
+    - [升级] 明确旧版数据迁移提示，并为 Cherry Studio v1.9.13 增加应用内升级指引（如你走手动旧版升级路径，需要按提示操作）。
 
     ⚡ 性能优化
-    - [绘画] 通过重用未更改的水合记录改进绘画历史刷新性能。
+    - [性能] 切换页面时，主要的对话和智能体视图会保持挂载，避免重新加载和布局跳动。
+    - [性能] 全局搜索移除了全屏模糊，面板、预览和对话框按需加载，打开和关闭更流畅。
+    - [性能] 冷启动更快：非主窗口预热延后、托盘图标只解码一次，本地模型清理移至后台。
+    - [桌面端] macOS 更新会减少未变化渲染资源和 OCR 资源的重复下载，降低更新体积。
     <!--LANG:END-->

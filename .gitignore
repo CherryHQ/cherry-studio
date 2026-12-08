@@ -1,4 +1,5 @@
 # Logs
+release-bundle.json
 logs
 *.log
 *.log.*
@@ -12,6 +13,7 @@ lerna-debug.log*
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
+!.vscode/settings.json
 .idea
 .DS_Store
 *.suo
@@ -70,6 +72,11 @@ AGENTS.override.md
 
 # Local Electron development
 .context/cherry-electron-dev/
+.context/capture-ui/
+.context/verification/
+
+# Website documentation renderer
+.context/website-docs-renderer/
 
 # vitest
 coverage
@@ -90,8 +97,15 @@ vitest.config.*.timestamp-*
 playwright-report
 test-results
 
+# Python bytecode. Skill scripts under resources/skills are run straight from the tree, and the
+# cache lands next to them — from there it ships into users' skill directories.
+__pycache__/
+*.py[cod]
+
 YOUR_MEMORY_FILE_PATH
 
 .sessions/
 .devtools
 .omo/
+
+/native/external-app/build/

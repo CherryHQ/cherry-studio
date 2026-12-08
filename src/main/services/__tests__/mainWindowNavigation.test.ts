@@ -1,5 +1,6 @@
-import { WindowType } from '@main/core/window/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { WindowType } from '@main/core/window/types'
 
 const { applicationMock, mainWindowServiceMock, windowManagerMock, ipcApiServiceMock } = vi.hoisted(() => {
   const mainWindowServiceMock = {
@@ -34,6 +35,7 @@ import {
   isAllowedRoute,
   markMainRendererReadyForTabAttach,
   openRouteInMainWindow,
+  openNotificationInMainWindow,
   openSettingsInMainWindow,
   openTabInMainWindow,
   resetMainRendererTabAttachDelivery
@@ -52,6 +54,18 @@ describe('mainWindowNavigation', () => {
     windowManagerMock.getWindowType.mockReturnValue(WindowType.Main)
     windowManagerMock.getWindow.mockReturnValue(aliveWindow)
     windowManagerMock.getInitData.mockReturnValue(null)
+  })
+
+  it('delivers a release notification only after a cold main renderer has mounted its listeners', () => {
+    resetMainRendererTabAttachDelivery()
+    openNotificationInMainWindow('release-record')
+    expect(ipcApiServiceMock.send).not.toHaveBeenCalled()
+    windowManagerMock.getWindowsByType.mockReturnValue([aliveWindow])
+    markMainRendererReadyForTabAttach('main-1')
+    expect(ipcApiServiceMock.send).toHaveBeenCalledWith('main-1', 'notification.open', { id: 'release-record' })
+    ipcApiServiceMock.send.mockClear()
+    markMainRendererReadyForTabAttach('main-1')
+    expect(ipcApiServiceMock.send).not.toHaveBeenCalled()
   })
 
   afterEach(() => {
@@ -145,7 +159,7 @@ describe('mainWindowNavigation', () => {
 
       expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledWith({
         kind: 'navigation',
-        to: '/settings/provider',
+        to: '/settings/profile',
         requestId: expect.any(Number)
       })
     })
@@ -229,7 +243,7 @@ describe('mainWindowNavigation', () => {
 
     it('ignores ready signals from a non-main sender', () => {
       windowManagerMock.getWindowsByType.mockReturnValue([aliveWindow])
-      windowManagerMock.getWindowType.mockReturnValue('sub-window' as WindowType)
+      windowManagerMock.getWindowType.mockReturnValue('sub-window')
 
       markMainRendererReadyForTabAttach('sub-1')
       openTabInMainWindow(tab)

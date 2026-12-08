@@ -1,20 +1,24 @@
+import { isEmpty } from 'es-toolkit/compat'
+import { CirclePause, History, Languages, LoaderCircle, SlidersHorizontal } from 'lucide-react'
+import type { ClipboardEvent, DragEvent, FC } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { Avatar, AvatarFallback, Button } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import { useCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-// Direct `Selector/model` path: the `Selector` barrel re-exports `ModelSelector`
-// via a nested `export *`, which tsgo fails to resolve on main's program (it
-// resolves fine on feat's full program and via this path). Revert to the barrel
-// once main converges with feat. The `Selector` dir is byte-identical to feat.
-import { ModelSelector, type ModelSelectorFilter } from '@renderer/components/ModelSelector'
+import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
+import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ModelSpeedControl } from '@renderer/components/ModelSpeedControl'
 import { Navbar } from '@renderer/components/Navbar'
+import TranslateSettings from '@renderer/components/translate/TranslateSettings'
+import { useTranslateReasoningEffort } from '@renderer/components/translate/useTranslateReasoningEffort'
 import { detectLanguageOrUnknown, useDetectLang, useTranslate, useTranslateHistory } from '@renderer/hooks/translate'
-import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useDrag } from '@renderer/hooks/useDrag'
+import { useFileProcessingTask } from '@renderer/hooks/useFileProcessingTask'
 import { useFiles } from '@renderer/hooks/useFiles'
-import { useJob } from '@renderer/hooks/useJob'
 import { useModels } from '@renderer/hooks/useModel'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { useSmoothStream } from '@renderer/hooks/useSmoothStream'
@@ -42,7 +46,7 @@ import {
   getBabelDocInstallationStatus
 } from '@shared/data/presets/binaryTools'
 import { BUILTIN_LANGUAGE } from '@shared/data/presets/translateLanguages'
-import { FileProcessingJobOutputSchema } from '@shared/data/types/fileProcessing'
+import type { FileProcessingTaskId } from '@shared/data/types/fileProcessing'
 import { isUniqueModelId, type Model as SelectorModel, type UniqueModelId } from '@shared/data/types/model'
 import type { TranslateHistory } from '@shared/data/types/translate'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -50,11 +54,7 @@ import { MB } from '@shared/utils/constants'
 import { createFilePathHandle } from '@shared/utils/file'
 import { documentExts, imageExts, textExts } from '@shared/utils/file'
 import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
-import { isEmpty } from 'es-toolkit/compat'
-import { CirclePause, History, Languages, LoaderCircle, SlidersHorizontal } from 'lucide-react'
-import type { ClipboardEvent, DragEvent, FC } from 'react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import TranslateHistoryList from './components/TranslateHistory'
 import TranslateInputPane from './components/TranslateInputPane'
@@ -67,17 +67,13 @@ import type {
   PdfTranslationOutput,
   PdfTranslationStatus
 } from './pdf/PdfTranslationView'
-import TranslateSettings from './TranslateSettings'
 import type { TranslationFiles } from './translationFiles'
-import { usePacedMarkdownOutput } from './usePacedMarkdownOutput'
-import { useTranslateReasoningEffort } from './useTranslateReasoningEffort'
 
 const PdfTranslationView = lazy(() => import('./pdf/PdfTranslationView'))
 
 const logger = loggerService.withContext('TranslatePage')
 const PRIORITIZED_PROVIDER_IDS = ['cherryai', 'openai', 'anthropic', 'google', 'gemini', 'openrouter']
 const TRANSLATION_RESULT_TITLE_MAX_LENGTH = 80
-
 const useBabelDoc = (enabled: boolean) => {
   const { t } = useTranslation()
   const [availability, setAvailability] = useState<BabelDocAvailability>('checking')
@@ -135,26 +131,25 @@ const useBabelDoc = (enabled: boolean) => {
 
   return { availability, installing, install, refresh }
 }
+
 const getModelInitial = (model: SelectorModel) => model.name.trim().charAt(0) || 'M'
 
-const getTitleFromTranslationResult = (translationResult: string) =>
-  translationResult.trim().split(/\r?\n/, 1)[0].slice(0, TRANSLATION_RESULT_TITLE_MAX_LENGTH)
-
-type OcrJob = {
-  jobId: string
+const getTitleFromTranslationResult = (translationResult: string) => {
+  const firstLine = translationResult.trim().split(/\r?\n/, 1)[0]
+  return firstLine.slice(0, clampSurrogateBoundary(firstLine, TRANSLATION_RESULT_TITLE_MAX_LENGTH))
 }
 
 /**
- * Observes a single image OCR job via `useJob` and reports its terminal result.
- * Mounted only while the translate page tracks an active job.
+ * Observes a single image OCR task and reports its terminal result.
+ * Mounted only while the translate page tracks an active task.
  */
-const OcrJobWatcher: FC<{
-  job: OcrJob
+const OcrTaskWatcher: FC<{
+  taskId: FileProcessingTaskId
   onCompleted: (text: string) => void
-  onSettled: (jobId: string) => void
-}> = ({ job, onCompleted, onSettled }) => {
+  onSettled: () => void
+}> = ({ taskId, onCompleted, onSettled }) => {
   const { t } = useTranslation()
-  const { data: snapshot, isTerminal, error } = useJob(job.jobId)
+  const { task, isSettled, isLoading, error } = useFileProcessingTask(taskId)
   const handledRef = useRef(false)
 
   useEffect(() => {
@@ -169,45 +164,40 @@ const OcrJobWatcher: FC<{
       return new Error(fallbackMessage)
     }
 
-    const rejectJob = (error: unknown, fallbackMessage: string) => {
+    const rejectTask = (error: unknown, fallbackMessage: string) => {
       const normalizedError = normalizeError(error, fallbackMessage)
       const prefix = t('translate.files.error.ocr')
       toast.error(formatErrorMessageWithPrefix(normalizedError, prefix))
     }
 
-    // Job became unobservable (post-GC 404 / DataApi fetch failure): surface it once
+    // Task became unobservable (garbage-collected / read failure): surface it once
     // and unlock the input pane instead of spinning behind the overlay forever.
-    if (error) {
+    if (error || (!isLoading && !task)) {
       handledRef.current = true
-      logger.error('Failed to observe OCR job.', error, { jobId: job.jobId })
-      rejectJob(error, 'Image OCR job became unobservable')
-      onSettled(job.jobId)
+      const failure = error ?? new Error('Image OCR task became unobservable')
+      logger.error('Failed to observe OCR task.', failure, { taskId })
+      rejectTask(failure, failure.message)
+      onSettled()
       return
     }
 
-    if (!isTerminal || !snapshot) return
+    if (!isSettled || !task) return
     handledRef.current = true
 
-    if (snapshot.status === 'completed') {
-      const parsedOutput = FileProcessingJobOutputSchema.safeParse(snapshot.output)
-      if (parsedOutput.success && parsedOutput.data.artifact.kind === 'text') {
-        onCompleted(parsedOutput.data.artifact.text)
+    if (task.status === 'completed') {
+      if (task.artifact.kind === 'text') {
+        onCompleted(task.artifact.text)
         toast.success(t('translate.files.ocr_completed'))
       } else {
-        const failure = new Error('Image OCR completed without a text artifact')
-        if (!parsedOutput.success) {
-          logger.warn('Image OCR job output failed schema validation.', parsedOutput.error, { jobId: job.jobId })
-        } else {
-          logger.warn('Image OCR job completed without a text artifact.', { jobId: job.jobId })
-        }
-        rejectJob(failure, failure.message)
+        logger.warn('Image OCR task completed without a text artifact.', { taskId })
+        rejectTask(null, 'Image OCR completed without a text artifact')
       }
-    } else {
-      rejectJob(snapshot.error, 'Image OCR failed')
+    } else if (task.status === 'failed' || task.status === 'cancelled') {
+      rejectTask({ message: task.error }, 'Image OCR failed')
     }
 
-    onSettled(job.jobId)
-  }, [isTerminal, snapshot, error, job, onCompleted, onSettled, t])
+    onSettled()
+  }, [isSettled, isLoading, task, error, taskId, onCompleted, onSettled, t])
 
   return null
 }
@@ -221,7 +211,6 @@ const TranslatePage: FC = () => {
     update: { showErrorToast: false, rethrowError: false }
   })
   const { notesPath } = useNotesSettings()
-  const { shikiMarkdownIt } = useCodeStyle()
   const { onSelectFile, selecting, clearFiles } = useFiles({ extensions: [...imageExts, ...textExts, ...documentExts] })
   const { setTimeoutTimer } = useTimer()
   const [sourceLanguage, setSourceLanguage] = usePreference('feature.translate.page.source_language')
@@ -232,13 +221,9 @@ const TranslatePage: FC = () => {
   const [isBidirectional] = usePreference('feature.translate.page.bidirectional_enabled')
   const [enableMarkdown] = usePreference('feature.translate.page.enable_markdown')
 
-  const translateReasoning = useTranslateReasoningEffort()
-
   const [translateInput, setTranslateInput] = useCache('translate.input')
   const [translateOutput, setTranslateOutput] = useCache('translate.output')
   const [isDetecting, setIsDetecting] = useCache('translate.detecting')
-
-  const { reset: smoothReset, update: smoothUpdate } = useSmoothStream({ onUpdate: setTranslateOutput })
 
   const {
     translate: runTranslate,
@@ -246,16 +231,29 @@ const TranslatePage: FC = () => {
     cancel
   } = useTranslate({
     loggerContext: 'TranslatePage',
-    onResponse: smoothUpdate
+    onResponse: (text, isComplete) => smoothUpdate(text, isComplete)
   })
 
-  const [renderedMarkdown, setRenderedMarkdown] = useState<string>('')
-  const [copied, setCopied] = useTemporaryValue(false, 2000)
+  const { reset: resetOutputStream, update: smoothUpdate } = useSmoothStream({
+    onUpdate: setTranslateOutput,
+    streamDone: !isTranslating,
+    initialText: translateOutput
+  })
+  const [outputRevision, setOutputRevision] = useState(0)
+  const smoothReset = useCallback(
+    (text = '') => {
+      setOutputRevision((revision) => revision + 1)
+      resetOutputStream(text)
+    },
+    [resetOutputStream]
+  )
+  const [inputCopied, setInputCopied] = useTemporaryValue(false, 2000)
+  const [outputCopied, setOutputCopied] = useTemporaryValue(false, 2000)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [detectedLanguage, setDetectedLanguage] = useState<TranslateLangCode | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
-  const [ocrJob, setOcrJob] = useState<OcrJob | null>(null)
+  const [ocrTaskId, setOcrTaskId] = useState<FileProcessingTaskId | null>(null)
   const [pdfFile, setPdfFile] = useState<PdfTranslationFile | null>(null)
   /** Set only when reopening a finished translation from history; `key` remounts the view. */
   const [restoredPdf, setRestoredPdf] = useState<{ output: PdfTranslationOutput; key: string } | null>(null)
@@ -264,7 +262,7 @@ const TranslatePage: FC = () => {
   const [pdfTextFallbackActive, setPdfTextFallbackActive] = useState(false)
   const [pdfTextOcrRequired, setPdfTextOcrRequired] = useState(false)
   const [isPdfTextExtracting, setIsPdfTextExtracting] = useState(false)
-  const isOcrRunning = ocrJob !== null
+  const isOcrRunning = ocrTaskId !== null
   const isPdfMode = pdfFile !== null
   const isTranslationRunning = isTranslating || pdfStatus.running
   const babelDoc = useBabelDoc(isPdfMode)
@@ -275,6 +273,7 @@ const TranslatePage: FC = () => {
   const pdfHandleRef = useRef<PdfTranslationHandle | null>(null)
   const pdfTextCacheRef = useRef<{ filePath: string; text: string } | null>(null)
   const pdfTextRequestIdRef = useRef(0)
+  const textRequestIdRef = useRef(0)
   const pdfTextFallbackStartedRef = useRef(false)
   const prePdfOutputRef = useRef<string | null>(null)
 
@@ -293,7 +292,7 @@ const TranslatePage: FC = () => {
     pdfHandleRef.current = null
     pdfTextCacheRef.current = null
     if (pdfTextFallbackActive && isTranslating) cancel()
-    if (pdfTextFallbackStartedRef.current) setTranslateOutput(prePdfOutputRef.current ?? '')
+    if (pdfTextFallbackStartedRef.current) smoothReset(prePdfOutputRef.current ?? '')
     pdfTextFallbackStartedRef.current = false
     prePdfOutputRef.current = null
     setPdfHandleReady(false)
@@ -304,7 +303,7 @@ const TranslatePage: FC = () => {
     setIsProcessing(false)
     setPdfFile(null)
     setRestoredPdf(null)
-  }, [cancel, isTranslating, pdfTextFallbackActive, setTranslateOutput])
+  }, [cancel, isTranslating, pdfTextFallbackActive, smoothReset])
 
   const safePersist = useCallback(
     async (persistPromise: Promise<unknown>, actionName: string) => {
@@ -332,38 +331,32 @@ const TranslatePage: FC = () => {
     (value: string) => {
       setTranslateInput(value)
       if (isEmpty(value)) {
-        setTranslateOutput('')
+        smoothReset('')
       }
     },
-    [setTranslateInput, setTranslateOutput]
-  )
-
-  const copy = useCallback(
-    async (value: string) => {
-      await navigator.clipboard.writeText(value)
-      setCopied(true)
-    },
-    [setCopied]
+    [setTranslateInput, smoothReset]
   )
 
   const onCopyInput = useCallback(async () => {
     if (!translateInput) return
     try {
-      await copy(translateInput)
+      await navigator.clipboard.writeText(translateInput)
+      setInputCopied(true)
     } catch (error) {
       logger.error('Failed to copy source text:', error as Error)
       toast.error(t('common.copy_failed'))
     }
-  }, [copy, t, translateInput])
+  }, [setInputCopied, t, translateInput])
 
   const onCopyOutput = useCallback(async () => {
     try {
-      await copy(translateOutput)
+      await navigator.clipboard.writeText(translateOutput)
+      setOutputCopied(true)
     } catch (error) {
       logger.error('Failed to copy text to clipboard:', error as Error)
       toast.error(t('common.copy_failed'))
     }
-  }, [copy, t, translateOutput])
+  }, [setOutputCopied, t, translateOutput])
 
   const onExportOutputToNotes = useCallback(() => {
     const translationResult = translateOutput.trim()
@@ -396,7 +389,8 @@ const TranslatePage: FC = () => {
           'auto-copy',
           async () => {
             try {
-              await copy(translated)
+              await navigator.clipboard.writeText(translated)
+              setOutputCopied(true)
             } catch (error) {
               logger.error('Failed to auto copy translated text', error as Error)
               toast.error(t('translate.error.auto_copy_failed'))
@@ -413,7 +407,7 @@ const TranslatePage: FC = () => {
         targetLanguage: actualTargetLanguage
       })
     },
-    [addHistory, autoCopy, copy, isTranslating, runTranslate, setTimeoutTimer, smoothReset, t]
+    [addHistory, autoCopy, isTranslating, runTranslate, setOutputCopied, setTimeoutTimer, smoothReset, t]
   )
 
   // Off the translation critical path: a failed detection or patch just leaves
@@ -421,7 +415,7 @@ const TranslatePage: FC = () => {
   //
   // Backfills for different history ids can overlap on this one template-path
   // mutation, which shares `isMutating`/`error` across them (see
-  // docs/references/data/data-api-in-renderer.md). Harmless today because
+  // docs/dev/references/data/data-api-in-renderer.md). Harmless today because
   // nothing here reads that state — revisit if this call site ever does.
   const backfillHistorySourceLanguage = useCallback(
     (historyId: string, rawText: string) => {
@@ -555,7 +549,8 @@ const TranslatePage: FC = () => {
       return
     }
 
-    await translateTextContent(translateInput, true)
+    const requestId = ++textRequestIdRef.current
+    await translateTextContent(translateInput, true, () => textRequestIdRef.current === requestId)
   }, [
     babelDoc.availability,
     babelDoc.installing,
@@ -582,27 +577,6 @@ const TranslatePage: FC = () => {
     toast.info(t('translate.info.aborted'))
   }, [cancel, isTranslating, pdfStatus.running, t])
 
-  const handleExchange = useCallback(() => {
-    if (pdfFile || sourceLanguage === 'auto' || isTranslating || isDetecting) return
-    void safePersist(setSourceLanguage(targetLanguage), 'translate source language')
-    void safePersist(setTargetLanguage(sourceLanguage), 'translate target language')
-    setTranslateInput(translateOutput)
-    setTranslateOutput(translateInput)
-  }, [
-    isDetecting,
-    safePersist,
-    setSourceLanguage,
-    setTargetLanguage,
-    setTranslateInput,
-    setTranslateOutput,
-    sourceLanguage,
-    targetLanguage,
-    translateInput,
-    translateOutput,
-    isTranslating,
-    pdfFile
-  ])
-
   const onHistoryItemClick = useCallback(
     (history: TranslateHistory, files?: TranslationFiles) => {
       const nextTargetLanguage =
@@ -621,12 +595,17 @@ const TranslatePage: FC = () => {
           return
         }
         resetPdfMode()
+        textRequestIdRef.current += 1
+        if (isTranslating) cancel()
+        smoothReset('')
         setRestoredPdf({ output: { outputPath: files.target.path, fileName: history.targetText }, key: history.id })
         setPdfFile({ name: history.sourceText, path: files.source.path })
       } else {
         resetPdfMode()
+        textRequestIdRef.current += 1
+        if (isTranslating) cancel()
         setTranslateInput(history.sourceText)
-        setTranslateOutput(history.targetText)
+        smoothReset(history.targetText)
       }
 
       if (history.kind === 'file' || history.sourceLanguage) {
@@ -636,12 +615,14 @@ const TranslatePage: FC = () => {
       setHistoryOpen(false)
     },
     [
+      cancel,
+      isTranslating,
       resetPdfMode,
       safePersist,
       setSourceLanguage,
       setTargetLanguage,
       setTranslateInput,
-      setTranslateOutput,
+      smoothReset,
       t,
       targetLanguage
     ]
@@ -657,39 +638,7 @@ const TranslatePage: FC = () => {
     [isScrollSyncEnabled]
   )
 
-  // Input-side pacing: usePacedMarkdownOutput coalesces stream frames into
-  // one emission per interval; this effect renders the latest emission.
-  const pacedOutput = usePacedMarkdownOutput(translateOutput)
-
-  useEffect(() => {
-    if (!enableMarkdown || !pacedOutput) {
-      setRenderedMarkdown('')
-      return
-    }
-    let cancelled = false
-    let retryTimer: number | null = null
-    let retried = false
-    const render = async () => {
-      try {
-        const markdown = await shikiMarkdownIt(pacedOutput)
-        if (!cancelled) setRenderedMarkdown(markdown)
-      } catch (error) {
-        logger.error('Markdown render failed.', error as Error)
-        // One retry so a failed final render doesn't leave stale content behind.
-        if (!retried) {
-          retried = true
-          retryTimer = window.setTimeout(() => {
-            if (!cancelled) void render()
-          }, 500)
-        }
-      }
-    }
-    void render()
-    return () => {
-      cancelled = true
-      if (retryTimer !== null) window.clearTimeout(retryTimer)
-    }
-  }, [enableMarkdown, shikiMarkdownIt, pacedOutput])
+  const translateReasoning = useTranslateReasoningEffort()
 
   const modelSelectorFilter = useCallback<ModelSelectorFilter>(
     (model) =>
@@ -750,27 +699,27 @@ const TranslatePage: FC = () => {
     [appendTranslateInput, t]
   )
 
-  // Renderer-local only: clears the tracked OCR job so the input pane unlocks.
-  // The backend File Processing job keeps running and its result is discarded
+  // Renderer-local only: clears the tracked OCR task so the input pane unlocks.
+  // The File Processing task keeps running and its result is discarded
   // (deliberate — Cancel/settle is a local "dismiss", not a backend cancel).
-  const clearOcrJob = useCallback(() => setOcrJob(null), [])
+  const clearOcrTask = useCallback(() => setOcrTaskId(null), [])
 
   const startOcr = useCallback(
     async (file: FileMetadata) => {
-      let jobId: string
+      let taskId: FileProcessingTaskId
       try {
-        const snapshot = await ipcApi.request('file_processing.start_job', {
+        const task = await ipcApi.request('file_processing.start_task', {
           feature: 'image_to_text',
           file: createFilePathHandle(AbsoluteFilePathSchema.parse(file.path))
         })
-        jobId = snapshot.id
+        taskId = task.id
       } catch (error) {
         logger.error('Failed to start image OCR.', error as Error)
         toast.error(formatErrorMessageWithPrefix(error, t('translate.files.error.ocr')))
         return
       }
 
-      setOcrJob({ jobId })
+      setOcrTaskId(taskId)
     },
     [t]
   )
@@ -938,14 +887,6 @@ const TranslatePage: FC = () => {
       !isTranslating &&
       !isProcessing
     : !isEmpty(translateInput) && !!selectedModelId && !isTranslating && !isDetecting && !isProcessing && !isOcrRunning
-  const couldExchange =
-    !isPdfMode &&
-    sourceLanguage !== 'auto' &&
-    sourceLanguage !== targetLanguage &&
-    !isTranslating &&
-    !isDetecting &&
-    !isProcessing &&
-    !isOcrRunning
 
   return (
     <div
@@ -955,8 +896,13 @@ const TranslatePage: FC = () => {
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
       onDrop={preventDrop}>
-      {ocrJob && (
-        <OcrJobWatcher key={ocrJob.jobId} job={ocrJob} onCompleted={appendTranslateInput} onSettled={clearOcrJob} />
+      {ocrTaskId && (
+        <OcrTaskWatcher
+          key={ocrTaskId}
+          taskId={ocrTaskId}
+          onCompleted={appendTranslateInput}
+          onSettled={clearOcrTask}
+        />
       )}
       <Navbar />
 
@@ -972,8 +918,6 @@ const TranslatePage: FC = () => {
             isBidirectional={isPdfMode ? false : isBidirectional}
             showSourceControls={isPdfMode}
             bidirectionalPair={bidirectionalPair}
-            couldExchange={couldExchange}
-            onExchange={handleExchange}
           />
           {isTranslationRunning ? (
             <button
@@ -1006,6 +950,7 @@ const TranslatePage: FC = () => {
               value={selectedModelId}
               onSelect={handleModelIdSelect}
               filter={modelSelectorFilter}
+              forUtilityTask
               showTagFilter={false}
               showPinnedModels
               prioritizedProviderIds={PRIORITIZED_PROVIDER_IDS}
@@ -1098,12 +1043,12 @@ const TranslatePage: FC = () => {
                       ocrRequired: pdfTextOcrRequired,
                       content: (
                         <TranslateOutputPane
+                          key={outputRevision}
                           ref={outputTextRef}
                           translatedContent={translateOutput}
-                          renderedMarkdown={renderedMarkdown}
                           enableMarkdown={enableMarkdown}
                           translating={isTranslating || isDetecting || isPdfTextExtracting}
-                          copied={copied}
+                          copied={outputCopied}
                           onCopy={onCopyOutput}
                           onExportToNotes={onExportOutputToNotes}
                           onScroll={outputScrollHandler}
@@ -1136,8 +1081,9 @@ const TranslatePage: FC = () => {
                 onPaste={onPaste}
                 onDrop={onDrop}
                 onSelectFile={handleSelectFile}
+                copied={inputCopied}
                 onCopy={onCopyInput}
-                onCancelOcr={clearOcrJob}
+                onCancelOcr={clearOcrTask}
                 disabled={isTranslating || isDetecting || isProcessing || isOcrRunning}
                 ocrProcessing={isOcrRunning}
                 selecting={selecting}
@@ -1145,12 +1091,12 @@ const TranslatePage: FC = () => {
             </section>
             <section className="flex min-h-0 min-w-0 flex-col border-border-subtle border-l">
               <TranslateOutputPane
+                key={outputRevision}
                 ref={outputTextRef}
                 translatedContent={translateOutput}
-                renderedMarkdown={renderedMarkdown}
                 enableMarkdown={enableMarkdown}
                 translating={isTranslating || isDetecting}
-                copied={copied}
+                copied={outputCopied}
                 onCopy={onCopyOutput}
                 onExportToNotes={onExportOutputToNotes}
                 onScroll={outputScrollHandler}

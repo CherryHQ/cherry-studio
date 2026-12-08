@@ -1,3 +1,6 @@
+import { Search, X } from 'lucide-react'
+import { useCallback, useMemo } from 'react'
+
 import {
   type FlatTreeItem,
   Input,
@@ -7,8 +10,7 @@ import {
   TreeView
 } from '@cherrystudio/ui'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
-import { Search, X } from 'lucide-react'
-import { useCallback, useMemo } from 'react'
+import { cn } from '@renderer/utils/style'
 
 import { FileTreeRow } from './FileTreeRow'
 import type { FileTreeNode, FileTreeProps } from './types'
@@ -41,17 +43,20 @@ export function FileTree(props: FileTreeProps) {
     renameSlot,
     animationSlot,
     renderRowExtras,
+    renderRowDetail,
     getMenuItems,
     fileIcon,
     folderIcon,
+    showFolderIcons = true,
     renderList,
+    contentProps,
     stickyFolders = true,
     showSearch = false,
     searchKeyword = '',
     onSearchKeywordChange,
     searchPlaceholder,
-    searchToolbar,
     searchClearLabel,
+    searchClassName,
     emptyState
   } = props
 
@@ -72,12 +77,14 @@ export function FileTree(props: FileTreeProps) {
         renameSlot={renameSlot}
         animationSlot={animationSlot}
         renderRowExtras={renderRowExtras}
+        renderRowDetail={renderRowDetail}
         getMenuItems={getMenuItems}
         fileIcon={fileIcon}
         folderIcon={folderIcon}
+        showFolderIcons={showFolderIcons}
       />
     ),
-    [renameSlot, animationSlot, renderRowExtras, getMenuItems, fileIcon, folderIcon]
+    [renameSlot, animationSlot, renderRowExtras, renderRowDetail, getMenuItems, fileIcon, folderIcon, showFolderIcons]
   )
 
   const defaultRenderList = useCallback(
@@ -86,12 +93,13 @@ export function FileTree(props: FileTreeProps) {
         list={flat as FlatTreeItem<FileTreeNode>[]}
         estimateSize={() => DEFAULT_ITEM_SIZE}
         overscan={VIRTUAL_OVERSCAN}
+        contentProps={contentProps}
         isSticky={isSticky}
         getItemDepth={getItemDepth}>
         {(_item, index) => renderItem(index)}
       </DynamicVirtualList>
     ),
-    []
+    [contentProps]
   )
 
   const tree = (
@@ -121,11 +129,11 @@ export function FileTree(props: FileTreeProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-2 px-2 py-2">
+      <div className={cn('flex shrink-0 items-center gap-2 px-2 py-2', searchClassName)}>
         <div className="relative min-w-0 flex-1">
           <Search
             size={14}
-            className="-translate-y-1/2 pointer-events-none absolute top-1/2 left-2 text-muted-foreground"
+            className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground"
           />
           <Input
             type="text"
@@ -140,12 +148,11 @@ export function FileTree(props: FileTreeProps) {
               type="button"
               aria-label={searchClearLabel ?? 'Clear search'}
               onClick={() => onSearchKeywordChange?.('')}
-              className="-translate-y-1/2 absolute top-1/2 right-1 flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground">
+              className="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground">
               <X size={13} />
             </button>
           )}
         </div>
-        {searchToolbar}
       </div>
       <div className="min-h-0 flex-1">{accessibleTree}</div>
     </div>

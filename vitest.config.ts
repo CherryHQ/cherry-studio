@@ -1,7 +1,12 @@
 import { resolve } from 'path'
+
 import { defineConfig } from 'vitest/config'
 
 import electronViteConfig from './electron.vite.config'
+
+// The repository intentionally remains CommonJS while Vite bundles its TypeScript
+// config files. Native config loading cannot parse that combination yet.
+process.env.VITE_CONFIG_NATIVE_IGNORE_WARNING = 'true'
 
 // Pin the test timezone to UTC so date-dependent tests are deterministic on every
 // machine. CI runners default to UTC; without this, tests that bucket UTC timestamps
@@ -17,27 +22,24 @@ process.stderr.setMaxListeners(64)
 
 const mainConfig = (electronViteConfig as any).main
 const rendererConfig = (electronViteConfig as any).renderer
+// Cap workers so subprocess, worker-thread and timing tests have CPU headroom.
+const maxWorkers = process.env.CI ? '50%' : 2
 
 export default defineConfig({
   test: {
+    tags: [{ name: 'native/windows' }, { name: 'native/macos' }],
     projects: [
       // 主进程单元测试配置
       {
         extends: true,
         plugins: mainConfig.plugins,
+        define: { __CLAUDE_CODE_BINARY_MANIFEST__: mainConfig.define.__CLAUDE_CODE_BINARY_MANIFEST__ },
         resolve: {
-          alias: mainConfig.resolve.alias
+          alias: [...mainConfig.resolve.alias, { find: '@renderer', replacement: resolve('src/renderer') }]
         },
         test: {
           name: 'main',
           environment: 'node',
-          // This project loads the REAL native better-sqlite3, which is ABI-specific (it is NOT
-          // an N-API module). Vitest runs under system Node, so the module must be built for the
-          // Node ABI — `pretest:main` guarantees that via `pnpm rebuild:node`. `pnpm dev` and
-          // packaging flip it to the Electron ABI instead (`pnpm rebuild:electron`); each flip is
-          // a cached restore (~0.3s/~2s), not a recompile. See
-          // docs/references/testing/database-testing.md.
-          //
           // pool: 'forks' — better-sqlite3 is a NAN/V8 native addon that is not safe under
           // worker_threads (its finalizers crash at thread teardown — SIGSEGV at process exit).
           // Forks give each worker a clean V8 isolate. (This mirrors Vitest 3's own default pool,
@@ -72,6 +74,21 @@ export default defineConfig({
           }
         }
       },
+      {
+        extends: true,
+        resolve: {
+          alias: [
+            { find: /^@cherrystudio\/ui$/, replacement: resolve('packages/file-preview/src/bundledUi.ts') },
+            { find: '@cherrystudio/ui', replacement: resolve('packages/ui/src') }
+          ]
+        },
+        test: {
+          name: 'file-preview',
+          environment: 'jsdom',
+          setupFiles: ['@vitest/web-worker', 'tests/file-preview.setup.ts'],
+          include: ['packages/file-preview/src/**/*.test.{ts,tsx}']
+        }
+      },
       // 脚本单元测试配置
       {
         extends: true,
@@ -93,6 +110,8 @@ export default defineConfig({
         test: {
           name: 'aiCore',
           environment: 'node',
+          // Extending the package config bypasses root config inheritance.
+          maxWorkers,
           include: [
             'packages/aiCore/**/*.{test,spec}.{ts,tsx}',
             'packages/aiCore/**/__tests__/**/*.{test,spec}.{ts,tsx}'
@@ -108,8 +127,12 @@ export default defineConfig({
         resolve: {
           alias: {
             '@shared': resolve('src/shared'),
+            '@cherrystudio/ai-core/contextOverflow': resolve('packages/aiCore/src/contextOverflow.ts'),
+            '@cherrystudio/provider-registry/data': resolve('packages/provider-registry/src/bundled-catalog'),
             '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
-            '@cherrystudio/provider-registry': resolve('packages/provider-registry/src')
+            '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
+            '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
+            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
           }
         },
         test: {
@@ -126,7 +149,10 @@ export default defineConfig({
         extends: true,
         resolve: {
           alias: {
-            '@shared': resolve('src/shared')
+            '@shared': resolve('src/shared'),
+            '@cherrystudio/ai-core/contextOverflow': resolve('packages/aiCore/src/contextOverflow.ts'),
+            '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
+            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
           }
         },
         test: {
@@ -145,8 +171,11 @@ export default defineConfig({
         resolve: {
           alias: {
             '@shared': resolve('src/shared'),
+            '@cherrystudio/provider-registry/data': resolve('packages/provider-registry/src/bundled-catalog'),
             '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
-            '@cherrystudio/provider-registry': resolve('packages/provider-registry/src')
+            '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
+            '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
+            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
           }
         },
         test: {
@@ -158,12 +187,31 @@ export default defineConfig({
           ]
         }
       },
+      {
+        extends: true,
+        test: {
+          name: 'system-speech',
+          environment: 'node',
+          include: ['native/system-speech/tests/**/*.test.ts']
+        }
+      },
+      {
+        extends: true,
+        test: {
+          name: 'sandbox',
+          environment: 'node',
+          include: ['packages/sandbox/tests/**/*.test.ts'],
+          exclude: ['packages/sandbox/tests/acceptance/**'],
+          testTimeout: 15000
+        }
+      },
       // packages/ui 单元测试配置
       {
         extends: true,
         resolve: {
           alias: {
-            '@cherrystudio/ui': resolve(__dirname, 'packages/ui/src')
+            '@cherrystudio/ui': resolve(__dirname, 'packages/ui/src'),
+            '@test-mocks': resolve(__dirname, 'tests/__mocks__')
           }
         },
         test: {
@@ -175,7 +223,36 @@ export default defineConfig({
             'packages/ui/src/**/__tests__/**/*.{test,spec}.{ts,tsx}'
           ]
         }
-      }
+      },
+      {
+        extends: true,
+        test: {
+          name: 'web-search',
+          environment: 'node',
+          include: ['packages/web-search/src/**/__tests__/**/*.test.ts']
+        }
+      },
+      ...[
+        ['agent-behavior', 'tests'],
+        ['agent-runtime', 'tests'],
+        ['agent-runtime-pi-acp', 'tests'],
+        ['agent-runtime-pi-durable', 'tests'],
+        ['agent-runtime-acp', 'tests'],
+        ['agent-runtime-codex', 'tests'],
+        ['agent-runtime-cursor', 'tests'],
+        ['agent-runtime-claude-code', 'tests'],
+        ['ai-sdk-provider', 'src'],
+        ['remote-protocol', 'tests'],
+        ['remote-transport', 'tests'],
+        ['gen-ui-protocol', 'tests']
+      ].map(([name, directory]) => ({
+        extends: true as const,
+        test: {
+          name,
+          environment: 'node' as const,
+          include: [`packages/${name}/${directory}/**/*.{test,spec}.{ts,tsx}`]
+        }
+      }))
     ],
     // 全局共享配置
     globals: true,
@@ -205,10 +282,6 @@ export default defineConfig({
     },
     testTimeout: 20000,
     pool: 'threads',
-    poolOptions: {
-      threads: {
-        singleThread: false
-      }
-    }
+    maxWorkers
   }
 })

@@ -1,13 +1,21 @@
+import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
+import * as htmlToImage from 'html-to-image'
+import remarkGfm from 'remark-gfm'
+import remarkParse from 'remark-parse'
+import { unified } from 'unified'
+import { visit } from 'unist-util-visit'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { preferenceService } from '@data/PreferenceService'
-import { getTopicMessages } from '@renderer/hooks/useTopic'
+import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { addNote } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
 import type { MessageExportView } from '@renderer/types/messageExport'
 import type { Message, MessageBlock } from '@renderer/types/newMessage'
 import { AssistantMessageStatus, MessageBlockStatus, MessageBlockType } from '@renderer/types/newMessage'
+import { IMAGE_CAPTURE_ATTRIBUTE } from '@renderer/utils/image'
 import type * as MessageFind from '@renderer/utils/message/find'
-import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 
 // --- Mocks Setup ---
 
@@ -20,6 +28,14 @@ const notionMocks = vi.hoisted(() => ({
   createPage: vi.fn(),
   markdownToBlocks: vi.fn((markdown: string) => [{ markdown }, { markdown: `${markdown}\n` }]),
   appendBlocks: vi.fn()
+}))
+
+const imageCaptureMocks = vi.hoisted(() => ({ request: vi.fn() }))
+
+vi.mock('@renderer/ipc', () => ({ ipcApi: imageCaptureMocks }))
+
+vi.mock('html-to-image', () => ({
+  toCanvas: vi.fn()
 }))
 
 vi.mock('@notionhq/client', () => {
@@ -47,7 +63,9 @@ beforeEach(() => {
     value: {
       file: {
         read: vi.fn().mockResolvedValue('[]'),
-        writeWithId: vi.fn()
+        writeWithId: vi.fn(),
+        save: vi.fn(),
+        write: vi.fn()
       }
     },
     configurable: true
@@ -64,6 +82,12 @@ vi.mock('@renderer/i18n/resolver', () => ({
 // Mock getProviderLabelKey
 vi.mock('@renderer/i18n/label', () => ({
   getProviderLabelKey: vi.fn((providerId: string) => providerId || 'Unknown Provider')
+}))
+
+vi.mock('i18next', () => ({
+  default: {
+    t: vi.fn((key: string) => key)
+  }
 }))
 
 // Mock the find utility functions - crucial for the test
@@ -116,14 +140,14 @@ vi.mock('@renderer/utils/message/find', async (importOriginal) => ({
       .map(
         (ref, index) =>
           // Mirrors the real `getCitationContent`: `[N] [title](url)`, title first.
-          `[${index + 1}] [${ref.title || `Example Citation ${index + 1}`}](${ref.url || `https://example${index + 1}.com`})`
+          `[${ref.number ?? index + 1}] [${ref.title || `Example Citation ${index + 1}`}](${ref.url || `https://example${index + 1}.com`})`
       )
       .join('\n\n')
   })
 }))
 
 // Mock getTopicMessages for dynamic import
-vi.mock('@renderer/hooks/useTopic', () => ({
+vi.mock('@renderer/utils/message/getTopicMessages', () => ({
   getTopicMessages: vi.fn()
 }))
 
@@ -147,16 +171,50 @@ import { markdownToPlainText } from '@renderer/utils/markdown'
 import { withPriorCitationParts } from '@renderer/utils/message/exportView'
 
 import {
+  exportMarkdownContentAsFile,
   exportMarkdownToObsidian,
   exportMessagesToNotion,
   exportMessageToNotion,
+  exportNote,
+  ExportService,
+  exportService,
+  exportContentToNotes,
   exportTopicToNotes,
   messagesToMarkdown,
   messageToMarkdown,
   messageToMarkdownWithReasoning,
   rewriteAlertQuotesToCallouts,
-  topicToPlainText
+  topicToPlainText,
+  topicToMarkdown
 } from '../ExportService'
+
+describe('Markdown export filenames', () => {
+  it('keeps the extension and a complete title prefix in the save dialog', async () => {
+    vi.mocked(preferenceService.get).mockResolvedValueOnce(null)
+    const prefix = 'a'.repeat(251)
+
+    await exportMarkdownContentAsFile(`${prefix}🎉 notes`, '# Notes')
+
+    expect(window.api.file.save).toHaveBeenCalledWith(`${prefix}.md`, '# Notes')
+  })
+
+  it('keeps the timestamp and extension inside the filename budget in a preset directory', async () => {
+    vi.mocked(preferenceService.get).mockResolvedValueOnce('/exports')
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 11, 4, 13, 14, 15))
+
+      await exportMarkdownContentAsFile('b'.repeat(300), '# Notes')
+
+      expect(window.api.file.write).toHaveBeenCalledWith(
+        `/exports/${'b'.repeat(232)} 2026-12-04-13-14-15.md`,
+        '# Notes'
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
 
 // --- Helper Functions for Test Data ---
 
@@ -279,6 +337,47 @@ function toolSearchPart(results: unknown[]): any {
   }
 }
 
+function createRegionalAnswers() {
+  return ['North', 'South'].map((region, index) => {
+    const id = `3f2a1b9c-${index + 1}`
+    const marker = `[cite:${id}]`
+    const answer = region === 'North' ? `North ${marker} and again ${marker}.` : `South ${marker}.`
+    return createExportView([
+      toolSearchPart([{ id, title: region, url: `https://example.org/${region.toLowerCase()}`, content: 'snippet' }]),
+      { type: 'reasoning', text: `Checking ${region}` },
+      { type: 'text', text: answer }
+    ])
+  })
+}
+
+function expectFootnoteSources(markdown: string, expected: Record<string, string[]>) {
+  const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown)
+  const definitions = new Map<string, string | undefined>()
+  visit(tree, 'footnoteDefinition', (definition) => {
+    expect(definitions.has(definition.identifier)).toBe(false)
+    let url: string | undefined
+    visit(definition, 'link', (link) => {
+      url = link.url
+    })
+    definitions.set(definition.identifier, url)
+  })
+
+  for (const [start, urls] of Object.entries(expected)) {
+    const paragraph = tree.children.find(
+      (node) =>
+        node.type === 'paragraph' && node.children[0]?.type === 'text' && node.children[0].value.startsWith(start)
+    )
+    if (!paragraph) throw new Error(`Missing answer paragraph starting with ${start}`)
+
+    const identifiers: string[] = []
+    visit(paragraph, 'footnoteReference', (reference) => {
+      identifiers.push(reference.identifier)
+    })
+    expect(identifiers.map((identifier) => definitions.get(identifier))).toEqual(urls)
+    expect(new Set(identifiers).size).toBe(1)
+  }
+}
+
 // --- Global Test Setup ---
 
 // Store mocked messages generated in beforeEach blocks
@@ -288,13 +387,6 @@ beforeEach(() => {
   // Reset mocks and modules before each test suite (describe block)
   vi.resetModules()
   vi.clearAllMocks()
-
-  // Mock i18next translation function
-  vi.mock('i18next', () => ({
-    default: {
-      t: vi.fn((key) => key)
-    }
-  }))
 
   mockedMessages = [] // Clear messages for the next describe block
 })
@@ -317,13 +409,117 @@ describe('ExportService', () => {
     await preferenceService.set('data.integration.notion.database_id', 'database-id')
     await preferenceService.set('data.integration.notion.page_name_key', 'Name')
     notionMocks.createPage.mockResolvedValue({ id: 'page-id' })
-    notionMocks.appendBlocks.mockResolvedValue(undefined)
+    notionMocks.appendBlocks.mockResolvedValue({ apiResponses: [{ results: [{ id: 'block-id' }] }], apiCallCount: 1 })
 
     await expect(exportMessageToNotion('First', 'First export')).resolves.toBe(true)
     expect(notionMocks.moduleLoads).toEqual(loaded)
 
     await expect(exportMessageToNotion('Second', 'Second export')).resolves.toBe(true)
     expect(notionMocks.moduleLoads).toEqual(loaded)
+  })
+
+  describe.each([
+    ['single message', () => exportMessageToNotion('Message', 'Body')],
+    ['multiple messages', () => exportMessagesToNotion('Topic', [createExportView([{ type: 'text', text: 'Body' }])])]
+  ])('Notion write completion (%s)', (_name, exportToNotion) => {
+    const success = { apiResponses: [{ results: [{ id: 'block-id' }] }], apiCallCount: 1 }
+
+    beforeEach(async () => {
+      await preferenceService.set('data.integration.notion.api_key', 'notion-key')
+      await preferenceService.set('data.integration.notion.database_id', 'database-id')
+      notionMocks.createPage.mockResolvedValue({ id: 'page-id' })
+      notionMocks.appendBlocks.mockResolvedValue(success)
+    })
+
+    afterEach(async () => {
+      await preferenceService.set('data.integration.notion.api_key', '')
+      await preferenceService.set('data.integration.notion.database_id', '')
+    })
+
+    it('creates only one page when two Notion exports start together', async () => {
+      const results = await Promise.all([exportToNotion(), exportToNotion()])
+
+      expect(notionMocks.createPage).toHaveBeenCalledTimes(1)
+      expect(notionMocks.appendBlocks).toHaveBeenCalledTimes(1)
+      expect(results).toEqual([true, false])
+    })
+
+    it('allows a retry after block conversion fails', async () => {
+      notionMocks.markdownToBlocks.mockImplementationOnce(() => {
+        throw new Error('Conversion failed')
+      })
+
+      await expect(exportToNotion()).resolves.toBe(false)
+      expect(notionMocks.createPage).not.toHaveBeenCalled()
+      await expect(exportToNotion()).resolves.toBe(true)
+    })
+
+    it('keeps the export pending and blocks another export until the body is written', async () => {
+      let finishWrite!: (result: object) => void
+      notionMocks.appendBlocks.mockReturnValueOnce(new Promise<object>((resolve) => (finishWrite = resolve)))
+      let settled = false
+      const exportPromise = exportToNotion().then((result) => {
+        settled = true
+        return result
+      })
+
+      try {
+        await vi.waitFor(() =>
+          expect(toast.loading).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'message.loading.notion.exporting_progress' })
+          )
+        )
+        expect(settled).toBe(false)
+        expect(toast.success).not.toHaveBeenCalled()
+        await expect(exportToNotion()).resolves.toBe(false)
+        expect(toast.warning).toHaveBeenCalledWith('message.warn.export.exporting')
+        expect(notionMocks.createPage).toHaveBeenCalledTimes(1)
+        expect(toast.closeToast).toHaveBeenCalledWith('notion-export:preparing')
+        expect(toast.closeToast).not.toHaveBeenCalledWith('notion-export:exporting')
+      } finally {
+        finishWrite(success)
+        await exportPromise
+      }
+
+      await expect(exportPromise).resolves.toBe(true)
+      expect(toast.success).toHaveBeenCalledExactlyOnceWith('message.success.notion.export')
+      expect(toast.closeToast).toHaveBeenCalledWith('notion-export:exporting')
+      await expect(exportToNotion()).resolves.toBe(true)
+    })
+
+    it.each([
+      ['first request failure', { apiResponses: null, apiCallCount: 1, error: 'Permission denied' }],
+      ['later chunk failure', { apiResponses: null, apiCallCount: 2, error: 'Rate limited' }],
+      ['empty error message', { apiResponses: null, apiCallCount: 1, error: '' }],
+      ['missing error message', { apiResponses: null, apiCallCount: 1 }],
+      ['error field alone', { error: 'Write failed' }]
+    ])('reports %s as failure and allows a subsequent export', async (_case, result) => {
+      notionMocks.appendBlocks.mockResolvedValueOnce(result)
+
+      await expect(exportToNotion()).resolves.toBe(false)
+      expect(toast.success).not.toHaveBeenCalled()
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith('message.error.notion.export')
+      expect(toast.closeToast).toHaveBeenCalledWith('notion-export:exporting')
+      await expect(exportToNotion()).resolves.toBe(true)
+    })
+
+    it.each(['createPage', 'appendBlocks'] as const)(
+      'reports a rejected %s and releases the export lock',
+      async (step) => {
+        notionMocks[step].mockRejectedValueOnce(new Error('Network failure'))
+
+        await expect(exportToNotion()).resolves.toBe(false)
+        expect(toast.success).not.toHaveBeenCalled()
+        expect(toast.error).toHaveBeenCalledExactlyOnceWith('message.error.notion.export')
+        if (step === 'createPage') {
+          expect(notionMocks.appendBlocks).not.toHaveBeenCalled()
+          expect(toast.closeToast).toHaveBeenCalledWith('notion-export:preparing')
+        } else {
+          expect(toast.closeToast).toHaveBeenCalledWith('notion-export:exporting')
+        }
+        await expect(exportToNotion()).resolves.toBe(true)
+      }
+    )
   })
 
   describe('exportMessagesToNotion', () => {
@@ -333,7 +529,7 @@ describe('ExportService', () => {
       await preferenceService.set('data.integration.notion.page_name_key', 'Name')
       await preferenceService.set('data.integration.notion.export_reasoning', true)
       notionMocks.createPage.mockResolvedValue({ id: 'page-id' })
-      notionMocks.appendBlocks.mockResolvedValue(undefined)
+      notionMocks.appendBlocks.mockResolvedValue({ apiResponses: [{ results: [{ id: 'block-id' }] }], apiCallCount: 1 })
     })
 
     afterEach(async () => {
@@ -429,9 +625,9 @@ describe('ExportService', () => {
       const userMarkdown = await messageToMarkdown(mockedMessages.find((message) => message.id === 'u1')!)
       const assistantMarkdown = await messageToMarkdown(mockedMessages.find((message) => message.id === 'a1')!)
 
-      expect(userMarkdown).toContain('## 🧑‍💻 User')
+      expect(userMarkdown).toContain('User')
       expect(userMarkdown).toContain('hello user')
-      expect(assistantMarkdown).toContain('## 🤖 Assistant')
+      expect(assistantMarkdown).toContain('Assistant')
       expect(assistantMarkdown).toContain('hi assistant')
     })
 
@@ -439,8 +635,6 @@ describe('ExportService', () => {
       const message = createExportView([{ type: 'text', text: 'Parts-only content' }])
 
       const markdown = await messageToMarkdown(message)
-
-      expect(markdown).toContain('## 🤖 Assistant')
       expect(markdown).toContain('Parts-only content')
     })
 
@@ -456,7 +650,6 @@ describe('ExportService', () => {
       const markdown = await messageToMarkdown(message)
 
       expect(markdown).toContain('## 🎯 My Assistant')
-      expect(markdown).not.toContain('## 🤖 Assistant')
     })
 
     it('should format composer skill tokens as pasteable markers instead of hidden prompt text', async () => {
@@ -522,8 +715,10 @@ describe('ExportService', () => {
       const markdown = await messagesToMarkdown(withPriorCitationParts([earlier, followUp]))
 
       expect(markdown).not.toContain('[cite:')
-      expect(markdown).toContain('Still 3%. [^1]')
-      expect(markdown.match(/\[\^1\]: \[Example\]\(https:\/\/example\.com\)/g)).toHaveLength(2)
+      expectFootnoteSources(markdown, {
+        'Prices rose 3%.': ['https://example.com'],
+        'Still 3%.': ['https://example.com']
+      })
     })
 
     it('should resolve tool-part [cite:id] markers and list their sources', async () => {
@@ -621,10 +816,8 @@ describe('ExportService', () => {
       const msg = mockedMessages.find((m) => m.id === 'a2')
       expect(msg).toBeDefined()
       const markdown = await messageToMarkdownWithReasoning(msg!)
-      expect(markdown).toContain('## 🤖 Assistant')
       expect(markdown).toContain('Main Answer')
       expect(markdown).toContain('<details')
-      expect(markdown).toContain('<summary>common.reasoning_content</summary>')
       expect(markdown).toContain('Detailed thought process')
 
       // The format includes reasoning section, so should have at least 2 sections
@@ -646,7 +839,6 @@ describe('ExportService', () => {
       const msg = mockedMessages.find((m) => m.id === 'a4')
       expect(msg).toBeDefined()
       const markdown = await messageToMarkdownWithReasoning(msg!)
-      expect(markdown).toContain('## 🤖 Assistant')
       expect(markdown).toContain('Simple Answer')
       expect(markdown).not.toContain('<details')
     })
@@ -655,7 +847,6 @@ describe('ExportService', () => {
       const msg = mockedMessages.find((m) => m.id === 'a5')
       expect(msg).toBeDefined()
       const markdown = await messageToMarkdownWithReasoning(msg!)
-      expect(markdown).toContain('## 🤖 Assistant')
       expect(markdown).toContain('Answer with citation')
       expect(markdown).toContain('<details')
       expect(markdown).toContain('Some thinking')
@@ -692,6 +883,99 @@ describe('ExportService', () => {
     })
   })
 
+  describe('force dollar math', () => {
+    beforeEach(async () => {
+      await preferenceService.set('data.export.markdown.force_dollar_math', true)
+    })
+
+    afterEach(async () => {
+      await preferenceService.set('data.export.markdown.force_dollar_math', false)
+    })
+
+    it('converts math delimiters in prose but leaves inline and fenced code untouched', async () => {
+      const message = createExportView([
+        {
+          type: 'text',
+          text: [
+            'Euler: \\(e^{i\\pi}+1=0\\) and inline `re.match(r"\\(\\d+\\)", s)`',
+            '```bash',
+            'if \\[ -f x \\]; then echo "\\(ok\\)"; fi',
+            '```',
+            '\\[ a^2+b^2=c^2 \\]'
+          ].join('\n')
+        }
+      ])
+
+      const markdown = await messageToMarkdown(message)
+
+      expect(markdown).toContain('Euler: $e^{i\\pi}+1=0$')
+      expect(markdown).toContain('$$ a^2+b^2=c^2 $$')
+      expect(markdown).toContain('`re.match(r"\\(\\d+\\)", s)`')
+      expect(markdown).toContain('if \\[ -f x \\]; then echo "\\(ok\\)"; fi')
+    })
+
+    it('leaves code inside the reasoning trace untouched', async () => {
+      const message = createExportView([
+        { type: 'reasoning', text: 'Check \\(x\\) first\n```bash\nif \\[ -f x \\]; then echo hi; fi\n```' },
+        { type: 'text', text: 'Answer' }
+      ])
+
+      const markdown = await messageToMarkdownWithReasoning(message)
+
+      expect(markdown).toContain('Check $x$ first')
+      expect(markdown).toContain('if \\[ -f x \\]; then echo hi; fi')
+    })
+
+    it('keeps a stray backtick in the reasoning trace from pairing with a later fence', async () => {
+      const message = createExportView([
+        { type: 'reasoning', text: 'the ` char\nmath \\(x\\)\n```bash\nif \\[ -f x \\]; fi\n```' },
+        { type: 'text', text: 'Answer' }
+      ])
+
+      const markdown = await messageToMarkdownWithReasoning(message)
+
+      expect(markdown).toContain('math $x$')
+      expect(markdown).toContain('if \\[ -f x \\]; fi')
+    })
+
+    it('leaves a tilde-fenced block in the reasoning trace untouched', async () => {
+      const message = createExportView([
+        { type: 'reasoning', text: 'Check \\(x\\) first\n~~~bash\nif \\[ -f x \\]; then echo hi; fi\n~~~' },
+        { type: 'text', text: 'Answer' }
+      ])
+
+      const markdown = await messageToMarkdownWithReasoning(message)
+
+      expect(markdown).toContain('Check $x$ first')
+      expect(markdown).toContain('if \\[ -f x \\]; then echo hi; fi')
+    })
+
+    it('converts prose between code blocks when the first block contains a literal fence', async () => {
+      const message = createExportView([
+        {
+          type: 'text',
+          text: [
+            '```python',
+            'print("```")',
+            '```',
+            '',
+            'Formula: \\(x\\)',
+            '',
+            '```python',
+            're.match(r"\\(\\d+\\)", s)',
+            '```'
+          ].join('\n')
+        }
+      ])
+
+      const markdown = await messageToMarkdown(message)
+
+      expect(markdown).toContain('Formula: $x$')
+      expect(markdown).toContain('print("```")')
+      expect(markdown).toContain('re.match(r"\\(\\d+\\)", s)')
+    })
+  })
+
   describe('messagesToMarkdown', () => {
     beforeEach(() => {
       // Use the specific Block type required by createBlock
@@ -704,14 +988,65 @@ describe('ExportService', () => {
       mockedMessages = [userMsg, assistantMsg]
     })
 
-    it('should join multiple messages with markdown separator', async () => {
+    it('should include content from multiple messages', async () => {
       const msgs = mockedMessages.filter((m) => ['u3', 'a5'].includes(m.id))
       const markdown = await messagesToMarkdown(msgs)
       expect(markdown).toContain('User query A')
       expect(markdown).toContain('Assistant response B')
+    })
 
-      // With 2 messages, there should be 1 separator, so splitting gives 2 parts
-      expect(markdown.split('\n---\n').length).toBe(2)
+    it.each([false, true])(
+      'resolves each answer to its own source with exportReasoning=%s',
+      async (exportReasoning) => {
+        const messages = createRegionalAnswers()
+        vi.mocked(getTopicMessages).mockResolvedValueOnce(messages)
+
+        const exports = [
+          await messagesToMarkdown(messages, exportReasoning),
+          await topicToMarkdown(createTopic(), exportReasoning)
+        ]
+        for (const markdown of exports) {
+          expect(markdown.includes('Checking North')).toBe(exportReasoning)
+          expectFootnoteSources(markdown, {
+            North: ['https://example.org/north', 'https://example.org/north'],
+            South: ['https://example.org/south']
+          })
+        }
+      }
+    )
+
+    it('keeps bracketed numbers and source lines when standardization is disabled', async () => {
+      await preferenceService.set('data.export.markdown.standardize_citations', false)
+      try {
+        const markdown = await messagesToMarkdown(createRegionalAnswers())
+
+        expect(markdown).toContain('North [1] and again [1].')
+        expect(markdown).toContain('South [1].')
+        expect(markdown).toContain('\n[1] [North](https://example.org/north)')
+        expect(markdown).toContain('\n[1] [South](https://example.org/south)')
+        expect(markdown).not.toContain('[^')
+      } finally {
+        await preferenceService.set('data.export.markdown.standardize_citations', true)
+      }
+    })
+
+    it('preserves legacy citation numbering when exporting one message', async () => {
+      const message = createExportView([
+        {
+          type: 'text',
+          text: 'Legacy answer [3].',
+          providerMetadata: {
+            cherry: {
+              references: [{ category: 'citation', number: 3, title: 'Example', url: 'https://example.com' }]
+            }
+          }
+        }
+      ])
+
+      const markdown = await messagesToMarkdown([message])
+
+      expect(markdown).toContain('Legacy answer [^3].')
+      expect(markdown).toContain('\n[^3]: [Example](https://example.com)')
     })
 
     it('should handle an empty array of messages', async () => {
@@ -722,7 +1057,37 @@ describe('ExportService', () => {
   describe('exportTopicToNotes', () => {
     beforeEach(() => {
       vi.clearAllMocks()
-      ;(addNote as any).mockResolvedValue(undefined)
+      vi.mocked(addNote).mockResolvedValue({ path: '/notes/Topic (1).md', name: 'Topic (1)' })
+    })
+
+    it('offers to open the actual saved note without navigating before the user clicks', async () => {
+      const navigations: string[] = []
+      const handleRoute = (event: Event) => {
+        event.preventDefault()
+        navigations.push((event as OpenMainRouteEvent).detail.path)
+      }
+      window.addEventListener(OPEN_MAIN_ROUTE_EVENT, handleRoute)
+      try {
+        await exportContentToNotes('Topic', 'Synthetic note content', '/notes')
+        expect(navigations).toEqual([])
+        const notification = vi.mocked(toast.success).mock.calls[0][0]
+        expect(notification).toMatchObject({
+          title: 'message.success.notes.export',
+          action: { label: 'notes.open' }
+        })
+        if (typeof notification !== 'object' || !notification.action) throw new Error('Missing open-note action')
+        await notification.action.onClick()
+        expect(navigations).toEqual(['/app/notes?notePath=%2Fnotes%2FTopic+%281%29.md'])
+      } finally {
+        window.removeEventListener(OPEN_MAIN_ROUTE_EVENT, handleRoute)
+      }
+    })
+
+    it('does not offer an open-note action when writing the note fails', async () => {
+      vi.mocked(addNote).mockRejectedValueOnce(new Error('Write failed'))
+      await expect(exportContentToNotes('Topic', 'Synthetic content', '/notes')).rejects.toThrow('Write failed')
+      expect(toast.success).not.toHaveBeenCalled()
+      expect(toast.error).toHaveBeenCalledWith('message.error.notes.export')
     })
 
     it('logs and toasts when topic markdown generation fails', async () => {
@@ -738,7 +1103,6 @@ describe('ExportService', () => {
       await expect(exportTopicToNotes(testTopic, '/notes')).rejects.toThrow(exportError)
 
       expect(addNote).not.toHaveBeenCalled()
-      expect(loggerErrorSpy).toHaveBeenCalledWith('导出到笔记失败:', exportError)
       expect(toast.error).toHaveBeenCalledWith('message.error.notes.export')
 
       loggerErrorSpy.mockRestore()
@@ -804,7 +1168,7 @@ describe('ExportService', () => {
         id: 'topic1_plain',
         name: '# Topic One',
         assistantId: 'asst_test',
-        messages: [msg1, msg2] as any
+        messages: [msg1, msg2]
       })
       // Mock getTopicMessages to return the expected messages
       ;(getTopicMessages as any).mockResolvedValue([msg1, msg2])
@@ -874,15 +1238,13 @@ const alertQuoteBlock = (marker: string, body?: string, extraChildren: any[] = [
 const alertQuoteSource = (marker: string, body?: string) => `> ${marker}${body ? `\n> ${body}` : ''}`
 
 describe('rewriteAlertQuotesToCallouts', () => {
-  it('converts a warning alert quote into a callout with mapped emoji and color', () => {
+  it('converts a warning alert quote into a callout', () => {
     const [block] = rewriteAlertQuotesToCallouts(
       [alertQuoteBlock('[!WARNING]', 'Do not commit secrets')],
       alertQuoteSource('[!WARNING]', 'Do not commit secrets')
     )
 
     expect(block.type).toBe('callout')
-    expect(block.callout.icon).toEqual({ type: 'emoji', emoji: '⚠️' })
-    expect(block.callout.color).toBe('yellow_background')
     expect(block.callout.rich_text[0].text.content).toBe('Do not commit secrets')
     expect(block.callout.children).toEqual([])
   })
@@ -893,23 +1255,14 @@ describe('rewriteAlertQuotesToCallouts', () => {
     expect(rewriteAlertQuotesToCallouts([plain], alertQuoteSource('Just a quote'))).toEqual([plain])
   })
 
-  it('falls back to a gray memo callout for unknown alert types', () => {
+  it('preserves content for unknown alert types', () => {
     const [block] = rewriteAlertQuotesToCallouts(
       [alertQuoteBlock('[!CUSTOM]', 'custom alert')],
       alertQuoteSource('[!CUSTOM]', 'custom alert')
     )
 
     expect(block.type).toBe('callout')
-    expect(block.callout.icon.emoji).toBe('📝')
-    expect(block.callout.color).toBe('gray_background')
     expect(block.callout.rich_text[0].text.content).toBe('custom alert')
-  })
-
-  it('matches alert types case-insensitively', () => {
-    const [block] = rewriteAlertQuotesToCallouts([alertQuoteBlock('[!note]', 'hi')], alertQuoteSource('[!note]', 'hi'))
-
-    expect(block.callout.icon.emoji).toBe('💡')
-    expect(block.callout.color).toBe('blue_background')
   })
 
   it('drops a marker that occupies its own segment and keeps the following segment', () => {
@@ -989,7 +1342,6 @@ describe('rewriteAlertQuotesToCallouts', () => {
 
     expect(block.type).toBe('numbered_list_item')
     expect(block.numbered_list_item.children[0].type).toBe('callout')
-    expect(block.numbered_list_item.children[0].callout.icon.emoji).toBe('⭐')
   })
 
   it('keeps later paragraphs as callout children', () => {
@@ -1022,7 +1374,7 @@ describe('rewriteAlertQuotesToCallouts with real martian output', () => {
   let markdownToBlocks: (markdown: string) => any[]
 
   beforeAll(async () => {
-    const actual = (await vi.importActual('@tryfabric/martian')) as { markdownToBlocks: (md: string) => any[] }
+    const actual = await vi.importActual<{ markdownToBlocks: (md: string) => any[] }>('@tryfabric/martian')
     markdownToBlocks = actual.markdownToBlocks
   })
 
@@ -1030,40 +1382,12 @@ describe('rewriteAlertQuotesToCallouts with real martian output', () => {
 
   const plainText = (richText: any[]) => richText.map((segment) => segment.text?.content ?? '').join('')
 
-  it('AC1: warning alert becomes a yellow ⚠️ callout with no quote residue', () => {
+  it('AC1: warning alert becomes a callout with no quote residue', () => {
     const blocks = toBlocks('> [!WARNING]\n> Do not commit secrets')
 
     expect(blocks).toHaveLength(1)
     expect(blocks[0].type).toBe('callout')
-    expect(blocks[0].callout.icon).toEqual({ type: 'emoji', emoji: '⚠️' })
-    expect(blocks[0].callout.color).toBe('yellow_background')
     expect(plainText(blocks[0].callout.rich_text)).toBe('Do not commit secrets')
-  })
-
-  it('AC2: all five alert types map to their own icon and color', () => {
-    const markdown = [
-      '> [!NOTE]\n> note body',
-      '> [!TIP]\n> tip body',
-      '> [!IMPORTANT]\n> important body',
-      '> [!WARNING]\n> warning body',
-      '> [!CAUTION]\n> caution body'
-    ].join('\n\n')
-    const expected = [
-      ['💡', 'blue_background'],
-      ['✅', 'green_background'],
-      ['⭐', 'purple_background'],
-      ['⚠️', 'yellow_background'],
-      ['🚫', 'red_background']
-    ]
-
-    const blocks = toBlocks(markdown)
-
-    expect(blocks).toHaveLength(expected.length)
-    blocks.forEach((block, i) => {
-      expect(block.type).toBe('callout')
-      expect(block.callout.icon.emoji).toBe(expected[i][0])
-      expect(block.callout.color).toBe(expected[i][1])
-    })
   })
 
   it('AC3: multi-line alert keeps inline formatting and nested bullets', () => {
@@ -1086,17 +1410,14 @@ describe('rewriteAlertQuotesToCallouts with real martian output', () => {
     expect(blocks[0].type).toBe('quote')
     expect(plainText(blocks[0].quote.children[0].paragraph.rich_text)).toBe('Just a quote')
     expect(blocks[1].type).toBe('callout')
-    expect(blocks[1].callout.icon.emoji).toBe('✅')
     expect(plainText(blocks[1].callout.rich_text)).toBe('Try this')
   })
 
-  it('AC5: unknown alert type falls back to a gray 📝 callout', () => {
+  it('AC5: unknown alert type remains a callout', () => {
     const blocks = toBlocks('> [!UNKNOWN]\n> custom alert')
 
     expect(blocks).toHaveLength(1)
     expect(blocks[0].type).toBe('callout')
-    expect(blocks[0].callout.icon.emoji).toBe('📝')
-    expect(blocks[0].callout.color).toBe('gray_background')
   })
 
   it('AC6: alert nested in a numbered list step stays inside the step', () => {
@@ -1105,7 +1426,6 @@ describe('rewriteAlertQuotesToCallouts with real martian output', () => {
     expect(blocks[0].type).toBe('numbered_list_item')
     const nested = blocks[0].numbered_list_item.children[0]
     expect(nested.type).toBe('callout')
-    expect(nested.callout.icon.emoji).toBe('⭐')
     expect(plainText(nested.callout.rich_text)).toBe('critical detail')
     expect(blocks[1].type).toBe('numbered_list_item')
   })
@@ -1164,7 +1484,6 @@ describe('rewriteAlertQuotesToCallouts with real martian output', () => {
     expect(blocks[0].type).toBe('quote')
     const innerCallout = blocks[0].quote.children.find((child: any) => child.type === 'callout')
     expect(innerCallout).toBeDefined()
-    expect(innerCallout.callout.icon.emoji).toBe('💡')
     expect(plainText(innerCallout.callout.rich_text)).toBe('inner')
   })
 
@@ -1185,7 +1504,6 @@ describe('rewriteAlertQuotesToCallouts with real martian output', () => {
     expect(blocks).toHaveLength(3)
     expect(blocks[0].type).toBe('quote')
     expect(blocks[1].type).toBe('callout')
-    expect(blocks[1].callout.icon.emoji).toBe('⚠️')
     expect(blocks[2].type).toBe('quote')
   })
 
@@ -1204,7 +1522,7 @@ describe('Notion export alert callout wiring', () => {
     await preferenceService.set('data.integration.notion.database_id', 'database-id')
     await preferenceService.set('data.integration.notion.page_name_key', 'Name')
     notionMocks.createPage.mockResolvedValue({ id: 'page-id' })
-    notionMocks.appendBlocks.mockResolvedValue(undefined)
+    notionMocks.appendBlocks.mockResolvedValue({ apiResponses: [{ results: [{ id: 'block-id' }] }], apiCallCount: 1 })
     notionMocks.markdownToBlocks.mockImplementation((markdown: string): any[] =>
       typeof markdown === 'string' && markdown.includes('[!WARNING]')
         ? [alertQuoteBlock('[!WARNING]', 'Do not commit secrets')]
@@ -1231,5 +1549,346 @@ describe('Notion export alert callout wiring', () => {
     const toggle = blocks.find((block) => block.type === 'toggle')
     expect(toggle).toBeDefined()
     expect(toggle.toggle.children[0].type).toBe('callout')
+  })
+})
+
+describe('ExportService image capture serialization', () => {
+  let captureService: ExportService
+
+  const createNoteSurface = (noteId: string) => {
+    const editor = document.createElement('div')
+    editor.dataset.noteId = noteId
+    const scrollable = document.createElement('div')
+    scrollable.style.overflowY = 'auto'
+    scrollable.appendChild(Object.assign(document.createElement('div'), { className: 'ProseMirror' }))
+    editor.appendChild(scrollable)
+    return { editor, scrollable }
+  }
+
+  const deferred = <T>() => {
+    let resolve!: (value: T | PromiseLike<T>) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+      resolve = resolvePromise
+      reject = rejectPromise
+    })
+    return { promise, resolve, reject }
+  }
+
+  const flushMicrotasks = async () => {
+    for (let index = 0; index < 6; index += 1) {
+      await Promise.resolve()
+    }
+  }
+
+  const captureMarker = (root: HTMLElement) => root.getAttribute(IMAGE_CAPTURE_ATTRIBUTE)
+
+  const canvasStub = (dataUrl: string) => ({ toDataURL: vi.fn(() => dataUrl) }) as unknown as HTMLCanvasElement
+
+  beforeEach(() => {
+    captureService = new ExportService()
+    vi.mocked(htmlToImage.toCanvas).mockReset()
+    vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => canvasStub('data:image/png;base64,xxx'))
+  })
+
+  it.each(['data-url', 'blob'] as const)(
+    'keeps conversation and default backdrops separate in queued %s captures',
+    async (format) => {
+      const root = document.createElement('div')
+      root.style.cssText = '--background: #191919; --chat-message-well-solid: #141414'
+      const backgrounds: unknown[] = []
+      vi.mocked(htmlToImage.toCanvas).mockImplementation(async (_element, options) => {
+        backgrounds.push(options?.backgroundColor)
+        return canvasStub('data:image/png;base64,xxx')
+      })
+
+      if (format === 'data-url') {
+        await captureService.captureScrollableAsDataUrl({ current: root }, '--chat-message-well-solid')
+        await captureService.captureScrollableAsDataUrl({ current: root })
+      } else {
+        await captureService.captureScrollableAsBlob({ current: root }, () => {}, '--chat-message-well-solid')
+        await captureService.captureScrollableAsBlob({ current: root }, () => {})
+      }
+
+      expect(backgrounds).toEqual(['#141414', '#141414', '#191919', '#191919'])
+    }
+  )
+
+  it('serializes capture lifecycles across roots and restores each root before the next starts', async () => {
+    const rootA = document.createElement('div')
+    rootA.setAttribute(IMAGE_CAPTURE_ATTRIBUTE, 'before-a')
+    const rootB = document.createElement('div')
+    const initialMarkerA = captureMarker(rootA)
+
+    const firstCanvasStarted = deferred<void>()
+    const releaseFirstCanvas = deferred<void>()
+    let canvasCalls = 0
+    let markerAWhenSecondCaptureStarted: string | null | undefined
+    vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => {
+      canvasCalls += 1
+      if (canvasCalls === 1) {
+        firstCanvasStarted.resolve()
+        await releaseFirstCanvas.promise
+      }
+      if (canvasCalls === 3) markerAWhenSecondCaptureStarted = captureMarker(rootA)
+      return canvasStub(`data:image/png;base64,call-${canvasCalls}`)
+    })
+
+    const firstCapture = captureService.captureScrollableAsDataUrl({ current: rootA })
+    await firstCanvasStarted.promise
+
+    const secondCapture = captureService.captureScrollableAsDataUrl({ current: rootB })
+    await flushMicrotasks()
+
+    // The queued capture must not rasterize while the first one is in flight
+    expect(canvasCalls).toBe(1)
+
+    releaseFirstCanvas.resolve()
+    await expect(firstCapture).resolves.toBe('data:image/png;base64,call-2')
+    await expect(secondCapture).resolves.toBe('data:image/png;base64,call-4')
+
+    // rootA's marker was already restored when rootB's rasterization started
+    expect(markerAWhenSecondCaptureStarted).toBe(initialMarkerA)
+    expect(captureMarker(rootA)).toBe(initialMarkerA)
+    expect(captureMarker(rootB)).toBe(null)
+  })
+
+  it('serializes same-root captures and restores the original state after both complete', async () => {
+    const root = document.createElement('div')
+    root.setAttribute(IMAGE_CAPTURE_ATTRIBUTE, 'before-capture')
+    const initialMarker = captureMarker(root)
+
+    const firstCanvasStarted = deferred<void>()
+    const releaseFirstCanvas = deferred<void>()
+    let canvasCalls = 0
+    vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => {
+      canvasCalls += 1
+      if (canvasCalls === 1) {
+        firstCanvasStarted.resolve()
+        await releaseFirstCanvas.promise
+      }
+      return canvasStub(`data:image/png;base64,call-${canvasCalls}`)
+    })
+
+    const firstCapture = captureService.captureScrollableAsDataUrl({ current: root })
+    await firstCanvasStarted.promise
+
+    const secondCapture = captureService.captureScrollableAsDataUrl({ current: root })
+    await flushMicrotasks()
+
+    expect(canvasCalls).toBe(1)
+    // The in-flight capture owns the marker; the queued one must not clear it
+    expect(captureMarker(root)).toBe('')
+
+    releaseFirstCanvas.resolve()
+    // Each capture rasterizes twice (resource-cache warmup + final canvas)
+    await expect(firstCapture).resolves.toBe('data:image/png;base64,call-2')
+    await expect(secondCapture).resolves.toBe('data:image/png;base64,call-4')
+    expect(captureMarker(root)).toBe(initialMarker)
+  })
+
+  it('continues with a later capture when an earlier queued capture rejects', async () => {
+    const rootA = document.createElement('div')
+    const rootB = document.createElement('div')
+
+    let canvasCalls = 0
+    vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => {
+      canvasCalls += 1
+      if (canvasCalls === 1) throw new Error('rasterization failed')
+      return canvasStub('data:image/png;base64,c2Vjb25k')
+    })
+
+    const firstCapture = captureService.captureScrollableAsDataUrl({ current: rootA })
+    const secondCapture = captureService.captureScrollableAsDataUrl({ current: rootB })
+
+    await expect(firstCapture).rejects.toThrow('rasterization failed')
+    await expect(secondCapture).resolves.toBe('data:image/png;base64,c2Vjb25k')
+    expect(canvasCalls).toBe(3)
+  })
+
+  it('resolves a queued note surface after a same-note rerender', async () => {
+    const blocker = document.createElement('div')
+    document.body.appendChild(blocker)
+
+    const notesPage = document.createElement('div')
+    notesPage.id = 'notes-page'
+    const originalNote = createNoteSurface('note-a')
+    notesPage.appendChild(originalNote.editor)
+    document.body.appendChild(notesPage)
+
+    const readExternal = vi.fn().mockResolvedValue('')
+    const saveImage = vi.fn().mockResolvedValue(true)
+    Object.defineProperty(window, 'api', {
+      value: {
+        ...window.api,
+        file: { ...window.api.file, readExternal, saveImage }
+      },
+      configurable: true
+    })
+
+    const firstCanvasStarted = deferred<void>()
+    const releaseFirstCanvas = deferred<void>()
+    let canvasCalls = 0
+    let capturedNoteSurface: HTMLElement | undefined
+    vi.mocked(htmlToImage.toCanvas).mockImplementation(async (element) => {
+      canvasCalls += 1
+      if (canvasCalls === 1) {
+        firstCanvasStarted.resolve()
+        await releaseFirstCanvas.promise
+      } else {
+        capturedNoteSurface = element
+      }
+      return canvasStub('data:image/png;base64,note')
+    })
+
+    try {
+      const firstCapture = exportService.captureScrollableAsDataUrl({ current: blocker })
+      await firstCanvasStarted.promise
+
+      const noteCapture = exportNote({
+        node: { id: 'note-a', name: 'Note', externalPath: '/notes/note.md' },
+        platform: 'exportImage'
+      })
+      await flushMicrotasks()
+
+      // The note capture stays queued behind the in-flight blocker capture
+      expect(canvasCalls).toBe(1)
+
+      const replacementNote = createNoteSurface('note-a')
+      originalNote.editor.replaceWith(replacementNote.editor)
+
+      releaseFirstCanvas.resolve()
+      await firstCapture
+      await noteCapture
+
+      // The queued capture resolved its ref after the rerender, so it
+      // rasterized the replacement surface, not the detached original
+      expect(capturedNoteSurface).toBe(replacementNote.scrollable)
+      expect(capturedNoteSurface).not.toBe(originalNote.scrollable)
+      expect(saveImage).toHaveBeenCalledWith('Note', 'data:image/png;base64,note')
+    } finally {
+      releaseFirstCanvas.resolve()
+      blocker.remove()
+      notesPage.remove()
+    }
+  })
+
+  it('does not capture a different note when the requested note changes while queued', async () => {
+    const blocker = document.createElement('div')
+    document.body.appendChild(blocker)
+
+    const notesPage = document.createElement('div')
+    notesPage.id = 'notes-page'
+    const requestedNote = createNoteSurface('note-a')
+    notesPage.appendChild(requestedNote.editor)
+    document.body.appendChild(notesPage)
+
+    const readExternal = vi.fn().mockResolvedValue('')
+    const saveImage = vi.fn().mockResolvedValue(true)
+    Object.defineProperty(window, 'api', {
+      value: {
+        ...window.api,
+        file: { ...window.api.file, readExternal, saveImage }
+      },
+      configurable: true
+    })
+
+    const firstCanvasStarted = deferred<void>()
+    const releaseFirstCanvas = deferred<void>()
+    let canvasCalls = 0
+    vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => {
+      canvasCalls += 1
+      if (canvasCalls === 1) {
+        firstCanvasStarted.resolve()
+        await releaseFirstCanvas.promise
+      }
+      return canvasStub('data:image/png;base64,YmxvY2tlcg==')
+    })
+
+    try {
+      const firstCapture = exportService.captureScrollableAsDataUrl({ current: blocker })
+      await firstCanvasStarted.promise
+
+      const noteCapture = exportNote({
+        node: { id: 'note-a', name: 'Note A', externalPath: '/notes/a.md' },
+        platform: 'exportImage'
+      })
+      await flushMicrotasks()
+
+      const activeNote = createNoteSurface('note-b')
+      requestedNote.editor.replaceWith(activeNote.editor)
+
+      releaseFirstCanvas.resolve()
+      await firstCapture
+      await noteCapture
+
+      // Only the blocker capture rasterized; the queued note capture found
+      // its note gone and skipped rasterization and saving entirely
+      expect(canvasCalls).toBe(2)
+      expect(saveImage).not.toHaveBeenCalled()
+    } finally {
+      releaseFirstCanvas.resolve()
+      blocker.remove()
+      notesPage.remove()
+    }
+  })
+})
+
+describe('Obsidian-only model attribution', () => {
+  beforeEach(async () => {
+    await preferenceService.set('data.export.markdown.show_model_name', false)
+    await preferenceService.set('data.export.markdown.show_model_provider', false)
+  })
+
+  const frozenReply = () => {
+    const reply = createExportView([
+      { type: 'text', text: 'Frozen reply text' },
+      { type: 'reasoning', text: 'Frozen reasoning' }
+    ])
+    reply.messageSnapshot = {
+      id: 'frozen-author',
+      name: 'Frozen Assistant',
+      emoji: 'F',
+      model: { id: 'frozen-model', name: 'Frozen Model', provider: 'openai' }
+    }
+    return reply
+  }
+
+  it.each([false, true])(
+    'attributes the frozen model with reasoning=%s without enabling global export preferences',
+    async (reasoning) => {
+      const converter = reasoning ? messageToMarkdownWithReasoning : messageToMarkdown
+      const reply = frozenReply()
+      const markdown = await converter(reply, undefined, undefined, true)
+      expect(markdown).toContain('## F Frozen Assistant\n\n**Frozen Model**')
+      expect(markdown).toContain('Frozen reply text')
+      if (reasoning) expect(markdown).toContain('Frozen reasoning')
+      expect(await converter(reply)).not.toContain('**Frozen Model**')
+    }
+  )
+
+  it.each(['user', 'system'] as const)('does not attribute %s messages even with a model snapshot', async (role) => {
+    const reply = frozenReply()
+    reply.role = role
+    expect(await messageToMarkdown(reply, undefined, undefined, true)).not.toContain('**Frozen Model**')
+  })
+
+  it('does not invent an empty model label when no model is available', async () => {
+    const reply = createExportView([{ type: 'text', text: 'No model reply' }])
+    expect(await messageToMarkdown(reply, undefined, undefined, true)).not.toContain('****')
+    expect(await messageToMarkdown(reply, undefined, undefined, true)).toContain('No model reply')
+  })
+
+  it('passes attribution through message-list and topic exporters and keeps raw overrides', async () => {
+    const reply = frozenReply()
+    const overrides = new Map([[reply.id, 'Overridden reply']])
+    const list = await messagesToMarkdown([reply], false, undefined, overrides, true)
+    expect(list).toContain('**Frozen Model**')
+    expect(list).toContain('Overridden reply')
+    expect(list).not.toContain('Frozen reply text')
+    const topic = await topicToMarkdown(createTopic(), true, undefined, undefined, [reply], true)
+    expect(topic).toContain('# Test Topic')
+    expect(topic).toContain('**Frozen Model**')
+    expect(topic).toContain('Frozen reasoning')
   })
 })

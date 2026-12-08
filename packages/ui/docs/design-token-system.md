@@ -268,8 +268,7 @@ new, genuinely host-local App Shell variables with a documented owner.
 
 The renderer legacy alias file was deleted after repository-wide exact usage reached zero. Historical names such
 as `--color-text-1` remain registry sources so old branches and incoming changes can be migrated deterministically,
-but they must not be declared or consumed at runtime. Use `pnpm styles:legacy-vars` to report reintroductions and
-`pnpm styles:legacy-vars --fix` to map approved exact cases back to the canonical graph.
+but they must not be declared or consumed at runtime.
 
 ## 4. Canonical Shadcn contract
 
@@ -288,7 +287,7 @@ Every variable in this section must resolve in both light and dark modes.
 | Accent | `accent`, `accent-foreground` | Hovered or selected interactive content |
 | Destructive | `destructive`, `destructive-foreground` | Dangerous user action |
 | Controls | `border`, `input`, `ring` | Structure, control outline, and focus indication |
-| Charts | `chart-1` through `chart-5` | Default categorical data series |
+| Charts | `chart-1` through `chart-8` | Default categorical data series |
 
 The complete sidebar group is:
 
@@ -322,7 +321,9 @@ The contract preserves current design decisions by using the existing semantic l
 | sidebar group | matching existing `--cs-sidebar-*` values |
 
 Charts are additive because the shared layer currently has no complete chart contract. They use an explicit,
-mode-aware five-color sequence and do not change existing component rendering until consumed.
+mode-aware eight-color sequence that the Chart composite and Mermaid diagrams read. Adjacent series,
+and every series against the first, stay apart under simulated protan and deutan vision, so recheck
+the palette before reordering or adding a color.
 
 ### 4.3 Cherry Studio product color extensions
 

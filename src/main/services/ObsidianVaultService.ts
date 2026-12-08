@@ -1,11 +1,13 @@
-import { application } from '@application'
-import { loggerService } from '@logger'
-import { isMac, isWin } from '@main/core/platform'
 import fs from 'fs'
 import path from 'path'
 
+import { application } from '@application'
+import { loggerService } from '@logger'
+import { isMac, isWin } from '@main/core/platform'
+
 const logger = loggerService.withContext('ObsidianVaultService')
 interface VaultInfo {
+  id: string
   path: string
   name: string
 }
@@ -57,7 +59,8 @@ class ObsidianVaultService {
         return []
       }
 
-      return Object.entries(config.vaults).map(([, vault]: [string, any]) => ({
+      return Object.entries(config.vaults).map(([id, vault]: [string, any]) => ({
+        id,
         path: vault.path,
         name: vault.name || path.basename(vault.path)
       }))
@@ -149,15 +152,15 @@ class ObsidianVaultService {
 
   /**
    * 获取指定Vault的文件夹和Markdown文件结构
-   * @param vaultName vault名称
+   * @param vaultId Obsidian 配置中的库 ID
    */
-  async getFilesByVaultName(vaultName: string): Promise<FileInfo[]> {
+  async getFilesByVaultId(vaultId: string): Promise<FileInfo[]> {
     try {
       const vaults = this.getVaults()
-      const vault = vaults.find((v) => v.name === vaultName)
+      const vault = vaults.find((v) => v.id === vaultId)
 
       if (!vault) {
-        logger.error(`Vault not found: ${vaultName}`)
+        logger.error(`Vault not found: ${vaultId}`)
         return []
       }
 

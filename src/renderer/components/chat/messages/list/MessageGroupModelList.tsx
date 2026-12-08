@@ -1,7 +1,10 @@
-import { RowFlex, Scrollbar, SegmentedControl, Tooltip } from '@cherrystudio/ui'
-import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
+import { Sparkle } from 'lucide-react'
 import type { FC } from 'react'
 import { memo, useCallback } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { RowFlex, SegmentedControl, Tooltip } from '@cherrystudio/ui'
+import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 
 import type { MessageListItem } from '../types'
 import { getMessageListItemModel, isMessageListItemProcessing } from '../utils/messageListItem'
@@ -10,9 +13,18 @@ interface MessageGroupModelListProps {
   messages: MessageListItem[]
   selectMessageId: string
   setSelectedMessage: (message: MessageListItem) => void
+  displayMode: 'expanded' | 'compact'
 }
 
-const MessageGroupModelList: FC<MessageGroupModelListProps> = ({ messages, selectMessageId, setSelectedMessage }) => {
+const MessageGroupModelList: FC<MessageGroupModelListProps> = ({
+  messages,
+  selectMessageId,
+  setSelectedMessage,
+  displayMode
+}) => {
+  const { t } = useTranslation()
+  const contextTip = t('chat.message.useful.tip')
+  const isCompact = displayMode === 'compact'
   const renderLabel = useCallback(
     (message: MessageListItem) => {
       const isProcessing = isMessageListItemProcessing(message)
@@ -20,21 +32,33 @@ const MessageGroupModelList: FC<MessageGroupModelListProps> = ({ messages, selec
       const model = getMessageListItemModel(message)
       const modelName = model?.name || model?.id
       const avatar = <ModelAvatar className={isProcessing ? 'animation-pulse' : ''} model={model} size={20} />
+      const showName = !isCompact || isSelected
 
       return (
         <SegmentedLabel>
-          {isSelected || !modelName ? (
+          {showName || !modelName ? (
             avatar
           ) : (
             <Tooltip content={modelName} delay={600}>
               {avatar}
             </Tooltip>
           )}
-          {isSelected && <ModelName>{modelName}</ModelName>}
+          {modelName && (showName ? <ModelName>{modelName}</ModelName> : <span className="sr-only">{modelName}</span>)}
+          {message.isActiveBranch && (
+            <>
+              {' '}
+              <Tooltip asChild content={contextTip} delay={600}>
+                <span className="inline-flex shrink-0 items-center" data-testid="fold-context-indicator">
+                  <Sparkle aria-hidden="true" className="shrink-0" fill="var(--primary)" strokeWidth={0} size={12} />
+                </span>
+              </Tooltip>
+              <span className="sr-only">{contextTip}</span>
+            </>
+          )}
         </SegmentedLabel>
       )
     },
-    [selectMessageId]
+    [contextTip, isCompact, selectMessageId]
   )
 
   return (
@@ -62,9 +86,9 @@ const Container = ({ className, ...props }: React.ComponentPropsWithoutRef<typeo
   <RowFlex className={['ml-1 flex-1 items-center overflow-hidden', className].filter(Boolean).join(' ')} {...props} />
 )
 
-const ModelsContainer = ({ className, ...props }: React.ComponentPropsWithoutRef<typeof Scrollbar>) => {
+const ModelsContainer = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => {
   return (
-    <Scrollbar
+    <div
       className={[
         'flex flex-1 flex-row items-center justify-start overflow-x-auto px-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
         className
@@ -77,7 +101,7 @@ const ModelsContainer = ({ className, ...props }: React.ComponentPropsWithoutRef
 }
 
 const SegmentedLabel = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div className={['flex items-center gap-[5px] py-0.5', className].filter(Boolean).join(' ')} {...props} />
+  <div className={['relative flex items-center gap-[5px] py-0.5', className].filter(Boolean).join(' ')} {...props} />
 )
 
 const ModelName = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (

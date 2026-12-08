@@ -5,6 +5,7 @@ import type {
   LocalModelDownloadResult,
   LocalModelErrorCode,
   LocalModelStatus,
+  LocalModelStatusHintCode,
   LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
 
@@ -70,7 +71,8 @@ export class BundleInstaller {
     private readonly bundle: ModelBundle,
     private readonly hooks: CapabilityHooks,
     private readonly publishStatus: PublishLocalModelStatus,
-    private readonly finalizeSharedArtifacts: () => Promise<void>
+    private readonly finalizeSharedArtifacts: () => Promise<void>,
+    private readonly waitForStartupSweep?: (signal: AbortSignal) => Promise<void>
   ) {}
 
   getStatus(): LocalModelStatus {
@@ -84,7 +86,7 @@ export class BundleInstaller {
   }
 
   /** {@link getStatus} plus why an `error` status arose, for the cards' notice text. */
-  getStatusInfo(): { status: LocalModelStatus; errorCode?: LocalModelErrorCode } {
+  getStatusInfo(): { status: LocalModelStatus; errorCode?: LocalModelErrorCode; hintCode?: LocalModelStatusHintCode } {
     if (!localModelStorageService.isBundleSupported(this.bundle)) return { status: 'unsupported' }
     if (this.attempt) return { status: 'downloading' }
     if (this.lastDownloadFailed) return { status: 'error', errorCode: 'download_failed' }
@@ -96,7 +98,9 @@ export class BundleInstaller {
         // error: Download re-fetches only the missing runtime, so the card must offer it
         // rather than a failure the user cannot act on.
         this.incompleteLogged = false
-        return this.artifactsReady() ? { status: 'ready' } : { status: 'not_downloaded' }
+        return this.artifactsReady()
+          ? { status: 'ready' }
+          : { status: 'not_downloaded', hintCode: 'missing_shared_runtime' }
       case 'incomplete':
         if (!this.incompleteLogged) {
           logger.warn('local model files are incomplete', { bundle: this.bundle.id, missing: state.missingFiles })
@@ -147,6 +151,7 @@ export class BundleInstaller {
     let failure: { error: unknown } | null = null
 
     try {
+      await this.waitForStartupSweep?.(signal)
       releaseReservations = await localModelStorageService.reserveArtifacts(this.bundle.requires, signal)
       const preference = await this.waitForSourcePreference(resolvePreference, signal)
       signal.throwIfAborted()
@@ -172,7 +177,7 @@ export class BundleInstaller {
       }
     } else {
       const error = failure?.error ?? new Error(`Local model bundle ${this.bundle.id} is incomplete after download.`)
-      logger.error(`local ${this.bundle.capability} model download failed`, error as Error)
+      logger.error(`local ${this.bundle.capability} model download failed`, error)
       outcome = {
         kind: 'error',
         error,
@@ -329,6 +334,7 @@ export class BundleInstaller {
 
     try {
       await this.cancel()
+      await this.waitForStartupSweep?.(new AbortController().signal)
       const root = localModelStorageService.bundleRootDir(this.bundle)
       await this.hooks.terminateRuntimeThen(() => fs.promises.rm(root, { recursive: true, force: true }))
       await this.hooks.afterRemove?.()

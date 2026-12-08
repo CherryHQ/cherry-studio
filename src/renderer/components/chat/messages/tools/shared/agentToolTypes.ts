@@ -33,7 +33,6 @@ import type {
   TaskGetOutput,
   TaskListInput,
   TaskListOutput,
-  TaskOutputInput,
   TaskStopInput,
   TaskStopOutput,
   TaskUpdateInput,
@@ -47,8 +46,11 @@ import type {
   WorkflowInput,
   WorkflowOutput
 } from '@anthropic-ai/claude-agent-sdk/sdk-tools'
-import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import * as z from 'zod'
+
+import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
+import { ElicitationFormSchema, type ElicitationForm } from '@shared/ai/elicitation'
+import { InterviewActionSchema, type InterviewAction, NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
 
 import type { ToolDisclosureItem } from './ToolDisclosure'
 
@@ -104,7 +106,7 @@ export interface SkillToolInput {
 export type SkillToolOutput = string | TextOutput[]
 
 export type ReadToolInput = FileReadInput
-export type ReadToolOutput = FileReadOutput | string | TextOutput[]
+export type ReadToolOutput = FileReadOutput | string | TextOutput[] | { content: (TextOutput | { type: 'image' })[] }
 
 export type TaskToolInput = AgentInput
 export type TaskToolOutput = AgentOutput | TextOutput[]
@@ -112,7 +114,12 @@ export type TaskToolOutput = AgentOutput | TextOutput[]
 export type AgentToolInput = AgentInput
 export type AgentToolOutput = AgentOutput | TextOutput[]
 
-export type TaskOutputToolInput = TaskOutputInput
+// Historical TaskOutput messages still need rendering after the SDK removed its input type.
+export type TaskOutputToolInput = {
+  task_id: string
+  block: boolean
+  timeout: number
+}
 export type TaskOutputToolOutput = Record<string, unknown> | unknown[] | string
 
 export type TaskStopToolInput = TaskStopInput
@@ -156,7 +163,7 @@ export type MultiEditToolInput = {
 }
 export type MultiEditToolOutput = string
 
-export type BashOutputToolInput = Partial<TaskOutputInput> & {
+export type BashOutputToolInput = Partial<TaskOutputToolInput> & {
   bash_id?: string
   filter?: string
 }
@@ -182,22 +189,29 @@ export const ToolSearchToolOutputSchema = z.union([
 export type ToolSearchToolOutput = z.infer<typeof ToolSearchToolOutputSchema>
 
 export const AskUserQuestionOptionSchema = z.object({
+  id: z.string().optional(),
   label: z.string(),
   description: z.string().optional(),
   preview: z.string().optional()
 })
 
 export const AskUserQuestionItemSchema = z.object({
+  id: z.string().optional(),
   question: z.string(),
   header: z.string(),
-  options: z.array(AskUserQuestionOptionSchema).min(2).max(4),
-  multiSelect: z.boolean().default(false)
+  options: z.array(AskUserQuestionOptionSchema),
+  multiSelect: z.boolean().default(false),
+  allowCustomAnswer: z.boolean().optional()
 })
 
 export const AskUserQuestionAnswerSchema = z.record(z.string(), z.string())
 
 export const AskUserQuestionToolInputSchema = z.object({
-  questions: z.array(AskUserQuestionItemSchema).min(1).max(4),
+  responseMode: NativeInteractionInputSchema.shape.responseMode.optional(),
+  interviewActions: z.array(InterviewActionSchema).optional(),
+  interviewAction: InterviewActionSchema.optional(),
+  elicitation: z.object({ schema: ElicitationFormSchema, message: z.string(), agentName: z.string() }).optional(),
+  questions: z.array(AskUserQuestionItemSchema).min(1),
   answers: AskUserQuestionAnswerSchema.optional(),
   annotations: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   metadata: z.record(z.string(), z.unknown()).optional()
@@ -207,12 +221,19 @@ type SDKAskUserQuestionItem = AskUserQuestionInput['questions'][number]
 type SDKAskUserQuestionOption = SDKAskUserQuestionItem['options'][number]
 
 export type AskUserQuestionOption = Omit<SDKAskUserQuestionOption, 'description'> & {
+  id?: string
   description?: string
 }
 export type AskUserQuestionItem = Omit<SDKAskUserQuestionItem, 'options'> & {
+  id?: string
   options: AskUserQuestionOption[]
+  allowCustomAnswer?: boolean
 }
 export type AskUserQuestionToolInput = Omit<AskUserQuestionInput, 'questions'> & {
+  responseMode?: 'native-request'
+  interviewActions?: InterviewAction[]
+  interviewAction?: InterviewAction
+  elicitation?: { schema: ElicitationForm; message: string; agentName: string }
   questions: AskUserQuestionItem[]
 }
 export type AskUserQuestionToolOutput = AskUserQuestionOutput
@@ -241,7 +262,7 @@ export function isBackgroundAgentOutput(output: AgentToolOutput | undefined): bo
  */
 export function parseAskUserQuestionToolInput(value: unknown): AskUserQuestionToolInput | undefined {
   const result = AskUserQuestionToolInputSchema.safeParse(value)
-  return result.success ? (result.data as AskUserQuestionToolInput) : undefined
+  return result.success ? result.data : undefined
 }
 
 export type ListMcpResourcesToolInput = ListMcpResourcesInput

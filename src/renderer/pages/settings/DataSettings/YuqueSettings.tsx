@@ -1,4 +1,7 @@
-import { Button, InfoTooltip, Input, RowFlex } from '@cherrystudio/ui'
+import type { FC } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Button, HelpTooltip, Input, RowFlex } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
@@ -6,14 +9,13 @@ import {
   SettingGroup,
   SettingRow,
   SettingRowTitle,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
-import { ipcApi } from '@renderer/ipc'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
+import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
-import type { FC } from 'react'
-import { useTranslation } from 'react-i18next'
 
 const logger = loggerService.withContext('YuqueSettings')
 
@@ -85,54 +87,55 @@ const YuqueSettings: FC = () => {
   }
 
   const handleYuqueHelpClick = () => {
-    void ipcApi.request('system.shell.open_website', 'https://www.yuque.com/settings/tokens')
+    void openExternalWebsite('https://www.yuque.com/settings/tokens')
   }
 
   return (
-    <SettingGroup theme={theme}>
-      <SettingTitle>{t('settings.data.yuque.title')}</SettingTitle>
-      <SettingDivider />
-      <SettingRow id="setting-data-yuque-repo-url" className="scroll-mt-6">
-        <SettingRowTitle>{t('settings.data.yuque.repo_url')}</SettingRowTitle>
-        <RowFlex className="w-78.75 min-w-0 max-w-full items-center gap-1.25">
-          <Input
-            type="text"
-            value={yuqueUrl || ''}
-            onChange={handleYuqueRepoUrlChange}
-            placeholder={t('settings.data.yuque.repo_url_placeholder')}
-          />
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow id="setting-data-yuque-token" className="scroll-mt-6">
-        <SettingRowTitle>
-          {t('settings.data.yuque.token')}
-          <InfoTooltip
-            content={t('settings.data.yuque.help')}
-            placement="left"
-            iconProps={{
-              className: 'text-text-2 cursor-pointer ml-1'
-            }}
-            onClick={handleYuqueHelpClick}
-          />
-        </SettingRowTitle>
-        <RowFlex className="w-78.75 min-w-0 max-w-full items-center gap-1.25">
-          <RowFlex className="w-full min-w-0 items-center gap-1.25">
+    <>
+      <SettingsPageHeader title={t('settings.data.yuque.title')} />
+      <SettingGroup theme={theme}>
+        <SettingRow id="setting-data-yuque-repo-url" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.data.yuque.repo_url')}</SettingRowTitle>
+          <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
             <Input
-              type="password"
-              value={yuqueToken || ''}
-              onChange={handleYuqueTokenChange}
-              onBlur={handleYuqueTokenChange}
-              placeholder={t('settings.data.yuque.token_placeholder')}
-              style={{ width: '100%' }}
+              type="text"
+              value={yuqueUrl || ''}
+              onChange={handleYuqueRepoUrlChange}
+              placeholder={t('settings.data.yuque.repo_url_placeholder')}
             />
-            <Button onClick={handleYuqueConnectionCheck} variant="outline" className="h-9 shrink-0">
-              {t('settings.data.yuque.check.button')}
-            </Button>
           </RowFlex>
-        </RowFlex>
-      </SettingRow>
-    </SettingGroup>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow id="setting-data-yuque-token" className="scroll-mt-6">
+          <SettingRowTitle>
+            {t('settings.data.yuque.token')}
+            <HelpTooltip
+              content={t('settings.data.yuque.help')}
+              placement="left"
+              iconProps={{
+                className: 'text-text-2 cursor-pointer'
+              }}
+              onClick={handleYuqueHelpClick}
+            />
+          </SettingRowTitle>
+          <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
+            <RowFlex className="w-full min-w-0 items-center gap-2">
+              <Input
+                type="password"
+                value={yuqueToken || ''}
+                onChange={handleYuqueTokenChange}
+                onBlur={handleYuqueTokenChange}
+                placeholder={t('settings.data.yuque.token_placeholder')}
+                style={{ width: '100%' }}
+              />
+              <Button onClick={handleYuqueConnectionCheck} variant="outline" className="h-9 shrink-0">
+                {t('settings.data.yuque.check.button')}
+              </Button>
+            </RowFlex>
+          </RowFlex>
+        </SettingRow>
+      </SettingGroup>
+    </>
   )
 }
 

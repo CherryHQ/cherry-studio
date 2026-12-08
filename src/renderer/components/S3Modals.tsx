@@ -1,3 +1,7 @@
+import dayjs from 'dayjs'
+import { useCallback, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Button,
   Combobox,
@@ -16,9 +20,6 @@ import { toast } from '@renderer/services/toast'
 import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
 import { createDefaultBackupFileName } from '@renderer/utils/backupFileName'
 import { formatFileSize } from '@renderer/utils/file'
-import dayjs from 'dayjs'
-import { useCallback, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 interface BackupFile {
   fileName: string
@@ -197,7 +198,12 @@ export function useS3RestoreModal({
       toast.success(t('message.restore.success'))
       setIsRestoreModalVisible(false)
     } catch (error) {
-      toast.error(getLocalizedBackupErrorMessage(error, 'message.restore.failed'))
+      void popup.error({
+        title: t('message.restore.failed'),
+        content: getLocalizedBackupErrorMessage(error, 'message.restore.failed'),
+        centered: true,
+        maskClosable: false
+      })
     } finally {
       setRestoring(false)
     }
@@ -257,9 +263,10 @@ export function S3RestoreModal({
             disabled={loadingFiles}
             searchable
             filterOption={(option, search) => option.label.toLowerCase().includes(search.toLowerCase())}
+            emptyText={t('common.no_results')}
           />
           {loadingFiles && (
-            <div className="-translate-x-1/2 -translate-y-1/2 absolute top-1/2 left-1/2">
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
               <Spinner text={t('common.loading')} />
             </div>
           )}

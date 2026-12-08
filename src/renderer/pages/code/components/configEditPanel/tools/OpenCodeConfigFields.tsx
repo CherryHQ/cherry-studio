@@ -1,7 +1,8 @@
-import { OPEN_CODE_PERMISSION_MODES } from '@renderer/pages/code/cliConfig'
 import type { FC } from 'react'
 import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { OPEN_CODE_PERMISSION_MODES } from '@shared/utils/cliConfig'
 
 import { TogglePill } from '../TogglePill'
 import { ConfigSelectField } from './ConfigFieldPrimitives'
@@ -27,7 +28,7 @@ export const OpenCodeConfigFields: FC<OpenCodeConfigFieldsProps> = ({ config, on
   )
 
   const reasoning = env.OPENCODE_REASONING === 'true'
-  const autoCompact = config.autoCompact === true
+  const autoCompact = config.autoCompact !== false
 
   const updateEnvField = useCallback(
     (key: string, value: string) => {
@@ -64,7 +65,7 @@ export const OpenCodeConfigFields: FC<OpenCodeConfigFieldsProps> = ({ config, on
         <TogglePill
           label={t('code.adv.opencode.auto_compact')}
           active={autoCompact}
-          onClick={() => updateField('autoCompact', autoCompact ? undefined : true)}
+          onClick={() => updateField('autoCompact', !autoCompact)}
         />
       </div>
     </div>

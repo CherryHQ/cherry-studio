@@ -1,14 +1,3 @@
-import { ConfirmDialog, EmptyState, PageSidePanel } from '@cherrystudio/ui'
-import { loggerService } from '@logger'
-import { DynamicVirtualList } from '@renderer/components/VirtualList'
-import { useLanguages, useTranslateHistories, useTranslateHistory } from '@renderer/hooks/translate'
-import { ipcApi } from '@renderer/ipc'
-import { toast } from '@renderer/services/toast'
-import { cn } from '@renderer/utils/style'
-import type { TranslateLangCode } from '@shared/data/preference/preferenceTypes'
-import type { FileEntryId } from '@shared/data/types/file'
-import type { TranslateHistory, TranslateLanguage } from '@shared/data/types/translate'
-import { createFileEntryHandle } from '@shared/utils/file'
 import {
   ArrowRight,
   ChevronRight,
@@ -25,13 +14,26 @@ import type { FC, UIEvent } from 'react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ConfirmDialog, EmptyState, PageSidePanel } from '@cherrystudio/ui'
+import { loggerService } from '@logger'
+import { FileIcon } from '@renderer/components/icons/FileIcon'
+import IconButton from '@renderer/components/translate/IconButton'
+import { DynamicVirtualList } from '@renderer/components/VirtualList'
+import { useLanguages, useTranslateHistories, useTranslateHistory } from '@renderer/hooks/translate'
+import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
+import type { TranslateLangCode } from '@shared/data/preference/preferenceTypes'
+import type { FileEntryId } from '@shared/data/types/file'
+import type { TranslateHistory, TranslateLanguage } from '@shared/data/types/translate'
+import { createFileEntryHandle } from '@shared/utils/file'
+
 import {
   isPdfTranslation,
   loadTranslationFiles,
   saveTranslationFileAs,
   type TranslationFiles
 } from '../translationFiles'
-import IconButton from './IconButton'
 
 const logger = loggerService.withContext('TranslateHistory')
 
@@ -303,12 +305,13 @@ const HistoryRow: FC<{
       tabIndex={0}
       onClick={() => onSelect(item.id)}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
           onSelect(item.id)
         }
       }}
-      className="group relative flex w-full cursor-pointer flex-col gap-1.5 rounded-md p-2.5 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none">
+      className="group relative flex w-full cursor-pointer flex-col gap-1.5 rounded-md p-2.5 text-left transition-[color] hover:bg-accent focus-visible:bg-accent focus-visible:outline-none">
       <IconButton
         size="sm"
         tone="star"
@@ -506,8 +509,8 @@ const FileHistoryBody: FC<{ item: DisplayedTranslateHistoryItem; onReuse: (files
     }
   }, [item.id, t])
 
-  const source = files?.source ?? null
-  const target = files?.target ?? null
+  const source = files?.source?.path ? files.source : null
+  const target = files?.target?.path ? files.target : null
   const targetPath = target?.path ?? null
   const canPreview = isPdfTranslation(item) && Boolean(source?.path && targetPath)
 
@@ -599,7 +602,7 @@ const TranslationFileCard: FC<{
       <div className="flex shrink-0 items-center gap-1">{children}</div>
     </div>
     <p className="wrap-break-word flex items-center gap-1.5 text-foreground text-sm leading-relaxed">
-      <FileText size={12} className="shrink-0 text-foreground-tertiary" />
+      <FileIcon path={fileName} width={12} height={12} className="shrink-0" />
       <span className="min-w-0 break-all">{fileName}</span>
     </p>
   </div>

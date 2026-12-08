@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-08-26T09:13:48.306Z
- * Total icons: 159
+ * Generated at: 2026-11-28T21:51:04.000Z
+ * Total icons: 176
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -18,6 +18,7 @@ import { AihubmixIcon } from './aihubmix'
 import { AionlabsIcon } from './aionlabs'
 import { AlayanewIcon } from './alayanew'
 import { AllenaiIcon } from './allenai'
+import { AntAfuIcon } from './ant-afu/ant-afu'
 import { AnthropicIcon } from './anthropic'
 import { ApplicationIcon } from './application'
 import { ArceeAiIcon } from './arcee-ai'
@@ -33,12 +34,15 @@ import { BochaIcon } from './bocha'
 import { BoltNewIcon } from './bolt-new'
 import { BurncloudIcon } from './burncloud'
 import { BytedanceIcon } from './bytedance'
+import { CanvaIcon } from './canva/canva'
 import { CephalonIcon } from './cephalon'
 import { CerebrasIcon } from './cerebras'
 import { CherryinIcon } from './cherryin'
 import { ClaudeCodeIcon } from './claude-code'
 import { CloudflareIcon } from './cloudflare'
 import { CohereIcon } from './cohere'
+import { ComfyuiIcon } from './comfyui/comfyui'
+import { CommandcodeIcon } from './commandcode/commandcode'
 import { ComposioIcon } from './composio'
 import { CozeIcon } from './coze'
 import { DangbeiIcon } from './dangbei'
@@ -46,6 +50,7 @@ import { DashscopeIcon } from './dashscope'
 import { DatabricksIcon } from './databricks'
 import { DeepcogitoIcon } from './deepcogito'
 import { DeepseekIcon } from './deepseek'
+import { DesearchIcon } from './desearch/desearch'
 import { DevvIcon } from './devv'
 import { DifyIcon } from './dify'
 import { DmxapiIcon } from './dmxapi'
@@ -61,6 +66,7 @@ import { FeloIcon } from './felo'
 import { FirecrawlIcon } from './firecrawl'
 import { FireworksIcon } from './fireworks'
 import { FlowithIcon } from './flowith'
+import { GammaIcon } from './gamma/gamma'
 import { GensparkIcon } from './genspark'
 import { GiteeAiIcon } from './gitee-ai'
 import { GithubIcon } from './github'
@@ -89,14 +95,17 @@ import { LanyunIcon } from './lanyun'
 import { LeptonIcon } from './lepton'
 import { LingxiIcon } from './lingxi'
 import { LiquidIcon } from './liquid'
+import { LitellmIcon } from './litellm/litellm'
 import { LmstudioIcon } from './lmstudio'
 import { LongcatIcon } from './longcat'
+import { LovableIcon } from './lovable/lovable'
 import { MacosIcon } from './macos'
 import { McpIcon } from './mcp'
 import { McpsoIcon } from './mcpso'
 import { MetaIcon } from './meta'
 import { type ProviderIconKey } from './meta-catalog'
 import { MetasoIcon } from './metaso'
+import { MiaodaIcon } from './miaoda/miaoda'
 import { MineruIcon } from './mineru'
 import { MinimaxIcon } from './minimax'
 import { MinimaxAgentIcon } from './minimax-agent'
@@ -107,6 +116,7 @@ import { MonicaIcon } from './monica'
 import { MoonshotIcon } from './moonshot'
 import { N8nIcon } from './n8n'
 import { NamiAiIcon } from './nami-ai'
+import { NapkinIcon } from './napkin/napkin'
 import { NeteaseYoudaoIcon } from './netease-youdao'
 import { NewapiIcon } from './newapi'
 import { NomicIcon } from './nomic'
@@ -115,6 +125,7 @@ import { NousresearchIcon } from './nousresearch'
 import { NvidiaIcon } from './nvidia'
 import { OcoolaiIcon } from './ocoolai'
 import { OllamaIcon } from './ollama'
+import { OmlxIcon } from './omlx/omlx'
 import { OpenaiIcon } from './openai'
 import { OpenclawIcon } from './openclaw'
 import { OpenCodeGoIcon } from './opencode'
@@ -129,13 +140,17 @@ import { PulseIcon } from './pulse'
 import { QiniuIcon } from './qiniu'
 import { QueritIcon } from './querit'
 import { QwenIcon } from './qwen'
+import { QwencloudIcon } from './qwencloud/qwencloud'
 import { RadeonCloudIcon } from './radeon-cloud'
+import { RapidMlxIcon } from './rapid-mlx/rapid-mlx'
 import { RecraftIcon } from './recraft'
 import { RelaceIcon } from './relace'
 import { RiverflowIcon } from './riverflow'
 import { RunwayIcon } from './runway'
 import { SearxngIcon } from './searxng'
 import { SensetimeIcon } from './sensetime'
+import { SerpKiteIcon } from './serpkite/serpkite'
+import { SerplyIcon } from './serply'
 import { SiliconIcon } from './silicon'
 import { SkyworkIcon } from './skywork'
 import { SmitheryIcon } from './smithery'
@@ -148,8 +163,10 @@ import { TavilyIcon } from './tavily'
 import { TencentCloudTiIcon } from './tencent-cloud-ti'
 import { TesseractJsIcon } from './tesseract-js'
 import { ThinkAnyIcon } from './think-any'
+import { TingwuIcon } from './tingwu/tingwu'
 import { TngIcon } from './tng'
 import { TogetherIcon } from './together'
+import { TokendanceIcon } from './tokendance'
 import { TwitterIcon } from './twitter'
 import { UpstageIcon } from './upstage'
 import { VercelIcon } from './vercel'
@@ -180,6 +197,7 @@ export const PROVIDER_ICON_CATALOG = {
   aionlabs: AionlabsIcon,
   alayanew: AlayanewIcon,
   allenai: AllenaiIcon,
+  'ant-afu': AntAfuIcon,
   anthropic: AnthropicIcon,
   application: ApplicationIcon,
   'arcee-ai': ArceeAiIcon,
@@ -195,12 +213,15 @@ export const PROVIDER_ICON_CATALOG = {
   'bolt-new': BoltNewIcon,
   burncloud: BurncloudIcon,
   bytedance: BytedanceIcon,
+  canva: CanvaIcon,
   cephalon: CephalonIcon,
   cerebras: CerebrasIcon,
   cherryin: CherryinIcon,
   'claude-code': ClaudeCodeIcon,
   cloudflare: CloudflareIcon,
   cohere: CohereIcon,
+  comfyui: ComfyuiIcon,
+  commandcode: CommandcodeIcon,
   composio: ComposioIcon,
   coze: CozeIcon,
   dangbei: DangbeiIcon,
@@ -208,6 +229,7 @@ export const PROVIDER_ICON_CATALOG = {
   databricks: DatabricksIcon,
   deepcogito: DeepcogitoIcon,
   deepseek: DeepseekIcon,
+  desearch: DesearchIcon,
   devv: DevvIcon,
   dify: DifyIcon,
   dmxapi: DmxapiIcon,
@@ -223,6 +245,7 @@ export const PROVIDER_ICON_CATALOG = {
   firecrawl: FirecrawlIcon,
   fireworks: FireworksIcon,
   flowith: FlowithIcon,
+  gamma: GammaIcon,
   genspark: GensparkIcon,
   'gitee-ai': GiteeAiIcon,
   github: GithubIcon,
@@ -251,13 +274,16 @@ export const PROVIDER_ICON_CATALOG = {
   lepton: LeptonIcon,
   lingxi: LingxiIcon,
   liquid: LiquidIcon,
+  litellm: LitellmIcon,
   lmstudio: LmstudioIcon,
   longcat: LongcatIcon,
+  lovable: LovableIcon,
   macos: MacosIcon,
   mcp: McpIcon,
   mcpso: McpsoIcon,
   meta: MetaIcon,
   metaso: MetasoIcon,
+  miaoda: MiaodaIcon,
   mineru: MineruIcon,
   minimax: MinimaxIcon,
   'minimax-agent': MinimaxAgentIcon,
@@ -268,6 +294,7 @@ export const PROVIDER_ICON_CATALOG = {
   moonshot: MoonshotIcon,
   n8n: N8nIcon,
   'nami-ai': NamiAiIcon,
+  napkin: NapkinIcon,
   'netease-youdao': NeteaseYoudaoIcon,
   newapi: NewapiIcon,
   nomic: NomicIcon,
@@ -276,6 +303,7 @@ export const PROVIDER_ICON_CATALOG = {
   nvidia: NvidiaIcon,
   ocoolai: OcoolaiIcon,
   ollama: OllamaIcon,
+  omlx: OmlxIcon,
   openai: OpenaiIcon,
   openclaw: OpenclawIcon,
   opencode: OpenCodeGoIcon,
@@ -290,13 +318,17 @@ export const PROVIDER_ICON_CATALOG = {
   qiniu: QiniuIcon,
   querit: QueritIcon,
   qwen: QwenIcon,
+  qwencloud: QwencloudIcon,
   'radeon-cloud': RadeonCloudIcon,
+  'rapid-mlx': RapidMlxIcon,
   recraft: RecraftIcon,
   relace: RelaceIcon,
   riverflow: RiverflowIcon,
   runway: RunwayIcon,
   searxng: SearxngIcon,
   sensetime: SensetimeIcon,
+  serpkite: SerpKiteIcon,
+  serply: SerplyIcon,
   silicon: SiliconIcon,
   skywork: SkyworkIcon,
   smithery: SmitheryIcon,
@@ -309,8 +341,10 @@ export const PROVIDER_ICON_CATALOG = {
   'tencent-cloud-ti': TencentCloudTiIcon,
   'tesseract-js': TesseractJsIcon,
   'think-any': ThinkAnyIcon,
+  tingwu: TingwuIcon,
   tng: TngIcon,
   together: TogetherIcon,
+  tokendance: TokendanceIcon,
   twitter: TwitterIcon,
   upstage: UpstageIcon,
   vercel: VercelIcon,

@@ -1,14 +1,16 @@
-import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
-import { ipcApi } from '@renderer/ipc'
-import { loggerService } from '@renderer/services/LoggerService'
-import { toast } from '@renderer/services/toast'
-import type { CliProviderConfig } from '@shared/data/preference/preferenceTypes'
-import type { Provider } from '@shared/data/types/provider'
-import { CodeCli, isApiGatewayProviderId, normalizeDeepSeekHarnessSettings } from '@shared/types/codeCli'
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { resolveLaunchModelId } from '../cliConfig'
+import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
+import { ipcApi } from '@renderer/ipc'
+import { resolveLaunchModelId } from '@renderer/services/codeCliConfig'
+import { loggerService } from '@renderer/services/LoggerService'
+import { toast } from '@renderer/services/toast'
+import { cliTabIcon } from '@renderer/utils/tabIcons'
+import type { CliProviderConfig } from '@shared/data/preference/preferenceTypes'
+import type { Provider } from '@shared/data/types/provider'
+import { CodeCli, isApiGatewayProviderId, normalizeDeepSeekHarnessSettings } from '@shared/types/codeCli'
+
 import { useManagedToolStatus } from './useManagedToolStatus'
 
 const logger = loggerService.withContext('useDeepSeekHarnessController')
@@ -62,7 +64,7 @@ export function useDeepSeekHarnessController({
         appId: 'deepseek-harness-web',
         name: 'DeepSeek Harness',
         url: target.toString(),
-        logo: 'deepseek'
+        logo: cliTabIcon(CodeCli.DEEPSEEK_HARNESS)
       })
     },
     [openSmartMiniApp]
@@ -87,17 +89,16 @@ export function useDeepSeekHarnessController({
         ...settings
       })
       if (!result.success) {
-        toast.error(result.message)
+        toast.errorFromException(new Error(result.message))
         return
       }
-      openWebUi(result.url)
     } catch (error) {
       logger.error('Failed to launch DeepSeek Harness', error as Error)
       toast.error(t('code.launch.error'))
     } finally {
       setLaunching(false)
     }
-  }, [currentProviderConfig, enabledProvider, openWebUi, setCurrentProvider, settings, t, upsertProviderConfig])
+  }, [currentProviderConfig, enabledProvider, setCurrentProvider, settings, t, upsertProviderConfig])
 
   const handleStop = useCallback(async (): Promise<boolean> => {
     try {
@@ -123,9 +124,7 @@ export function useDeepSeekHarnessController({
         openWebUi(url)
         return
       }
-      const current = await ipcApi.request('deepseek_harness.get_status')
-      if (current.status !== 'running' || !current.url) throw new Error('DeepSeek Harness Web UI is not running')
-      openWebUi(current.url)
+      throw new Error('DeepSeek Harness Web UI is not running')
     } catch (error) {
       logger.error('Failed to open DeepSeek Harness Web UI', error as Error)
       toast.error(t('code.launch.error'))

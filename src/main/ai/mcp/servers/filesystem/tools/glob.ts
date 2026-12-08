@@ -1,9 +1,11 @@
 import fs from 'fs/promises'
 import path from 'path'
+
+import type { CallToolResult } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
 import type { FileInfo } from '../types'
-import { logger, MAX_FILES_LIMIT, runRipgrep, validatePath } from '../types'
+import { logger, MAX_FILES_LIMIT, RIPGREP_TIMEOUT_MS, streamRipgrep, validatePath } from '../types'
 
 // Schema definition
 export const GlobToolSchema = z.object({
@@ -16,30 +18,13 @@ export const GlobToolSchema = z.object({
 
 // Tool definition with detailed description
 export const globToolDefinition = {
-  name: 'glob',
-  description: `Fast file pattern matching tool that works with any codebase size.
-
-- Supports glob patterns like "**/*.js" or "src/**/*.ts"
-- Returns matching absolute file paths sorted by modification time (newest first)
-- Use this when you need to find files by name patterns
-- Patterns without "/" (e.g., "*.txt") match files at ANY depth in the directory tree
-- Patterns with "/" (e.g., "src/*.ts") match relative to the search path
-- Pattern syntax: * (any chars), ** (any path), {a,b} (alternatives), ? (single char)
-- Results are limited to 100 files
-- The path parameter must resolve within the configured workspace root if specified
-- If path is not specified, defaults to the base directory
-- IMPORTANT: Omit the path field for the default directory (don't use "undefined" or "null")`,
-  inputSchema: z.toJSONSchema(GlobToolSchema)
+  description: `Find files by glob pattern (**/*.ts, src/*.js), newest first, max 100. Paths must stay inside the workspace root.`,
+  inputSchema: GlobToolSchema
 }
 
 // Handler implementation
-export async function handleGlobTool(args: unknown, baseDir: string) {
-  const parsed = GlobToolSchema.safeParse(args)
-  if (!parsed.success) {
-    throw new Error(`Invalid arguments for glob: ${parsed.error}`)
-  }
-
-  const searchPath = parsed.data.path || baseDir
+export async function handleGlobTool(args: z.infer<typeof GlobToolSchema>, baseDir: string): Promise<CallToolResult> {
+  const searchPath = args.path || baseDir
   const validPath = await validatePath(searchPath, baseDir)
 
   // Verify the search directory exists
@@ -56,7 +41,7 @@ export async function handleGlobTool(args: unknown, baseDir: string) {
   }
 
   // Validate pattern
-  const pattern = parsed.data.pattern.trim()
+  const pattern = args.pattern.trim()
   if (!pattern) {
     throw new Error('Pattern cannot be empty')
   }
@@ -80,46 +65,34 @@ export async function handleGlobTool(args: unknown, baseDir: string) {
 
   // Use ripgrep for file listing
   logger.debug('Running ripgrep with args', { rgArgs })
-  const rgResult = await runRipgrep(rgArgs)
-  logger.debug('Ripgrep result', {
-    ok: rgResult.ok,
-    exitCode: rgResult.exitCode,
-    stdoutLength: rgResult.stdout.length,
-    stdoutPreview: rgResult.stdout.slice(0, 500)
-  })
+  const rg = await streamRipgrep(rgArgs, { timeoutMs: RIPGREP_TIMEOUT_MS })
+  for await (const line of rg.lines) {
+    const filePath = line.trim()
+    if (!filePath) continue
 
-  // Process results if we have stdout content
-  // Exit code 2 can indicate partial errors (e.g., permission denied on some dirs) but still have valid results
-  if (rgResult.ok && rgResult.stdout.length > 0) {
-    const lines = rgResult.stdout.split('\n').filter(Boolean)
-    logger.debug('Parsed lines from ripgrep', { lineCount: lines.length, lines })
+    if (files.length >= MAX_FILES_LIMIT) {
+      truncated = true
+      break
+    }
 
-    for (const line of lines) {
-      if (files.length >= MAX_FILES_LIMIT) {
-        truncated = true
-        break
-      }
+    const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(validPath, filePath)
 
-      const filePath = line.trim()
-      if (!filePath) continue
-
-      const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(validPath, filePath)
-
-      try {
-        // Re-validate each result to filter out symlink escapes (--follow traverses symlinks)
-        await validatePath(absolutePath, baseDir)
-        const stats = await fs.stat(absolutePath)
-        files.push({
-          path: absolutePath,
-          type: 'file', // ripgrep --files only returns files
-          size: stats.size,
-          modified: stats.mtime
-        })
-      } catch (error) {
-        logger.debug('Failed to stat or validate file from ripgrep output, skipping', { file: absolutePath, error })
-      }
+    try {
+      // Re-validate each result to filter out symlink escapes (--follow traverses symlinks)
+      await validatePath(absolutePath, baseDir)
+      const stats = await fs.stat(absolutePath)
+      files.push({
+        path: absolutePath,
+        type: 'file', // ripgrep --files only returns files
+        size: stats.size,
+        modified: stats.mtime
+      })
+    } catch (error) {
+      logger.debug('Failed to stat or validate file from ripgrep output, skipping', { file: absolutePath, error })
     }
   }
+  const rgResult = await rg.result
+  logger.debug('Ripgrep result', { started: rgResult.started, exitCode: rgResult.exitCode, fileCount: files.length })
 
   // Sort by modification time (newest first)
   files.sort((a, b) => {
@@ -131,13 +104,19 @@ export async function handleGlobTool(args: unknown, baseDir: string) {
   // Format output - always use absolute paths
   const output: string[] = []
   if (files.length === 0) {
-    output.push(`No files found matching pattern "${parsed.data.pattern}" in ${validPath}`)
+    output.push(`No files found matching pattern "${args.pattern}" in ${validPath}`)
   } else {
     output.push(...files.map((f) => f.path))
     if (truncated) {
       output.push('')
       output.push(`(Results truncated to ${MAX_FILES_LIMIT} files. Consider using a more specific pattern.)`)
     }
+  }
+  if (rgResult.timedOut) {
+    output.push('')
+    output.push(
+      `(Search stopped after ${RIPGREP_TIMEOUT_MS / 1000}s; results may be incomplete. Narrow the path or pattern.)`
+    )
   }
 
   return {

@@ -1,5 +1,3 @@
-import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
-import { cn } from '@cherrystudio/ui/lib/utils'
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
@@ -9,6 +7,10 @@ import {
   useRef,
   useState
 } from 'react'
+
+import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
+import { ScrollArea } from '@cherrystudio/ui/components/primitives/scroll-area'
+import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { Header } from './parts/header'
 import { ItemContextMenu, useItemContextMenu } from './parts/item-context-menu'
@@ -300,7 +302,7 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
             userOnOpenAutoFocus?.(event)
           }}
           className={cn(
-            'flex max-h-[var(--radix-popover-content-available-height)] flex-col overflow-hidden rounded-lg border-border/60 bg-popover p-0 shadow-lg',
+            'flex max-h-[var(--radix-popover-content-available-height)] flex-col overflow-hidden p-0',
             userPopoverClassName,
             className
           )}>
@@ -325,14 +327,18 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
             />
           ) : null}
 
-          <div
-            ref={listRef}
-            id={listboxId}
-            role="listbox"
-            aria-multiselectable={isMultiMode}
-            aria-activedescendant={activeOptionDomId}
-            tabIndex={-1}
-            className="min-h-0 flex-1 overflow-y-auto outline-none"
+          <ScrollArea
+            type="auto"
+            className="min-h-0 flex-1"
+            viewportProps={{
+              ref: listRef,
+              id: listboxId,
+              role: 'listbox',
+              'aria-multiselectable': isMultiMode,
+              'aria-activedescendant': activeOptionDomId,
+              tabIndex: -1,
+              className: 'outline-none'
+            }}
             style={{ maxHeight: typeof maxListHeight === 'number' ? `${maxListHeight}px` : maxListHeight }}>
             {loading
               ? (loadingState ?? null)
@@ -354,7 +360,7 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
                       )
                     })
                   : flatItems.map((it, idx) => renderOptionRow(it, idx))}
-          </div>
+          </ScrollArea>
 
           {footer ?? null}
         </PopoverContent>

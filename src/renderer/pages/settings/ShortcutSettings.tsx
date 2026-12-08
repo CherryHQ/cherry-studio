@@ -1,38 +1,49 @@
+import { getRouteApi } from '@tanstack/react-router'
+import { isEmpty } from 'es-toolkit/compat'
+import { MoreHorizontal, Undo2 } from 'lucide-react'
+import type { FC, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Kbd,
   RowFlex,
+  SearchInput,
   Switch,
+  ToggleGroup,
+  ToggleGroupItem,
   Tooltip
 } from '@cherrystudio/ui'
 import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
-import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
-import Scrollbar from '@renderer/components/Scrollbar'
-import { SettingGroup, SettingsContentBody } from '@renderer/components/SettingsPrimitives'
+import { SettingGroup, SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import {
   getAllShortcutDefaultPreferences,
   type ShortcutSettingsGroup,
+  useCommandShortcutPreferences,
   useCommandShortcuts
 } from '@renderer/hooks/command'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useTimer } from '@renderer/hooks/useTimer'
-import {
-  settingsContentHeaderClassName,
-  settingsContentHeaderTitleClassName,
-  settingsContentScrollClassName
-} from '@renderer/pages/settings/settingsStyles'
 import { shortcutAnchorId } from '@renderer/pages/settings/shortcut.search'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import type { AppRouter } from '@renderer/types/router'
 import { scrollIntoView } from '@renderer/utils/dom'
+import {
+  getNumberShortcutMode,
+  getNumberShortcutPreset,
+  getNumberShortcutUpdates,
+  isNumberShortcut,
+  NUMBER_COMMANDS,
+  type NumberShortcutMode
+} from '@renderer/utils/numberShortcuts'
 import { isMac, platform } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import type { PreferenceShortcutType } from '@shared/data/preference/preferenceTypes'
@@ -43,19 +54,19 @@ import {
   convertKeyToAccelerator,
   formatKeyDisplay,
   formatShortcutDisplay,
+  isShortcutCharacterToken,
   isValidShortcut,
   normalizeShortcutToken,
   type ShortcutBinding,
   type ShortcutToken
 } from '@shared/utils/shortcut'
-import { useSearch } from '@tanstack/react-router'
-import { isEmpty } from 'es-toolkit/compat'
-import { ChevronDown, ListFilter, MoreHorizontal, Undo2 } from 'lucide-react'
-import type { FC, KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+
+import { NumberShortcutSettings } from './NumberShortcutSettings'
 
 const logger = loggerService.withContext('ShortcutSettings')
+const numberShortcutPlatform =
+  platform === 'darwin' || platform === 'win32' || platform === 'linux' ? platform : undefined
+const shortcutRouteApi = getRouteApi('/settings/shortcut')
 
 const isBindingEqual = (a: ShortcutBinding, b: ShortcutBinding): boolean =>
   a.length === b.length && a.every((key, index) => key === b[index])
@@ -63,7 +74,7 @@ const isBindingEqual = (a: ShortcutBinding, b: ShortcutBinding): boolean =>
 const keyCodeToAccelerator: Record<string, ShortcutToken> = {
   Backquote: '`',
   Period: '.',
-  NumpadEnter: 'Enter',
+  NumpadEnter: 'numenter',
   NumpadAdd: 'numadd',
   NumpadSubtract: 'numsub',
   Space: 'Space',
@@ -76,7 +87,15 @@ const keyCodeToAccelerator: Record<string, ShortcutToken> = {
 const passthrough =
   /^(Page(Up|Down)|Insert|Home|End|CapsLock|Arrow(Up|Down|Left|Right)|F([1-9]|1\d|2[0-4])|Slash|Semicolon|Bracket(Left|Right)|Backslash|Quote|Comma|Minus|Equal)$/
 
-const usableEndKeys = (code: string): ShortcutToken | null => {
+const usableEndKeys = (event: Pick<ReactKeyboardEvent, 'key' | 'code'>): ShortcutToken | null => {
+  const { code } = event
+  const fromKey = convertKeyToAccelerator(event.key)
+  const fromCode = convertKeyToAccelerator(code)
+
+  if (isShortcutCharacterToken(fromKey) && (fromCode === undefined || isShortcutCharacterToken(fromCode))) {
+    return fromKey
+  }
+
   if (/^Key[A-Z]$/.test(code) || /^(Digit|Numpad)\d$/.test(code)) return normalizeShortcutToken(code) ?? null
   if (keyCodeToAccelerator[code]) return keyCodeToAccelerator[code]
   if (passthrough.test(code)) return convertKeyToAccelerator(code) ?? null
@@ -95,6 +114,12 @@ const ShortcutSettings: FC = () => {
   const { t } = useTranslation()
   const { theme } = useTheme()
   const { shortcuts, updatePreference } = useCommandShortcuts()
+  const savedShortcutPreferences = useCommandShortcutPreferences()
+  const [savingNumberMode, setSavingNumberMode] = useState(false)
+  const listedShortcuts = useMemo(
+    () => shortcuts.filter((shortcut) => !isNumberShortcut(shortcut.command)),
+    [shortcuts]
+  )
   const recorderRefs = useRef<Record<string, HTMLButtonElement>>({})
   const [editingKey, setEditingKey] = useState<string | null>(null)
   const [pendingKeys, setPendingKeys] = useState<ShortcutBinding>([])
@@ -106,7 +131,7 @@ const ShortcutSettings: FC = () => {
 
   // `?command=<id>` arrives from pages that own a feature but not its shortcut, so landing
   // here mid-list would leave the user hunting. Highlight fades; the scroll stays put.
-  const { command: focusedCommand } = useSearch({ strict: false }) as { command?: CommandId }
+  const { command: focusedCommand } = shortcutRouteApi.useSearch<AppRouter>()
   const focusedRowRef = useRef<HTMLDivElement | null>(null)
   const [focusFaded, setFocusFaded] = useState(false)
 
@@ -128,24 +153,24 @@ const ShortcutSettings: FC = () => {
   )
 
   const shortcutsByGroup = useMemo(() => {
-    return shortcuts.reduce<Record<ShortcutSettingsGroup, typeof shortcuts>>(
+    return listedShortcuts.reduce<Record<ShortcutSettingsGroup, typeof shortcuts>>(
       (acc, shortcut) => {
         acc[shortcut.group].push(shortcut)
         return acc
       },
       { general: [], chat: [], topic: [], assistant: [] }
     )
-  }, [shortcuts])
+  }, [listedShortcuts])
 
   const groupOptions = useMemo<ShortcutGroupOption[]>(
     () => [
       {
         value: 'all' as const,
         label: t('settings.shortcuts.categories.all'),
-        count: shortcuts.length
+        count: listedShortcuts.length + 1
       },
       ...groupMeta.flatMap((group) => {
-        const count = shortcutsByGroup[group.key].length
+        const count = shortcutsByGroup[group.key].length + (group.key === 'general' ? 1 : 0)
         if (count === 0) return []
 
         return {
@@ -155,12 +180,10 @@ const ShortcutSettings: FC = () => {
         }
       })
     ],
-    [groupMeta, shortcuts.length, shortcutsByGroup, t]
+    [groupMeta, listedShortcuts.length, shortcutsByGroup, t]
   )
 
-  const activeGroupOption = groupOptions.find((option) => option.value === activeGroup) ?? groupOptions[0]
-
-  const currentGroupShortcuts = activeGroup === 'all' ? shortcuts : shortcutsByGroup[activeGroup]
+  const currentGroupShortcuts = activeGroup === 'all' ? listedShortcuts : shortcutsByGroup[activeGroup]
 
   const visibleShortcuts = useMemo(() => {
     const query = searchQuery.toLowerCase().trim()
@@ -176,11 +199,14 @@ const ShortcutSettings: FC = () => {
 
   const shortcutPreferences = useMemo(
     () =>
-      shortcuts.reduce<Partial<Record<CommandId, PreferenceShortcutType>>>((acc, shortcut) => {
-        acc[shortcut.command] = shortcut.preference
-        return acc
-      }, {}),
-    [shortcuts]
+      shortcuts.reduce<Partial<Record<CommandId, PreferenceShortcutType>>>(
+        (acc, shortcut) => {
+          acc[shortcut.command] = shortcut.preference
+          return acc
+        },
+        { ...savedShortcutPreferences }
+      ),
+    [shortcuts, savedShortcutPreferences]
   )
 
   const clearEditingState = () => {
@@ -314,7 +340,7 @@ const ShortcutSettings: FC = () => {
     if (event.metaKey) keys.push(isMac ? 'CommandOrControl' : 'Meta')
     if (event.shiftKey) keys.push('Shift')
 
-    const endKey = usableEndKeys(event.code)
+    const endKey = usableEndKeys(event)
     if (endKey) {
       keys.push(endKey)
     }
@@ -367,7 +393,13 @@ const ShortcutSettings: FC = () => {
     const nextPreferencesByCommand: Partial<Record<CommandId, PreferenceShortcutType>> = { ...shortcutPreferences }
     const updates = visibleShortcuts.reduce(
       (acc, record) => {
-        if (!record.preference.binding.length) return acc
+        // Fixed reservations (e.g. the native close role) must opt into toggling
+        // to avoid silently reverting their accelerator when disabled.
+        if (
+          !record.preference.binding.length ||
+          (record.keybinding.editable === false && record.keybinding.enableToggle !== true)
+        )
+          return acc
         nextPreferencesByCommand[record.command] = {
           binding: record.preference.binding,
           enabled
@@ -404,6 +436,44 @@ const ShortcutSettings: FC = () => {
       toast.error(t('settings.shortcuts.save_failed'))
     }
   }
+
+  const numberMode = getNumberShortcutMode(shortcutPreferences, numberShortcutPlatform)
+  const handleNumberModeChange = async (mode: NumberShortcutMode) => {
+    const preset = getNumberShortcutPreset(mode, numberShortcutPlatform)
+    const nextPreferences = { ...shortcutPreferences, ...preset }
+    for (const command of NUMBER_COMMANDS) {
+      const preference = preset[command]
+      if (!preference) continue
+      const conflict = findConflictLabel(command, preference, nextPreferences)
+      if (conflict) {
+        showConflictToast(conflict)
+        return
+      }
+    }
+    setSavingNumberMode(true)
+    try {
+      await preferenceService.setMultiple(getNumberShortcutUpdates(mode, numberShortcutPlatform))
+    } catch (error) {
+      logger.error('Failed to update numbered shortcuts', error as Error)
+      toast.error(t('settings.shortcuts.save_failed'))
+    } finally {
+      setSavingNumberMode(false)
+    }
+  }
+  const numberSearchText = [
+    t('settings.shortcuts.number_keys.title'),
+    t('settings.shortcuts.number_keys.conversations'),
+    t('settings.shortcuts.number_keys.tabs'),
+    '1–9',
+    '1-9'
+  ]
+    .join(' ')
+    .toLowerCase()
+  const showNumberSettings =
+    (activeGroup === 'all' || activeGroup === 'general') &&
+    (!searchQuery.trim() ||
+      numberSearchText.includes(searchQuery.trim().toLowerCase()) ||
+      (!!focusedCommand && isNumberShortcut(focusedCommand)))
 
   const renderShortcutCell = (record: (typeof shortcuts)[number]) => {
     const isEditing = editingKey === record.key
@@ -442,7 +512,7 @@ const ShortcutSettings: FC = () => {
             {pendingDisplay || t('settings.shortcuts.press_shortcut')}
           </Button>
           {hasConflict && (
-            <span className="absolute top-full right-0 mt-1 whitespace-nowrap text-error text-xs">
+            <span className="absolute top-full right-0 mt-1 text-xs whitespace-nowrap text-error">
               {conflictLabel ? t('settings.shortcuts.conflict_with', { name: conflictLabel }) : conflictMessage}
             </span>
           )}
@@ -476,7 +546,7 @@ const ShortcutSettings: FC = () => {
                 <Kbd
                   key={key}
                   className={cn(
-                    'min-w-6 rounded-md border border-border-subtle bg-card px-1.5 py-0.75 text-card-foreground text-xs shadow-none',
+                    'min-w-6 rounded-md border border-border-subtle bg-card px-1.5 py-0.75 text-xs text-card-foreground shadow-none',
                     hasSystemConflict && 'border-error-border text-error'
                   )}>
                   {formatKeyDisplay(key, isMac)}
@@ -485,7 +555,7 @@ const ShortcutSettings: FC = () => {
             </RowFlex>
           </RowFlex>
           {hasSystemConflict && (
-            <span className="absolute top-full right-0 mt-1 whitespace-nowrap text-error text-xs">
+            <span className="absolute top-full right-0 mt-1 text-xs whitespace-nowrap text-error">
               {conflictMessage}
             </span>
           )}
@@ -497,7 +567,7 @@ const ShortcutSettings: FC = () => {
       <div className="relative flex flex-col items-end">
         <span
           className={cn(
-            'rounded-lg border border-transparent border-dashed bg-transparent px-2.5 py-1.5 text-muted-foreground text-sm transition-colors hover:border-border-subtle hover:bg-muted/30',
+            'rounded-lg border border-dashed border-transparent bg-transparent px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:border-border-subtle hover:bg-muted/30',
             hasSystemConflict && 'border-error-border text-error',
             isEditable ? 'cursor-pointer hover:bg-accent/50' : 'cursor-not-allowed opacity-50'
           )}
@@ -505,7 +575,7 @@ const ShortcutSettings: FC = () => {
           {t('settings.shortcuts.press_shortcut')}
         </span>
         {hasSystemConflict && (
-          <span className="absolute top-full right-0 mt-1 whitespace-nowrap text-error text-xs">{conflictMessage}</span>
+          <span className="absolute top-full right-0 mt-1 text-xs whitespace-nowrap text-error">{conflictMessage}</span>
         )}
       </div>
     )
@@ -514,9 +584,11 @@ const ShortcutSettings: FC = () => {
   const renderShortcutRow = (record: (typeof shortcuts)[number], isLast: boolean) => {
     const switchNode = (
       <Switch
-        size="sm"
         checked={record.preference.enabled}
-        disabled={!record.preference.binding.length}
+        disabled={
+          !record.preference.binding.length ||
+          (record.keybinding.editable === false && record.keybinding.enableToggle !== true)
+        }
         onCheckedChange={() => {
           const nextPreference = {
             binding: record.preference.binding,
@@ -545,9 +617,9 @@ const ShortcutSettings: FC = () => {
         id={`setting-shortcut-${shortcutAnchorId(record.command)}`}
         data-focused={record.command === focusedCommand || undefined}
         className={cn(
-          'grid scroll-mt-6 grid-cols-[minmax(0,1fr)_14rem_2.5rem] items-center gap-3 py-2.5',
+          'grid scroll-mt-6 grid-cols-[minmax(0,1fr)_14rem_2.75rem] items-center gap-3 py-2.5',
           !record.preference.enabled && 'opacity-60',
-          !isLast && 'border-border-subtle border-b',
+          !isLast && 'border-b border-border-subtle',
           record.command === focusedCommand &&
             !focusFaded &&
             '-mx-2 rounded-md bg-primary/10 px-2 ring-1 ring-primary/40'
@@ -570,87 +642,88 @@ const ShortcutSettings: FC = () => {
   }
 
   return (
-    <div className="flex flex-1" data-theme-mode={theme}>
-      <div className="flex h-[calc(100vh-var(--navbar-height)-6px)] w-full flex-1 overflow-hidden">
-        <Scrollbar className={settingsContentScrollClassName}>
-          <SettingsContentBody className="pt-4">
-            <div className={cn(settingsContentHeaderClassName, 'flex items-center justify-between gap-3')}>
-              <h1 className={cn(settingsContentHeaderTitleClassName, 'shrink-0')}>{t('settings.shortcuts.title')}</h1>
-              <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-                <CollapsibleSearchBar
-                  value={searchQuery}
-                  onSearch={setSearchQuery}
-                  placeholder={t('settings.shortcuts.search_placeholder')}
-                  tooltip={t('common.search')}
-                  clearLabel={t('common.clear')}
-                  maxWidth={260}
-                  collapsedSize={32}
-                />
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1.5 px-2.5 text-xs shadow-none">
-                      <ListFilter className="size-3.5" />
-                      {activeGroupOption?.label}
-                      <ChevronDown className="size-3.5 text-muted-foreground" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="min-w-44">
-                    <DropdownMenuRadioGroup
-                      value={activeGroup}
-                      onValueChange={(value) => {
-                        setActiveGroup(value as ShortcutSettingsFilterGroup)
-                        setSearchQuery('')
-                      }}>
-                      {groupOptions.map((option) => (
-                        <DropdownMenuRadioItem key={option.value} value={option.value} className="gap-2">
-                          <span>{option.label}</span>
-                          <span className="ml-auto text-[11px] text-foreground-tertiary">{option.count}</span>
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-8 shrink-0 text-muted-foreground shadow-none"
-                      aria-label={t('common.more')}>
-                      <MoreHorizontal className="size-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="min-w-36">
-                    <DropdownMenuItem onSelect={() => void handleToggleVisibleShortcuts(true)}>
-                      {t('settings.shortcuts.all_enable')}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => void handleToggleVisibleShortcuts(false)}>
-                      {t('settings.shortcuts.all_disable')}
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="destructive" onSelect={handleResetAllShortcuts}>
-                      {t('settings.shortcuts.reset')}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            </div>
+    <SettingsContentColumn theme={theme}>
+      <SettingsPageHeader
+        title={t('settings.shortcuts.title')}
+        action={
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="size-8 shrink-0 text-muted-foreground shadow-none"
+                aria-label={t('common.more')}>
+                <MoreHorizontal className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-36">
+              <DropdownMenuItem onSelect={() => void handleToggleVisibleShortcuts(true)}>
+                {t('settings.shortcuts.all_enable')}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void handleToggleVisibleShortcuts(false)}>
+                {t('settings.shortcuts.all_disable')}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={handleResetAllShortcuts}>
+                {t('settings.shortcuts.reset')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        }
+      />
 
-            <SettingGroup theme={theme} className="mt-0 p-0">
-              {visibleShortcuts.length > 0 ? (
-                <div className="px-4">
-                  {visibleShortcuts.map((record, index) =>
-                    renderShortcutRow(record, index === visibleShortcuts.length - 1)
-                  )}
-                </div>
-              ) : (
-                <div className="py-10 text-center text-muted-foreground text-sm">{t('settings.shortcuts.empty')}</div>
-              )}
-            </SettingGroup>
-          </SettingsContentBody>
-        </Scrollbar>
+      <div className="mb-5 flex flex-col gap-3">
+        <SearchInput
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          onClear={() => setSearchQuery('')}
+          clearLabel={t('common.clear')}
+          placeholder={t('settings.shortcuts.search_placeholder')}
+          aria-label={t('common.search')}
+          containerClassName="h-9 rounded-full"
+        />
+        <ToggleGroup
+          type="single"
+          variant="pills"
+          size="sm"
+          className="px-4"
+          value={activeGroup}
+          onValueChange={(value) => {
+            if (!value) return
+            setActiveGroup(value as ShortcutSettingsFilterGroup)
+            setSearchQuery('')
+          }}>
+          {groupOptions.map((option) => (
+            <ToggleGroupItem key={option.value} value={option.value}>
+              {option.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
       </div>
-    </div>
+
+      <SettingGroup theme={theme} className="mt-0 p-0">
+        {showNumberSettings && (
+          <div
+            ref={focusedCommand && isNumberShortcut(focusedCommand) ? focusedRowRef : undefined}
+            className={cn('px-4 py-3', visibleShortcuts.length > 0 && 'border-b border-border-subtle')}>
+            <NumberShortcutSettings
+              mode={numberMode}
+              saving={savingNumberMode}
+              onChange={(mode) => void handleNumberModeChange(mode)}
+            />
+          </div>
+        )}
+        {visibleShortcuts.length > 0 ? (
+          <div className="px-4">
+            {visibleShortcuts.map((record, index) => renderShortcutRow(record, index === visibleShortcuts.length - 1))}
+          </div>
+        ) : (
+          !showNumberSettings && (
+            <div className="py-10 text-center text-sm text-muted-foreground">{t('settings.shortcuts.empty')}</div>
+          )
+        )}
+      </SettingGroup>
+    </SettingsContentColumn>
   )
 }
 

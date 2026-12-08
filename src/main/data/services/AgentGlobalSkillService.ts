@@ -1,3 +1,5 @@
+import { and, asc, eq, inArray, or, type SQL, sql } from 'drizzle-orm'
+
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
@@ -20,7 +22,6 @@ import {
   type ListSkillsQuery,
   SKILL_LIST_MEMBERSHIP_DIMENSIONS
 } from '@shared/data/api/schemas/skills'
-import { and, asc, eq, inArray, or, type SQL, sql } from 'drizzle-orm'
 
 /**
  * DataApi service for the `agent_global_skill` and `agent_skill` join tables.
@@ -35,7 +36,11 @@ export class AgentGlobalSkillService {
   }
 
   getById(id: string): InstalledSkill | null {
-    const rows = this.db.select().from(agentGlobalSkillTable).where(eq(agentGlobalSkillTable.id, id)).limit(1).all()
+    return this.getByIdTx(this.db, id)
+  }
+
+  getByIdTx(tx: DbOrTx, id: string): InstalledSkill | null {
+    const rows = tx.select().from(agentGlobalSkillTable).where(eq(agentGlobalSkillTable.id, id)).limit(1).all()
     if (!rows[0]) return null
     return this.rowToInstalledSkill(rows[0])
   }
@@ -89,9 +94,10 @@ export class AgentGlobalSkillService {
     if (!query.agentId) return skills
 
     const enabledMap = this.loadEnabledMap(query.agentId)
+    const isLocalAgent = agentService.getAgent(query.agentId)?.type === 'local'
     return skills.map((s) => ({
       ...s,
-      isEnabled: enabledMap.get(s.id) ?? s.source === 'builtin'
+      isEnabled: enabledMap.get(s.id) ?? (isLocalAgent || s.source === 'builtin')
     }))
   }
 
@@ -136,6 +142,22 @@ export class AgentGlobalSkillService {
         dimension: SKILL_LIST_MEMBERSHIP_DIMENSIONS.AGENT_ID,
         entityIds: [id]
       },
+      { endpoint: '/skills/:skillId', entityIds: [id] }
+    ])
+    return this.rowToInstalledSkill(updated)
+  }
+
+  updateMirrorEnabled(id: string, mirrorEnabled: boolean): InstalledSkill | null {
+    const [updated] = this.db
+      .update(agentGlobalSkillTable)
+      .set({ mirrorEnabled })
+      .where(eq(agentGlobalSkillTable.id, id))
+      .returning()
+      .all()
+    if (!updated) return null
+
+    notifyDataApiDataChange([
+      { endpoint: '/skills', kind: 'projection', entityIds: [id] },
       { endpoint: '/skills/:skillId', entityIds: [id] }
     ])
     return this.rowToInstalledSkill(updated)
@@ -188,6 +210,38 @@ export class AgentGlobalSkillService {
         set: { isEnabled }
       })
       .run()
+  }
+
+  /** Publish the agent-scoped Skill projection only after its caller-owned transaction commits. */
+  notifyAgentSkillChange(skillId: string): void {
+    notifyDataApiDataChange([
+      {
+        endpoint: '/skills',
+        kind: 'membership',
+        dimension: SKILL_LIST_MEMBERSHIP_DIMENSIONS.AGENT_ID,
+        entityIds: [skillId]
+      }
+    ])
+  }
+
+  notifySkillProjectionChange(skillId: string): void {
+    notifyDataApiDataChange([
+      { endpoint: '/skills', kind: 'projection', entityIds: [skillId] },
+      { endpoint: '/skills/:skillId', entityIds: [skillId] }
+    ])
+  }
+
+  notifySkillMembershipChange(skillId: string): void {
+    notifyDataApiDataChange([
+      { endpoint: '/skills', kind: 'membership', entityIds: [skillId] },
+      {
+        endpoint: '/skills',
+        kind: 'membership',
+        dimension: SKILL_LIST_MEMBERSHIP_DIMENSIONS.AGENT_ID,
+        entityIds: [skillId]
+      },
+      { endpoint: '/skills/:skillId', entityIds: [skillId] }
+    ])
   }
 
   /**
@@ -286,6 +340,7 @@ export class AgentGlobalSkillService {
       sourceTags: row.tags,
       contentHash: row.contentHash,
       isGlobalEnabled: row.isEnabled,
+      mirrorEnabled: row.mirrorEnabled,
       isEnabled: false,
       createdAt: timestampToISO(row.createdAt),
       updatedAt: timestampToISO(row.updatedAt)

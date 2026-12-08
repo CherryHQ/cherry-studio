@@ -1,12 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { application } from '@application'
-import { loggerService } from '@logger'
 import Database from 'better-sqlite3'
 import { readMigrationFiles } from 'drizzle-orm/migrator'
 
-import type { AppliedMigration } from './appliedChain'
+import { application } from '@application'
+import { loggerService } from '@logger'
+
+import { isMigrationChainPrefix } from './appliedChain'
 import { checkpointTruncateAssert } from './checkpoint'
 import { hashDbFile } from './hashDbFile'
 import type { PromotionStep, RestoreJournal } from './restoreJournal'
@@ -208,7 +209,8 @@ async function promoteStaged(journal: StagedJournal): Promise<void> {
         'live fingerprint mismatch — the DB changed after staging (write-gate leak or external writer)'
       )
     }
-    if (!chainIsBundledPrefix(journal.db.chain)) {
+    const bundled = readMigrationFiles({ migrationsFolder: application.getPath('app.database.migrations') })
+    if (!isMigrationChainPrefix(journal.db.chain, bundled)) {
       return expire(ctx, 'journal chain is not a prefix of the bundled migration chain (fork or ahead-of-code DB)')
     }
   } catch (error) {
@@ -272,23 +274,6 @@ async function fingerprintMatches(livePath: string, expected: string): Promise<b
     sqlite.close()
   }
   return (await hashDbFile(livePath)) === expected
-}
-
-/**
- * The journal chain (work's actual applied sequence) must be a prefix of the
- * app's bundled sequence. Item-wise comparison — tip membership alone cannot
- * catch a fork (A B′ C vs A B C share the tip but B′ never gets applied).
- * A strict prefix is VALID: the app being ahead by a patch migration simply
- * means DbService.onInit will migrate the promoted DB forward.
- */
-function chainIsBundledPrefix(chain: readonly AppliedMigration[]): boolean {
-  const bundled = readMigrationFiles({ migrationsFolder: application.getPath('app.database.migrations') })
-  if (chain.length > bundled.length) {
-    return false
-  }
-  return chain.every(
-    (item, index) => item.folderMillis === bundled[index].folderMillis && item.hash === bundled[index].hash
-  )
 }
 
 function expire(ctx: PromotionContext, reason: string): void {
@@ -534,7 +519,7 @@ function rollbackPreCommit(ctx: PromotionContext): void {
 
 /**
  * Post-commit failure (integrity or a later step): the promoted DB is live
- * but unacceptable. Park it for forensics, restore the aside, and undo ALL
+ * but unacceptable. Park it in staging, restore the aside, and undo ALL
  * file operations — entries were applied by now, so reverting only the DB
  * would leave an "old DB + new files" inconsistent state.
  *
@@ -545,10 +530,14 @@ function rollbackPreCommit(ctx: PromotionContext): void {
  */
 function revertPostCommit(ctx: PromotionContext): void {
   if (fs.existsSync(ctx.livePath) && fs.existsSync(ctx.asidePath)) {
-    const parked = path.join(ctx.userData, `work-failed-${ctx.journal.restoreId}.sqlite`)
+    const parked = path.join(
+      application.getPath('feature.backup.restore.staging'),
+      ctx.journal.restoreId,
+      'failed.sqlite'
+    )
     fs.rmSync(parked, { force: true })
     renameDurable(ctx.livePath, parked)
-    logger.warn('Promoted DB failed post-commit checks — parked for forensics', { parked })
+    logger.warn('Promoted DB failed post-commit checks — parked until rollback completes', { parked })
   }
   restoreLiveFromAside(ctx)
   inverseManifest(ctx)
@@ -621,7 +610,7 @@ function inverseEntry(ctx: PromotionContext, entry: FileResource): void {
  * safety check, so the crash net can still locate the parked aside.
  */
 function finalize(ctx: PromotionContext, state: 'completed' | 'failed' | 'expired', step?: PromotionStep): void {
-  writeRestoreJournal({ ...ctx.journal, state, step } as RestoreJournal)
+  writeRestoreJournal({ ...ctx.journal, state, step })
   const stagingRoot = application.getPath('feature.backup.restore.staging')
   fs.rmSync(path.join(stagingRoot, ctx.journal.restoreId), { recursive: true, force: true })
 }

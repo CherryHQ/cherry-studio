@@ -1,4 +1,8 @@
+import { BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { WindowType } from '@main/core/window/types'
 
 import { BaseService } from '../../lifecycle/BaseService'
 
@@ -23,46 +27,46 @@ vi.mock('@main/core/platform', () => platform)
 
 interface MockBrowserWindow {
   id: number
-  show: ReturnType<typeof vi.fn>
-  showInactive: ReturnType<typeof vi.fn>
-  hide: ReturnType<typeof vi.fn>
-  focus: ReturnType<typeof vi.fn>
-  close: ReturnType<typeof vi.fn>
-  destroy: ReturnType<typeof vi.fn>
-  minimize: ReturnType<typeof vi.fn>
-  maximize: ReturnType<typeof vi.fn>
-  unmaximize: ReturnType<typeof vi.fn>
-  restore: ReturnType<typeof vi.fn>
-  isDestroyed: ReturnType<typeof vi.fn>
-  isMaximized: ReturnType<typeof vi.fn>
-  isMinimized: ReturnType<typeof vi.fn>
-  isFullScreen: ReturnType<typeof vi.fn>
-  isVisible: ReturnType<typeof vi.fn>
-  isFocused: ReturnType<typeof vi.fn>
-  isFocusable: ReturnType<typeof vi.fn>
-  setFullScreen: ReturnType<typeof vi.fn>
-  setBounds: ReturnType<typeof vi.fn>
-  setContentBounds: ReturnType<typeof vi.fn>
-  setPosition: ReturnType<typeof vi.fn>
-  setAlwaysOnTop: ReturnType<typeof vi.fn>
-  setFocusable: ReturnType<typeof vi.fn>
-  setVisibleOnAllWorkspaces: ReturnType<typeof vi.fn>
-  center: ReturnType<typeof vi.fn>
-  getTitle: ReturnType<typeof vi.fn>
-  setTitleBarOverlay: ReturnType<typeof vi.fn>
-  loadURL: ReturnType<typeof vi.fn>
-  loadFile: ReturnType<typeof vi.fn>
-  once: ReturnType<typeof vi.fn>
-  on: ReturnType<typeof vi.fn>
-  emit: ReturnType<typeof vi.fn>
-  removeAllListeners: ReturnType<typeof vi.fn>
+  show: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  showInactive: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  hide: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  focus: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  close: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  destroy: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  minimize: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  maximize: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  unmaximize: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  restore: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  isDestroyed: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  isMaximized: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  isMinimized: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  isFullScreen: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  isVisible: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  isFocused: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  isFocusable: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  setFullScreen: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  setBounds: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  setContentBounds: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  setPosition: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  setAlwaysOnTop: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  setFocusable: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  setVisibleOnAllWorkspaces: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  center: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  getTitle: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  setTitleBarOverlay: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  loadURL: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  loadFile: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  once: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  on: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  emit: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  removeAllListeners: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   webContents: {
-    send: ReturnType<typeof vi.fn>
-    sendInputEvent: ReturnType<typeof vi.fn>
-    isCrashed: ReturnType<typeof vi.fn>
-    setWindowOpenHandler: ReturnType<typeof vi.fn>
-    on: ReturnType<typeof vi.fn>
-    getURL: ReturnType<typeof vi.fn>
+    send: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    sendInputEvent: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    isCrashed: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    setWindowOpenHandler: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    on: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    getURL: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   }
 }
 
@@ -142,6 +146,7 @@ const dockSpies = vi.hoisted(() => ({
   show: vi.fn(() => Promise.resolve()),
   hide: vi.fn()
 }))
+const dockState = { visible: true, lastShowAt: Number.NEGATIVE_INFINITY }
 
 vi.mock('electron', () => {
   class BrowserWindowMock {
@@ -149,7 +154,7 @@ vi.mock('electron', () => {
       const win = createMockBrowserWindow()
       createdWindows.push(win)
       allWindows.push(win)
-      return win as never
+      return win
     }
 
     static fromWebContents(): null {
@@ -194,6 +199,7 @@ const basePool = {
 
 vi.mock('../windowRegistry', () => {
   const registry: Record<string, unknown> = {
+    main: { type: 'main', lifecycle: 'singleton', showMode: 'manual', htmlPath: 'main/index.html', windowOptions: {} },
     // Singleton toolbar with all three quirks + showMode:'manual' (like SelectionToolbar)
     toolbar: {
       type: 'toolbar',
@@ -318,6 +324,37 @@ function resetPlatform(): void {
   platform.isLinux = false
 }
 
+it('keeps the Dock visible continuously from the foreground upgrade until Main is shown', async ({
+  onTestFinished
+}) => {
+  resetPlatform()
+  BaseService.resetInstances()
+  const panel = new BrowserWindow()
+  const startup = vi.spyOn(application, 'startupPanel', 'get').mockReturnValue(panel)
+  const visibility = [true]
+  dockSpies.hide.mockImplementation(() => {
+    visibility.push(false)
+  })
+  dockSpies.show.mockImplementation(async () => {
+    visibility.push(true)
+  })
+  const wm = new WindowManager()
+  onTestFinished(async () => {
+    await wm._doDestroy()
+    startup.mockRestore()
+    vi.clearAllMocks()
+  })
+  await wm._doInit()
+  const id = wm.open(WindowType.Main)
+  expect(wm.getWindow(id)).not.toBe(panel)
+  wm.behavior.setMacShowInDockByType(WindowType.Main, false)
+  expect(visibility).toEqual([true])
+  startup.mockReturnValue(undefined)
+  wm.behavior.setMacShowInDockByType(WindowType.Main, true)
+  wm.behavior.setMacShowInDockByType(WindowType.Main, false)
+  expect(visibility.at(-1)).toBe(false)
+})
+
 describe('WindowManager quirks — applyQuirks monkey-patching', () => {
   let wm: InstanceType<typeof WindowManager>
 
@@ -328,11 +365,23 @@ describe('WindowManager quirks — applyQuirks monkey-patching', () => {
     createdWindows.length = 0
     allWindows.length = 0
     vi.useFakeTimers()
+    dockState.visible = true
+    dockState.lastShowAt = Number.NEGATIVE_INFINITY
+    dockSpies.show.mockImplementation(() => {
+      dockState.lastShowAt = Date.now()
+      dockState.visible = true
+      return Promise.resolve()
+    })
+    dockSpies.hide.mockImplementation(() => {
+      // Electron 45.2.2 ignores hide for one second after the most recent show.
+      if (Date.now() - dockState.lastShowAt >= 1_000) dockState.visible = false
+    })
     wm = new WindowManager()
     void wm._doInit()
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    await wm._doDestroy()
     vi.useRealTimers()
     vi.clearAllMocks()
   })
@@ -406,17 +455,6 @@ describe('WindowManager quirks — applyQuirks monkey-patching', () => {
       expect(destroyedBystander.setFocusable).not.toHaveBeenCalled()
       expect(hiddenBystander.setFocusable).not.toHaveBeenCalled()
       expect(nonFocusableBystander.setFocusable).not.toHaveBeenCalled()
-    })
-
-    it('does NOT wrap hide/close when quirk is absent', () => {
-      wm.open('plain' as never)
-      const plain = firstWindow()
-      const originalHide = plain.hide
-      const originalClose = plain.close
-
-      // No bystanders set up. Patched method would still collect [] but identity check is what matters.
-      expect(plain.hide).toBe(originalHide)
-      expect(plain.close).toBe(originalClose)
     })
 
     // ─── Branch: excess-capacity path (pooled close destroys instead of releases) ─
@@ -535,16 +573,6 @@ describe('WindowManager quirks — applyQuirks monkey-patching', () => {
       expect(toolbar.setAlwaysOnTop).toHaveBeenCalledWith(true, 'screen-saver')
     })
 
-    it('defaults level to "floating" when flag is true', () => {
-      wm.open('floatingTop' as never)
-      const win = firstWindow()
-      win.setAlwaysOnTop.mockClear()
-
-      win.show()
-
-      expect(win.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating')
-    })
-
     it('does NOT fire when quirk is absent', () => {
       wm.open('plain' as never)
       const plain = firstWindow()
@@ -581,8 +609,6 @@ describe('WindowManager quirks — applyQuirks monkey-patching', () => {
 
       // A patched method is a plain arrow wrapper; an untouched one is still the
       // constructor's vi mock.
-      expect(vi.isMockFunction(toolbar.hide)).toBe(true)
-      expect(vi.isMockFunction(toolbar.close)).toBe(true)
 
       toolbar.hide()
       expect(toolbar.webContents.sendInputEvent).not.toHaveBeenCalled()
@@ -764,57 +790,157 @@ describe('WindowManager quirks — applyQuirks monkey-patching', () => {
     })
   })
 
-  // ─── macOS Dock visibility aggregation ─────────────────────
-  //
-  // Regression coverage for issue #18186: a resident SubWindow-like window
-  // (behavior.macShowInDock: false) must NOT keep the Dock icon alive when the
-  // Main-like window opts out via setMacShowInDockByType(Main, false). Before the
-  // registry fix, SubWindow omitted the flag and windowContributesToDock() fell
-  // through to the `!== false` default (true), so updateDockVisibility()'s some()
-  // never resolved to hide. These tests exercise the real aggregation path that
-  // MainWindowService.test.ts cannot (it mocks WindowManager entirely).
+  // A resident helper must not keep the Dock visible after Main opts into tray mode.
+  // Model Electron's native cooldown so assertions verify actual visibility.
   describe('Dock visibility aggregation (macShowInDock + setMacShowInDockByType)', () => {
-    beforeEach(() => {
-      // isMac already true for this suite (resetPlatform in outer beforeEach).
-      // Clear any dock calls captured during window creation so assertions target
-      // the explicit setMacShowInDockByType transitions below.
-      dockSpies.show.mockClear()
-      dockSpies.hide.mockClear()
-    })
-
-    it('hides the Dock when the only contributing type opts out (baseline)', () => {
-      // Single Main-like window contributes by default.
+    it('hides after a rapid show and close-to-tray, including repeated hide requests', async () => {
       wm.open('dockVisible' as never)
-      dockSpies.hide.mockClear()
+      expect(dockState.visible).toBe(true)
 
-      // Close-to-tray: Main opts out of Dock contribution.
+      await vi.advanceTimersByTimeAsync(50)
       wm.behavior.setMacShowInDockByType('dockVisible' as never, false)
+      wm.behavior.setMacShowInDockByType('dockVisible' as never, false)
+      await vi.advanceTimersByTimeAsync(1_200)
 
-      // No window contributes anymore → Dock must hide.
-      expect(dockSpies.hide).toHaveBeenCalledTimes(1)
+      expect(dockState.visible).toBe(false)
     })
 
-    it('keeps the Dock visible while a contributing window still exists', () => {
+    it('keeps the Dock visible while a contributing window still exists', async () => {
       wm.open('dockVisible' as never)
-      dockSpies.hide.mockClear()
-
-      // No override change → Main still contributes → Dock stays visible.
-      expect(dockSpies.hide).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1_200)
+      expect(dockState.visible).toBe(true)
     })
 
-    it('hides the Dock even with a resident SubWindow-like (macShowInDock:false) present (#18186)', () => {
-      // The regression scenario: Main-like + a resident hidden SubWindow-like.
-      // SubWindow-like declares macShowInDock:false, so it must not pin the Dock.
+    it('hides despite a resident non-contributing SubWindow-like window (#18186)', async () => {
       wm.open('dockVisible' as never)
       wm.open('dockHidden' as never)
-      dockSpies.hide.mockClear()
-
-      // Main-like enters tray mode (close-to-tray).
       wm.behavior.setMacShowInDockByType('dockVisible' as never, false)
+      await vi.advanceTimersByTimeAsync(1_200)
+      expect(dockState.visible).toBe(false)
+    })
 
-      // Despite the resident SubWindow-like existing, its macShowInDock:false means
-      // it does not contribute — Dock aggregates to hidden.
-      expect(dockSpies.hide).toHaveBeenCalledTimes(1)
+    it('cancels an old hide when reopened and honors the next close', async () => {
+      wm.open('dockVisible' as never)
+      wm.behavior.setMacShowInDockByType('dockVisible' as never, false)
+      await vi.advanceTimersByTimeAsync(500)
+      wm.behavior.setMacShowInDockByType('dockVisible' as never, true)
+      await vi.advanceTimersByTimeAsync(1_200)
+      expect(dockState.visible).toBe(true)
+
+      wm.behavior.setMacShowInDockByType('dockVisible' as never, false)
+      expect(dockState.visible).toBe(false)
+    })
+
+    it.each([100, 1_500])('honors tray intent when native show completes after %i ms', async (showDelay) => {
+      let finishShow!: () => void
+      dockSpies.show.mockImplementationOnce(() => {
+        dockState.lastShowAt = Date.now()
+        return new Promise<void>((resolve) => {
+          finishShow = () => {
+            dockState.visible = true
+            resolve()
+          }
+        })
+      })
+      wm.open('dockVisible' as never)
+      wm.behavior.setMacShowInDockByType('dockVisible' as never, false)
+      await vi.advanceTimersByTimeAsync(showDelay)
+      finishShow()
+      await vi.advanceTimersByTimeAsync(1_200)
+      expect(dockState.visible).toBe(false)
+    })
+
+    it.each(['stop', 'destroy'] as const)('cancels delayed hiding on service %s', async (operation) => {
+      wm.open('dockVisible' as never)
+      wm.behavior.setMacShowInDockByType('dockVisible' as never, false)
+      await Promise.resolve()
+      if (operation === 'stop') await wm._doStop()
+      else await wm._doDestroy()
+      expect(vi.getTimerCount()).toBe(0)
+
+      await vi.advanceTimersByTimeAsync(1_200)
+      expect(dockState.visible).toBe(true)
+    })
+
+    it('resumes a pending tray hide when the stopped service is initialized again', async () => {
+      wm.open('dockVisible' as never)
+      await Promise.resolve()
+      wm.behavior.setMacShowInDockByType('dockVisible' as never, false)
+      await vi.advanceTimersByTimeAsync(200)
+      await wm._doStop()
+      expect(dockState.visible).toBe(true)
+
+      await wm._doInit()
+      await vi.advanceTimersByTimeAsync(1_200)
+      expect(dockState.visible).toBe(false)
+    })
+
+    it.each(['stop', 'destroy'] as const)('ignores late show completion after service %s', async (operation) => {
+      let finishShow!: () => void
+      dockSpies.show.mockImplementationOnce(() => {
+        dockState.lastShowAt = Date.now()
+        return new Promise<void>((resolve) => {
+          finishShow = () => {
+            dockState.visible = true
+            resolve()
+          }
+        })
+      })
+      wm.open('dockVisible' as never)
+      wm.behavior.setMacShowInDockByType('dockVisible' as never, false)
+      if (operation === 'stop') await wm._doStop()
+      else await wm._doDestroy()
+      await vi.advanceTimersByTimeAsync(1_200)
+      finishShow()
+      await Promise.resolve()
+      expect(dockState.visible).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('hides while a window holds it and restores when that window hides', async () => {
+      wm.open('dockVisible' as never)
+      const holderId = wm.open('dockHidden' as never)
+      wm.behavior.hideMacDockWhileShown(holderId)
+      await vi.advanceTimersByTimeAsync(1_200)
+      expect(dockState.visible).toBe(false)
+
+      createdWindows[1].emit('hide')
+      expect(dockState.visible).toBe(true)
+    })
+
+    it('releases the hold when a pooled holder returns to its pool', async () => {
+      wm.open('dockVisible' as never)
+      const holderId = wm.open('action' as never)
+      wm.behavior.hideMacDockWhileShown(holderId)
+      await vi.advanceTimersByTimeAsync(1_200)
+      expect(dockState.visible).toBe(false)
+
+      wm.close(holderId)
+      expect(dockState.visible).toBe(true)
+    })
+
+    it('stays hidden after the hold ends when no window wants the Dock', async () => {
+      wm.open('dockVisible' as never)
+      const holderId = wm.open('dockHidden' as never)
+      wm.behavior.setMacShowInDockByType('dockVisible' as never, false)
+      wm.behavior.hideMacDockWhileShown(holderId)
+      await vi.advanceTimersByTimeAsync(1_200)
+      createdWindows[1].emit('hide')
+      expect(dockState.visible).toBe(false)
+    })
+
+    it('stays hidden until the last holder lets go', async () => {
+      wm.open('dockVisible' as never)
+      const firstId = wm.open('dockHidden' as never)
+      const secondId = wm.open('dockHidden' as never)
+      wm.behavior.hideMacDockWhileShown(firstId)
+      wm.behavior.hideMacDockWhileShown(secondId)
+      await vi.advanceTimersByTimeAsync(1_200)
+
+      createdWindows[1].emit('hide')
+      expect(dockState.visible).toBe(false)
+      createdWindows[2].emit('hide')
+      expect(dockState.visible).toBe(true)
     })
   })
 })

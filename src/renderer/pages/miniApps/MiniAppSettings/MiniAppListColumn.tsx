@@ -1,9 +1,10 @@
-import { Scrollbar, Sortable, Tooltip } from '@cherrystudio/ui'
-import MiniAppLogoAvatar from '@renderer/components/icons/MiniAppLogoAvatar'
-import type { MiniApp } from '@shared/data/types/miniApp'
 import { ArrowLeftToLine, ArrowRightToLine } from 'lucide-react'
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { ScrollArea, Sortable, Tooltip } from '@cherrystudio/ui'
+import MiniAppLogoAvatar from '@renderer/components/icons/MiniAppLogoAvatar'
+import type { MiniApp } from '@shared/data/types/miniApp'
 
 interface Props {
   title: string
@@ -41,7 +42,7 @@ const MiniAppListColumn: FC<Props> = ({ title, count, apps, onToggle, onReorder,
           {emptyText}
         </div>
       ) : (
-        <Scrollbar className="min-h-0 flex-1 overflow-x-hidden">
+        <ScrollArea viewportProps={{ className: 'overflow-x-hidden' }} className="min-h-0 flex-1">
           <Sortable
             items={apps}
             itemKey="appId"
@@ -53,7 +54,7 @@ const MiniAppListColumn: FC<Props> = ({ title, count, apps, onToggle, onReorder,
               return (
                 <Tooltip content={displayName} placement="left" fullWidthTrigger>
                   <div
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-0.5 transition-colors hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none"
+                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-0.5 transition-[color] hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none"
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
@@ -84,7 +85,7 @@ const MiniAppListColumn: FC<Props> = ({ title, count, apps, onToggle, onReorder,
               )
             }}
           />
-        </Scrollbar>
+        </ScrollArea>
       )}
     </div>
   )

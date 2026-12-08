@@ -1,10 +1,13 @@
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { Alert, Button } from '@cherrystudio/ui'
+import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import { ResourceDeleteConfirmDialog } from '@renderer/components/resourceCatalog/dialogs/delete'
 import { useResourceCatalogController } from '@renderer/hooks/resourceCatalog'
-import type { ResourceType } from '@renderer/types/resourceCatalog'
+import type { ResourceItem, ResourceType } from '@renderer/types/resourceCatalog'
 import { cn } from '@renderer/utils/style'
-import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import type { InstalledSkill } from '@shared/data/types/agent'
 
 import { ResourceGrid } from './ResourceGrid'
 
@@ -17,37 +20,58 @@ type ResourceCatalogViewType = Extract<ResourceType, 'assistant' | 'agent' | 'sk
 export type ResourceCatalogViewProps = {
   className?: string
   onOpenAssistantChat?: (assistantId: string) => void
+  onOpenAgentChat?: (agentId: string) => void
+  onOpenSkill?: (skill: InstalledSkill) => void
+  onLaunchSkill?: (skill: InstalledSkill) => Promise<void>
   resourceType: ResourceCatalogViewType
   toolbarLeading?: ReactNode
   /** `settings` swaps the full-bleed toolbar for a settings page header (title + add button + search row). */
   variant?: 'library' | 'settings'
   title?: ReactNode
   description?: ReactNode
+  headerActions?: ReactNode
+  toolbarFooter?: ReactNode
+  filterResource?: (resource: ResourceItem) => boolean
 }
 
 export function ResourceCatalogView({
   className,
   onOpenAssistantChat,
+  onOpenAgentChat,
+  onOpenSkill,
+  onLaunchSkill,
   resourceType,
   toolbarLeading,
   variant = 'library',
   title,
-  description
+  description,
+  headerActions,
+  toolbarFooter,
+  filterResource
 }: ResourceCatalogViewProps) {
   const { t } = useTranslation()
-  const { resourceError, refetch, gridProps, dialogs } = useResourceCatalogController(resourceType)
+  const { resourceError, refetch, gridProps, dialogs } = useResourceCatalogController(resourceType, {
+    onOpenSkill,
+    onLaunchSkill,
+    onConfirmArchiveAgentSessions: (agentName, action) => archiveAgentSessionsPopup.show({ agentName, t, action })
+  })
   const hasActiveDialog = Boolean(
-    dialogs.selectedSkill ||
-      dialogs.assistantImportOpen ||
-      (resourceType === 'assistant' && dialogs.assistantLibraryOpen) ||
-      dialogs.skillImportOpen ||
-      dialogs.skillMarketplaceOpen ||
-      (resourceType === 'skill' && dialogs.systemSkillOpen) ||
-      dialogs.createDialogOpen ||
-      dialogs.createDialogKind ||
-      dialogs.editDialogTarget
+    dialogs.assistantImportOpen ||
+    (resourceType === 'assistant' && dialogs.assistantExportOpen) ||
+    (resourceType === 'assistant' && dialogs.assistantLibraryOpen) ||
+    dialogs.skillImportOpen ||
+    dialogs.skillMarketplaceOpen ||
+    (resourceType === 'skill' && dialogs.systemSkillOpen) ||
+    dialogs.createDialogOpen ||
+    dialogs.createDialogKind ||
+    dialogs.editDialogTarget
   )
   const [dialogsActivated, setDialogsActivated] = useState(hasActiveDialog)
+  const visibleResources = useMemo(
+    () => (filterResource ? gridProps.resources.filter(filterResource) : gridProps.resources),
+    [filterResource, gridProps.resources]
+  )
+  const hasHiddenResources = Boolean(filterResource && gridProps.resources.length > 0 && visibleResources.length === 0)
 
   useEffect(() => {
     if (hasActiveDialog) setDialogsActivated(true)
@@ -64,7 +88,7 @@ export function ResourceCatalogView({
         {resourceError ? (
           <>
             {toolbarLeading ? (
-              <div className="flex h-(--navbar-height) shrink-0 items-center gap-2 border-border-subtle border-b px-2">
+              <div className="flex h-(--navbar-height) shrink-0 items-center gap-2 border-b border-border-subtle px-2">
                 <div className="flex shrink-0 items-center">{toolbarLeading}</div>
               </div>
             ) : null}
@@ -86,6 +110,10 @@ export function ResourceCatalogView({
         ) : (
           <ResourceGrid
             {...gridProps}
+            resources={visibleResources}
+            hasHiddenResources={hasHiddenResources}
+            headerActions={headerActions}
+            toolbarFooter={toolbarFooter}
             onOpenSystemSkills={resourceType === 'skill' ? gridProps.onOpenSystemSkills : undefined}
             toolbarLeading={toolbarLeading}
             variant={variant}
@@ -101,6 +129,7 @@ export function ResourceCatalogView({
           <ResourceCatalogDialogs
             dialogs={dialogs}
             onOpenAssistantChat={onOpenAssistantChat}
+            onOpenAgentChat={onOpenAgentChat}
             onRefetch={refetch}
             resourceType={resourceType}
           />

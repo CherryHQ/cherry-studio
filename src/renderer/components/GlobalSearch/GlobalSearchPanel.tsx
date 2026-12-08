@@ -1,3 +1,7 @@
+import { ChevronDown, Clock3, CornerDownLeft, Search, X } from 'lucide-react'
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Button,
   DropdownMenu,
@@ -10,6 +14,7 @@ import {
   KbdGroup,
   SegmentedControl
 } from '@cherrystudio/ui'
+import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { usePersistCache } from '@data/hooks/useCache'
 import { useInvalidateCache } from '@data/hooks/useDataApi'
@@ -33,9 +38,6 @@ import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import type { GlobalSearchRecentEntry } from '@shared/data/cache/cacheValueTypes'
-import { ChevronDown, Clock3, CornerDownLeft, Search, X } from 'lucide-react'
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import {
   areGlobalSearchRecentEntriesEqual,
@@ -49,10 +51,7 @@ import {
   type GlobalSearchPanelGroupFooter,
   sanitizeGlobalSearchRecentEntries
 } from './globalSearchGroups'
-import {
-  GlobalSearchMessagePreviewPanel,
-  type GlobalSearchMessagePreviewTarget
-} from './GlobalSearchMessagePreviewPanel'
+import type { GlobalSearchMessagePreviewTarget } from './GlobalSearchMessagePreviewPanel'
 import {
   GlobalMessageSearchGroupHeader,
   GlobalMessageSearchRow,
@@ -80,6 +79,13 @@ import {
   type GlobalSearchTimeFilter,
   useGlobalSearchPanelData
 } from './useGlobalSearchPanelData'
+import { GLOBAL_SEARCH_QUERY_DEBOUNCE_MS, useImeAwareDebouncedValue } from './useImeAwareDebouncedValue'
+
+const LazyGlobalSearchMessagePreviewPanel = lazy(() =>
+  import('./GlobalSearchMessagePreviewPanel').then((module) => ({
+    default: module.GlobalSearchMessagePreviewPanel
+  }))
+)
 
 type GlobalSearchPanelProps = {
   onClose: () => void
@@ -97,7 +103,7 @@ const SEARCH_SCOPE_CONTROL_CLASS_NAME =
   'h-7 shrink-0 border-border-subtle bg-muted/40 p-0.5 [&_[role=radio]]:h-6 [&_[role=radio]]:px-2 [&_[role=radio]]:text-xs [&_[role=radio]]:leading-none'
 const logger = loggerService.withContext('GlobalSearchPanel')
 const RECENT_ITEMS_REFRESH_THROTTLE_MS = 60 * 1000 // 1 minute throttle
-const recentRefreshHistory = new Map<string, number>()
+const recentRefreshCacheKey = (id: string) => `global-search:recent-refresh:${id}`
 const FILTER_LABEL_KEYS: Record<GlobalSearchFilter, string> = {
   all: 'globalSearch.filters.all',
   topic: 'globalSearch.filters.topic',
@@ -278,20 +284,20 @@ function TimeFilterDropdown({
         <Button
           type="button"
           variant="ghost"
-          className="h-7 gap-1.5 rounded-[8px] px-2 font-medium text-muted-foreground text-xs hover:bg-muted/50 hover:text-foreground"
+          className="h-7 gap-1.5 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground"
           aria-label={`${t(getTimeFilterAriaLabelKey(panelMode))}: ${t(getTimeFilterLabelKey(timeFilter))}`}>
           <Clock3 className="size-3.5" />
           <span>{t(getTimeFilterLabelKey(timeFilter))}</span>
           <ChevronDown className="size-3.5" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="z-[90] min-w-[132px] rounded-[10px] p-1">
+      <DropdownMenuContent align="start" className="z-[90] min-w-[132px]">
         <DropdownMenuRadioGroup value={timeFilter} onValueChange={(value) => onSelect(value as GlobalSearchTimeFilter)}>
           {TIME_FILTERS.map((filterOption) => (
             <DropdownMenuRadioItem
               key={filterOption}
               value={filterOption}
-              className="h-8 rounded-[7px] font-medium text-xs data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground">
+              className="h-8 rounded-[7px] text-xs font-medium data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground">
               {t(getTimeFilterLabelKey(filterOption))}
             </DropdownMenuRadioItem>
           ))}
@@ -312,7 +318,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const searchListRef = useRef<DynamicVirtualListRef>(null)
   const [query, setQuery] = useState('')
   const [panelMode, setPanelMode] = useState<GlobalSearchPanelMode>('search')
-  const deferredQuery = useDeferredValue(query.trim())
   const [filter, setFilter] = useState<GlobalSearchFilter>('all')
   const [timeFilter, setTimeFilter] = useState<GlobalSearchTimeFilter>('any')
   const [messageSourceFilter, setMessageSourceFilter] = useState<GlobalMessageSearchSourceFilter>('all')
@@ -322,6 +327,17 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const [expandedMessageParentIds, setExpandedMessageParentIds] = useState<ReadonlySet<string>>(() => new Set())
   const [messagePreviewTarget, setMessagePreviewTarget] = useState<GlobalSearchMessagePreviewTarget | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
+  const commitQueryValue = useCallback((rawValue: string) => {
+    const nextQuery = rawValue.trimStart()
+    setQuery(nextQuery)
+    setPanelMode((current) => (!nextQuery ? 'search' : current))
+    setMessagePreviewTarget(null)
+  }, [])
+  // Debounce the backend query, freezing it during IME composition;
+  // `useDeferredValue` stays downstream to schedule heavy result renders.
+  const { committedValue: debouncedQuery, compositionHandlers: searchInputCompositionHandlers } =
+    useImeAwareDebouncedValue(query.trim(), GLOBAL_SEARCH_QUERY_DEBOUNCE_MS, commitQueryValue)
+  const deferredQuery = useDeferredValue(debouncedQuery)
   const [recentItems, setRecentItems] = usePersistCache('ui.global_search.recent_items')
   const sanitizedRecentItems = useMemo(() => sanitizeGlobalSearchRecentEntries(recentItems ?? []), [recentItems])
   const [userName] = usePreference('app.user.name')
@@ -332,6 +348,8 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     hasQuery,
     isLoading,
     isLoadingMoreMessageResults,
+    isEntitySearchRefreshing,
+    isMessageSearchFetching,
     isMessageLoading,
     isMessageSearchMode,
     loadMoreMessageResults,
@@ -374,7 +392,10 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   }, [hasMoreMessageResults, messageVirtualGroups])
 
   useEffect(() => {
-    inputRef.current?.focus({ preventScroll: true })
+    const frameId = window.requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(frameId)
   }, [])
 
   useEffect(() => {
@@ -397,11 +418,9 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       return [entry]
     })
 
-    const now = Date.now()
     const due = refreshable.filter((entry) => {
       if (entry.title.trim() === '') return true
-      const lastRefresh = recentRefreshHistory.get(getGlobalSearchRecentEntryId(entry)) ?? 0
-      return now - lastRefresh > RECENT_ITEMS_REFRESH_THROTTLE_MS
+      return !cacheService.hasCasual(recentRefreshCacheKey(getGlobalSearchRecentEntryId(entry)))
     })
 
     if (due.length === 0) return
@@ -419,10 +438,10 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
           )
           const name = (fetched as { name?: string })?.name?.trim()
           if (name) {
-            recentRefreshHistory.set(refreshKey, Date.now())
+            cacheService.setCasual(recentRefreshCacheKey(refreshKey), true, RECENT_ITEMS_REFRESH_THROTTLE_MS)
             return { id: refreshKey, name }
           }
-          recentRefreshHistory.set(refreshKey, Date.now())
+          cacheService.setCasual(recentRefreshCacheKey(refreshKey), true, RECENT_ITEMS_REFRESH_THROTTLE_MS)
           return null
         } catch (error) {
           logger.warn('Failed to refresh recent title', { entryKind: entry.kind, id: refreshKey, error })
@@ -812,6 +831,18 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       }
 
       if (event.key === 'Enter') {
+        // Swallow Enter while the rendered results still belong to a previous
+        // query: while the queries misalign (DOM value, debounce, deferred lane),
+        // while the fetch for the aligned query is still in flight, or when that
+        // fetch failed (keepPreviousData leaves the stale list rendered); read
+        // the input's DOM value, as the state can lag it by a frame.
+        const inputValue = event.currentTarget.value.trim()
+        const resultsInFlight = isMessageSearchMode ? isMessageSearchFetching : isEntitySearchRefreshing
+        const resultsErrored = isMessageSearchMode ? messageError != null : error != null
+        if (inputValue !== debouncedQuery || debouncedQuery !== deferredQuery || resultsInFlight || resultsErrored) {
+          event.preventDefault()
+          return
+        }
         const item = keyboardItems.find((candidate) => candidate.id === activeItemId)
         if (!item) return
         event.preventDefault()
@@ -828,9 +859,15 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     },
     [
       activeItemId,
+      debouncedQuery,
+      deferredQuery,
+      error,
       handleLoadMoreMessageResults,
+      isEntitySearchRefreshing,
+      isMessageSearchFetching,
       isMessageSearchMode,
       keyboardItems,
+      messageError,
       moveActiveItem,
       onClose,
       openMessagePanelItem,
@@ -919,7 +956,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               return 44
             }}
             estimateGroupFooterSize={() => 48}
-            className="pt-2 pb-2"
+            contentProps={{ className: 'pt-2 pb-2' }}
             renderGroupHeader={(group) => <GlobalMessageSearchGroupHeader group={group} />}
             renderGroupFooter={() => {
               const active = activeItemId === GLOBAL_MESSAGE_SEARCH_LOAD_MORE_ITEM_ID
@@ -937,7 +974,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                     onMouseEnter={() => setActiveItemId(GLOBAL_MESSAGE_SEARCH_LOAD_MORE_ITEM_ID)}
                     onClick={handleLoadMoreMessageResults}
                     className={cn(
-                      'h-8 w-full rounded-[8px] font-medium text-xs hover:bg-muted/50 hover:text-foreground',
+                      'h-8 w-full rounded-[8px] text-xs font-medium hover:bg-muted/50 hover:text-foreground',
                       active ? 'bg-muted/60 text-accent-foreground' : 'text-muted-foreground'
                     )}>
                     {isLoadingMoreMessageResults
@@ -965,19 +1002,15 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     )
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 px-5 pt-4 pb-2">
         <div className="relative">
-          <Search className="-translate-y-1/2 pointer-events-none absolute top-1/2 left-4 size-5 text-muted-foreground" />
+          <Search className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-muted-foreground" />
           <Input
             ref={inputRef}
             value={query}
-            onChange={(event) => {
-              const nextQuery = event.target.value.trimStart()
-              setQuery(nextQuery)
-              setPanelMode((current) => (!nextQuery ? 'search' : current))
-              setMessagePreviewTarget(null)
-            }}
+            {...searchInputCompositionHandlers}
+            onChange={(event) => commitQueryValue(event.target.value)}
             onKeyDown={handleInputKeyDown}
             placeholder={t('globalSearch.placeholder')}
             aria-label={t('globalSearch.placeholder')}
@@ -1000,7 +1033,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                 setMessagePreviewTarget(null)
                 inputRef.current?.focus({ preventScroll: true })
               }}
-              className="-translate-y-1/2 absolute top-1/2 right-3 flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+              className="absolute top-1/2 right-3 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
               <X className="size-4" />
             </button>
           )}
@@ -1032,7 +1065,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                     aria-pressed={messageSourceFilter === filterOption}
                     onClick={() => handleMessageSourceFilterSelect(filterOption)}
                     className={cn(
-                      'h-7 rounded-[8px] px-2 font-medium text-muted-foreground text-xs hover:bg-muted/50 hover:text-foreground',
+                      'h-7 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground',
                       messageSourceFilter === filterOption && 'bg-muted text-foreground hover:bg-muted'
                     )}>
                     {t(getMessageSourceFilterLabelKey(filterOption))}
@@ -1051,7 +1084,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                     aria-pressed={filter === filterOption}
                     onClick={() => handleFilterSelect(filterOption)}
                     className={cn(
-                      'h-7 rounded-[8px] px-2 font-medium text-muted-foreground text-xs hover:bg-muted/50 hover:text-foreground',
+                      'h-7 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground',
                       filter === filterOption && 'bg-muted text-foreground hover:bg-muted'
                     )}>
                     {t(getFilterLabelKey(filterOption))}
@@ -1064,16 +1097,18 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         )}
       </div>
 
-      <div className={cn('min-h-0 flex-1', showSearchControls && 'border-border-subtle border-t')}>
+      <div className={cn('min-h-0 flex-1', showSearchControls && 'border-t border-border-subtle')}>
         {isMessageSearchMode ? (
           messagePreviewTarget ? (
-            <GlobalSearchMessagePreviewPanel
-              className="h-full min-w-0"
-              searchQuery={deferredQuery}
-              target={messagePreviewTarget}
-              onClose={() => setMessagePreviewTarget(null)}
-              onOpenMessage={openMessagePreviewMessage}
-            />
+            <Suspense fallback={null}>
+              <LazyGlobalSearchMessagePreviewPanel
+                className="h-full min-w-0"
+                searchQuery={deferredQuery}
+                target={messagePreviewTarget}
+                onClose={() => setMessagePreviewTarget(null)}
+                onOpenMessage={openMessagePreviewMessage}
+              />
+            </Suspense>
           ) : (
             messageResultsContent
           )
@@ -1097,7 +1132,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                 return 52
               }}
               estimateGroupFooterSize={() => 36}
-              className="pt-1 pb-2"
+              contentProps={{ className: 'pt-1 pb-2' }}
               renderGroupHeader={(group) => <GlobalSearchGroupHeader group={group} />}
               renderGroupFooter={(footer, group) => {
                 const footerId = getGlobalSearchFooterItemId(group.id, footer)
@@ -1149,7 +1184,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       </div>
 
       {showSearchControls && (
-        <div className="flex h-10 shrink-0 items-center gap-4 border-border-subtle border-t bg-background/95 px-5 text-muted-foreground text-xs">
+        <div className="flex h-10 shrink-0 items-center gap-4 border-t border-border-subtle px-5 text-xs text-muted-foreground">
           <KbdGroup>
             <Kbd className="bg-muted text-muted-foreground shadow-none">↑↓</Kbd>
             <span>{t('globalSearch.keyboard.select')}</span>
@@ -1166,16 +1201,14 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
           </KbdGroup>
         </div>
       )}
-      <ResourceEditDialogHost
-        target={editDialogTarget}
-        onOpenChange={(open) => {
-          if (!open) setEditDialogTarget(null)
-        }}
-      />
+      {editDialogTarget ? (
+        <ResourceEditDialogHost
+          target={editDialogTarget}
+          onOpenChange={(open) => {
+            if (!open) setEditDialogTarget(null)
+          }}
+        />
+      ) : null}
     </div>
   )
-}
-
-export const testOnlyClearRefreshHistory = () => {
-  recentRefreshHistory.clear()
 }

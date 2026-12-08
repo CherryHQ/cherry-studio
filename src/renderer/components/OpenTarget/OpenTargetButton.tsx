@@ -1,21 +1,23 @@
+import { ChevronDown, FolderOpen } from 'lucide-react'
+import { type ComponentProps, type ReactNode, useCallback } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Button,
   ButtonGroup,
-  MenuItem,
-  MenuList,
-  NormalTooltip,
-  Popover,
-  PopoverContent,
-  PopoverTrigger
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+  NormalTooltip
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePreferredExternalOpenTarget } from '@renderer/hooks/useExternalOpenTargets'
 import type { ExternalOpenTargetPathKind } from '@renderer/services/externalOpenTargetService'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import { ChevronDown, FolderOpen } from 'lucide-react'
-import { type ReactNode, useCallback, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { OpenTargetIcon } from './OpenTargetIcon'
 import { getOpenTargetBadge, getOpenTargetLabel } from './openTargetPresentation'
@@ -27,15 +29,31 @@ const SPLIT_BUTTON_CLASS = 'h-full rounded-none p-0'
 export interface OpenTargetButtonProps {
   targetPath: string
   pathKind: ExternalOpenTargetPathKind
-  menuTrigger?: ReactNode
+  primaryContent?: ReactNode
+  primaryShortcut?: ReactNode
+  primaryClassName?: string
+  menuClassName?: string
+  menuAction?: 'open' | 'select'
+  menuContentProps?: Pick<ComponentProps<typeof DropdownMenuContent>, 'className' | 'alignOffset'>
   tooltip?: string
   className?: string
 }
 
-export function OpenTargetButton({ targetPath, pathKind, menuTrigger, tooltip, className }: OpenTargetButtonProps) {
+export function OpenTargetButton({
+  targetPath,
+  pathKind,
+  primaryContent,
+  primaryShortcut,
+  primaryClassName,
+  menuClassName,
+  menuAction = 'open',
+  menuContentProps,
+  tooltip,
+  className
+}: OpenTargetButtonProps) {
   const { t } = useTranslation()
-  const [menuOpen, setMenuOpen] = useState(false)
-  const { targets, selectedTarget, openTarget } = usePreferredExternalOpenTarget(targetPath, pathKind)
+  const hasCustomPrimary = primaryContent !== undefined
+  const { targets, selectedTarget, openTarget, selectTarget } = usePreferredExternalOpenTarget(targetPath, pathKind)
 
   const handleOpen = useCallback(
     async (target = selectedTarget) => {
@@ -53,35 +71,38 @@ export function OpenTargetButton({ targetPath, pathKind, menuTrigger, tooltip, c
     ? t('common.open_in', { name: selectedTarget.name ?? getOpenTargetLabel(selectedTarget, t) })
     : t('agent.preview_pane.default_app')
   const primaryIcon = selectedTarget ? <OpenTargetIcon target={selectedTarget} /> : <FolderOpen size={16} />
-  const menu = (
-    <PopoverContent className="w-56 p-1" align={menuTrigger ? 'start' : 'end'}>
-      <MenuList>
-        {targets.map((target) => (
-          <MenuItem
-            key={target.id}
-            label={getOpenTargetLabel(target, t)}
-            icon={<OpenTargetIcon target={target} />}
-            suffix={getOpenTargetBadge(target, t)}
-            active={selectedTarget?.id === target.id}
-            onClick={() => {
-              setMenuOpen(false)
-              void handleOpen(target)
-            }}
-          />
-        ))}
-      </MenuList>
-    </PopoverContent>
-  )
-
-  if (menuTrigger) {
-    const trigger = <PopoverTrigger asChild>{menuTrigger}</PopoverTrigger>
-    return (
-      <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-        {tooltip ? <NormalTooltip content={tooltip}>{trigger}</NormalTooltip> : trigger}
-        {menu}
-      </Popover>
+  const menuItems = targets.map((target) => {
+    const label = getOpenTargetLabel(target, t)
+    const isSelected = selectedTarget?.id === target.id
+    const badge = getOpenTargetBadge(target, t)
+    const suffix = isSelected ? primaryShortcut : undefined
+    const content = (
+      <>
+        <OpenTargetIcon target={target} className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {(badge || suffix) && (
+          <span className="flex shrink-0 items-center">
+            {badge}
+            {suffix}
+          </span>
+        )}
+      </>
     )
-  }
+
+    return menuAction === 'select' ? (
+      <DropdownMenuRadioItem key={target.id} value={target.id} textValue={label} onSelect={() => selectTarget(target)}>
+        {content}
+      </DropdownMenuRadioItem>
+    ) : (
+      <DropdownMenuItem
+        key={target.id}
+        textValue={label}
+        className={cn(isSelected && 'font-medium')}
+        onSelect={() => void handleOpen(target)}>
+        {content}
+      </DropdownMenuItem>
+    )
+  })
 
   if (targets.length <= 1) {
     return (
@@ -89,43 +110,59 @@ export function OpenTargetButton({ targetPath, pathKind, menuTrigger, tooltip, c
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size={hasCustomPrimary ? 'sm' : 'icon-sm'}
           disabled={!selectedTarget}
-          className={cn(TOOLBAR_BUTTON_CLASS, className)}
-          aria-label={primaryLabel}
+          className={cn(hasCustomPrimary ? primaryClassName : TOOLBAR_BUTTON_CLASS, className)}
+          aria-label={hasCustomPrimary ? undefined : primaryLabel}
           onClick={() => void handleOpen()}>
-          {primaryIcon}
+          {primaryContent ?? primaryIcon}
         </Button>
       </NormalTooltip>
     )
   }
 
   return (
-    <ButtonGroup attached={false} className={cn(SPLIT_BUTTON_GROUP_CLASS, 'gap-0', className)}>
+    <ButtonGroup
+      attached={hasCustomPrimary}
+      className={cn(!hasCustomPrimary && SPLIT_BUTTON_GROUP_CLASS, 'gap-0', className)}>
       <NormalTooltip content={tooltip ?? primaryLabel} delayDuration={500}>
         <Button
           type="button"
-          className={cn('w-8 min-w-8', SPLIT_BUTTON_CLASS, TOOLBAR_BUTTON_CLASS)}
+          className={cn(
+            hasCustomPrimary ? primaryClassName : cn('w-8 min-w-8', SPLIT_BUTTON_CLASS, TOOLBAR_BUTTON_CLASS)
+          )}
           variant="ghost"
-          size="icon-sm"
-          aria-label={primaryLabel}
+          size={hasCustomPrimary ? 'sm' : 'icon-sm'}
+          aria-label={hasCustomPrimary ? undefined : primaryLabel}
           onClick={() => void handleOpen()}>
-          {primaryIcon}
+          {primaryContent ?? primaryIcon}
         </Button>
       </NormalTooltip>
-      <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-        <PopoverTrigger asChild>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
           <Button
             type="button"
-            className={cn('w-6 min-w-6', SPLIT_BUTTON_CLASS, TOOLBAR_BUTTON_CLASS)}
+            className={cn(
+              'w-6 min-w-6',
+              hasCustomPrimary ? menuClassName : cn(SPLIT_BUTTON_CLASS, TOOLBAR_BUTTON_CLASS)
+            )}
             variant="ghost"
             size="icon-sm"
             aria-label={t('common.more')}>
             <ChevronDown size={14} />
           </Button>
-        </PopoverTrigger>
-        {menu}
-      </Popover>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align={hasCustomPrimary ? 'start' : 'end'}
+          {...menuContentProps}
+          className={cn('w-56', menuContentProps?.className)}>
+          {menuAction === 'select' ? (
+            <DropdownMenuRadioGroup value={selectedTarget?.id}>{menuItems}</DropdownMenuRadioGroup>
+          ) : (
+            menuItems
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </ButtonGroup>
   )
 }

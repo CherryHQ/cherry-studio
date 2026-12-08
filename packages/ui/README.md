@@ -207,7 +207,58 @@ pnpm theme:check
 pnpm test
 ```
 
+### Headless Code Highlighting
+
+`@cherrystudio/ui/code-highlight` exposes language/theme metadata, a lazy Highlights runtime,
+synchronous document sessions, and a bounded asynchronous snapshot executor. It imports neither
+React nor application services; metadata access does not initialize WASM. Import this subpath
+instead of the component entry in workers and editor adapters.
+
+`createCodeHighlightPlugin({ execute, themes })` connects Streamdown to a snapshot executor.
+Standalone Markdown defaults to a shared local executor and GitHub light/dark themes. The app
+injects its renderer worker executor and viewer theme preferences. Adopted message editors use the same selected code palette; generic CodeMirror editors and standalone UI consumers retain their own themes.
+
+`@cherrystudio/ui/code-block` supplies the shared code-block language loader, semantic
+HighlightStyle, palette variables and incremental parser documents. CodeViewer range jobs
+and Tiptap decorations use it in the existing renderer worker; adopted message editors install the same syntax
+classes and palette. Snapshot/HTML/Markdown jobs use its bounded snapshot adapter as well. It does not construct EditorView or import application services.
+`readCodeBlockState` reads an already parsed editor range to preserve syntax on the first
+viewer paint; it returns `null` when that range is not parsed, without starting parsing.
+Grammar modules can still depend on CodeMirror runtime modules and are cached separately
+in the worker and renderer.
+
+### Mermaid Diagrams
+
+`@cherrystudio/ui/mermaid` renders Mermaid source with Merman (`@mermanjs/web-render`, Mermaid
+compiled from Rust to WASM). `renderMermaidSvg(source, { theme, diagramId })` loads the runtime once
+per realm on first use and measures labels with an `OffscreenCanvas`, so it runs on the page or in a
+Web Worker; the app runs it in a worker. A worker must load the theme's `fontFaces` first, which
+`renderMermaidSvg` does. It applies shared Cherry Studio colours through Mermaid's site configuration.
+The Markdown `withMermaid()` preset uses the same renderer for Streamdown.
+
+### Charts
+
+`@cherrystudio/ui/chart` draws bar, line and pie charts with ECharts, taking colours from the
+`--chart-*` theme variables and following theme changes. It is a separate entry so that the main
+component entry never loads ECharts; consumers usually load it lazily.
+
+### Generative UI
+
+`@cherrystudio/ui/gen-ui` renders a `render_ui` tool input as Cherry Studio components through
+json-render. `@cherrystudio/gen-ui-protocol` owns the catalog and reads the input leniently, so this
+entry only maps protocol elements to components and holds form values. Callers supply whether
+controls accept input, where a Button's message goes, and an optional draft. The Gen UI section of Storybook documents each catalog component, with controls
+generated from the protocol schema.
+
 ### Icon Generation
+
+Provider and Model logos are full-canvas tiles. Source SVGs own each brand's artwork scale and negative space;
+callers size the complete tile without adding another inset or enlarging its canvas. Neutral light backgrounds
+use `var(--icon-neutral-background, #FFFFFF)` so a host can provide a presentation surface without recoloring the
+mark. Fixed brand backgrounds remain part of the artwork. Mini-app launchpad tiles set this component-local
+variable to `--muted` in light mode and reset it in dark mode, preserving the icon's existing dark treatment.
+Monochrome marks use theme-specific foregrounds and backgrounds; fixed brand-color artwork retains its original
+palette. Generic action glyphs remain separate.
 
 Use the package command for all icon generation so ESLint fixes and the repository formatter run after the generated files are updated.
 
@@ -256,7 +307,7 @@ pnpm icons:generate --type=providers --force
 - `--only=<name[,name]>` limits Provider or Model component and Avatar generation to the listed names.
 - `--force` bypasses the SVG hash cache.
 
-Provider and Model generation runs the SVG component stage first and the Avatar plus lookup-artifact stage second. The `posticons:generate` lifecycle script fixes the generated icon files with ESLint, then runs the repository formatter once after both stages complete. Internal scripts under `scripts/` are still available for pipeline development, but normal usage should go through `pnpm icons:generate`.
+Provider and Model generation runs the SVG component stage first and the Avatar plus lookup-artifact stage second. The `posticons:generate` lifecycle script fixes the generated icon files with Oxlint, then runs the repository formatter once after both stages complete. Internal scripts under `scripts/` are still available for pipeline development, but normal usage should go through `pnpm icons:generate`.
 
 ## Package Surface
 
@@ -282,7 +333,7 @@ semantics and emits the corresponding public `data-ui` `part:*` tokens without r
 Existing renderer code, application tests, and custom themes that use `data-slot` continue to work; new selectors can
 use the generated semantic layer. The application-level token grammar, stability tiers, maintained anchors, and
 selector rules are defined by the
-[UI Semantic Contract](../../docs/references/components/ui-semantic-contract.md). Explicit roles and maintained `part:*` tokens
+[UI Semantic Contract](../../docs/dev/references/components/ui-semantic-contract.md). Explicit roles and maintained `part:*` tokens
 are public selectors; inferred roles are best-effort discovery coordinates.
 
 ## Directory Structure
@@ -307,7 +358,7 @@ icons/                  # Raw icon assets for code generation
 
 ## Naming Conventions
 
-All file and directory names under `packages/ui/` follow **kebab-case** (per shadcn CLI convention and project-wide rule §4.5 in [`../../docs/references/architecture/naming-conventions.md`](../../docs/references/architecture/naming-conventions.md)). This covers `primitives/`, `composites/`, `icons/`, `hooks/`, and `stories/` alike. Exported identifiers inside files remain `PascalCase` for components and `camelCase` for utilities and hooks.
+All file and directory names under `packages/ui/` follow **kebab-case** (per shadcn CLI convention and project-wide rule §4.5 in [`../../docs/dev/references/architecture/naming-conventions.md`](../../docs/dev/references/architecture/naming-conventions.md)). This covers `primitives/`, `composites/`, `icons/`, `hooks/`, and `stories/` alike. Exported identifiers inside files remain `PascalCase` for components and `camelCase` for utilities and hooks.
 
 Examples:
 
@@ -330,6 +381,26 @@ A button component with multiple variants and sizes.
 - `asChild`: render through Radix `Slot`
 - all standard React button props
 
+#### Icon colors
+
+[`Button`](./src/components/primitives/button.tsx) makes Lucide descendants without `lucide-custom` inherit the
+button text color through `[&_.lucide:not(.lucide-custom)]:text-current`. This selector can override a foreground
+utility placed directly on the icon.
+
+For an intentionally different icon color, put **both** `lucide-custom` and the semantic foreground utility on the
+icon. For the built-in loading spinner, pass both through `loadingIconClassName`:
+
+```tsx
+<Button variant="outline" loading={loading} loadingIconClassName="lucide-custom text-muted-foreground">
+  <Play className="lucide-custom size-3.5 text-muted-foreground" />
+  {label}
+</Button>
+```
+
+Use the same classes for conditional replacement icons and custom `loadingIcon` elements. Leave the marker off
+when the icon should inherit the button variant's text color, such as a primary or destructive action. Avoid
+hard-coded colors, `!important`, or page-level SVG overrides to bypass this contract.
+
 ### Input
 
 The Shadcn-compatible native input primitive.
@@ -345,10 +416,6 @@ The Shadcn-compatible native input primitive.
 ### useDndReorder
 
 Keeps drag reordering correct when the rendered list is a filtered subset of the source list.
-
-### useDndState
-
-Reads the active and hovered identifiers from the current dnd-kit context.
 
 ## Utilities
 
@@ -371,3 +438,25 @@ Delay for imperative Dialog hosts before unmounting: 200 ms.
 ## License
 
 MIT
+
+## ScrollArea spacing contract
+
+`ScrollArea.className` owns the scroll region's dimensions and boundary. `viewportProps` owns
+scroll events, focus, and viewport behavior. Neither carries content padding; put that spacing
+in `contentProps.className`. The scrollbar stays anchored to the root, independently of the
+content inset. Internal scrollbar track spacing is part of the primitive and remains unchanged.
+
+```tsx
+<ScrollArea
+  className="max-h-60"
+  viewportProps={{ className: 'overflow-x-hidden', tabIndex: 0 }}
+  contentProps={{ className: 'pl-5 pr-3' }}>
+  {children}
+</ScrollArea>
+```
+
+An ancestor with padding still insets the whole scroll region. For edge-aligned nested lists,
+keep the group full width, pad its heading and content separately, and reserve a separate lane
+for the outer scrollbar when both tracks can be visible. Preserve native scroll chaining.
+The `cherry-scroll-area/no-container-padding` Oxlint rule checks explicit consumer padding;
+it cannot decide whether an ancestor's inset is intentional or verify rendered geometry.

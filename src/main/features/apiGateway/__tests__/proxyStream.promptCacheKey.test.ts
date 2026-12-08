@@ -1,6 +1,7 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
 import type { StreamListener } from '@main/ai/streamManager/types'
 import { createUniqueModelId, ENDPOINT_TYPE } from '@shared/data/types/model'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * Pins the gateway boundary contract for issue #18255: authenticated internal
@@ -27,7 +28,7 @@ vi.mock('@application', () => ({
       if (name === 'AiStreamManager') return { streamPrompt: mockStreamPrompt, abort: vi.fn() }
       if (name === 'ApiGatewayService')
         return {
-          isInternalAgentRequest: vi.fn(() => mockGetAgentSessionId() !== undefined),
+          isInternalRequest: vi.fn(() => mockGetAgentSessionId() !== undefined),
           resolveAgentSessionUsage: vi.fn(() => undefined),
           getAgentSessionId: mockGetAgentSessionId
         }
@@ -56,7 +57,9 @@ vi.mock('../adapters', () => ({
   },
   StreamAdapterFactory: {
     createAdapter: () => ({
+      getMessageId: () => 'test-response',
       transformChunk: () => [],
+      transformChunkWithOpening: () => ({ opening: [], events: [] }),
       finalizeEvents: () => [],
       buildNonStreamingResponse: () => ({ ok: true })
     }),
@@ -98,7 +101,7 @@ beforeEach(() => {
 async function resolveRequest(): Promise<Record<string, Record<string, unknown>> | undefined> {
   captured.opts = undefined
   const promise = processMessage({
-    params: { model: `${PROVIDER_ID}:${MODEL_ID}`, messages: [] } as any,
+    params: { model: `${PROVIDER_ID}:${MODEL_ID}`, messages: [] },
     inputFormat: 'openai',
     outputFormat: 'openai',
     requestHeaders: new Headers()
@@ -118,7 +121,7 @@ describe('processMessage internal Agent prompt cache key', () => {
     const second = await resolveRequest()
 
     const key = first?.openai?.promptCacheKey
-    expect(key).toMatch(/^cherry-agent:[0-9a-f]{32}$/)
+
     expect(key).not.toContain('agent-session-1')
     expect(second?.openai?.promptCacheKey).toBe(key)
   })

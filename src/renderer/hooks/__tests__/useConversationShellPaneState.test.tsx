@@ -6,28 +6,23 @@ import { useConversationShellPaneState } from '../useConversationShellPaneState'
 import { WindowFrameContext } from '../useWindowFrame'
 
 interface HarnessProps {
-  isMessageOnlyView?: boolean
   persistedPaneOpen?: boolean
 }
 
 function renderPaneState({
   initialProps = {},
   setPersistedPaneOpen = vi.fn(),
-  onManualPaneOpen,
   windowFrame
 }: {
   initialProps?: HarnessProps
-  setPersistedPaneOpen?: ReturnType<typeof vi.fn>
-  onManualPaneOpen?: () => void
+  setPersistedPaneOpen?: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   windowFrame?: 'window'
 } = {}) {
   const rendered = renderHook(
-    ({ isMessageOnlyView = false, persistedPaneOpen = true }: HarnessProps) =>
+    ({ persistedPaneOpen = true }: HarnessProps) =>
       useConversationShellPaneState({
-        isMessageOnlyView,
         persistedPaneOpen,
-        setPersistedPaneOpen,
-        onManualPaneOpen
+        setPersistedPaneOpen
       }),
     {
       initialProps,
@@ -72,22 +67,6 @@ describe('useConversationShellPaneState', () => {
     expect(setPersistedPaneOpen).not.toHaveBeenCalled()
   })
 
-  it('forces the pane closed and disables toggling in message-only view', () => {
-    const onManualPaneOpen = vi.fn()
-    const { result, setPersistedPaneOpen } = renderPaneState({
-      initialProps: { isMessageOnlyView: true, persistedPaneOpen: true },
-      onManualPaneOpen
-    })
-
-    expect(result.current.shellPaneOpen).toBe(false)
-
-    act(() => result.current.toggleShellPane())
-    expect(result.current.shellPaneOpen).toBe(false)
-    expect(result.current.paneManualToggle).toBeUndefined()
-    expect(setPersistedPaneOpen).not.toHaveBeenCalled()
-    expect(onManualPaneOpen).not.toHaveBeenCalled()
-  })
-
   it('closes on auto-collapse without touching the preference and reopens on the next explicit open', () => {
     const { result, setPersistedPaneOpen } = renderPaneState()
 
@@ -99,25 +78,21 @@ describe('useConversationShellPaneState', () => {
     expect(result.current.shellPaneOpen).toBe(true)
   })
 
-  it('bumps the manual signal in both directions and reports manual opens', () => {
-    const onManualPaneOpen = vi.fn()
-    const { result, rerender, setPersistedPaneOpen } = renderPaneState({ onManualPaneOpen })
+  it('bumps the manual signal in both directions', () => {
+    const { result, rerender, setPersistedPaneOpen } = renderPaneState()
 
     act(() => result.current.toggleShellPane())
     expect(result.current.paneManualToggle).toEqual({ seq: 1, open: false })
     expect(setPersistedPaneOpen).toHaveBeenLastCalledWith(false)
-    expect(onManualPaneOpen).not.toHaveBeenCalled()
 
     rerender({ persistedPaneOpen: false })
     act(() => result.current.toggleShellPane())
     expect(result.current.paneManualToggle).toEqual({ seq: 2, open: true })
     expect(setPersistedPaneOpen).toHaveBeenLastCalledWith(true)
-    expect(onManualPaneOpen).toHaveBeenCalledTimes(1)
   })
 
   it('treats a toggle while auto-collapsed as a manual reopen', () => {
-    const onManualPaneOpen = vi.fn()
-    const { result } = renderPaneState({ onManualPaneOpen })
+    const { result } = renderPaneState()
 
     act(() => result.current.handlePaneAutoCollapseChange(true))
     expect(result.current.shellPaneOpen).toBe(false)
@@ -125,7 +100,6 @@ describe('useConversationShellPaneState', () => {
     act(() => result.current.toggleShellPane())
     expect(result.current.shellPaneOpen).toBe(true)
     expect(result.current.paneManualToggle).toEqual({ seq: 1, open: true })
-    expect(onManualPaneOpen).toHaveBeenCalledTimes(1)
   })
 
   it('emits the manual signal from setShellPaneOpenManually for direct collapse controls', () => {

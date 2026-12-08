@@ -1,9 +1,11 @@
 import '@testing-library/jest-dom/vitest'
-
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ipcApi } from '@renderer/ipc'
+import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 
 const onboardingModule = vi.hoisted(() => ({ evaluations: 0 }))
 
@@ -40,6 +42,8 @@ vi.mock('../hooks/useTopicNamingErrorNotification', () => ({ useTopicNamingError
 vi.mock('../hooks/useAppUpdateHandler', () => ({ useAppUpdateHandler: () => {} }))
 vi.mock('@renderer/components/PopupHost', () => ({ PopupHost: () => null }))
 vi.mock('@renderer/components/ToastHost', () => ({ default: () => null }))
+// Recovery has its own integration tests; this shell harness intentionally omits its providers.
+vi.mock('@renderer/windows/WindowFileEditRecovery', () => ({ WindowFileEditRecovery: () => null }))
 vi.mock('@renderer/components/ThemeProvider', () => ({
   ThemeProvider: () => {
     throw new Error('theme provider boom')
@@ -48,10 +52,21 @@ vi.mock('@renderer/components/ThemeProvider', () => ({
 
 import MainApp, { MainWindowContent } from '../MainApp'
 
+beforeEach(() => {
+  vi.spyOn(ipcApi, 'request').mockResolvedValue(undefined)
+})
+
+afterEach(() => vi.restoreAllMocks())
+
 function appendBootSpinner() {
   const spinner = document.createElement('div')
   spinner.id = 'spinner'
   document.body.appendChild(spinner)
+}
+
+function appShortcut(resourceId: string) {
+  const target: SidebarShortcutTarget = { kind: 'resource', locator: { providerId: 'core.app', resourceId } }
+  return { type: 'shortcut' as const, id: createSidebarShortcutId(target), target }
 }
 
 describe('MainWindowContent', () => {
@@ -84,45 +99,47 @@ describe('MainWindowContent', () => {
 
     render(<MainWindowContent />)
 
+    expect(document.getElementById('spinner')).toBeInTheDocument()
+    expect(ipcApi.request).not.toHaveBeenCalledWith('window.main.report_startup_state', 'mounted')
     expect(await screen.findByTestId('onboarding-page')).toBeInTheDocument()
+    expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'mounted')
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'painted'))
     expect(onboardingModule.evaluations).toBe(1)
     expect(screen.queryByTestId('app-shell')).not.toBeInTheDocument()
     expect(screen.queryByTestId('privacy-policy-gate')).not.toBeInTheDocument()
     expect(document.getElementById('spinner')).toBeNull()
   })
 
+  it('presents the first application screen even when the HTML Logo is absent', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('app.onboarding.provider_setup.status', 'completed')
+    render(<MainWindowContent />)
+
+    expect(screen.getByTestId('app-shell')).toBeInTheDocument()
+    expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'mounted')
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'painted'))
+  })
+
   it('passes the first visible sidebar app as the startup landing tab', () => {
     MockUsePreferenceUtils.setPreferenceValue('app.onboarding.provider_setup.status', 'completed')
-    MockUsePreferenceUtils.setPreferenceValue('ui.sidebar.favorites', [
-      { type: 'app', id: 'agents' },
-      { type: 'app', id: 'translate' }
-    ])
+    MockUsePreferenceUtils.setPreferenceValue('ui.sidebar_shortcut', [appShortcut('agents'), appShortcut('translate')])
     MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_provider', 'zhipu')
 
     render(<MainWindowContent />)
 
     expect(tabsProviderMock.lastInitialDefaultTab).toMatchObject({ url: '/app/agents' })
   })
-
-  it('falls back to launchpad when no sidebar app is visible', () => {
-    MockUsePreferenceUtils.setPreferenceValue('app.onboarding.provider_setup.status', 'completed')
-    MockUsePreferenceUtils.setPreferenceValue('ui.sidebar.favorites', [])
-    MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_provider', 'zhipu')
-
-    render(<MainWindowContent />)
-
-    expect(tabsProviderMock.lastInitialDefaultTab).toMatchObject({ url: '/app/launchpad' })
-  })
 })
 
 describe('MainApp top-level error boundary', () => {
-  it('shows the window fatal fallback instead of a white screen when a provider throws', () => {
+  it('shows the window fatal fallback instead of a white screen when a provider throws', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     appendBootSpinner()
 
     render(<MainApp />)
 
     expect(screen.getByRole('alert')).toHaveTextContent('theme provider boom')
+    expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'mounted')
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'painted'))
     expect(document.getElementById('spinner')).toBeNull()
     consoleError.mockRestore()
   })

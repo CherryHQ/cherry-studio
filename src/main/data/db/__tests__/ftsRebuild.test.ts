@@ -1,12 +1,13 @@
+import { insertAgentSessionMessages, setupTestDatabase, withRoot, seedSessionRoot } from '@test-helpers/db'
+import type Database from 'better-sqlite3'
+import { isNull } from 'drizzle-orm'
+import { describe, expect, it } from 'vitest'
+
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { AGENT_SESSION_MESSAGE_FTS_STATEMENTS, agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { MESSAGE_FTS_STATEMENTS, messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
-import { setupTestDatabase, withRoot } from '@test-helpers/db'
-import type Database from 'better-sqlite3'
-import { isNull } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
 
 /**
  * Regression guard for the FTS5-rowid-reshuffle bug.
@@ -135,8 +136,9 @@ describe('FTS5 rowid-reshuffle resistance (fts_rowid keying)', () => {
     await dbh.db
       .insert(agentSessionTable)
       .values({ id: 'sess-1', name: 'Session', workspaceId: 'ws-1', orderKey: 'a0' })
-    await dbh.db.insert(agentSessionMessageTable).values([
+    insertAgentSessionMessages(dbh.db, [
       {
+        parentId: seedSessionRoot(dbh.db, 'sess-1'),
         id: 'a1',
         sessionId: 'sess-1',
         role: 'user',
@@ -146,6 +148,7 @@ describe('FTS5 rowid-reshuffle resistance (fts_rowid keying)', () => {
         updatedAt: 10
       },
       {
+        parentId: seedSessionRoot(dbh.db, 'sess-1'),
         id: 'a2',
         sessionId: 'sess-1',
         role: 'assistant',
@@ -155,6 +158,7 @@ describe('FTS5 rowid-reshuffle resistance (fts_rowid keying)', () => {
         updatedAt: 20
       },
       {
+        parentId: seedSessionRoot(dbh.db, 'sess-1'),
         id: 'a3',
         sessionId: 'sess-1',
         role: 'assistant',
@@ -164,6 +168,7 @@ describe('FTS5 rowid-reshuffle resistance (fts_rowid keying)', () => {
         updatedAt: 30
       },
       {
+        parentId: seedSessionRoot(dbh.db, 'sess-1'),
         id: 'a4',
         sessionId: 'sess-1',
         role: 'assistant',

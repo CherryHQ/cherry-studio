@@ -1,3 +1,10 @@
+import { CircleXIcon, ExternalLink } from 'lucide-react'
+import type React from 'react'
+import type { FC } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import type { FallbackProps } from '@cherrystudio/ui'
 import { Alert, Badge, Button, Switch, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
@@ -9,19 +16,12 @@ import { getMcpTypeLabelKey } from '@renderer/i18n/label'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import { formatMcpError } from '@renderer/utils/error'
+import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import { CircleXIcon, ExternalLink } from 'lucide-react'
-import type React from 'react'
-import type { FC } from 'react'
-import { useCallback, useEffect, useState } from 'react'
-import type { FallbackProps } from 'react-error-boundary'
-import { useTranslation } from 'react-i18next'
 
-import { isQVerisApiKeyMissing, QVerisApiKeyGuide } from './QVerisApiKeyGuide'
 import { useMcpServerTrust } from './useMcpServerTrust'
 
 const logger = loggerService.withContext('McpServerCard')
@@ -42,11 +42,11 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
   const { ensureServerTrusted } = useMcpServerTrust(updateServerBody)
   const { t } = useTranslation()
 
-  // Fetch version for active servers
-  const fetchServerVersion = useCallback(async (s: McpServer) => {
+  // The list only reads existing connections; connecting here would start OAuth for every card.
+  const fetchServerVersion = useCallback(async (s: McpServer, connect = false) => {
     if (!s.isActive) return
     try {
-      const v = await ipcApi.request('mcp.server.get_version', { serverId: s.id })
+      const v = await ipcApi.request('mcp.server.get_version', { serverId: s.id, connect })
       setVersion(v)
     } catch {
       setVersion(null)
@@ -60,19 +60,10 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
       setVersion(null)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [server.isActive, server.id, fetchServerVersion])
+  }, [server.isActive, server.id, runtimeStatus.state, fetchServerVersion])
 
   const handleToggleActive = useCallback(
     async (active: boolean) => {
-      if (active && isQVerisApiKeyMissing(server)) {
-        void popup.error({
-          title: t('settings.mcp.startError'),
-          content: <QVerisApiKeyGuide />,
-          centered: true
-        })
-        return
-      }
-
       let serverForUpdate = server
       if (active) {
         const trustedServer = await ensureServerTrusted(server)
@@ -86,14 +77,10 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
         if (active) {
           await updateMcpServer({ body: { isActive: true } })
           try {
-            await fetchServerVersion({ ...serverForUpdate, isActive: true })
+            await fetchServerVersion({ ...serverForUpdate, isActive: true }, true)
             await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
           } catch (error: any) {
-            void popup.error({
-              title: t('settings.mcp.startError'),
-              content: formatMcpError(error),
-              centered: true
-            })
+            toast.errorFromException(error, { category: 'mcp', mcpServer: server })
           }
         } else {
           await updateMcpServer({ body: { isActive: false } })
@@ -101,16 +88,12 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
           setVersion(null)
         }
       } catch (error: any) {
-        void popup.error({
-          title: active ? t('settings.mcp.startError') : t('settings.mcp.updateError'),
-          content: formatMcpError(error),
-          centered: true
-        })
+        toast.errorFromException(error, { category: 'mcp', mcpServer: server })
       } finally {
         setLoading(false)
       }
     },
-    [server, ensureServerTrusted, fetchServerVersion, updateMcpServer, t]
+    [server, ensureServerTrusted, fetchServerVersion, updateMcpServer]
   )
 
   const handleDelete = useCallback(async () => {
@@ -134,7 +117,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
       event.stopPropagation()
 
       if (server.providerUrl) {
-        window.open(server.providerUrl, '_blank')
+        void openExternalWebsite(server.providerUrl)
       }
     },
     [server.providerUrl]
@@ -200,7 +183,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
           showIcon
           type="error"
           style={{ height: 125, alignItems: 'flex-start', padding: 12, borderRadius: 'var(--radius-lg)' }}
-          description={<div className="line-clamp-3 text-error text-xs leading-5">{errorDetails}</div>}
+          description={<div className="line-clamp-3 text-xs leading-5 text-error">{errorDetails}</div>}
           onClick={onClickDetails}
           action={
             <div className="flex items-center gap-1">
@@ -251,8 +234,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
               variant="ghost"
               size="icon-sm"
               className="size-7 rounded-md text-muted-foreground shadow-none hover:text-foreground"
-              onClick={handleOpenUrl}
-              data-no-dnd>
+              onClick={handleOpenUrl}>
               <ExternalLink size={13} />
             </Button>
           )}
@@ -264,9 +246,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
             key={server.id}
             disabled={isLoading}
             size="xs"
-            className="shadow-none data-[state=checked]:bg-success"
             onCheckedChange={handleToggleActive}
-            data-no-dnd
           />
         </ToolbarWrapper>
       </CardContainer>
@@ -277,7 +257,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 const CardContainer = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
   <div
     className={cn(
-      'flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 border-border-subtle border-b px-0 py-1.5 text-sm transition-colors',
+      'flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 border-b border-border-subtle px-0 py-1.5 text-sm transition-colors',
       className
     )}
     {...props}
@@ -299,7 +279,7 @@ const ServerLogo = ({ className, ...props }: React.ComponentPropsWithoutRef<'img
 const MutedCell = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
   <div
     className={cn(
-      'hidden w-16 shrink-0 truncate text-right text-muted-foreground text-sm tabular-nums min-[1180px]:block',
+      'hidden w-16 shrink-0 truncate text-right text-sm text-muted-foreground tabular-nums min-[1180px]:block',
       className
     )}
     {...props}

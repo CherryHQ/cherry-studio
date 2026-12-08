@@ -1,84 +1,86 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
+import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
+
+export type { ErrorCategory } from '@shared/utils/errorCategory'
 
 export interface ErrorClassification {
-  category:
-    | 'auth'
-    | 'permission'
-    | 'region'
-    | 'model'
-    | 'quota'
-    | 'rate_limit'
-    | 'context_length'
-    | 'payload'
-    | 'network'
-    | 'proxy'
-    | 'stream'
-    | 'content'
-    | 'server'
-    | 'deprecated'
-    | 'knowledge'
-    | 'ocr'
-    | 'mcp'
-    | 'parse'
-    | 'unknown'
+  category: ErrorCategory
   i18nKey: string
   navTarget: string | null
 }
 
-export function isQuotaErrorMessage(message: string): boolean {
-  const msg = message.toLowerCase()
-
-  return (
-    msg.includes('quota') ||
-    msg.includes('insufficient_balance') ||
-    msg.includes('insufficient balance') ||
-    msg.includes('insufficient_credit') ||
-    msg.includes('insufficient credit') ||
-    msg.includes('billing') ||
-    msg.includes('payment')
-  )
+/** Claude Code process exit surfaced by the main process; see `processExitDiagnostics`. */
+export interface ClaudeCodeExitInfo {
+  category: ErrorCategory
+  reference: string
+  exitCode?: number
+  exitSignal?: string
 }
 
-export function isMcpErrorMessage(message: string): boolean {
-  const msg = message.toLowerCase()
+const PROVIDER_SETTINGS_CATEGORIES: ReadonlySet<ErrorCategory> = new Set<ErrorCategory>([
+  'auth',
+  'bad_request',
+  'permission',
+  'model',
+  'quota',
+  'rate_limit',
+  'deprecated'
+])
 
-  return (
-    msg.includes('mcp server') ||
-    msg.includes('mcp connection') ||
-    msg.includes('mcp error') ||
-    msg.includes('mcp timeout') ||
-    msg.includes('mcp transport') ||
-    msg.includes('mcp client') ||
-    msg.startsWith('mcp:') ||
-    msg.startsWith('[mcp]') ||
-    msg.includes('mcp_')
-  )
-}
-
-export function isProxyErrorMessage(message: string): boolean {
-  const msg = message.toLowerCase()
-  // Underscore→space would split ERR_MANDATORY_PROXY_* into "err mandatory proxy".
-  if (/\berr(?:_[a-z0-9]+)*_proxy(?:_[a-z0-9]+)*\b/.test(msg)) {
-    return true
+function navTargetFor(category: ErrorCategory, providerSuffix: string): string | null {
+  if (PROVIDER_SETTINGS_CATEGORIES.has(category)) return `/settings/provider${providerSuffix}`
+  switch (category) {
+    case 'region':
+    case 'network':
+    case 'proxy':
+      return '/settings/general'
+    case 'mcp':
+      return '/settings/mcp/servers'
+    case 'knowledge':
+      return '/app/knowledge'
+    default:
+      return null
   }
-
-  const normalized = msg.replace(/_/g, ' ')
-
-  return (
-    normalized.includes('err proxy') ||
-    normalized.includes('proxy connection') ||
-    normalized.includes('proxy response') ||
-    normalized.includes('proxy error') ||
-    normalized.includes('proxy refused') ||
-    normalized.includes('proxy rejected') ||
-    normalized.includes('connection to proxies')
-  )
 }
 
 /**
- * Errors nested inside a serialized AI SDK wrapper. `serializeError` drops non-enumerable
- * `message`/`stack` from them, so they are partial — only shape-tolerant readers may use them.
+ * The category the main process already derived from the subprocess's stderr. The renderer
+ * cannot re-derive it: the message crossing IPC is sanitized down to the exit status.
+ */
+export function getClaudeCodeExitCategory(error?: SerializedError): ErrorCategory | undefined {
+  const category = (error as Record<string, unknown> | undefined)?.claudeCodeExitCategory
+  return isErrorCategory(category) ? category : undefined
+}
+
+/** Display payload for a Claude Code exit; absent unless the reference that logs it survived. */
+export function getClaudeCodeExitInfo(error?: SerializedError): ClaudeCodeExitInfo | undefined {
+  const category = getClaudeCodeExitCategory(error)
+  const errorBag = error as Record<string, unknown> | undefined
+  const reference = errorBag?.diagnosticReference
+  if (!category || typeof reference !== 'string' || !reference) return undefined
+
+  return {
+    category,
+    reference,
+    ...(typeof errorBag?.processExitCode === 'number' ? { exitCode: errorBag.processExitCode } : {}),
+    ...(typeof errorBag?.processExitSignal === 'string' ? { exitSignal: errorBag.processExitSignal } : {})
+  }
+}
+
+export function isUnattributedClaudeCodeExit(error?: SerializedError): boolean {
+  const exit = getClaudeCodeExitInfo(error)
+  if (!exit || exit.category !== 'unknown' || !exit.reference.trim()) return false
+
+  if (exit.exitCode !== undefined) return Number.isSafeInteger(exit.exitCode) && exit.exitCode !== 0
+  return error?.processExitCode == null && !!exit.exitSignal?.trim()
+}
+
+/**
+ * Errors nested inside a serialized AI SDK wrapper may be partial. Readers tolerate absent
+ * `message`/`stack` while preserving normalized provider facts when present.
  */
 function unwrapNestedErrors(error: SerializedError): SerializedError[] {
   const nested = isSerializedAiSdkRetryError(error)
@@ -93,235 +95,251 @@ function unwrapNestedErrors(error: SerializedError): SerializedError[] {
   )
 }
 
-export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
-  if (!error) {
-    return { category: 'unknown', i18nKey: 'error.diagnosis.unknown', navTarget: null }
+/** `statusCode` or `status`, numeric or a numeric string. Unparseable values count as absent. */
+function readStructuredStatus(value: unknown): number | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const status = record.statusCode ?? record.status
+  const parsed = typeof status === 'number' ? status : typeof status === 'string' ? parseInt(status, 10) : undefined
+  return typeof parsed === 'number' && !Number.isNaN(parsed) ? parsed : undefined
+}
+
+/**
+ * The model / provider ids from a locally raised resolution failure ("Cannot resolve modelId…",
+ * "Model with id '…' not found", or "Provider with id '…' not found"). Main rejects those before
+ * any provider call, so the ids are the only layer detail the user can act on — a provider 404
+ * body already names the model in its own text. Null for anything else.
+ */
+export function getLocalModelResolutionFailure(
+  error?: SerializedError
+): { providerId?: string; modelId?: string } | null {
+  const message = typeof error?.message === 'string' ? error.message : ''
+  const status = error ? getErrorHttpStatus(error) : undefined
+  if (
+    error?.name === 'AI_APICallError' ||
+    (error && isSerializedAiSdkRetryError(error)) ||
+    (status !== undefined && !(error?.name === 'DataApiError' && status === 404))
+  ) {
+    return null
   }
+
+  // AiService cannot supply an identifier when neither the request nor assistant has a model.
+  // Keep the local failure recognizable without treating the word "not" as a model ID.
+  if (/^Cannot resolve (?:providerId|modelId): not in request and assistant has no model$/.test(message)) {
+    return {}
+  }
+
+  // Format 1: "Cannot resolve modelId: <id>" or "Cannot resolve providerId: <id>"
+  if (/^Cannot resolve (?:providerId|modelId)/.test(message)) {
+    const prefixMatch = /^Cannot resolve (?:providerId|modelId):\s*([^,\s]+)/.exec(message)
+    if (prefixMatch) {
+      return { modelId: prefixMatch[1] }
+    }
+
+    // Format 2: "Cannot resolve modelId="..."" or "Cannot resolve providerId="..."" (quoted)
+    const providerId = /providerId="([^"]+)"/.exec(message)?.[1]
+    const modelId = /modelId="([^"]+)"/.exec(message)?.[1]
+    if (modelId) return { providerId, modelId }
+
+    // Format 3: "[model1,model2,model3]" list format
+    const list = /\[([^\]]*)\]/.exec(message)
+    if (list) {
+      const m = list[1]
+        .split(',')
+        .map((id) => id.trim())
+        .find(Boolean)
+      return m ? { modelId: m } : null
+    }
+
+    return null
+  }
+
+  // Format 4: "Provider with id 'provider' not found" (DataApiErrorFactory.notFound)
+  const providerIdMatch = /^Provider with id '(.+)' not found$/s.exec(message)
+  if (providerIdMatch) return { providerId: providerIdMatch[1] }
+
+  // Format 5: "Model with id 'provider/model' not found" (DataApiErrorFactory.notFound)
+  const modelIdMatch = /^Model with id '([^']+)' not found$/.exec(message)
+  if (modelIdMatch) {
+    return { modelId: modelIdMatch[1] }
+  }
+
+  return null
+}
+
+/**
+ * A status-less RetryError copies the terminal phrase. Return that attempt's HTTP 5xx;
+ * earlier attempts do not supply a status.
+ */
+export function getErrorHttpStatus(error: SerializedError): number | undefined {
+  const outer = readStructuredStatus(error)
+  if (outer !== undefined) return outer
+  if (!isSerializedAiSdkRetryError(error)) return undefined
+  const terminalStatus = readStructuredStatus(error.lastError)
+  return terminalStatus !== undefined && terminalStatus >= 500 && terminalStatus < 600 ? terminalStatus : undefined
+}
+
+export function getProviderAuthenticationFailure(error?: SerializedError): { providerId: string } | null {
+  if (!error) return null
+  if (error.i18nKey === 'chat.provider_sign_in_required' && typeof error.providerId === 'string') {
+    return { providerId: error.providerId }
+  }
+  // ACP agents may preserve only the gateway's error text when wrapping an HTTP response.
+  const text = getSafeProviderErrorMessage(error)
+  const providerId = /Authentication required for provider "([^"\r\n]+)"\./.exec(text)?.[1]
+  if (providerId) return { providerId }
+  const terminal = unwrapNestedErrors(error)[0]
+  return terminal ? getProviderAuthenticationFailure(terminal) : null
+}
+
+function isLocalAgentHostRequiredError(error: SerializedError): boolean {
+  if ((error as Record<string, unknown>).code === 'LOCAL_AGENT_HOST_REQUIRED') return true
+  const cause = (error as Record<string, unknown>).cause
+  if (
+    cause &&
+    typeof cause === 'object' &&
+    !Array.isArray(cause) &&
+    isLocalAgentHostRequiredError(cause as SerializedError)
+  ) {
+    return true
+  }
+  if (unwrapNestedErrors(error).some((nested) => isLocalAgentHostRequiredError(nested))) {
+    return true
+  }
+  const message = (error.message ?? '').trim()
+  return (
+    /^(?:(?:IpcError|Error):\s*)*[\w .-]+\s+requires\s+(?:ZCode Desktop \/ zcode CLI|amp CLI)\s+to be installed\b/i.test(
+      message
+    ) || /^(?:(?:IpcError|Error):\s*)*[\w .-]+\s+需要先安装\s+(?:ZCode Desktop \/ zcode CLI|amp CLI)/i.test(message)
+  )
+}
+
+function isLocalAgentAuthenticationMessage(error: SerializedError): boolean {
+  const message = (error.message ?? '').trim()
+  if (!message) return false
+  if (/api.?key/i.test(message)) return false
+  return /^(?:(?:IpcError|Error):\s*)*(?:Authentication required|No authentication method selected)\b/i.test(message)
+}
+
+export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
+  const authentication = getProviderAuthenticationFailure(error)
+  if (authentication) {
+    return {
+      category: 'auth',
+      i18nKey: 'error.chat.provider_sign_in_required',
+      navTarget: `/settings/provider?id=${encodeURIComponent(authentication.providerId)}`
+    }
+  }
+  const providerSuffix = providerId ? `?id=${encodeURIComponent(providerId)}` : ''
+  const classify = (category: ErrorCategory): ErrorClassification => ({
+    category,
+    i18nKey: `error.diagnosis.${category}`,
+    navTarget: navTargetFor(category, providerSuffix)
+  })
+
+  if (!error || error.errorSource === 'local') return classify('unknown')
+
+  if (
+    getErrorHttpStatus(error) === undefined &&
+    error.message?.includes('GitHub Copilot CLI: no platform package found.')
+  ) {
+    return {
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.local_agent_host_required',
+      navTarget: '/settings/local-agents?id=copilot'
+    }
+  }
+
+  if (
+    /model is not supported when using Codex with a ChatGPT account/i.test(
+      [error.message, getSafeProviderErrorMessage(error)].join('\n')
+    )
+  ) {
+    if (providerId === OPENAI_CODEX_PROVIDER_ID) return classify('model')
+
+    return {
+      category: 'model',
+      i18nKey: 'error.diagnosis.codex_model_unsupported',
+      navTarget: '/settings/local-agents?id=codex'
+    }
+  }
+
+  if (!providerId && getErrorHttpStatus(error) === undefined && isLocalAgentHostRequiredError(error)) {
+    return {
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.local_agent_host_required',
+      navTarget: '/settings/provider'
+    }
+  }
+
+  if (!providerId && getErrorHttpStatus(error) === undefined && isLocalAgentAuthenticationMessage(error)) {
+    return {
+      category: 'auth',
+      i18nKey: 'error.diagnosis.local_agent_auth',
+      navTarget: '/settings/provider'
+    }
+  }
+
+  const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
+  if (claudeCodeExitCategory) return classify(claudeCodeExitCategory)
 
   const errorBag = error as Record<string, unknown>
-  const finishReason = String(errorBag.finishReason ?? '').toLowerCase()
-
-  switch (finishReason) {
-    case 'content-filter':
-    case 'content_filter':
-    case 'safety':
-    case 'recitation':
-      return { category: 'content', i18nKey: 'error.diagnosis.content', navTarget: null }
+  if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
+    return classify(errorBag.providerErrorCategory)
   }
+  // Checked before text classification: the unknown-text fallback would reclassify this local
+  // resolution failure as `bad_request` ("请求错误… If you changed model settings, reset them").
+  const localFailure = getLocalModelResolutionFailure(error)
+  if (localFailure) {
+    const model = classify('model')
+    return localFailure.providerId && !localFailure.modelId ? { ...model, navTarget: '/settings/provider' } : model
+  }
+  const numStatus = getErrorHttpStatus(error)
 
-  const status = errorBag.statusCode ?? errorBag.status
-  const numStatus = typeof status === 'number' ? status : typeof status === 'string' ? parseInt(status, 10) : undefined
-  const providerSuffix = providerId ? `?id=${providerId}` : ''
-
-  const messageText = ((error.message as string) || '').toLowerCase()
-  const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody.toLowerCase() : ''
+  const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''
   if (errorBag.data !== undefined && errorBag.data !== null) {
     try {
-      dataText = (typeof errorBag.data === 'string' ? errorBag.data : JSON.stringify(errorBag.data)).toLowerCase()
+      dataText = typeof errorBag.data === 'string' ? errorBag.data : JSON.stringify(errorBag.data)
     } catch {
       // Ignore non-serializable provider data.
     }
   }
-  const msg = [messageText, responseBodyText, dataText].filter(Boolean).join('\n')
 
-  // Geo-block responses often use HTTP 403, so region signals must win over auth.
+  const category = classifyErrorCategory({
+    text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
+    status: numStatus,
+    finishReason: String(errorBag.finishReason ?? '')
+  })
   if (
-    msg.includes('unsupported_country') ||
-    msg.includes('country, region') ||
-    msg.includes('country/region') ||
-    msg.includes('region not supported') ||
-    msg.includes('not available in your region') ||
-    msg.includes('not available in your country') ||
-    msg.includes('not available in your location') ||
-    msg.includes('not available in your area') ||
-    msg.includes('not available in your territory') ||
-    (msg.includes('territory') && (numStatus === 403 || msg.includes('unsupported')))
+    isSerializedAiSdkRetryError(error) &&
+    readStructuredStatus(error) === undefined &&
+    classifyErrorCategory({ finishReason: String(errorBag.finishReason ?? '') }) === 'unknown'
   ) {
-    return { category: 'region', i18nKey: 'error.diagnosis.region', navTarget: '/settings/general' }
+    const terminal = error.lastError
+    const terminalCategory =
+      terminal && typeof terminal === 'object' && !Array.isArray(terminal) && 'providerErrorCategory' in terminal
+        ? terminal.providerErrorCategory
+        : undefined
+    // A retry wrapper's copied prose cannot override its terminal attempt's normalized identity.
+    if (isErrorCategory(terminalCategory) && terminalCategory !== 'unknown') return classify(terminalCategory)
   }
+  if (category !== 'unknown' && category !== 'bad_request') return classify(category)
 
-  // Auth errors (401). 403 is handled below: a refused request is often unrelated to key
-  // validity, so claiming the key is invalid sends users off regenerating working keys.
-  if (
-    numStatus === 401 ||
-    msg.includes('invalid_api_key') ||
-    msg.includes('invalid api key') ||
-    msg.includes('api key is invalid') ||
-    msg.includes('incorrect api key') ||
-    msg.includes('authentication') ||
-    msg.includes('not logged in') ||
-    msg.includes('unauthorized')
-  ) {
-    return { category: 'auth', i18nKey: 'error.diagnosis.auth', navTarget: `/settings/provider${providerSuffix}` }
-  }
-
-  // Model not found (404)
-  if (
-    numStatus === 404 ||
-    msg.includes('model_not_found') ||
-    msg.includes('model not found') ||
-    (msg.includes('model with id') && msg.includes('not found')) ||
-    msg.includes('model does not exist')
-  ) {
-    return { category: 'model', i18nKey: 'error.diagnosis.model', navTarget: `/settings/provider${providerSuffix}` }
-  }
-
-  // Explicit billing signals win over the HTTP 429 rate-limit default.
-  if (numStatus === 402 || isQuotaErrorMessage(msg)) {
-    return { category: 'quota', i18nKey: 'error.diagnosis.quota', navTarget: `/settings/provider${providerSuffix}` }
-  }
-
-  // 403 = the request was refused, cause unspecified. Kept below region/model/quota because
-  // those more specific causes also ship as 403.
-  if (numStatus === 403 || msg.includes('forbidden')) {
-    return {
-      category: 'permission',
-      i18nKey: 'error.diagnosis.permission',
-      navTarget: `/settings/provider${providerSuffix}`
-    }
-  }
-
-  // Rate limit (429 / "too many requests")
-  if (
-    numStatus === 429 ||
-    msg.includes('rate_limit') ||
-    msg.includes('rate limit') ||
-    msg.includes('too many requests')
-  ) {
-    return {
-      category: 'rate_limit',
-      i18nKey: 'error.diagnosis.rate_limit',
-      navTarget: `/settings/provider${providerSuffix}`
-    }
-  }
-
-  // Context length exceeded
-  if (
-    msg.includes('context_length_exceeded') ||
-    msg.includes('too many tokens') ||
-    msg.includes('maximum context length') ||
-    msg.includes('context window') ||
-    msg.includes('prompt is too long') ||
-    msg.includes('input is too long')
-  ) {
-    return { category: 'context_length', i18nKey: 'error.diagnosis.context_length', navTarget: null }
-  }
-
-  // Payload too large (413)
-  if (numStatus === 413 || msg.includes('payload too large') || msg.includes('request entity too large')) {
-    return { category: 'payload', i18nKey: 'error.diagnosis.payload', navTarget: null }
-  }
-
-  // Content filter signals are provider-specific and do not consistently use HTTP 400.
-  if (
-    msg.includes('content_filter') ||
-    msg.includes('content_policy') ||
-    msg.includes('content_policy_violation') ||
-    msg.includes('safety') ||
-    msg.includes('prohibited_content') ||
-    msg.includes('responsible_ai') ||
-    msg.includes('output_blocked') ||
-    msg.includes('finishreason: safety') ||
-    msg.includes('"safety"') ||
-    msg.includes('recitation') ||
-    msg.includes('blocked by safety')
-  ) {
-    return { category: 'content', i18nKey: 'error.diagnosis.content', navTarget: null }
-  }
-
-  // Feature-specific timeouts must win over generic network classification.
-  if (isMcpErrorMessage(msg)) {
-    return { category: 'mcp', i18nKey: 'error.diagnosis.mcp', navTarget: '/settings/mcp/servers' }
-  }
-
-  if (msg.includes('ocr') || msg.includes('recognition failed') || msg.includes('engine not initialized')) {
-    return { category: 'ocr', i18nKey: 'error.diagnosis.ocr', navTarget: null }
-  }
-
-  // Require a transport-failure phrase instead of matching every mention of streaming.
-  if (
-    msg.includes('econnreset') ||
-    msg.includes('connection reset') ||
-    msg.includes('stream interrupted') ||
-    msg.includes('stream closed') ||
-    msg.includes('stream aborted') ||
-    msg.includes('stream ended unexpectedly') ||
-    msg.includes('premature close')
-  ) {
-    return { category: 'stream', i18nKey: 'error.diagnosis.stream', navTarget: null }
-  }
-
-  // Network errors
-  if (
-    msg.includes('econnrefused') ||
-    msg.includes('etimedout') ||
-    msg.includes('timeout') ||
-    msg.includes('timed out') ||
-    msg.includes('network') ||
-    msg.includes('fetch failed') ||
-    msg.includes('enotfound')
-  ) {
-    return { category: 'network', i18nKey: 'error.diagnosis.network', navTarget: '/settings/general' }
-  }
-
-  // Proxy / SSL certificate errors
-  if (
-    msg.includes('err_ssl_client_auth_cert_needed') ||
-    isProxyErrorMessage(msg) ||
-    msg.includes('socks') ||
-    msg.includes('certificate') ||
-    msg.includes('self-signed') ||
-    msg.includes('unable_to_verify_leaf_signature')
-  ) {
-    return { category: 'proxy', i18nKey: 'error.diagnosis.proxy', navTarget: '/settings/general' }
-  }
-
-  // Server errors (5xx / overloaded)
-  if (numStatus === 529 || (numStatus && numStatus >= 500) || msg.includes('overloaded') || msg.includes('overload')) {
-    return { category: 'server', i18nKey: 'error.diagnosis.server', navTarget: null }
-  }
-
-  // Require a model-specific phrase so deprecated parameters do not look like retired models.
-  if (
-    (msg.includes('deprecated') && msg.includes('model')) ||
-    msg.includes('model has been retired') ||
-    msg.includes('model is retired') ||
-    msg.includes('model has been sunset') ||
-    msg.includes('decommission')
-  ) {
-    return {
-      category: 'deprecated',
-      i18nKey: 'error.diagnosis.deprecated',
-      navTarget: `/settings/provider${providerSuffix}`
-    }
-  }
-
-  // Knowledge base / embedding
-  if (msg.includes('embedding') || msg.includes('vectorize') || msg.includes('knowledge base')) {
-    return { category: 'knowledge', i18nKey: 'error.diagnosis.knowledge', navTarget: '/knowledge' }
-  }
-
-  // Response parse errors
-  if (
-    msg.includes('unexpected token') ||
-    msg.includes('invalid response') ||
-    msg.includes('parse error') ||
-    msg.includes('failed to parse') ||
-    msg.includes('json parse') ||
-    msg.includes('invalid json') ||
-    msg.includes('malformed json')
-  ) {
-    return { category: 'parse', i18nKey: 'error.diagnosis.parse', navTarget: null }
-  }
-
-  // A wrapper carries no status of its own — diagnose the first attempt that says something.
+  // Prefer a specific diagnosis over a generic request failure in another attempt.
+  let nestedRecovery: ErrorClassification | null = null
   for (const nested of unwrapNestedErrors(error)) {
     const nestedClassification = classifyError(nested, providerId)
-    if (nestedClassification.category !== 'unknown') {
+    if (nestedClassification.category !== 'unknown' && nestedClassification.category !== 'bad_request') {
       return nestedClassification
     }
+    if (!nestedRecovery && nestedClassification.navTarget) nestedRecovery = nestedClassification
+  }
+  if (nestedRecovery) return nestedRecovery
+
+  if (category === 'unknown' && error.streamStage === 'response-stream' && !error.i18nKey) {
+    return classify('stream')
   }
 
-  return { category: 'unknown', i18nKey: 'error.diagnosis.unknown', navTarget: null }
+  return classify(category)
 }

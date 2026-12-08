@@ -1,9 +1,14 @@
+import type { TFunction } from 'i18next'
+import { Check, Globe2, Loader2, Settings2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
 import { loggerService } from '@logger'
-import { ComposerPanelSymbol } from '@renderer/components/composer/quickPanel'
+import { ComposerPanelSymbol, prepareComposerQuickPanelSearch } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolFooterAction, ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
+import { isMcpToolbarActive } from '@renderer/components/composer/tools/definitions/mcpToolbarState'
 import { defineTool, type ToolRenderContext, TopicType } from '@renderer/components/composer/tools/types'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
-import { type QuickPanelInputAdapter, type QuickPanelListItem, useQuickPanel } from '@renderer/components/QuickPanel'
+import { type QuickPanelListItem, useQuickPanel } from '@renderer/components/QuickPanel'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentMutationsById, useAssistantMutationsById } from '@renderer/hooks/resourceCatalog'
@@ -14,12 +19,10 @@ import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import { DEFAULT_MCP_MODE, type McpMode } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { TFunction } from 'i18next'
-import { Check, Globe2, Loader2, Settings2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 export const MCP_STATUS_LAUNCHER_ID = 'mcp-status'
 
@@ -253,27 +256,13 @@ export function buildMcpGlobalConfigFooterItem(t: TFunction): ComposerToolFooter
   }
 }
 
-function clearMcpStatusInputQuery(
-  inputAdapter: QuickPanelInputAdapter | undefined,
-  queryAnchor: number | undefined,
-  triggerInfo: { type: 'input' | 'button' } | undefined
-) {
-  if (!inputAdapter || triggerInfo?.type !== 'input' || queryAnchor === undefined) return
-
-  const text = inputAdapter.getText()
-  const cursorOffset = inputAdapter.getCursorOffset?.() ?? text.length
-  if (cursorOffset < queryAnchor) return
-
-  inputAdapter.deleteTriggerRange({ from: queryAnchor, to: cursorOffset })
-  inputAdapter.focus()
-}
-
 export function createMcpStatusLauncher(
   items: QuickPanelListItem[],
   t: TFunction,
   mode?: McpMode,
   editable = false,
-  onOpen?: () => void
+  onOpen?: () => void,
+  active = false
 ): ComposerToolLauncher {
   const modeLabel = mode ? getMcpModeLabel(t, mode) : undefined
   const isDisabled = mode === 'disabled'
@@ -284,6 +273,7 @@ export function createMcpStatusLauncher(
     sources: ['root-panel'],
     order: 50,
     label: 'MCP',
+    active,
     // The panel stays reachable even when MCP is disabled — it surfaces the disabled state alongside
     // the "Configure MCP servers" footer, which is exactly the moment the user needs to open config.
     description:
@@ -293,15 +283,12 @@ export function createMcpStatusLauncher(
     icon: <McpLogo aria-hidden />,
     action: ({ inputAdapter, parentPanel, queryAnchor, quickPanel, triggerInfo }) => {
       onOpen?.()
-      clearMcpStatusInputQuery(inputAdapter, queryAnchor, triggerInfo)
       quickPanel.open({
         title: mode ? `MCP / ${getMcpModeLabel(t, mode)}` : 'MCP',
         list: items,
         symbol: ComposerPanelSymbol.McpStatus,
         parentPanel,
-        queryAnchor,
-        triggerInfo: { type: 'button' },
-        trackInputQuery: true,
+        ...prepareComposerQuickPanelSearch({ inputAdapter, queryAnchor, triggerInfo }),
         readOnly: !editable
       })
     }
@@ -317,7 +304,7 @@ export const McpStatusComposerRuntime = ({ context }: { context: McpStatusToolCo
   const dataEnabled = dataRequested && (scope === TopicType.Session || mode !== 'disabled')
   const { mcpServers, isLoading: isMcpServersLoading } = useMcpServers(undefined, { enabled: dataEnabled })
   const mcpStatuses = useMcpRuntimeStatusMap(mcpServers)
-  const { agent } = useAgent(dataEnabled && scope === TopicType.Session ? (session?.agentId ?? null) : null)
+  const { agent } = useAgent(scope === TopicType.Session ? (session?.agentId ?? null) : null)
   const { updateAssistant } = useAssistantMutationsById(assistant?.id ?? '')
   const { updateAgent } = useAgentMutationsById(session?.agentId ?? '')
   const [pendingServerId, setPendingServerId] = useState<string | null>(null)
@@ -406,9 +393,19 @@ export const McpStatusComposerRuntime = ({ context }: { context: McpStatusToolCo
     return currentAction ? [currentAction, buildMcpGlobalConfigFooterItem(t)] : [buildMcpGlobalConfigFooterItem(t)]
   }, [configTarget, t])
 
+  const toolbarActive = useMemo(
+    () =>
+      isMcpToolbarActive({
+        scope: scope === TopicType.Session ? TopicType.Session : TopicType.Chat,
+        assistant,
+        agent
+      }),
+    [agent, assistant, scope]
+  )
+
   const mcpStatusLauncher = useMemo(
-    () => createMcpStatusLauncher(items, t, mode, bindingPanelEditable, () => setDataRequested(true)),
-    [bindingPanelEditable, items, mode, t]
+    () => createMcpStatusLauncher(items, t, mode, bindingPanelEditable, () => setDataRequested(true), toolbarActive),
+    [bindingPanelEditable, items, mode, t, toolbarActive]
   )
 
   useEffect(
@@ -428,6 +425,7 @@ const mcpStatusTool = defineTool({
   key: 'mcp_status',
   label: 'MCP',
   visibleInScopes: [TopicType.Chat, TopicType.Session],
+  condition: ({ session }) => !session?.agentType || AGENT_RUNTIME_CAPABILITIES[session.agentType].mcp,
   composer: {
     runtime: ({ context }) => <McpStatusComposerRuntime context={context} />
   }

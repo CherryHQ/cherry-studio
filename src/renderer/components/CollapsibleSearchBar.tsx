@@ -1,8 +1,9 @@
-import { Input, Tooltip } from '@cherrystudio/ui'
-import i18n from '@renderer/i18n/resolver'
 import { Search, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
+
+import { Input, Tooltip } from '@cherrystudio/ui'
+import i18n from '@renderer/i18n/resolver'
 
 interface CollapsibleSearchBarProps {
   onSearch: (text: string) => void
@@ -101,7 +102,7 @@ const CollapsibleSearchBar = ({
             placeholder={placeholder}
             value={searchText}
             tabIndex={searchVisible ? 0 : -1}
-            className="h-8 rounded-full pr-8 text-sm shadow-none focus-visible:border-ring focus-visible:ring-0"
+            className="h-8 rounded-full pr-8 text-sm shadow-none focus-visible:border-ring focus-visible:ring-0 [&::-webkit-search-cancel-button]:hidden"
             onChange={(e) => handleTextChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {

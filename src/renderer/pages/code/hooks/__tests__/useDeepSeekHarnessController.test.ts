@@ -1,36 +1,38 @@
-import type { Provider } from '@shared/data/types/provider'
-import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { cacheService } from '@data/CacheService'
+import type { Provider } from '@shared/data/types/provider'
+import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
+
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
-  useIpcOn: vi.fn(),
-  events: new Map<string, (payload: Record<string, unknown>) => void>(),
   openSmartMiniApp: vi.fn(),
-  toastError: vi.fn()
+  toastError: vi.fn(),
+  toastErrorFromException: vi.fn()
 }))
 
 vi.mock('@renderer/hooks/useMiniAppPopup', () => ({
   useMiniAppPopup: () => ({ openSmartMiniApp: mocks.openSmartMiniApp })
 }))
 
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mocks.request }, useIpcOn: mocks.useIpcOn }))
+vi.mock('@data/hooks/useCache', async (importOriginal) => importOriginal())
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mocks.request } }))
 
 vi.mock('@renderer/services/LoggerService', () => ({
   loggerService: { withContext: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }) }
 }))
 
-vi.mock('@renderer/services/toast', () => ({ toast: { error: mocks.toastError } }))
+vi.mock('@renderer/services/toast', () => ({
+  toast: { error: mocks.toastError, errorFromException: mocks.toastErrorFromException }
+}))
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 const { useDeepSeekHarnessController } = await import('../useDeepSeekHarnessController')
 
 const emitStatusChanged = (payload: Record<string, unknown>) => {
-  const handler = mocks.events.get('deepseek_harness.status_changed')
-  if (!handler) throw new Error('status_changed handler not registered')
-  handler(payload)
+  cacheService.setShared('feature.deepseek_harness.status', payload as never)
 }
 
 const directProvider = { id: 'anthropic', name: 'Anthropic' } as Provider
@@ -53,13 +55,9 @@ function renderController(provider: Provider = directProvider) {
 describe('useDeepSeekHarnessController', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    cacheService.deleteShared('feature.deepseek_harness.status')
     vi.spyOn(Date, 'now').mockReturnValue(1_776_000_000_000)
-    mocks.events.clear()
-    mocks.useIpcOn.mockImplementation((event: string, handler: (payload: Record<string, unknown>) => void) => {
-      mocks.events.set(event, handler)
-    })
     mocks.request.mockImplementation((route: string) => {
-      if (route === 'deepseek_harness.get_status') return Promise.resolve({ status: 'stopped' })
       if (route === 'deepseek_harness.start') {
         return Promise.resolve({ success: true, url: 'http://127.0.0.1:43123' })
       }
@@ -69,7 +67,7 @@ describe('useDeepSeekHarnessController', () => {
 
   afterEach(() => vi.restoreAllMocks())
 
-  it('starts directly without passing a directory, terminal, URL, port, or key and opens the Mini App', async () => {
+  it('starts the service without opening a view and opens only on explicit request', async () => {
     const { result } = renderController()
     await act(async () => result.current.onLaunch())
 
@@ -79,18 +77,19 @@ describe('useDeepSeekHarnessController', () => {
       agentPreset: 'code',
       permissionMode: 'read-only'
     })
-    const descriptor = mocks.openSmartMiniApp.mock.calls[0][0]
-    expect(descriptor).toMatchObject({
-      appId: 'deepseek-harness-web',
-      name: 'DeepSeek Harness',
-      logo: 'deepseek'
-    })
-    expect(new URL(descriptor.url).searchParams.get('cherry_navigation_revision')).toBe('1776000000000')
-    // Running state is no longer written locally — it arrives as a main-pushed event.
+    expect(mocks.openSmartMiniApp).not.toHaveBeenCalled()
     await act(async () => {
       emitStatusChanged({ status: 'running', url: 'http://127.0.0.1:43123' })
     })
     expect(result.current.running).toBe(true)
+    await act(async () => result.current.onOpenWebUi())
+    const descriptor = mocks.openSmartMiniApp.mock.calls[0][0]
+    expect(descriptor).toMatchObject({
+      appId: 'deepseek-harness-web',
+      name: 'DeepSeek Harness',
+      logo: 'cli:deepseek-harness'
+    })
+    expect(new URL(descriptor.url).searchParams.get('cherry_navigation_revision')).toBe('1776000000000')
   })
 
   it('uses gateway mode for the synthetic gateway provider', async () => {
@@ -127,21 +126,32 @@ describe('useDeepSeekHarnessController', () => {
 
   it('does not open a Mini App when main rejects the launch', async () => {
     mocks.request.mockImplementation((route: string) => {
-      if (route === 'deepseek_harness.get_status') return Promise.resolve({ status: 'stopped' })
       if (route === 'deepseek_harness.start') return Promise.resolve({ success: false, message: 'config collision' })
       return Promise.resolve({ success: true })
     })
     const { result } = renderController()
     await act(async () => result.current.onLaunch())
     expect(mocks.openSmartMiniApp).not.toHaveBeenCalled()
-    expect(mocks.toastError).toHaveBeenCalledWith('config collision')
+    expect(mocks.toastErrorFromException).toHaveBeenCalledWith(new Error('config collision'))
+  })
+
+  it('routes a Harness startup failure through categorized guidance without opening the Mini App', async () => {
+    const message = 'DeepSeek Harness startup timed out'
+    mocks.request.mockResolvedValue({ success: false, message })
+    const { result } = renderController()
+    await act(async () => result.current.onLaunch())
+    expect(mocks.toastErrorFromException).toHaveBeenCalledWith(new Error(message))
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    expect(mocks.openSmartMiniApp).not.toHaveBeenCalled()
+    expect(result.current.launching).toBe(false)
   })
 
   it('tracks managed status via pushed events, reopens the current URL, and stops only through the managed IPC', async () => {
+    cacheService.setShared('feature.deepseek_harness.status', {
+      status: 'running',
+      url: 'http://127.0.0.1:45231'
+    })
     mocks.request.mockImplementation((route: string) => {
-      if (route === 'deepseek_harness.get_status') {
-        return Promise.resolve({ status: 'running', url: 'http://127.0.0.1:45231' })
-      }
       if (route === 'deepseek_harness.stop') return Promise.resolve({ success: true })
       return Promise.resolve({ success: true })
     })

@@ -1,13 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  getCurrentConfig: vi.fn(),
-  getRuntimeAddress: vi.fn(),
-  isRunning: vi.fn(),
-  ensureRunning: vi.fn(async () => ({ host: '127.0.0.1', port: 24444 })),
-  ensureValidApiKey: vi.fn(async () => 'gw-key-1'),
-  getAgentSessionUsageHeaders: vi.fn(() => ({ 'x-session': 'session-1' })),
-  getInternalRequestToken: vi.fn(() => 'internal-token')
+  ensureInternalGateway: vi.fn(),
+  getInternalGatewayOrigin: vi.fn<() => string | undefined>(),
+  getCurrentConfig: vi.fn()
 }))
 
 vi.mock('@application', () => ({
@@ -15,13 +11,10 @@ vi.mock('@application', () => ({
     get: (name: string) => {
       if (name === 'ApiGatewayService') {
         return {
-          getCurrentConfig: mocks.getCurrentConfig,
-          getRuntimeAddress: mocks.getRuntimeAddress,
-          isRunning: mocks.isRunning,
-          ensureRunning: mocks.ensureRunning,
-          ensureValidApiKey: mocks.ensureValidApiKey,
-          getAgentSessionUsageHeaders: mocks.getAgentSessionUsageHeaders,
-          getInternalRequestToken: mocks.getInternalRequestToken
+          ensureInternalGateway: mocks.ensureInternalGateway,
+          getInternalGatewayOrigin: mocks.getInternalGatewayOrigin,
+          getAgentSessionUsageHeaders: (sessionId: string) => ({ 'x-cherry-agent-session-id': sessionId }),
+          getCurrentConfig: mocks.getCurrentConfig
         }
       }
       throw new Error(`unexpected service ${name}`)
@@ -33,39 +26,32 @@ import { gatewayCredentialsFingerprint, resolveApiGatewayRuntime } from '../agen
 
 describe('gatewayCredentialsFingerprint', () => {
   beforeEach(() => {
-    mocks.getCurrentConfig.mockReturnValue({ enabled: true, host: '127.0.0.1', port: 23333, apiKey: 'gw-key-1' })
-    mocks.getRuntimeAddress.mockReturnValue({ host: '127.0.0.1', port: 23333 })
-    mocks.isRunning.mockReturnValue(true)
-    mocks.ensureRunning.mockClear()
+    mocks.getInternalGatewayOrigin.mockReturnValue('http://127.0.0.1:40001')
   })
 
-  it('uses the port selected while the gateway was converging', async () => {
-    mocks.ensureRunning.mockResolvedValueOnce({ host: '127.0.0.1', port: 24444 })
+  it('changes when the internal listener restarts on another port', () => {
+    const before = gatewayCredentialsFingerprint()
+    mocks.getInternalGatewayOrigin.mockReturnValue('http://127.0.0.1:40002')
+    expect(gatewayCredentialsFingerprint()).not.toBe(before)
+  })
 
-    await expect(resolveApiGatewayRuntime('session-1')).resolves.toMatchObject({
-      baseUrl: 'http://127.0.0.1:24444'
+  it('does not depend on the user-facing gateway configuration', () => {
+    const before = gatewayCredentialsFingerprint()
+    mocks.getCurrentConfig.mockReturnValue({ enabled: false, host: '0.0.0.0', port: 1, apiKey: 'rotated' })
+    expect(gatewayCredentialsFingerprint()).toBe(before)
+  })
+})
+
+describe('resolveApiGatewayRuntime', () => {
+  it('routes the Agent session through the internal listener with the Agent key', async () => {
+    mocks.ensureInternalGateway.mockResolvedValue({ baseUrl: 'http://127.0.0.1:40001', apiKey: 'agent-key' })
+
+    await expect(resolveApiGatewayRuntime('session-1')).resolves.toEqual({
+      baseUrl: 'http://127.0.0.1:40001',
+      apiKey: 'agent-key',
+      usageHeaders: { 'x-cherry-agent-session-id': 'session-1' }
     })
-  })
-
-  it('changes when the gateway key rotates', () => {
-    const before = gatewayCredentialsFingerprint()
-    mocks.getCurrentConfig.mockReturnValue({ enabled: true, host: '127.0.0.1', port: 23333, apiKey: 'gw-key-2' })
-    expect(gatewayCredentialsFingerprint()).not.toBe(before)
-  })
-
-  it('changes when the gateway address or enabled/running state changes', () => {
-    const before = gatewayCredentialsFingerprint()
-    mocks.getRuntimeAddress.mockReturnValue({ host: '127.0.0.2', port: 24444 })
-    expect(gatewayCredentialsFingerprint()).not.toBe(before)
-
-    mocks.getRuntimeAddress.mockReturnValue({ host: '127.0.0.1', port: 23333 })
-    mocks.isRunning.mockReturnValue(false)
-    expect(gatewayCredentialsFingerprint()).not.toBe(before)
-  })
-
-  it('is stable across reads with unchanged state and never leaks the key', () => {
-    const first = gatewayCredentialsFingerprint()
-    expect(gatewayCredentialsFingerprint()).toBe(first)
-    expect(first).not.toContain('gw-key-1')
+    expect(mocks.ensureInternalGateway).toHaveBeenCalledExactlyOnceWith('session-1')
+    expect(mocks.getCurrentConfig).not.toHaveBeenCalled()
   })
 })

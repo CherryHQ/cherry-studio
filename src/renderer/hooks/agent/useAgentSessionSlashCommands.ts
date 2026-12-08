@@ -1,7 +1,10 @@
+import { useMemo } from 'react'
+
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import type { SlashCommand } from '@shared/ai/slashCommands'
-import { useMemo } from 'react'
+
+type NormalizedSessionCommand = SlashCommand & { builtin?: boolean; aliases?: readonly string[] }
 
 const EMPTY_SESSION_ID = '__none__'
 
@@ -17,11 +20,19 @@ const EMPTY_SESSION_ID = '__none__'
  * the schema default back (which would clobber Main's already-published catalog during the mount
  * race before the initial sync lands) and never pins the key.
  */
-export function useAgentSessionSlashCommands(sessionId: string | undefined): SlashCommand[] | undefined {
+export function useAgentSessionSlashCommands(sessionId: string | undefined): NormalizedSessionCommand[] | undefined {
   const cached = useSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId ?? EMPTY_SESSION_ID))
 
   return useMemo(() => {
     if (!sessionId || !cached || cached.length === 0) return undefined
-    return cached.map((command) => ({ command: `/${command.name}`, description: command.description }))
+    return cached.map((command) => ({
+      command: `/${command.name}`,
+      description: command.description,
+      builtin: command.builtin,
+      ...(command.skill && { skill: command.skill }),
+      ...(command.aliases && { aliases: command.aliases }),
+      ...(command.subcommands && { subcommands: command.subcommands }),
+      ...(command.goalStatus && { goalStatus: command.goalStatus })
+    }))
   }, [sessionId, cached])
 }

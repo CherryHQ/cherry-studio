@@ -1,9 +1,10 @@
-import Spinner from '@renderer/components/Spinner'
+import { Spinner } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import { kbSearchInputSchema, type KbSearchOutputItem, kbSearchOutputSchema } from '@shared/ai/builtinTools'
 
 import { ToolDisclosure } from '../shared/ToolDisclosure'
+import { useToolResponsePreview } from '../useToolResponsePreview'
 
 function MessageKnowledgeSearchToolLabel({ toolResponse }: { toolResponse: NormalToolResponse }) {
   const inputParse = kbSearchInputSchema.safeParse(toolResponse.arguments)
@@ -21,13 +22,18 @@ function MessageKnowledgeSearchToolLabel({ toolResponse }: { toolResponse: Norma
       }
     />
   ) : (
-    <span className="flex items-center gap-1.5 py-0.5 text-[13px] text-muted-foreground leading-5 transition-colors duration-150 group-hover/tool:text-foreground">
+    <span className="flex items-center gap-1.5 py-0.5 text-[13px] leading-5 text-muted-foreground transition-colors duration-150 group-hover/tool:text-foreground">
       {i18n.t('message.websearch.fetch_complete', { count: resultCount })}
     </span>
   )
 }
 
-export function MessageKnowledgeSearchToolTitle({ toolResponse }: { toolResponse: NormalToolResponse }) {
+export function MessageKnowledgeSearchToolTitle({
+  toolResponse: originalResponse
+}: {
+  toolResponse: NormalToolResponse
+}) {
+  const { toolResponse } = useToolResponsePreview(originalResponse)
   const outputParse = kbSearchOutputSchema.safeParse(toolResponse.response)
   const hasResults = toolResponse.status === 'done' && outputParse.success && outputParse.data.length > 0
   const label = <MessageKnowledgeSearchToolLabel toolResponse={toolResponse} />

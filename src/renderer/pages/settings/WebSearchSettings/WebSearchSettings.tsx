@@ -1,8 +1,9 @@
-import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
-import { useTheme } from '@renderer/hooks/useTheme'
-import { getWebSearchCapabilityTitleKey } from '@renderer/utils/webSearchProviderMeta'
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { useTheme } from '@renderer/hooks/useTheme'
+import { getWebSearchCapabilityTitleKey } from '@renderer/utils/webSearchProviderMeta'
 
 import { ToolSourceSettings } from './components/ToolSourceSettings'
 import { WebSearchGeneralSettings } from './components/WebSearchGeneralSettings'
@@ -36,9 +37,18 @@ const WebSearchSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={theme} innerClassName={webSearchFieldClassName}>
+      <SettingsPageHeader
+        title={t('settings.tool.websearch.title')}
+        description={t('settings.tool.websearch.description')}
+      />
       {featureSections.map((section) => {
         const defaultProvider =
-          section.capability === 'fetchUrls' ? defaultFetchUrlsProvider : defaultSearchKeywordsProvider
+          section.capability === 'fetchUrls'
+            ? defaultFetchUrlsProvider
+            : section.capability === 'searchImages'
+              ? // Image search is not wired into chat dispatch, so it has no persisted default provider.
+                undefined
+              : defaultSearchKeywordsProvider
         const selectedEntry =
           section.entries.find((entry) => entry.provider.id === defaultProvider?.id) ?? section.entries[0]
 
@@ -50,7 +60,7 @@ const WebSearchSettings: FC = () => {
         const sectionTitleId = `web-search-${section.capability}-title`
 
         return (
-          <section key={section.capability} className="mt-4 first:mt-0" aria-labelledby={sectionTitleId}>
+          <section key={section.capability} className="mb-6" aria-labelledby={sectionTitleId}>
             <WebSearchProviderSetting
               key={selectedEntry.key}
               entry={selectedEntry}
@@ -62,7 +72,12 @@ const WebSearchSettings: FC = () => {
               onSetBasicAuth={setBasicAuth}
               onSetCapabilityApiHost={setCapabilityApiHost}
               onSetDefaultProvider={
-                section.capability === 'fetchUrls' ? setDefaultFetchUrlsProvider : setDefaultSearchKeywordsProvider
+                section.capability === 'fetchUrls'
+                  ? setDefaultFetchUrlsProvider
+                  : section.capability === 'searchImages'
+                    ? // No persisted default exists for image search; the section configures credentials only.
+                      () => Promise.resolve()
+                    : setDefaultSearchKeywordsProvider
               }
               onUpdateProvider={updateProvider}>
               {section.capability === 'searchKeywords' ? <WebSearchGeneralSettings variant="plain" /> : null}

@@ -1,3 +1,8 @@
+import { Package } from 'lucide-react'
+import type { FC } from 'react'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Button,
   Checkbox,
@@ -12,10 +17,6 @@ import { PermissionChecklist } from '@renderer/components/MiniApp/PermissionChec
 import { UpdateReviewCard } from '@renderer/components/MiniApp/UpdateReviewCard'
 import type { InstallDecision, InstallPreview } from '@renderer/hooks/useMiniAppInstallPreview'
 import { resolveLocalizedText } from '@shared/types/miniAppManifest'
-import { Package } from 'lucide-react'
-import type { FC } from 'react'
-import { useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 /**
  * The consent card in its own dialog, on top of whatever asked for it. Three shapes of
@@ -26,9 +27,10 @@ import { useTranslation } from 'react-i18next'
 export const InstallConsentDialog: FC<{
   preview: InstallPreview
   busy: boolean
+  open?: boolean
   onCancel: () => void
   onConfirm: (decision: InstallDecision) => void
-}> = ({ preview, busy, onCancel, onConfirm }) => {
+}> = ({ preview, busy, open = true, onCancel, onConfirm }) => {
   const { t, i18n } = useTranslation()
   const language = i18n.resolvedLanguage ?? i18n.language
   const name = resolveLocalizedText(preview.manifest.name, language)
@@ -80,7 +82,7 @@ export const InstallConsentDialog: FC<{
 
   return (
     <Dialog
-      open
+      open={open}
       onOpenChange={(open) => {
         if (!open) onCancel()
       }}>
@@ -107,10 +109,10 @@ export const InstallConsentDialog: FC<{
             )}
             {/* Both lines truncate; hover shows the whole thing — a 64-char name or a 120-char id is legal. */}
             <div className="min-w-0">
-              <Tooltip content={name} fullWidthTrigger>
+              <Tooltip content={name} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
                 <div className="truncate font-semibold text-base">{name}</div>
               </Tooltip>
-              <Tooltip content={preview.manifest.id} fullWidthTrigger>
+              <Tooltip content={preview.manifest.id} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
                 <div className="truncate text-muted-foreground text-xs">
                   {t('miniApp.install.version', { version: preview.manifest.version })} · {preview.manifest.id}
                 </div>

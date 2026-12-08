@@ -1,7 +1,11 @@
+import { List, SquareCheckBig } from 'lucide-react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Button,
+  Checkbox,
   type ComboboxOption,
-  InfoTooltip,
   Input,
   Select,
   SelectContent,
@@ -17,18 +21,15 @@ import {
   SettingHelpLink,
   SettingHelpText,
   SettingRow,
-  SettingRowTitle,
-  SettingTitle
+  SettingRowTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useLanguages } from '@renderer/hooks/translate'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { formatApiKeys, joinApiKeyString, splitApiKeyString, validateApiHost } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
 import type { FileProcessorFeature, FileProcessorId } from '@shared/data/preference/preferenceTypes'
-import { FILE_PROCESSOR_LOCAL_MODEL } from '@shared/data/presets/fileProcessing'
-import { List, SquareCheckBig } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { FILE_PROCESSOR_LOCAL_MODEL, type DocumentToMarkdownCapability } from '@shared/data/presets/fileProcessing'
 
 import {
   type FileProcessingMenuEntry,
@@ -57,8 +58,8 @@ type ProcessorPanelProps = {
   onSetCapabilityField: (
     processorId: FileProcessorId,
     feature: FileProcessorFeature,
-    field: 'apiHost' | 'modelId',
-    value: string
+    field: 'apiHost' | 'modelId' | 'formulaLevel' | 'mergeCrossPageForms',
+    value: string | number | boolean
   ) => Promise<void>
   onSetDefaultProcessor: (feature: FileProcessorFeature, processorId: FileProcessorId) => Promise<void>
   onSetLanguageOptions: (
@@ -80,16 +81,16 @@ export function ProcessorPanel({
   const { t } = useTranslation()
   const { languages } = useLanguages()
   const processor = entry.processor
+  const doc2xCapability: DocumentToMarkdownCapability | undefined =
+    processor.id === 'doc2x' && entry.feature === 'document_to_markdown'
+      ? (entry.capability as DocumentToMarkdownCapability)
+      : undefined
   const processorName = t(getProcessorNameKey(processor.id))
   const apiKeyWebsite = getProcessorApiKeyWebsite(processor.id)
   const featureTitleKey =
     entry.feature === 'image_to_text'
       ? 'settings.tool.file_processing.features.image_to_text.title'
       : 'settings.tool.file_processing.features.document_to_markdown.title'
-  const featureTooltipKey =
-    entry.feature === 'image_to_text'
-      ? 'settings.tool.file_processing.features.image_to_text.tooltip'
-      : 'settings.tool.file_processing.features.document_to_markdown.tooltip'
   const featureTitle = t(featureTitleKey)
   const showApiSettings = supportsApiSettings(processor)
   const showLanguageOptions = shouldShowLanguageOptions(processor.id)
@@ -104,13 +105,15 @@ export function ProcessorPanel({
   const [apiKeysInput, setApiKeysInput] = useState(() => joinApiKeyString(processor.apiKeys ?? []))
   const [apiHostInput, setApiHostInput] = useState(entry.capability.apiHost ?? '')
   const [modelIdInput, setModelIdInput] = useState(entry.capability.modelId ?? '')
+  const [inputEntryKey, setInputEntryKey] = useState(entry.key)
   const pendingDefaultKeyRef = useRef<string | null>(null)
 
-  useEffect(() => {
+  if (inputEntryKey !== entry.key) {
+    setInputEntryKey(entry.key)
     setApiKeysInput(joinApiKeyString(processor.apiKeys ?? []))
     setApiHostInput(entry.capability.apiHost ?? '')
     setModelIdInput(entry.capability.modelId ?? '')
-  }, [entry.key])
+  }
 
   const languageOptions = useMemo(() => {
     if (!languages) {
@@ -190,6 +193,13 @@ export function ProcessorPanel({
     [entry.feature, onSetCapabilityField, persist, processor.id]
   )
 
+  const setDoc2xOptionAndPersist = useCallback(
+    async (field: 'modelId' | 'formulaLevel' | 'mergeCrossPageForms', value: string | number | boolean) => {
+      await persist(() => onSetCapabilityField(processor.id, entry.feature, field, value), `save Doc2X ${field}`)
+    },
+    [entry.feature, onSetCapabilityField, persist, processor.id]
+  )
+
   const commitPendingDefault = useCallback(
     async (selectedEntry: FileProcessingMenuEntry) => {
       if (pendingDefaultKeyRef.current !== selectedEntry.key) {
@@ -252,16 +262,9 @@ export function ProcessorPanel({
   return (
     <SettingGroup className="flex w-full flex-col gap-2">
       <div className={cn('flex min-h-8 flex-wrap items-center justify-between gap-3', hasProcessorDetails && 'mb-2')}>
-        <SettingTitle className="h-8 min-w-0 justify-start gap-1.5">
-          <span className="truncate">{featureTitle}</span>
-          <InfoTooltip
-            content={t(featureTooltipKey)}
-            placement="right"
-            iconProps={{ size: 13, color: 'currentColor', className: 'shrink-0 opacity-80' }}
-          />
-        </SettingTitle>
+        <SettingRowTitle>{t('settings.tool.file_processing.default_engine')}</SettingRowTitle>
         <Select value={processor.id} disabled={selectionDisabled} onValueChange={handleProcessorChange}>
-          <SelectTrigger size="sm" className="h-8 w-56 text-sm" aria-label={featureTitle}>
+          <SelectTrigger variant="ghost" size="sm" className={settingsControlClasses.select} aria-label={featureTitle}>
             <SelectValue placeholder={t('common.select')} />
           </SelectTrigger>
           <SelectContent>
@@ -278,7 +281,7 @@ export function ProcessorPanel({
       </div>
 
       {showApiSettings ? (
-        <div className="flex flex-col gap-3 border-border-subtle border-t pt-4">
+        <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
           <div className="flex flex-col gap-2">
             <div className="flex min-w-0 items-baseline gap-2">
               <SettingRowTitle className="font-medium">
@@ -314,7 +317,7 @@ export function ProcessorPanel({
             </div>
           </div>
           {entry.capability.apiHost !== undefined ? (
-            <div className="flex flex-col gap-2 border-border-subtle border-t pt-3">
+            <div className="flex flex-col gap-2 border-t border-border-subtle pt-3">
               <SettingRowTitle className="font-medium">
                 {t('settings.tool.file_processing.fields.api_base_url')}
               </SettingRowTitle>
@@ -337,9 +340,60 @@ export function ProcessorPanel({
         />
       ) : null}
 
+      {doc2xCapability ? (
+        <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
+          <SettingRow className="items-center gap-4 py-0">
+            <SettingRowTitle className="w-24 shrink-0">
+              {t('settings.tool.file_processing.processors.doc2x.fields.model')}
+            </SettingRowTitle>
+            <Select
+              value={doc2xCapability.modelId || 'v2'}
+              onValueChange={(value) => void setDoc2xOptionAndPersist('modelId', value)}>
+              <SelectTrigger variant="ghost" size="sm" className={settingsControlClasses.select}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start">
+                <SelectItem value="v2">v2</SelectItem>
+                <SelectItem value="v3-2026">v3-2026</SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingRow>
+          <SettingRow className="items-center gap-4 py-0">
+            <SettingRowTitle className="w-24 shrink-0">
+              {t('settings.tool.file_processing.processors.doc2x.fields.formula_level')}
+            </SettingRowTitle>
+            <Select
+              value={String(doc2xCapability.formulaLevel ?? 0)}
+              disabled={doc2xCapability.modelId !== 'v3-2026'}
+              onValueChange={(value) => void setDoc2xOptionAndPersist('formulaLevel', Number(value))}>
+              <SelectTrigger variant="ghost" size="sm" className={settingsControlClasses.select}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start">
+                {[0, 1, 2].map((level) => (
+                  <SelectItem key={level} value={String(level)}>
+                    {level}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </SettingRow>
+          <SettingRow className="items-center gap-4 py-0">
+            <Checkbox
+              checked={doc2xCapability.mergeCrossPageForms ?? false}
+              disabled={doc2xCapability.modelId !== 'v3-2026'}
+              onCheckedChange={(checked) => void setDoc2xOptionAndPersist('mergeCrossPageForms', checked === true)}
+            />
+            <SettingRowTitle>
+              {t('settings.tool.file_processing.processors.doc2x.fields.merge_cross_page_forms')}
+            </SettingRowTitle>
+          </SettingRow>
+        </div>
+      ) : null}
+
       {processor.id === 'paddleocr' ? <PaddleOcrDeploymentInfo /> : null}
 
-      {requiredLocalModel ? (
+      {requiredLocalModel === 'embedding' || requiredLocalModel === 'ocr' ? (
         <LocalModelRequirement
           capability={requiredLocalModel}
           description={t(getProcessorDescriptionKey(processor.id))}
@@ -348,11 +402,11 @@ export function ProcessorPanel({
       ) : null}
 
       {processor.id === 'system' ? (
-        <div className="flex flex-col gap-3 border-border-subtle border-t pt-4">
+        <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
           <SettingRow className="items-start justify-start gap-2 py-1">
             <SquareCheckBig size={13} className="mt-0.5 shrink-0 text-success" />
             <div>
-              <SettingRowTitle className="text-success text-xs">
+              <SettingRowTitle className="text-xs text-success">
                 {t('settings.tool.file_processing.processors.system.status.available')}
               </SettingRowTitle>
               <SettingHelpText className="mt-1 text-xs">

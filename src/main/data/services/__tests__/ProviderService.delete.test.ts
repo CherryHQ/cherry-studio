@@ -7,6 +7,13 @@
  * deletable.
  */
 
+import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -18,9 +25,6 @@ import { ErrorCode } from '@shared/data/api/errors'
 import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { createUniqueModelId } from '@shared/data/types/model'
 import type { Pin } from '@shared/data/types/pin'
-import { setupTestDatabase } from '@test-helpers/db'
-import { eq } from 'drizzle-orm'
-import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
@@ -28,7 +32,10 @@ vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataA
 describe('ProviderService.delete — preset protection boundary', () => {
   const dbh = setupTestDatabase()
 
+  beforeEach(() => vi.stubEnv('CHERRY_EDITION', 'global'))
+
   afterEach(() => {
+    vi.unstubAllEnvs()
     vi.restoreAllMocks()
   })
 
@@ -196,12 +203,74 @@ describe('ProviderService.delete — preset protection boundary', () => {
       expect(pins.find((row) => row.id === pin.id)).toBeUndefined()
     }
     expect(pins.find((row) => row.id === siblingPin.id)).toBeDefined()
-    expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([{ endpoint: '/pins', kind: 'membership' }])
+    // Call 1 is the pin purge; call 2 announces the model membership removed by
+    // the provider-row delete (user_model FK cascade) — no sessions exist here.
+    expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(1, [{ endpoint: '/pins', kind: 'membership' }])
+    expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(2, [
+      { endpoint: '/models', kind: 'membership', entityIds: targetModelIds }
+    ])
+  })
+
+  it('publishes model and affected session effects when deleting the provider clears a session override', async () => {
+    const [openaiWorkOrderKey, providerOpenaiOrderKey, gpt4oOrderKey, siblingOrderKey, sessionWorkspaceOrderKey] =
+      generateOrderKeySequence(5)
+    await dbh.db.insert(userProviderTable).values([
+      { providerId: 'openai-work', presetProviderId: 'openai', name: 'OpenAI Work', orderKey: openaiWorkOrderKey },
+      { providerId: 'anthropic', presetProviderId: null, name: 'Anthropic', orderKey: providerOpenaiOrderKey }
+    ])
+    const targetModelId = createUniqueModelId('openai-work', 'gpt-4o')
+    const siblingModelId = createUniqueModelId('anthropic', 'claude-3')
+    await dbh.db.insert(userModelTable).values([
+      {
+        id: targetModelId,
+        providerId: 'openai-work',
+        modelId: 'gpt-4o',
+        name: 'GPT-4o',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: gpt4oOrderKey
+      },
+      {
+        id: siblingModelId,
+        providerId: 'anthropic',
+        modelId: 'claude-3',
+        name: 'Claude 3',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: siblingOrderKey
+      }
+    ])
+    await dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-provider-fx', name: 'W', path: '/tmp/ws-provider-fx', orderKey: sessionWorkspaceOrderKey })
+    await dbh.db.insert(agentSessionTable).values([
+      { id: 'session-provider-target', name: '', workspaceId: 'ws-provider-fx', model: targetModelId, orderKey: 'a0' },
+      { id: 'session-provider-sibling', name: '', workspaceId: 'ws-provider-fx', model: siblingModelId, orderKey: 'a1' }
+    ])
+    notifyDataApiDataChangeMock.mockClear()
+
+    providerService.delete('openai-work')
+
+    expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(2, [
+      { endpoint: '/models', kind: 'membership', entityIds: [targetModelId] },
+      { endpoint: '/agent-sessions/:sessionId', entityIds: ['session-provider-target'] }
+    ])
+    // The FK cascade cleared the override of the deleted provider's model...
+    const [target] = await dbh.db
+      .select()
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, 'session-provider-target'))
+    expect(target.model).toBeNull()
+    // ...while the sibling session's override on another provider is untouched.
+    const [sibling] = await dbh.db
+      .select()
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, 'session-provider-sibling'))
+    expect(sibling.model).toBe(siblingModelId)
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([{ endpoint: '/pins', kind: 'membership' }])
   })
 
   it('purges pins for every model under the provider as part of the delete transaction', async () => {
-    const purgeForEntityTxSpy = vi.spyOn(pinService, 'purgeForEntityTx')
-    const purgeForEntitiesTxSpy = vi.spyOn(pinService, 'purgeForEntitiesTx')
     const gpt4 = createUniqueModelId('openai-work', 'gpt-4')
     const gpt35 = createUniqueModelId('openai-work', 'gpt-3.5')
     const claude = createUniqueModelId('anthropic', 'claude-3')
@@ -260,13 +329,6 @@ describe('ProviderService.delete — preset protection boundary', () => {
 
     providerService.delete('openai-work')
 
-    expect(purgeForEntitiesTxSpy).toHaveBeenCalledTimes(1)
-    const [, entityType, entityIds] = purgeForEntitiesTxSpy.mock.calls[0]
-    expect(entityType).toBe('model')
-    expect(entityIds).toHaveLength(2)
-    expect(new Set(entityIds)).toEqual(new Set([gpt4, gpt35]))
-    expect(purgeForEntityTxSpy).not.toHaveBeenCalled()
-
     // Pins for the deleted provider's models are gone.
     const deletedProviderPins = await dbh.db.select().from(pinTable).where(eq(pinTable.entityId, gpt4))
     expect(deletedProviderPins).toHaveLength(0)
@@ -276,6 +338,136 @@ describe('ProviderService.delete — preset protection boundary', () => {
     // Other providers' pins are untouched.
     const survivingPins = await dbh.db.select().from(pinTable).where(eq(pinTable.entityId, claude))
     expect(survivingPins).toHaveLength(1)
+  })
+
+  it('notifies live agent reads when an agent ran on one of its models', async () => {
+    const modelId = createUniqueModelId('my-local-llm', 'llama')
+    const [providerOrderKey, modelOrderKey] = generateOrderKeySequence(2)
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'my-local-llm', name: 'My Local LLM', orderKey: providerOrderKey })
+    await dbh.db.insert(userModelTable).values({
+      id: modelId,
+      providerId: 'my-local-llm',
+      modelId: 'llama',
+      name: 'Llama',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: modelOrderKey
+    })
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-1', type: 'claude-code', name: 'Agent', instructions: '', model: modelId, orderKey: 'a0' })
+    notifyDataApiDataChangeMock.mockClear()
+
+    providerService.delete('my-local-llm')
+
+    const [agent] = await dbh.db.select().from(agentTable)
+    expect(agent.model).toBeNull()
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+      { endpoint: '/agents', kind: 'projection' },
+      { endpoint: '/agents/:agentId' }
+    ])
+  })
+
+  it('clears local_model on sessions using deleted provider models while preserving native and other Cherry models', async () => {
+    const workGpt4 = createUniqueModelId('openai-work', 'gpt-4o')
+    const workOther = createUniqueModelId('openai-work', 'o3')
+    const otherClaude = createUniqueModelId('anthropic-other', 'claude-sonnet')
+    const [p1, p2, m1, m2, m3] = generateOrderKeySequence(5)
+
+    await dbh.db.insert(userProviderTable).values([
+      { providerId: 'openai-work', name: 'OpenAI Work', orderKey: p1 },
+      { providerId: 'anthropic-other', name: 'Anthropic Other', orderKey: p2 }
+    ])
+    await dbh.db.insert(userModelTable).values([
+      {
+        id: workGpt4,
+        providerId: 'openai-work',
+        modelId: 'gpt-4o',
+        name: 'GPT-4o',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: m1
+      },
+      {
+        id: workOther,
+        providerId: 'openai-work',
+        modelId: 'o3',
+        name: 'o3',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: m2
+      },
+      {
+        id: otherClaude,
+        providerId: 'anthropic-other',
+        modelId: 'claude-sonnet',
+        name: 'Claude',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: m3
+      }
+    ])
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-local-del', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
+    await dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-local-del', name: 'WS', path: '/ws-local-del', orderKey: 'a0' })
+    await dbh.db.insert(agentSessionTable).values([
+      {
+        id: 'session-work-1',
+        name: 'W1',
+        agentId: 'agent-local-del',
+        workspaceId: 'ws-local-del',
+        orderKey: 'a0',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId: workGpt4 }
+      },
+      {
+        id: 'session-work-2',
+        name: 'W2',
+        agentId: 'agent-local-del',
+        workspaceId: 'ws-local-del',
+        orderKey: 'a1',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId: workOther }
+      },
+      {
+        id: 'session-other-cherry',
+        name: 'Other',
+        agentId: 'agent-local-del',
+        workspaceId: 'ws-local-del',
+        orderKey: 'a2',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId: otherClaude }
+      },
+      {
+        id: 'session-native',
+        name: 'Native',
+        agentId: 'agent-local-del',
+        workspaceId: 'ws-local-del',
+        orderKey: 'a3',
+        lastActivityAt: 1,
+        localModel: { kind: 'native', modelId: 'gpt-4o' }
+      }
+    ])
+    notifyDataApiDataChangeMock.mockClear()
+
+    providerService.delete('openai-work')
+
+    const sessions = await dbh.db.select().from(agentSessionTable)
+    const byId = new Map(sessions.map((row) => [row.id, row.localModel]))
+    expect(byId.get('session-work-1')).toBeNull()
+    expect(byId.get('session-work-2')).toBeNull()
+    expect(byId.get('session-other-cherry')).toEqual({ kind: 'cherry', modelId: otherClaude })
+    expect(byId.get('session-native')).toEqual({ kind: 'native', modelId: 'gpt-4o' })
+    const notifiedSessionIds = notifyDataApiDataChangeMock.mock.calls
+      .flatMap(([events]) => events)
+      .filter((event: { endpoint: string }) => event.endpoint === '/agent-sessions/:sessionId')
+      .flatMap((event: { entityIds?: string[] }) => event.entityIds ?? [])
+    expect(notifiedSessionIds.sort()).toEqual(['session-work-1', 'session-work-2'])
   })
 
   it('throws notFound when the provider row does not exist (no silent zero-row delete)', async () => {

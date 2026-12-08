@@ -35,7 +35,6 @@ export const windowRequestSchemas = {
   // The init data WindowManager stored for the caller window; its shape varies per
   // window type, so it is opaque (unknown) and the consumer casts (see useWindowInitData).
   'window.get_init_data': defineRoute({ input: z.void(), output: z.unknown() }),
-
   // window.sub.* — the caller sub-window pins itself. The handler re-checks that
   // ctx.senderId resolves to a SubWindow-type window (main window is rejected) and
   // returns whether the pin was applied.
@@ -48,6 +47,10 @@ export const windowRequestSchemas = {
     output: z.void()
   }),
   'window.main.reset_minimum_size': defineRoute({ input: z.void(), output: z.void() }),
+  'window.main.report_startup_state': defineRoute({
+    input: z.enum(['mounted', 'painted', 'failed']),
+    output: z.void()
+  }),
   'window.main.reload': defineRoute({ input: z.void(), output: z.void() })
 }
 

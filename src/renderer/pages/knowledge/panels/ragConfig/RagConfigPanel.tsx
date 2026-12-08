@@ -1,3 +1,7 @@
+import { RotateCcw } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Accordion,
   AccordionContent,
@@ -5,21 +9,18 @@ import {
   AccordionTrigger,
   Alert,
   Button,
-  Scrollbar
+  ScrollArea
 } from '@cherrystudio/ui'
+import { KnowledgeDialogFooter } from '@renderer/components/knowledge/KnowledgeDialogLayout'
+import { useEmbeddingDimensions } from '@renderer/hooks/useEmbeddingDimensions'
 import { useEnableKnowledgeBaseEmbedding } from '@renderer/hooks/useKnowledgeBase'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { getKnowledgeBaseFailureReason } from '@renderer/utils/knowledgeError'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
-import { RotateCcw } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
-import { KnowledgeDialogFooter } from '../../components/KnowledgeDialogLayout'
 import KnowledgePanelShell from '../../components/KnowledgePanelShell'
-import { useEmbeddingDimensions } from '../../hooks/useEmbeddingDimensions'
 import { useKnowledgeRagConfig } from '../../hooks/useKnowledgeRagConfig'
-import { getKnowledgeBaseFailureReason } from '../../utils/error'
 import { buildKnowledgeRagConfigPatch } from '../../utils/rag'
 import { getKnowledgeRagConfigFormState } from '../../utils/validate'
 import ChunkingSection from './ChunkingSection'
@@ -68,7 +69,7 @@ const FailedRagConfigPanel = ({ base, onRestoreBase }: RagConfigPanelProps) => {
   const failureReason = getKnowledgeBaseFailureReason(base, t)
 
   return (
-    <Scrollbar className="flex h-full min-h-0 items-center justify-center">
+    <ScrollArea contentProps={{ className: 'flex items-center justify-center' }} className="h-full min-h-0">
       <div className="w-full max-w-120 px-5 py-4">
         <Alert
           type="error"
@@ -82,7 +83,7 @@ const FailedRagConfigPanel = ({ base, onRestoreBase }: RagConfigPanelProps) => {
           }
         />
       </div>
-    </Scrollbar>
+    </ScrollArea>
   )
 }
 
@@ -166,7 +167,10 @@ const ActiveRagConfigPanel = ({ base, itemCount, onRestoreBase }: RagConfigPanel
 
   return (
     <KnowledgePanelShell>
-      <Scrollbar className="min-h-0 flex-1 px-6 py-5">
+      <ScrollArea
+        contentProps={{ className: 'px-6 py-5' }}
+
+        className="min-h-0 flex-1">
         <div className="flex flex-col gap-4">
           <FileProcessingSection
             fileProcessorId={values.fileProcessorId}
@@ -230,9 +234,9 @@ const ActiveRagConfigPanel = ({ base, itemCount, onRestoreBase }: RagConfigPanel
             </AccordionItem>
           </Accordion>
         </div>
-      </Scrollbar>
+      </ScrollArea>
 
-      <KnowledgeDialogFooter className="shrink-0 border-border-subtle border-t px-6 py-4">
+      <KnowledgeDialogFooter className="shrink-0 border-t border-border-subtle px-6 py-4">
         <Button
           type="button"
           variant="ghost"

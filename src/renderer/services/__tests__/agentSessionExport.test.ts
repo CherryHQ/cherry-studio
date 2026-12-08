@@ -1,7 +1,9 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { dataApiService } from '@data/DataApiService'
+import { exportViewToUIMessage } from '@renderer/utils/message/exportView'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@data/DataApiService', () => ({
   dataApiService: {
@@ -43,7 +45,6 @@ function createSessionMessage(
     role,
     data: { parts: [{ type: 'text', text: id }] },
     searchableText: id,
-    runtimeResumeToken: null,
     status: 'success',
     modelId: null,
     messageSnapshot: null,
@@ -51,12 +52,31 @@ function createSessionMessage(
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     ...rest
-  } as AgentSessionMessageEntity
+  }
 }
 
 describe('agentSessionExport', () => {
   beforeEach(() => {
     vi.mocked(dataApiService.get).mockReset()
+  })
+
+  it('keeps import provenance through image-capture conversion without replacing stored author identity', async () => {
+    const row = createSessionMessage({
+      id: 'imported-answer',
+      role: 'assistant',
+      provenance: { source: 'codex', sourceOrder: 3 },
+      messageSnapshot: {
+        id: 'source-session',
+        name: 'Source title',
+        model: { id: 'gpt', name: 'GPT', provider: 'openai' }
+      }
+    })
+    vi.mocked(dataApiService.get).mockResolvedValueOnce({ items: [row] })
+    const messages = await getAgentSessionMessagesForExport({ id: 'session-a', agentId: 'agent-a', name: 'Session A' })
+    const captured = exportViewToUIMessage(messages[0])
+    expect(captured.metadata?.provenance).toEqual(row.provenance)
+    expect(captured.metadata?.messageSnapshot).toEqual(row.messageSnapshot)
+    expect(captured.parts).toEqual(row.data.parts)
   })
 
   it('resolves the export model from snapshot → row modelId → live agent fallback, in that order', async () => {

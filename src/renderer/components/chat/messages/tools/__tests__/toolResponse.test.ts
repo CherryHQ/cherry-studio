@@ -1,9 +1,41 @@
-import type { CherryMessagePart } from '@shared/data/types/message'
 import { describe, expect, it } from 'vitest'
+
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { buildToolResponseFromPart } from '../toolResponse'
 
 describe('toolResponse adapter', () => {
+  it('preserves ACP tool identity and details instead of classifying native tools as MCP', () => {
+    const input = { localAcpTool: { title: 'Edit example', kind: 'edit', locations: [{ path: '/example', line: 2 }] } }
+    const response = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'acp-edit',
+      toolName: 'ACP: Edit example',
+      state: 'input-available',
+      input
+    })
+    expect(response).toMatchObject({ tool: { name: 'ACP: Edit example', type: 'provider' }, arguments: input })
+  })
+
+  it('keeps preliminary tool output visible as running until the final result arrives', () => {
+    const part: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'child-bash',
+      toolName: 'bash',
+      state: 'output-available',
+      preliminary: true,
+      input: { command: 'long-running-command' },
+      output: { content: [{ type: 'text', text: 'first output' }] },
+      callProviderMetadata: { cherry: { transport: 'pi-agent' } }
+    }
+    expect(buildToolResponseFromPart(part)).toMatchObject({
+      status: 'invoking',
+      tool: { type: 'provider', name: 'Bash' },
+      response: [{ type: 'text', text: 'first output' }]
+    })
+    expect(buildToolResponseFromPart({ ...part, preliminary: false })).toMatchObject({ status: 'done' })
+  })
+
   it('maps structured dynamic-tool output metadata to MCP tool fields', () => {
     const part = {
       type: 'dynamic-tool',
@@ -338,6 +370,39 @@ describe('toolResponse adapter', () => {
     expect(response?.tool.name).toBe(expectedName)
   })
 
+  it.each([
+    [
+      'read',
+      { path: '/workspace/input.py', offset: 3, limit: 10 },
+      { file_path: '/workspace/input.py', offset: 3, limit: 10 }
+    ],
+    [
+      'write',
+      { path: '/workspace/output.py', content: 'hello' },
+      { file_path: '/workspace/output.py', content: 'hello' }
+    ],
+    [
+      'edit',
+      { path: '/workspace/input.py', oldText: 'before', newText: 'after' },
+      { file_path: '/workspace/input.py', old_string: 'before', new_string: 'after' }
+    ]
+  ])('adapts native Pi %s arguments for file links and diff content', (toolName, input, expected) => {
+    const part: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'pi-file',
+      toolName,
+      state: 'output-available',
+      input,
+      output: { content: [{ type: 'text', text: 'Success' }] },
+      callProviderMetadata: { cherry: { transport: 'pi-agent' } }
+    }
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
+    const original = structuredClone(input)
+    expect(buildToolResponseFromPart(part)?.arguments).toMatchObject(expected)
+    expect(part.input).toEqual(original)
+    expect(buildToolResponseFromPart({ ...part, callProviderMetadata: undefined })?.arguments).toEqual(original)
+  })
+
   it('does not reinterpret an untagged lowercase dynamic tool as an agent builtin', () => {
     const part = {
       type: 'dynamic-tool',
@@ -351,6 +416,38 @@ describe('toolResponse adapter', () => {
     const response = buildToolResponseFromPart(part)
     expect(response?.tool.type).toBe('mcp')
     expect(response?.tool.name).toBe('read')
+  })
+
+  it('renders every native Pi edit hunk without changing the stored arguments', () => {
+    const input = {
+      path: '/workspace/input.py',
+      edits: [
+        { oldText: 'before first', newText: 'after first' },
+        { oldText: 'before second', newText: 'after second' }
+      ]
+    }
+    const part: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'pi-edits',
+      toolName: 'edit',
+      state: 'output-available',
+      input,
+      output: { content: [{ type: 'text', text: 'Success' }] },
+      callProviderMetadata: { cherry: { transport: 'pi-agent' } }
+    }
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
+    const original = structuredClone(input)
+    const response = buildToolResponseFromPart(part)
+    expect(response?.tool.name).toBe('MultiEdit')
+    expect(response?.arguments).toMatchObject({
+      file_path: '/workspace/input.py',
+      edits: [
+        { old_string: 'before first', new_string: 'after first' },
+        { old_string: 'before second', new_string: 'after second' }
+      ]
+    })
+    expect(input).toEqual(original)
+    expect(buildToolResponseFromPart({ ...part, callProviderMetadata: undefined })?.arguments).toEqual(original)
   })
 
   it('keeps migrated agent dynamic-tool calls without metadata on the provider renderer path', () => {
@@ -473,5 +570,61 @@ describe('toolResponse adapter', () => {
     } as unknown as CherryMessagePart
 
     expect(buildToolResponseFromPart(part)).toBeNull()
+  })
+
+  it('normalizes persisted ACP AskUserQuestion parts while keeping permission prompts on the ACP envelope', () => {
+    const completedAcpAsk = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'acp-ask-1',
+      toolName: 'ACP: AskUserQuestion',
+      state: 'output-available',
+      input: {
+        localAcpTool: {
+          title: 'AskUserQuestion',
+          name: 'AskUserQuestion',
+          status: 'completed',
+          rawInput: {
+            questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+          }
+        }
+      },
+      output: { answers: { 'Deploy target?': 'Prod' } }
+    } as unknown as CherryMessagePart)
+
+    expect(completedAcpAsk).toMatchObject({
+      tool: { name: 'AskUserQuestion', type: 'provider' },
+      arguments: {
+        questions: [{ question: 'Deploy target?', header: 'Deploy target?', multiSelect: false }]
+      },
+      response: {
+        answers: { 'Deploy target?': 'Prod' }
+      }
+    })
+
+    const permissionPrompt = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'acp-ask-perm',
+      toolName: 'ACP: AskUserQuestion',
+      state: 'approval-requested',
+      approval: { id: 'approval-1' },
+      input: {
+        localAcpTool: {
+          title: 'AskUserQuestion',
+          name: 'AskUserQuestion',
+          rawInput: {
+            questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+          }
+        },
+        localPermissionOptions: [{ optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' }]
+      }
+    } as unknown as CherryMessagePart)
+
+    expect(permissionPrompt).toMatchObject({
+      tool: { name: 'ACP: AskUserQuestion', type: 'provider' },
+      arguments: expect.objectContaining({
+        localAcpTool: expect.any(Object),
+        localPermissionOptions: expect.any(Array)
+      })
+    })
   })
 })

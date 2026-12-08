@@ -13,47 +13,24 @@
  * the exception — it rethrows so it propagates as the cancellation it is.
  */
 
-import { application } from '@application'
+import * as z from 'zod'
+
 import { loggerService } from '@logger'
 import { citeId, newCitePrefix } from '@main/ai/utils/citationIds'
-import { isPermanentWebSearchConfigError, type WebSearchConfigErrorCode } from '@main/services/webSearch'
+import {
+  isPermanentWebSearchConfigError,
+  type WebSearchConfigErrorCode,
+  webSearchService
+} from '@main/services/webSearch'
 import { isAbortError } from '@main/utils/error'
 import type { WebSearchOutput } from '@shared/ai/builtinTools'
 import type { WebSearchResponse } from '@shared/data/types/webSearch'
-import * as z from 'zod'
 
 const logger = loggerService.withContext('WebLookup')
 
-export const WEB_SEARCH_DESCRIPTION = `Search the web for current information, news, and real-time data.
+export const WEB_SEARCH_DESCRIPTION = `Search the web for current or uncertain facts. Retry in the likely source language; cite with [cite:id].`
 
-Use this when:
-- The user asks about recent events, current prices, or live data
-- You need to verify facts you're uncertain about or that may have changed
-- The user references something you don't have context on
-
-Don't use for:
-- Math, code reasoning, or things you can answer from your training
-- Well-known facts unlikely to have changed
-
-You may call this multiple times with different queries to broaden coverage:
-- If the topic likely has more authoritative sources in another language
-  (English for tech / scientific topics, the local language for regional news,
-  Japanese for anime / manga, etc.), repeat the search with the topic translated
-  into the most likely source language.
-- If the first results miss an angle, refine with synonyms or sub-aspects.
-
-Cite: append [cite:id] immediately after each statement a result supports, using the result's exact \`id\` field.`
-
-export const WEB_FETCH_DESCRIPTION = `Fetch the readable content from one or more known web page URLs.
-
-Use this when:
-- You already have specific URLs from the user, prior context, or web_search
-- You need page content from an article, documentation page, or reference URL
-- Search snippets are not enough and you need the source page text
-
-Don't use this when you only have a topic or question; call web_search first.
-
-Cite: append [cite:id] immediately after each statement a result supports, using the result's exact \`id\` field.`
+export const WEB_FETCH_DESCRIPTION = `Fetch readable text from known URLs. Use after web_search when snippets are insufficient; cite with [cite:id].`
 
 /**
  * A failed lookup must be distinguishable from "ran fine, found nothing": both
@@ -204,7 +181,7 @@ function mapResponse(response: WebSearchResponse): WebSearchOutput {
 
 export async function searchWeb(query: string, signal?: AbortSignal): Promise<WebLookupResult> {
   try {
-    const response = await application.get('WebSearchService').searchKeywords({ keywords: [query] }, { signal })
+    const response = await webSearchService.searchKeywords({ keywords: [query] }, { signal })
     return mapResponse(response)
   } catch (error) {
     // A cancellation isn't a provider failure — rethrow so it propagates instead of looking like a
@@ -217,7 +194,7 @@ export async function searchWeb(query: string, signal?: AbortSignal): Promise<We
 
 export async function fetchWeb(urls: string[], signal?: AbortSignal): Promise<WebLookupResult> {
   try {
-    const response = await application.get('WebSearchService').fetchUrls({ urls }, { signal })
+    const response = await webSearchService.fetchUrls({ urls }, { signal })
     return mapResponse(response)
   } catch (error) {
     // A cancellation isn't a provider failure — rethrow so it propagates instead of looking like a

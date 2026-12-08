@@ -1,11 +1,12 @@
+import type { Server as HttpServer } from 'http'
+
 import { application } from '@application'
 import { loggerService } from '@logger'
 import type { ApiGatewayRuntimeAddress } from '@shared/types/apiGateway'
-import type { Server } from 'elysia/universal/server'
-import type { Server as HttpServer } from 'http'
 
-import { type ApiGatewayApp, buildApp } from './app'
+import { buildApp } from './app'
 import { McpSessionStore } from './McpSessionStore'
+import type { GatewaySurface } from './middleware/auth'
 
 const logger = loggerService.withContext('ApiGateway')
 
@@ -15,18 +16,12 @@ const GLOBAL_KEEPALIVE_TIMEOUT_MS = 60_000
 /** How long a still-running response may delay shutdown before its socket is destroyed. */
 const SHUTDOWN_GRACE_MS = 3_000
 
-/**
- * `@elysia/node` resolves the listen callback's argument to Elysia's Bun-shaped
- * `Server` (which provides `stop()`), but at runtime hands back a srvx-backed object
- * that also carries `.raw` internals not present in that type. We widen the real
- * `Server` with exactly the `.raw` shape we read — so no cast is needed.
- */
-type NodeServerInfo = Server & {
-  raw?: {
-    // Node's `http.Server` — exposes the timeout knobs we set below.
-    node?: { server?: HttpServer }
-    // srvx `NodeServer`: `ready()` resolves once listening (rejects on EADDRINUSE etc.).
-    ready?: () => Promise<unknown>
+// The Node adapter returns srvx internals, not the Bun server type exposed by Elysia.
+type NodeServerInfo = {
+  stop: () => Promise<unknown>
+  raw: {
+    node: { server: HttpServer }
+    ready: () => Promise<unknown>
   }
 }
 
@@ -43,25 +38,24 @@ function settledWithin(promise: Promise<unknown>, ms: number): Promise<boolean> 
 }
 
 export class ApiGateway {
-  private app: ApiGatewayApp | null = null
-  private serverInfo: NodeServerInfo | null = null
+  private readonly servers: NodeServerInfo[] = []
+  private boundPort?: number
   private runtimeAddress: ApiGatewayRuntimeAddress | null = null
-  private running = false
   private startPromise: Promise<ApiGatewayRuntimeAddress> | null = null
-  /**
-   * Owned here so session lifetime is exactly server lifetime: once the socket closes every
-   * session is unreachable, so `stop()` must drop them rather than leak bridges into the next
-   * activation (a restart builds a fresh `ApiGateway`, and a port change is a stop→start).
-   */
   private mcpSessions = new McpSessionStore()
+
+  constructor(
+    private readonly endpoint?: { host: string; port: number },
+    private readonly surface: GatewaySurface = 'public'
+  ) {}
 
   async start(): Promise<ApiGatewayRuntimeAddress> {
     if (this.startPromise) return this.startPromise
-    if (this.running) {
+    if (this.isRunning()) {
       logger.warn('Server already running')
       const address = this.getRuntimeAddress()
       if (address) return address
-      throw new Error('API Gateway runtime address is unavailable')
+      throw new Error('Unified Gateway runtime address is unavailable')
     }
 
     this.startPromise = this.startInternal().finally(() => {
@@ -70,45 +64,88 @@ export class ApiGateway {
     return this.startPromise
   }
 
-  private async startInternal(): Promise<ApiGatewayRuntimeAddress> {
-    // Load config from preference service
-    const preferenceService = application.get('PreferenceService')
-    const port = preferenceService.get('feature.api_gateway.port')
-    const host = preferenceService.get('feature.api_gateway.host')
+  private async startInternal(overrideAddress?: { host: string; port: number }): Promise<ApiGatewayRuntimeAddress> {
+    const preferences = application.get('PreferenceService')
+    const configuredPort = preferences.get('feature.api_gateway.port')
+    const configuredHost = preferences.get('feature.api_gateway.host')
+    const host = overrideAddress?.host ?? this.endpoint?.host ?? configuredHost
+    const port = overrideAddress?.port ?? this.endpoint?.port ?? configuredPort
 
     try {
-      const boundPort = await this.listen(host, port)
-      const retryAddress = await this.retryWithCurrentConfigIfChanged({ host, port }, 'startup')
+      const boundPort = await this.bindDualStack(host, port)
+      const retryAddress = await this.retryWithCurrentConfigIfChanged(
+        { host: configuredHost, port: configuredPort },
+        host,
+        'startup'
+      )
       if (retryAddress) return retryAddress
-      return this.setRuntimeAddress(host, boundPort)
+      const runtimeAddress = this.setRuntimeAddress(host, boundPort)
+      logger.info('API server started', { hosts: this.getHosts(), port: boundPort })
+      return runtimeAddress
     } catch (error) {
-      if (!this.isAddressInUseError(error) || port === 0) throw error
+      if (this.surface !== 'public' || !this.isAddressInUseError(error) || port === 0) throw error
 
       logger.warn('Configured API gateway port is occupied; selecting an available port', { host, port })
-      const fallbackPort = await this.listen(host, 0)
-      const retryAddress = await this.retryWithCurrentConfigIfChanged({ host, port }, 'fallback')
+      const fallbackPort = await this.bindDualStack(host, 0)
+      const retryAddress = await this.retryWithCurrentConfigIfChanged(
+        { host: configuredHost, port: configuredPort },
+        host,
+        'fallback'
+      )
       if (retryAddress) return retryAddress
 
-      await preferenceService.set('feature.api_gateway.port', fallbackPort)
+      try {
+        await preferences.set('feature.api_gateway.port', fallbackPort)
+      } catch (persistError) {
+        await this.stop()
+        throw persistError
+      }
       logger.info('API gateway port updated after conflict', { host, previousPort: port, port: fallbackPort })
       return this.setRuntimeAddress(host, fallbackPort)
     }
   }
 
+  private async bindDualStack(host: string, port: number): Promise<number> {
+    try {
+      await this.listen(host, port)
+      const boundPort = this.getPort()
+      this.boundPort = boundPort
+      try {
+        await this.listen(host === '0.0.0.0' ? '::' : '::1', boundPort)
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code !== 'EAFNOSUPPORT' && code !== 'EADDRNOTAVAIL') throw error
+        logger.info('IPv6 unavailable; listening on IPv4 only', { code })
+      }
+      return boundPort
+    } catch (error) {
+      await this.stop()
+      throw error
+    }
+  }
+
   private async retryWithCurrentConfigIfChanged(
-    previousAddress: ApiGatewayRuntimeAddress,
+    previousConfigured: { host: string; port: number },
+    activeHost: string,
     phase: 'startup' | 'fallback'
   ): Promise<ApiGatewayRuntimeAddress | null> {
-    const preferenceService = application.get('PreferenceService')
-    const currentAddress = {
-      host: preferenceService.get('feature.api_gateway.host'),
-      port: preferenceService.get('feature.api_gateway.port')
-    }
-    if (currentAddress.host === previousAddress.host && currentAddress.port === previousAddress.port) return null
+    if (this.surface !== 'public') return null
+    const preferences = application.get('PreferenceService')
+    const currentPort = preferences.get('feature.api_gateway.port')
+    const currentHost = preferences.get('feature.api_gateway.host')
+    const hostChanged = this.endpoint === undefined && currentHost !== previousConfigured.host
+    const portChanged = currentPort !== previousConfigured.port
+    if (!hostChanged && !portChanged) return null
 
-    logger.info(`API gateway config changed during ${phase}; retrying with the latest address`, currentAddress)
-    await this.resetForRetry()
-    return this.startInternal()
+    const nextHost = this.endpoint === undefined ? currentHost : activeHost
+    const nextPort = currentPort
+    logger.info(`API gateway config changed during ${phase}; retrying with the latest address`, {
+      host: nextHost,
+      port: nextPort
+    })
+    await this.stop()
+    this.mcpSessions = new McpSessionStore()
+    return this.startInternal({ host: nextHost, port: nextPort })
   }
 
   private setRuntimeAddress(host: string, port: number): ApiGatewayRuntimeAddress {
@@ -116,53 +153,92 @@ export class ApiGateway {
     return { ...this.runtimeAddress }
   }
 
-  private listen(host: string, port: number): Promise<number> {
-    const app = buildApp({ host, port, mcpSessions: this.mcpSessions })
-    this.app = app
+  private isAddressInUseError(error: unknown): boolean {
+    return error instanceof Error && 'code' in error && error.code === 'EADDRINUSE'
+  }
 
-    return new Promise((resolve, reject) => {
-      try {
-        app.listen({ port, hostname: host }, (serverInfo: NodeServerInfo) => {
-          this.serverInfo = serverInfo
-
-          const http = serverInfo.raw?.node?.server
-          if (http) {
-            this.applyServerTimeouts(http)
-          }
-
-          // The listen callback fires synchronously before the socket is bound;
-          // await the underlying NodeServer's `ready()` to surface listen errors
-          // (e.g. EADDRINUSE), mirroring the previous Express `'error'` handling.
-          const ready = serverInfo.raw?.ready
-          if (typeof ready === 'function') {
-            ready
-              .call(serverInfo.raw)
-              .then(() => {
-                this.running = true
-                const address = http?.address()
-                const boundPort = typeof address === 'object' && address ? address.port : serverInfo.port
-                logger.info('API server started', { host, port: boundPort })
-                resolve(boundPort)
-              })
-              .catch((error: unknown) => {
-                this.cleanupFailedStart()
-                reject(error instanceof Error ? error : new Error(String(error)))
-              })
-          } else {
-            this.running = true
-            logger.info('API server started', { host, port })
-            resolve(serverInfo.port)
-          }
+  private async listen(host: string, port: number): Promise<void> {
+    const app = buildApp({ host, port, mcpSessions: this.mcpSessions, surface: this.surface })
+    // Explicit IPv6-only sockets avoid platform-dependent dual-stack defaults.
+    const options = { port, hostname: host, reusePort: false, gracefulShutdown: false, node: { ipv6Only: true } }
+    let created: NodeServerInfo | undefined
+    try {
+      const server = await new Promise<NodeServerInfo>((resolve, reject) => {
+        app.listen(options, (server: NodeServerInfo) => {
+          created = server
+          this.applyServerTimeouts(server.raw.node.server)
+          void server.raw.ready().then(() => resolve(server), reject)
         })
-      } catch (error) {
-        this.cleanupFailedStart()
-        reject(error instanceof Error ? error : new Error(String(error)))
-      }
+      })
+      this.servers.push(server)
+    } catch (error) {
+      if (created) await this.closeHttpServer(created)
+      throw error
+    }
+  }
+
+  getHosts(): string[] {
+    return this.servers.flatMap((server) => {
+      const address = server.raw.node.server.address()
+      return address && typeof address !== 'string' ? [address.address] : []
     })
   }
 
-  private isAddressInUseError(error: unknown): boolean {
-    return error instanceof Error && 'code' in error && error.code === 'EADDRINUSE'
+  getHost(): string | undefined {
+    return this.getHosts()[0]
+  }
+
+  async rebind(host: string): Promise<void> {
+    const previousHost = this.getHost()
+    if (previousHost === host) return
+    const port = this.boundPort
+    if (!previousHost || port === undefined) throw new Error('Unified Gateway has no TCP listener')
+
+    const releaseListeners = () => {
+      // Releasing listening handles does not terminate existing streams.
+      for (const server of this.servers) {
+        const http = server.raw.node.server
+        if (http.listening) http.close()
+      }
+    }
+
+    const bindListeners = async (nextHost: string) => {
+      for (const [index, server] of this.servers.entries()) {
+        const address = index === 0 ? nextHost : nextHost === '0.0.0.0' ? '::' : '::1'
+        const http = server.raw.node.server
+        await new Promise<void>((resolve, reject) => {
+          const onError = (error: Error) => {
+            http.off('listening', onListening)
+            reject(error)
+          }
+          const onListening = () => {
+            http.off('error', onError)
+            resolve()
+          }
+          http.once('error', onError)
+          http.once('listening', onListening)
+          http.listen({ port, host: address, ipv6Only: true })
+        })
+      }
+    }
+
+    releaseListeners()
+    try {
+      await bindListeners(host)
+      this.setRuntimeAddress(host, port)
+    } catch (error) {
+      releaseListeners()
+      try {
+        await bindListeners(previousHost)
+      } catch (restoreError) {
+        releaseListeners()
+        logger.warn('Failed to restore API Gateway listeners', restoreError as Error)
+        this.servers.length = 0
+        this.boundPort = undefined
+        this.runtimeAddress = null
+      }
+      throw error
+    }
   }
 
   private applyServerTimeouts(server: HttpServer): void {
@@ -172,39 +248,15 @@ export class ApiGateway {
     server.setTimeout(0)
   }
 
-  private cleanupFailedStart(): void {
-    this.running = false
-    this.serverInfo = null
-    this.app = null
-    this.runtimeAddress = null
-  }
-
-  private async resetForRetry(): Promise<void> {
-    await this.mcpSessions.closeAll()
-    await this.closeHttpServer()
-    this.mcpSessions = new McpSessionStore()
-    this.cleanupFailedStart()
-  }
-
   async stop(): Promise<void> {
-    if (!this.app && !this.serverInfo) return
-
+    if (!this.servers.length) return
     try {
-      // Do NOT call `app.stop()` here: with the `@elysia/node` adapter, `listen()`
-      // never assigns `app.server`, so Elysia core's web-standard `stop()` throws
-      // "Elysia isn't running". An unhandled throw would skip the cleanup below and
-      // leave the service stuck `_activated` with a stale `running` cache state.
-      // BEFORE awaiting the close, not after: a session's GET stream is an active response,
-      // and `server.close()` waits for those to finish, so stopping first would hang here
-      // until the client disconnected or the idle sweep fired half an hour later. Closing the
-      // sessions ends those streams, which is what lets the close below settle. `closeAll`
-      // also latches the store shut, so an initialize racing this shutdown is refused.
+      // End MCP notification streams before waiting for their HTTP sockets to close.
       await this.mcpSessions.closeAll()
-      await this.closeHttpServer()
+      await Promise.all(this.servers.map((server) => this.closeHttpServer(server)))
     } finally {
-      this.running = false
-      this.serverInfo = null
-      this.app = null
+      this.servers.length = 0
+      this.boundPort = undefined
       this.runtimeAddress = null
       logger.info('API server stopped')
     }
@@ -217,25 +269,29 @@ export class ApiGateway {
    * A proxied SSE response is exactly such a connection and may never end on its own — the socket
    * timeout is disabled — so awaiting it alone leaves the user's off switch spinning forever.
    */
-  private async closeHttpServer(): Promise<void> {
-    const http = this.serverInfo?.raw?.node?.server
+  private async closeHttpServer(server: NodeServerInfo): Promise<void> {
+    const http = server.raw.node.server
+    if (!http.listening) http.closeAllConnections?.()
     // `stop()` must never reject: `onDeactivate` rethrows, which would strand the service activated.
-    const closed = Promise.resolve(this.serverInfo?.stop?.()).catch((error: unknown) =>
+    const closed = Promise.resolve(server.stop()).catch((error: unknown) =>
       logger.warn('API server close failed', error as Error)
     )
     if (await settledWithin(closed, SHUTDOWN_GRACE_MS)) return
 
     logger.warn('API server still has open connections after the grace period; destroying them')
-    http?.closeAllConnections?.()
+    http.closeAllConnections?.()
     // Stop waiting either way — the port is already released, whatever the remaining sockets do.
     await settledWithin(closed, SHUTDOWN_GRACE_MS)
   }
 
   isRunning(): boolean {
-    const http = this.serverInfo?.raw?.node?.server
-    const result = this.running && (http?.listening ?? true)
-    logger.debug('isRunning check', { running: this.running, listening: http?.listening, result })
-    return result
+    return this.servers.length > 0 && this.servers.every((server) => server.raw.node.server.listening)
+  }
+
+  getPort(): number {
+    const address = this.servers[0]?.raw.node.server.address()
+    if (!address || typeof address === 'string') throw new Error('Unified Gateway is not listening on a TCP port')
+    return address.port
   }
 
   getRuntimeAddress(): ApiGatewayRuntimeAddress | null {

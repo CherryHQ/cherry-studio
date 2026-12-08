@@ -1,9 +1,8 @@
+import type { FallbackProps } from '@cherrystudio/ui'
 import { Alert, Button } from '@cherrystudio/ui'
+import { ErrorFallbackCopyButton, ErrorFallbackDetails } from '@renderer/components/ErrorFallbackDetails'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
-import { formatErrorDetails } from '@renderer/utils/errorDetails'
-import { useEffect } from 'react'
-import type { FallbackProps } from 'react-error-boundary'
 
 /**
  * Fallback for the top-level ErrorBoundary that wraps each window's provider stack.
@@ -14,22 +13,16 @@ import type { FallbackProps } from 'react-error-boundary'
  * light palette because ThemeProvider never got to apply the `dark` class.
  */
 export const WindowFatalFallback = ({ error }: FallbackProps) => {
-  // The main window's boot spinner is normally removed by the main-only ready effect
-  // in MainWindowRuntime, a leaf inside the provider stack; when a provider throws it
-  // never runs, and the leftover fixed full-viewport overlay would block clicks here.
-  useEffect(() => {
-    document.getElementById('spinner')?.remove()
-  }, [])
-
   return (
     <div className="flex h-screen w-screen flex-col items-center justify-center gap-4 p-4">
       <Alert
         type="error"
         message={i18n.t('error.boundary.default.message')}
-        description={formatErrorDetails(error)}
+        description={<ErrorFallbackDetails error={error} />}
         className="max-w-xl"
       />
       <div className="flex items-center gap-2">
+        <ErrorFallbackCopyButton error={error} />
         <Button size="sm" onClick={() => void ipcApi.request('system.toggle_dev_tools')}>
           {i18n.t('error.boundary.default.devtools')}
         </Button>

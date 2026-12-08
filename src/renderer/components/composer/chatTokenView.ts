@@ -1,5 +1,6 @@
-import type { ComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
 import type { ReactNode } from 'react'
+
+import type { ComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
 
 export type ChatInputTokenKind = ComposerInputTokenKind
 
@@ -9,6 +10,7 @@ export interface ChatTokenView {
   label: string
   icon?: ReactNode
   description?: string
+  sourceMessageId?: string
   promptText?: string
   payload?: unknown
 }

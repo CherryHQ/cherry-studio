@@ -6,10 +6,11 @@
  * broadcasts, and never pins the key against owner deletion. The writable
  * `useSharedCache` serves as the negative control for each guarantee.
  */
-import { cacheService } from '@data/CacheService'
-import { useSharedCache, useSharedCacheValue } from '@data/hooks/useCache'
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { cacheService } from '@data/CacheService'
+import { useSharedCache, useSharedCacheValue } from '@data/hooks/useCache'
 
 import { installCacheApiMock } from './testUtils'
 

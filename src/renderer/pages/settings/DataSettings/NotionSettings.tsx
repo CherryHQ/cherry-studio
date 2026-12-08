@@ -1,21 +1,22 @@
-import { Button, InfoTooltip, Input, RowFlex, Switch } from '@cherrystudio/ui'
+import { Client } from '@notionhq/client'
+import type { FC } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Button, Input, RowFlex, Switch, HelpTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import { Client } from '@notionhq/client'
 import {
   SettingDivider,
   SettingGroup,
-  SettingHelpText,
   SettingRow,
   SettingRowTitle,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
-import { ipcApi } from '@renderer/ipc'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
+import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
-import type { FC } from 'react'
-import { useTranslation } from 'react-i18next'
 
 const logger = loggerService.withContext('NotionSettings')
 
@@ -25,7 +26,7 @@ const NotionSettings: FC = () => {
   const [notionPageNameKey, setNotionPageNameKey] = usePreference('data.integration.notion.page_name_key')
   const [notionExportReasoning, setNotionExportReasoning] = usePreference('data.integration.notion.export_reasoning')
 
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { theme } = useTheme()
 
   const handleNotionTokenChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -72,74 +73,81 @@ const NotionSettings: FC = () => {
   }
 
   const handleNotionTitleClick = () => {
-    void ipcApi.request('system.shell.open_website', 'https://docs.cherry-ai.com/advanced-basic/notion')
+    void openExternalWebsite(
+      `${i18n.language.startsWith('zh') ? 'https://cherryai.com.cn/docs/zh-cn' : 'https://cherryai.com/docs/en'}/pre-basic/data-settings/notion/`
+    )
   }
 
   return (
-    <SettingGroup theme={theme}>
-      <SettingTitle style={{ justifyContent: 'flex-start', gap: 10 }}>
-        {t('settings.data.notion.title')}
-        <InfoTooltip
-          content={t('settings.data.notion.help')}
-          placement="right"
-          iconProps={{ className: 'text-text-2 cursor-pointer' }}
-          onClick={handleNotionTitleClick}
-        />
-      </SettingTitle>
-      <SettingDivider />
-      <SettingRow id="setting-data-notion-database-id" className="scroll-mt-6">
-        <SettingRowTitle>{t('settings.data.notion.database_id')}</SettingRowTitle>
-        <RowFlex className="w-78.75 min-w-0 max-w-full items-center gap-1.25">
-          <Input
-            type="text"
-            value={notionDatabaseID || ''}
-            onChange={handleNotionDatabaseIdChange}
-            onBlur={handleNotionDatabaseIdChange}
-            placeholder={t('settings.data.notion.database_id_placeholder')}
-          />
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow>
-        <SettingRowTitle>{t('settings.data.notion.page_name_key')}</SettingRowTitle>
-        <RowFlex className="w-78.75 min-w-0 max-w-full items-center gap-1.25">
-          <Input
-            type="text"
-            value={notionPageNameKey || ''}
-            onChange={handleNotionPageNameKeyChange}
-            onBlur={handleNotionPageNameKeyChange}
-            placeholder={t('settings.data.notion.page_name_key_placeholder')}
-          />
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow id="setting-data-notion-api-key" className="scroll-mt-6">
-        <SettingRowTitle>{t('settings.data.notion.api_key')}</SettingRowTitle>
-        <RowFlex className="w-78.75 min-w-0 max-w-full items-center gap-1.25">
-          <RowFlex className="w-full min-w-0 items-center gap-1.25">
-            <Input
-              type="password"
-              value={notionApiKey || ''}
-              onChange={handleNotionTokenChange}
-              onBlur={handleNotionTokenChange}
-              placeholder={t('settings.data.notion.api_key_placeholder')}
-              style={{ width: '100%' }}
+    <>
+      <SettingsPageHeader
+        title={
+          <>
+            {t('settings.data.notion.title')}
+            <HelpTooltip
+              content={t('settings.data.notion.help')}
+              placement="right"
+              iconProps={{ className: 'text-text-2 cursor-pointer' }}
+              onClick={handleNotionTitleClick}
             />
-            <Button onClick={handleNotionConnectionCheck} variant="outline" className="h-9 shrink-0">
-              {t('settings.data.notion.check.button')}
-            </Button>
+          </>
+        }
+      />
+      <SettingGroup theme={theme}>
+        <SettingRow id="setting-data-notion-database-id" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.data.notion.database_id')}</SettingRowTitle>
+          <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
+            <Input
+              type="text"
+              value={notionDatabaseID || ''}
+              onChange={handleNotionDatabaseIdChange}
+              onBlur={handleNotionDatabaseIdChange}
+              placeholder={t('settings.data.notion.database_id_placeholder')}
+            />
           </RowFlex>
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow>
-        <SettingRowTitle>{t('settings.data.notion.export_reasoning.title')}</SettingRowTitle>
-        <Switch checked={notionExportReasoning} onCheckedChange={handleNotionExportReasoningChange} />
-      </SettingRow>
-      <SettingRow>
-        <SettingHelpText>{t('settings.data.notion.export_reasoning.help')}</SettingHelpText>
-      </SettingRow>
-    </SettingGroup>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow>
+          <SettingRowTitle>{t('settings.data.notion.page_name_key')}</SettingRowTitle>
+          <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
+            <Input
+              type="text"
+              value={notionPageNameKey || ''}
+              onChange={handleNotionPageNameKeyChange}
+              onBlur={handleNotionPageNameKeyChange}
+              placeholder={t('settings.data.notion.page_name_key_placeholder')}
+            />
+          </RowFlex>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow id="setting-data-notion-api-key" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.data.notion.api_key')}</SettingRowTitle>
+          <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
+            <RowFlex className="w-full min-w-0 items-center gap-2">
+              <Input
+                type="password"
+                value={notionApiKey || ''}
+                onChange={handleNotionTokenChange}
+                onBlur={handleNotionTokenChange}
+                placeholder={t('settings.data.notion.api_key_placeholder')}
+                style={{ width: '100%' }}
+              />
+              <Button onClick={handleNotionConnectionCheck} variant="outline" className="h-9 shrink-0">
+                {t('settings.data.notion.check.button')}
+              </Button>
+            </RowFlex>
+          </RowFlex>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow>
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.notion.export_reasoning.title')}{' '}
+            <HelpTooltip content={t('settings.data.notion.export_reasoning.help')} />
+          </SettingRowTitle>
+          <Switch checked={notionExportReasoning} onCheckedChange={handleNotionExportReasoningChange} />
+        </SettingRow>
+      </SettingGroup>
+    </>
   )
 }
 

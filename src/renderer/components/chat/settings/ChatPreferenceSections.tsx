@@ -1,3 +1,7 @@
+import type { FC, ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Flex,
   InputNumber,
@@ -24,11 +28,8 @@ import {
   resolveSteerShortcut
 } from '@renderer/utils/input'
 import { isMac } from '@renderer/utils/platform'
-import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
+import type { ComposerShortcut, ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
-import type { FC, ReactNode } from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import {
   SettingDivider,
@@ -72,21 +73,31 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const resolvedSendShortcut = resolveSendShortcut(storedSendShortcut)
   const resolvedNewlineShortcut = resolveNewlineShortcut(newlineShortcut, resolvedSendShortcut)
   const resolvedSteerShortcut = resolveSteerShortcut(steerShortcut, resolvedSendShortcut, resolvedNewlineShortcut)
+  const [promptSuggestions, setPromptSuggestions] = usePreference('agent.input.suggestions.enabled')
   const [enableSpellCheck, setEnableSpellCheck] = usePreference('app.spell_check.enabled')
   const [spellCheckLanguages, setSpellCheckLanguages] = usePreference('app.spell_check.languages')
   const [messageFont, setMessageFont] = usePreference('chat.message.font')
   const [confirmDeleteMessage, setConfirmDeleteMessage] = usePreference('chat.message.confirm_delete')
   const [messageNavigation, setMessageNavigation] = usePreference('chat.message.navigation_mode')
   const [narrowMode, setNarrowMode] = usePreference('chat.narrow_mode')
+  const [narrowModeResizable, setNarrowModeResizable] = usePreference('chat.narrow_mode.resizable')
   const [thoughtAutoCollapse, setThoughtAutoCollapse] = usePreference('chat.message.thought.auto_collapse')
+  const [keepIntermediateAssistantText, setKeepIntermediateAssistantText] = usePreference(
+    'chat.message.keep_intermediate_text'
+  )
+  const [userMessageDefaultExpanded, setUserMessageDefaultExpanded] = usePreference(
+    'chat.message.user_content.default_expanded'
+  )
   const [multiModelMessageStyle, setMultiModelMessageStyle] = usePreference('chat.message.multi_model.style')
   const [mathEnableSingleDollar, setMathEnableSingleDollar] = usePreference('chat.message.math.single_dollar')
   const [showInputEstimatedTokens, setShowInputEstimatedTokens] = usePreference('chat.input.show_estimated_tokens')
+  const [contextUsageFormat, setContextUsageFormat] = usePreference('chat.input.context_usage_format')
   const [pasteLongTextAsFile, setPasteLongTextAsFile] = usePreference('chat.input.paste_long_text_as_file')
   const [pasteLongTextThreshold, setPasteLongTextThreshold] = usePreference('chat.input.paste_long_text_threshold')
   const [renderInputMessageAsMarkdown, setRenderInputMessageAsMarkdown] = usePreference(
     'chat.message.render_as_markdown'
   )
+  const [scrollToBottomOnSend, setScrollToBottomOnSend] = usePreference('chat.message.scroll_to_bottom_on_send')
   const [showMessageOutline, setShowMessageOutline] = usePreference('chat.message.show_outline')
   const [codeShowLineNumbers, setCodeShowLineNumbers] = usePreference('chat.code.show_line_numbers')
   const [codeCollapsible, setCodeCollapsible] = usePreference('chat.code.collapsible')
@@ -109,7 +120,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const setWideMode = (checked: boolean) => setNarrowMode(!checked)
 
   const { theme } = useTheme()
-  const { loadThemeNames, themeNames } = useCodeStyleThemeCatalog()
+  const { loadThemeNames, themeNames, loadCmThemeNames, cmThemeNames } = useCodeStyleThemeCatalog()
   const [fontSizeValue, setFontSizeValue] = useState(fontSize)
   const { t } = useTranslation()
 
@@ -119,7 +130,8 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
 
   useEffect(() => {
     void loadThemeNames()
-  }, [loadThemeNames])
+    void loadCmThemeNames()
+  }, [loadThemeNames, loadCmThemeNames])
 
   const messageStyleItems = useMemo<SelectOption<'plain' | 'bubble'>[]>(
     () => [
@@ -129,18 +141,21 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
     [t]
   )
 
-  const messageNavigationItems = useMemo<SelectOption<'none' | 'buttons' | 'anchor'>[]>(
+  const messageNavigationItems = useMemo<SelectOption<'none' | 'anchor'>[]>(
     () => [
       { value: 'none', label: t('settings.messages.navigation.none') },
-      { value: 'buttons', label: t('settings.messages.navigation.buttons') },
       { value: 'anchor', label: t('settings.messages.navigation.anchor') }
     ],
     [t]
   )
 
   const codeStyleItems = useMemo<SelectOption<CodeStyleVarious>[]>(
-    () => themeNames.map((themeName) => ({ value: themeName, label: themeName })),
-    [themeNames]
+    () =>
+      themeNames.map((themeName) => ({
+        value: themeName,
+        label: themeName === 'auto' ? t('chat.settings.code_theme.cherry_default') : themeName
+      })),
+    [themeNames, t]
   )
 
   // Send / newline / steer are mutually exclusive: each select hides the two keys already in use.
@@ -160,36 +175,19 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
     []
   )
 
-  const codeStyle = useMemo(() => {
-    return codeEditor.enabled
-      ? theme === ThemeMode.light
-        ? codeEditor.themeLight
-        : codeEditor.themeDark
-      : theme === ThemeMode.light
-        ? codeViewer.themeLight
-        : codeViewer.themeDark
-  }, [
-    codeEditor.enabled,
-    codeEditor.themeLight,
-    codeEditor.themeDark,
-    theme,
-    codeViewer.themeLight,
-    codeViewer.themeDark
-  ])
+  const codeStyle = theme === ThemeMode.light ? codeViewer.themeLight : codeViewer.themeDark
 
   const onCodeStyleChange = useCallback(
     (value: CodeStyleVarious) => {
       const field = theme === ThemeMode.light ? 'themeLight' : 'themeDark'
-      const action = codeEditor.enabled ? setCodeEditor : setCodeViewer
-      void action({ [field]: value })
+      void setCodeViewer({ [field]: value })
     },
-    [theme, codeEditor.enabled, setCodeEditor, setCodeViewer]
+    [theme, setCodeViewer]
   )
 
   const renderSection = (title: string, children: ReactNode) => (
     <PageSettingGroup theme={theme} className={sectionClassName}>
       <SettingTitle>{title}</SettingTitle>
-      <SettingDivider />
       <SettingGroup>{children}</SettingGroup>
     </PageSettingGroup>
   )
@@ -253,6 +251,17 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
             </Select>
           </SettingRow>
           <SettingDivider />
+          <SettingRow id="setting-agent-prompt-suggestions" className="scroll-mt-6">
+            <SettingRowTitleSmall hint={t('agent.input.suggestions.hint')}>
+              {t('agent.input.suggestions.label')}
+            </SettingRowTitleSmall>
+            <Switch
+              aria-label={t('agent.input.suggestions.label')}
+              checked={promptSuggestions}
+              onCheckedChange={(checked) => void setPromptSuggestions(checked)}
+            />
+          </SettingRow>
+          <SettingDivider />
           <SettingRow id="setting-appearance-spell-check" className="scroll-mt-6">
             <Flex className="mr-4 flex-1 items-center justify-between">
               <SettingRowTitleSmall>{t('settings.general.spell_check.label')}</SettingRowTitleSmall>
@@ -286,6 +295,24 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               onCheckedChange={setShowInputEstimatedTokens}
               label={t('settings.messages.input.show_estimated_tokens')}
             />
+          </SettingRow>
+          <SettingDivider />
+          <SettingRow id="setting-appearance-context-usage-format" className="scroll-mt-6">
+            <SettingRowTitleSmall>{t('settings.messages.input.context_usage_format.label')}</SettingRowTitleSmall>
+            <Select
+              value={contextUsageFormat}
+              onValueChange={(value) => void setContextUsageFormat(value as ContextUsageDisplayFormat)}>
+              <SelectTrigger
+                aria-label={t('settings.messages.input.context_usage_format.label')}
+                size="sm"
+                className="w-[220px] text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="text-sm">
+                <SelectItem value="compact">{t('settings.messages.input.context_usage_format.compact')}</SelectItem>
+                <SelectItem value="exact">{t('settings.messages.input.context_usage_format.exact')}</SelectItem>
+              </SelectContent>
+            </Select>
           </SettingRow>
           <SettingDivider />
           <SettingRow id="setting-appearance-markdown-rendering-input-message" className="scroll-mt-6">
@@ -337,6 +364,19 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
           <SettingRow id="setting-appearance-wide-mode" className="scroll-mt-6">
             <SettingSwitch checked={wideMode} onCheckedChange={setWideMode} label={t('settings.messages.wide_mode')} />
           </SettingRow>
+          {!wideMode && (
+            <>
+              <SettingDivider />
+              <SettingRow id="setting-appearance-narrow-mode-resizable" className="scroll-mt-6 pl-2">
+                <SettingSwitch
+                  checked={narrowModeResizable}
+                  onCheckedChange={setNarrowModeResizable}
+                  label={t('settings.messages.narrow_mode_resizable.label')}
+                  hint={t('settings.messages.narrow_mode_resizable.hint')}
+                />
+              </SettingRow>
+            </>
+          )}
           <SettingDivider />
           <SettingRow id="setting-appearance-use-serif-font" className="scroll-mt-6">
             <SettingSwitch
@@ -352,6 +392,33 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               onCheckedChange={setThoughtAutoCollapse}
               label={t('chat.settings.thought_auto_collapse.label')}
               hint={t('chat.settings.thought_auto_collapse.tip')}
+            />
+          </SettingRow>
+          <SettingDivider />
+          <SettingRow id="setting-appearance-keep-intermediate-text" className="scroll-mt-6">
+            <SettingSwitch
+              checked={keepIntermediateAssistantText}
+              onCheckedChange={setKeepIntermediateAssistantText}
+              label={t('settings.messages.keep_intermediate_text.label')}
+              hint={t('settings.messages.keep_intermediate_text.hint')}
+            />
+          </SettingRow>
+          <SettingDivider />
+          <SettingRow id="setting-appearance-user-message-default-expanded" className="scroll-mt-6">
+            <SettingSwitch
+              checked={userMessageDefaultExpanded}
+              onCheckedChange={setUserMessageDefaultExpanded}
+              label={t('settings.messages.user_content.default_expanded.label')}
+              hint={t('settings.messages.user_content.default_expanded.hint')}
+            />
+          </SettingRow>
+          <SettingDivider />
+          <SettingRow id="setting-appearance-scroll-to-bottom-on-send" className="scroll-mt-6">
+            <SettingSwitch
+              checked={scrollToBottomOnSend}
+              onCheckedChange={setScrollToBottomOnSend}
+              label={t('settings.messages.scroll_to_bottom_on_send.label')}
+              hint={t('settings.messages.scroll_to_bottom_on_send.hint')}
             />
           </SettingRow>
           <SettingDivider />
@@ -457,13 +524,33 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
           <SettingRow id="setting-appearance-code-style" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('message.message.code_style')}</SettingRowTitleSmall>
             <Select value={codeStyle} onValueChange={onCodeStyleChange}>
-              <SelectTrigger size="sm" className="w-[220px] text-sm">
+              <SelectTrigger aria-label={t('message.message.code_style')} size="sm" className="w-[220px] text-sm">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="text-sm">
                 {codeStyleItems.map((item) => (
                   <SelectItem className="text-sm" key={item.value} value={item.value}>
                     {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </SettingRow>
+          <SettingDivider />
+          <SettingRow id="setting-appearance-code-editor-style" className="scroll-mt-6">
+            <SettingRowTitleSmall>{t('chat.settings.code_editor.title')}</SettingRowTitleSmall>
+            <Select
+              value={theme === ThemeMode.light ? codeEditor.themeLight : codeEditor.themeDark}
+              onValueChange={(value) =>
+                void setCodeEditor({ [theme === ThemeMode.light ? 'themeLight' : 'themeDark']: value })
+              }>
+              <SelectTrigger aria-label={t('chat.settings.code_editor.title')} size="sm" className="w-[220px] text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="text-sm">
+                {cmThemeNames.map((name) => (
+                  <SelectItem className="text-sm" key={name} value={name}>
+                    {name === 'auto' ? t('chat.settings.code_theme.cherry_default') : name}
                   </SelectItem>
                 ))}
               </SelectContent>

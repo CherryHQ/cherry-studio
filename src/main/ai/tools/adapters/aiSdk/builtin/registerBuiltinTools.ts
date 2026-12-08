@@ -10,7 +10,9 @@
  */
 
 import { registry, type ToolRegistry } from '../registry'
+import { createAutomationReplToolEntries } from './AutomationReplTools'
 import { createFsReadToolEntry } from './FsReadTool'
+import { createGenUiToolEntry } from './GenUiTool'
 import { createKbListToolEntry } from './KnowledgeListTool'
 import { createKbManageToolEntry } from './KnowledgeManageTool'
 import { createKbReadToolEntry } from './KnowledgeReadTool'
@@ -25,6 +27,7 @@ import { createWebSearchToolEntry } from './WebSearchTool'
 export function registerBuiltinTools(reg: ToolRegistry = registry): void {
   // Gated per request (see createFsReadToolEntry), and always confined to the
   // request's persisted-output allow-list — an empty list denies every read.
+  for (const entry of createAutomationReplToolEntries()) reg.register(entry)
   reg.register(createFsReadToolEntry())
   reg.register(createKbListToolEntry())
   reg.register(createKbSearchToolEntry())
@@ -34,6 +37,7 @@ export function registerBuiltinTools(reg: ToolRegistry = registry): void {
   reg.register(createMcpResourceReadToolEntry())
   reg.register(createReadFileToolEntry())
   reg.register(createGenerateImageToolEntry())
+  reg.register(createGenUiToolEntry())
   reg.register(createWebFetchToolEntry())
   reg.register(createWebSearchToolEntry())
 }

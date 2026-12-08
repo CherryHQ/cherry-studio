@@ -1,139 +1,375 @@
-import { cacheService } from '@data/CacheService'
-import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+
+import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
+import { ipcApi } from '@renderer/ipc'
+import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import { readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message/composerFileTokenSource'
+import {
+  COMPOSER_FOLLOWUPS_CACHE_KEY,
+  type ComposerFollowupDraft,
+  type ComposerFollowupQueueItem
+} from '@shared/ai/composerFollowups'
+import type { ComposerQueuedAttachment, ComposerQueuedMessagePayload } from '@shared/ai/transport'
 
 import type { ComposerSerializedDraft } from './tokens'
 
 export interface FollowupQueueItem {
   id: string
+  editing?: true
+  sending?: true
   /** Serialized draft (text + tokens) — drives the dock preview and edit-restore. */
   draft: ComposerSerializedDraft
   /** Send-ready payload (text + parts + files/models) captured at enqueue time. */
   payload: ComposerQueuedMessagePayload
 }
 
-/** Same per-window memory tier + TTL as the inputbar draft cache (`composerDraft` / ChatComposer). */
-const QUEUE_TTL = 24 * 60 * 60 * 1000
-const keyFor = (scopeKey: string) => `followup-queue.${scopeKey}`
-const pausedKeyFor = (scopeKey: string) => `followup-queue-paused.${scopeKey}`
-
-/** Load + validate a persisted queue (the cache holds arbitrary JSON; guard non-array entries). */
-function loadQueue(scopeKey: string): FollowupQueueItem[] {
-  const cached = cacheService.getCasual<FollowupQueueItem[]>(keyFor(scopeKey))
-  return Array.isArray(cached) ? cached : []
-}
-
-function loadPaused(scopeKey: string): boolean {
-  return cacheService.getCasual<boolean>(pausedKeyFor(scopeKey)) === true
-}
-
 interface UseFollowupQueueParams {
-  /** Per-conversation key — same `${topicId}:${assistantId}` scope as the draft cache. */
+  /** Conversation/dispatch topic owned by the main-process queue. */
   scopeKey: string
-  /** `done`-and-unacknowledged edge from `useTopicStreamStatus` — the live→idle drain trigger. */
-  isFulfilled: boolean
-  /** Acknowledge the completion so the drain fires once per turn. */
-  markSeen: () => void
-  /** Send a payload (busy → backend steer; idle → normal send). Resolves to whether it was sent. */
-  onDrain: (payload: ComposerQueuedMessagePayload) => Promise<boolean>
-  /** Called when auto-drain fails and leaves the queued item in place. */
-  onDrainFailed?: () => void
+  /** Stream-status topic; agent recovery can stream on a context topic distinct from the session topic. */
+  statusTopicId?: string
+  /** Composer-owned active scope check for async completions that outlive a topic switch. */
+  isScopeActive?: (scopeKey: string) => boolean
+}
+
+export interface FollowupEditLease {
+  scopeKey: string
+  id: string
+}
+
+export interface FollowupEditOptions {
+  /** The composer holds a message edit rather than a queued draft, so nothing is swapped back. */
+  editingMessage: boolean
+  getDraft: () => ComposerSerializedDraft
+  buildPayload: (draft: ComposerSerializedDraft) => ComposerQueuedMessagePayload | null
+  hasFiles: boolean
+  restore: (item: FollowupQueueItem) => void
 }
 
 export interface FollowupQueueController {
   items: FollowupQueueItem[]
-  enqueue: (draft: ComposerSerializedDraft, payload: ComposerQueuedMessagePayload) => void
+  enqueue: (
+    draft: ComposerSerializedDraft,
+    payload: ComposerQueuedMessagePayload,
+    options?: { retainedEdit?: FollowupEditLease | null }
+  ) => Promise<ComposerFollowupQueueItem | null>
+  sendId: (id: string) => Promise<boolean>
   removeId: (id: string) => void
   reorder: (nextItems: FollowupQueueItem[]) => void
+  /** Moves a queued item into the composer, returning any draft already taken to its queue slot. */
+  editItem(id: string, options: FollowupEditOptions): Promise<void>
+  releaseEdit(): void
+  consumeEdit(): void
+  retainEdit(): FollowupEditLease | null
+  getActiveEditLease(): FollowupEditLease | null
+  settleRetainedEdit(lease: FollowupEditLease, resolution: 'restore' | 'release' | 'consume'): void
   paused: boolean
   setPaused: (paused: boolean) => void
 }
 
+function bytesToBlob(data: unknown): Blob | undefined {
+  if (data instanceof Uint8Array) return new Blob([new Uint8Array(data).buffer])
+  if (data instanceof ArrayBuffer) return new Blob([data])
+  if (Array.isArray(data)) return new Blob([Uint8Array.from(data).buffer])
+  return undefined
+}
+
+function materializeItem(item: {
+  id: string
+  draft: ComposerFollowupDraft
+  payload: ComposerQueuedMessagePayload
+  sending?: true
+}): FollowupQueueItem {
+  const attachments = (item.payload.attachments ?? []).map((attachment) => ({
+    ...attachment,
+    blob: bytesToBlob(attachment.data)
+  })) as ComposerAttachment[]
+  const bySourceId = new Map(attachments.map((attachment) => [attachment.fileTokenSourceId, attachment]))
+  const tokens = item.draft.tokens.map((token) => {
+    if (token.kind !== 'file') return token
+    const payloadRecord =
+      typeof token.payload === 'object' && token.payload !== null
+        ? (token.payload as { fileTokenSourceId?: unknown })
+        : undefined
+    const sourceId = payloadRecord?.fileTokenSourceId ?? readComposerFileTokenSourceIdFromTokenId(token.id)
+    const attachment = typeof sourceId === 'string' ? bySourceId.get(sourceId) : undefined
+    return attachment ? { ...token, payload: attachment } : token
+  })
+  return {
+    ...item,
+    draft: { text: item.draft.text, tokens: tokens as ComposerSerializedDraft['tokens'] },
+    payload: { ...item.payload, attachments }
+  }
+}
+
+async function serializeAttachments(
+  payload: ComposerQueuedMessagePayload
+): Promise<ComposerQueuedAttachment[] | undefined> {
+  const attachments = (payload.attachments ?? []) as ComposerAttachment[]
+  if (!attachments.length) return undefined
+  return Promise.all(
+    attachments.map(async (attachment) => {
+      const { blob, ...serializable } = attachment
+      void blob
+      return {
+        ...serializable,
+        ...(attachment.blob ? { data: new Uint8Array(await attachment.blob.arrayBuffer()) } : {})
+      }
+    })
+  )
+}
+
+async function serializeForMain(
+  draft: ComposerSerializedDraft,
+  payload: ComposerQueuedMessagePayload
+): Promise<{ draft: ComposerFollowupDraft; payload: ComposerQueuedMessagePayload }> {
+  const attachments = await serializeAttachments(payload)
+  const tokens = draft.tokens.map((token) => {
+    if (token.kind !== 'file' || typeof token.payload !== 'object' || token.payload === null) return token
+    const sourceId = readComposerFileTokenSourceIdFromTokenId(token.id)
+    const attachment = attachments?.find((candidate) => candidate.fileTokenSourceId === sourceId)
+    if (!attachment) return token
+    const { data, ...displayAttachment } = attachment
+    void data
+    return { ...token, payload: displayAttachment }
+  })
+  return {
+    draft: { text: draft.text, tokens },
+    payload: { ...payload, attachments }
+  }
+}
+
 /**
- * Per-conversation FIFO queue of follow-up drafts. While a turn streams the composer enqueues here
- * instead of sending; on the live→idle edge the head auto-drains (one per completion), and the dock
- * lets the user steer/edit/remove individual items or pause auto-drain. Persistence mirrors the
- * draft cache (per-window memory + TTL); this queue remains on the casual cache API.
+ * Renderer facade over the main-process per-conversation FIFO. Main owns ordering, pause state,
+ * concurrent edits, and delivery after `done`; this hook only serializes blob-backed drafts for IPC
+ * and materializes them again for composer restore.
  */
 export function useFollowupQueue({
   scopeKey,
-  isFulfilled,
-  markSeen,
-  onDrain,
-  onDrainFailed
+  statusTopicId,
+  isScopeActive
 }: UseFollowupQueueParams): FollowupQueueController {
-  const [items, setItems] = useState<FollowupQueueItem[]>(() => loadQueue(scopeKey))
-  const [paused, setPausedState] = useState(() => loadPaused(scopeKey))
-
-  // Latest values for the persistence + drain closures (kept off the effect deps to avoid re-running).
+  const snapshot = useSharedCacheValue(COMPOSER_FOLLOWUPS_CACHE_KEY(scopeKey))
   const scopeKeyRef = useRef(scopeKey)
-  const itemsRef = useRef(items)
-  itemsRef.current = items
-  const onDrainRef = useRef(onDrain)
-  onDrainRef.current = onDrain
-  const onDrainFailedRef = useRef(onDrainFailed)
-  onDrainFailedRef.current = onDrainFailed
+  scopeKeyRef.current = scopeKey
+  const latestSnapshotRef = useRef(snapshot)
+  latestSnapshotRef.current = snapshot
+  const mountedRef = useRef(true)
+  const editingRef = useRef<{ scopeKey: string; item: FollowupQueueItem } | null>(null)
+  const retainedEditsRef = useRef<Map<string, { scopeKey: string; item: FollowupQueueItem }>>(new Map())
+  const items = useMemo(() => (snapshot?.items ?? []).map(materializeItem), [snapshot?.items])
 
-  const persist = useCallback((next: FollowupQueueItem[]) => {
-    cacheService.setCasual(keyFor(scopeKeyRef.current), next, QUEUE_TTL)
+  const clearEditing = useCallback((releaseMain: boolean) => {
+    const editing = editingRef.current
+    editingRef.current = null
+    if (releaseMain && editing) {
+      void ipcApi
+        .request('ai.followups.release_edit', { topicId: editing.scopeKey, id: editing.item.id })
+        .catch(() => false)
+    }
   }, [])
 
-  // Reload when switching conversations; the previous queue stays in its own scoped cache entry.
-  useEffect(() => {
-    if (scopeKeyRef.current === scopeKey) return
-    scopeKeyRef.current = scopeKey
-    setItems(loadQueue(scopeKey))
-    setPausedState(loadPaused(scopeKey))
-  }, [scopeKey])
-
-  const setPaused = useCallback((nextPaused: boolean) => {
-    cacheService.setCasual(pausedKeyFor(scopeKeyRef.current), nextPaused)
-    setPausedState(nextPaused)
-  }, [])
+  const settleRetainedEdit = useCallback(
+    (lease: FollowupEditLease, resolution: 'restore' | 'release' | 'consume') => {
+      const retained = retainedEditsRef.current.get(lease.id)
+      if (!retained || retained.scopeKey !== lease.scopeKey) return
+      retainedEditsRef.current.delete(lease.id)
+      if (resolution === 'restore') {
+        const rowStillExists = latestSnapshotRef.current?.items.some((item) => item.id === retained.item.id)
+        if (
+          mountedRef.current &&
+          scopeKeyRef.current === retained.scopeKey &&
+          isScopeActive?.(retained.scopeKey) !== false &&
+          !editingRef.current &&
+          rowStillExists
+        ) {
+          editingRef.current = retained
+          return
+        }
+      }
+      void ipcApi
+        .request('ai.followups.release_edit', {
+          topicId: retained.scopeKey,
+          id: retained.item.id,
+          ...(resolution === 'consume' ? { consume: true } : {})
+        })
+        .catch(() => false)
+    },
+    [isScopeActive]
+  )
 
   const enqueue = useCallback(
-    (draft: ComposerSerializedDraft, payload: ComposerQueuedMessagePayload) => {
-      setItems((prev) => {
-        const next = [...prev, { id: crypto.randomUUID(), draft, payload }]
-        persist(next)
-        return next
-      })
+    async (
+      draft: ComposerSerializedDraft,
+      payload: ComposerQueuedMessagePayload,
+      options?: { retainedEdit?: FollowupEditLease | null }
+    ) => {
+      const retainedEdit = options?.retainedEdit
+      const retained = retainedEdit ? retainedEditsRef.current.get(retainedEdit.id) : undefined
+      const matchingRetained = retained && retained.scopeKey === scopeKey ? retained : null
+      const editing =
+        matchingRetained ?? (!retainedEdit && editingRef.current?.scopeKey === scopeKey ? editingRef.current : null)
+      try {
+        const serialized = await serializeForMain(draft, payload)
+        const item = await ipcApi.request('ai.followups.enqueue', {
+          topicId: scopeKey,
+          ...(statusTopicId && statusTopicId !== scopeKey ? { statusTopicId } : {}),
+          ...serialized,
+          ...(editing ? { consumeEditId: editing.item.id } : {})
+        })
+        if (matchingRetained) {
+          retainedEditsRef.current.delete(matchingRetained.item.id)
+        } else if (editing && editingRef.current === editing) {
+          editingRef.current = null
+        }
+        return item
+      } catch {
+        return null
+      }
     },
-    [persist]
+    [scopeKey, statusTopicId]
   )
 
   const removeId = useCallback(
     (id: string) => {
-      setItems((prev) => {
-        const next = prev.filter((item) => item.id !== id)
-        persist(next)
-        return next
-      })
+      void ipcApi.request('ai.followups.remove', { topicId: scopeKey, id }).catch(() => false)
     },
-    [persist]
+    [scopeKey]
+  )
+
+  const sendId = useCallback(
+    (id: string) => ipcApi.request('ai.followups.send', { topicId: scopeKey, id }).catch(() => false),
+    [scopeKey]
   )
 
   const reorder = useCallback(
     (nextItems: FollowupQueueItem[]) => {
-      setItems(nextItems)
-      persist(nextItems)
+      void ipcApi
+        .request('ai.followups.reorder', {
+          topicId: scopeKey,
+          before: items.map((item) => item.id),
+          after: nextItems.map((item) => item.id)
+        })
+        .catch(() => false)
     },
-    [persist]
+    [items, scopeKey]
   )
 
-  // Drain one message per completion: on the live→idle edge, acknowledge it (so it fires once) and
-  // send the head; on success dequeue. The next send goes busy→idle again and drains the next item.
-  useEffect(() => {
-    if (!isFulfilled || paused) return
-    const head = itemsRef.current[0]
-    if (!head) return
-    markSeen()
-    const reportDrainFailure = () => onDrainFailedRef.current?.()
-    void onDrainRef.current(head.payload).then((sent) => {
-      if (sent) removeId(head.id)
-      else reportDrainFailure()
-    }, reportDrainFailure)
-  }, [isFulfilled, paused, markSeen, removeId])
+  const setPaused = useCallback(
+    (paused: boolean) => {
+      void ipcApi.request('ai.followups.set_paused', { topicId: scopeKey, paused }).catch(() => false)
+    },
+    [scopeKey]
+  )
 
-  return { items, enqueue, removeId, reorder, paused, setPaused }
+  const releaseEdit = useCallback(() => clearEditing(true), [clearEditing])
+
+  const retainEdit = useCallback(() => {
+    const editing = editingRef.current?.scopeKey === scopeKey ? editingRef.current : null
+    if (!editing) return null
+    editingRef.current = null
+    retainedEditsRef.current.set(editing.item.id, editing)
+    return { scopeKey: editing.scopeKey, id: editing.item.id }
+  }, [scopeKey])
+
+  const consumeEdit = useCallback(() => {
+    const editing = editingRef.current
+    if (!editing || editing.scopeKey !== scopeKey) return
+    editingRef.current = null
+    void ipcApi
+      .request('ai.followups.release_edit', { topicId: editing.scopeKey, id: editing.item.id, consume: true })
+      .catch(() => false)
+  }, [scopeKey])
+
+  const getActiveEditLease = useCallback(() => {
+    const editing = editingRef.current
+    if (!editing || editing.scopeKey !== scopeKey) return null
+    return { scopeKey: editing.scopeKey, id: editing.item.id }
+  }, [scopeKey])
+
+  useEffect(() => {
+    const editing = editingRef.current
+    if (!editing || editing.scopeKey !== scopeKey) return
+    if (snapshot?.items.some((item) => item.id === editing.item.id)) return
+    editingRef.current = null
+  }, [scopeKey, snapshot?.items])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      const editing = editingRef.current
+      if (editing?.scopeKey !== scopeKey) return
+      editingRef.current = null
+      void ipcApi
+        .request('ai.followups.release_edit', { topicId: editing.scopeKey, id: editing.item.id })
+        .catch(() => false)
+    }
+  }, [scopeKey])
+
+  const editItem = useCallback<FollowupQueueController['editItem']>(
+    async (id, { editingMessage, getDraft, buildPayload, hasFiles, restore }) => {
+      if (editingMessage) {
+        clearEditing(true)
+        const item = items.find((entry) => entry.id === id)
+        if (!item) return
+        restore(item)
+        removeId(id)
+        return
+      }
+
+      const currentEdit = editingRef.current?.scopeKey === scopeKey ? editingRef.current : null
+      let outgoing: { id: string; draft: ComposerFollowupDraft; payload: ComposerQueuedMessagePayload } | undefined
+      if (currentEdit) {
+        const draft = getDraft()
+        const payload = buildPayload(draft)
+        if (payload) {
+          const serialized = await serializeForMain(draft, {
+            ...payload,
+            chatTarget: currentEdit.item.payload.chatTarget
+          })
+          outgoing = { id: currentEdit.item.id, ...serialized }
+        } else if (!draft.text.trim() && !hasFiles) {
+          const serialized = await serializeForMain(currentEdit.item.draft, currentEdit.item.payload)
+          outgoing = { id: currentEdit.item.id, ...serialized }
+        } else {
+          return
+        }
+      }
+
+      const taken = await ipcApi
+        .request('ai.followups.begin_edit', { topicId: scopeKey, id, ...(outgoing ? { outgoing } : {}) })
+        .catch(() => null)
+      if (!taken) return
+      if (!mountedRef.current || scopeKeyRef.current !== scopeKey || isScopeActive?.(scopeKey) === false) {
+        void ipcApi.request('ai.followups.release_edit', { topicId: scopeKey, id: taken.id }).catch(() => false)
+        return
+      }
+      const materialized = materializeItem(taken)
+      editingRef.current = { scopeKey, item: materialized }
+      restore(materialized)
+    },
+    [clearEditing, isScopeActive, items, removeId, scopeKey]
+  )
+
+  return {
+    items,
+    enqueue,
+    sendId,
+    removeId,
+    reorder,
+    editItem,
+    releaseEdit,
+    consumeEdit,
+    retainEdit,
+    getActiveEditLease,
+    settleRetainedEdit,
+    paused: snapshot?.paused === true,
+    setPaused
+  }
 }

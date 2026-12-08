@@ -40,6 +40,8 @@ export interface ToolGuardContext {
   /** Whether the connection model accepts native image input. Undefined preserves legacy behavior. */
   readonly supportsImages?: boolean
   readonly interaction: ToolGuardInteractionState
+  /** Whether a subagent made the call; its caller reads only the subagent's final text. */
+  readonly fromSubagent?: boolean
   /** Live disabled predicate; returns false when no snapshot is bound (canUseTool fails closed). */
   readonly isDisabled: (toolName: string) => boolean
   /**
@@ -68,7 +70,7 @@ export interface HeadlessOverride {
   /** Which interaction facts make this turn "headless" for this rule — the three differ observably. */
   predicate: HeadlessPredicate
   reason: string
-  /** Only skill-install: its headless deny is lifted by an explicit bypassPermissions opt-out. */
+  /** The headless deny is lifted by bypassPermissions, the user's explicit unattended opt-in. */
   skipHeadlessDenyInBypass?: true
 }
 

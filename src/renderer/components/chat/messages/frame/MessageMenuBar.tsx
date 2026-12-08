@@ -1,12 +1,15 @@
-import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
-import { canEditAssistantMessageParts, hasTextParts, hasTranslationParts } from '@renderer/utils/message/partsHelpers'
-import { classNames } from '@renderer/utils/style'
 import type { FC } from 'react'
 import { memo, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
+import type { MessageExportView } from '@renderer/types/messageExport'
+import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
+import { canEditAssistantMessageParts, hasTextParts, hasTranslationParts } from '@renderer/utils/message/partsHelpers'
+import { classNames } from '@renderer/utils/style'
+
 import { useMessageParts } from '../blocks/MessagePartsContext'
+import { useOptionalMessageMountLease } from '../list/MessageMountLeaseContext'
 import {
   useMessageListActions,
   useMessageListSelection,
@@ -18,6 +21,8 @@ import { defaultMessageMenuConfig, type MessageListItem } from '../types'
 import { createMessageExportView } from '../utils/messageListItem'
 import {
   executeMessageMenuBarAction,
+  hasMessageMenuBarMenuActions,
+  hasMessageMenuBarTranslationItems,
   type MessageMenuBarActionContext,
   type MessageMenuBarResolvedAction,
   resolveMessageMenuBarMenuActions,
@@ -60,6 +65,7 @@ const MessageMenuBar: FC<Props> = (props) => {
   const selection = useMessageListSelection()
   const messageUi = useMessageListUi()
   const renderConfig = useMessageRenderConfig()
+  const messageMountLease = useOptionalMessageMountLease()
   const menuConfig = messageUi.menuConfig ?? defaultMessageMenuConfig
   const [copied, setCopied] = useTemporaryValue(false, 2000)
   const translateLanguages = useMemo(() => messageUi.translationLanguages ?? [], [messageUi.translationLanguages])
@@ -69,16 +75,12 @@ const MessageMenuBar: FC<Props> = (props) => {
 
   const messageParts = useMessageParts(message.id)
   const priorCitationParts = useMessagePriorCitationParts(message.id)
-  const messageForExport = useMemo(
-    () => createMessageExportView(message, messageParts, priorCitationParts),
-    [message, messageParts, priorCitationParts]
-  )
-
-  const mainTextContent = useMemo(() => getComposerTextFromParts(messageParts), [messageParts])
 
   const isTranslating = messageUi.isMessageTranslating?.(message.id) ?? false
 
-  const isEditable = isAssistantMessage ? canEditAssistantMessageParts(messageParts) : hasTextParts(messageParts)
+  const isEditable =
+    actions.canEditMessage?.(message) ??
+    (isAssistantMessage ? canEditAssistantMessageParts(messageParts) : hasTextParts(messageParts))
 
   const hasTranslationBlocks = hasTranslationParts(messageParts)
   const isSelectedForContext = !!message.isActiveBranch
@@ -87,14 +89,25 @@ const MessageMenuBar: FC<Props> = (props) => {
   const showMessageTokens = variant === 'footer' && (!isBubbleStyle || isAssistantMessage)
   const isUserBubbleStyleMessage = variant === 'footer' && isBubbleStyle && isUserMessage
 
-  const actionContext = useMemo<MessageMenuBarActionContext>(
-    () => ({
-      actions,
+  const actionContext = useMemo<MessageMenuBarActionContext>(() => {
+    let cachedMessageForExport: MessageExportView | undefined
+    let cachedMainTextContent: string | undefined
+
+    return {
+      actions: actions.canDeleteMessage?.(message) === false ? { ...actions, deleteMessage: undefined } : actions,
       message,
       messageParts,
-      messageForExport,
+      get messageForExport() {
+        cachedMessageForExport ??= createMessageExportView(message, messageParts, priorCitationParts)
+        return cachedMessageForExport
+      },
       messageContainerRef,
-      mainTextContent,
+      acquireMessageCaptureLease: messageMountLease?.acquireMessageMountLease,
+      getRenderedMessageElement: messageMountLease?.getRenderedMessageElement,
+      get mainTextContent() {
+        cachedMainTextContent ??= getComposerTextFromParts(messageParts)
+        return cachedMainTextContent
+      },
       selection,
       menuConfig,
       copied,
@@ -114,39 +127,40 @@ const MessageMenuBar: FC<Props> = (props) => {
       startEditingMessage: onStartEditing,
       onSelectContext,
       t
-    }),
-    [
-      actions,
-      copied,
-      hasTranslationBlocks,
-      isAssistantMessage,
-      isEditable,
-      isGrouped,
-      isLastMessage,
-      isProcessing,
-      isTranslating,
-      isSelectedForContext,
-      isUserMessage,
-      mainTextContent,
-      menuConfig,
-      message,
-      messageContainerRef,
-      messageUi.getTranslationLanguageLabel,
-      messageUi.translationLanguagesStatus,
-      messageForExport,
-      messageParts,
-      onStartEditing,
-      onSelectContext,
-      selection,
-      setCopied,
-      t,
-      translateLanguages
-    ]
-  )
+    }
+  }, [
+    actions,
+    copied,
+    hasTranslationBlocks,
+    isAssistantMessage,
+    isEditable,
+    isGrouped,
+    isLastMessage,
+    isProcessing,
+    isTranslating,
+    isSelectedForContext,
+    isUserMessage,
+    menuConfig,
+    message,
+    messageContainerRef,
+    messageMountLease,
+    messageParts,
+    messageUi.getTranslationLanguageLabel,
+    messageUi.translationLanguagesStatus,
+    onStartEditing,
+    onSelectContext,
+    priorCitationParts,
+    selection,
+    setCopied,
+    t,
+    translateLanguages
+  ])
 
-  const menuActions = useMemo(() => resolveMessageMenuBarMenuActions(actionContext), [actionContext])
+  const hasMenuActions = useMemo(() => hasMessageMenuBarMenuActions(actionContext), [actionContext])
+  const getMenuActions = useCallback(() => resolveMessageMenuBarMenuActions(actionContext), [actionContext])
   const toolbarActions = useMemo(() => resolveMessageMenuBarToolbarActions(actionContext), [actionContext])
-  const translationItems = useMemo(() => resolveMessageMenuBarTranslationItems(actionContext), [actionContext])
+  const hasTranslationItems = useMemo(() => hasMessageMenuBarTranslationItems(actionContext), [actionContext])
+  const getTranslationItems = useCallback(() => resolveMessageMenuBarTranslationItems(actionContext), [actionContext])
 
   const executeAction = useCallback(
     async (action: MessageMenuBarResolvedAction) => {
@@ -170,10 +184,12 @@ const MessageMenuBar: FC<Props> = (props) => {
             action={action}
             actionContext={actionContext}
             executeAction={executeAction}
-            menuActions={menuActions}
+            hasMenuActions={hasMenuActions}
+            getMenuActions={getMenuActions}
             onMenuOpenChange={onMenuOpenChange}
             softHoverBg={softHoverBg}
-            translationItems={translationItems}
+            hasTranslationItems={hasTranslationItems}
+            getTranslationItems={getTranslationItems}
           />
         ))}
       </div>

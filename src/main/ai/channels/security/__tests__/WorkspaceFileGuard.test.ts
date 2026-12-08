@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { MAX_FILE_SIZE_BYTES } from '@main/utils/downloadAsBase64'
 import type * as MainFileUtils from '@main/utils/file'
 import { openReadableFileSnapshot } from '@main/utils/file'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveWorkspaceFile } from '../WorkspaceFileGuard'
 
@@ -119,8 +120,8 @@ describe('resolveWorkspaceFile', () => {
     // The snapshot reports a small size (passes the pre-read cap), but the stream yields
     // an oversize buffer — the post-read recheck must still reject it.
     vi.mocked(openReadableFileSnapshot).mockResolvedValueOnce({
-      dev: 1,
-      ino: 1,
+      dev: 1n,
+      ino: 1n,
       modifiedAt: 0,
       size: 5,
       createReadStream: () => Readable.from([oversize]),

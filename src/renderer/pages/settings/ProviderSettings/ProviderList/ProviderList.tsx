@@ -1,3 +1,7 @@
+import { Plus } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { usePersistCache } from '@data/hooks/useCache'
 import { useReorder } from '@data/hooks/useReorder'
 import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
@@ -12,9 +16,6 @@ import { toast } from '@renderer/services/toast'
 import { isProviderSettingsListVisibleProvider } from '@renderer/utils/providerSettings'
 import type { Provider } from '@shared/data/types/provider'
 import { canManageProvider } from '@shared/utils/provider'
-import { Plus } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { useOvmsSupport } from '../hooks/useOvmsSupport'
 import type { ProviderFilterMode } from './providerFilterMode'
@@ -149,7 +150,7 @@ export default function ProviderList({
 
   const filteredProviders = useMemo(() => {
     const keywords = searchText.toLowerCase().split(/\s+/).filter(Boolean)
-    return providers.filter((provider) => {
+    const matched = providers.filter((provider) => {
       if (!isProviderSettingsListVisibleProvider(provider)) {
         return false
       }
@@ -164,6 +165,8 @@ export default function ProviderList({
       }
       return matchKeywordsInProvider(keywords, provider, providerModelsIndex?.get(provider.id))
     })
+    // Stable partition: enabled providers first, preserving relative order.
+    return [...matched.filter((p) => p.isEnabled), ...matched.filter((p) => !p.isEnabled)]
   }, [filterMode, isOvmsSupported, providers, providerModelsIndex, searchText])
 
   const providerCounts = useMemo(

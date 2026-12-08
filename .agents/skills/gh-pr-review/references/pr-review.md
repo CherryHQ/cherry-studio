@@ -176,6 +176,20 @@ canonical definition in `SKILL.md` § Scope derivation, which names and
 owns `SMALL_SCOPE`. Do not use GitHub's summary counts
 or a module-merge heuristic as a substitute.
 
+When the PR head's `package.json` exposes `change:scope`, collect one versioned scope report from the exact review worktree:
+
+```bash
+pnpm change:scope --base origin/{BASE_BRANCH} --head {HEAD_SHA}
+```
+
+If it also exposes `docs:affected` and contains `docs/dev/sources-index.json`, run:
+
+```bash
+pnpm docs:affected --base origin/{BASE_BRANCH} --head {HEAD_SHA} --json
+```
+
+Every returned document requires semantic inspection against the changed behavior. A prefix match or an unchanged candidate doc is not itself a finding. For a pre-adoption PR without these package commands, keep the exact merge-base diff above as the scope report and use the existing manual reference routing.
+
 ---
 
 ## Step 3: Review
@@ -229,6 +243,39 @@ Coordinator duties around the selected engine:
    draft comment, but never describe that draft as submitted or visible to
    others.
 
+### PR verification evidence
+
+Use the scope and claimed outcomes to identify every user-visible UI fix and
+performance optimization, regardless of which files changed. Use
+[verification](../../verification/SKILL.md) to assess the evidence and, when
+needed, replay the smallest decisive scenario. Check the PR body and
+accessible conversation for the evidence required under
+`Verification` in the [PR template](../../../../.github/pull_request_template.md).
+
+- Open the screenshots or video and confirm that they show the affected
+  scenario before and after the fix. A screenshot of the fixed state alone
+  leaves the before/after comparison incomplete.
+- Check that the performance results compare the baseline and reviewed head
+  under comparable conditions and measure the claimed improvement. Timing
+  estimates, code inspection, and a passing CI status leave the measurement
+  requirement unmet.
+- Report missing, inaccessible, stale, or non-comparable evidence as a
+  PR-level verification finding and state what the author needs to supply.
+  Continue the code review. In an authorized submission, put PR-level
+  findings in the review body without an inline anchor.
+
+### Agent Note / Spec review
+
+Read the PR body's `Agent Note`, `Spec PR`, and `Acceptance criteria` fields.
+
+- An `N/A` is valid only for a local/mechanical change with no durable decision. Report qualifying changes that evade the note threshold.
+- For a Spec implementation, query the Spec PR reviews and require an `APPROVED` review whose `commit_id` equals its current head. Verify the implementation PR contains that approved Spec through its base/ancestry.
+- Run `gh stack view --json`. If it exits 2, follow the `gh-stack` skill's remote-discovery procedure; missing local metadata does not prove the PR is standalone. For a stack, inspect every downstack implementation PR and aggregate only ACs backed by actual evidence. Intermediate layers cover only their declared ACs and keep the note proposed; the final layer must cover the complete approved set cumulatively.
+- Check every claimed AC against an observable result and actual evidence. If the PR moves a lifecycle triplet, run `pnpm agent-notes:check-transition --base <verified-spec-ref> --head <reviewed-head>` and report an incomplete or invalid transition.
+- A proposed note is an approved target, not a frozen implementation. A factual implementation detail may differ and must be reflected in the final note. A change to behavior, ownership, ACs, alternatives, or risks belongs on the Spec branch and requires re-approval.
+- Implemented notes describe shipped reality in present tense. Never require a worse implementation merely to preserve stale note prose.
+- Verify every new note searched for existing owners and handled partial/full supersession without erasing unique rationale.
+
 **Output rule**: only present the final confirmed issues to the user. Do not
 output analysis process, exclusion reasoning, or issues that were considered
 but ruled out.
@@ -255,6 +302,9 @@ Present results to user:
 - Summary: one paragraph describing the purpose and scope of the change.
 - Overall assessment: code quality evaluation and key improvement directions.
 - Issue list (or "no issues found" if clean).
+- For applicable UI fixes and performance optimizations, link the reviewed
+  comparisons, summarize the measured before/after values, and list any
+  verification findings.
 - When `LIMITED_SINGLE_AGENT = true`: explicitly disclose that a non-small PR
   received single-agent review without independent adversarial verification
   because the runtime has no subagent capability.
@@ -265,9 +315,8 @@ Present results to user:
   `proposed`; regular PR review never accepts, inserts, or claims to persist
   checklist rules.
 
-If no issues → report that the review found no issues and stop. Do not submit
-an approval and do not merge; only run these when the user explicitly asks
-afterwards:
+If no confirmed findings remain, report that and stop. Submit
+an approval or merge only when the user explicitly asks afterwards:
 
 ```bash
 # Reuse the viewer's PENDING review id when one exists; otherwise start one
@@ -277,7 +326,7 @@ gh pr-review review submit --repo {OWNER_REPO} --pr {number} \
 gh pr merge {number} --squash --delete-branch
 ```
 
-If issues found → present them to the user in the following format:
+Present code findings with a diff anchor in the following format:
 
 ```
 {N}. [{priority}] {file}:{line} — {description and fix guidance}
@@ -286,6 +335,10 @@ If issues found → present them to the user in the following format:
 Where `{priority}` is the checklist item ID (e.g., A2, B1, C7).
 For Medium/High risk, fix guidance lists feasible options, key trade-offs, and
 an optional reviewer recommendation; it never presents an option as chosen.
+
+Include PR-level findings such as missing verification or invalid Agent Note
+transitions in the issue list and, for an authorized submission, in the review
+body. These findings require no inline anchor.
 
 - **`AUTHORIZED_SUBMIT` = false** (default): stop here — no GitHub writes.
   If the user then asks to submit, that grants authorization; continue below.
@@ -329,7 +382,7 @@ comments. Do not use `gh pr comment` or raw `gh api` for review submission.
    against `CURRENT_REVIEWER_PENDING_COMMENTS` so a drafted point is not
    repeated.
 
-2. Add inline comments for each selected issue:
+2. Add inline comments for each confirmed code issue:
    ```bash
    gh pr-review review add-comment --repo {OWNER_REPO} --pr {number} \
      --review-id "{REVIEW_ID}" \
@@ -346,9 +399,10 @@ comments. Do not use `gh pr comment` or raw `gh api` for review submission.
      --body "**[{priority}]** {description and suggested fix}"
    ```
 
-3. Preview before submitting. `review preview` accepts only `--repo`, `--pr`,
-   and `--thread-id` — it has no `--review-id`, so preview the PR's pending
-   comments and, when needed, narrow to a single thread:
+3. If there are pending inline comments, preview them before submitting.
+   `review preview` accepts only `--repo`, `--pr`, and `--thread-id` — it has
+   no `--review-id`, so preview the PR's pending comments and, when needed,
+   narrow to a single thread:
    ```bash
    gh pr-review review preview --repo {OWNER_REPO} --pr {number}
    ```

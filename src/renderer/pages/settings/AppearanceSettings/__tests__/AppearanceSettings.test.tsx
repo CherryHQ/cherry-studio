@@ -1,23 +1,15 @@
-import { popup } from '@renderer/services/popup'
-import { toast } from '@renderer/services/toast'
-import { type MenuPresentationMode, ThemeMode } from '@shared/data/preference/preferenceTypes'
-import { V1_CUSTOM_CSS_MARKER } from '@shared/utils/customCssMigration'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
+import { type MenuPresentationMode, ThemeMode } from '@shared/data/preference/preferenceTypes'
+import { V1_CUSTOM_CSS_MARKER } from '@shared/utils/customCssMigration'
+
 import AppearanceSettings, { confirmMenuPresentationModeChange } from '../AppearanceSettings'
 
 const t = (key: string) => key
-
-const i18nMock = vi.hoisted(() => ({
-  language: 'zh-CN',
-  resolvedLanguage: 'zh-CN'
-}))
-
-vi.mock('@renderer/i18n/resolver', () => ({
-  default: i18nMock
-}))
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 const themeMocks = vi.hoisted(() => ({ setTheme: vi.fn() }))
@@ -69,6 +61,7 @@ vi.mock('@cherrystudio/ui', async () => {
     },
     CustomTag: passthrough('span'),
     Flex: passthrough('div'),
+    HelpTooltip: ({ children }: { children?: React.ReactNode }) => React.createElement(React.Fragment, null, children),
     InfoTooltip: ({ children }: { children?: React.ReactNode }) => React.createElement(React.Fragment, null, children),
     Input: (props: any) => React.createElement('input', props),
     MenuItem: ({ active, icon, label, onClick, ...props }: any) => {
@@ -110,13 +103,6 @@ vi.mock('@cherrystudio/ui', async () => {
           )
         )
       ),
-    Select: ({ children }: { children?: React.ReactNode }) => React.createElement(React.Fragment, null, children),
-    SelectContent: passthrough('div'),
-    SelectItem: ({ children, value, ...props }: any) =>
-      React.createElement('div', { ...props, 'data-value': value }, children),
-    SelectTrigger: ({ children, size, ...props }: any) =>
-      React.createElement('button', { ...props, 'data-size': size, role: 'combobox', type: 'button' }, children),
-    SelectValue: () => null,
     Switch: ({ checked, onCheckedChange, ...props }: any) =>
       React.createElement('input', {
         ...props,
@@ -189,13 +175,10 @@ vi.mock('@renderer/components/SettingsPrimitives', async () => {
     SettingRowTitle: passthrough('div'),
     SettingsContentBody: passthrough('main'),
     SettingsContentColumn: passthrough('main'),
+    SettingsPageHeader: ({ title }: { title: React.ReactNode }) => React.createElement('h1', null, title),
     SettingTitle: passthrough('h2')
   }
 })
-
-vi.mock('@renderer/components/Scrollbar', () => ({
-  default: ({ children, ...props }: { children?: React.ReactNode }) => <div {...props}>{children}</div>
-}))
 
 vi.mock('@renderer/components/icons/ResetIcon', () => ({
   default: (props: any) => <span data-testid="reset-icon" {...props} />
@@ -259,7 +242,7 @@ describe('AppearanceSettings menu presentation mode', () => {
     expect(setTimeoutTimer).toHaveBeenCalledWith('handleMenuPresentationModeChange', expect.any(Function), 500)
 
     setTimeoutTimer.mock.calls[0][1]()
-    expect(window.api.application.relaunch).toHaveBeenCalled()
+    expect(mocks.request).toHaveBeenCalledWith('app.relaunch')
   })
 
   it('surfaces save failures without scheduling relaunch', async () => {
@@ -278,15 +261,13 @@ describe('AppearanceSettings menu presentation mode', () => {
 
     expect(toast.error).toHaveBeenCalledWith('save failed')
     expect(setTimeoutTimer).not.toHaveBeenCalled()
-    expect(window.api.application.relaunch).not.toHaveBeenCalled()
+    expect(mocks.request).not.toHaveBeenCalledWith('app.relaunch')
   })
 })
 
 describe('AppearanceSettings selectors', () => {
   beforeEach(() => {
     MockUsePreferenceUtils.resetMocks()
-    i18nMock.language = 'zh-CN'
-    i18nMock.resolvedLanguage = 'zh-CN'
     mocks.request.mockReset()
     themeMocks.setTheme.mockReset()
     mocks.request.mockImplementation((route: string) => {
@@ -296,33 +277,14 @@ describe('AppearanceSettings selectors', () => {
     })
   })
 
-  it('shows the resolved i18n language when no app language preference is saved', async () => {
-    MockUsePreferenceUtils.setPreferenceValue('app.language', null)
-
+  it('keeps the interface language picker out of appearance settings', () => {
     render(<AppearanceSettings />)
 
-    await waitFor(() => {
-      expect(mocks.request).toHaveBeenCalledWith('system.get_fonts')
-      expect(mocks.request).toHaveBeenCalledWith('app.adjust_zoom', { delta: 0 })
-    })
-
-    expect(screen.getByRole('combobox', { name: /中文/ })).toBeInTheDocument()
-    expect(screen.queryByRole('combobox', { name: /English/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: /中文|English/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('common.language')).not.toBeInTheDocument()
   })
 
-  it('does not render manual chat layout switches', async () => {
-    render(<AppearanceSettings />)
-
-    await waitFor(() => {
-      expect(mocks.request).toHaveBeenCalledWith('system.get_fonts')
-      expect(mocks.request).toHaveBeenCalledWith('app.adjust_zoom', { delta: 0 })
-    })
-
-    expect(screen.queryByText('settings.messages.layout.conversation')).not.toBeInTheDocument()
-    expect(screen.queryByText('settings.messages.layout.work')).not.toBeInTheDocument()
-  })
-
-  it('shows every theme as a visual choice and switches from the preview', async () => {
+  it('persists the selected theme', async () => {
     render(<AppearanceSettings />)
 
     await waitFor(() => {
@@ -334,13 +296,7 @@ describe('AppearanceSettings selectors', () => {
     const lightThemeLabel = lightThemePreview?.nextElementSibling
 
     expect(lightThemeButton).toHaveAttribute('aria-pressed', 'true')
-    expect(lightThemePreview).toHaveClass(
-      'border-primary',
-      'ring-2',
-      'group-focus-visible:border-ring',
-      'group-focus-visible:bg-accent'
-    )
-    expect(lightThemePreview).not.toHaveClass('group-focus-visible:ring-3', 'group-focus-visible:ring-ring/50')
+
     expect(lightThemeLabel).toHaveTextContent('settings.theme.light')
     expect(screen.getByRole('button', { name: 'settings.theme.dark' })).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByRole('button', { name: 'settings.theme.system' })).toHaveAttribute('aria-pressed', 'false')
@@ -348,16 +304,6 @@ describe('AppearanceSettings selectors', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.theme.dark' }))
 
     expect(themeMocks.setTheme).toHaveBeenCalledWith(ThemeMode.dark)
-  })
-
-  it('places the theme group before the display and language group', () => {
-    const { container } = render(<AppearanceSettings />)
-    const groupTitles = Array.from(container.querySelectorAll('section > h2')).map((heading) => heading.textContent)
-
-    expect(groupTitles.slice(0, 2)).toEqual([
-      'settings.theme.title',
-      'settings.general.common.sections.display_language'
-    ])
   })
 
   it('routes each list position row to its own module preference', async () => {

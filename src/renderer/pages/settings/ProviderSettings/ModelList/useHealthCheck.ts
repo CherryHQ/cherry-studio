@@ -1,3 +1,5 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+
 import { loggerService } from '@logger'
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviderById } from '@renderer/hooks/useProvider'
@@ -20,7 +22,6 @@ import {
 } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { PROVIDER_SETTINGS_MODEL_SWR_OPTIONS } from '../hooks/providerSetting/constants'
 import { checkModelsHealth } from './checkModelsHealth'
@@ -91,6 +92,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
   const { apiHost, anthropicApiHost } = useProviderEndpoints(provider)
   const { credentialChangeVersion, prepareCredentials } = credentialsState
   const [isChecking, setIsChecking] = useState(false)
+  const [completedModelStatuses, setCompletedModelStatuses] = useState<ModelWithStatus[]>([])
   const isCheckingRef = useRef(false)
   const modelsRef = useRef(models)
   const statusesRef = useRef<ModelWithStatus[]>([])
@@ -172,6 +174,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
         })
         finalStatuses = reconcileModelStatuses(finalStatuses, modelsRef.current)
         publishStatuses(finalStatuses)
+        setCompletedModelStatuses(finalStatuses)
         toast.success(summarizeHealthResults(finalStatuses, provider?.name))
       } catch (error) {
         if (runIdRef.current !== runId || controller.signal.aborted) return
@@ -225,11 +228,13 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
           .map((index) => runModels[index])
           .filter((model): model is Model => !!model)
         publishStatuses(initialStatuses)
+        setCompletedModelStatuses([])
 
         if (checkableModels.length === 0) {
           abortControllerRef.current = null
           isCheckingRef.current = false
           setIsChecking(false)
+          setCompletedModelStatuses(initialStatuses)
           toast.success(summarizeHealthResults(initialStatuses, provider.name))
           return true
         }
@@ -272,6 +277,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
   // its results; the cleanup also covers unmount.
   useEffect(() => {
     publishStatuses([])
+    setCompletedModelStatuses([])
     return () => {
       abortInFlightCheck()
       publishStatuses([])
@@ -281,11 +287,15 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
   useEffect(() => {
     if (isChecking) return
     const nextStatuses = reconcileModelStatuses(statusesRef.current, models)
-    if (nextStatuses !== statusesRef.current) publishStatuses(nextStatuses)
+    if (nextStatuses !== statusesRef.current) {
+      publishStatuses(nextStatuses)
+      setCompletedModelStatuses(nextStatuses)
+    }
   }, [isChecking, models, publishStatuses])
 
   return {
     isChecking,
+    completedModelStatuses,
     startHealthCheck
   }
 }

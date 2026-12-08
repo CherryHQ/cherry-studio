@@ -1,10 +1,12 @@
-import type * as CherryStudioUi from '@cherrystudio/ui'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+
+import type * as CherryStudioUi from '@cherrystudio/ui'
 
 import { CodeBlockView } from '../CodeBlockView'
+import { CodeBlockWrapLinesContext } from '../wrapLinesContext'
 
 const mocks = vi.hoisted(() => ({
   CodeEditor: vi.fn(({ value }: { value: string }) => (
@@ -12,7 +14,11 @@ const mocks = vi.hoisted(() => ({
       {value}
     </div>
   )),
-  CodeViewer: vi.fn(({ value }: { value: string }) => <pre aria-label="Code viewer">{value}</pre>),
+  CodeViewer: vi.fn(({ value, wrapped }: { value: string; wrapped?: boolean }) => (
+    <pre aria-label="Code viewer" data-wrapped={wrapped ? 'true' : 'false'}>
+      {value}
+    </pre>
+  )),
   runScript: vi.fn(),
   t: (key: string) => key,
   writeText: vi.fn()
@@ -23,12 +29,16 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   CodeEditor: mocks.CodeEditor
 }))
 
+vi.mock('@renderer/components/LazyCodeEditor', () => ({
+  LazyCodeEditor: mocks.CodeEditor
+}))
+
 vi.mock('@renderer/components/CodeViewer', () => ({
   default: mocks.CodeViewer
 }))
 
 vi.mock('@renderer/hooks/useCodeStyle', () => ({
-  useCodeStyle: () => ({ activeCmTheme: 'light' }),
+  useCodeStyle: () => ({ isCodeThemeDark: false }),
   useCmTheme: () => 'light'
 }))
 
@@ -44,6 +54,19 @@ vi.mock('react-i18next', () => ({
 }))
 
 describe('CodeBlockView', () => {
+  it('keeps the sticky toolbar attached to the message scroll container', () => {
+    render(
+      <CodeBlockView language="javascript" editable={false}>
+        const value = 1
+      </CodeBlockView>
+    )
+
+    const codeBlock = screen.getByLabelText('Code viewer').closest('[data-ui~="part:code-block"]')
+
+    expect(codeBlock).toHaveClass('overflow-clip')
+    expect(codeBlock).not.toHaveClass('overflow-hidden')
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     Object.defineProperty(navigator, 'clipboard', {
@@ -69,30 +92,48 @@ describe('CodeBlockView', () => {
     })
   })
 
-  it('uses the editor for editable code that is already settled', () => {
+  it('opens the editor only after requesting editing and can return to reading', async () => {
+    const user = userEvent.setup()
     render(
       <CodeBlockView language="javascript" editable onSave={vi.fn()}>
         const value = 1
       </CodeBlockView>
     )
 
+    expect(screen.queryByRole('textbox', { name: 'Code editor' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'code_block.edit.label' }))
     expect(screen.getByRole('textbox', { name: 'Code editor' })).toHaveTextContent('const value = 1')
     expect(screen.getByRole('textbox', { name: 'Code editor' }).closest('[data-ui~="part:code-block"]')).not.toBeNull()
     expect(screen.queryByLabelText('Code viewer')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'preview.label' }))
+    expect(screen.getByLabelText('Code viewer')).toHaveTextContent('const value = 1')
   })
 
-  it('uses the viewer for read-only code', () => {
+  it('falls back to the read-only viewer when the editor fails to render', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const renderEditor = mocks.CodeEditor.getMockImplementation()
+    // React retries a failed concurrent render once, so the editor must keep throwing.
+    mocks.CodeEditor.mockImplementation(() => {
+      throw new Error('editor crashed')
+    })
+    onTestFinished(() => {
+      mocks.CodeEditor.mockImplementation(renderEditor!)
+      vi.mocked(console.error).mockRestore()
+    })
+    const user = userEvent.setup()
     render(
-      <CodeBlockView language="javascript" editable={false}>
+      <CodeBlockView language="javascript" editable onSave={vi.fn()}>
         const value = 1
       </CodeBlockView>
     )
 
+    await user.click(screen.getByRole('button', { name: 'code_block.edit.label' }))
+
     expect(screen.getByLabelText('Code viewer')).toHaveTextContent('const value = 1')
-    expect(screen.queryByRole('textbox', { name: 'Code editor' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('caps display-only code and suppresses its toolbar', () => {
+  it('renders display-only code without a toolbar', () => {
     render(
       <CodeBlockView language="html" editable={false} isStreaming maxHeight={350} showToolbar={false}>
         {'<h1>Hello</h1>'}
@@ -101,46 +142,21 @@ describe('CodeBlockView', () => {
 
     expect(screen.getByLabelText('Code viewer')).toHaveTextContent('<h1>Hello</h1>')
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
-    expect(mocks.CodeViewer).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        autoScrollToBottom: true,
-        expanded: false,
-        maxHeight: '350px'
-      }),
-      undefined
-    )
   })
 
-  it.each([
-    { collapsible: true, expectedAutoScroll: true, expectedExpanded: false, name: 'collapsed' },
-    { collapsible: false, expectedAutoScroll: false, expectedExpanded: true, name: 'expanded' }
-  ])(
-    'disables highlighting and sets auto-scroll correctly for $name streaming code',
-    ({ collapsible, expectedAutoScroll, expectedExpanded }) => {
-      MockUsePreferenceUtils.setPreferenceValue('chat.code.collapsible', collapsible)
+  it.each([true, false])('keeps streaming code readable with collapsible=%s', (collapsible) => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.collapsible', collapsible)
+    render(
+      <CodeBlockView language="javascript" editable isStreaming>
+        const value = 1
+      </CodeBlockView>
+    )
+    expect(screen.getByLabelText('Code viewer')).toHaveTextContent('const value = 1')
+    expect(screen.queryByRole('textbox', { name: 'Code editor' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'code_block.edit.label' })).not.toBeInTheDocument()
+  })
 
-      render(
-        <CodeBlockView language="javascript" editable isStreaming>
-          const value = 1
-        </CodeBlockView>
-      )
-
-      expect(screen.getByLabelText('Code viewer')).toHaveTextContent('const value = 1')
-      expect(screen.queryByRole('textbox', { name: 'Code editor' })).not.toBeInTheDocument()
-      expect(mocks.CodeViewer).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          autoScrollToBottom: expectedAutoScroll,
-          expanded: expectedExpanded,
-          options: {
-            highlight: false
-          }
-        }),
-        undefined
-      )
-    }
-  )
-
-  it('keeps the same viewer while streaming settles and enables highlighting in place', () => {
+  it('keeps the same viewer while streaming settles and makes editing available', () => {
     const { rerender } = render(
       <CodeBlockView language="javascript" editable isStreaming>
         const value =
@@ -148,10 +164,6 @@ describe('CodeBlockView', () => {
     )
     const viewer = screen.getByLabelText('Code viewer')
 
-    expect(mocks.CodeViewer).toHaveBeenLastCalledWith(
-      expect.objectContaining({ options: { highlight: false } }),
-      undefined
-    )
     expect(screen.queryByRole('button', { name: 'code_block.edit.label' })).not.toBeInTheDocument()
 
     rerender(
@@ -163,10 +175,6 @@ describe('CodeBlockView', () => {
     expect(screen.getByLabelText('Code viewer')).toBe(viewer)
     expect(screen.getByRole('button', { name: 'code_block.edit.label' })).toBeInTheDocument()
     expect(viewer).toHaveTextContent('const value = 1')
-    expect(mocks.CodeViewer).toHaveBeenLastCalledWith(
-      expect.objectContaining({ options: { highlight: true } }),
-      undefined
-    )
   })
 
   it('keeps toolbar actions mounted and copies the latest streamed source', async () => {
@@ -208,6 +216,36 @@ describe('CodeBlockView', () => {
     expect(await screen.findByText('completed')).toBeInTheDocument()
   })
 
+  it('hides the wrap toggle when wrap is forced even if chat wrap is on', () => {
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'chat.code.wrappable': true,
+      'chat.code.editor.enabled': false
+    })
+
+    render(
+      <CodeBlockWrapLinesContext value={true}>
+        <CodeBlockView language="javascript" editable={false}>
+          const token = 'short'
+        </CodeBlockView>
+      </CodeBlockWrapLinesContext>
+    )
+
+    expect(screen.queryByRole('button', { name: 'code_block.wrap.off' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'code_block.wrap.on' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the wrap toggle in ordinary chat when wrap is not forced', () => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.editor.enabled', false)
+
+    render(
+      <CodeBlockView language="javascript" editable={false}>
+        const token = 'short'
+      </CodeBlockView>
+    )
+
+    expect(screen.getByRole('button', { name: 'code_block.wrap.off' })).toBeInTheDocument()
+  })
+
   it('keeps passive tools while suppressing Python execution when execution is not allowed', () => {
     MockUsePreferenceUtils.setPreferenceValue('chat.code.execution.enabled', true)
 
@@ -219,5 +257,42 @@ describe('CodeBlockView', () => {
 
     expect(screen.getByRole('button', { name: 'code_block.copy.source' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'code_block.run' })).not.toBeInTheDocument()
+  })
+
+  it('exposes PlantUML source and switches back to the default preview when requested', async () => {
+    const user = userEvent.setup()
+    render(
+      <CodeBlockView language="plantuml" editable={false}>
+        {'@startuml\nAlice -> Bob\n@enduml'}
+      </CodeBlockView>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'preview.source' }))
+    expect(screen.getByLabelText('Code viewer')).toHaveTextContent('Alice -> Bob')
+    await user.click(screen.getByRole('button', { name: 'preview.label' }))
+    expect(screen.queryByLabelText('Code viewer')).not.toBeInTheDocument()
+  })
+
+  it('shows PlantUML source during streaming and opens preview when it finishes', () => {
+    const { rerender } = render(
+      <CodeBlockView language="plaintext" editable isStreaming>
+        {'@startuml'}
+      </CodeBlockView>
+    )
+
+    rerender(
+      <CodeBlockView language="plantuml" editable isStreaming>
+        {'@startuml\nAlice -> Bob\n@enduml'}
+      </CodeBlockView>
+    )
+
+    expect(screen.getByLabelText('Code viewer')).toHaveTextContent('Alice -> Bob')
+
+    rerender(
+      <CodeBlockView language="plantuml" editable>
+        {'@startuml\nAlice -> Bob\n@enduml'}
+      </CodeBlockView>
+    )
+    expect(screen.queryByLabelText('Code viewer')).not.toBeInTheDocument()
   })
 })

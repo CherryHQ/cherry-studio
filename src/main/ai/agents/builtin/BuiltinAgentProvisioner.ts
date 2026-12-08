@@ -5,12 +5,12 @@
  * persistent agent data directories. Bundled skills stay in the read-only app
  * resources directory and are injected as a local Claude plugin.
  */
+import fs from 'fs'
 import { createHash } from 'node:crypto'
+import path from 'path'
 
 import { loggerService } from '@logger'
 import { toAsarUnpackedPath } from '@main/utils/asar'
-import fs from 'fs'
-import path from 'path'
 
 import {
   type BuiltinAgentDefinition,

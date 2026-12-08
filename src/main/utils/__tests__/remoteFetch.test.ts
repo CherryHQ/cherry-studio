@@ -1,9 +1,13 @@
 import { EventEmitter } from 'node:events'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import type { IncomingMessage } from 'node:http'
 import type { RequestOptions } from 'node:https'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
 
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 const httpRequestMock = vi.hoisted(() => vi.fn())
 const httpsRequestMock = vi.hoisted(() => vi.fn())
@@ -21,7 +25,13 @@ vi.mock('node:dns/promises', () => ({
   lookup: lookupMock
 }))
 
-import { fetchRemoteText } from '../remoteFetch'
+import { fetchRemoteBytes, fetchRemoteBytesWithUrl, fetchRemoteFile, fetchRemoteText } from '../remoteFetch'
+
+async function downloadPath() {
+  const directory = await mkdtemp(join(tmpdir(), 'remote-fetch-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  return join(directory, 'package.zip')
+}
 
 type MockResponseOptions = {
   readonly body?: Buffer | string
@@ -35,7 +45,10 @@ function mockHttpsResponse({ body = 'ok', headers = {}, statusCode = 200 }: Mock
     headers,
     resume: vi.fn(),
     destroy: vi.fn()
-  }) as IncomingMessage & { resume: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }
+  }) as IncomingMessage & {
+    resume: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    destroy: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  }
   const request = Object.assign(new EventEmitter(), {
     end: vi.fn(),
     destroy: vi.fn()
@@ -62,6 +75,66 @@ describe('fetchRemoteText', () => {
     lookupMock.mockResolvedValue([{ address: '93.184.216.34', family: 4 }])
     MockMainPreferenceServiceUtils.resetMocks()
     MockMainPreferenceServiceUtils.setPreferenceValue('app.fetch.allow_private_network', false)
+  })
+
+  it('preserves arbitrary binary bytes and response metadata', async () => {
+    const body = Buffer.from([0, 255, 128, 195, 40])
+    mockHttpsResponse({ body, headers: { 'content-disposition': 'attachment; filename="test.bin"' } })
+    const result = await fetchRemoteBytes('https://example.com/file', { maxBytes: 5 })
+    expect(result).toEqual({ body, headers: { 'content-disposition': 'attachment; filename="test.bin"' } })
+  })
+
+  it.each([
+    ['text/html; Charset="GBK"', Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), '中文'],
+    ['text/html', Buffer.from('<meta charset="windows-1252">caf\xe9', 'latin1'), '<meta charset="windows-1252">café'],
+    ['text/html; charset=utf-8', Buffer.from('<meta charset="gbk">中文'), '<meta charset="gbk">中文'],
+    ['text/plain; charset=iso-8859-1', Buffer.from('caf\xe9', 'latin1'), 'café'],
+    ['text/plain; charset=gbk', Buffer.from('\ufeff中文'), '中文'],
+    ['text/plain; charset=unknown', Buffer.from('中文'), '中文'],
+    ['text/plain', Buffer.from('<meta charset="gbk">中文'), '<meta charset="gbk">中文'],
+    ['application/json; charset=gbk', Buffer.from('{"title":"中文"}'), '{"title":"中文"}']
+  ] as const)('decodes remote text for %s', async (contentType, body, expected) => {
+    mockHttpsResponse({ body, headers: { 'content-type': contentType } })
+    expect(await fetchRemoteText('https://example.com/article')).toBe(expected)
+  })
+
+  it('enforces the binary size limit without trusting Content-Length', async () => {
+    mockHttpsResponse({ body: Buffer.alloc(6) })
+    await expect(fetchRemoteBytes('https://example.com/file', { maxBytes: 5 })).rejects.toThrow(/too large/)
+  })
+
+  it.each([5, 4])('streams binary downloads to disk within a %i-byte limit', async (maxBytes) => {
+    const destination = await downloadPath()
+    const body = Buffer.from([0, 255, 128, 195, 40])
+    httpsRequestMock.mockImplementation((_options: RequestOptions, callback: (response: IncomingMessage) => void) => {
+      const response = Object.assign(Readable.from([body.subarray(0, 2), body.subarray(2)]), {
+        statusCode: 200,
+        headers: {}
+      }) as IncomingMessage
+      queueMicrotask(() => callback(response))
+      return Object.assign(new EventEmitter(), { end: vi.fn() })
+    })
+
+    const result = fetchRemoteFile('https://example.com/file', destination, { maxBytes })
+    if (maxBytes < body.length) {
+      await expect(result).rejects.toThrow('Remote response too large: received 5 bytes, exceeding the 4-byte limit')
+      expect((await readFile(destination)).length).toBeLessThanOrEqual(maxBytes)
+    } else {
+      await result
+      expect(await readFile(destination)).toEqual(body)
+    }
+  })
+
+  it('shares a byte budget across concurrent responses before buffering their bodies', async () => {
+    mockHttpsResponse({ body: Buffer.alloc(4) })
+    const byteBudget = { remaining: 6 }
+    const results = await Promise.allSettled([
+      fetchRemoteBytes('https://example.com/first', { maxBytes: 5, byteBudget }),
+      fetchRemoteBytes('https://example.com/second', { maxBytes: 5, byteBudget })
+    ])
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1)
+    expect(byteBudget.remaining).toBe(2)
   })
 
   it('fetches through a prevalidated DNS address without re-resolving at connection time', async () => {
@@ -112,6 +185,10 @@ describe('fetchRemoteText', () => {
     lookupMock.mockResolvedValue([{ address: '10.0.0.5', family: 4 }])
 
     await expect(fetchRemoteText('https://example.com/article')).rejects.toThrow(/DNS resolved/)
+    await expect(fetchRemoteFile('https://example.com/package.zip', await downloadPath())).rejects.toThrow(
+      /DNS resolved/
+    )
+    await expect(fetchRemoteFile('http://127.0.0.1:3000/export.zip', await downloadPath())).rejects.toThrow()
 
     expect(httpRequestMock).not.toHaveBeenCalled()
     expect(httpsRequestMock).not.toHaveBeenCalled()
@@ -232,13 +309,19 @@ describe('fetchRemoteText', () => {
       headers: { location: 'https://cdn.example.com/article' },
       resume: vi.fn(),
       destroy: vi.fn()
-    }) as IncomingMessage & { resume: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }
+    }) as IncomingMessage & {
+      resume: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+      destroy: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    }
     const finalResponse = Object.assign(new EventEmitter(), {
       statusCode: 200,
       headers: {},
       resume: vi.fn(),
       destroy: vi.fn()
-    }) as IncomingMessage & { resume: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }
+    }) as IncomingMessage & {
+      resume: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+      destroy: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    }
     const requests = [redirectResponse, finalResponse]
     httpsRequestMock.mockImplementation((options: RequestOptions, callback: (response: IncomingMessage) => void) => {
       const response = requests.shift()
@@ -259,7 +342,7 @@ describe('fetchRemoteText', () => {
       .mockResolvedValueOnce([{ address: '1.1.1.1', family: 4 }])
 
     await expect(
-      fetchRemoteText('https://example.com/start', {
+      fetchRemoteBytesWithUrl('https://example.com/start', {
         headers: {
           Authorization: 'Bearer secret',
           Cookie: 'session=secret',
@@ -267,7 +350,7 @@ describe('fetchRemoteText', () => {
         },
         maxRedirects: 1
       })
-    ).resolves.toBe('redirected content')
+    ).resolves.toEqual({ body: Buffer.from('redirected content'), headers: {}, url: 'https://cdn.example.com/article' })
 
     expect(lookupMock).toHaveBeenNthCalledWith(1, 'example.com', { all: true })
     expect(lookupMock).toHaveBeenNthCalledWith(2, 'cdn.example.com', { all: true })
@@ -296,7 +379,10 @@ describe('fetchRemoteText', () => {
       headers: { location: 'https://private.example/article' },
       resume: vi.fn(),
       destroy: vi.fn()
-    }) as IncomingMessage & { resume: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }
+    }) as IncomingMessage & {
+      resume: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+      destroy: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    }
     httpsRequestMock.mockImplementation((_options: RequestOptions, callback: (response: IncomingMessage) => void) => {
       queueMicrotask(() => callback(redirectResponse))
       return Object.assign(new EventEmitter(), { end: vi.fn(), destroy: vi.fn() })
@@ -309,6 +395,14 @@ describe('fetchRemoteText', () => {
 
     expect(httpsRequestMock).toHaveBeenCalledOnce()
     expect(redirectResponse.listenerCount('data')).toBe(0)
+
+    lookupMock
+      .mockResolvedValueOnce([{ address: '93.184.216.34', family: 4 }])
+      .mockResolvedValueOnce([{ address: '10.0.0.5', family: 4 }])
+    await expect(
+      fetchRemoteFile('https://example.com/start', await downloadPath(), { maxRedirects: 1 })
+    ).rejects.toThrow(/DNS resolved/)
+    expect(httpsRequestMock).toHaveBeenCalledTimes(2)
   })
 
   it('stops after the configured number of redirects without buffering the excess response', async () => {
@@ -319,7 +413,12 @@ describe('fetchRemoteText', () => {
         resume: vi.fn(),
         destroy: vi.fn()
       })
-    ) as Array<IncomingMessage & { resume: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }>
+    ) as Array<
+      IncomingMessage & {
+        resume: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+        destroy: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+      }
+    >
     httpsRequestMock.mockImplementation((_options: RequestOptions, callback: (response: IncomingMessage) => void) => {
       const response = responses[httpsRequestMock.mock.calls.length - 1]
       if (!response) throw new Error('Unexpected HTTPS request')
@@ -369,7 +468,10 @@ describe('fetchRemoteText', () => {
       headers: {},
       resume: vi.fn(),
       destroy: vi.fn()
-    }) as IncomingMessage & { resume: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }
+    }) as IncomingMessage & {
+      resume: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+      destroy: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    }
     const request = Object.assign(new EventEmitter(), {
       end: vi.fn(),
       destroy: vi.fn()
@@ -386,7 +488,7 @@ describe('fetchRemoteText', () => {
     })
 
     await expect(fetchRemoteText('https://example.com/stream', { maxBytes: 8 })).rejects.toThrow(
-      /Remote response too large/
+      'Remote response too large: received 10 bytes, exceeding the 8-byte limit'
     )
 
     expect(response.destroy).toHaveBeenCalledOnce()
@@ -401,7 +503,10 @@ describe('fetchRemoteText', () => {
       headers: {},
       resume: vi.fn(),
       destroy: vi.fn()
-    }) as IncomingMessage & { resume: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }
+    }) as IncomingMessage & {
+      resume: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+      destroy: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    }
     const request = Object.assign(new EventEmitter(), {
       end: vi.fn(),
       destroy: vi.fn()

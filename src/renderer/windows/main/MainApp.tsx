@@ -1,36 +1,75 @@
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo } from 'react'
+
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import AppLogo from '@renderer/assets/images/logo.png'
+import {
+  CORE_SIDEBAR_SHORTCUT_PROVIDERS,
+  SidebarShortcutRegistry,
+  SidebarShortcutRegistryProvider
+} from '@renderer/components/app/sidebarShortcuts'
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { ConversationNotificationRuntime } from '@renderer/components/ConversationNotificationRuntime'
+import { DictationShortcutHost } from '@renderer/components/DictationShortcutHost'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
 import { AppShell } from '@renderer/components/layout/AppShell'
 import { TabsProvider } from '@renderer/components/layout/TabsProvider'
 import { MandatoryGateProvider } from '@renderer/components/MandatoryGateProvider'
+import { McpInteractionHost } from '@renderer/components/McpInteractionHost'
 import { PopupHost } from '@renderer/components/PopupHost'
 import { ThemeProvider } from '@renderer/components/ThemeProvider'
 import ToastHost from '@renderer/components/ToastHost'
+import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
 import { WindowFatalFallback } from '@renderer/components/WindowFatalFallback'
 import { useMainWindowNavigation } from '@renderer/hooks/tab'
+import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreferenceSync'
 import { useIsPrivacyUpdateRequired } from '@renderer/hooks/useIsPrivacyUpdateRequired'
 import { useStorageMonitorNotification } from '@renderer/hooks/useStorageMonitorNotification'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
+import { ipcApi } from '@renderer/ipc'
 import { registerImageModeChooser } from '@renderer/services/imageExportModeChooser'
 import { getSidebarDefaultLandingUrl } from '@renderer/utils/sidebar'
+import { WindowFileEditRecovery } from '@renderer/windows/WindowFileEditRecovery'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
-import { lazy, Suspense, useEffect, useMemo } from 'react'
 
 import { useAppUpdateHandler } from './hooks/useAppUpdateHandler'
 import { useAutoBackupEvents } from './hooks/useAutoBackupEvents'
+import { useCherryCloudSubscriptionReminder } from './hooks/useCherryCloudSubscriptionReminder'
 import { useTopicNamingErrorNotification } from './hooks/useTopicNamingErrorNotification'
 import { PrivacyPolicyUpdateGate } from './privacy/PrivacyPolicyUpdateGate'
 
 const logger = loggerService.withContext('MainApp')
 const OnboardingPage = lazy(() => import('./onboarding/OnboardingPage'))
 
-// MainWindowRuntime removes the HTML boot spinner as soon as it mounts, so a suspended first-run
-// screen needs its own stand-in or the window goes blank. Mirrors main/index.html's `#spinner`.
+function MainContentReady(): null {
+  useLayoutEffect(() => {
+    const logo = document.getElementById('spinner')
+    if (logo) {
+      logo.remove()
+      // oxlint-disable-next-line syntax/no-restricted-syntax -- Paired with the startup timer in index.html.
+      console.timeEnd('init')
+    }
+    void ipcApi.request('window.main.report_startup_state', 'mounted')
+    // Let Chromium paint the committed screen before revealing the native window.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => void ipcApi.request('window.main.report_startup_state', 'painted'))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  return null
+}
+
+function MainWindowFatalFallback(props: React.ComponentProps<typeof WindowFatalFallback>) {
+  return (
+    <>
+      <WindowFatalFallback {...props} />
+      <MainContentReady />
+    </>
+  )
+}
+
 function BootFallback(): React.ReactElement {
   return (
     <div className="fixed inset-0 flex items-center justify-center">
@@ -54,6 +93,7 @@ function BootFallback(): React.ReactElement {
 // siblings in the App JSX below, so a window's host composition is visible there.
 function MainWindowRuntime(): null {
   useWindowRuntime()
+  useAutoReadPreferenceSync()
   useMainWindowNavigation()
 
   // Register the real (component-layer) image-mode popup behind the services seam.
@@ -65,29 +105,20 @@ function MainWindowRuntime(): null {
     )
   }, [])
 
-  // Main-only: tear down the HTML boot spinner and end the `init` timer. Both are
-  // paired with markup only main/index.html creates (`#spinner`, `console.time`), so
-  // this must never run in another window.
-  useEffect(() => {
-    document.getElementById('spinner')?.remove()
-    // Paired with `console.time('init')` in index.html's bootstrap script; a DevTools
-    // timer for dev DX, not a production log — loggerService is not apt.
-    // eslint-disable-next-line no-restricted-syntax
-    console.timeEnd('init')
-  }, [])
-
   useAppUpdateHandler()
   useAutoBackupEvents()
   useStorageMonitorNotification()
   useTopicNamingErrorNotification()
+  useCherryCloudSubscriptionReminder()
 
   return null
 }
 
 export function MainWindowContent(): React.ReactElement {
   const [providerSetupStatus] = usePreference('app.onboarding.provider_setup.status')
-  const [sidebarFavorites] = usePreference('ui.sidebar.favorites')
+  const [sidebarShortcuts] = usePreference('ui.sidebar_shortcut')
   const [defaultPaintingProvider] = usePreference('feature.paintings.default_provider')
+  const sidebarShortcutRegistry = useMemo(() => new SidebarShortcutRegistry(CORE_SIDEBAR_SHORTCUT_PROVIDERS), [])
   const privacyUpdateRequired = useIsPrivacyUpdateRequired()
   // Onboarding collects privacy consent itself, so the gate only owns the window afterwards.
   const privacyGateOpen = providerSetupStatus !== 'pending' && privacyUpdateRequired
@@ -96,30 +127,40 @@ export function MainWindowContent(): React.ReactElement {
     () => ({
       id: 'home',
       type: 'route',
-      url: getSidebarDefaultLandingUrl(sidebarFavorites, defaultPaintingProvider) || '/app/launchpad',
+      url: getSidebarDefaultLandingUrl(sidebarShortcuts, defaultPaintingProvider) || '/app/launchpad',
       title: '',
       lastAccessTime: Date.now(),
       isDormant: false
     }),
-    [defaultPaintingProvider, sidebarFavorites]
+    [defaultPaintingProvider, sidebarShortcuts]
   )
 
   return (
     <TabsProvider initialDefaultTab={initialDefaultTab}>
-      <MandatoryGateProvider open={privacyGateOpen}>
-        {providerSetupStatus === 'pending' ? (
-          <Suspense fallback={<BootFallback />}>
-            <OnboardingPage />
-          </Suspense>
-        ) : (
-          <AppShell />
-        )}
-        <MainWindowRuntime />
-        <ConversationNotificationRuntime />
-        <PopupHost />
-        <ToastHost />
-        {providerSetupStatus === 'pending' ? null : <PrivacyPolicyUpdateGate />}
-      </MandatoryGateProvider>
+      <SidebarShortcutRegistryProvider registry={sidebarShortcutRegistry}>
+        <MandatoryGateProvider open={privacyGateOpen}>
+          {providerSetupStatus === 'pending' ? (
+            <Suspense fallback={<BootFallback />}>
+              <OnboardingPage />
+              <MainContentReady />
+            </Suspense>
+          ) : (
+            <>
+              <AppShell />
+              <MainContentReady />
+            </>
+          )}
+          <MainWindowRuntime />
+          <ConversationNotificationRuntime />
+          <McpInteractionHost />
+          <PopupHost />
+          <ToastHost />
+          <WindowFileEditRecovery />
+          <DictationShortcutHost />
+          <VoicePlaybackHost />
+          {providerSetupStatus === 'pending' ? null : <PrivacyPolicyUpdateGate />}
+        </MandatoryGateProvider>
+      </SidebarShortcutRegistryProvider>
     </TabsProvider>
   )
 }
@@ -130,14 +171,16 @@ function MainApp(): React.ReactElement {
   return (
     // The boundary must stay the ANCESTOR of every provider so a provider throwing
     // during render (e.g. reading preferences) falls back instead of white-screening.
-    <ErrorBoundary fallbackComponent={WindowFatalFallback}>
+    <ErrorBoundary fallbackComponent={MainWindowFatalFallback}>
       <ThemeProvider>
         <CodeStyleProvider>
-          <CommandContextKeyProvider>
-            <CommandProvider>
-              <MainWindowContent />
-            </CommandProvider>
-          </CommandContextKeyProvider>
+          <FileEditSessionProvider>
+            <CommandContextKeyProvider>
+              <CommandProvider>
+                <MainWindowContent />
+              </CommandProvider>
+            </CommandContextKeyProvider>
+          </FileEditSessionProvider>
         </CodeStyleProvider>
       </ThemeProvider>
     </ErrorBoundary>

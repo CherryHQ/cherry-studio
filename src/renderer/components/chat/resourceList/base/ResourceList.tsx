@@ -1,11 +1,12 @@
-import { Button, EmptyState as UiEmptyState, Input, MenuItem, Skeleton, Tooltip } from '@cherrystudio/ui'
-import { CommandHint } from '@renderer/components/command'
-import { cn } from '@renderer/utils/style'
-import type { CommandId } from '@shared/utils/command'
 import { SearchIcon, SquareMinus } from 'lucide-react'
 import type { ComponentProps, ReactNode, Ref } from 'react'
 import { createContext, use, useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { Button, EmptyState as UiEmptyState, Input, MenuItem, Skeleton, Tooltip } from '@cherrystudio/ui'
+import { CommandFocusScope, CommandHint } from '@renderer/components/command'
+import { cn } from '@renderer/utils/style'
+import type { CommandId } from '@shared/utils/command'
 
 import {
   getResourceListOptionDomId,
@@ -37,6 +38,7 @@ import {
 import { ResourceListLeadingSlot, type ResourceListLeadingSlotProps } from './ResourceListLeadingSlot'
 import { ResourceListProvider } from './ResourceListProvider'
 import { VirtualDraggableItems, VirtualItems } from './ResourceListVirtual'
+import { ResourceListPermanentDelete } from './useResourceListPermanentDelete'
 
 export type {
   ResourceListActionMap,
@@ -66,6 +68,7 @@ export type { ResourceListPresentation } from './resourceListLayout'
 
 type FrameProps = ComponentProps<'div'> & {
   presentation?: ResourceListPresentation
+  active?: boolean
   ref?: Ref<HTMLDivElement>
 }
 
@@ -75,24 +78,40 @@ function useResourceListPresentation() {
   return use(ResourceListPresentationContext)
 }
 
-function Frame({ className, presentation = 'left-panel', ref, ...props }: FrameProps) {
+function Frame({ className, presentation = 'left-panel', active = true, ref, ...props }: FrameProps) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const setRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      rootRef.current = node
+      if (typeof ref === 'function') return ref(node)
+      if (ref) ref.current = node
+    },
+    [ref]
+  )
   const meta = useResourceListMeta()
   const presentationClassNames = RESOURCE_LIST_PRESENTATION_CLASS_NAMES[presentation]
 
   return (
-    <ResourceListPresentationContext value={presentation}>
-      <div
-        ref={ref}
-        data-resource-list-presentation={presentation}
-        data-resource-list-variant={meta.variant}
-        className={cn(
-          'flex min-h-0 flex-1 flex-col overflow-hidden bg-background p-1.5 text-foreground',
-          presentationClassNames.frame,
-          className
-        )}
-        {...props}
-      />
-    </ResourceListPresentationContext>
+    <CommandFocusScope
+      rootRef={rootRef}
+      active={
+        active && !props.hidden && !props.inert && props['aria-hidden'] !== true && props['aria-hidden'] !== 'true'
+      }
+      context={{ 'resource.focused': true }}>
+      <ResourceListPresentationContext value={presentation}>
+        <div
+          ref={setRef}
+          data-resource-list-presentation={presentation}
+          data-resource-list-variant={meta.variant}
+          className={cn(
+            'flex min-h-0 flex-1 flex-col overflow-hidden bg-background p-1.5 text-foreground',
+            presentationClassNames.frame,
+            className
+          )}
+          {...props}
+        />
+      </ResourceListPresentationContext>
+    </CommandFocusScope>
   )
 }
 
@@ -421,7 +440,7 @@ function Item<T extends ResourceListItemBase>({
       data-dragging={rowState.dragging || undefined}
       tabIndex={tabIndex ?? -1}
       className={cn(
-        'group relative flex w-full cursor-pointer items-center gap-1.5 px-2.5 text-foreground outline-none transition-all duration-150 has-[[data-resource-list-leading-slot=true]]:px-1.5',
+        'group relative flex w-full cursor-pointer items-center gap-1.5 px-2.5 text-foreground outline-none transition-[color] duration-150 has-[[data-resource-list-leading-slot=true]]:px-1.5',
         RESOURCE_LIST_LABEL_CLASS,
         RESOURCE_LIST_VISUAL_ROW_CLASS,
         RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
@@ -531,8 +550,14 @@ function RenameField<T extends ResourceListItemBase>({
       onKeyDown={(event) => {
         // IME candidate confirmation still emits keydown; committing there would save the raw pinyin
         // buffer instead of the composed text. `keyCode === 229` is the legacy fallback.
+        // Stop propagation even while composing: a composing Space/Enter would otherwise
+        // bubble to the sortable keyboard sensor and start a keyboard drag, leaving a
+        // stuck DragOverlay that blocks the list (#18700). Never commit/cancel mid-composition.
         // oxlint-disable-next-line no-deprecated
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.nativeEvent.isComposing || event.keyCode === 229) {
+          event.stopPropagation()
+          return
+        }
         if (event.key === 'Enter') {
           event.preventDefault()
           event.stopPropagation()
@@ -594,7 +619,7 @@ function ItemAction({ className, ref, type = 'button', ...props }: ItemActionPro
         'hover:bg-accent hover:text-accent-foreground!',
         'focus-visible:pointer-events-auto focus-visible:bg-accent focus-visible:text-accent-foreground! focus-visible:opacity-100 focus-visible:outline-none',
         RESOURCE_LIST_ROW_STATE_FOREGROUND_CLASS,
-        'group-hover:pointer-events-auto group-hover:opacity-100 data-[deleting=true]:pointer-events-auto data-[deleting=true]:opacity-100',
+        'group-hover:pointer-events-auto group-hover:opacity-100 data-[deleting=true]:pointer-events-auto data-[deleting=true]:opacity-100 aria-pressed:pointer-events-auto aria-pressed:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100',
         className
       )}
       {...props}
@@ -604,18 +629,22 @@ function ItemAction({ className, ref, type = 'button', ...props }: ItemActionPro
 
 type ItemActionsProps = ComponentProps<'div'> & {
   active?: boolean
+  pinned?: boolean
   ref?: Ref<HTMLDivElement>
 }
 
-function ItemActions({ active, children, className, ref, ...props }: ItemActionsProps) {
+function ItemActions({ active, children, className, pinned, ref, ...props }: ItemActionsProps) {
   return (
     <div
       ref={ref}
       data-active={active || undefined}
+      data-pinned={pinned || undefined}
       data-resource-list-item-actions="true"
       className={cn(
         '-ml-1.5 -mr-1 pointer-events-none grid shrink-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-150 group-has-[[data-resource-list-leading-slot=true]]:mr-0 motion-reduce:transition-none',
-        'focus-within:pointer-events-auto focus-within:grid-cols-[1fr] focus-within:opacity-100 group-hover:pointer-events-auto group-hover:grid-cols-[1fr] group-hover:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:grid-cols-[1fr] data-[active=true]:opacity-100',
+        // Keep the title anchor stable when the pointer enters its portaled preview.
+        'group-has-[[data-slot=hover-card-trigger][data-state=open]]:grid-cols-[1fr]',
+        'focus-within:pointer-events-auto focus-within:grid-cols-[1fr] focus-within:opacity-100 group-hover:pointer-events-auto group-hover:grid-cols-[1fr] group-hover:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:grid-cols-[1fr] data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:grid-cols-[1fr] data-[pinned=true]:opacity-100 no-hover:pointer-events-auto no-hover:grid-cols-[1fr] no-hover:opacity-100',
         className
       )}
       {...props}>
@@ -680,7 +709,7 @@ function Body<T extends ResourceListItemBase>({
 type EmptyStateProps = ComponentProps<typeof UiEmptyState>
 
 function EmptyState(props: EmptyStateProps) {
-  return <UiEmptyState compact preset="no-resource" {...props} />
+  return <UiEmptyState compact {...props} />
 }
 
 type LoadingStateProps = ComponentProps<'div'> & {
@@ -772,9 +801,12 @@ const ResourceList = {
   RenameField,
   EmptyState,
   LoadingState,
-  ErrorState
+  ErrorState,
+  PermanentDelete: ResourceListPermanentDelete
 }
 
+export type { ResourceListPermanentDeleteProps } from './useResourceListPermanentDelete'
+export { useResourceListPermanentDelete } from './useResourceListPermanentDelete'
 export {
   ResourceList,
   useResourceList,

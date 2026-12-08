@@ -2,9 +2,10 @@ import { appendFile, mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writ
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { application } from '@application'
 import type { AbsoluteFilePath } from '@shared/types/file'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   collectCrashDumpInventory,
@@ -235,6 +236,7 @@ describe('diagnostic source collection', () => {
     expect(JSON.stringify(inventory)).not.toContain('.dmp')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX-compatible symbolic links.
   it.skipIf(process.platform === 'win32')('never follows log, trace file, or trace directory symlinks', async () => {
     const now = Date.now()
     const line = `${JSON.stringify({ timestamp: new Date(now - 1_000).toISOString() })}\n`

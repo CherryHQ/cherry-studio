@@ -1,13 +1,17 @@
+import {
+  isInitializeRequest,
+  isLegacyRequest,
+  WebStandardStreamableHTTPServerTransport
+} from '@modelcontextprotocol/server'
+import { Elysia } from 'elysia'
+import * as z from 'zod'
+
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { createMcpBridgeServer } from '@main/ai/mcp/createMcpBridgeServer'
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
-import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import { Elysia } from 'elysia'
-import * as z from 'zod'
 
 import { jsonRpcEnvelope, MCP_TRANSPORT_ERROR } from '../errors'
 import { type McpSessionStore, SessionLimitReachedError, StoreClosedError } from '../McpSessionStore'
@@ -99,9 +103,7 @@ function resolveServer(idOrName: string): McpServer {
 
 /**
  * `/v1/mcps` — exposes the user's configured MCP servers over HTTP so external
- * clients can use Cherry Studio as a local MCP hub (issue #17992; the v1
- * endpoints this restores are documented in
- * `v2-refactor-temp/docs/breaking-changes/2026-06-05-api-gateway-mcp-http-removed.md`).
+ * clients can use Cherry Studio as a local MCP hub (issue #17992).
  *
  * Sessions are **opt-in by the client** (see `handleProxyPost`): one that sends `initialize`
  * gets an `Mcp-Session-Id` and may hold a `GET` stream for server→client push; one that just
@@ -325,6 +327,25 @@ function needsWarmTools(body: unknown): boolean {
   return Array.isArray(body) ? body.some(wants) : wants(body)
 }
 
+/**
+ * Both `SessionLimitReachedError` and `StoreClosedError` mean "cannot take a new session
+ * right now", which is a retryable 503 rather than a 500 or a fault in the request.
+ */
+async function withSessionAvailability(serverId: string, run: () => Promise<Response>): Promise<Response> {
+  try {
+    return await run()
+  } catch (error) {
+    if (error instanceof SessionLimitReachedError || error instanceof StoreClosedError) {
+      logger.warn('Refused MCP session', { serverId, error })
+      return new Response(JSON.stringify(jsonRpcEnvelope(MCP_TRANSPORT_ERROR, error.message)), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    }
+    throw error
+  }
+}
+
 async function handleProxyPost(
   sessions: McpSessionStore,
   serverIdOrName: string,
@@ -336,6 +357,10 @@ async function handleProxyPost(
     await application.get('McpCatalogService').warmToolsCache(server.id)
   }
 
+  if (!(await isLegacyRequest(request, body))) {
+    return withSessionAvailability(server.id, () => sessions.handleModern(server, request, body))
+  }
+
   const session = lookupSession(sessions, request, server.id)
   if (session === null) return sessionNotFound()
   // Elysia has already consumed the body stream, so every path below hands the parsed
@@ -343,20 +368,7 @@ async function handleProxyPost(
   if (session) return session.transport.handleRequest(request, { parsedBody: body })
 
   if (isInitialize(body)) {
-    try {
-      return await sessions.createAndHandle(server, request, body)
-    } catch (error) {
-      // Both mean "cannot take a new session right now", which is a retryable 503 rather
-      // than a fault in the request.
-      if (error instanceof SessionLimitReachedError || error instanceof StoreClosedError) {
-        logger.warn('Refused MCP session', { serverId: server.id, error })
-        return new Response(
-          JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: error.message }, id: null }),
-          { status: 503, headers: { 'Content-Type': 'application/json' } }
-        )
-      }
-      throw error
-    }
+    return withSessionAvailability(server.id, () => sessions.createAndHandle(server, request, body))
   }
 
   return handleOneShot(server, request, body)
@@ -369,6 +381,9 @@ async function handleProxySessionOnly(
   request: Request
 ): Promise<Response> {
   const server = resolveServer(serverIdOrName)
+  if (!(await isLegacyRequest(request))) {
+    return withSessionAvailability(server.id, () => sessions.handleModern(server, request))
+  }
   const session = lookupSession(sessions, request, server.id)
   if (session === null) return sessionNotFound()
   if (!session) return methodNotAllowed()

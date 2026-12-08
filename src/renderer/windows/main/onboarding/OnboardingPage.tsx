@@ -1,3 +1,8 @@
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
+import { ArrowLeft, Check, KeyRound, Languages, LogIn } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Button,
   Checkbox,
@@ -7,7 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Scrollbar,
+  ScrollArea,
   Select,
   SelectContent,
   SelectItem,
@@ -19,6 +24,7 @@ import { dataApiService } from '@data/DataApiService'
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import AppLogo from '@renderer/assets/images/logo.png'
 import { WindowControls } from '@renderer/components/WindowControls'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { useDefaultModel, useModels } from '@renderer/hooks/useModel'
 import { useProvider, useProviders } from '@renderer/hooks/useProvider'
@@ -27,9 +33,10 @@ import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import ModelSettings from '@renderer/pages/settings/ModelSettings/ModelSettings'
 import { ProviderSettingsPage, useProviderModelSync } from '@renderer/pages/settings/ProviderSettings'
-import { oauthWithCherryIn } from '@renderer/services/oauth'
+import { CHERRYIN_API_KEY_URL, oauthWithCherryIn } from '@renderer/services/oauth'
 import { toast } from '@renderer/services/toast'
-import { getAppEdition } from '@renderer/utils/appEdition'
+import { openExternalWebsite } from '@renderer/services/website'
+import { isWin } from '@renderer/utils/platform'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { OnboardingProviderSetupStatus } from '@shared/data/preference/preferenceTypes'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, isManagedCherryProviderId } from '@shared/data/presets/cherryai'
@@ -38,17 +45,17 @@ import type { CherryCloudStatus } from '@shared/ipc/schemas/cherryCloud'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 import { defaultLanguage } from '@shared/utils/languages'
 import { isNonChatModel } from '@shared/utils/model'
-import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { ArrowLeft, Check, KeyRound, Languages, LogIn } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { PrivacyPolicyDialog } from '../privacy/PrivacyPolicyDialog'
 
 type OnboardingStep = 'welcome' | 'provider' | 'select-model'
 type OnboardingCompletionStatus = Exclude<OnboardingProviderSetupStatus, 'pending'>
 type PrivacyChoiceAction = () => void | Promise<void>
+interface OnboardingPageProps {
+  enableCherryAccountLogin?: boolean
+}
 
+const ENABLE_CHERRY_ACCOUNT_LOGIN = false
 const CHERRYIN_OAUTH_SERVER = 'https://open.cherryin.ai'
 const CHERRYIN_LOGIN_LOADING_TIMEOUT_MS = 10_000
 const PESSIMISTIC_PREFERENCE_OPTIONS = { optimistic: false } as const
@@ -69,9 +76,11 @@ function OnboardingProviderSettings() {
   return <RouterProvider router={router} />
 }
 
-export default function OnboardingPage() {
+export default function OnboardingPage({
+  enableCherryAccountLogin = ENABLE_CHERRY_ACCOUNT_LOGIN
+}: OnboardingPageProps) {
   const { t } = useTranslation()
-  const appEdition = getAppEdition()
+  const appEdition = useAppEdition()
   const [language, setLanguage] = usePreference('app.language')
   const [{ policyVersion }, updateOnboardingPreferences] = useMultiplePreferences(
     ONBOARDING_PREFERENCE_KEYS,
@@ -84,6 +93,7 @@ export default function OnboardingPage() {
   const { defaultModel, quickModel, translateModel } = useDefaultModel()
   const [step, setStep] = useState<OnboardingStep>('welcome')
   const [isLoggingIn, setIsLoggingIn] = useState(false)
+  const [showCherryInKeySetup, setShowCherryInKeySetup] = useState(false)
   const [isCompleting, setIsCompleting] = useState(false)
   const [isUpdatingPrivacy, setIsUpdatingPrivacy] = useState(false)
   const [privacyAccepted, setPrivacyAccepted] = useState(true)
@@ -94,13 +104,14 @@ export default function OnboardingPage() {
   const cloudStatusRef = useRef<CherryCloudStatus | null>(null)
   const hasRoutedCloudLoginRef = useRef(false)
   const isCnEdition = appEdition === 'cn'
+  const shouldUseCherryAccountLogin = isCnEdition && enableCherryAccountLogin
   const {
     status: cloudStatus,
     login: handleCherryCloudLogin,
     cancelLogin: handleCherryCloudLoginCancel,
     isCancellingLogin: isCancellingCloudLogin,
     isAuthorizing: isCloudAuthorizing
-  } = useCherryAccountSession(isCnEdition)
+  } = useCherryAccountSession(shouldUseCherryAccountLogin)
   cloudStatusRef.current = cloudStatus
   const eligibleProviderIds = new Set(
     enabledProviders.filter((provider) => !isManagedCherryProviderId(provider.id)).map((provider) => provider.id)
@@ -248,12 +259,12 @@ export default function OnboardingPage() {
     async (modelId: UniqueModelId, expectedStatus: CherryCloudStatus) => {
       setIsCompleting(true)
       try {
-        if (!(await persistPrivacyChoice()) || expectedStatus !== cloudStatusRef.current) return
+        if (!(await persistPrivacyChoice()) || expectedStatus.scopeId !== cloudStatusRef.current?.scopeId) return
         await updateSeededAgentModels(modelId)
-        if (expectedStatus !== cloudStatusRef.current) return
+        if (expectedStatus.scopeId !== cloudStatusRef.current?.scopeId) return
         await updateOnboardingPreferences({ providerSetupStatus: 'skipped' })
       } catch {
-        if (expectedStatus === cloudStatusRef.current) {
+        if (expectedStatus.scopeId === cloudStatusRef.current?.scopeId) {
           toast.error(t('onboarding.toast.complete_failed'))
         }
       } finally {
@@ -269,7 +280,7 @@ export default function OnboardingPage() {
   }
 
   useEffect(() => {
-    if (!isCnEdition || cloudStatus?.phase !== 'signed-in') {
+    if (!shouldUseCherryAccountLogin || cloudStatus?.phase !== 'signed-in') {
       hasRoutedCloudLoginRef.current = false
       setShowNoCloudModelsDialog(false)
       return
@@ -280,11 +291,11 @@ export default function OnboardingPage() {
     const expectedStatus = cloudStatus
     void ipcApi
       .request('cherry_cloud.models.sync')
-      .then(({ entitledModelIds, quotaExhaustedModelIds }) => {
-        if (expectedStatus !== cloudStatusRef.current) return
+      .then(({ availableModelIds, quotaExhaustedModelIds }) => {
+        if (expectedStatus.scopeId !== cloudStatusRef.current?.scopeId) return
 
         const exhaustedModelIds = new Set(quotaExhaustedModelIds)
-        const agentModelId = entitledModelIds.find((modelId) => !exhaustedModelIds.has(modelId))
+        const agentModelId = availableModelIds.agent.find((modelId) => !exhaustedModelIds.has(modelId))
         if (agentModelId) {
           void completeWithCloudAgentModel(agentModelId, expectedStatus)
         } else {
@@ -292,11 +303,17 @@ export default function OnboardingPage() {
         }
       })
       .catch(() => {
-        if (expectedStatus === cloudStatusRef.current) {
+        if (expectedStatus.scopeId === cloudStatusRef.current?.scopeId) {
           setStep(canContinueProviderSetup ? 'select-model' : 'provider')
         }
       })
-  }, [canContinueProviderSetup, cloudStatus, completeWithCloudAgentModel, isCnEdition, isProviderSetupLoading])
+  }, [
+    canContinueProviderSetup,
+    cloudStatus,
+    completeWithCloudAgentModel,
+    isProviderSetupLoading,
+    shouldUseCherryAccountLogin
+  ])
 
   const runAfterPrivacyChoice = useCallback(
     async (action: PrivacyChoiceAction) => {
@@ -332,7 +349,7 @@ export default function OnboardingPage() {
     }, CHERRYIN_LOGIN_LOADING_TIMEOUT_MS)
 
     try {
-      await oauthWithCherryIn(
+      const apiKeys = await oauthWithCherryIn(
         async (apiKeys) => {
           if (loginAttemptRef.current !== attemptId) return
 
@@ -347,6 +364,8 @@ export default function OnboardingPage() {
         { oauthServer: CHERRYIN_OAUTH_SERVER }
       )
       if (loginAttemptRef.current !== attemptId) return
+      setShowCherryInKeySetup(!apiKeys)
+      if (!apiKeys) return
 
       const cherryInModels = await syncProviderModels()
       if (loginAttemptRef.current !== attemptId) return
@@ -373,8 +392,8 @@ export default function OnboardingPage() {
     }
   }, [addApiKey, syncProviderModels, t, updateProvider])
 
-  const isPrimaryLoginPending = isCnEdition ? isCloudAuthorizing : isLoggingIn
-  const primaryLoginLabel = isCnEdition
+  const isPrimaryLoginPending = shouldUseCherryAccountLogin ? isCloudAuthorizing : isLoggingIn
+  const primaryLoginLabel = shouldUseCherryAccountLogin
     ? cloudStatus?.phase === 'signed-in'
       ? t('settings.provider.cherry_cloud.logged_in')
       : isCloudAuthorizing
@@ -384,14 +403,17 @@ export default function OnboardingPage() {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-sidebar text-foreground">
-      <div className="drag flex h-[var(--app-top-chrome-height)] shrink-0 items-stretch justify-end">
+      <div
+        className="drag flex h-[var(--app-top-chrome-height)] shrink-0 items-stretch justify-end"
+        style={isWin ? { minHeight: 'env(titlebar-area-height, 0px)' } : undefined}>
         <div className="nodrag mr-2 flex items-center gap-1">
           <div data-onboarding-language-select="" className="nodrag">
             <Select value={displayLanguage} onValueChange={handleLanguageChange}>
               <SelectTrigger
                 aria-label={t('common.language')}
+                variant="ghost"
                 size="sm"
-                className="nodrag h-7 w-auto gap-1.5 border-0 bg-transparent px-2 text-muted-foreground text-xs shadow-none hover:bg-accent/50 hover:text-foreground focus-visible:bg-accent/50 focus-visible:text-foreground aria-expanded:border-transparent aria-expanded:ring-0 dark:bg-transparent [&_svg]:size-3.5 [&_svg]:opacity-60">
+                className="nodrag h-7 w-auto gap-1.5 border-0 px-2 text-xs text-muted-foreground shadow-none hover:bg-accent/50 hover:text-foreground focus-visible:bg-accent/50 focus-visible:text-foreground aria-expanded:border-transparent aria-expanded:ring-0 [&_svg]:size-3.5 [&_svg]:opacity-60">
                 <Languages className="size-3.5" />
                 <SelectValue>{displayLanguageLabel}</SelectValue>
               </SelectTrigger>
@@ -426,8 +448,8 @@ export default function OnboardingPage() {
                 <div className="flex w-full max-w-[420px] flex-col items-center">
                   <img src={AppLogo} alt="Cherry Studio" className="size-16 rounded-xl" />
                   <div className="mt-5 flex flex-col gap-2 text-center">
-                    <h1 className="m-0 font-semibold text-2xl text-foreground">{t('onboarding.welcome.title')}</h1>
-                    <p className="m-0 text-muted-foreground text-sm">{t('onboarding.welcome.subtitle')}</p>
+                    <h1 className="m-0 text-2xl font-semibold text-foreground">{t('onboarding.welcome.title')}</h1>
+                    <p className="m-0 text-sm text-muted-foreground">{t('onboarding.welcome.subtitle')}</p>
                   </div>
                   <div className="mt-8 flex w-full flex-col gap-3">
                     <Button
@@ -435,14 +457,28 @@ export default function OnboardingPage() {
                       size="lg"
                       className="h-11 w-full rounded-xl"
                       loading={isPrimaryLoginPending}
-                      disabled={isUpdatingPrivacy || (isCnEdition && cloudStatus?.phase === 'signed-in')}
+                      disabled={
+                        isUpdatingPrivacy || (shouldUseCherryAccountLogin && cloudStatus?.phase === 'signed-in')
+                      }
                       onClick={() =>
-                        void runAfterPrivacyChoice(isCnEdition ? handleCherryCloudLogin : handleCherryInLogin)
+                        void runAfterPrivacyChoice(
+                          shouldUseCherryAccountLogin ? handleCherryCloudLogin : handleCherryInLogin
+                        )
                       }>
                       {!isPrimaryLoginPending && <LogIn size={16} />}
                       {primaryLoginLabel}
                     </Button>
-                    {isCnEdition && cloudStatus?.phase === 'authorizing' ? (
+                    {!shouldUseCherryAccountLogin && showCherryInKeySetup ? (
+                      <div className="flex flex-col items-center gap-2 text-center">
+                        <p className="text-sm text-muted-foreground">
+                          {t('settings.provider.oauth.cherryIn.missing_keys')}
+                        </p>
+                        <Button variant="link" onClick={() => void openExternalWebsite(CHERRYIN_API_KEY_URL)}>
+                          {t('settings.provider.get_api_key')}
+                        </Button>
+                      </div>
+                    ) : null}
+                    {shouldUseCherryAccountLogin && cloudStatus?.phase === 'authorizing' ? (
                       <Button
                         type="button"
                         variant="outline"
@@ -464,7 +500,7 @@ export default function OnboardingPage() {
                       {t('onboarding.welcome.other_provider')}
                     </Button>
                   </div>
-                  <p className="mt-4 mb-0 text-center text-muted-foreground text-xs">
+                  <p className="mt-4 mb-0 text-center text-xs text-muted-foreground">
                     {t('onboarding.welcome.setup_hint')}
                   </p>
                 </div>
@@ -478,7 +514,7 @@ export default function OnboardingPage() {
                   onBack={() => setStep('welcome')}
                   padded
                 />
-                <div className="min-h-0 flex-1 border-border border-y">
+                <div className="min-h-0 flex-1 border-y border-border">
                   <OnboardingProviderSettings />
                 </div>
                 <div className="flex shrink-0 justify-end gap-2 px-5 py-3">
@@ -511,7 +547,9 @@ export default function OnboardingPage() {
                   onBack={() => setStep('provider')}
                   padded
                 />
-                <Scrollbar className="flex min-h-0 flex-1 justify-center border-border border-t px-6 py-8">
+                <ScrollArea
+                  contentProps={{ className: 'flex justify-center px-6 py-8' }}
+                  className="min-h-0 flex-1 border-t border-border">
                   <div className="my-auto w-full max-w-[440px]">
                     <div className="w-full">
                       <ModelSettings
@@ -536,20 +574,20 @@ export default function OnboardingPage() {
                           <Check size={16} />
                           {t('onboarding.select_model.start')}
                         </Button>
-                        <p className="m-0 text-center text-muted-foreground text-xs">
+                        <p className="m-0 text-center text-xs text-muted-foreground">
                           {t('onboarding.select_model.change_later')}
                         </p>
                       </div>
                     </div>
                   </div>
-                </Scrollbar>
+                </ScrollArea>
               </div>
             )}
           </div>
 
           {step === 'welcome' && (
             <div className="nodrag flex shrink-0 justify-center px-6 py-3">
-              <div className="flex max-w-full items-center gap-2 text-center text-muted-foreground text-xs leading-relaxed">
+              <div className="flex max-w-full items-center gap-2 text-center text-xs leading-relaxed text-muted-foreground">
                 <Checkbox
                   id="onboarding-privacy-policy"
                   size="sm"
@@ -562,7 +600,7 @@ export default function OnboardingPage() {
                   <span>{t('onboarding.privacy.notice')}</span>
                   <button
                     type="button"
-                    className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-link text-xs hover:underline"
+                    className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-link hover:underline"
                     onClick={() => setShowPrivacyPolicy(true)}>
                     {t('onboarding.privacy.policy')}
                   </button>
@@ -611,7 +649,7 @@ function OnboardingHeader({ title, onBack, padded = false }: OnboardingHeaderPro
         <ArrowLeft size={15} />
       </Button>
       <div className="flex min-w-0 flex-1 items-center">
-        <h2 className="m-0 truncate font-semibold text-base text-foreground">{title}</h2>
+        <h2 className="m-0 truncate text-base font-semibold text-foreground">{title}</h2>
       </div>
     </div>
   )

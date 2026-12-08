@@ -114,8 +114,9 @@ export function ImagePreviewDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         aria-describedby={undefined}
+        motion="fade-scale"
         className={cn(
-          'fixed top-0 left-0 z-[80] h-screen w-screen max-w-none translate-x-0 translate-y-0 overflow-hidden rounded-none border-0 bg-transparent p-0 shadow-none data-[state=closed]:animate-none data-[state=open]:animate-none sm:max-w-none',
+          'fixed top-0 left-0 z-[80] h-screen w-screen max-w-none translate-x-0 translate-y-0 overflow-hidden rounded-none border-0 bg-transparent p-0 shadow-none sm:max-w-none',
           className
         )}
         data-testid="image-preview-dialog"
@@ -132,16 +133,13 @@ export function ImagePreviewDialog({
             showNext()
           }
         }}
-        overlayClassName={cn(
-          'bg-black/70 data-[state=closed]:animate-none data-[state=open]:animate-none',
-          overlayClassName
-        )}
+        overlayClassName={cn('bg-black/70', overlayClassName)}
         showCloseButton={false}>
         <div className="relative h-full w-full">
           <DialogTitle className="sr-only">{mergedLabels.dialogTitle ?? mergedLabels.close}</DialogTitle>
           <Button
             aria-label={mergedLabels.close}
-            className="absolute top-4 right-4 z-20 size-9 rounded-none bg-transparent p-0 text-white shadow-none transition-none hover:bg-transparent hover:text-white"
+            className="absolute top-[calc(1rem+var(--image-preview-titlebar-height,0px))] right-4 z-20 size-9 rounded-none bg-transparent p-0 text-white shadow-none transition-none hover:bg-transparent hover:text-white"
             onClick={close}
             size="icon"
             type="button"
@@ -166,7 +164,7 @@ export function ImagePreviewDialog({
           {hasMultipleItems && (
             <Button
               aria-label={mergedLabels.previous}
-              className="absolute left-4 top-1/2 z-10 size-10 -translate-y-1/2 rounded-full border-border bg-popover text-popover-foreground shadow-md hover:bg-accent hover:text-accent-foreground disabled:opacity-30"
+              className="absolute top-1/2 left-4 z-10 size-10 -translate-y-1/2 rounded-full border-border bg-popover text-popover-foreground shadow-md hover:bg-accent hover:text-accent-foreground disabled:opacity-30"
               disabled={currentIndex === 0}
               onClick={showPrevious}
               size="icon"
@@ -178,7 +176,7 @@ export function ImagePreviewDialog({
           {hasMultipleItems && (
             <Button
               aria-label={mergedLabels.next}
-              className="absolute right-4 top-1/2 z-10 size-10 -translate-y-1/2 rounded-full border-border bg-popover text-popover-foreground shadow-md hover:bg-accent hover:text-accent-foreground disabled:opacity-30"
+              className="absolute top-1/2 right-4 z-10 size-10 -translate-y-1/2 rounded-full border-border bg-popover text-popover-foreground shadow-md hover:bg-accent hover:text-accent-foreground disabled:opacity-30"
               disabled={currentIndex === items.length - 1}
               onClick={showNext}
               size="icon"

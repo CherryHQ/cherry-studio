@@ -6,8 +6,9 @@
  * one merged callback per notification per listener, array-only callback
  * payloads, unsubscribe behavior, and per-listener error isolation.
  */
-import type { DataApiDataChangeEffect, GetMethodApiPaths } from '@shared/data/api/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { DataApiDataChangeEffect, GetMethodApiPaths } from '@shared/data/api/types'
 
 // The global renderer setup replaces this module with a mock for consuming
 // components; these tests exercise the real implementation.

@@ -1,14 +1,20 @@
+import fs from 'fs'
+import path from 'path'
+
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+
 import { application } from '@application'
+import { registerSqliteFunctions } from '@data/db/sqliteFunctions'
 import { loggerService } from '@logger'
 import { DIAGNOSTICS_ENABLED, SLOW_THRESHOLD_MS } from '@main/core/diagnostics'
 import { BaseService, ErrorHandling, Injectable, Priority, ServicePhase } from '@main/core/lifecycle'
 import { Phase } from '@main/core/lifecycle'
-import Database from 'better-sqlite3'
-import { drizzle } from 'drizzle-orm/better-sqlite3'
-import fs from 'fs'
-import path from 'path'
+import { logFailure } from '@main/core/logger/logFailure'
+import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
 import { applyMigrations } from './applyMigrations'
+import { hasPendingDatabaseUpgrade, runDatabaseUpgrade } from './databaseUpgrade'
 import { checkpointTruncateAssert } from './restore/checkpoint'
 import { snapshotTo } from './restore/snapshot'
 import { seeders } from './seeding/seederRegistry'
@@ -49,13 +55,21 @@ export class DbService extends BaseService {
       // persistent connection for the process lifetime, so the per-connection PRAGMAs set
       // once in configurePragmas() never need replaying.
       this.sqlite = new Database(application.getPath('app.database.file'))
+      registerSqliteFunctions(this.sqlite)
       this.db = drizzle({ client: this.sqlite, casing: 'snake_case' })
       if (DIAGNOSTICS_ENABLED) this.installSlowQueryProbe()
       logger.info('Database connection initialized', {
         dbPath: application.getPath('app.database.file')
       })
     } catch (error) {
-      logger.error('Failed to initialize database connection', error as Error)
+      logFailure(
+        logger,
+        'Failed to initialize database connection',
+        error,
+        'database.open',
+        classifyDatabaseFailure(error),
+        'error'
+      )
       throw new Error('Database initialization failed')
     }
   }
@@ -132,9 +146,9 @@ export class DbService extends BaseService {
   /**
    * Lifecycle: Initialize database with WAL mode, run migrations and seeds
    */
-  protected onInit(): void {
+  protected async onInit(): Promise<void> {
     this.configurePragmas()
-    this.migrateDb()
+    await this.migrateDb()
     new SeedRunner(this.db).runAll(seeders)
   }
 
@@ -162,19 +176,43 @@ export class DbService extends BaseService {
       this.pragmasConfigured = true
       logger.info('Database PRAGMAs configured (WAL, synchronous, foreign_keys, busy_timeout)')
     } catch (error) {
-      logger.warn('Failed to configure database PRAGMAs', error as Error)
+      logFailure(
+        logger,
+        'Failed to configure database PRAGMAs',
+        error,
+        'database.configure',
+        classifyDatabaseFailure(error),
+        'warn'
+      )
     }
   }
 
   /**
    * Run database migrations
    */
-  private migrateDb(): void {
+  private async migrateDb(): Promise<void> {
     try {
-      applyMigrations(this.db, application.getPath('app.database.migrations'))
+      const migrationsFolder = application.getPath('app.database.migrations')
+      if (hasPendingDatabaseUpgrade(this.sqlite, migrationsFolder)) {
+        const hold = application.preventQuit('Database upgrade')
+        try {
+          await runDatabaseUpgrade(this.sqlite, migrationsFolder)
+        } finally {
+          hold.dispose()
+        }
+      } else {
+        applyMigrations(this.db, migrationsFolder)
+      }
       logger.info('Database migration completed successfully')
     } catch (error) {
-      logger.error('Database migration failed', error as Error)
+      logFailure(
+        logger,
+        'Database migration failed',
+        error,
+        'database.migrate',
+        classifyDatabaseFailure(error),
+        'error'
+      )
       throw error
     }
   }

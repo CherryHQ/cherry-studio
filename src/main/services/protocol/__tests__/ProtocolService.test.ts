@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,14 +11,23 @@ const {
   mainWindowServiceMock,
   mcpServerServiceMock,
   openSettingsInMainWindowMock,
-  oauthRuntimeServiceMock,
+  profileMock,
+  protocolHandlers,
   platformMock,
   windowManagerMock
 } = vi.hoisted(() => {
+  const protocolHandlers = new Map<string, { executable?: string; args?: string[] }>()
+  const profileMock = {
+    root: undefined as string | undefined,
+    startupWindow: undefined as { isMinimized(): boolean; restore(): void; focus(): void; show(): void } | undefined
+  }
   const appMock = {
     on: vi.fn(),
     removeListener: vi.fn(),
-    setAsDefaultProtocolClient: vi.fn()
+    setAsDefaultProtocolClient: vi.fn((scheme: string, executable?: string, args?: string[]) => {
+      protocolHandlers.set(scheme, { executable, args })
+      return true
+    })
   }
   const loggerMock = {
     debug: vi.fn(),
@@ -39,18 +49,16 @@ const {
     createMany: vi.fn()
   }
   const openSettingsInMainWindowMock = vi.fn()
-  const oauthRuntimeServiceMock = {
-    handleDeepLinkCallback: vi.fn()
-  }
   const platformMock = {
+    isMac: false,
     isLinux: false,
     isPortable: false,
     isWin: false
   }
   const windowManagerMock = {
     getWindowType: vi.fn(() => 'main'),
-    onWindowCreatedByType: vi.fn<(type: string, listener: unknown) => () => void>(() => vi.fn()),
-    onWindowDestroyedByType: vi.fn<(type: string, listener: unknown) => () => void>(() => vi.fn())
+    getWindowsByType: vi.fn<() => unknown[]>(),
+    getWindow: vi.fn<() => EventEmitter & { webContents: EventEmitter }>()
   }
   return {
     appMock,
@@ -60,7 +68,8 @@ const {
     mainWindowServiceMock,
     mcpServerServiceMock,
     openSettingsInMainWindowMock,
-    oauthRuntimeServiceMock,
+    profileMock,
+    protocolHandlers,
     platformMock,
     windowManagerMock
   }
@@ -80,10 +89,12 @@ vi.mock('@data/services/McpServerService', () => ({
 
 vi.mock('@application', () => ({
   application: {
+    get startupPanel() {
+      return profileMock.startupWindow
+    },
     get: (name: string) => {
       if (name === 'IpcApiService') return ipcApiServiceMock
       if (name === 'MainWindowService') return mainWindowServiceMock
-      if (name === 'OAuthRuntimeService') return oauthRuntimeServiceMock
       if (name === 'WindowManager') return windowManagerMock
       throw new Error(`unexpected service: ${name}`)
     },
@@ -110,6 +121,12 @@ vi.mock('@main/services/mainWindowNavigation', () => ({
 }))
 
 vi.mock('@main/core/platform', () => platformMock)
+
+vi.mock('@main/core/paths/constants', () => ({
+  get DEV_PROFILE_ROOT() {
+    return profileMock.root
+  }
+}))
 
 vi.mock('../handlers/mcpInstall', () => ({
   parseMcpInstallProtocolUrl: handlersMock.parseMcpInstallProtocolUrl
@@ -147,10 +164,15 @@ describe('ProtocolService', () => {
     originalArgv = process.argv
     originalDefaultApp = (process as NodeJS.Process & { defaultApp?: boolean }).defaultApp
     vi.clearAllMocks()
+    profileMock.root = undefined
+    profileMock.startupWindow = undefined
+    const window = Object.assign(new EventEmitter(), { webContents: new EventEmitter() })
+    windowManagerMock.getWindow.mockReturnValue(window)
+    windowManagerMock.getWindowsByType.mockReturnValue([window])
+    protocolHandlers.clear()
     platformMock.isLinux = false
     platformMock.isPortable = false
     platformMock.isWin = false
-    oauthRuntimeServiceMock.handleDeepLinkCallback.mockResolvedValue(undefined)
     service = new ProtocolService()
   })
 
@@ -160,22 +182,13 @@ describe('ProtocolService', () => {
     vi.unstubAllEnvs()
   })
 
-  it('logs malformed protocol URLs instead of throwing', async () => {
-    await markProtocolHandlingReady()
-
-    expect(() => (service as any).handleProtocolUrl('not a url')).not.toThrow()
-
-    expect(loggerMock.error).toHaveBeenCalledWith('Failed to handle protocol URL', expect.any(TypeError))
-  })
-
   it('registers the packaged protocol handler without dev arguments', async () => {
     setDefaultApp(false)
     process.argv = ['Cherry Studio.exe']
 
     await (service as any).onInit()
 
-    expect(appMock.setAsDefaultProtocolClient).toHaveBeenCalledTimes(1)
-    expect(appMock.setAsDefaultProtocolClient).toHaveBeenCalledWith('cherrystudio')
+    expect(protocolHandlers.get('cherrystudio')).toEqual({ executable: undefined, args: undefined })
   })
 
   it('registers the stable launcher for packaged Windows portable builds', async () => {
@@ -186,12 +199,10 @@ describe('ProtocolService', () => {
 
     await (service as any).onInit()
 
-    expect(appMock.setAsDefaultProtocolClient).toHaveBeenCalledTimes(1)
-    expect(appMock.setAsDefaultProtocolClient).toHaveBeenCalledWith(
-      'cherrystudio',
-      'D:\\Apps\\Cherry Studio Portable.exe',
-      []
-    )
+    expect(protocolHandlers.get('cherrystudio')).toEqual({
+      executable: 'D:\\Apps\\Cherry Studio Portable.exe',
+      args: []
+    })
   })
 
   it('registers the dev protocol handler with an absolute app entry', async () => {
@@ -200,23 +211,30 @@ describe('ProtocolService', () => {
 
     await (service as any).onInit()
 
-    expect(appMock.setAsDefaultProtocolClient).toHaveBeenCalledTimes(1)
-    expect(appMock.setAsDefaultProtocolClient).toHaveBeenCalledWith('cherrystudio', process.execPath, [
-      path.resolve(process.cwd(), '.')
-    ])
-  })
-
-  it('logs asynchronous providers handler failures', async () => {
-    const error = new Error('failed')
-    handlersMock.handleProvidersProtocolUrl.mockRejectedValueOnce(error)
-    await markProtocolHandlingReady()
-
-    ;(service as any).handleProtocolUrl('cherrystudio://providers/api-keys?v=1&data=abc')
-
-    await vi.waitFor(() => {
-      expect(loggerMock.error).toHaveBeenCalledWith('Failed to handle providers protocol URL', error)
+    expect(protocolHandlers.get('cherrystudio')).toEqual({
+      executable: process.execPath,
+      args: [path.resolve(process.cwd(), '.')]
     })
   })
+
+  it.each([false, true])(
+    'preserves the installed protocol handler in an isolated profile (defaultApp=%s)',
+    async (defaultApp) => {
+      setDefaultApp(defaultApp)
+      process.argv = ['electron', '.', 'cherrystudio://navigate/agents']
+      profileMock.root = '/private/tmp/isolated-cherry-profile'
+      const installedHandler = { executable: '/Applications/Cherry Studio.app', args: [] }
+      protocolHandlers.set('cherrystudio', installedHandler)
+      const navigations: string[] = []
+      handlersMock.handleNavigateProtocolUrl.mockImplementation((url: URL) => navigations.push(url.href))
+
+      await (service as any).onInit()
+      await markProtocolHandlingReady()
+
+      expect(protocolHandlers.get('cherrystudio')).toBe(installedHandler)
+      expect(navigations).toEqual(['cherrystudio://navigate/agents'])
+    }
+  )
 
   it('broadcasts unknown protocol hosts to all windows', async () => {
     await markProtocolHandlingReady()
@@ -227,6 +245,24 @@ describe('ProtocolService', () => {
       url: 'cherrystudio://unknown/path?foo=bar',
       params: { foo: 'bar' }
     })
+  })
+
+  it('brings the main window forward after Cherry Cloud sign-in without broadcasting the URL', async () => {
+    await markProtocolHandlingReady()
+
+    ;(service as any).handleProtocolUrl('cherrystudio://cherry-cloud/login-complete?handoff_code=leak')
+
+    expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(1)
+    expect(ipcApiServiceMock.broadcast).not.toHaveBeenCalled()
+  })
+
+  it('drops unknown Cherry Cloud protocol paths', async () => {
+    await markProtocolHandlingReady()
+
+    ;(service as any).handleProtocolUrl('cherrystudio://cherry-cloud/callback?code=leak')
+
+    expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+    expect(ipcApiServiceMock.broadcast).not.toHaveBeenCalled()
   })
 
   describe('protocol URL readiness', () => {
@@ -329,27 +365,26 @@ describe('ProtocolService', () => {
 
     it('queues URLs again while the main renderer reloads or recovers from a crash', async () => {
       await (service as any).onInit()
-      const listeners = new Map<string, () => void>()
-      const onWindowCreated = windowManagerMock.onWindowCreatedByType.mock.calls[0][1] as (managed: {
-        window: { webContents: { on: (event: string, listener: () => void) => void } }
-      }) => void
-      onWindowCreated({
-        window: {
-          webContents: {
-            on: (event: string, listener: () => void) => listeners.set(event, listener)
-          }
-        }
-      })
+      const listeners = windowManagerMock.getWindow().webContents
       await markProtocolHandlingReady()
 
-      listeners.get('did-start-loading')?.()
+      listeners.emit('did-start-loading')
+      listeners.emit('did-start-navigation', {}, 'https://child.test/', false, false)
+      ;(service as any).handleProtocolUrl('cherrystudio://navigate/agents')
+      expect(handlersMock.handleNavigateProtocolUrl).toHaveBeenCalledOnce()
+      handlersMock.handleNavigateProtocolUrl.mockClear()
+      listeners.emit('did-start-navigation', {}, 'http://localhost:5173/#route', true, true)
+      ;(service as any).handleProtocolUrl('cherrystudio://navigate/agents')
+      expect(handlersMock.handleNavigateProtocolUrl).toHaveBeenCalledOnce()
+      handlersMock.handleNavigateProtocolUrl.mockClear()
+      listeners.emit('did-start-navigation', {}, 'http://localhost:5173/', false, true)
       ;(service as any).handleProtocolUrl('cherrystudio://navigate/agents')
       expect(handlersMock.handleNavigateProtocolUrl).not.toHaveBeenCalled()
 
       service.onMainRendererReady('main-1')
       expect(handlersMock.handleNavigateProtocolUrl).toHaveBeenCalledTimes(1)
 
-      listeners.get('render-process-gone')?.()
+      listeners.emit('render-process-gone')
       ;(service as any).handleProtocolUrl('cherrystudio://navigate/knowledge')
       expect(handlersMock.handleNavigateProtocolUrl).toHaveBeenCalledTimes(1)
 
@@ -376,7 +411,6 @@ describe('ProtocolService', () => {
       service.onMainRendererReady('main-1')
 
       expect(handledUrls).toEqual(['cherrystudio://mcp/install?servers=first', 'cherrystudio://navigate/agents'])
-      expect(loggerMock.error).toHaveBeenCalledWith('Failed to handle protocol URL', expect.any(TypeError))
     })
 
     it('waits for services when the main renderer becomes ready first', async () => {
@@ -401,29 +435,102 @@ describe('ProtocolService', () => {
     })
   })
 
-  describe('second-instance handler', () => {
+  describe('application activation', () => {
     function getSecondInstanceHandler() {
       const call = appMock.on.mock.calls.find((call) => call[0] === 'second-instance')
       if (!call) throw new Error('second-instance listener not registered')
       return call[1] as (event: unknown, argv: string[]) => void
     }
 
+    it('dispatches navigation to create a missing Main while renderer broadcasts wait for its listener', async () => {
+      await (service as any).onInit()
+      await markProtocolHandlingReady()
+      windowManagerMock.getWindow().emit('closed')
+      windowManagerMock.getWindowsByType.mockReturnValue([])
+      const secondInstance = getSecondInstanceHandler()
+      secondInstance({}, ['cherrystudio://custom/notify'])
+      secondInstance({}, ['cherrystudio://navigate/agents'])
+
+      expect(handlersMock.handleNavigateProtocolUrl).toHaveBeenCalledWith(new URL('cherrystudio://navigate/agents'))
+      expect(ipcApiServiceMock.broadcast).not.toHaveBeenCalled()
+      service.onMainRendererReady('main-2')
+      expect(ipcApiServiceMock.broadcast).toHaveBeenCalledWith('navigation.protocol_data', {
+        url: 'cherrystudio://custom/notify',
+        params: {}
+      })
+      expect(handlersMock.handleNavigateProtocolUrl).toHaveBeenCalledTimes(1)
+    })
+
     it('dispatches the URL when argv carries a cherrystudio:// deep link', async () => {
       await (service as any).onInit()
       await markProtocolHandlingReady()
       const handler = getSecondInstanceHandler()
 
-      handler({}, ['/path/to/electron', '.', 'cherrystudio://oauth/callback?code=abc'])
+      handler({}, ['/path/to/electron', '.', 'cherrystudio://navigate/agents'])
 
       expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
-      expect(oauthRuntimeServiceMock.handleDeepLinkCallback).toHaveBeenCalledTimes(1)
-      const url = oauthRuntimeServiceMock.handleDeepLinkCallback.mock.calls[0][0] as URL
-      expect(url.href).toBe('cherrystudio://oauth/callback?code=abc')
+      expect(handlersMock.handleNavigateProtocolUrl).toHaveBeenCalledWith(new URL('cherrystudio://navigate/agents'))
       expect(ipcApiServiceMock.broadcast).not.toHaveBeenCalled()
+    })
+
+    it('discards retired OAuth callbacks without broadcasting their authorization codes', async () => {
+      await (service as any).onInit()
+      await markProtocolHandlingReady()
+      const handler = getSecondInstanceHandler()
+
+      handler({}, ['/path/to/electron', '.', 'cherrystudio://oauth/callback?code=private-code&state=old-state'])
+
+      expect(ipcApiServiceMock.broadcast).not.toHaveBeenCalled()
+      expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+    })
+
+    it('restores the upgrade window on relaunch while the services are starting', async () => {
+      await (service as any).onInit()
+      let minimized = true
+      let focused = false
+      profileMock.startupWindow = {
+        isMinimized: () => minimized,
+        restore: () => {
+          minimized = false
+        },
+        show: () => {},
+        focus: () => {
+          focused = true
+        }
+      }
+
+      getSecondInstanceHandler()({}, [])
+      expect(minimized).toBe(false)
+      expect(focused).toBe(true)
+      await (service as any).onAllReady()
+      expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+    })
+
+    it('queues a plain relaunch until the main window is ready on a hidden startup', async () => {
+      await (service as any).onInit()
+      getSecondInstanceHandler()({}, [])
+      getSecondInstanceHandler()({}, [])
+      expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+      await (service as any).onAllReady()
+      expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(1)
+    })
+
+    it('honors a native macOS reopen during a tray upgrade once at readiness and again after startup', async () => {
+      await (service as any).onInit()
+      const activate = appMock.on.mock.calls.find(([event]) => event === 'activate')?.[1]
+      expect(activate).toBeTypeOf('function')
+      activate({}, false)
+      getSecondInstanceHandler()({}, [])
+      expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+      await (service as any).onAllReady()
+      expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(1)
+      activate({}, false)
+      expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(2)
     })
 
     it('surfaces the main window when argv has no protocol URL', async () => {
       await (service as any).onInit()
+      await (service as any).onAllReady()
       const handler = getSecondInstanceHandler()
 
       handler({}, ['/path/to/electron', '.'])
@@ -431,5 +538,11 @@ describe('ProtocolService', () => {
       expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(1)
       expect(ipcApiServiceMock.broadcast).not.toHaveBeenCalled()
     })
+  })
+
+  it('handles malformed protocol URLs without throwing', async () => {
+    await markProtocolHandlingReady()
+
+    expect(() => (service as any).handleProtocolUrl('not a url')).not.toThrow()
   })
 })

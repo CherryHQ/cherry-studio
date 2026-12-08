@@ -1,30 +1,42 @@
-import { loggerService } from '@logger'
+import { memo, useEffect, useMemo } from 'react'
+
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
 import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent'
-import type { MessageListActions, MessageStreamingLayers } from '@renderer/components/chat/messages/types'
+import type { MessageListState } from '@renderer/components/chat/messages/types'
+import type {
+  MessageListActions,
+  MessageListSelectAllPagination,
+  MessageStreamingLayers
+} from '@renderer/components/chat/messages/types'
+import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { usePreference } from '@renderer/data/hooks/usePreference'
+import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
+import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useSession } from '@renderer/hooks/agent/useSession'
+import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import { ipcApi } from '@renderer/ipc'
+import { messageProjectionService } from '@renderer/services/aiTransport'
 import type { GetAgentResponse } from '@renderer/types/agent'
-import { type Topic, TopicType, type TopicType as TopicTypeEnum } from '@renderer/types/topic'
+import { type Topic, TopicType } from '@renderer/types/topic'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
-import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
-import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
-import { memo, useEffect, useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
+import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
+import type { CherryUIMessage } from '@shared/data/types/message'
 
-import { useAgentMessageListProviderValue } from '../messages/agentMessageListAdapter'
+import { type NavigateToForkSource, useAgentMessageListProviderValue } from '../messages/agentMessageListAdapter'
+import { AgentPendingAttachments } from '../messages/AgentPendingAttachments'
 import AgentSessionBackgroundTasks from '../messages/AgentSessionBackgroundTasks'
-
-const logger = loggerService.withContext('AgentSessionMessages')
 
 type Props = {
   agentId?: string
   sessionId: string
+  workspacePath?: string
   messages: CherryUIMessage[]
+  historyActions?: Readonly<Record<string, AgentSessionHistoryActions | undefined>>
   activeAgent?: GetAgentResponse
-  partsByMessageId: Record<string, CherryMessagePart[]>
+  partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
   optimisticAskUserQuestionInputsByToolCallId?: Record<string, unknown>
   isLoading: boolean
@@ -32,18 +44,33 @@ type Props = {
   hasOlder?: boolean
   /** Trigger fetching the next older page. */
   loadOlder?: () => void
+  /** Load-all handle for the multi-select "select all" action. */
+  selectAllPagination?: MessageListSelectAllPagination
   onOpenCitationsPanel?: MessageListActions['openCitationsPanel']
+  isAgentToolFlowActive?: MessageListActions['isAgentToolFlowActive']
   openAgentToolFlow?: MessageListActions['openAgentToolFlow']
   openArtifactFile?: MessageListActions['openArtifactFile']
+  openBrowserUrl?: MessageListActions['openBrowserUrl']
+  openExternalUrl?: MessageListActions['openExternalUrl']
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
+  sendMessage?: MessageListActions['sendMessage']
+  previewInputFile?: MessageListActions['previewInputFile']
+  getMessageSiblings?: MessageListState['getMessageSiblings']
+  setActiveBranch?: MessageListActions['setActiveBranch']
   deleteMessage?: MessageListActions['deleteMessage']
+  startEditing?: (messageId: string) => Promise<void>
+  editBusy?: boolean
   respondToolApproval?: MessageListActions['respondToolApproval']
+  navigateToForkSource?: NavigateToForkSource
+  onLocalRestoreChecked?: (unavailable: boolean) => void
 }
 
 const AgentSessionMessages = ({
   agentId,
   sessionId,
+  workspacePath,
   messages,
+  historyActions,
   activeAgent,
   partsByMessageId,
   streamingLayers,
@@ -51,16 +78,39 @@ const AgentSessionMessages = ({
   isLoading,
   hasOlder = false,
   loadOlder,
+  selectAllPagination,
   onOpenCitationsPanel,
+  isAgentToolFlowActive,
   openAgentToolFlow,
   openArtifactFile,
+  openBrowserUrl,
+  openExternalUrl,
   openDiagnosticReport,
+  sendMessage,
+  previewInputFile,
   deleteMessage,
-  respondToolApproval
+  getMessageSiblings,
+  setActiveBranch,
+  startEditing,
+  editBusy,
+  respondToolApproval,
+  navigateToForkSource,
+  onLocalRestoreChecked
 }: Props) => {
-  const { t } = useTranslation()
   const { session } = useSession(sessionId)
+  useEffect(() => {
+    if (!onLocalRestoreChecked) return
+    onLocalRestoreChecked(false)
+    return ipcApi.on('ai.local_agents.session_updated', (event) => {
+      if (event.sessionId !== sessionId || (!event.info && !event.restoreUnavailable)) return
+      onLocalRestoreChecked(event.restoreUnavailable === true)
+    })
+  }, [sessionId, onLocalRestoreChecked])
+
   const sessionTopicId = useMemo(() => buildAgentSessionTopicId(sessionId), [sessionId])
+  const streamTopicId = useAgentSessionStreamTopic(sessionId)
+  const target = useMemo(() => ({ kind: 'topic' as const, topicId: streamTopicId }), [streamTopicId])
+  const partReader = useMemo(() => messageProjectionService.partsFor(target), [target])
   const [messageNavigation] = usePreference('chat.message.navigation_mode')
 
   const sessionAssistantId = session?.agentId ?? agentId
@@ -72,8 +122,12 @@ const AgentSessionMessages = ({
     () =>
       activeAgent
         ? {
+            id: activeAgent.id,
             name: activeAgent.name,
-            avatar: getAgentAvatarFromConfiguration(activeAgent.configuration)
+            avatarIcon: activeAgent.localRuntime ? (
+              <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={30} />
+            ) : undefined,
+            avatar: getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc)
           }
         : undefined,
     [activeAgent]
@@ -82,8 +136,8 @@ const AgentSessionMessages = ({
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index]
       if (message?.role !== 'assistant') continue
-      const parts = partsByMessageId[message.id] ?? ((message.parts ?? []) as CherryMessagePart[])
-      if (parts.length > 0) return message.id
+      const parts = messagePartsAt(partsByMessageId, message.id) ?? message.parts ?? []
+      if (parts.length > 0 || message.metadata?.status === 'pending') return message.id
     }
     return undefined
   }, [messages, partsByMessageId])
@@ -101,7 +155,7 @@ const AgentSessionMessages = ({
   const derivedTopic = useMemo<Topic>(
     () => ({
       id: sessionTopicId,
-      type: TopicType.Session as TopicTypeEnum,
+      type: TopicType.Session,
       assistantId: sessionAssistantId,
       name: sessionName,
       lastActivityAt: sessionLastActivityAt,
@@ -111,49 +165,62 @@ const AgentSessionMessages = ({
     }),
     [sessionTopicId, sessionAssistantId, sessionName, sessionLastActivityAt, sessionCreatedAt, sessionUpdatedAt]
   )
-  const diagnosticReport = useMemo(() => ({ location: t('error.diagnostic_report.locations.agent') }), [t])
+  const diagnosticReport = useMemo(() => ({ location: 'agent' }), [])
 
+  const messageIds = useStableStringArray(messages.map((message) => message.id))
+  const afterMessages = useMemo(
+    () => <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />,
+    [messageIds, sessionId]
+  )
   const messageList = useAgentMessageListProviderValue({
     topic: derivedTopic,
+    projectionTarget: target,
     messages,
+    historyActions,
     partsByMessageId,
     streamingLayers,
     assistantProfile,
     assistantId: agentId,
+    supportsNativeFork: !!activeAgent && activeAgent.type !== 'local',
+    providerErrorSettingsPath:
+      activeAgent?.type === 'local'
+        ? `/settings/local-agents?id=${encodeURIComponent(activeAgent.localRuntime?.presetId ?? activeAgent.id)}`
+        : undefined,
     isLoading,
     hasOlder,
     loadOlder,
+    selectAllPagination,
     openCitationsPanel: onOpenCitationsPanel,
+    isAgentToolFlowActive,
     openAgentToolFlow,
     openArtifactFile,
+    openBrowserUrl,
+    openExternalUrl,
     openDiagnosticReport,
+    sendMessage,
     diagnosticReport,
+    previewInputFile,
+    getMessageSiblings,
+    setActiveBranch,
     deleteMessage,
+    startEditing,
+    editBusy,
     respondToolApproval,
+    navigateToForkSource,
+    scrollToBottomOnSend: true,
     messageNavigation,
-    workspacePath: session?.workspace?.path,
-    messageTail
+    workspacePath: workspacePath ?? session?.workspace?.path,
+    messageTail,
+    afterMessages
   })
-
-  // Main owns the warm lease per (session × window) and debounces the real teardown, so the
-  // <Activity> hide/show of a tab switch costs two cheap IPC messages, not a connection cycle —
-  // and a lease held by another window keeps the shared connection alive.
-  useEffect(() => {
-    void ipcApi.request('ai.agent.session.prewarm', { sessionId }).catch((error) => {
-      logger.warn('Failed to acquire agent session warm lease', error as Error)
-    })
-    return () => {
-      void ipcApi.request('ai.agent.session.close_warm', { sessionId }).catch((error) => {
-        logger.warn('Failed to release agent session warm lease', error as Error)
-      })
-    }
-  }, [sessionId])
 
   return (
     <AskUserQuestionOptimisticInputProvider value={optimisticAskUserQuestionInputsByToolCallId}>
-      <MessageListProvider value={messageList}>
-        <MessageList enableSearch />
-      </MessageListProvider>
+      <ProjectionReaderProvider reader={partReader}>
+        <MessageListProvider value={messageList} taskRows={partsByMessageId} taskTarget={target}>
+          <MessageList enableSearch />
+        </MessageListProvider>
+      </ProjectionReaderProvider>
     </AskUserQuestionOptimisticInputProvider>
   )
 }

@@ -1,3 +1,8 @@
+import { ExternalLink } from 'lucide-react'
+import type { ComponentProps, FC, ReactNode } from 'react'
+import { useRef } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Button,
   Dialog,
@@ -10,14 +15,10 @@ import {
 import { GatewayIcon } from '@renderer/components/icons/GatewayIcon'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import { SettingContainer, SettingGroup, SettingTitle } from '@renderer/components/SettingsPrimitives'
-import type { CliConfigFileDraft } from '@renderer/pages/code/cliConfig'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import type { Provider } from '@shared/data/types/provider'
 import { isApiGatewayProviderId } from '@shared/types/codeCli'
-import { ExternalLink } from 'lucide-react'
-import type { ComponentProps, FC, ReactNode } from 'react'
-import { useRef } from 'react'
-import { useTranslation } from 'react-i18next'
+import type { CliConfigFileDraft } from '@shared/utils/cliConfig'
 
 import { AdvancedConfigToggle } from './AdvancedConfigToggle'
 import { CliConfigEditor } from './CliConfigEditor'

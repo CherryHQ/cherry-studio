@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { cleanup, render, screen } from '@testing-library/react'
 import type React from 'react'
@@ -51,16 +50,8 @@ describe('MiniAppDisplaySettings', () => {
     vi.unstubAllGlobals()
   })
 
-  it('does not offer a region selector in the CN edition', () => {
-    vi.stubGlobal('__APP_EDITION__', 'cn')
-    render(<MiniAppDisplaySettings />)
-
-    expect(screen.queryByText('settings.miniApps.region.title')).not.toBeInTheDocument()
-    expect(screen.queryByRole('combobox', { name: 'region' })).not.toBeInTheDocument()
-    expect(screen.getByText('settings.miniApps.open_link_external.title')).toBeInTheDocument()
-  })
-
-  it('keeps the region selector available in the global edition', () => {
+  it.each(['cn', 'global'] as const)('offers the region selector in the %s edition', (edition) => {
+    vi.stubGlobal('__APP_EDITION__', edition)
     render(<MiniAppDisplaySettings />)
 
     expect(screen.getByText('settings.miniApps.region.title')).toBeInTheDocument()

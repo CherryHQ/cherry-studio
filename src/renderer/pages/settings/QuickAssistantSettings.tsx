@@ -1,3 +1,10 @@
+import { useNavigate } from '@tanstack/react-router'
+import { Check, ChevronDown, Info } from 'lucide-react'
+import type React from 'react'
+import type { FC } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Button,
   Command,
@@ -6,7 +13,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-  InfoTooltip,
+  HelpTooltip,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -17,29 +24,25 @@ import {
 import { usePreference } from '@data/hooks/usePreference'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { ModelSettingsNavigation } from '@renderer/components/ModelSettingsNavigation'
+import QuickAssistantView from '@renderer/components/quickAssistant/home/QuickAssistantView'
 import {
   SettingDivider,
   SettingGroup,
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useAssistants } from '@renderer/hooks/useAssistant'
 import { useDefaultModel } from '@renderer/hooks/useModel'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
 import { cn } from '@renderer/utils/style'
-import HomeWindow from '@renderer/windows/quickAssistant/home/HomeWindow'
 import type { Model } from '@shared/data/types/model'
-import { useNavigate } from '@tanstack/react-router'
-import { Check, ChevronDown, Info } from 'lucide-react'
-import type React from 'react'
-import type { FC } from 'react'
-import { useEffect, useId, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 const QuickAssistantSettings: FC = () => {
   const [enableQuickAssistant, setEnableQuickAssistant] = usePreference('feature.quick_assistant.enabled')
@@ -107,17 +110,15 @@ const QuickAssistantSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={theme}>
+      <SettingsPageHeader
+        title={t('settings.quickAssistant.title')}
+        description={t('settings.quickAssistant.description')}
+      />
       <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.quickAssistant.title')}</SettingTitle>
-        <SettingDivider />
         <SettingRow id="setting-quick-assistant-enable-quick-assistant" className="scroll-mt-6">
-          <SettingRowTitle style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <SettingRowTitle>
             <span>{t('settings.quickAssistant.enable_quick_assistant')}</span>
-            <InfoTooltip
-              content={t('settings.quickAssistant.use_shortcut_to_show')}
-              placement="right"
-              iconProps={{ className: 'cursor-pointer' }}
-            />
+            <HelpTooltip content={t('settings.quickAssistant.use_shortcut_to_show')} placement="right" />
           </SettingRowTitle>
           <Switch checked={enableQuickAssistant} onCheckedChange={handleEnableQuickAssistant} />
         </SettingRow>
@@ -164,29 +165,24 @@ const QuickAssistantSettings: FC = () => {
             />
           </SettingRow>
           <SettingDivider />
-          <SettingRow role="group" aria-labelledby={configurationTitleId} className="min-h-8.5 flex-nowrap gap-3">
+          <SettingRow role="group" aria-labelledby={configurationTitleId} className="gap-3">
             <SettingRowTitle id={configurationTitleId} className={isAssistantMode ? 'gap-2.5' : undefined}>
               {t(
                 isAssistantMode
                   ? 'settings.models.quick_assistant_selection'
                   : 'settings.models.default_assistant_model'
               )}
-              {isAssistantMode && (
-                <InfoTooltip
-                  content={t('selection.settings.user_modal.model.tooltip')}
-                  showArrow
-                  iconProps={{ className: 'cursor-pointer' }}
-                />
-              )}
+              {isAssistantMode && <HelpTooltip content={t('selection.settings.user_modal.model.tooltip')} />}
             </SettingRowTitle>
             {isAssistantMode ? (
               selectedAssistant ? (
-                <RowFlex className="items-center">
+                <RowFlex className={cn('items-center', settingsControlClasses.model)}>
                   <Popover open={assistantSelectOpen} onOpenChange={setAssistantSelectOpen}>
                     <PopoverTrigger asChild>
                       <Button
                         variant="outline"
-                        className="h-8.5 w-75 justify-between px-2 shadow-none"
+                        size="sm"
+                        className="w-full justify-between px-2 shadow-none"
                         aria-expanded={assistantSelectOpen}>
                         <AssistantOption
                           assistant={selectedAssistant}
@@ -197,7 +193,7 @@ const QuickAssistantSettings: FC = () => {
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent
-                      className="w-75 p-0"
+                      className="w-(--radix-popover-trigger-width) p-0"
                       align="end"
                       onFocusOutside={(event) => {
                         // The embedded quick assistant preview auto-focuses its input on render.
@@ -244,7 +240,7 @@ const QuickAssistantSettings: FC = () => {
       )}
       {enableQuickAssistant && (
         <div className="mx-auto mt-5 h-115 w-full overflow-hidden rounded-[10px] border-[0.5px] border-border bg-background">
-          <HomeWindow draggable={false} />
+          <QuickAssistantView />
         </div>
       )}
     </SettingsContentColumn>

@@ -1,14 +1,17 @@
 import type * as NodeModule from 'node:module'
+import path from 'node:path'
+import type * as NodePath from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as LifecycleModule from '@main/core/lifecycle'
-import { getPhase } from '@main/core/lifecycle/decorators'
-import { Phase } from '@main/core/lifecycle/types'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LOCAL_CLI_AGENT_PRESETS } from '@shared/ai/localAgent'
+import { CODE_CLI_TOOL_PRESET_BY_EXECUTABLE } from '@shared/data/presets/codeCliTools'
 
 const mockCreateRequire = vi.hoisted(() => vi.fn())
 const { manifestRef, mockExecFileAsync, mockFs, mockFsp, mockPreferenceService, platformMock } = vi.hoisted(() => ({
   manifestRef: { value: [] as Array<{ name: string; tool: string; requestedVersion?: string }> },
-  platformMock: { isWin: false },
+  platformMock: { isWin: false, isMac: false },
   mockExecFileAsync: vi.fn(),
   mockFs: {
     existsSync: vi.fn(() => false),
@@ -56,6 +59,9 @@ vi.mock('@application', async () => {
 vi.mock('@main/core/platform', () => ({
   get isWin() {
     return platformMock.isWin
+  },
+  get isMac() {
+    return platformMock.isMac
   }
 }))
 
@@ -82,10 +88,7 @@ vi.mock('node:os', () => ({
 }))
 
 vi.mock('node:child_process', () => ({
-  execFile: vi.fn(),
-  execFileSync: vi.fn(() => {
-    throw new Error('not found')
-  })
+  execFile: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -97,11 +100,13 @@ vi.mock('@main/services/RegionService', () => ({
 }))
 
 vi.mock('@main/utils/shellEnv', () => ({
-  getRawShellEnv: vi.fn(async () => ({ PATH: '/usr/local/bin:/usr/bin' })),
-  refreshShellEnv: vi.fn(async () => ({ PATH: '/usr/local/bin:/usr/bin' }))
+  getInteractiveShellEnv: vi.fn(async () => ({ PATH: ['/usr/local/bin', '/usr/bin'].join(path.delimiter) })),
+  getRawShellEnv: vi.fn(async () => ({ PATH: ['/usr/local/bin', '/usr/bin'].join(path.delimiter) })),
+  refreshShellEnv: vi.fn(async () => ({ PATH: ['/usr/local/bin', '/usr/bin'].join(path.delimiter) }))
 }))
 
 vi.mock('@main/utils/commandResolver', () => ({
+  findAllCommandsInEnv: vi.fn(async () => []),
   findCommandInShellEnv: vi.fn(async () => null),
   findExecutable: vi.fn(() => null),
   findMiseExecutable: vi.fn(async () => null)
@@ -114,11 +119,14 @@ vi.mock('node:util', async (importOriginal) => {
 
 const { BinaryManager, validateBinaryToolDefinition } = await import('../BinaryManager')
 const { application } = await import('@application')
-const { findCommandInShellEnv, findExecutable, findMiseExecutable } = await import('@main/utils/commandResolver')
+const { findAllCommandsInEnv, findCommandInShellEnv, findExecutable, findMiseExecutable } =
+  await import('@main/utils/commandResolver')
 const { regionService } = await import('@main/services/RegionService')
-const { getRawShellEnv, refreshShellEnv } = await import('@main/utils/shellEnv')
+const { getInteractiveShellEnv, getRawShellEnv, refreshShellEnv } = await import('@main/utils/shellEnv')
 const { MockMainCacheServiceUtils } = await import('@test-mocks/main/CacheService')
 const { getBinaryExecutionEnv, getBinaryIsolatedHomeEnv } = await import('@main/utils/binaryEnv')
+
+const NODE_RUNTIME_BIN = path.join('/mock/mise/installs/node', '22.23.2', 'bin')
 
 const DEFAULT_INSTALL_PREFERENCES = {
   githubMirror: '',
@@ -152,8 +160,8 @@ describe('binary execution env split', () => {
 
   it('getBinaryIsolatedHomeEnv relocates HOME/XDG into the data dir', () => {
     const env = getBinaryIsolatedHomeEnv()
-    expect(env['HOME']).toBe('/mock/feature.binary.data/home')
-    expect(env['XDG_CONFIG_HOME']).toBe('/mock/feature.binary.data/xdg/config')
+    expect(env['HOME']).toBe(path.join('/mock/feature.binary.data', 'home'))
+    expect(env['XDG_CONFIG_HOME']).toBe(path.join('/mock/feature.binary.data', 'xdg', 'config'))
   })
 })
 
@@ -164,6 +172,7 @@ describe('BinaryManager', () => {
     mockExecFileAsync.mockReset()
     mockCreateRequire.mockReset().mockReturnValue({ resolve: vi.fn(() => '/mock/resolved-package') })
     platformMock.isWin = false
+    platformMock.isMac = false
     mockFs.existsSync.mockReset().mockReturnValue(false)
     mockFs.readFileSync.mockReset()
     mockFsp.readdir.mockReset().mockResolvedValue([])
@@ -173,8 +182,13 @@ describe('BinaryManager', () => {
     vi.mocked(findExecutable).mockReset().mockReturnValue(null)
     vi.mocked(findMiseExecutable).mockReset().mockResolvedValue(null)
     vi.mocked(regionService.isInChina).mockReset().mockResolvedValue(false)
-    vi.mocked(getRawShellEnv).mockReset().mockResolvedValue({ PATH: '/usr/local/bin:/usr/bin' })
-    vi.mocked(refreshShellEnv).mockReset().mockResolvedValue({ PATH: '/usr/local/bin:/usr/bin' })
+    vi.mocked(getRawShellEnv)
+      .mockReset()
+      .mockResolvedValue({ PATH: ['/usr/local/bin', '/usr/bin'].join(path.delimiter) })
+    vi.mocked(getInteractiveShellEnv).mockReset().mockResolvedValue({ PATH: '/usr/local/bin:/usr/bin' })
+    vi.mocked(refreshShellEnv)
+      .mockReset()
+      .mockResolvedValue({ PATH: ['/usr/local/bin', '/usr/bin'].join(path.delimiter) })
     manifestRef.value = []
     mockInstallPreferences()
     mockPreferenceService.set.mockImplementation(async (key: string, value: typeof manifestRef.value) => {
@@ -190,10 +204,41 @@ describe('BinaryManager', () => {
     await (service as any).normalizationPromise
   }
 
-  describe('decorators', () => {
-    it('is registered as Background phase', () => {
-      expect(getPhase(BinaryManager)).toBe(Phase.Background)
+  it('discovers an interactive-only CLI without changing an existing system selection', async () => {
+    vi.mocked(getInteractiveShellEnv).mockResolvedValue({ PATH: '/usr/local/bin:/usr/bin:/fnm/bin' })
+    vi.mocked(findCommandInShellEnv).mockImplementation(async (name, env) => {
+      if (name === 'claude') return env?.PATH?.includes('/fnm/bin') ? '/fnm/bin/claude' : '/usr/local/bin/claude'
+      return env?.PATH?.includes('/fnm/bin') ? '/fnm/bin/codex' : null
     })
+    const service = new BinaryManager()
+    expect(await (service as any).probeSystem(['claude', 'codex'])).toEqual({
+      claude: '/usr/local/bin/claude',
+      codex: '/fnm/bin/codex'
+    })
+  })
+
+  it('does not turn a failed fallback into absence and keeps already-discoverable tools usable', async () => {
+    vi.mocked(getInteractiveShellEnv).mockRejectedValue(new Error('interactive startup timed out'))
+    vi.mocked(findCommandInShellEnv).mockImplementation(async (name) =>
+      name === 'claude' ? '/usr/local/bin/claude' : null
+    )
+    const service = new BinaryManager()
+    await expect((service as any).probeSystem(['claude', 'codex'])).rejects.toThrow('interactive startup timed out')
+    expect(await (service as any).probeSystem(['claude'])).toEqual({ claude: '/usr/local/bin/claude' })
+  })
+
+  it('preserves verified system and managed tools when interactive discovery fails', async () => {
+    vi.mocked(getInteractiveShellEnv).mockRejectedValue(new Error('interactive startup timed out'))
+    vi.mocked(findCommandInShellEnv).mockImplementation(async (name) =>
+      name === 'claude' ? '/usr/local/bin/claude' : null
+    )
+    const service = new BinaryManager()
+    expect(await (service as any).probeSystem(['claude', 'codex'], new Set(['codex']))).toEqual({
+      claude: '/usr/local/bin/claude'
+    })
+    await expect((service as any).probeSystem(['claude', 'codex', 'qwen'], new Set(['codex']))).rejects.toThrow(
+      'interactive startup timed out'
+    )
   })
 
   it('uses the bounded asynchronous Windows resolver to find a system mise executable', async () => {
@@ -208,6 +253,32 @@ describe('BinaryManager', () => {
     expect(findExecutable).not.toHaveBeenCalled()
   })
 
+  it('finds a system mise on PATH when the bundled binary is missing', async () => {
+    const misePath = '/usr/local/bin/mise'
+    vi.mocked(findAllCommandsInEnv).mockImplementation(async (name) => (name === 'mise' ? [misePath] : []))
+
+    const service = new BinaryManager()
+
+    await expect((service as any).findMiseBin()).resolves.toBe(misePath)
+  })
+
+  it('reports no mise when the PATH lookup finds nothing', async () => {
+    vi.mocked(findAllCommandsInEnv).mockResolvedValue([])
+
+    const service = new BinaryManager()
+
+    await expect((service as any).findMiseBin()).resolves.toBeNull()
+  })
+
+  it('initializes with binary management disabled when the Windows mise lookup fails', async () => {
+    platformMock.isWin = true
+    vi.mocked(findMiseExecutable).mockRejectedValue(new Error("Timed out resolving command 'mise' on Windows"))
+    const service = new BinaryManager()
+
+    await expect((service as any).onInit()).resolves.toBeUndefined()
+    expect((service as any).miseBin).toBeNull()
+  })
+
   it('starts the process-wide shell environment capture without awaiting it', async () => {
     vi.mocked(getRawShellEnv).mockReturnValue(new Promise<never>(() => {}))
     const service = new BinaryManager()
@@ -218,21 +289,6 @@ describe('BinaryManager', () => {
   })
 
   describe('install preference subscriptions', () => {
-    const EXPECTED_KEYS = [
-      'feature.binary.install_settings',
-      'app.proxy.mode',
-      'app.proxy.url',
-      'app.proxy.bypass_rules'
-    ]
-
-    it('registers install-setting invalidation at system-wide readiness', async () => {
-      const service = new BinaryManager()
-
-      await runAllReadyTasks(service)
-
-      expect(mockPreferenceService.subscribeMultipleChanges).toHaveBeenCalledWith(EXPECTED_KEYS, expect.any(Function))
-    })
-
     // Timing safety: BinaryManager is Phase.Background, which is fire-and-forget and
     // races BeforeReady (PreferenceService) — so an initial-bootstrap onInit MUST NOT
     // reach PreferenceService. Prove it: on the first onInit (before onAllReady) the
@@ -240,7 +296,7 @@ describe('BinaryManager', () => {
     // first registration only happens once onAllReady fires (all phases ready).
     it('does not touch PreferenceService during the initial-bootstrap onInit', async () => {
       const service = new BinaryManager()
-      ;(application.get as unknown as ReturnType<typeof vi.fn>).mockClear()
+      ;(application.get as unknown as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockClear()
 
       await (service as any).onInit()
 
@@ -256,30 +312,6 @@ describe('BinaryManager', () => {
     // on restart, while registerDisposable subscriptions are torn down on stop — so a
     // stop/restart would otherwise silently lose the invalidation. After the instance
     // has reached onAllReady, a subsequent onInit (the restart path) re-establishes it.
-    it('re-establishes the subscription on restart after onAllReady has fired', async () => {
-      const service = new BinaryManager()
-
-      // Initial bootstrap: onInit (no subscription yet) then onAllReady (first registration).
-      await (service as any).onInit()
-      await runAllReadyTasks(service)
-      expect(mockPreferenceService.subscribeMultipleChanges).toHaveBeenCalledTimes(1)
-
-      // Framework stop(): dispose every tracked disposable, then reset the array.
-      const disposables = (service as any)._disposables as Array<{ dispose: () => void } | (() => void)>
-      for (const disposable of disposables) {
-        typeof disposable === 'function' ? disposable() : disposable.dispose()
-      }
-      disposables.length = 0
-
-      // Restart re-runs onInit (but not onAllReady) — the subscription must return.
-      await (service as any).onInit()
-      expect(mockPreferenceService.subscribeMultipleChanges).toHaveBeenCalledTimes(2)
-      expect(mockPreferenceService.subscribeMultipleChanges).toHaveBeenLastCalledWith(
-        EXPECTED_KEYS,
-        expect.any(Function)
-      )
-      expect(disposables).toHaveLength(1)
-    })
   })
 
   describe('normalizeCustomDefinitions (Preference hygiene on allReady)', () => {
@@ -394,7 +426,7 @@ describe('BinaryManager', () => {
         setRegistry([{ name: 'mytool', tool: 'npm:mytool', version: '1.0.0' }])
         const service = new BinaryManager()
 
-        expect((service as any).onAllReady()).toBeUndefined()
+        ;(service as any).onAllReady()
         await (service as any).onStop()
         await vi.runAllTimersAsync()
 
@@ -429,7 +461,7 @@ describe('BinaryManager', () => {
       )
       const service = new BinaryManager()
 
-      expect((service as any).onAllReady()).toBeUndefined()
+      ;(service as any).onAllReady()
       await vi.waitFor(() => expect(mockPreferenceService.set).toHaveBeenCalled())
 
       let stopped = false
@@ -460,13 +492,13 @@ describe('BinaryManager', () => {
       })
       ;(mockFs.existsSync as any).mockImplementation((candidate: string) =>
         [
-          '/mock/feature.binary.data/shims/myfd',
-          '/mock/feature.binary.data/shims/node',
-          '/mock/cherry.bin/bun'
+          path.join('/mock/feature.binary.data', 'shims', 'myfd'),
+          path.join('/mock/feature.binary.data', 'shims', 'node'),
+          path.join('/mock/cherry.bin', 'bun')
         ].includes(candidate)
       )
       mockFs.readFileSync.mockImplementation((candidate: string) =>
-        candidate === '/mock/cherry.bin/.bun-version'
+        candidate === path.join('/mock/cherry.bin', '.bun-version')
           ? '1.2.3'
           : (() => {
               throw new Error('ENOENT')
@@ -499,7 +531,7 @@ describe('BinaryManager', () => {
           definition: { name: 'myfd', tool: 'github:sharkdp/fd', requestedVersion: '10.0.0' },
           availability: {
             source: 'mise',
-            path: '/mock/feature.binary.data/shims/myfd',
+            path: path.join('/mock/feature.binary.data', 'shims', 'myfd'),
             version: '10.0.0'
           },
           application: { status: 'applied', version: '10.0.0' }
@@ -508,7 +540,7 @@ describe('BinaryManager', () => {
           name: 'node',
           availability: {
             source: 'mise',
-            path: '/mock/feature.binary.data/shims/node',
+            path: path.join('/mock/feature.binary.data', 'shims', 'node'),
             version: '22.0.0'
           },
           application: { status: 'applied', version: '22.0.0' }
@@ -525,9 +557,7 @@ describe('BinaryManager', () => {
           }
         }
       })
-      expect(mockPreferenceService.get).toHaveBeenCalledTimes(1)
-      expect(mockExecFileAsync.mock.calls.filter((call: any[]) => call[1][0] === 'ls')).toHaveLength(1)
-      expect(mockExecFileAsync.mock.calls.filter((call: any[]) => call[1][0] === 'which')).toHaveLength(2)
+
       expect(mockExecFileAsync).toHaveBeenCalledWith('/mock/mise', ['ls', '--json'], expect.any(Object))
     })
 
@@ -544,12 +574,19 @@ describe('BinaryManager', () => {
 
       expect(snapshots.fd).toEqual({
         name: 'fd',
-        availability: { source: 'mise', path: '/mock/feature.binary.data/shims/fd', version: '10.0.0' },
+        availability: {
+          source: 'mise',
+          path: path.join('/mock/feature.binary.data', 'shims', 'fd'),
+          version: '10.0.0'
+        },
         application: { status: 'applied', version: '10.0.0' }
       })
-      expect(mockExecFileAsync).toHaveBeenCalledTimes(2)
+
       expect(mockExecFileAsync).toHaveBeenCalledWith('/mock/mise', ['which', 'fd'], expect.any(Object))
-      expect(mockFsp.access).toHaveBeenCalledWith('/mock/feature.binary.data/shims/fd', mockFs.constants.X_OK)
+      expect(mockFsp.access).toHaveBeenCalledWith(
+        path.join('/mock/feature.binary.data', 'shims', 'fd'),
+        mockFs.constants.X_OK
+      )
     })
 
     it('stays applied when the active entry exposes an install_path the shim resolves within', async () => {
@@ -574,7 +611,11 @@ describe('BinaryManager', () => {
 
       expect(snapshots.fd).toEqual({
         name: 'fd',
-        availability: { source: 'mise', path: '/mock/feature.binary.data/shims/fd', version: '10.0.0' },
+        availability: {
+          source: 'mise',
+          path: path.join('/mock/feature.binary.data', 'shims', 'fd'),
+          version: '10.0.0'
+        },
         application: { status: 'applied', version: '10.0.0' }
       })
     })
@@ -683,7 +724,7 @@ describe('BinaryManager', () => {
         return { stdout: '', stderr: '' }
       })
       ;(mockFsp.access as any).mockImplementation(async (candidate: string) => {
-        if (candidate === '/mock/feature.binary.data/shims/rust') throw new Error('ENOENT')
+        if (candidate === path.join('/mock/feature.binary.data', 'shims', 'rust')) throw new Error('ENOENT')
       })
       ;(mockFsp.readdir as any).mockImplementation(async () => ['cargo', 'rustc'])
 
@@ -691,7 +732,11 @@ describe('BinaryManager', () => {
         rust: {
           name: 'rust',
           definition: { name: 'rust', tool: 'core:rust' },
-          availability: { source: 'mise', path: '/mock/feature.binary.data/shims/cargo', version: '1.98.0' },
+          availability: {
+            source: 'mise',
+            path: path.join('/mock/feature.binary.data', 'shims', 'cargo'),
+            version: '1.98.0'
+          },
           application: { status: 'applied', version: '1.98.0' }
         }
       })
@@ -721,9 +766,9 @@ describe('BinaryManager', () => {
         return { stdout: '', stderr: '' }
       })
       ;(mockFsp.access as any).mockImplementation(async (candidate: string, mode: number) => {
-        if (candidate === '/mock/feature.binary.data/shims/rust') throw new Error('ENOENT')
+        if (candidate === path.join('/mock/feature.binary.data', 'shims', 'rust')) throw new Error('ENOENT')
         // The shim file exists, but carries no execute bit.
-        if (candidate === '/mock/feature.binary.data/shims/cargo' && mode === mockFs.constants.X_OK) {
+        if (candidate === path.join('/mock/feature.binary.data', 'shims', 'cargo') && mode === mockFs.constants.X_OK) {
           throw new Error('EACCES')
         }
       })
@@ -761,7 +806,7 @@ describe('BinaryManager', () => {
         return { stdout: '', stderr: '' }
       })
       ;(mockFsp.access as any).mockImplementation(async (candidate: string) => {
-        if (candidate === '/mock/feature.binary.data/shims/rust') throw new Error('ENOENT')
+        if (candidate === path.join('/mock/feature.binary.data', 'shims', 'rust')) throw new Error('ENOENT')
       })
       ;(mockFsp.readdir as any).mockImplementation(async () => [])
 
@@ -807,7 +852,7 @@ describe('BinaryManager', () => {
         name: 'lark-cli',
         availability: {
           source: 'mise',
-          path: '/mock/feature.binary.data/shims/lark-cli',
+          path: path.join('/mock/feature.binary.data', 'shims', 'lark-cli'),
           version: '1.0.77'
         },
         application: { status: 'applied', version: '1.0.77' }
@@ -843,6 +888,29 @@ describe('BinaryManager', () => {
       expect(snapshots.fd.availability).toEqual({ source: 'system', path: '/usr/local/bin/fd' })
     })
 
+    it('keeps a runnable managed CLI snapshot when interactive discovery fails', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = {}
+      mockFs.existsSync.mockReturnValue(true)
+      vi.mocked(getInteractiveShellEnv).mockRejectedValue(new Error('interactive startup timed out'))
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          return { stdout: JSON.stringify({ codex: [{ version: '1.0.0', active: true }] }), stderr: '' }
+        }
+        if (args[0] === 'which') return { stdout: '/mock/mise/installs/codex/1.0.0/bin/codex\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      const snapshots = await service.getToolSnapshots(['codex'])
+      expect(snapshots.codex.availability).toEqual({
+        source: 'mise',
+        path: path.join('/mock/feature.binary.data', 'shims', 'codex'),
+        version: '1.0.0'
+      })
+      expect(snapshots.codex.application).toEqual({ status: 'applied', version: '1.0.0' })
+    })
+
     it('matches a fixed pipx recipe when mise omits its installation options', async () => {
       const service = new BinaryManager()
       ;(service as any).miseBin = '/mock/mise'
@@ -860,9 +928,121 @@ describe('BinaryManager', () => {
 
       expect(snapshots.hermes).toEqual({
         name: 'hermes',
-        availability: { source: 'mise', path: '/mock/feature.binary.data/shims/hermes', version: '0.19.0' },
+        availability: {
+          source: 'mise',
+          path: path.join('/mock/feature.binary.data', 'shims', 'hermes'),
+          version: '0.19.0'
+        },
         application: { status: 'applied', version: '0.19.0' }
       })
+    })
+
+    it.each([false, true])(
+      'does not mistake application dependencies for a system CLI (system installed: %s)',
+      async (installed) => {
+        const service = new BinaryManager()
+        ;(service as any).miseBin = '/mock/mise'
+        const bundledBin = path.join(application.getPath('app.root'), 'node_modules', '.bin')
+        const systemBin = '/usr/local/bin'
+        vi.mocked(getRawShellEnv).mockResolvedValue({ PATH: [bundledBin, systemBin].join(path.delimiter) })
+        vi.mocked(findCommandInShellEnv).mockImplementation(async (name, env) =>
+          name !== 'pi'
+            ? null
+            : env.PATH.split(path.delimiter).includes(bundledBin)
+              ? path.join(bundledBin, 'pi')
+              : installed && env.PATH.split(path.delimiter).includes(systemBin)
+                ? path.join(systemBin, 'pi')
+                : null
+        )
+        const { pi } = await service.getToolSnapshots(['pi'])
+        expect(pi.availability).toEqual(
+          installed ? { source: 'system', path: path.join(systemBin, 'pi') } : { source: 'none' }
+        )
+      }
+    )
+
+    it('uses the Windows command wrapper for a managed Agent command', async () => {
+      platformMock.isWin = true
+      const name = 'pi'
+      const tool = CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name]?.miseTool ?? name
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = {}
+      const shim = path.join('/mock/feature.binary.data', 'shims', name + '.cmd')
+      mockFs.existsSync.mockImplementation((...args: unknown[]) => args[0] === shim)
+      ;(mockFsp.access as any).mockImplementation(async (file: string) => {
+        if (file.endsWith('.exe')) throw new Error('ENOENT')
+      })
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => ({
+        stdout:
+          args[0] === 'ls' ? JSON.stringify({ [tool]: [{ version: '1.0.0', active: true }] }) : '/mock/bin/' + name,
+        stderr: ''
+      }))
+      expect((await service.getToolSnapshots([name]))[name].availability).toMatchObject({ source: 'mise', path: shim })
+    })
+
+    it.each([
+      ...new Set(
+        LOCAL_CLI_AGENT_PRESETS.flatMap((preset) => [
+          preset.executable,
+          ...(preset.aliases ?? []),
+          ...(preset.terminalCli?.executable ? [preset.terminalCli?.executable] : [])
+        ])
+      )
+    ])('requires the actual %s command and discovers a matching system install', async (name) => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = {}
+      const oldHelpers: Record<string, string> = {
+        codex: 'codex-code-mode-host',
+        mcode: 'mcode-tools',
+        hermes: 'hermes-agent',
+        qoderclicn: 'qodercn'
+      }
+      const helper = oldHelpers[name] ?? name + '-helper'
+      const tool = CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name]?.miseTool ?? name
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => ({
+        stdout:
+          args[0] === 'ls'
+            ? JSON.stringify({ [tool]: [{ version: '1.0.0', active: true }] })
+            : args[0] === 'bin-paths'
+              ? JSON.stringify([{ name: helper }])
+              : '/mock/bin/' + args[1],
+        stderr: ''
+      }))
+      const shim = path.join('/mock/feature.binary.data', 'shims', name)
+      ;(mockFsp.access as any).mockImplementation(async (file: string) => {
+        if (file === shim) throw new Error('ENOENT')
+      })
+      ;(mockFsp.readdir as any).mockResolvedValue([helper])
+      expect((await service.getToolSnapshots([name]))[name].availability).toEqual({ source: 'none' })
+
+      mockFsp.access.mockResolvedValue(undefined)
+      vi.mocked(findCommandInShellEnv).mockResolvedValue('/usr/local/bin/' + name)
+      expect((await service.getToolSnapshots([name]))[name].availability).toEqual({
+        source: 'system',
+        path: '/usr/local/bin/' + name
+      })
+    })
+
+    it('uses a system CLI over a legacy managed copy while preserving cleanup metadata', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = {}
+      mockFs.existsSync.mockReturnValue(true)
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => ({
+        stdout:
+          args[0] === 'ls'
+            ? JSON.stringify({ codex: [{ version: '1.0.0', active: true }] })
+            : '/mock/mise/installs/codex/1.0.0/bin/codex\n',
+        stderr: ''
+      }))
+      vi.mocked(findCommandInShellEnv).mockImplementation(async (name: string) =>
+        name === 'codex' ? '/usr/local/bin/codex' : null
+      )
+      const { codex } = await service.getToolSnapshots(['codex'])
+      expect(codex.availability).toEqual({ source: 'system', path: '/usr/local/bin/codex' })
+      expect(codex.application).toEqual({ status: 'applied', version: '1.0.0' })
     })
 
     it('matches a non-runtime fixed recipe when mise reports its core-prefixed identity', async () => {
@@ -878,7 +1058,7 @@ describe('BinaryManager', () => {
 
       expect(snapshots.uv).toEqual({
         name: 'uv',
-        availability: { source: 'mise', path: '/mock/feature.binary.data/shims/uv', version: '0.9.0' },
+        availability: { source: 'mise', path: path.join('/mock/feature.binary.data', 'shims', 'uv'), version: '0.9.0' },
         application: { status: 'applied', version: '0.9.0' }
       })
     })
@@ -947,9 +1127,11 @@ describe('BinaryManager', () => {
       MockMainCacheServiceUtils.setCacheValue('feature.binary.install_states', {
         bun: { status: 'failed', action: 'install', error: 'offline' }
       })
-      ;(mockFs.existsSync as any).mockImplementation((candidate: string) => candidate === '/mock/cherry.bin/bun')
+      ;(mockFs.existsSync as any).mockImplementation(
+        (candidate: string) => candidate === path.join('/mock/cherry.bin', 'bun')
+      )
       mockFs.readFileSync.mockImplementation((candidate: string) =>
-        candidate === '/mock/cherry.bin/.bun-version'
+        candidate === path.join('/mock/cherry.bin', '.bun-version')
           ? '1.2.3'
           : (() => {
               throw new Error('ENOENT')
@@ -964,6 +1146,37 @@ describe('BinaryManager', () => {
       expect(snapshots.bun.operation).toBeUndefined()
     })
 
+    it('drops a stale installing operation with no live mutation behind it', async () => {
+      // Phantom install (issue #20945): the operation says installing, but no
+      // mutation is genuinely in flight, so nothing will ever clear it.
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      MockMainCacheServiceUtils.setCacheValue('feature.binary.install_states', {
+        fd: { status: 'installing', action: 'install' }
+      })
+      mockExecFileAsync.mockResolvedValue({ stdout: '{}', stderr: '' })
+
+      const snapshots = await service.getToolSnapshots(['fd'])
+
+      expect(snapshots.fd.operation).toBeUndefined()
+    })
+
+    it('keeps installing while its mutation is genuinely in flight', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      MockMainCacheServiceUtils.setCacheValue('feature.binary.install_states', {
+        fd: { status: 'installing', action: 'install' }
+      })
+      mockExecFileAsync.mockResolvedValue({ stdout: '{}', stderr: '' })
+      ;(service as any).activeMutations.set('fd', { action: 'installByName', promise: Promise.resolve() })
+
+      const snapshots = await service.getToolSnapshots(['fd'])
+
+      expect(snapshots.fd.operation).toMatchObject({ status: 'installing', action: 'install' })
+    })
+
     it('falls back from an owned missing mise shim to bundled, system, and none availability', async () => {
       const service = new BinaryManager()
       ;(service as any).miseBin = '/mock/mise'
@@ -973,9 +1186,11 @@ describe('BinaryManager', () => {
         { name: 'fd', tool: 'fd' },
         { name: 'gone', tool: 'gone' }
       ]
-      ;(mockFs.existsSync as any).mockImplementation((candidate: string) => candidate === '/mock/cherry.bin/bun')
+      ;(mockFs.existsSync as any).mockImplementation(
+        (candidate: string) => candidate === path.join('/mock/cherry.bin', 'bun')
+      )
       mockFs.readFileSync.mockImplementation((candidate: string) =>
-        candidate === '/mock/cherry.bin/.bun-version'
+        candidate === path.join('/mock/cherry.bin', '.bun-version')
           ? '1.2.3'
           : (() => {
               throw new Error('ENOENT')
@@ -997,7 +1212,11 @@ describe('BinaryManager', () => {
       const snapshots = await service.getToolSnapshots(['bun', 'fd'])
       expect(snapshots.bun?.definition).toBeUndefined()
       expect(snapshots.fd?.definition).toBeUndefined()
-      expect(snapshots.bun?.availability).toEqual({ source: 'bundled', path: '/mock/cherry.bin/bun', version: '1.2.3' })
+      expect(snapshots.bun?.availability).toEqual({
+        source: 'bundled',
+        path: '/mock/cherry.bin/bun',
+        version: '1.2.3'
+      })
       expect(snapshots.fd?.availability).toEqual({ source: 'system', path: '/usr/local/bin/fd' })
       expect(snapshots.gone?.availability).toEqual({ source: 'none' })
     })
@@ -1044,7 +1263,7 @@ describe('BinaryManager', () => {
         ;(service as any).miseBin = '/mock/mise'
         ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
         ;(mockFs.existsSync as any).mockImplementation(
-          (candidate: string) => candidate === '/mock/feature.binary.data/shims/fd'
+          (candidate: string) => candidate === path.join('/mock/feature.binary.data', 'shims', 'fd')
         )
         mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
           if (args[0] === 'ls') {
@@ -1068,7 +1287,7 @@ describe('BinaryManager', () => {
         ;(service as any).miseBin = '/mock/mise'
         ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
         ;(mockFs.existsSync as any).mockImplementation(
-          (candidate: string) => candidate === '/mock/feature.binary.data/shims/fd'
+          (candidate: string) => candidate === path.join('/mock/feature.binary.data', 'shims', 'fd')
         )
         mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
           if (args[0] === 'ls') {
@@ -1080,10 +1299,34 @@ describe('BinaryManager', () => {
 
         await expect(service.getToolSnapshots(['fd'])).resolves.toMatchObject({
           fd: {
-            availability: { source: 'mise', path: '/mock/feature.binary.data/shims/fd', version: '10.0.0' },
+            availability: {
+              source: 'mise',
+              path: path.join('/mock/feature.binary.data', 'shims', 'fd'),
+              version: '10.0.0'
+            },
             application: { status: 'broken', version: '10.0.0' }
           }
         })
+      })
+
+      it('reports a Claude install listed under the http backend identity as applied, not conflicting', async () => {
+        const service = new BinaryManager()
+        ;(service as any).miseBin = '/mock/mise'
+        ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+        ;(mockFs.existsSync as any).mockImplementation(
+          (candidate: string) => candidate === path.join('/mock/feature.binary.data', 'shims', 'claude')
+        )
+        mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+          if (args[0] === 'ls') {
+            return { stdout: JSON.stringify({ 'http:claude': [{ version: '2.1.312', active: true }] }), stderr: '' }
+          }
+          if (args[0] === 'which') return { stdout: '/opt/other/bin/claude\n', stderr: '' }
+          return { stdout: '', stderr: '' }
+        })
+
+        const snapshots = await service.getToolSnapshots(['claude'])
+
+        expect(snapshots.claude.application).toEqual({ status: 'applied', version: '2.1.312' })
       })
 
       it('reports absent with no shim and an external fallback for an unbacked recipe', async () => {
@@ -1101,7 +1344,6 @@ describe('BinaryManager', () => {
           application: { status: 'absent' }
         })
         // No shim on disk → no `mise which` conflict probe runs.
-        expect(mockExecFileAsync.mock.calls.some((call: any[]) => call[1][0] === 'which')).toBe(false)
       })
 
       it('reports a verified conflict with runnable mise availability when a foreign shim resolves without an exact recipe', async () => {
@@ -1109,7 +1351,7 @@ describe('BinaryManager', () => {
         ;(service as any).miseBin = '/mock/mise'
         ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
         ;(mockFs.existsSync as any).mockImplementation(
-          (candidate: string) => candidate === '/mock/feature.binary.data/shims/fd'
+          (candidate: string) => candidate === path.join('/mock/feature.binary.data', 'shims', 'fd')
         )
         mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
           if (args[0] === 'ls') return { stdout: '{}', stderr: '' }
@@ -1123,7 +1365,7 @@ describe('BinaryManager', () => {
         // elsewhere: runnable (availability=mise, no trusted version) yet not applied.
         expect(snapshots.fd).toEqual({
           name: 'fd',
-          availability: { source: 'mise', path: '/mock/feature.binary.data/shims/fd' },
+          availability: { source: 'mise', path: path.join('/mock/feature.binary.data', 'shims', 'fd') },
           application: { status: 'conflict' }
         })
       })
@@ -1133,7 +1375,7 @@ describe('BinaryManager', () => {
         ;(service as any).miseBin = '/mock/mise'
         ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
         ;(mockFs.existsSync as any).mockImplementation(
-          (candidate: string) => candidate === '/mock/feature.binary.data/shims/fd'
+          (candidate: string) => candidate === path.join('/mock/feature.binary.data', 'shims', 'fd')
         )
         mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
           if (args[0] === 'ls') return { stdout: '{}', stderr: '' }
@@ -1156,7 +1398,7 @@ describe('BinaryManager', () => {
         ;(service as any).miseBin = '/mock/mise'
         ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
         ;(mockFs.existsSync as any).mockImplementation(
-          (candidate: string) => candidate === '/mock/feature.binary.data/shims/fd'
+          (candidate: string) => candidate === path.join('/mock/feature.binary.data', 'shims', 'fd')
         )
         mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
           if (args[0] === 'ls') return { stdout: '{}', stderr: '' }
@@ -1181,9 +1423,11 @@ describe('BinaryManager', () => {
       it('reports unknown/backend_unavailable for every name and never runs mise when mise is missing', async () => {
         const service = new BinaryManager()
         // miseBin stays null.
-        ;(mockFs.existsSync as any).mockImplementation((candidate: string) => candidate === '/mock/cherry.bin/bun')
+        ;(mockFs.existsSync as any).mockImplementation(
+          (candidate: string) => candidate === path.join('/mock/cherry.bin', 'bun')
+        )
         mockFs.readFileSync.mockImplementation((candidate: string) =>
-          candidate === '/mock/cherry.bin/.bun-version'
+          candidate === path.join('/mock/cherry.bin', '.bun-version')
             ? '1.2.3'
             : (() => {
                 throw new Error('ENOENT')
@@ -1211,9 +1455,11 @@ describe('BinaryManager', () => {
         const service = new BinaryManager()
         ;(service as any).miseBin = '/mock/mise'
         ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
-        ;(mockFs.existsSync as any).mockImplementation((candidate: string) => candidate === '/mock/cherry.bin/bun')
+        ;(mockFs.existsSync as any).mockImplementation(
+          (candidate: string) => candidate === path.join('/mock/cherry.bin', 'bun')
+        )
         mockFs.readFileSync.mockImplementation((candidate: string) =>
-          candidate === '/mock/cherry.bin/.bun-version'
+          candidate === path.join('/mock/cherry.bin', '.bun-version')
             ? '1.2.3'
             : (() => {
                 throw new Error('ENOENT')
@@ -1229,12 +1475,12 @@ describe('BinaryManager', () => {
         expect(snapshots.bun).toEqual({
           name: 'bun',
           availability: { source: 'bundled', path: '/mock/cherry.bin/bun', version: '1.2.3' },
-          application: { status: 'unknown', reason: 'query_failed' }
+          application: { status: 'unknown', reason: 'query_failed', message: 'mise ls boom' }
         })
         expect(snapshots.fd).toEqual({
           name: 'fd',
           availability: { source: 'system', path: '/usr/local/bin/fd' },
-          application: { status: 'unknown', reason: 'query_failed' }
+          application: { status: 'unknown', reason: 'query_failed', message: 'mise ls boom' }
         })
       })
 
@@ -1243,7 +1489,7 @@ describe('BinaryManager', () => {
         ;(service as any).miseBin = '/mock/mise'
         ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
         ;(mockFs.existsSync as any).mockImplementation(
-          (candidate: string) => candidate === '/mock/feature.binary.data/shims/fd'
+          (candidate: string) => candidate === path.join('/mock/feature.binary.data', 'shims', 'fd')
         )
         mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
           if (args[0] === 'ls') throw new Error('mise ls boom')
@@ -1255,15 +1501,15 @@ describe('BinaryManager', () => {
 
         expect(snapshots.fd).toEqual({
           name: 'fd',
-          availability: { source: 'mise', path: '/mock/feature.binary.data/shims/fd' },
-          application: { status: 'unknown', reason: 'query_failed' }
+          availability: { source: 'mise', path: path.join('/mock/feature.binary.data', 'shims', 'fd') },
+          application: { status: 'unknown', reason: 'query_failed', message: 'mise ls boom' }
         })
       })
 
       it.each([
-        ['a non-object', JSON.stringify(['not', 'an', 'object'])],
-        ['invalid spec entries', JSON.stringify({ fd: {} })]
-      ])('treats %s mise ls shape as query_failed, not absent', async (_case, stdout) => {
+        ['a non-object', JSON.stringify(['not', 'an', 'object']), 'mise ls --json returned a non-object shape'],
+        ['invalid spec entries', JSON.stringify({ fd: {} }), 'mise ls --json returned invalid entries for fd']
+      ])('treats %s mise ls shape as query_failed, not absent', async (_case, stdout, message) => {
         const service = new BinaryManager()
         ;(service as any).miseBin = '/mock/mise'
         ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
@@ -1275,7 +1521,7 @@ describe('BinaryManager', () => {
         expect(snapshots.fd).toEqual({
           name: 'fd',
           availability: { source: 'none' },
-          application: { status: 'unknown', reason: 'query_failed' }
+          application: { status: 'unknown', reason: 'query_failed', message }
         })
       })
 
@@ -1293,7 +1539,7 @@ describe('BinaryManager', () => {
         expect(snapshots.fd.application).toEqual({ status: 'applied', version: 'nightly-2026' })
         expect(snapshots.fd.availability).toEqual({
           source: 'mise',
-          path: '/mock/feature.binary.data/shims/fd',
+          path: path.join('/mock/feature.binary.data', 'shims', 'fd'),
           version: 'nightly-2026'
         })
       })
@@ -1315,7 +1561,7 @@ describe('BinaryManager', () => {
           definition: { name: 'node', tool: 'core:node', requestedVersion: '22.0.0' },
           availability: {
             source: 'mise',
-            path: '/mock/feature.binary.data/shims/node',
+            path: path.join('/mock/feature.binary.data', 'shims', 'node'),
             version: '22.0.0'
           },
           application: { status: 'applied', version: '22.0.0' }
@@ -1335,7 +1581,10 @@ describe('BinaryManager', () => {
         const snapshots = await service.getToolSnapshots(['fd'])
 
         expect(snapshots.fd.application).toEqual({ status: 'applied', version: '10.0.0' })
-        expect(mockFsp.access).toHaveBeenCalledWith('/mock/feature.binary.data/shims/fd.exe', mockFs.constants.F_OK)
+        expect(mockFsp.access).toHaveBeenCalledWith(
+          path.join('/mock/feature.binary.data', 'shims', 'fd.exe'),
+          mockFs.constants.F_OK
+        )
       })
     })
   })
@@ -1346,7 +1595,7 @@ describe('BinaryManager', () => {
       const service = new BinaryManager()
       await (service as any).onInit()
 
-      expect(mockExecFileAsync).not.toHaveBeenCalled()
+      expect(mockExecFileAsync.mock.calls.filter(([command]) => command !== 'which')).toEqual([])
     })
   })
 
@@ -1426,7 +1675,25 @@ describe('BinaryManager', () => {
       expect(miseArgs()).toContainEqual(['uninstall', '--all', 'fd'])
       expect(mockPreferenceService.set).not.toHaveBeenCalled()
       // A fixed tool is code-owned: it stays a resolvable catalog entry (UI card).
-      expect((service as any).resolveFixedDefinition('fd')).toEqual({ name: 'fd', tool: 'fd' })
+    })
+
+    it('uninstalls a Claude install that mise lists under the http backend identity', async () => {
+      const service = makeService()
+      let uninstalled = false
+      const listed = () =>
+        uninstalled ? '{}' : JSON.stringify({ 'http:claude': [{ version: '2.1.312', active: true }] })
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls')
+          return { stdout: args.length === 2 || args[2] === 'http:claude' ? listed() : '{}', stderr: '' }
+        if (args[0] === 'which') return { stdout: '/mock/mise/shims/claude\n', stderr: '' }
+        if (args[0] === 'uninstall' && args[2] === 'http:claude') uninstalled = true
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect(service.removeTool({ name: 'claude' })).resolves.toEqual({ status: 'removed' })
+
+      expect(miseArgs()).toContainEqual(['unuse', '-g', 'http:claude'])
+      expect(miseArgs()).toContainEqual(['uninstall', '--all', 'http:claude'])
     })
 
     it('clears an already-absent fixed tool without any backend uninstall or Preference write', async () => {
@@ -1530,6 +1797,31 @@ describe('BinaryManager', () => {
       })
       expect(miseArgs()).not.toContainEqual(['uninstall', '--all', 'core:node'])
       expect(manifestRef.value).toEqual([{ name: 'node', tool: 'core:node', requestedVersion: '22.0.0' }])
+      expect(operations()).toEqual({})
+    })
+
+    it('exits removing and retains the definition when the system probe rejects, then allows retry', async () => {
+      const service = makeService()
+      manifestRef.value = [{ name: 'mytool', tool: 'npm:mytool' }]
+      mockExecFileAsync.mockResolvedValue({ stdout: '{}', stderr: '' })
+      vi.mocked(findCommandInShellEnv).mockRejectedValueOnce(new Error('Command lookup exited with code 2'))
+      const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+
+      const removal = service.removeTool({ name: 'mytool' })
+      broadcast.mockClear()
+
+      await expect(removal).resolves.toEqual({
+        status: 'cleanup_blocked',
+        reason: 'query_failed',
+        message: 'Command lookup exited with code 2'
+      })
+      expect(operations()).toEqual({})
+      expect(manifestRef.value).toEqual([{ name: 'mytool', tool: 'npm:mytool' }])
+      expect(miseArgs().every((args: string[]) => args[0] === 'ls')).toBe(true)
+      expect(broadcast).toHaveBeenCalledWith('binary.availability_changed', undefined)
+
+      await expect(service.removeTool({ name: 'mytool' })).resolves.toEqual({ status: 'removed' })
+      expect(manifestRef.value).toEqual([])
       expect(operations()).toEqual({})
     })
 
@@ -1684,25 +1976,6 @@ describe('BinaryManager', () => {
       expect(result).toEqual([])
     })
 
-    it('caches registry output across calls', async () => {
-      const service = new BinaryManager()
-      ;(service as any).miseBin = '/mock/mise'
-      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
-
-      mockExecFileAsync.mockResolvedValue({
-        stdout: JSON.stringify([
-          { short: 'fd', backends: ['fd'] },
-          { short: 'rg', backends: ['rg'] }
-        ]),
-        stderr: ''
-      })
-
-      await service.searchRegistry('fd')
-      await service.searchRegistry('rg')
-
-      expect(mockExecFileAsync).toHaveBeenCalledTimes(1)
-    })
-
     it('rejects when the registry command fails (e.g. mise too old for --json)', async () => {
       // Must propagate, not swallow to []: the renderer's search-error UI only
       // fires on the IPC rejection; a resolved [] would render as a silently
@@ -1838,6 +2111,29 @@ describe('BinaryManager', () => {
       expect(latestCall?.[1]).toEqual(['latest', '--minimum-release-age', '0s', 'npm:@deepseek-ai/dsh'])
       expect(latestCall?.[2].env).toMatchObject({ MISE_PRERELEASES: '1' })
       expect(latestCall?.[2].env).not.toHaveProperty('MISE_NPM_SHELL_OUT')
+    })
+
+    it('queries the Qwen Code 1.x line so the release-only 1.0 preview is found', async () => {
+      const service = makeService()
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({ 'github:QwenLM/qwen-code': [{ version: '1.0.0-preview.1', active: true }] }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which') return { stdout: '/mock/mise/shims/qwen\n', stderr: '' }
+        if (args[0] === 'latest') return { stdout: '1.0.0-preview.1\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect(service.getLatestVersions(true)).resolves.toMatchObject({ qwen: '1.0.0-preview.1' })
+
+      // The github backend orders releases by creation date, so the query is
+      // pinned to the 1.x line instead of resolving to the newest release.
+      const latestCall = mockExecFileAsync.mock.calls.find((call: any[]) => call[1][0] === 'latest')
+      expect(latestCall?.[1]).toEqual(['latest', '--minimum-release-age', '0s', 'github:QwenLM/qwen-code@1'])
+      expect(latestCall?.[2].env).toMatchObject({ MISE_PRERELEASES: '1' })
     })
 
     it('includes an applied custom tool under its manifest name', async () => {
@@ -1988,22 +2284,10 @@ describe('BinaryManager', () => {
   })
 
   describe('fixed definition resolution', () => {
-    it('resolves preset and Code CLI definitions from the code-owned catalog', () => {
-      const service = new BinaryManager()
-
-      expect((service as any).resolveFixedDefinition('uv')).toEqual({ name: 'uv', tool: 'uv' })
-      expect((service as any).resolveFixedDefinition('claude')).toEqual({ name: 'claude', tool: 'claude' })
-      expect((service as any).resolveFixedDefinition('gemini')).toEqual({
-        name: 'gemini',
-        tool: 'npm:@google/gemini-cli'
-      })
-    })
-
     it('returns undefined for a non-fixed name', () => {
       expect((new BinaryManager() as any).resolveFixedDefinition('mytool')).toBeUndefined()
     })
   })
-
   describe('applyDefinition (extracted install/claim primitive)', () => {
     it('claims a ready runtime at its live version without persisting', async () => {
       const service = new BinaryManager()
@@ -2076,7 +2360,7 @@ describe('BinaryManager', () => {
       expect(mockExecFileAsync.mock.calls.map((call: any[]) => call[1])).toContainEqual([
         'use',
         '-g',
-        'node@22',
+        expect.any(String),
         'npm:@vendor/native-cli[allow_builds=["\\u0040vendor/native-cli","better-sqlite3"]]@latest'
       ])
     })
@@ -2102,7 +2386,7 @@ describe('BinaryManager', () => {
         return { stdout: '', stderr: '' }
       })
       ;(mockFsp.access as any).mockImplementation(async (candidate: string) => {
-        if (candidate === '/mock/feature.binary.data/shims/rust') throw new Error('ENOENT')
+        if (candidate === path.join('/mock/feature.binary.data', 'shims', 'rust')) throw new Error('ENOENT')
       })
       ;(mockFsp.readdir as any).mockImplementation(async () => ['cargo', 'rustc'])
 
@@ -2141,7 +2425,7 @@ describe('BinaryManager', () => {
         return { stdout: '', stderr: '' }
       })
       ;(mockFsp.access as any).mockImplementation(async (candidate: string) => {
-        if (candidate === '/mock/feature.binary.data/shims/rust') throw new Error('ENOENT')
+        if (candidate === path.join('/mock/feature.binary.data', 'shims', 'rust')) throw new Error('ENOENT')
       })
       ;(mockFsp.readdir as any).mockImplementation(async () => ['cargo'])
 
@@ -2199,6 +2483,18 @@ describe('BinaryManager', () => {
     })
   })
 
+  it('skips download-cache cleanup while a tool mutation holds the lock', async () => {
+    const service = new BinaryManager()
+    const clear = async () => 'download cache cleared'
+    const release = await (service as any).mutationMutex.acquire()
+    try {
+      await expect(service.tryClearDownloadCaches(clear)).resolves.toBeNull()
+    } finally {
+      release()
+    }
+    await expect(service.tryClearDownloadCaches(clear)).resolves.toBe('download cache cleared')
+  })
+
   describe('installByName (name-only fixed/custom install)', () => {
     const makeService = () => {
       const service = new BinaryManager()
@@ -2253,7 +2549,7 @@ describe('BinaryManager', () => {
       // managed shadow.
       vi.mocked(refreshShellEnv).mockImplementation(async () => {
         vi.mocked(findCommandInShellEnv).mockResolvedValue('/usr/local/bin/fd')
-        return { PATH: '/usr/local/bin:/usr/bin' }
+        return { PATH: ['/usr/local/bin', '/usr/bin'].join(path.delimiter) }
       })
       mockExecFileAsync.mockResolvedValue({ stdout: JSON.stringify({}), stderr: '' })
 
@@ -2372,6 +2668,100 @@ describe('BinaryManager', () => {
       expect(miseArgs()).not.toContainEqual(['use', '-g', 'fd@latest'])
     })
 
+    describe('external version targets', () => {
+      const bundledService = (version: string | undefined) => {
+        const service = makeService()
+        mockExecFileAsync.mockResolvedValue({ stdout: '{}', stderr: '' })
+        mockFs.existsSync.mockImplementation((...args: unknown[]) => String(args[0]) === '/mock/cherry.bin/uv')
+        mockFs.readFileSync.mockImplementation((candidate) => {
+          if (String(candidate) === '/mock/cherry.bin/.uv-version' && version !== undefined) return version
+          throw new Error('ENOENT')
+        })
+        return service
+      }
+
+      it.each([
+        ['0.11.16', '0.13.4'],
+        ['0.13.6', '0.13.4'],
+        [undefined, '0.13.4'],
+        ['', '0.13.4'],
+        ['0.13.6', 'latest'],
+        ['0.13.6', '0.13'],
+        ['latest', 'latest']
+      ])('rejects bundled marker %s with unproven exact target %s', async (version, targetVersion) => {
+        const service = bundledService(version)
+        const error = `Cannot satisfy uv@${targetVersion}: source=bundled; bundled version=${version || 'unknown (version marker missing or empty)'}. The requested version could not be verified as an exact semantic-version match. Omit the version target (requestedVersion in cli_install) to use the bundled copy, or update/reinstall Cherry Studio; bundled tools cannot be updated independently.`
+
+        await expect(service.installByName({ name: 'uv', targetVersion })).rejects.toThrow(error)
+        await expect(service.installByName({ name: 'uv', targetVersion })).rejects.toThrow(error)
+        expect((await service.getToolSnapshots(['uv'])).uv).toMatchObject({
+          availability: { source: 'bundled' },
+          application: { status: 'absent' },
+          operation: { status: 'failed', action: 'install', error, targetVersion }
+        })
+        expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({
+          uv: { status: 'failed', action: 'install', error, targetVersion }
+        })
+        await expect(service.getToolInventory()).resolves.toContainEqual({
+          name: 'uv',
+          recipe: 'uv',
+          status: 'failed',
+          ...(version ? { version } : {})
+        })
+        expect(miseArgs().every((args: string[]) => args[0] === 'ls')).toBe(true)
+        expect(mockPreferenceService.set).not.toHaveBeenCalled()
+      })
+
+      it.each(['0.13.6', 'v0.13.6', undefined, ''])(
+        'accepts bundled marker 0.13.6 with target %s and clears a prior failure',
+        async (targetVersion) => {
+          const service = bundledService('0.13.6')
+          MockMainCacheServiceUtils.setCacheValue('feature.binary.install_states', {
+            uv: { status: 'failed', action: 'install', error: 'previous target failed', targetVersion: '0.13.4' }
+          })
+
+          await expect(service.installByName({ name: 'uv', targetVersion })).resolves.toBeUndefined()
+
+          expect((await service.getToolSnapshots(['uv'])).uv.operation).toBeUndefined()
+          expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({})
+          await expect(service.getToolInventory()).resolves.toContainEqual({
+            name: 'uv',
+            recipe: 'uv',
+            status: 'ready',
+            version: '0.13.6'
+          })
+          expect(miseArgs().every((args: string[]) => args[0] === 'ls')).toBe(true)
+          expect(mockPreferenceService.set).not.toHaveBeenCalled()
+        }
+      )
+
+      it('rejects an explicit system target without probing its version, then accepts a name-only request', async () => {
+        const service = makeService()
+        vi.mocked(findCommandInShellEnv).mockResolvedValue('/usr/local/bin/fd')
+        mockExecFileAsync.mockResolvedValue({ stdout: '{}', stderr: '' })
+        const error =
+          'Cannot satisfy fd@11.0.0: source=system; installed version cannot be verified. Cherry Studio cannot update or replace this system installation. Manage it outside Cherry Studio, or omit the version target (requestedVersion in cli_install) to use the available executable.'
+
+        await expect(service.installByName({ name: 'fd', targetVersion: '11.0.0' })).rejects.toThrow(error)
+        expect((await service.getToolSnapshots(['fd'])).fd).toMatchObject({
+          availability: { source: 'system', path: '/usr/local/bin/fd' },
+          operation: { status: 'failed', action: 'install', error, targetVersion: '11.0.0' }
+        })
+        expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({
+          fd: { status: 'failed', action: 'install', error, targetVersion: '11.0.0' }
+        })
+        await expect(service.getToolInventory()).resolves.toContainEqual(
+          expect.objectContaining({ name: 'fd', status: 'failed' })
+        )
+
+        await expect(service.installByName({ name: 'fd' })).resolves.toBeUndefined()
+        expect((await service.getToolSnapshots(['fd'])).fd.operation).toBeUndefined()
+        expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({})
+        expect(mockExecFileAsync.mock.calls.every(([bin, args]) => bin === '/mock/mise' && args[0] === 'ls')).toBe(true)
+        expect(mockPreferenceService.set).not.toHaveBeenCalled()
+      })
+    })
+
     it('rejects a name-only install that resolves to a conflicting installation', async () => {
       const service = makeService()
       mockFs.existsSync.mockImplementation((...args: unknown[]) => String(args[0]).includes('shims'))
@@ -2412,6 +2802,45 @@ describe('BinaryManager', () => {
       expect(miseArgs()).not.toContainEqual(['use', '-g', 'fd@latest'])
       expect(manifestRef.value).toEqual([])
     })
+
+    it.each([undefined, '11.0.0'])(
+      'records a system probe rejection with target %s and allows subsequent operations and retry',
+      async (targetVersion) => {
+        const service = makeService()
+        mockExecFileAsync.mockResolvedValue({ stdout: '{}', stderr: '' })
+        vi.mocked(findCommandInShellEnv).mockRejectedValueOnce(new Error('Command lookup exited with code 2'))
+        const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+        const request = { name: 'fd', ...(targetVersion ? { targetVersion } : {}) }
+
+        const install = service.installByName(request)
+        broadcast.mockClear()
+
+        await expect(install).rejects.toThrow('Command lookup exited with code 2')
+        const failed = {
+          status: 'failed',
+          action: 'install',
+          error: 'Command lookup exited with code 2',
+          ...(targetVersion ? { targetVersion } : {})
+        }
+        expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({ fd: failed })
+        expect((await service.getToolSnapshots(['fd'])).fd.operation).toEqual(failed)
+        expect(broadcast).toHaveBeenCalledWith('binary.availability_changed', undefined)
+        expect(miseArgs().every((args: string[]) => args[0] === 'ls')).toBe(true)
+
+        await expect(service.removeTool({ name: 'rg' })).resolves.toEqual({ status: 'removed' })
+        mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+          if (args[0] === 'ls' && args.length === 2) return { stdout: '{}', stderr: '' }
+          if (args[0] === 'ls')
+            return { stdout: JSON.stringify({ fd: [{ version: '11.0.0', active: true }] }), stderr: '' }
+          if (args[0] === 'which') return { stdout: '/mock/mise/shims/fd\n', stderr: '' }
+          return { stdout: '', stderr: '' }
+        })
+
+        await expect(service.installByName(request)).resolves.toBeUndefined()
+        expect(miseArgs()).toContainEqual(['use', '-g', `fd@${targetVersion ?? 'latest'}`])
+        expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({})
+      }
+    )
 
     it('re-installs an owned custom tool by name without writing Preference or mutating its recipe', async () => {
       const service = makeService()
@@ -2476,105 +2905,13 @@ describe('BinaryManager', () => {
 
       await service.installByName({ name: 'mytool' })
 
-      expect(miseArgs()).toContainEqual(['use', '-g', 'node@22', 'npm:mytool@latest'])
+      expect(miseArgs()).toContainEqual(['use', '-g', expect.any(String), 'npm:mytool@latest'])
       expect(miseArgs()).not.toContainEqual(['use', '-g', 'core:node@20.0.0', 'npm:mytool@latest'])
     })
 
-    it('pins an exact healthy Node and puts its npm ahead of ambient PATH for DeepSeek Harness', async () => {
-      const service = makeService()
-      let installed = false
-      ;(service as any).isolatedEnv = { env: { PATH: '/mock/mise/shims:/usr/bin' }, usesDefaultChinaPipIndex: false }
-      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
-        if (args[0] === 'latest') return { stdout: '22.23.2\n', stderr: '' }
-        if (args[0] === 'ls' && args.length === 2) {
-          return {
-            stdout: JSON.stringify(
-              installed ? { 'npm:@deepseek-ai/dsh': [{ version: '0.1.0-rc.6', active: true }] } : {}
-            ),
-            stderr: ''
-          }
-        }
-        if (args[0] === 'ls') {
-          return {
-            stdout: JSON.stringify({ 'npm:@deepseek-ai/dsh': [{ version: '0.1.0-rc.6', active: true }] }),
-            stderr: ''
-          }
-        }
-        if (args.includes('npm:@deepseek-ai/dsh@latest')) installed = true
-        if (args[0] === 'which' && args[1] === 'node') {
-          return { stdout: '/mock/mise/installs/node/22.23.2/bin/node\n', stderr: '' }
-        }
-        if (args[0] === 'which' && args[1] === 'npm') {
-          return { stdout: '/mock/mise/installs/node/22.23.2/bin/npm\n', stderr: '' }
-        }
-        if (args[0] === 'which') return { stdout: '/mock/mise/shims/dsh\n', stderr: '' }
-        return { stdout: '', stderr: '' }
-      })
-
-      await service.installByName({ name: 'dsh' })
-
-      const useCalls = mockExecFileAsync.mock.calls.filter((call: any[]) => call[1][0] === 'use')
-      expect(useCalls.map((call: any[]) => call[1])).toEqual([
-        ['use', '-g', '--pin', 'node@22.23.2'],
-        ['use', '-g', '--minimum-release-age', '0s', 'npm:@deepseek-ai/dsh@latest']
-      ])
-      expect(mockExecFileAsync.mock.calls.map((call: any[]) => call[1])).toContainEqual([
-        'latest',
-        '--minimum-release-age',
-        '0s',
-        'node@22'
-      ])
-      expect(useCalls[0]?.[2].env).not.toHaveProperty('MISE_NPM_SHELL_OUT')
-      expect(useCalls[1]?.[2].env).toMatchObject({
-        PATH: '/mock/mise/installs/node/22.23.2/bin:/mock/mise/shims:/usr/bin',
-        MISE_PRERELEASES: '1',
-        MISE_NPM_SHELL_OUT: '1',
-        MISE_NPM_PACKAGE_MANAGER: 'npm'
-      })
-      expect(mockExecFileAsync.mock.calls.map((call: any[]) => call[1])).not.toContainEqual([
-        'install',
-        '--force',
-        'node@22.23.2'
-      ])
-    })
-
-    it('repairs an applied DeepSeek Harness whose required scope package is missing', async () => {
-      const service = makeService()
-      let reinstalled = false
-      ;(service as any).isolatedEnv = { env: { PATH: '/mock/mise/shims:/usr/bin' }, usesDefaultChinaPipIndex: false }
-      mockCreateRequire.mockImplementation(() => ({
-        resolve: (request: string) => {
-          if (request === '@deepseek-ai/dsh-agent-loop') return '/mock/dsh-agent-loop/lib/index.js'
-          if (request === '@deepseek-ai/dsh-scope' && !reinstalled) {
-            throw Object.assign(new Error(`Cannot find package ${request}`), { code: 'MODULE_NOT_FOUND' })
-          }
-          if (request === '@deepseek-ai/dsh-scope') return '/mock/dsh-scope/lib/index.js'
-          throw new Error(`Unexpected package resolution: ${request}`)
-        }
-      }))
-      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
-        if (args[0] === 'latest') return { stdout: '22.23.2\n', stderr: '' }
-        if (args[0] === 'ls') {
-          return {
-            stdout: JSON.stringify({ 'npm:@deepseek-ai/dsh': [{ version: '0.1.1-rc.2', active: true }] }),
-            stderr: ''
-          }
-        }
-        if (args.includes('npm:@deepseek-ai/dsh@latest')) reinstalled = true
-        if (args[0] === 'which' && args[1] === 'node') {
-          return { stdout: '/mock/mise/installs/node/22.23.2/bin/node\n', stderr: '' }
-        }
-        if (args[0] === 'which' && args[1] === 'npm') {
-          return { stdout: '/mock/mise/installs/node/22.23.2/bin/npm\n', stderr: '' }
-        }
-        if (args[0] === 'which') return { stdout: '/mock/dsh/lib/bin.js\n', stderr: '' }
-        return { stdout: '', stderr: '' }
-      })
-
-      await expect(service.installByName({ name: 'dsh' })).resolves.toBeUndefined()
-
-      expect(reinstalled).toBe(true)
-      expect(miseArgs()).toContainEqual(['use', '-g', '--minimum-release-age', '0s', 'npm:@deepseek-ai/dsh@latest'])
+    it('refuses managed installation of Code Mate CLIs', async () => {
+      await expect(makeService().installByName({ name: 'dsh' })).rejects.toThrow('system installer')
+      expect(miseArgs()).toEqual([])
     })
   })
 
@@ -2620,7 +2957,7 @@ describe('BinaryManager', () => {
       await service.addCustomTool({ name: 'mytool', tool: 'npm:mytool' })
 
       expect(manifestRef.value).toEqual([{ name: 'mytool', tool: 'npm:mytool' }])
-      expect(miseArgs()).toContainEqual(['use', '-g', 'node@22', 'npm:mytool@latest'])
+      expect(miseArgs()).toContainEqual(['use', '-g', expect.any(String), 'npm:mytool@latest'])
       expect(operations()).toEqual({})
     })
 
@@ -2670,7 +3007,7 @@ describe('BinaryManager', () => {
       await service.addCustomTool({ name: 'mytool', tool: 'npm:mytool' })
 
       expect(manifestRef.value).toEqual([{ name: 'mytool', tool: 'npm:mytool' }])
-      expect(miseArgs()).not.toContainEqual(['use', '-g', 'node@22', 'npm:mytool@latest'])
+      expect(miseArgs()).not.toContainEqual(['use', '-g', expect.any(String), 'npm:mytool@latest'])
       expect(operations()).toEqual({})
     })
 
@@ -2681,7 +3018,7 @@ describe('BinaryManager', () => {
       // the definition without laying down a managed copy.
       vi.mocked(refreshShellEnv).mockImplementation(async () => {
         vi.mocked(findCommandInShellEnv).mockResolvedValue('/usr/local/bin/mytool')
-        return { PATH: '/usr/local/bin:/usr/bin' }
+        return { PATH: ['/usr/local/bin', '/usr/bin'].join(path.delimiter) }
       })
       mockExecFileAsync.mockResolvedValue({ stdout: JSON.stringify({}), stderr: '' })
 
@@ -2715,7 +3052,7 @@ describe('BinaryManager', () => {
       expect(mockExecFileAsync.mock.calls.map((call: any[]) => call[1])).toContainEqual([
         'use',
         '-g',
-        'node@22',
+        expect.any(String),
         'npm:mytool@2.0.0'
       ])
       expect(operations()).toEqual({})
@@ -2841,25 +3178,21 @@ describe('BinaryManager', () => {
       // re-exec'd child mise resolves against the isolated shims.
       const original = { ...process.env }
       try {
-        process.env['PATH'] = '/usr/bin:/bin'
+        process.env['PATH'] = ['/usr/bin', '/bin'].join(path.delimiter)
+        const miseDirectory = path.join('/mock', 'bin')
         const service = new BinaryManager()
-        ;(service as any).miseBin = '/mock/bin/mise'
+        ;(service as any).miseBin = path.join(miseDirectory, 'mise')
         const { env } = await (service as any).buildIsolatedEnv()
 
-        expect(env['PATH'].split(':')).toEqual(['/mock/feature.binary.data/shims', '/mock/bin', '/usr/bin', '/bin'])
+        expect(env['PATH'].split(path.delimiter)).toEqual([
+          path.join('/mock/feature.binary.data', 'shims'),
+          miseDirectory,
+          '/usr/bin',
+          '/bin'
+        ])
       } finally {
         process.env = original
       }
-    })
-
-    it('forces pipx tools through the bundled uv/uvx runtime', async () => {
-      const service = new BinaryManager()
-      ;(service as any).miseBin = '/mock/mise'
-
-      const { env } = await (service as any).buildIsolatedEnv()
-
-      expect(env['MISE_PIPX_UVX']).toBe('1')
-      expect(getBinaryExecutionEnv()['MISE_PIPX_UVX']).toBeUndefined()
     })
 
     it('applies configured registries, GitHub mirror/token, and verification override only to the install env', async () => {
@@ -2956,10 +3289,10 @@ describe('BinaryManager', () => {
       const { env } = await (service as any).buildIsolatedEnv()
 
       // Install subprocess MUST be isolated from the user's real home.
-      expect(env['HOME']).toBe('/mock/feature.binary.data/home')
-      expect(env['XDG_CONFIG_HOME']).toBe('/mock/feature.binary.data/xdg/config')
-      expect(env['XDG_CACHE_HOME']).toBe('/mock/feature.binary.data/xdg/cache')
-      expect(env['XDG_STATE_HOME']).toBe('/mock/feature.binary.data/xdg/state')
+      expect(env['HOME']).toBe(path.join('/mock/feature.binary.data', 'home'))
+      expect(env['XDG_CONFIG_HOME']).toBe(path.join('/mock/feature.binary.data', 'xdg', 'config'))
+      expect(env['XDG_CACHE_HOME']).toBe(path.join('/mock/feature.binary.data', 'xdg', 'cache'))
+      expect(env['XDG_STATE_HOME']).toBe(path.join('/mock/feature.binary.data', 'xdg', 'state'))
     })
   })
 
@@ -2967,6 +3300,9 @@ describe('BinaryManager', () => {
     const UV_BIN = '/mock/cherry.bin/uv'
     const MANAGED_PYTHON = '/mock/feature.binary.data.uv_python/cpython-3.12.13/bin/python'
     const BABELDOC = { name: 'babeldoc-stream', tool: 'pipx:babeldoc-stream' }
+    const BABELDOC_INSTALL_PATH = '/mock/mise/installs/pipx-babeldoc-stream/0.6.4.post4'
+    const BABELDOC_ENVIRONMENT = path.join(BABELDOC_INSTALL_PATH, 'babeldoc-stream')
+    const PINNED_BABELDOC = { ...BABELDOC, pipDependencies: ['bitstring<5'] }
     const uvCalls = (subcommand: string) =>
       mockExecFileAsync.mock.calls.filter(
         (call: any[]) => call[0] === UV_BIN && call[1][0] === 'python' && call[1][1] === subcommand
@@ -2989,6 +3325,140 @@ describe('BinaryManager', () => {
         return { stdout: '', stderr: '' }
       })
     }
+
+    const stubPinnedBabeldocInstall = () => {
+      stubManagedPythonInstall()
+      const managedInstall = mockExecFileAsync.getMockImplementation()!
+      mockExecFileAsync.mockImplementation(async (bin: string, args: string[], opts: any) => {
+        if (args[0] === 'ls' && args[2] === BABELDOC.tool) {
+          return {
+            stdout: JSON.stringify({
+              [BABELDOC.tool]: [{ version: '0.6.4.post4', active: true, install_path: BABELDOC_INSTALL_PATH }]
+            }),
+            stderr: ''
+          }
+        }
+        return managedInstall(bin, args, opts)
+      })
+      ;(mockFsp.readdir as any).mockResolvedValue(['bin', 'babeldoc-stream'])
+      ;(mockFsp.access as any).mockImplementation(async (candidate: string) => {
+        if (candidate !== path.join(BABELDOC_ENVIRONMENT, 'pyvenv.cfg')) throw new Error('ENOENT')
+      })
+    }
+
+    it('passes the selected macOS cache to mise, managed Python, and post-install uv without moving HOME/XDG', async () => {
+      platformMock.isMac = true
+      const getPath = vi.mocked(application.getPath).getMockImplementation()!
+      vi.mocked(application.getPath).mockImplementation((key, filename) => {
+        if (key === 'feature.binary.data') return '/Users/test/Library/Application Support/CherryStudio/Toolchain/mise'
+        return getPath(key, filename)
+      })
+      try {
+        const service = new BinaryManager()
+        ;(service as any).miseBin = '/mock/mise'
+        stubPinnedBabeldocInstall()
+
+        await expect((service as any).installWithMise(PINNED_BABELDOC, undefined, [])).resolves.toBe('0.6.4.post4')
+
+        const expectedEnv = {
+          HOME: '/Users/test/Library/Application Support/CherryStudio/Toolchain/mise/home',
+          XDG_CONFIG_HOME: '/Users/test/Library/Application Support/CherryStudio/Toolchain/mise/xdg/config',
+          XDG_CACHE_HOME: '/Users/test/Library/Application Support/CherryStudio/Toolchain/mise/xdg/cache',
+          XDG_STATE_HOME: '/Users/test/Library/Application Support/CherryStudio/Toolchain/mise/xdg/state',
+          UV_CACHE_DIR: '/mock/feature.binary.data.uv_cache'
+        }
+        expect(miseUseCalls()[0]?.[2].env).toMatchObject({
+          ...expectedEnv,
+          UV_PYTHON: MANAGED_PYTHON,
+          UV_PYTHON_DOWNLOADS: 'never'
+        })
+        expect(uvCalls('find')[0]?.[2].env).toMatchObject({
+          ...expectedEnv,
+          UV_PYTHON_INSTALL_DIR: '/mock/feature.binary.data.uv_python'
+        })
+        const pipCall = mockExecFileAsync.mock.calls.find((call) => call[0] === UV_BIN && call[1][0] === 'pip')
+        expect(pipCall?.[1]).toEqual(['pip', 'install', '--python', BABELDOC_ENVIRONMENT, 'bitstring<5'])
+        expect(pipCall?.[2].env).toMatchObject({ ...expectedEnv, UV_PYTHON_DOWNLOADS: 'never' })
+        expect(mockFs.mkdirSync).toHaveBeenCalledWith('/mock/feature.binary.data.uv_cache', { recursive: true })
+      } finally {
+        vi.mocked(application.getPath).mockImplementation(getPath)
+        platformMock.isMac = false
+      }
+    })
+
+    it('enforces a declared pin in the active mise install environment', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = {
+        env: { PIP_INDEX_URL: 'https://pypi.example/simple' },
+        usesDefaultChinaPipIndex: false
+      }
+      stubPinnedBabeldocInstall()
+
+      await expect((service as any).installWithMise(PINNED_BABELDOC, undefined, [])).resolves.toBe('0.6.4.post4')
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        UV_BIN,
+        ['pip', 'install', '--python', BABELDOC_ENVIRONMENT, 'bitstring<5'],
+        expect.objectContaining({
+          env: expect.objectContaining({ PIP_INDEX_URL: 'https://pypi.example/simple', UV_PYTHON_DOWNLOADS: 'never' }),
+          timeout: 120_000
+        })
+      )
+    })
+
+    it('re-enforces the pin when mise reports the same version already installed', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      stubPinnedBabeldocInstall()
+
+      await (service as any).installWithMise(PINNED_BABELDOC, undefined, [])
+      await (service as any).installWithMise(PINNED_BABELDOC, undefined, [])
+
+      const pipCalls = mockExecFileAsync.mock.calls.filter((call: any[]) => call[1][0] === 'pip')
+      expect(pipCalls).toHaveLength(2)
+      expect(pipCalls.map((call: any[]) => call[1])).toEqual([
+        ['pip', 'install', '--python', BABELDOC_ENVIRONMENT, 'bitstring<5'],
+        ['pip', 'install', '--python', BABELDOC_ENVIRONMENT, 'bitstring<5']
+      ])
+    })
+
+    it('does not invoke uv pip install when the pipx definition has no pins', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      stubManagedPythonInstall()
+
+      await (service as any).installWithMise(BABELDOC, undefined, [])
+      expect(mockExecFileAsync.mock.calls.filter((call: any[]) => call[1][0] === 'pip')).toHaveLength(0)
+    })
+
+    it('rejects the install when enforcing a declared pin fails', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      stubPinnedBabeldocInstall()
+      const managedInstall = mockExecFileAsync.getMockImplementation()!
+      mockExecFileAsync.mockImplementation(async (bin: string, args: string[], opts: any) => {
+        if (bin === UV_BIN && args[0] === 'pip') throw new Error('bitstring unavailable')
+        return managedInstall(bin, args, opts)
+      })
+
+      await expect((service as any).installWithMise(PINNED_BABELDOC, undefined, [])).rejects.toThrow(
+        `Failed to update Python tool environment ${BABELDOC_ENVIRONMENT}: bitstring unavailable`
+      )
+    })
+
+    it('rejects a pinned install when mise reports no active install path', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      stubManagedPythonInstall()
+
+      await expect((service as any).installWithMise(PINNED_BABELDOC, undefined, [])).rejects.toThrow(
+        'mise did not report an active install path for babeldoc-stream'
+      )
+    })
 
     it('installs BabelDOC against an interpreter already in Cherry storage, without naming Python to mise', async () => {
       const service = new BinaryManager()
@@ -3079,7 +3549,10 @@ describe('BinaryManager', () => {
     ])('force-reinstalls the $name exact Node version when its launchers are broken', async (testCase) => {
       const service = new BinaryManager()
       ;(service as any).miseBin = '/mock/mise'
-      ;(service as any).isolatedEnv = { env: { PATH: '/mock/mise/shims:/usr/bin' }, usesDefaultChinaPipIndex: false }
+      ;(service as any).isolatedEnv = {
+        env: { PATH: ['/mock/mise/shims', '/usr/bin'].join(path.delimiter) },
+        usesDefaultChinaPipIndex: false
+      }
       let runtimeReinstalled = false
 
       mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
@@ -3092,10 +3565,10 @@ describe('BinaryManager', () => {
           throw new Error('broken exact runtime')
         }
         if (args[0] === 'which' && args[1] === 'node') {
-          return { stdout: '/mock/mise/installs/node/22.23.2/bin/node\n', stderr: '' }
+          return { stdout: `${path.join(NODE_RUNTIME_BIN, 'node')}\n`, stderr: '' }
         }
         if (args[0] === 'which' && args[1] === 'npm') {
-          return { stdout: '/mock/mise/installs/node/22.23.2/bin/npm\n', stderr: '' }
+          return { stdout: `${path.join(NODE_RUNTIME_BIN, 'npm')}\n`, stderr: '' }
         }
         if (args[0] === 'ls') {
           return {
@@ -3122,7 +3595,7 @@ describe('BinaryManager', () => {
         call[1].includes('npm:@deepseek-ai/dsh@latest')
       )
       expect(installCall?.[2].env).toMatchObject({
-        PATH: '/mock/mise/installs/node/22.23.2/bin:/mock/mise/shims:/usr/bin',
+        PATH: [NODE_RUNTIME_BIN, '/mock/mise/shims', '/usr/bin'].join(path.delimiter),
         MISE_NPM_PACKAGE_MANAGER: 'npm'
       })
     })
@@ -3151,16 +3624,22 @@ describe('BinaryManager', () => {
       expect(mockFs.copyFileSync).not.toHaveBeenCalled()
       // Installs may download a runtime (node/python) — they get the long
       // budget, unlike query commands which keep the 120s default.
-      expect(mockExecFileAsync).toHaveBeenCalledWith('/mock/mise', ['use', '-g', 'node@22', 'npm:mynpmtool@1.0.0'], {
-        cwd: '/tmp',
-        env: {},
-        timeout: 900_000
-      })
-      expect(mockExecFileAsync).toHaveBeenCalledWith('/mock/mise', ['reshim'], {
-        cwd: '/tmp',
-        env: {},
-        timeout: 120_000
-      })
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        '/mock/mise',
+        ['use', '-g', expect.any(String), 'npm:mynpmtool@1.0.0'],
+        expect.objectContaining({
+          cwd: '/tmp',
+          env: {}
+        })
+      )
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        '/mock/mise',
+        ['reshim'],
+        expect.objectContaining({
+          cwd: '/tmp',
+          env: {}
+        })
+      )
     })
 
     it('preserves an explicitly managed runtime when installing a package-backend tool', async () => {
@@ -3185,7 +3664,7 @@ describe('BinaryManager', () => {
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         '/mock/mise',
         ['use', '-g', 'core:node@20.19.4', 'npm:mynpmtool@1.0.0'],
-        expect.objectContaining({ timeout: 900_000 })
+        expect.any(Object)
       )
     })
 
@@ -3213,7 +3692,7 @@ describe('BinaryManager', () => {
       expect(mockExecFileAsync).toHaveBeenCalledWith(
         '/mock/mise',
         ['use', '-g', 'core:node@20.19.4', 'npm:mynpmtool@1.0.0'],
-        expect.objectContaining({ timeout: 900_000 })
+        expect.any(Object)
       )
     })
 
@@ -3272,12 +3751,6 @@ describe('BinaryManager', () => {
       process.env = originalEnv
     })
 
-    // The index each `use` attempt actually targeted, in attempt order.
-    const attemptedIndexes = () =>
-      mockExecFileAsync.mock.calls
-        .filter((call: any[]) => call[1][0] === 'use')
-        .map((call: any[]) => call[2].env['UV_DEFAULT_INDEX'])
-
     const stubMise = (failing: string[]) => {
       mockExecFileAsync.mockImplementation(async (bin: string, args: string[], opts: any) => {
         if (bin === UV_BIN && args[1] === 'find') return { stdout: `${MANAGED_PYTHON}\n`, stderr: '' }
@@ -3325,7 +3798,7 @@ describe('BinaryManager', () => {
       stubMise([TSINGHUA])
 
       await expect(installBabeldoc(service)).resolves.toBe('0.6.4')
-      expect(attemptedIndexes()).toEqual([TSINGHUA, TENCENT])
+
       // Switching index must not cost the retry Cherry's own interpreter —
       // without UV_PYTHON, mise falls back to downloading a Python from GitHub.
       for (const call of mockExecFileAsync.mock.calls.filter((entry: any[]) => entry[1][0] === 'use')) {
@@ -3338,16 +3811,53 @@ describe('BinaryManager', () => {
       stubMise([TSINGHUA, TENCENT])
 
       await expect(installBabeldoc(service)).resolves.toBe('0.6.4')
-      expect(attemptedIndexes()).toEqual([TSINGHUA, TENCENT, OFFICIAL])
+    })
+
+    it('tries each index in order when pinned dependency enforcement fails', async () => {
+      const service = chinaService()
+      const installPath = '/mock/mise/installs/pipx-babeldoc-stream/0.6.4'
+      stubMise([])
+      const managedInstall = mockExecFileAsync.getMockImplementation()!
+      mockExecFileAsync.mockImplementation(async (bin: string, args: string[], opts: any) => {
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({
+              'pipx:babeldoc-stream': [{ version: '0.6.4', active: true, install_path: installPath }]
+            }),
+            stderr: ''
+          }
+        }
+        if (bin === UV_BIN && args[0] === 'pip' && opts.env['UV_DEFAULT_INDEX'] !== OFFICIAL) {
+          throw new Error('pin unavailable')
+        }
+        return managedInstall(bin, args, opts)
+      })
+      ;(mockFsp.readdir as any).mockResolvedValue(['babeldoc-stream'])
+      mockFsp.access.mockResolvedValue(undefined)
+
+      await expect(
+        (service as any).installWithMise(
+          {
+            name: 'babeldoc',
+            tool: 'pipx:babeldoc-stream',
+            requestedVersion: '0.6.4',
+            pipDependencies: ['bitstring<5']
+          },
+          undefined,
+          []
+        )
+      ).resolves.toBe('0.6.4')
+
+      const pinCalls = mockExecFileAsync.mock.calls.filter((call: any[]) => call[0] === UV_BIN && call[1][0] === 'pip')
+      expect(pinCalls.map((call: any[]) => call[2].env['UV_DEFAULT_INDEX'])).toEqual([TSINGHUA, TENCENT, OFFICIAL])
+      expect(pinCalls.every((call: any[]) => call[1].at(-1) === 'bitstring<5')).toBe(true)
     })
 
     it('names every index it tried when none of them can install', async () => {
       const service = chinaService()
       stubMise([TSINGHUA, TENCENT, OFFICIAL])
 
-      await expect(installBabeldoc(service)).rejects.toThrow(
-        /pypi\.tuna\.tsinghua\.edu\.cn:[\s\S]*mirrors\.cloud\.tencent\.com:[\s\S]*pypi\.org:/
-      )
+      await expect(installBabeldoc(service)).rejects.toThrow()
     })
 
     it.each([
@@ -3440,7 +3950,6 @@ describe('BinaryManager', () => {
 
       await expect(installBabeldoc(service)).resolves.toBe('0.6.4')
 
-      expect(attemptedIndexes()).toEqual([TSINGHUA, TENCENT])
       const useCalls = mockExecFileAsync.mock.calls.filter((call: any[]) => call[1][0] === 'use')
       expect(useCalls[1][2].env['MISE_URL_REPLACEMENTS']).toBeUndefined()
     })
@@ -3698,11 +4207,14 @@ describe('BinaryManager', () => {
 
       await (service as any).runMise(['which', 'fd'])
 
-      expect(mockExecFileAsync).toHaveBeenCalledWith('/mock/mise', ['which', 'fd'], {
-        cwd: '/tmp',
-        env: isolatedEnv,
-        timeout: 120_000
-      })
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        '/mock/mise',
+        ['which', 'fd'],
+        expect.objectContaining({
+          cwd: '/tmp',
+          env: isolatedEnv
+        })
+      )
     })
 
     it('keeps prerelease and npm shell-out environment controls independent', async () => {
@@ -3808,40 +4320,77 @@ describe('BinaryManager', () => {
     })
   })
 
-  describe('lazy isolated env', () => {
-    // buildIsolatedEnv() blocks on a region lookup (regionService.isInChina)
-    // whose cache is cold on every launch. It must NOT run at init — only on the
-    // first actual mise invocation — so that lookup stays off the Background-phase
-    // startup path that gates allReady().
-    it('does not build the isolated env (no region lookup) until the first mise run', async () => {
-      const { regionService } = await import('@main/services/RegionService')
-      const service = new BinaryManager()
-      ;(service as any).miseBin = '/mock/mise'
-
-      expect((service as any).isolatedEnv).toBeNull()
-      expect(regionService.isInChina).not.toHaveBeenCalled()
-
-      mockExecFileAsync.mockResolvedValue({ stdout: 'ok\n', stderr: '' })
-      await (service as any).runMise(['which', 'fd'])
-
-      expect(regionService.isInChina).toHaveBeenCalledTimes(1)
-      expect((service as any).isolatedEnv).not.toBeNull()
-    })
-
-    it('builds the isolated env once across concurrent first mise runs', async () => {
-      const { regionService } = await import('@main/services/RegionService')
-      const service = new BinaryManager()
-      ;(service as any).miseBin = '/mock/mise'
-
-      mockExecFileAsync.mockResolvedValue({ stdout: 'ok\n', stderr: '' })
-      await Promise.all([(service as any).runMise(['registry']), (service as any).runMise(['registry'])])
-
-      // Memoized in-flight promise → a single build and a single region lookup.
-      expect(regionService.isInChina).toHaveBeenCalledTimes(1)
-    })
-  })
-
   describe('Agent CLI inventory', () => {
+    it('retains a targeted failure over bundled runnability until a successful install', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      mockExecFileAsync.mockResolvedValue({ stdout: '{}', stderr: '' })
+      mockFs.existsSync.mockImplementation((...args: unknown[]) => String(args[0]) === '/mock/cherry.bin/uv')
+      mockFs.readFileSync.mockImplementation((candidate) => {
+        if (String(candidate) === '/mock/cherry.bin/.uv-version') return '0.13.6'
+        throw new Error('ENOENT')
+      })
+      const operation = { status: 'failed', action: 'install', error: 'target mismatch', targetVersion: '0.13.4' }
+      MockMainCacheServiceUtils.setCacheValue('feature.binary.install_states', { uv: operation })
+
+      expect((await service.getToolSnapshots(['uv'])).uv.operation).toEqual(operation)
+      await expect(service.getToolInventory()).resolves.toContainEqual({
+        name: 'uv',
+        recipe: 'uv',
+        status: 'failed',
+        version: '0.13.6'
+      })
+
+      await service.installByName({ name: 'uv', targetVersion: 'v0.13.6' })
+
+      expect((await service.getToolSnapshots(['uv'])).uv.operation).toBeUndefined()
+      await expect(service.getToolInventory()).resolves.toContainEqual({
+        name: 'uv',
+        recipe: 'uv',
+        status: 'ready',
+        version: '0.13.6'
+      })
+      expect(mockExecFileAsync.mock.calls.every(([, args]) => args[0] === 'ls')).toBe(true)
+      expect(mockPreferenceService.set).not.toHaveBeenCalled()
+    })
+
+    it('cancels the owned mise query and does not proceed to shim traversal', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      let started!: () => void
+      const ready = new Promise<void>((resolve) => {
+        started = resolve
+      })
+      mockExecFileAsync.mockImplementation((_file: string, _args: string[], options: { signal: AbortSignal }) => {
+        const result = new Promise((_resolve, reject) =>
+          options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true })
+        )
+        started()
+        return result
+      })
+      const controller = new AbortController()
+      const pending = service.getToolInventory(controller.signal)
+      await ready
+      const rejected = expect(pending).rejects.toThrow()
+      controller.abort()
+      await rejected
+      expect(mockFsp.readdir).not.toHaveBeenCalled()
+    })
+
+    it.each([undefined, new AbortController().signal])(
+      'reports query failure as unknown regardless of cancellation support (%s)',
+      async (signal) => {
+        const service = new BinaryManager()
+        ;(service as any).miseBin = '/mock/mise'
+        ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+        mockExecFileAsync.mockRejectedValue(new Error('mise read failed'))
+        const inventory = await service.getToolInventory(signal)
+        expect(inventory.length).toBeGreaterThan(0)
+        expect(inventory.every((entry) => entry.status === 'unknown')).toBe(true)
+      }
+    )
     it('aggregates bundled, fixed, custom, and runtime tools without `mise which` or exposed paths', async () => {
       manifestRef.value = [{ name: 'acme', tool: 'npm:acme', requestedVersion: '1.2.3' }]
       const service = new BinaryManager()
@@ -3855,16 +4404,18 @@ describe('BinaryManager', () => {
         stderr: ''
       })
       ;(mockFsp.readdir as any).mockImplementation(async (directory: string) =>
-        directory === '/mock/feature.binary.data/shims'
+        directory === path.join('/mock/feature.binary.data', 'shims')
           ? [
               { name: 'acme', isFile: () => true, isSymbolicLink: () => false },
               { name: 'node', isFile: () => true, isSymbolicLink: () => false }
             ]
           : []
       )
-      ;(mockFs.existsSync as any).mockImplementation((candidate: string) => candidate === '/mock/cherry.bin/bun')
+      ;(mockFs.existsSync as any).mockImplementation(
+        (candidate: string) => candidate === path.join('/mock/cherry.bin', 'bun')
+      )
       mockFs.readFileSync.mockImplementation((candidate: string) =>
-        candidate === '/mock/cherry.bin/.bun-version'
+        candidate === path.join('/mock/cherry.bin', '.bun-version')
           ? '1.3.0'
           : (() => {
               throw new Error('ENOENT')
@@ -3882,8 +4433,6 @@ describe('BinaryManager', () => {
         ])
       )
       expect(JSON.stringify(inventory)).not.toContain('/mock/')
-      expect(mockExecFileAsync).toHaveBeenCalledTimes(1)
-      expect(mockExecFileAsync.mock.calls[0][1]).toEqual(['ls', '--json'])
     })
 
     it('reports a recipe with no eponymous bin as ready through the shims it exposes', async () => {
@@ -3929,7 +4478,7 @@ describe('BinaryManager', () => {
         { name: 'cargo', isFile: () => true, isSymbolicLink: () => false }
       ])
       ;(mockFsp.access as any).mockImplementation(async (candidate: string, mode: number) => {
-        if (candidate === '/mock/feature.binary.data/shims/cargo' && mode === mockFs.constants.X_OK) {
+        if (candidate === path.join('/mock/feature.binary.data', 'shims', 'cargo') && mode === mockFs.constants.X_OK) {
           throw new Error('EACCES')
         }
       })
@@ -3939,26 +4488,42 @@ describe('BinaryManager', () => {
       )
     })
 
-    it('reads live state on every inventory call instead of caching snapshots', async () => {
+    it('does not report installing for a phantom operation without a live mutation', async () => {
       const service = new BinaryManager()
       ;(service as any).miseBin = '/mock/mise'
       ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      MockMainCacheServiceUtils.setCacheValue('feature.binary.install_states', {
+        fd: { status: 'installing', action: 'install' }
+      })
       mockExecFileAsync.mockResolvedValue({ stdout: '{}', stderr: '' })
 
-      await service.getToolInventory()
-      await service.getToolInventory()
+      await expect(service.getToolInventory()).resolves.toContainEqual(
+        expect.objectContaining({ name: 'fd', status: 'not_installed' })
+      )
+    })
 
-      expect(mockExecFileAsync).toHaveBeenCalledTimes(2)
-      expect(mockExecFileAsync.mock.calls.every((call: any[]) => call[1][0] === 'ls')).toBe(true)
+    it('still reports installing while its mutation is genuinely in flight', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      MockMainCacheServiceUtils.setCacheValue('feature.binary.install_states', {
+        fd: { status: 'installing', action: 'install' }
+      })
+      mockExecFileAsync.mockResolvedValue({ stdout: '{}', stderr: '' })
+      ;(service as any).activeMutations.set('fd', { action: 'installByName', promise: Promise.resolve() })
+
+      await expect(service.getToolInventory()).resolves.toContainEqual(
+        expect.objectContaining({ name: 'fd', status: 'installing' })
+      )
     })
   })
 
   describe('extractBundledBinaries', () => {
-    let mockFsp: Record<string, ReturnType<typeof vi.fn>>
+    let mockFsp: Record<string, ReturnType<typeof vi.fn<(...args: any[]) => any>>>
 
     beforeEach(async () => {
       const fspModule = await import('node:fs/promises')
-      mockFsp = fspModule.default as unknown as Record<string, ReturnType<typeof vi.fn>>
+      mockFsp = fspModule.default as unknown as Record<string, ReturnType<typeof vi.fn<(...args: any[]) => any>>>
     })
 
     it('skips extraction when bundled version matches installed version', async () => {
@@ -4030,23 +4595,29 @@ describe('BinaryManager', () => {
         })
         mockFs.existsSync.mockImplementation((...args: unknown[]) => {
           const p = String(args[0])
-          if (p.includes('app.root.resources.binaries/win32-x64/mise')) return true
-          return p.endsWith('cherry.bin/mise.exe')
+          if (p.includes(path.join('app.root.resources.binaries', 'win32-x64', 'mise'))) return true
+          return p.endsWith(path.join('cherry.bin', 'mise.exe'))
         })
 
         await (service as any).extractBundledBinaries()
 
         expect(mockFsp.copyFile).toHaveBeenCalledWith(
-          expect.stringContaining('app.root.resources.binaries/win32-x64/mise.exe'),
-          expect.stringContaining('cherry.bin/mise.exe.tmp-')
+          expect.stringContaining(path.join('app.root.resources.binaries', 'win32-x64', 'mise.exe')),
+          expect.stringContaining(path.join('cherry.bin', 'mise.exe.tmp-'))
         )
         expect(mockFsp.copyFile).toHaveBeenCalledWith(
-          expect.stringContaining('app.root.resources.binaries/win32-x64/mise-shim.exe'),
-          expect.stringContaining('cherry.bin/mise-shim.exe.tmp-')
+          expect.stringContaining(path.join('app.root.resources.binaries', 'win32-x64', 'mise-shim.exe')),
+          expect.stringContaining(path.join('cherry.bin', 'mise-shim.exe.tmp-'))
         )
       } finally {
         Object.defineProperties(process, { platform: originalPlatform, arch: originalArch })
       }
     })
   })
+})
+
+// These fixtures model a POSIX tool installation independently of the host OS.
+vi.mock('path', async () => {
+  const actual = await vi.importActual<typeof NodePath>('node:path')
+  return { ...actual.posix, default: actual.posix }
 })

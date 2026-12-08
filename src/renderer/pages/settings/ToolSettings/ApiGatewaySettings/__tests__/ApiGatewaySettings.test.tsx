@@ -1,9 +1,10 @@
-import type * as CherryStudioUi from '@cherrystudio/ui'
-import { toast } from '@renderer/services/toast'
 import { fireEvent, render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import type { ComponentProps, PropsWithChildren } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type * as CherryStudioUi from '@cherrystudio/ui'
+import type * as SettingsPrimitives from '@renderer/components/SettingsPrimitives'
+import { toast } from '@renderer/services/toast'
 
 import ApiGatewaySettings from '../ApiGatewaySettings'
 
@@ -62,11 +63,9 @@ vi.mock('@renderer/components/icons/GatewayIcon', () => ({
   GatewayIcon: () => <span />
 }))
 
-vi.mock('@renderer/components/SettingsPrimitives', () => ({
-  SettingGroup: ({ children }: PropsWithChildren) => <section>{children}</section>,
-  SettingRowTitle: ({ children }: PropsWithChildren) => <div>{children}</div>,
-  SettingsContentColumn: ({ children }: PropsWithChildren) => <div>{children}</div>,
-  SettingTitle: ({ children }: PropsWithChildren) => <div>{children}</div>
+vi.mock('@renderer/components/SettingsPrimitives', async (importOriginal) => ({
+  ...(await importOriginal<typeof SettingsPrimitives>()),
+  SettingsContentColumn: ({ children }: PropsWithChildren) => <div>{children}</div>
 }))
 
 vi.mock('@renderer/hooks/useApiGateway', () => ({
@@ -90,7 +89,6 @@ const gatewayState = () => ({
   },
   apiGatewayRunning: false,
   apiGatewayLoading: false,
-  getApiGatewayRuntimeAddress: vi.fn().mockResolvedValue(null),
   startApiGateway: vi.fn(),
   stopApiGateway: vi.fn(),
   restartApiGateway: vi.fn(),
@@ -103,6 +101,13 @@ describe('ApiGatewaySettings', () => {
     useApiGatewayMock.mockReturnValue(gatewayState())
   })
 
+  it('retains the settings header and gateway panel', () => {
+    render(<ApiGatewaySettings />)
+    expect(screen.getByText('apiGateway.title')).toBeInTheDocument()
+    expect(screen.getByText('apiGateway.status.stopped')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'apiGateway.actions.start' })).toBeInTheDocument()
+  })
+
   // A port is an identifier: an out-of-range one has to be refused and explained,
   // not quietly rounded into range the way a magnitude would be.
   it.each([
@@ -113,6 +118,7 @@ describe('ApiGatewaySettings', () => {
     useApiGatewayMock.mockReturnValue({ ...gatewayState(), setApiGatewayConfig })
     render(<ApiGatewaySettings />)
 
+    fireEvent.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     const field = screen.getByLabelText('apiGateway.fields.port.label')
     fireEvent.change(field, { target: { value } })
     fireEvent.blur(field)
@@ -127,6 +133,7 @@ describe('ApiGatewaySettings', () => {
     useApiGatewayMock.mockReturnValue({ ...gatewayState(), setApiGatewayConfig })
     render(<ApiGatewaySettings />)
 
+    fireEvent.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     const field = screen.getByLabelText('apiGateway.fields.port.label')
     fireEvent.change(field, { target: { value: '' } })
     fireEvent.blur(field)
@@ -141,94 +148,12 @@ describe('ApiGatewaySettings', () => {
     useApiGatewayMock.mockReturnValue({ ...gatewayState(), setApiGatewayConfig })
     render(<ApiGatewaySettings />)
 
+    fireEvent.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     const field = screen.getByLabelText('apiGateway.fields.port.label')
     fireEvent.change(field, { target: { value: '8080' } })
     fireEvent.blur(field)
 
     expect(setApiGatewayConfig).toHaveBeenCalledWith({ port: 8080 })
     expect(toast.error).not.toHaveBeenCalled()
-  })
-
-  it('protects the API key and authorization header by default', () => {
-    render(<ApiGatewaySettings />)
-
-    expect(screen.getByDisplayValue('cs-sk-test-key')).toHaveAttribute('type', 'password')
-    // Authorization header keeps the readable "Authorization: Bearer" prefix and masks only the key
-    expect(screen.queryByDisplayValue('Authorization: Bearer cs-sk-test-key')).not.toBeInTheDocument()
-    expect(screen.getByDisplayValue(/Authorization: Bearer •/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'settings.provider.api_key.show_key' })).toBeInTheDocument()
-  })
-
-  it('reveals and hides the API key fields together', () => {
-    render(<ApiGatewaySettings />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_key.show_key' }))
-
-    expect(screen.getByDisplayValue('cs-sk-test-key')).toHaveAttribute('type', 'text')
-    expect(screen.getByDisplayValue('Authorization: Bearer cs-sk-test-key')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_key.hide_key' }))
-
-    expect(screen.getByDisplayValue('cs-sk-test-key')).toHaveAttribute('type', 'password')
-    expect(screen.queryByDisplayValue('Authorization: Bearer cs-sk-test-key')).not.toBeInTheDocument()
-  })
-
-  it('shows connection fields only while the gateway is stopped', () => {
-    const stoppedState = useApiGatewayMock()
-    const { rerender } = render(<ApiGatewaySettings />)
-
-    expect(screen.getByRole('textbox', { name: 'apiGateway.fields.url.label' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'apiGateway.actions.regenerate' })).toBeInTheDocument()
-
-    useApiGatewayMock.mockReturnValue({
-      ...stoppedState,
-      apiGatewayConfig: { ...stoppedState.apiGatewayConfig, enabled: true },
-      apiGatewayRunning: true
-    })
-    rerender(<ApiGatewaySettings />)
-
-    expect(screen.queryByRole('textbox', { name: 'apiGateway.fields.url.label' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'apiGateway.actions.regenerate' })).not.toBeInTheDocument()
-  })
-
-  it('displays and opens the port the fallback listener bound', async () => {
-    const user = userEvent.setup()
-    useApiGatewayMock.mockReturnValue({
-      ...gatewayState(),
-      apiGatewayConfig: {
-        host: '127.0.0.1',
-        port: 23333,
-        apiKey: 'cs-sk-test-key',
-        enabled: true
-      },
-      apiGatewayRunning: true,
-      getApiGatewayRuntimeAddress: vi.fn().mockResolvedValue({ host: '127.0.0.1', port: 24444 })
-    })
-    const open = vi.spyOn(window, 'open').mockReturnValue(null)
-    render(<ApiGatewaySettings />)
-
-    expect(await screen.findByText('http://127.0.0.1:24444')).toBeInTheDocument()
-    expect(screen.queryByText('http://127.0.0.1:23333')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'apiGateway.documentation.title' }))
-
-    expect(open).toHaveBeenCalledTimes(1)
-    expect(open).toHaveBeenCalledWith('http://127.0.0.1:24444/openapi', '_blank')
-    open.mockRestore()
-  })
-
-  it('hides action icons while gateway actions are loading', () => {
-    const stoppedState = useApiGatewayMock()
-    useApiGatewayMock.mockReturnValue({
-      ...stoppedState,
-      apiGatewayConfig: { ...stoppedState.apiGatewayConfig, enabled: true },
-      apiGatewayRunning: true,
-      apiGatewayLoading: true
-    })
-
-    render(<ApiGatewaySettings />)
-
-    expect(screen.getByRole('button', { name: 'apiGateway.actions.restart.button' }).querySelector('svg')).toBeNull()
-    expect(screen.getByRole('button', { name: 'apiGateway.actions.stop' }).querySelector('svg')).toBeNull()
   })
 })

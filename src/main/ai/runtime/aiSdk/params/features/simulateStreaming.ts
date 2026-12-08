@@ -1,5 +1,8 @@
-import { definePlugin } from '@cherrystudio/ai-core'
 import { simulateStreamingMiddleware } from 'ai'
+
+import { definePlugin } from '@cherrystudio/ai-core'
+
+import type { RequestFeature } from '../feature'
 
 /**
  * Simulate Streaming Plugin
@@ -16,8 +19,6 @@ const createSimulateStreamingPlugin = () =>
       context.middlewares.push(simulateStreamingMiddleware())
     }
   })
-
-import type { RequestFeature } from '../feature'
 
 /** Wrap non-streaming `generate()` as a single-chunk stream. */
 export const simulateStreamingFeature: RequestFeature = {

@@ -1,9 +1,10 @@
-import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@cherrystudio/ui'
-import { UpdateReviewCard } from '@renderer/components/MiniApp/UpdateReviewCard'
-import type { UpdateDecision, UpdateOffer } from '@renderer/hooks/useMiniAppUpdate'
 import type { FC } from 'react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@cherrystudio/ui'
+import { UpdateReviewCard } from '@renderer/components/MiniApp/UpdateReviewCard'
+import type { UpdateDecision, UpdateOffer } from '@renderer/hooks/useMiniAppUpdate'
 
 /**
  * The one place an available update is reviewed and applied — reached from the tile's
@@ -14,9 +15,10 @@ export const UpdateReviewDialog: FC<{
   name: string
   update: UpdateOffer
   busy: boolean
+  open?: boolean
   onCancel: () => void
   onApply: (decision: UpdateDecision) => void
-}> = ({ name, update, busy, onCancel, onApply }) => {
+}> = ({ name, update, busy, open = true, onCancel, onApply }) => {
   const { t } = useTranslation()
   // Offered optional leaves start on; only the exceptions are tracked.
   const [declined, setDeclined] = useState<ReadonlySet<string>>(new Set())
@@ -30,7 +32,7 @@ export const UpdateReviewDialog: FC<{
   const needsConsent = update.status === 'needs-consent'
   return (
     <Dialog
-      open
+      open={open}
       onOpenChange={(open) => {
         if (!open) onCancel()
       }}>

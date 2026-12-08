@@ -4,7 +4,7 @@
  * A warm-pooled query bakes its `canUseTool` + hooks at prewarm time, and the warm pool strips
  * closures from its signature — so those callbacks must resolve the CURRENT session state by id at
  * fire-time, never capture a per-build instance. This service owns that state: the approval-emitter
- * and steer holders a live connection binds, the shared tool-policy snapshot a mid-session agent
+ * holder a live connection binds, the shared tool-policy snapshot a mid-session agent
  * update refreshes in place, and the MCP catalog subscription that keeps snapshot + tool-card
  * metadata in sync with a live `tools/list_changed`.
  *
@@ -30,7 +30,7 @@ import {
   normalizeBashCommand
 } from './bashNoProgress'
 import { buildMcpToolMetadata } from './mcpCatalog'
-import type { McpToolDisplayMetadata, SteerHolder, ToolApprovalEmitterHolder } from './types'
+import type { McpToolDisplayMetadata, ToolApprovalEmitterHolder } from './types'
 
 const logger = loggerService.withContext('ClaudeCodeSessionStateService')
 
@@ -48,10 +48,10 @@ interface McpSessionCatalogState {
 @ServicePhase(Phase.WhenReady)
 export class ClaudeCodeSessionStateService extends BaseService {
   private readonly toolApprovalEmitters = new Map<string, ToolApprovalEmitterHolder>()
-  private readonly steerHolders = new Map<string, SteerHolder>()
   private readonly toolPolicySnapshots = new Map<string, ToolPolicySnapshot>()
   private readonly mcpSessionCatalogStates = new Map<string, McpSessionCatalogState>()
   private readonly bashOutcomes = new Map<string, BashOutcome[]>()
+  private readonly bashRewriteOrigins = new Map<string, Map<string, string>>()
 
   getToolApprovalEmitterHolder(sessionId: string): ToolApprovalEmitterHolder {
     let holder = this.toolApprovalEmitters.get(sessionId)
@@ -81,22 +81,6 @@ export class ClaudeCodeSessionStateService extends BaseService {
    */
   peekToolApprovalEmitter(sessionId: string): ToolApprovalEmitterHolder | undefined {
     return this.toolApprovalEmitters.get(sessionId)
-  }
-
-  getSteerHolder(sessionId: string): SteerHolder {
-    let holder = this.steerHolders.get(sessionId)
-    if (!holder) {
-      const nextHolder: SteerHolder = {
-        pending: [],
-        dispose: () => {
-          nextHolder.pending = []
-          if (this.steerHolders.get(sessionId) === nextHolder) this.steerHolders.delete(sessionId)
-        }
-      }
-      holder = nextHolder
-      this.steerHolders.set(sessionId, holder)
-    }
-    return holder
   }
 
   async ensureToolPolicySnapshot(
@@ -161,12 +145,36 @@ export class ClaudeCodeSessionStateService extends BaseService {
     this.bashOutcomes.delete(this.bashScopeKey(sessionId, agentId))
   }
 
+  /**
+   * An rtk-rewritten Bash call reaches PostToolUse carrying the rewritten command while the guard
+   * evaluated the original. Keyed by tool_use_id so the recorder files the outcome under the
+   * command the guard will see on the next retry.
+   */
+  recordBashRewriteOrigin(sessionId: string, toolUseId: string, originalCommand: string): void {
+    let origins = this.bashRewriteOrigins.get(sessionId)
+    if (!origins) {
+      origins = new Map()
+      this.bashRewriteOrigins.set(sessionId, origins)
+    }
+    origins.set(toolUseId, originalCommand)
+  }
+
+  takeBashRewriteOrigin(sessionId: string, toolUseId: string): string | undefined {
+    const origins = this.bashRewriteOrigins.get(sessionId)
+    if (!origins) return undefined
+    const original = origins.get(toolUseId)
+    origins.delete(toolUseId)
+    if (origins.size === 0) this.bashRewriteOrigins.delete(sessionId)
+    return original
+  }
+
   disposeToolPolicySnapshot(sessionId: string): void {
     this.toolPolicySnapshots.delete(sessionId)
     // Subagent scopes key as `${sessionId} ${agentId}` — sweep them with the parent.
     for (const key of [...this.bashOutcomes.keys()]) {
       if (key === sessionId || key.startsWith(`${sessionId} `)) this.bashOutcomes.delete(key)
     }
+    this.bashRewriteOrigins.delete(sessionId)
     this.mcpSessionCatalogStates.get(sessionId)?.subscription?.dispose()
     this.mcpSessionCatalogStates.delete(sessionId)
   }
@@ -239,10 +247,9 @@ export class ClaudeCodeSessionStateService extends BaseService {
   private disposeAllSessionState(): void {
     for (const holder of [...this.toolApprovalEmitters.values()]) holder.dispose?.()
     this.toolApprovalEmitters.clear()
-    for (const holder of [...this.steerHolders.values()]) holder.dispose()
-    this.steerHolders.clear()
     this.toolPolicySnapshots.clear()
     this.bashOutcomes.clear()
+    this.bashRewriteOrigins.clear()
     for (const state of [...this.mcpSessionCatalogStates.values()]) state.subscription?.dispose()
     this.mcpSessionCatalogStates.clear()
   }

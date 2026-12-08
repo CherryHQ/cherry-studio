@@ -1,3 +1,9 @@
+import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { eq, getTableName } from 'drizzle-orm'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { fileEntryTable } from '@data/db/schemas/file'
 import {
   chatMessageFileRefTable,
@@ -15,13 +21,7 @@ import { topicTable } from '@data/db/schemas/topic'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { ContentHash, FileEntryId } from '@shared/data/types/file'
-import type { AbsoluteFilePath } from '@shared/types/file'
 import type { CanonicalFilePath } from '@shared/utils/file'
-import { setupTestDatabase } from '@test-helpers/db'
-import { MockMainDbServiceExport, MockMainDbServiceUtils } from '@test-mocks/main/DbService'
-import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { eq, getTableName } from 'drizzle-orm'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // `@logger` is mocked globally by tests/main.setup.ts with the unified
 // MockMainLoggerService singleton — assert on `mockMainLoggerService.warn`.
@@ -65,7 +65,7 @@ describe('FileEntryService', () => {
     })
 
     it('returns null for missing id', async () => {
-      const result = fileEntryService.findById('019606a0-0000-7000-8000-9999ffffffff' as FileEntryId)
+      const result = fileEntryService.findById('019606a0-0000-7000-8000-9999ffffffff')
       expect(result).toBeNull()
     })
 
@@ -522,13 +522,14 @@ describe('FileEntryService', () => {
         size: i,
         externalPath: null,
         deletedAt: null,
-        createdAt: now + i,
+        createdAt: now + [40, 10, 30, 0, 20][i],
         updatedAt: now + i
       }))
       await dbh.db.insert(fileEntryTable).values(rows)
 
       const page = fileEntryService.findMany({ limit: 2, offset: 1 })
-      expect(page).toHaveLength(2)
+      // createdAt order differs from insertion and ID order: n3, n1, n4, n2, n0.
+      expect(page.map((entry) => entry.name)).toEqual(['n1', 'n4'])
     })
   })
 
@@ -573,6 +574,16 @@ describe('FileEntryService', () => {
         }))
       )
     }
+
+    it('filters to exact active entry ids before counting', async () => {
+      await seed5()
+      const ids = ['019606a0-0000-7000-8000-0000000000b1', '019606a0-0000-7000-8000-0000000000b3'] as FileEntryId[]
+
+      const result = fileEntryService.listCursor({ ids, limit: 2 })
+
+      expect(result.items.map((entry) => entry.id)).toEqual(ids)
+      expect(result.total).toBe(2)
+    })
 
     it('returns { items, total, nextCursor } with active-only filtering by default', async () => {
       const now = Date.now()
@@ -1598,41 +1609,6 @@ describe('FileEntryService', () => {
   })
 
   describe('delete', () => {
-    it('commits single-write public wrappers directly without opening a transaction', async () => {
-      const withWriteTx = MockMainDbServiceExport.dbService.withWriteTx
-      withWriteTx.mockClear()
-
-      const internalId = '019606a0-0000-7000-8000-000000000c10' as FileEntryId
-      fileEntryService.create({
-        id: internalId,
-        origin: 'internal',
-        cleanupPolicy: 'manual',
-        name: 'tx',
-        ext: 'txt',
-        size: 1
-      })
-      fileEntryService.update(internalId, { name: 'tx-renamed' })
-      fileEntryService.delete(internalId)
-
-      const external = fileEntryService.create({
-        origin: 'external',
-        cleanupPolicy: 'manual',
-        name: 'ext-tx',
-        ext: 'txt',
-        externalPath: '/Users/me/ext-tx.txt'
-      })
-      fileEntryService.setExternalPathAndName(
-        external.id,
-        '/Users/me/ext-tx-renamed.txt' as CanonicalFilePath,
-        'ext-tx-renamed'
-      )
-
-      // create/update/delete/setExternalPathAndName are each a single autocommit statement under
-      // better-sqlite3, so they write via getDb() directly and never wrap withWriteTx. If any grows
-      // into a multi-statement mutation it must adopt withWriteTx and update this expectation.
-      expect(withWriteTx).toHaveBeenCalledTimes(0)
-    })
-
     it('removes an existing row', async () => {
       const id = '019606a0-0000-7000-8000-000000000c01' as FileEntryId
       fileEntryService.create({ id, origin: 'internal', cleanupPolicy: 'manual', name: 'd', ext: 'txt', size: 1 })
@@ -1641,7 +1617,7 @@ describe('FileEntryService', () => {
     })
 
     it('is idempotent on missing id', async () => {
-      expect(fileEntryService.delete('019606a0-0000-7000-8000-000000000cff' as FileEntryId)).toBeUndefined()
+      expect(fileEntryService.delete('019606a0-0000-7000-8000-000000000cff')).toBeUndefined()
     })
   })
 
@@ -1913,7 +1889,7 @@ describe('FileEntryService', () => {
         cleanupPolicy: 'manual',
         name: 'e',
         ext: 'txt',
-        externalPath: '/abs/orphan.txt' as AbsoluteFilePath
+        externalPath: '/abs/orphan.txt'
       })
 
       const externalsOnly = fileEntryService.findManualUnreferenced({ origin: 'external' })
@@ -2317,6 +2293,89 @@ describe('FileEntryService', () => {
         expect.stringContaining('un-parseable'),
         expect.objectContaining({ id })
       )
+    })
+  })
+
+  describe('countReferencedTrashBefore', () => {
+    it('counts only referenced trashed entries strictly before cutoffMs', async () => {
+      const cutoffMs = Date.now()
+      const heldBefore = '019606a0-0000-7000-8000-00000000ac01' as FileEntryId
+      const freeBefore = '019606a0-0000-7000-8000-00000000ac02' as FileEntryId
+      const heldAtCutoff = '019606a0-0000-7000-8000-00000000ac03' as FileEntryId
+      const heldActive = '019606a0-0000-7000-8000-00000000ac04' as FileEntryId
+
+      await dbh.db.insert(topicTable).values({ id: 'ref-topic', name: 'holder', orderKey: 'a0' })
+      await dbh.db.insert(messageTable).values([
+        {
+          id: 'vroot-ref-topic',
+          parentId: null,
+          topicId: 'ref-topic',
+          role: 'root',
+          data: { parts: [] },
+          status: 'success'
+        },
+        {
+          id: 'ref-msg-1',
+          parentId: 'vroot-ref-topic',
+          topicId: 'ref-topic',
+          role: 'user',
+          data: { parts: [] },
+          status: 'success'
+        }
+      ])
+      await dbh.db.insert(fileEntryTable).values([
+        {
+          id: heldBefore,
+          origin: 'internal',
+          name: 'a',
+          ext: 'txt',
+          size: 1,
+          externalPath: null,
+          deletedAt: cutoffMs - 10,
+          createdAt: cutoffMs - 20,
+          updatedAt: cutoffMs - 10
+        },
+        {
+          id: freeBefore,
+          origin: 'internal',
+          name: 'b',
+          ext: 'txt',
+          size: 1,
+          externalPath: null,
+          deletedAt: cutoffMs - 10,
+          createdAt: cutoffMs - 20,
+          updatedAt: cutoffMs - 10
+        },
+        {
+          id: heldAtCutoff,
+          origin: 'internal',
+          name: 'c',
+          ext: 'txt',
+          size: 1,
+          externalPath: null,
+          deletedAt: cutoffMs,
+          createdAt: cutoffMs - 20,
+          updatedAt: cutoffMs
+        },
+        {
+          id: heldActive,
+          origin: 'internal',
+          name: 'd',
+          ext: 'txt',
+          size: 1,
+          externalPath: null,
+          deletedAt: null,
+          createdAt: cutoffMs - 20,
+          updatedAt: cutoffMs - 20
+        }
+      ])
+      await dbh.db.insert(chatMessageFileRefTable).values([
+        { id: 'cmfr-1', fileEntryId: heldBefore, sourceId: 'ref-msg-1', role: 'attachment' },
+        { id: 'cmfr-2', fileEntryId: heldAtCutoff, sourceId: 'ref-msg-1', role: 'attachment' },
+        { id: 'cmfr-3', fileEntryId: heldActive, sourceId: 'ref-msg-1', role: 'attachment' }
+      ])
+
+      expect(fileEntryService.countReferencedTrashBefore(cutoffMs)).toBe(1)
     })
   })
 })

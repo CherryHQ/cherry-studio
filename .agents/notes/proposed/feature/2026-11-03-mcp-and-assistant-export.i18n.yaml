@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-03-mcp-and-assistant-export.md
+2026-11-03-mcp-and-assistant-export.md: 8f5636b2a479ff9b14b4a26496f11b2731484e7b
+2026-11-03-mcp-and-assistant-export.zh.md: 1264f461cf45dda71c9751a59368b2ac8a557445

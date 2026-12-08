@@ -1,7 +1,9 @@
-import type { AbsoluteFilePath } from '@shared/types/file'
 import { createContext, use } from 'react'
 
-export type FilePreviewFileOpener = (filePath: AbsoluteFilePath) => void | Promise<void>
+import type { FileLocation } from '@renderer/types/fileLocation'
+import type { AbsoluteFilePath } from '@shared/types/file'
+
+export type FilePreviewFileOpener = (filePath: AbsoluteFilePath, location?: FileLocation) => void | Promise<void>
 
 export interface FilePreviewNavigation {
   workspacePath: AbsoluteFilePath

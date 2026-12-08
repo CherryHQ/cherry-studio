@@ -1,7 +1,11 @@
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { markdownToPlainText } from '@renderer/utils/markdown'
-import { getComposerTextFromMessage } from '@renderer/utils/message/composerTokens'
+import { readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message/composerFileTokenSource'
+import { getComposerTextFromMessage, getComposerTokenClipboardText } from '@renderer/utils/message/composerTokens'
 import { getNamingTextContent, getToolCitationExport } from '@renderer/utils/message/find'
+import type { ComposerMessageToken } from '@shared/data/types/uiParts'
+import { readCherryMeta } from '@shared/data/types/uiParts'
+import { tryFileUrlToPath } from '@shared/utils/file'
 
 /**
  * 从消息内容中提取标题，限制长度并处理换行和标点符号。用于导出功能。
@@ -39,9 +43,13 @@ export function getTitleFromString(str: string, length: number = 80): string {
  * @param mode 处理模式：'remove' 移除引用，'normalize' 标准化为Markdown格式
  * @returns 处理后的文本
  */
-export const processCitations = (content: string, mode: 'remove' | 'normalize' = 'remove'): string => {
+export const processCitations = (
+  content: string,
+  mode: 'remove' | 'normalize' = 'remove',
+  formatFootnoteLabel: (num: string) => string = (num) => num
+): string => {
   // 使用正则表达式匹配Markdown代码块
-  const codeBlockRegex = /(```[a-zA-Z]*\n[\s\S]*?\n```)/g
+  const codeBlockRegex = /(```[\w+#.-]*[ \t]*\r?\n[\s\S]*?\r?\n```)/g
   const parts = content.split(codeBlockRegex)
 
   const processedParts = parts.map((part, index) => {
@@ -50,7 +58,13 @@ export const processCitations = (content: string, mode: 'remove' | 'normalize' =
       return part
     }
 
-    let result = part
+    const inlineCode: string[] = []
+    let sentinel = '\uE000'
+    while (part.includes(sentinel)) sentinel += '\uE000'
+    let result = part.replace(/(`+)[^\r\n]+?\1/g, (match) => {
+      inlineCode.push(match)
+      return `${sentinel}${inlineCode.length - 1}${sentinel}`
+    })
 
     if (mode === 'remove') {
       // 移除各种形式的引用标记
@@ -63,13 +77,13 @@ export const processCitations = (content: string, mode: 'remove' | 'normalize' =
       // 标准化引用格式为Markdown脚注格式
       result = result
         // 将 [<sup data-citation='...'>数字</sup>](链接) 转换为 [^数字]
-        .replace(/\[<sup[^>]*data-citation[^>]*>(\d+)<\/sup>\]\([^)]*\)/g, '[^$1]')
+        .replace(/\[<sup[^>]*data-citation[^>]*>(\d+)<\/sup>\]\([^)]*\)/g, (_, num) => `[^${formatFootnoteLabel(num)}]`)
         // 将 [<sup>数字</sup>](链接) 转换为 [^数字]
-        .replace(/\[<sup[^>]*>(\d+)<\/sup>\]\([^)]*\)/g, '[^$1]')
+        .replace(/\[<sup[^>]*>(\d+)<\/sup>\]\([^)]*\)/g, (_, num) => `[^${formatFootnoteLabel(num)}]`)
         // 将独立的 <sup data-citation='...'>数字</sup> 转换为 [^数字]
-        .replace(/<sup[^>]*data-citation[^>]*>(\d+)<\/sup>/g, '[^$1]')
+        .replace(/<sup[^>]*data-citation[^>]*>(\d+)<\/sup>/g, (_, num) => `[^${formatFootnoteLabel(num)}]`)
         // 将 [数字] 转换为 [^数字]（但要小心不要转换其他方括号内容）
-        .replace(/\[(\d+)\](?!\()/g, '[^$1]')
+        .replace(/\[(\d+)\](?!\()/g, (_, num) => `[^${formatFootnoteLabel(num)}]`)
     }
 
     // 按行处理，保留Markdown结构
@@ -83,17 +97,72 @@ export const processCitations = (content: string, mode: 'remove' | 'normalize' =
       return line.replace(/[ ]+/g, ' ').trim()
     })
 
-    return processedLines.join('\n')
+    const restored = processedLines.join('\n')
+    if (inlineCode.length === 0) return restored
+    return restored.replace(new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g'), (_, idx) => inlineCode[Number(idx)])
   })
 
   return processedParts.join('').trim()
 }
 
-const formatMessageAsPlainText = (message: ExportableMessage): string => {
+/**
+ * Reads each pasted-text file part's stored content, keyed by `fileTokenSourceId`, so
+ * copy reproduces the pasted text. An unreadable file, or a URL that is not a file path,
+ * falls back to the token label.
+ * Distinct source IDs are read concurrently; duplicate IDs retry later paths until one succeeds.
+ */
+async function readPastedTextFileContents(messages: readonly ExportableMessage[]): Promise<Map<string, string>> {
+  const candidatesBySourceId = new Map<string, string[]>()
+  for (const message of messages) {
+    for (const part of message.parts ?? []) {
+      if (part.type !== 'file') continue
+      const meta = readCherryMeta(part)
+      if (meta?.composerFileKind !== 'pasted-text' || !meta.fileTokenSourceId) continue
+      const path = part.url ? tryFileUrlToPath(part.url) : undefined
+      if (path === undefined) continue
+      const existing = candidatesBySourceId.get(meta.fileTokenSourceId)
+      if (existing) existing.push(path)
+      else candidatesBySourceId.set(meta.fileTokenSourceId, [path])
+    }
+  }
+
+  const contents = new Map<string, string>()
+  await Promise.all(
+    [...candidatesBySourceId].map(async ([sourceId, paths]) => {
+      for (const path of paths) {
+        try {
+          contents.set(sourceId, await window.api.fs.readText(path))
+          return
+        } catch {
+          // Leave the token's display label as the copy output for this file.
+        }
+      }
+    })
+  )
+  return contents
+}
+
+function createPastedTextTokenTextResolver(
+  contents: ReadonlyMap<string, string>
+): (token: ComposerMessageToken, index: number) => string {
+  return (token) => {
+    if (token.kind === 'file') {
+      const sourceId = readComposerFileTokenSourceIdFromTokenId(token.id)
+      const content = sourceId ? contents.get(sourceId) : undefined
+      if (content !== undefined) return content
+    }
+    return getComposerTokenClipboardText(token)
+  }
+}
+
+const formatMessageAsPlainText = (
+  message: ExportableMessage,
+  getTokenText?: (token: ComposerMessageToken, index: number) => string
+): string => {
   // Assistant/agent rows lead with the frozen producing author (survives rename/delete), like the header.
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
   const roleText = message.role === 'user' ? 'User:' : `${author?.name ?? 'Assistant'}:`
-  const plainTextContent = markdownToPlainText(copyableTextContent(message)).trim()
+  const plainTextContent = markdownToPlainText(copyableTextContent(message, getTokenText)).trim()
   return `${roleText}\n${plainTextContent}`
 }
 
@@ -106,15 +175,21 @@ const formatMessageAsPlainText = (message: ExportableMessage): string => {
  * runs: left in, `remove-markdown` mangles a chain of them down to a bare
  * `cite:<id>` and the internal id ends up on the clipboard.
  */
-const copyableTextContent = (message: ExportableMessage): string => {
-  const content = getComposerTextFromMessage(message, getNamingTextContent(message))
+const copyableTextContent = (
+  message: ExportableMessage,
+  getTokenText?: (token: ComposerMessageToken, index: number) => string
+): string => {
+  const content = getComposerTextFromMessage(message, getNamingTextContent(message), getTokenText)
   return getToolCitationExport(message, content).content
 }
 
-export const messageToPlainText = (message: ExportableMessage): string => {
-  return markdownToPlainText(copyableTextContent(message)).trim()
+export const messageToPlainText = async (message: ExportableMessage): Promise<string> => {
+  const contents = await readPastedTextFileContents([message])
+  return markdownToPlainText(copyableTextContent(message, createPastedTextTokenTextResolver(contents))).trim()
 }
 
-export const messagesToPlainText = (messages: ExportableMessage[]): string => {
-  return messages.map(formatMessageAsPlainText).join('\n\n')
+export const messagesToPlainText = async (messages: ExportableMessage[]): Promise<string> => {
+  const contents = await readPastedTextFileContents(messages)
+  const getTokenText = createPastedTextTokenTextResolver(contents)
+  return messages.map((message) => formatMessageAsPlainText(message, getTokenText)).join('\n\n')
 }

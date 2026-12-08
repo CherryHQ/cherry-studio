@@ -1,3 +1,25 @@
+import { Icon } from '@iconify/react'
+import { useNavigate } from '@tanstack/react-router'
+import {
+  ArrowBigUp,
+  ChevronDown,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Terminal,
+  Trash2,
+  TriangleAlert
+} from 'lucide-react'
+import type { FC } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Badge,
   Button,
@@ -9,6 +31,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Field,
   FieldDescription,
   FieldLabel,
@@ -16,11 +42,9 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
-  InputGroupInput,
-  SelectDropdown
+  InputGroupInput
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
-import { Icon } from '@iconify/react'
 import { loggerService } from '@logger'
 import babeldocIcon from '@renderer/assets/images/dependencies/babeldoc.png'
 import {
@@ -29,10 +53,13 @@ import {
   BinaryInstallingHint,
   type BinaryOperationError
 } from '@renderer/components/BinaryInstallErrorDialog'
+import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { openExternalWebsite } from '@renderer/services/website'
 import { interpretBinarySnapshot } from '@renderer/utils/binarySnapshot'
 import { formatErrorMessage } from '@renderer/utils/error'
+import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
 import type { BinaryInstallSettings, CustomToolDefinition } from '@shared/data/preference/preferenceTypes'
 import {
@@ -50,27 +77,9 @@ import type {
   BinaryAvailability,
   BinaryOperation,
   BinaryRemoveResult,
+  BinaryToolInstalledSizes,
   BinaryToolSnapshot
 } from '@shared/types/binary'
-import { useNavigate } from '@tanstack/react-router'
-import {
-  ArrowBigUp,
-  Download,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  FolderOpen,
-  Loader2,
-  Plus,
-  RefreshCw,
-  Settings2,
-  Terminal,
-  Trash2,
-  TriangleAlert
-} from 'lucide-react'
-import type { FC } from 'react'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import {
   GITHUB_MIRROR_PRESETS,
@@ -119,6 +128,8 @@ interface EnvironmentDependenciesProps {
 
 const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = false }) => {
   const [snapshots, setSnapshots] = useState<Record<string, BinaryToolSnapshot>>({})
+  const [installedSizes, setInstalledSizes] = useState<BinaryToolInstalledSizes>({})
+  const [sizeSnapshotGeneration, setSizeSnapshotGeneration] = useState(-1)
   const [resolutionsReady, setResolutionsReady] = useState(false)
   const [latestVersions, setLatestVersions] = useState<Record<string, string> | null>(null)
   const [checkingUpdates, setCheckingUpdates] = useState(false)
@@ -145,6 +156,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
   const mountedRef = useRef(true)
   const resolutionRequestIdRef = useRef(0)
   const latestRequestIdRef = useRef(0)
+  const sizeGenerationRef = useRef(0)
 
   useEffect(() => {
     mountedRef.current = true
@@ -153,18 +165,30 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
     }
   }, [])
 
-  const refreshState = useCallback(async () => {
+  const refreshState = useCallback(async (propagateError = false): Promise<boolean> => {
     const requestId = ++resolutionRequestIdRef.current
+    const sizeGeneration = ++sizeGenerationRef.current
+    setInstalledSizes({})
     try {
       const nextSnapshots = await ipcApi.request(
         'binary.get_tool_snapshots',
         PRESETS_BINARY_TOOLS.map((tool) => tool.name)
       )
-      if (!mountedRef.current || requestId !== resolutionRequestIdRef.current) return
+      if (!mountedRef.current || requestId !== resolutionRequestIdRef.current) return false
       setSnapshots(nextSnapshots)
       setResolutionsReady(true)
+      setSizeSnapshotGeneration(sizeGeneration)
+      const queryFailure = Object.values(nextSnapshots).find(
+        (snapshot) => snapshot.application?.status === 'unknown' && snapshot.application.reason === 'query_failed'
+      )?.application
+      if (propagateError && queryFailure?.status === 'unknown') {
+        throw new Error(queryFailure.message ?? queryFailure.reason)
+      }
+      return true
     } catch (error) {
       logger.error('Failed to refresh binary state', error as Error)
+      if (propagateError) throw error
+      return false
     }
   }, [])
 
@@ -173,23 +197,30 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
       const requestId = ++latestRequestIdRef.current
       setCheckingUpdates(true)
       try {
-        const versions = await ipcApi.request('binary.get_latest_versions', force)
+        const [versionsResult, stateResult] = await Promise.allSettled([
+          ipcApi.request('binary.get_latest_versions', force),
+          force ? refreshState(true) : Promise.resolve(true)
+        ])
+        if (versionsResult.status === 'rejected') throw versionsResult.reason
+        if (stateResult.status === 'rejected') throw stateResult.reason
         if (mountedRef.current && requestId === latestRequestIdRef.current) {
-          setLatestVersions(versions)
+          setLatestVersions(versionsResult.value)
           // Only the manual refresh (force) gets a toast — the background check on
           // mount must stay silent.
-          if (force) toast.success(t('settings.dependencies.updateCheckSuccess'))
+          if (force && stateResult.value) toast.success(t('settings.dependencies.updateCheckSuccess'))
         }
-        return versions
+        return versionsResult.value
       } catch (error) {
         logger.error('Failed to fetch latest versions', error as Error)
-        if (force) toast.error(`${t('settings.dependencies.updateCheckFailed')}: ${formatErrorMessage(error)}`)
+        if (force && mountedRef.current && requestId === latestRequestIdRef.current) {
+          toast.error(`${t('settings.dependencies.updateCheckFailed')}: ${formatErrorMessage(error)}`)
+        }
         return null
       } finally {
         if (mountedRef.current && requestId === latestRequestIdRef.current) setCheckingUpdates(false)
       }
     },
-    [t]
+    [refreshState, t]
   )
 
   useEffect(() => {
@@ -204,7 +235,9 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
   }, [fetchLatestVersions, mini])
 
   useIpcOn('binary.availability_changed', () => {
+    latestRequestIdRef.current++
     setLatestVersions(null)
+    setCheckingUpdates(false)
     void refreshState()
   })
 
@@ -311,9 +344,27 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
 
   // One unified inventory: presets first, then the user's custom tools (Code CLIs
   // stay on their dedicated page).
-  const presetNames = new Set(PRESETS_BINARY_TOOLS.map((tool) => tool.name))
-  const extraTools = inventorySnapshots.filter((snapshot) => !presetNames.has(snapshot.name))
-  const totalCount = PRESETS_BINARY_TOOLS.length + extraTools.length
+  const extraTools = useMemo(
+    () => inventorySnapshots.filter((snapshot) => !PRESETS_BINARY_TOOLS.some((tool) => tool.name === snapshot.name)),
+    [inventorySnapshots]
+  )
+  useEffect(() => {
+    if (mini || sizeSnapshotGeneration !== sizeGenerationRef.current) return
+    let active = true
+    const generation = sizeSnapshotGeneration
+    const names = [
+      ...new Set([...PRESETS_BINARY_TOOLS.map((tool) => tool.name), ...extraTools.map((tool) => tool.name)])
+    ]
+    void ipcApi.request('binary.get_tool_installed_sizes', names).then(
+      (sizes) => {
+        if (active && mountedRef.current && generation === sizeGenerationRef.current) setInstalledSizes(sizes)
+      },
+      () => undefined
+    )
+    return () => {
+      active = false
+    }
+  }, [extraTools, mini, sizeSnapshotGeneration])
 
   if (mini) {
     if (!resolutionsReady) {
@@ -339,42 +390,42 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
   }
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="min-w-0">
-        <div className="flex min-w-0 items-center gap-2">
-          <h1 className="font-semibold text-[15px] text-foreground leading-6">{t('settings.dependencies.title')}</h1>
-          <span className="text-foreground-tertiary text-xs">{totalCount}</span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground hover:text-foreground"
-            onClick={() => void fetchLatestVersions(true)}
-            disabled={checkingUpdates}
-            aria-label={t('settings.dependencies.checkUpdates')}
-            title={t('settings.dependencies.checkUpdates')}>
-            {checkingUpdates ? (
-              <Loader2 className="size-3 motion-safe:animate-spin" />
-            ) : (
-              <RefreshCw className="size-3" />
-            )}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground hover:text-foreground"
-            onClick={() => setShowInstallSettings(true)}
-            aria-label={t('settings.dependencies.installSettings.title')}
-            title={t('settings.dependencies.installSettings.title')}>
-            <Settings2 className="size-3" />
-          </Button>
-          <Button className="ml-auto" onClick={() => setShowAddDialog(true)}>
-            <Plus size={16} />
-            {t('settings.dependencies.addTool')}
-          </Button>
-        </div>
-        <p className="mt-1 text-muted-foreground text-xs leading-5">{t('settings.dependencies.description')}</p>
-      </div>
-
+    <div className="min-w-0">
+      <SettingsPageHeader
+        title={t('settings.dependencies.title')}
+        description={t('settings.dependencies.description')}
+        action={
+          <>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground hover:text-foreground"
+              onClick={() => void fetchLatestVersions(true)}
+              disabled={checkingUpdates}
+              aria-label={t('settings.dependencies.checkUpdates')}
+              title={t('settings.dependencies.checkUpdates')}>
+              {checkingUpdates ? (
+                <Loader2 className="size-3 motion-safe:animate-spin" />
+              ) : (
+                <RefreshCw className="size-3" />
+              )}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground hover:text-foreground"
+              onClick={() => setShowInstallSettings(true)}
+              aria-label={t('settings.dependencies.installSettings.title')}
+              title={t('settings.dependencies.installSettings.title')}>
+              <Settings2 className="size-3" />
+            </Button>
+            <Button onClick={() => setShowAddDialog(true)}>
+              <Plus size={16} />
+              {t('settings.dependencies.addTool')}
+            </Button>
+          </>
+        }
+      />
       <div role="list" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {PRESETS_BINARY_TOOLS.map((tool) => {
           const snapshot = snapshots[tool.name]
@@ -389,6 +440,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
               systemPath={view.systemPath}
               installedVersion={view.installedVersion}
               latestVersion={view.hasUpdate ? latestVersion : undefined}
+              sizeBytes={mini ? undefined : installedSizes[tool.name]}
               operation={snapshot?.operation}
               onShowError={(message) =>
                 setInstallError({
@@ -431,6 +483,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
               systemPath={view.systemPath}
               installedVersion={view.installedVersion}
               latestVersion={view.hasUpdate ? latestVersion : undefined}
+              sizeBytes={mini ? undefined : installedSizes[snapshot.name]}
               operation={snapshot.operation}
               onShowError={(message) =>
                 setInstallError({
@@ -452,12 +505,9 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
           )
         })}
       </div>
-
       <AddToolDialog open={showAddDialog} onOpenChange={setShowAddDialog} onAdd={handleAddCustomTool} />
       <InstallSettingsDialog open={showInstallSettings} onOpenChange={setShowInstallSettings} />
-
       <BinaryInstallErrorDialog error={installError} onOpenChange={(open) => !open && setInstallError(null)} />
-
       <ConfirmDialog
         open={!!deleteTarget}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
@@ -481,7 +531,6 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
           if (deleteTarget) await handleRemoveTool({ name: deleteTarget.name, custom: deleteTarget.custom })
         }}
       />
-
       <ConfirmDialog
         open={!!definitionFallback}
         onOpenChange={(open) => !open && setDefinitionFallback(null)}
@@ -506,6 +555,24 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
   )
 }
 
+const toolDescriptionKeys = new Map([
+  ['babeldoc-stream', 'settings.dependencies.tools.babeldoc-stream'],
+  ['bun', 'settings.dependencies.tools.bun'],
+  ['claude', 'settings.dependencies.tools.claude'],
+  ['codex', 'settings.dependencies.tools.codex'],
+  ['fd', 'settings.dependencies.tools.fd'],
+  ['gh', 'settings.dependencies.tools.gh'],
+  ['hermes', 'settings.dependencies.tools.hermes'],
+  ['lark-cli', 'settings.dependencies.tools.lark-cli'],
+  ['ntn', 'settings.dependencies.tools.ntn'],
+  ['openclaw', 'settings.dependencies.tools.openclaw'],
+  ['opencode', 'settings.dependencies.tools.opencode'],
+  ['pi', 'settings.dependencies.tools.pi'],
+  ['rg', 'settings.dependencies.tools.rg'],
+  ['rtk', 'settings.dependencies.tools.rtk'],
+  ['uv', 'settings.dependencies.tools.uv']
+])
+
 const BinaryToolPresetCard: FC<{
   tool: BinaryToolPreset
   source: ToolSource
@@ -513,6 +580,7 @@ const BinaryToolPresetCard: FC<{
   systemPath?: string
   installedVersion?: string
   latestVersion?: string
+  sizeBytes?: number | null
   operation?: BinaryOperation
   onShowError: (message: string) => void
   onInstall: () => void
@@ -526,6 +594,7 @@ const BinaryToolPresetCard: FC<{
   systemPath,
   installedVersion,
   latestVersion,
+  sizeBytes,
   operation,
   onShowError,
   onInstall,
@@ -534,7 +603,8 @@ const BinaryToolPresetCard: FC<{
   onRemove
 }) => {
   const { t } = useTranslation()
-  const description = t(`settings.dependencies.tools.${tool.name}`)
+  const descriptionKey = toolDescriptionKeys.get(tool.name)
+  const description = descriptionKey ? t(descriptionKey) : `settings.dependencies.tools.${tool.name}`
   const present = source !== 'none'
   const isBundled = source === 'bundled'
   const isSystem = source === 'system'
@@ -569,9 +639,9 @@ const BinaryToolPresetCard: FC<{
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-foreground text-sm leading-5">{tool.displayName}</span>
+              <span className="text-sm leading-5 text-foreground">{tool.displayName}</span>
               {tool.displayName !== tool.name && (
-                <span className="text-foreground-tertiary text-xs">({tool.name})</span>
+                <span className="text-xs text-foreground-tertiary">({tool.name})</span>
               )}
             </div>
             {present && (
@@ -584,7 +654,7 @@ const BinaryToolPresetCard: FC<{
                 {latestVersion && (
                   <Badge
                     variant="outline"
-                    className="gap-1 border-success-border bg-success-subtle px-1.5 py-0 text-[11px] text-success-subtle-foreground leading-4">
+                    className="gap-1 border-success-border bg-success-subtle px-1.5 py-0 text-[11px] leading-4 text-success-subtle-foreground">
                     <ArrowBigUp className="size-2.5" />v{latestVersion}
                   </Badge>
                 )}
@@ -598,11 +668,15 @@ const BinaryToolPresetCard: FC<{
                     {t('settings.dependencies.source.system')}
                   </Badge>
                 )}
+                {sizeBytes != null && (
+                  <Badge variant="secondary" className="gap-1 px-1.5 py-0 text-[11px] leading-4">
+                    {formatFileSize(sizeBytes)}
+                  </Badge>
+                )}
               </div>
             )}
           </div>
         </div>
-
         {backendControllable && (
           <div className="flex shrink-0 items-center gap-1">
             {applied && (
@@ -630,16 +704,14 @@ const BinaryToolPresetCard: FC<{
           </div>
         )}
       </div>
-
-      <p className="mt-2.5 line-clamp-2 text-muted-foreground text-xs leading-4" title={description}>
+      <p className="mt-2.5 line-clamp-2 text-xs leading-4 text-muted-foreground" title={description}>
         {description}
       </p>
-
       <div className="mt-3 flex min-w-0 items-center gap-3">
         <button
           type="button"
           className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-          onClick={() => void ipcApi.request('system.shell.open_website', tool.repoUrl)}>
+          onClick={() => void openExternalWebsite(tool.repoUrl)}>
           <ExternalLink className="size-3 shrink-0" />
           <span className="truncate">{tool.repoUrl.replace('https://github.com/', '')}</span>
         </button>
@@ -647,7 +719,7 @@ const BinaryToolPresetCard: FC<{
           <button
             type="button"
             className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-            onClick={() => void ipcApi.request('system.shell.open_website', tool.homepage!)}>
+            onClick={() => void openExternalWebsite(tool.homepage!)}>
             <ExternalLink className="size-3 shrink-0" />
             <span className="truncate">{tool.homepage.replace(/^https?:\/\//, '')}</span>
           </button>
@@ -663,13 +735,12 @@ const BinaryToolPresetCard: FC<{
           </button>
         )}
       </div>
-
       {(failedInstall || failedRemove) && !busy && (
         <BinaryInstallFailureRow error={operation.error} onShowError={() => onShowError(operation.error)} />
       )}
 
       {canInstall && !failedRemove && (
-        <div className="mt-3 border-border border-t pt-3">
+        <div className="mt-3 pt-3">
           <Button
             variant="outline"
             size="sm"
@@ -699,6 +770,7 @@ const CustomToolCard: FC<{
   systemPath?: string
   installedVersion?: string
   latestVersion?: string
+  sizeBytes?: number | null
   operation?: BinaryOperation
   onShowError: (message: string) => void
   onInstall: () => void
@@ -713,6 +785,7 @@ const CustomToolCard: FC<{
   systemPath,
   installedVersion,
   latestVersion,
+  sizeBytes,
   operation,
   onShowError,
   onInstall,
@@ -754,8 +827,8 @@ const CustomToolCard: FC<{
             <ToolIcon />
           </div>
           <div className="min-w-0">
-            <span className="text-foreground text-sm leading-5">{tool.name}</span>
-            <div className="mt-0.5 text-muted-foreground text-xs">{toolSpec}</div>
+            <span className="text-sm leading-5 text-foreground">{tool.name}</span>
+            <div className="mt-0.5 text-xs text-muted-foreground">{toolSpec}</div>
             {installed && (
               <div className="mt-0.5 flex flex-wrap items-center gap-1">
                 {installedVersion && (
@@ -779,15 +852,19 @@ const CustomToolCard: FC<{
                 {latestVersion && (
                   <Badge
                     variant="outline"
-                    className="gap-1 border-success-border bg-success-subtle px-1.5 py-0 text-[11px] text-success-subtle-foreground leading-4">
+                    className="gap-1 border-success-border bg-success-subtle px-1.5 py-0 text-[11px] leading-4 text-success-subtle-foreground">
                     <ArrowBigUp className="size-2.5" />v{latestVersion}
+                  </Badge>
+                )}
+                {sizeBytes != null && (
+                  <Badge variant="secondary" className="gap-1 px-1.5 py-0 text-[11px] leading-4">
+                    {formatFileSize(sizeBytes)}
                   </Badge>
                 )}
               </div>
             )}
           </div>
         </div>
-
         <div className="flex shrink-0 items-center gap-1">
           {canUpdate && (
             <Button
@@ -824,13 +901,12 @@ const CustomToolCard: FC<{
           </Button>
         </div>
       </div>
-
       {(failedInstall || failedRemove) && !busy && (
         <BinaryInstallFailureRow error={operation.error} onShowError={() => onShowError(operation.error)} />
       )}
 
       {canInstall && !failedRemove && (
-        <div className="mt-3 border-border border-t pt-3">
+        <div className="mt-3 pt-3">
           <Button
             variant="outline"
             size="sm"
@@ -962,7 +1038,7 @@ function AddToolDialog({
               onChange={(e) => setQuery(e.target.value)}
             />
             {searching && (
-              <Loader2 className="-translate-y-1/2 absolute top-1/2 right-3 size-3.5 text-muted-foreground motion-safe:animate-spin" />
+              <Loader2 className="absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-muted-foreground motion-safe:animate-spin" />
             )}
             {results.length > 0 && (
               <div className="absolute top-full right-0 left-0 z-10 mt-1 max-h-48 overflow-y-auto rounded-lg border border-border bg-popover shadow-md">
@@ -973,19 +1049,18 @@ function AddToolDialog({
                     className="flex w-full items-center justify-between px-3 py-2 text-left text-sm transition-colors hover:bg-accent"
                     onClick={() => selectResult(r)}>
                     <span className="font-medium">{r.name}</span>
-                    <span className="text-muted-foreground text-xs">{r.tool}</span>
+                    <span className="text-xs text-muted-foreground">{r.tool}</span>
                   </button>
                 ))}
               </div>
             )}
-            {searchError && <p className="mt-1 text-destructive text-xs">{t('settings.dependencies.searchFailed')}</p>}
+            {searchError && <p className="mt-1 text-xs text-destructive">{t('settings.dependencies.searchFailed')}</p>}
           </div>
-
           {selectedName && (
             <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2">
               <Terminal className="size-4 text-muted-foreground" />
               <span className="text-sm">{selectedName}</span>
-              <span className="text-muted-foreground text-xs">{selectedTool}</span>
+              <span className="text-xs text-muted-foreground">{selectedTool}</span>
             </div>
           )}
 
@@ -1034,11 +1109,8 @@ const UrlPresetField: FC<{
   const inputId = useId()
   const descriptionId = useId()
   const invalid = value.trim() !== '' && !isValidUrl(value.trim())
-  // The default preset's value is '' (no override); give it a non-empty
-  // dropdown id so selection isn't lost to empty-string falsiness.
-  const DEFAULT_ITEM_ID = '__default__'
   const items = presets.map((preset) => ({
-    id: preset.url || DEFAULT_ITEM_ID,
+    id: preset.labelKey,
     url: preset.url,
     label: t(preset.labelKey)
   }))
@@ -1058,25 +1130,30 @@ const UrlPresetField: FC<{
           onBlur={(event) => onCommit(event.target.value)}
           className={cn('min-w-0 flex-1', invalid && 'border-destructive')}
         />
-        <div className="w-44 shrink-0">
-          <SelectDropdown
-            items={items}
-            selectedId={null}
-            onSelect={(id) => {
-              const next = id === DEFAULT_ITEM_ID ? '' : id
-              onChange(next)
-              onCommit(next)
-            }}
-            placeholder={presetLabel}
-            renderSelected={() => null}
-            renderItem={(item) => (
-              <div className="flex min-w-0 flex-col">
-                <span className="truncate text-foreground text-sm">{item.label}</span>
-                {item.url && <span className="break-all text-muted-foreground text-xs">{item.url}</span>}
-              </div>
-            )}
-          />
-        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" className="w-44 shrink-0 justify-between font-normal">
+              <span className="truncate text-muted-foreground">{presetLabel}</span>
+              <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-w-80 min-w-(--radix-dropdown-menu-trigger-width)">
+            {items.map((item) => (
+              <DropdownMenuItem
+                key={item.id}
+                onSelect={() => {
+                  const next = item.url
+                  onChange(next)
+                  onCommit(next)
+                }}>
+                <div className="flex min-w-0 flex-col">
+                  <span className="truncate text-sm text-foreground">{item.label}</span>
+                  {item.url && <span className="text-xs break-all text-muted-foreground">{item.url}</span>}
+                </div>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       <FieldDescription id={descriptionId} className={cn(invalid && 'text-destructive')}>
         {invalid ? invalidHint : description}
@@ -1223,6 +1300,7 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
             </FieldDescription>
           </Field>
           <DescriptionSwitch
+            descriptionDisplay="tooltip"
             size="sm"
             label={t('settings.dependencies.installSettings.verifySignatures.label')}
             description={t('settings.dependencies.installSettings.verifySignatures.help')}

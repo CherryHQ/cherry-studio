@@ -1,7 +1,8 @@
-import { application } from '@application'
-import { loggerService } from '@logger'
 import PQueue from 'p-queue'
 import { sanitizeUrl } from 'strict-url-sanitise'
+
+import { loggerService } from '@logger'
+import { webSearchService } from '@main/services/webSearch'
 
 const logger = loggerService.withContext('KnowledgeWebSearch')
 const DEFAULT_FETCH_TIMEOUT_MS = 30000
@@ -44,9 +45,10 @@ export async function fetchKnowledgeWebPage(url: string, signal?: AbortSignal): 
         const timeoutSignal = AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS)
         const fetchSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
 
-        return await application
-          .get('WebSearchService')
-          .fetchUrlsUnprocessed({ providerId: 'jina', urls: [safeUrl] }, { signal: fetchSignal })
+        return await webSearchService.fetchUrlsUnprocessed(
+          { providerId: 'jina', urls: [safeUrl] },
+          { signal: fetchSignal }
+        )
       },
       signal ? { signal } : undefined
     )

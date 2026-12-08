@@ -297,6 +297,9 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -310,6 +313,9 @@
   /* Cherry Studio Product Colors */
   /* ==================== */
   --color-background-subtle: var(--background-subtle);
+  --color-chat-message-well: var(--chat-message-well);
+  --color-chat-message-well-solid: var(--chat-message-well-solid);
+  --color-composer-surface: var(--composer-surface);
   --color-foreground-tertiary: var(--foreground-tertiary);
   --color-foreground-disabled: var(--foreground-disabled);
   --color-border-subtle: var(--border-subtle);

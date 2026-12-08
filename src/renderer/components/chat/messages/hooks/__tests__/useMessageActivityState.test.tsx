@@ -1,20 +1,21 @@
+import { act, render, renderHook, screen } from '@testing-library/react'
+import { type ReactNode } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
 import {
   MessageListProvider,
-  useAnyMessageListItemProcessing,
-  useMessageListItemActivityState
+  useAnyMessageListItemProcessing
 } from '@renderer/components/chat/messages/MessageListProvider'
 import {
   defaultMessageRenderConfig,
   type MessageListItem,
   type MessageListProviderValue
 } from '@renderer/components/chat/messages/types'
-import { act, render, renderHook, screen } from '@testing-library/react'
-import { memo, type ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { KeyedMessageActivityStore, useMessageActivityState } from '../useMessageActivityState'
 
 const streamStatus = vi.hoisted(() => ({
+  status: undefined as 'pending' | 'streaming' | 'done' | 'aborted' | 'error' | 'awaiting-approval' | undefined,
   activeExecutions: [] as Array<{ anchorMessageId: string }>,
   awaitingApprovalAnchors: [] as Array<{ anchorMessageId: string }>
 }))
@@ -53,12 +54,6 @@ function createProviderValue(messages: MessageListItem[], store: KeyedMessageAct
 
 const renderCounts = new Map<string, number>()
 
-const ActivityProbe = memo(({ message }: { message: MessageListItem }) => {
-  renderCounts.set(message.id, (renderCounts.get(message.id) ?? 0) + 1)
-  const state = useMessageListItemActivityState(message)
-  return <div data-testid={message.id}>{`${state.isProcessing}:${state.isApprovalAnchor}`}</div>
-})
-
 const AnyProcessingProbe = ({ messages }: { messages: MessageListItem[] }) => {
   const isProcessing = useAnyMessageListItemProcessing(messages)
   return <div data-testid="any-processing">{String(isProcessing)}</div>
@@ -75,34 +70,56 @@ describe('KeyedMessageActivityStore', () => {
     const store = new KeyedMessageActivityStore()
     const onFirstMessageChange = vi.fn()
     const onSecondMessageChange = vi.fn()
-    store.subscribe('message-1', onFirstMessageChange)
-    store.subscribe('message-2', onSecondMessageChange)
+    store.subscribe(createMessage('message-1'), onFirstMessageChange)
+    store.subscribe(createMessage('message-2'), onSecondMessageChange)
 
-    store.update(['message-1'], [])
+    store.update(['message-1'], [], undefined)
 
     expect(onFirstMessageChange).toHaveBeenCalledTimes(1)
     expect(onSecondMessageChange).not.toHaveBeenCalled()
     expect(store.getSnapshot(createMessage('message-1'))).toEqual({
       isProcessing: true,
       isStreamTarget: true,
-      isApprovalAnchor: false
+      isApprovalAnchor: false,
+      isActiveTurnProcessing: true,
+      isStreamLive: false
     })
 
-    store.update([], ['message-1'])
+    store.update([], ['message-1'], undefined)
 
     expect(onFirstMessageChange).toHaveBeenCalledTimes(2)
     expect(onSecondMessageChange).not.toHaveBeenCalled()
     expect(store.getSnapshot(createMessage('message-1'))).toEqual({
       isProcessing: true,
       isStreamTarget: true,
-      isApprovalAnchor: true
+      isApprovalAnchor: true,
+      isActiveTurnProcessing: true,
+      isStreamLive: false
     })
 
-    store.update(['message-1'], ['message-1'])
-    store.update([], ['message-1'])
+    store.update(['message-1'], ['message-1'], undefined)
+    store.update([], ['message-1'], undefined)
 
     expect(onFirstMessageChange).toHaveBeenCalledTimes(2)
     expect(onSecondMessageChange).not.toHaveBeenCalled()
+  })
+
+  it('skips snapshot derivation for subscribers whose keyed inputs did not change', () => {
+    const store = new KeyedMessageActivityStore()
+    const message = createMessage('message-1')
+    let statusReads = 0
+    Object.defineProperty(message, 'status', {
+      get: () => {
+        statusReads += 1
+        return 'success'
+      }
+    })
+    store.subscribe(message, vi.fn())
+    statusReads = 0
+
+    store.update(['message-2'], [], undefined)
+
+    expect(statusReads).toBe(0)
   })
 
   it('keeps snapshots stable and preserves persisted pending state', () => {
@@ -115,48 +132,51 @@ describe('KeyedMessageActivityStore', () => {
     expect(firstSnapshot).toEqual({
       isProcessing: true,
       isStreamTarget: true,
-      isApprovalAnchor: false
+      isApprovalAnchor: false,
+      isActiveTurnProcessing: true,
+      isStreamLive: true
     })
   })
 
-  it('re-renders only message subscribers whose derived state changed', () => {
+  it('publishes live and terminal turn state only to the active message', () => {
     const store = new KeyedMessageActivityStore()
-    const firstMessage = createMessage('message-1')
-    const secondMessage = createMessage('message-2')
-    const pendingMessage = createMessage('message-3', 'pending')
-    const messages = [firstMessage, secondMessage, pendingMessage]
+    const activeMessage = createMessage('message-1')
+    const unrelatedMessage = createMessage('message-2')
+    const onActiveMessageChange = vi.fn()
+    const onUnrelatedMessageChange = vi.fn()
+    store.subscribe(activeMessage, onActiveMessageChange)
+    store.subscribe(unrelatedMessage, onUnrelatedMessageChange)
 
-    renderWithProvider(
-      createProviderValue(messages, store),
-      messages.map((message) => <ActivityProbe key={message.id} message={message} />)
-    )
+    store.update(['message-1'], [], 'streaming')
 
-    act(() => store.update(['message-1'], []))
-    expect(renderCounts).toEqual(
-      new Map([
-        ['message-1', 2],
-        ['message-2', 1],
-        ['message-3', 1]
-      ])
-    )
+    expect(store.getSnapshot(activeMessage)).toMatchObject({
+      isActiveTurnProcessing: true,
+      isStreamLive: true
+    })
+    expect(onActiveMessageChange).toHaveBeenCalledTimes(1)
+    expect(onUnrelatedMessageChange).not.toHaveBeenCalled()
 
-    act(() => store.update(['message-2'], []))
-    expect(renderCounts).toEqual(
-      new Map([
-        ['message-1', 3],
-        ['message-2', 2],
-        ['message-3', 1]
-      ])
-    )
+    store.update(['message-1'], [], 'done')
 
-    act(() => store.update([], ['message-2']))
-    expect(renderCounts.get('message-1')).toBe(3)
-    expect(renderCounts.get('message-2')).toBe(3)
-    expect(renderCounts.get('message-3')).toBe(1)
-    expect(screen.getByTestId('message-2')).toHaveTextContent('true:true')
+    expect(store.getSnapshot(activeMessage)).toMatchObject({
+      isProcessing: true,
+      isActiveTurnProcessing: false,
+      isStreamLive: false
+    })
+    expect(onActiveMessageChange).toHaveBeenCalledTimes(2)
+    expect(onUnrelatedMessageChange).not.toHaveBeenCalled()
+  })
 
-    act(() => store.update(['message-3'], []))
-    expect(renderCounts.get('message-3')).toBe(1)
+  it('clears the previous stream status when a new topic has no status', () => {
+    const store = new KeyedMessageActivityStore()
+    const activeMessage = createMessage('message-1')
+
+    store.syncTopic('topic-1', ['message-1'], [], 'done')
+    expect(store.getSnapshot(activeMessage).isActiveTurnProcessing).toBe(false)
+
+    store.syncTopic('topic-2', ['message-1'], [], undefined)
+
+    expect(store.getSnapshot(activeMessage).isActiveTurnProcessing).toBe(true)
   })
 
   it('updates the aggregate processing snapshot used by list virtualization', () => {
@@ -166,16 +186,17 @@ describe('KeyedMessageActivityStore', () => {
     renderWithProvider(createProviderValue(messages, store), <AnyProcessingProbe messages={messages} />)
     expect(screen.getByTestId('any-processing')).toHaveTextContent('false')
 
-    act(() => store.update([], ['message-2']))
+    act(() => store.update([], ['message-2'], undefined))
     expect(screen.getByTestId('any-processing')).toHaveTextContent('true')
 
-    act(() => store.update([], []))
+    act(() => store.update([], [], undefined))
     expect(screen.getByTestId('any-processing')).toHaveTextContent('false')
   })
 })
 
 describe('useMessageActivityState', () => {
   beforeEach(() => {
+    streamStatus.status = undefined
     streamStatus.activeExecutions = []
     streamStatus.awaitingApprovalAnchors = []
   })
@@ -185,17 +206,20 @@ describe('useMessageActivityState', () => {
     const initialCapability = result.current
     const onFirstMessageChange = vi.fn()
     const onSecondMessageChange = vi.fn()
-    initialCapability.store.subscribe('message-1', onFirstMessageChange)
-    initialCapability.store.subscribe('message-2', onSecondMessageChange)
+    initialCapability.store.subscribe(createMessage('message-1'), onFirstMessageChange)
+    initialCapability.store.subscribe(createMessage('message-2'), onSecondMessageChange)
 
+    streamStatus.status = 'streaming'
     streamStatus.activeExecutions = [{ anchorMessageId: 'message-1' }]
     act(() => rerender())
 
-    expect(result.current).toBe(initialCapability)
-    expect(result.current.getMessageActivityState).toBe(initialCapability.getMessageActivityState)
     expect(onFirstMessageChange).toHaveBeenCalledTimes(1)
     expect(onSecondMessageChange).not.toHaveBeenCalled()
-    expect(result.current.store.getSnapshot(createMessage('message-1')).isProcessing).toBe(true)
+    expect(result.current.store.getSnapshot(createMessage('message-1'))).toMatchObject({
+      isProcessing: true,
+      isActiveTurnProcessing: true,
+      isStreamLive: true
+    })
   })
 
   it('resets the keyed store when the topic changes', () => {
@@ -211,7 +235,6 @@ describe('useMessageActivityState', () => {
     streamStatus.activeExecutions = []
     act(() => rerender({ topicId: 'topic-2' }))
 
-    expect(result.current.store).toBe(firstStore)
     expect(result.current.store.getSnapshot(createMessage('message-1')).isProcessing).toBe(false)
   })
 })

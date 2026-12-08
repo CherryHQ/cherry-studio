@@ -1,20 +1,20 @@
 /**
  * Hook for loading topic messages from DataApi as CherryUIMessage[].
  *
- * Uses `useConversationHistoryQuery` + `useInfiniteFlatItems` with `reversePages: true` —
+ * Uses `useConversationHistoryQuery` —
  * the branch endpoint paginates newest-page-first but keeps within-page items
  * in oldest→newest order, so reversing page order yields a monotonically
  * chronological `items` array (root → activeNode) across any number of loaded
  * pages. `activeNodeId` is read from the freshest page's top-level metadata.
- *
- * `toUIMessage` projects every persisted field onto `CherryUIMessage.metadata`
- * so downstream consumers read per-message metadata (model, parent, stats,
- * status, …) directly from the message object — no parallel metadataMap
- * lookup that can lag behind `useChat.state.messages` during streaming.
  */
 
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { SWRInfiniteKeyedMutator } from 'swr/infinite'
+
+import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
-import { useDataChange, useInfiniteFlatItems } from '@renderer/data/hooks/useDataApi'
+import { useDataChange, useWriteInfiniteCache, useWriteInfinitePage } from '@renderer/data/hooks/useDataApi'
+import type { MessageListSelectAllPagination } from '@renderer/types/message'
 import { sharedMessageToUIMessage } from '@renderer/utils/message/messageProjection'
 import { resolveUniqueModelId } from '@renderer/utils/message/modelIdentity'
 import type {
@@ -23,10 +23,10 @@ import type {
   CherryUIMessage,
   Message as SharedMessage
 } from '@shared/data/types/message'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { SWRInfiniteKeyedMutator } from 'swr/infinite'
 
+import { useHistoryPageProjection } from './historyPageLayout'
 import { useConversationHistoryQuery } from './useConversationHistoryQuery'
+import { type HistorySlot, type PageRows, type ReplyHistory, useHistoryRowUpdates } from './useHistoryRowUpdates'
 
 // Baseline page size when the anchor rail is off — no reason to load more.
 const PAGE_SIZE = 50
@@ -114,16 +114,37 @@ function projectBranchMessages(items: BranchMessage[]): BranchProjection {
     const message = pickDisplayMember(bucket, item.message.id)
     displayMessages.push({ message, isActiveBranch: message.id === item.message.id })
     if (bucket.length < 2) continue
-    bucket.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    bucket.sort(compareMessageOrder)
     for (const member of bucket) siblingsMap[member.id] = bucket
   }
   return { displayMessages, siblingsMap }
 }
 
+function branchBelongsToTopic(item: BranchMessage, topicId: string): boolean {
+  return item.message.topicId === topicId && (item.siblingsGroup ?? []).every((sibling) => sibling.topicId === topicId)
+}
+
+const branchRows: PageRows<BranchMessage, SharedMessage> = {
+  get(items, { item, sibling }) {
+    return sibling === undefined ? items[item]?.message : items[item]?.siblingsGroup?.[sibling]
+  },
+  replace(items, { item, sibling }, row) {
+    const entry = items[item]
+    return items.with(
+      item,
+      sibling === undefined
+        ? { ...entry, message: row }
+        : { ...entry, siblingsGroup: entry.siblingsGroup!.with(sibling, row) }
+    )
+  }
+}
+
 // ── Hook ──
 
 export interface UseTopicMessagesResult {
+  displayIndex(id: string): number | undefined
   uiMessages: CherryUIMessage[]
+  replyHistory: ReplyHistory
   /**
    * Map from any sibling member's id to the full ordered sibling group
    * (includes the member itself). Lets the sibling navigator render
@@ -131,20 +152,30 @@ export interface UseTopicMessagesResult {
    * with ≥ 2 members are present.
    */
   siblingsMap: Record<string, SharedMessage[]>
+  /** Loaded tail of the active path (root → activeNode), without siblings: the rows a request is built from. */
+  pathMessages: SharedMessage[]
   isLoading: boolean
   isStale: boolean
-  refresh: () => Promise<CherryUIMessage[]>
+  pagesBelongToTopic: boolean
+  refresh: () => Promise<void>
   activeNodeId: string | null
   /** Load the next (older) page of branch history. */
   loadOlder: () => void
   /** Whether older pages remain on the server. */
   hasOlder: boolean
   /**
+   * Load-all handle for the multi-select "select all" action: pages to the
+   * end (so parts are resident for export) with start/stop control.
+   */
+  selectAllPagination: MessageListSelectAllPagination
+  /**
    * SWR mutator for the underlying infinite cache entry. Exposed so
    * `useTopicMessagesCache` can apply optimistic writes via the updater
    * form (`mutate((pages) => next, { revalidate: false })`).
    */
   mutate: SWRInfiniteKeyedMutator<BranchMessagesResponse[]>
+  /** Topic-pinned cache writer that stays bound to `topicId` across in-place topic switches. */
+  writeCache: ReturnType<typeof useWriteInfiniteCache<'/topics/:topicId/messages'>>
 }
 
 export function useTopicMessages(
@@ -157,38 +188,146 @@ export function useTopicMessages(
   // `limit` is part of the SWR infinite key, so toggling the preference
   // mid-session swaps to a fresh cache entry instead of mixing page sizes.
   const pageSize = messageNavigation === 'anchor' ? ANCHOR_RAIL_PAGE_SIZE : PAGE_SIZE
-  const { pages, isLoading, isRefreshing, mutate, loadNext, hasNext } = useConversationHistoryQuery(
-    '/topics/:topicId/messages',
-    {
-      params: { topicId },
-      query: { includeSiblings: true },
-      limit: pageSize,
-      enabled,
-      swrOptions: {
-        dedupingInterval: 0,
-        ...(!fetchOnMount && {
-          revalidateIfStale: false,
-          revalidateOnMount: false
-        })
-      }
+  // Load-all mode (multi-select "select all"): auto-paginate to the oldest
+  // page — same pattern as `useTopics({ loadAll: true })`. `loadNext` is
+  // fire-and-forget (its promise is dropped inside useDataApi), so a failed
+  // page fetch is detected via the query `error` and abandons load-all
+  // instead of retrying on every render; the user can re-trigger select-all.
+  const [loadAllRequested, setLoadAllRequested] = useState(false)
+  const stopLoadAll = useCallback(() => setLoadAllRequested(false), [])
+  useEffect(() => {
+    stopLoadAll()
+  }, [stopLoadAll, topicId])
+  const {
+    pages,
+    isLoading,
+    isRefreshing,
+    error,
+    mutate,
+    loadNext,
+    hasNext,
+    refresh: refreshPages
+  } = useConversationHistoryQuery('/topics/:topicId/messages', {
+    params: { topicId },
+    query: { includeSiblings: true },
+    limit: pageSize,
+    enabled,
+    swrOptions: {
+      dedupingInterval: 0,
+      // Paging to the end must not revalidate the first page on every step
+      // (same as `useTopics({ loadAll: true })`); restored once finished.
+      revalidateFirstPage: !loadAllRequested,
+      ...(!fetchOnMount && {
+        revalidateIfStale: false,
+        revalidateOnMount: false
+      })
     }
-  )
+  })
   // Branch endpoint paginates newest-page-first; flipping page order gives a
   // chronological root → activeNode list. `activeNodeId` lives on each page
   // response — page 0 is the freshest fetch, so its value is authoritative.
-  const branchItems = useInfiniteFlatItems(pages, { reversePages: true })
-  const pagesBelongToTopic = useMemo(
-    () =>
-      pages.every((page) =>
-        page.items.every(
-          (item) =>
-            item.message.topicId === topicId &&
-            (item.siblingsGroup ?? []).every((sibling) => sibling.topicId === topicId)
-        )
-      ),
-    [pages, topicId]
-  )
+  const projectionCacheRef = useRef<WeakMap<SharedMessage, CherryUIMessage>>(new WeakMap())
   const activeNodeId = pages[0]?.activeNodeId ?? null
+  const build = useCallback(
+    (pages: { items: BranchMessage[] }[]) => {
+      const items = pages.toReversed().flatMap((page) => page.items)
+      const { displayMessages, siblingsMap } = projectBranchMessages(items)
+      const uiMessages = projectDisplayMessagesToUI(displayMessages, projectionCacheRef.current)
+      const positions = new Map<string, HistorySlot & { displayIndex?: number; pathIndex?: number }>()
+      pages.forEach(({ items }, page) => {
+        items.forEach((entry, item) => {
+          positions.set(entry.message.id, { page, item })
+          entry.siblingsGroup?.forEach((row, sibling) => positions.set(row.id, { page, item, sibling }))
+        })
+      })
+      uiMessages.forEach((row, index) => {
+        positions.get(row.id)!.displayIndex = index
+      })
+      const pagesBelongToTopic = items.every((item) => branchBelongsToTopic(item, topicId))
+      const excluded = new Set<string>()
+      for (const [id, slot] of positions) if (slot.displayIndex === undefined) excluded.add(id)
+      const pathMessages: SharedMessage[] = []
+      let id = activeNodeId
+      while (id) {
+        const slot = positions.get(id)
+        if (!slot) break
+        const entry = pages[slot.page].items[slot.item]
+        const row = slot.sibling === undefined ? entry.message : entry.siblingsGroup?.[slot.sibling]
+        if (!row) break
+        pathMessages.push(row)
+        id = row.parentId
+      }
+      pathMessages.reverse().forEach((row, i) => {
+        positions.get(row.id)!.pathIndex = i
+      })
+      return { positions, uiMessages, siblingsMap, pagesBelongToTopic, excluded, pathMessages }
+    },
+    [activeNodeId, topicId]
+  )
+  const replace = useCallback(
+    (view: ReturnType<typeof build>, changes: BranchMessage[]) => {
+      if (!view.pagesBelongToTopic) return
+      const uiMessages = view.uiMessages.slice()
+      let siblingsMap = view.siblingsMap
+      let pathMessages = view.pathMessages
+      for (const entry of changes) {
+        if (!branchBelongsToTopic(entry, topicId)) return
+        const group = projectBranchMessages([entry])
+        const messages = projectDisplayMessagesToUI(group.displayMessages, projectionCacheRef.current)
+        const start = view.positions.get(messages[0].id)?.displayIndex
+        if (start === undefined) return
+        const members = [entry.message, ...(entry.siblingsGroup ?? [])]
+        if (members.filter((row) => view.positions.get(row.id)?.displayIndex !== undefined).length !== messages.length)
+          return
+        for (const [i, row] of messages.entries()) {
+          if (view.positions.get(row.id)?.displayIndex !== start + i) return
+          uiMessages[start + i] = row
+        }
+        for (const member of members) {
+          const index = view.positions.get(member.id)?.pathIndex
+          if (index === undefined || pathMessages[index] === member) continue
+          if (pathMessages[index].parentId !== member.parentId) return
+          if (pathMessages === view.pathMessages) pathMessages = pathMessages.slice()
+          pathMessages[index] = member
+        }
+        if (entry.siblingsGroup?.length) {
+          if (siblingsMap === view.siblingsMap) siblingsMap = { ...siblingsMap }
+          for (const member of members) delete siblingsMap[member.id]
+          Object.assign(siblingsMap, group.siblingsMap)
+        }
+      }
+      return { ...view, uiMessages, siblingsMap, pathMessages }
+    },
+    [topicId]
+  )
+  const { positions, uiMessages, siblingsMap, pagesBelongToTopic, excluded, pathMessages } = useHistoryPageProjection(
+    pages,
+    build,
+    replace
+  )
+
+  // Errors that predate the load-all are baseline; only a NEW error while paging
+  // abandons it. A retained error would otherwise deadlock a retried select-all
+  // behind the !error gate, so starting also revalidates it away.
+  const loadAllBaselineErrorRef = useRef<Error | undefined>(undefined)
+  const startLoadAll = useCallback(() => {
+    loadAllBaselineErrorRef.current = error
+    setLoadAllRequested(true)
+    if (error) void mutate()
+  }, [error, mutate])
+  useEffect(() => {
+    if (enabled && loadAllRequested && hasNext && !isLoading && !isRefreshing && !error) {
+      loadNext()
+    }
+  }, [enabled, error, hasNext, isLoading, isRefreshing, loadAllRequested, loadNext])
+  // A failed page fetch (new error vs the start baseline) abandons the load-all.
+  useEffect(() => {
+    if (error && loadAllRequested && error !== loadAllBaselineErrorRef.current) stopLoadAll()
+  }, [error, loadAllRequested, stopLoadAll])
+  // Fully loaded — reset so first-page revalidation resumes after select-all.
+  useEffect(() => {
+    if (loadAllRequested && !hasNext) stopLoadAll()
+  }, [hasNext, loadAllRequested, stopLoadAll])
 
   // On remount with stale SWR cache, SWR may expose cached data while it
   // revalidates. Track freshness per topic so the loading gate blocks stale
@@ -208,68 +347,69 @@ export function useTopicMessages(
     setReadyTopicId(topicId)
   }, [enabled, isLoading, isRefreshing, pagesBelongToTopic, topicId])
 
-  const projectionCacheRef = useRef<WeakMap<SharedMessage, CherryUIMessage>>(new WeakMap())
-  const branchProjection = useMemo(() => projectBranchMessages(branchItems), [branchItems])
-  const uiMessages = useMemo<CherryUIMessage[]>(
-    () => projectDisplayMessagesToUI(branchProjection.displayMessages, projectionCacheRef.current),
-    [branchProjection.displayMessages]
+  const writeCache = useWriteInfiniteCache('/topics/:topicId/messages', {
+    params: { topicId },
+    query: { includeSiblings: true },
+    limit: pageSize
+  })
+  const writePage = useWriteInfinitePage('/topics/:topicId/messages', {
+    params: { topicId },
+    query: { includeSiblings: true },
+    limit: pageSize
+  })
+  const readRow = useCallback((id: string) => dataApiService.get(`/messages/${id}`), [])
+  const { replyHistory, onChange } = useHistoryRowUpdates(
+    pages,
+    positions,
+    branchRows,
+    readRow,
+    writePage,
+    topicId,
+    refreshPages,
+    excluded
   )
-  const loadedMessageIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const item of branchItems) {
-      ids.add(item.message.id)
-      for (const sibling of item.siblingsGroup ?? []) ids.add(sibling.id)
-    }
-    return ids
-  }, [branchItems])
-
   useDataChange(
     '/topics/:topicId/messages',
     (effects) => {
-      // Membership effects carry the NEW row ids — never in loadedMessageIds yet.
-      // Route scoping already limits them to this topic, so they must always refetch.
-      if (
-        enabled &&
-        effects.some(
-          (effect) =>
-            !effect.entityIds ||
-            effect.kind === 'membership' ||
-            effect.entityIds.some((messageId) => loadedMessageIds.has(messageId))
-        )
-      ) {
-        void mutate()
-      }
+      if (enabled) onChange(effects)
     },
     { routeParams: { topicId } }
   )
 
-  // `refresh` revalidates every loaded page and returns the flattened
-  // uiMessages so `useChatWithHistory`'s on-done handler can push DB truth
-  // into `useChat.state.messages`. Reuses the same projection helper as the
-  // memo above so the two paths can't drift on flatten / cache semantics.
-  const refresh = useCallback(async (): Promise<CherryUIMessage[]> => {
-    if (!enabled) return []
-    const refreshed = await mutate()
-    if (!refreshed?.length) return []
-    const allItems = refreshed
-      .slice()
-      .reverse()
-      .flatMap((p) => p.items)
-    return projectBranchMessagesToUI(allItems, projectionCacheRef.current)
-  }, [mutate, enabled])
+  const refresh = useCallback(async () => {
+    if (enabled) await refreshPages({ throwOnError: true })
+  }, [refreshPages, enabled])
 
   const isStale = enabled && (readyTopicId !== topicId || !pagesBelongToTopic)
 
+  const selectAllPagination = useMemo<MessageListSelectAllPagination>(
+    () => ({
+      hasOlder: hasNext,
+      isLoading: enabled && loadAllRequested && hasNext,
+      start: startLoadAll,
+      stop: stopLoadAll
+    }),
+    [enabled, hasNext, loadAllRequested, startLoadAll, stopLoadAll]
+  )
+
+  const displayIndex = useCallback((id: string) => positions.get(id)?.displayIndex, [positions])
+
   return {
+    displayIndex,
     uiMessages,
-    siblingsMap: branchProjection.siblingsMap,
+    pathMessages,
+    replyHistory,
+    siblingsMap,
     isLoading: enabled && (isLoading || isStale),
     isStale,
+    pagesBelongToTopic,
     refresh,
     activeNodeId,
     loadOlder: loadNext,
     hasOlder: hasNext,
-    mutate: mutate
+    selectAllPagination,
+    mutate: mutate,
+    writeCache
   }
 }
 

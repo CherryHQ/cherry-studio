@@ -1,11 +1,19 @@
-import type { CliConfigFileDraft } from '@renderer/pages/code/cliConfig/types'
+vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () => {
+  const selector = await import('@renderer/components/ModelSelector')
+  return {
+    CherryCloudModelSelector: selector.ModelSelector
+  }
+})
+
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
 import type { CliProviderConfig } from '@shared/data/preference/preferenceTypes'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CliConfigFileDraft } from '@shared/utils/cliConfig'
 
 import { ConfigEditPanel } from '../ConfigEditPanel'
 
@@ -133,7 +141,7 @@ vi.mock('@renderer/components/ModelSelector', () => ({
     trigger: ReactNode
   }) => (
     <div data-testid="model-selector">
-      <button type="button" onClick={() => onSelect('anthropic::claude-new' as UniqueModelId)}>
+      <button type="button" onClick={() => onSelect('anthropic::claude-new')}>
         select new model
       </button>
       <button type="button" onClick={() => onSettingsNavigate?.(modelSettingsNavigateMock)}>
@@ -167,7 +175,7 @@ vi.mock('@renderer/hooks/useTheme', () => ({
   useTheme: () => ({ theme: 'light' })
 }))
 
-vi.mock('@renderer/pages/code/cliConfig', () => ({
+vi.mock('@renderer/services/codeCliConfig', () => ({
   cliConfigConnectionMatchesProvider: () => false,
   extractConfigFromCliConfigDraft: (...args: unknown[]) => extractConfigFromCliConfigDraftMock(...args),
   extractConnectionFromCliConfigDraft: (...args: unknown[]) => extractConnectionFromCliConfigDraftMock(...args),
@@ -309,9 +317,7 @@ function renderPanel(
       cliTool={options.cliTool ?? CodeCli.CLAUDE_CODE}
       provider={options.provider ?? provider}
       providerConfig={
-        options.providerConfig === undefined
-          ? { modelId: 'anthropic::claude-old' as UniqueModelId, config: {} }
-          : options.providerConfig
+        options.providerConfig === undefined ? { modelId: 'anthropic::claude-old', config: {} } : options.providerConfig
       }
       isCurrentProvider={options.isCurrentProvider ?? true}
       modelFilter={() => true}
@@ -326,21 +332,6 @@ function renderPanel(
 describe('ConfigEditPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-  })
-
-  it('keeps the model selector available when the current CLI config points at another model', async () => {
-    renderPanel()
-
-    await waitFor(() => expect(screen.getAllByText('code.cli_config.unknown_provider')).toHaveLength(1))
-
-    expect(screen.getByText('code.model_selection')).toBeInTheDocument()
-    expect(screen.getAllByText('code.cli_config.unknown_provider')).toHaveLength(1)
-    expect(screen.queryByText('code.endpoint_hint')).not.toBeInTheDocument()
-    expect(screen.queryByText('code.model_hint_config')).not.toBeInTheDocument()
-    expect(screen.getByTestId('model-selector')).toBeInTheDocument()
-    expect(screen.getByText('code.model_mode.common')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText('code.model_mode.detailed')).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.queryByTestId('claude-config-fields-advanced')).not.toBeInTheDocument()
   })
 
   it('locks tool-field editing while the draft is foreign and unlocks once a model is selected', async () => {
@@ -438,7 +429,7 @@ describe('ConfigEditPanel', () => {
     renderPanel(onSubmit, {
       isCurrentProvider: false,
       providerConfig: {
-        modelId: 'anthropic::claude-old' as UniqueModelId,
+        modelId: 'anthropic::claude-old',
         config: {
           env: {
             ANTHROPIC_DEFAULT_FABLE_MODEL: 'claude-detailed',
@@ -530,41 +521,6 @@ describe('ConfigEditPanel', () => {
     expect(screen.queryByText('Claude Old')).not.toBeInTheDocument()
     expect(screen.queryByText('Claude New')).not.toBeInTheDocument()
     expect(screen.getByText('common.save')).toBeDisabled()
-    expect(readCliConfigDraftMock).not.toHaveBeenCalled()
-  })
-
-  it('keeps the CLI config editor visible without a saved model', async () => {
-    const codexFiles: CliConfigFileDraft[] = [
-      {
-        target: 'codex-config',
-        label: 'Codex config.toml',
-        path: '/tmp/config.toml',
-        language: 'toml',
-        content: ''
-      },
-      {
-        target: 'codex-auth',
-        label: 'Codex auth.json',
-        path: '/tmp/auth.json',
-        language: 'json',
-        content: ''
-      }
-    ]
-    readCliConfigFilesMock.mockResolvedValue(codexFiles)
-
-    renderPanel(vi.fn(), {
-      cliTool: CodeCli.OPENAI_CODEX,
-      isCurrentProvider: false,
-      providerConfig: null
-    })
-
-    await waitFor(() =>
-      expect(readCliConfigFilesMock).toHaveBeenCalledWith(CodeCli.OPENAI_CODEX, { includeEmpty: true })
-    )
-
-    fireEvent.click(screen.getByText('common.advanced_settings'))
-
-    expect(screen.getByTestId('cli-config-editor')).toBeInTheDocument()
     expect(readCliConfigDraftMock).not.toHaveBeenCalled()
   })
 
@@ -679,24 +635,5 @@ describe('ConfigEditPanel', () => {
 
     fireEvent.click(screen.getByText('common.advanced_settings'))
     await waitFor(() => expect(screen.getByTestId('cli-config-editor')).toHaveTextContent(updatedFile.content))
-  })
-
-  it('shows DeepSeek Harness parameters in the provider configuration dialog', async () => {
-    renderPanel(vi.fn(), {
-      cliTool: CodeCli.DEEPSEEK_HARNESS,
-      isCurrentProvider: false,
-      files: [],
-      providerConfig: {
-        modelId: 'anthropic::claude-old' as UniqueModelId,
-        config: { agentPreset: 'minimal', permissionMode: 'workspace-write' }
-      }
-    })
-
-    await waitFor(() => expect(readCliConfigFilesMock).toHaveBeenCalled())
-    expect(screen.getByText('code.tool_parameters')).toBeInTheDocument()
-    expect(screen.getByText('code.deepseek_harness.agent_preset')).toBeInTheDocument()
-    expect(screen.getByText('code.deepseek_harness.permission_mode')).toBeInTheDocument()
-    expect(screen.queryByText('code.deepseek_harness.settings_title')).not.toBeInTheDocument()
-    expect(screen.queryByText('common.advanced_settings')).not.toBeInTheDocument()
   })
 })

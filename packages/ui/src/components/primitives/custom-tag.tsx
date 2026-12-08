@@ -14,10 +14,11 @@ export interface CustomTagProps {
   tooltip?: string
   closable?: boolean
   onClose?: () => void
-  onClick?: MouseEventHandler<HTMLDivElement>
-  onContextMenu?: MouseEventHandler<HTMLDivElement>
+  onClick?: MouseEventHandler<HTMLDivElement | HTMLButtonElement>
+  onContextMenu?: MouseEventHandler<HTMLDivElement | HTMLButtonElement>
   disabled?: boolean
   inactive?: boolean
+  'aria-pressed'?: boolean
   className?: string
 }
 
@@ -34,15 +35,22 @@ const CustomTag: FC<CustomTagProps> = ({
   onContextMenu,
   disabled,
   inactive,
+  'aria-pressed': ariaPressed,
   className = ''
 }) => {
+  const Tag = onClick ? 'button' : 'div'
   const actualColor = inactive ? '#aaaaaa' : color
 
   const tagContent = useMemo(
     () => (
-      <div
-        className={`inline-flex items-center gap-1 rounded-full whitespace-nowrap relative transition-opacity duration-200 ${
-          !disabled && onClick ? 'cursor-pointer hover:opacity-80' : disabled ? 'cursor-not-allowed' : 'cursor-auto'
+      <Tag
+        {...(onClick ? { type: 'button' as const, disabled, 'aria-pressed': ariaPressed } : {})}
+        className={`relative inline-flex items-center gap-1 rounded-full whitespace-nowrap transition-opacity duration-200 ${
+          !disabled && onClick
+            ? 'cursor-pointer hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden focus-visible:ring-inset'
+            : disabled
+              ? 'cursor-not-allowed'
+              : 'cursor-auto'
         } ${className}`}
         style={{
           padding: `${size / 3}px ${closable ? size * 1.8 : size * 0.8}px ${size / 3}px ${size * 0.8}px`,
@@ -63,8 +71,8 @@ const CustomTag: FC<CustomTagProps> = ({
         )}
         {children}
         {closable && (
-          <div
-            className="absolute flex items-center justify-center cursor-pointer rounded-full transition-all duration-200 hover:bg-[#da8a8a] hover:text-white"
+          <span
+            className="absolute flex cursor-pointer items-center justify-center rounded-full transition-all duration-200 hover:bg-[#da8a8a] hover:text-white"
             style={{
               right: `${size * 0.2}px`,
               top: `${size * 0.2}px`,
@@ -78,11 +86,25 @@ const CustomTag: FC<CustomTagProps> = ({
               onClose?.()
             }}>
             <X size={size * 0.8} />
-          </div>
+          </span>
         )}
-      </div>
+      </Tag>
     ),
-    [actualColor, children, closable, disabled, icon, onClick, onClose, onContextMenu, size, style, className]
+    [
+      Tag,
+      actualColor,
+      ariaPressed,
+      children,
+      closable,
+      disabled,
+      icon,
+      onClick,
+      onClose,
+      onContextMenu,
+      size,
+      style,
+      className
+    ]
   )
 
   return tooltip ? (

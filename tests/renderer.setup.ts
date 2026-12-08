@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
-
 import { createRequire } from 'node:module'
+
 import { beforeAll, beforeEach, expect, vi } from 'vitest'
 
 import { MockCherrystudioUI } from './__mocks__/renderer/CherrystudioUI'
@@ -104,6 +104,7 @@ vi.mock('uuid', () => ({
 vi.mock('@iconify/react', () => {
   const React = require('react')
   return {
+    addCollection: vi.fn(),
     Icon: ({ icon, ...props }: { icon?: string }) =>
       React.createElement('span', { ...props, 'data-icon': icon, 'data-testid': 'iconify-icon' })
   }
@@ -144,13 +145,9 @@ vi.stubGlobal('electron', {
 })
 vi.stubGlobal('api', {
   file: {
+    selectFolder: vi.fn().mockResolvedValue(null),
     read: vi.fn().mockResolvedValue('[]'),
     writeWithId: vi.fn().mockResolvedValue(undefined)
-  },
-  // Legacy `window.api.application.*` bridge — `relaunch` stays on legacy IPC, so tests that
-  // trigger a restart flow reach this stub. Stubbed to a no-op resolving spy.
-  application: {
-    relaunch: vi.fn().mockResolvedValue(undefined)
   },
   // Low-level IpcApi bridge — the typed `ipcApi` facade calls through this. Stubbed so
   // module-level `ipcApi.on(...)` side effects (e.g. the renderer notification singleton)
@@ -169,8 +166,19 @@ vi.mock('@cherrystudio/ui', async () => {
   const React = require('react')
   // Real implementation: its filtering/normalization contract is what callers
   // are tested against, and a stub would drift from it.
+  const { KeyboardLayerProvider } = await import('@cherrystudio/ui/components/primitives/keyboard-layer')
   const { InputNumber } = await import('@cherrystudio/ui/components/primitives/input-number')
+  const { BarVisualizer } = await import('@cherrystudio/ui/components/primitives/bar-visualizer')
+  const { Progress } = await import('@cherrystudio/ui/components/primitives/progress')
   const { InputGroupInputNumber } = await import('@cherrystudio/ui/components/primitives/input-group')
+  const { createCodeHighlightPlugin } =
+    await import('@cherrystudio/ui/components/composites/markdown/plugins/code-highlight')
+  const { BUTTON_HANDLE_DRAG_SENSORS, DragDropRoot } =
+    await import('@cherrystudio/ui/components/composites/sortable/drag-drop-root')
+  const { withManagerProbe } = await import('./__mocks__/dndDriver')
+  const { ErrorBoundary, ErrorDetails, ErrorFallback } =
+    await import('@cherrystudio/ui/components/primitives/error-boundary')
+  const { formatErrorDetails } = await import('@cherrystudio/ui/utils/error-details')
   const SelectContext = React.createContext({ value: undefined, onValueChange: undefined })
   const PopoverContext = React.createContext({ open: false, onOpenChange: undefined })
   const ContextMenuContext = React.createContext({ open: false, onOpenChange: undefined })
@@ -183,7 +191,25 @@ vi.mock('@cherrystudio/ui', async () => {
   })
   const AccordionItemContext = React.createContext({ disabled: false, value: '' })
   const FormFieldNameContext = React.createContext(undefined)
+  const DialogOpenChangeContext = React.createContext(undefined)
+  // Hidden so role queries never see it; tests reach the dialog's X button through its data-slot.
+  const MockDialogClose = () => {
+    const onOpenChange = React.useContext(DialogOpenChangeContext)
+    return React.createElement('button', {
+      type: 'button',
+      hidden: true,
+      'data-slot': 'dialog-close',
+      onClick: () => onOpenChange?.(false)
+    })
+  }
   return {
+    KeyboardLayerProvider,
+    ErrorBoundary,
+    ErrorDetails,
+    ErrorFallback,
+    formatErrorDetails,
+    BarVisualizer,
+    createCodeHighlightPlugin,
     // Markdown — `@cherrystudio/ui` barrel re-exports composites/markdown (#16228).
     // Lightweight stand-ins so tests mounting real ChatMarkdown still surface text.
     Markdown: ({ children }) => React.createElement('div', null, children),
@@ -196,7 +222,8 @@ vi.mock('@cherrystudio/ui', async () => {
     useMarkdownBlockContext: () => ({ content: '' }),
     createSlugger: () => ({ slug: (value) => String(value ?? '') }),
     extractTextFromNode: () => '',
-    BlurCancelPointerSensor: class BlurCancelPointerSensor {},
+    BUTTON_HANDLE_DRAG_SENSORS,
+    DragDropRoot: withManagerProbe(DragDropRoot),
     ReorderableList: ({ items, renderItem, getId }) =>
       React.createElement(
         React.Fragment,
@@ -367,6 +394,11 @@ vi.mock('@cherrystudio/ui', async () => {
     },
     DropdownMenuContent: ({ children }) => React.createElement('div', null, children),
     DropdownMenuSeparator: () => React.createElement('hr'),
+    DropdownMenuLabel: ({ children }) => React.createElement('div', null, children),
+    DropdownMenuPortal: ({ children }) => React.createElement(React.Fragment, null, children),
+    DropdownMenuRadioGroup: ({ children }) => React.createElement('div', { role: 'group' }, children),
+    DropdownMenuRadioItem: ({ children, disabled, value }) =>
+      React.createElement('button', { type: 'button', role: 'menuitemradio', disabled, value }, children),
     DropdownMenuSub: ({ children }) => React.createElement('div', null, children),
     DropdownMenuSubContent: ({ children }) => React.createElement('div', null, children),
     DropdownMenuSubTrigger: ({ children }) => React.createElement('div', null, children),
@@ -554,16 +586,30 @@ vi.mock('@cherrystudio/ui', async () => {
       }),
     ImagePreviewTrigger: ({ alt, dialogProps: _dialogProps, item, items: _items, ...props }) =>
       React.createElement('img', { ...props, alt: alt ?? item?.alt, src: item?.src }),
-    Dialog: ({ children, onOpenChange: _onOpenChange, open, ...props }) =>
-      open ? React.createElement('div', { ...props, role: 'dialog', 'data-testid': 'dialog' }, children) : null,
+    Dialog: ({ children, onOpenChange, open, ...props }) =>
+      open
+        ? React.createElement(
+            DialogOpenChangeContext.Provider,
+            { value: onOpenChange },
+            React.createElement('div', { ...props, role: 'dialog', 'data-testid': 'dialog' }, children)
+          )
+        : null,
     DialogContent: ({
       children,
       closeOnOverlayClick: _closeOnOverlayClick,
+      guardDismiss: _guardDismiss,
       onEscapeKeyDown: _onEscapeKeyDown,
-      showCloseButton: _showCloseButton,
+      showCloseButton = true,
       size,
+      surface: _surface,
       ...props
-    }) => React.createElement('div', { ...props, 'data-size': size, 'data-testid': 'dialog-content' }, children),
+    }) =>
+      React.createElement(
+        'div',
+        { ...props, 'data-size': size, 'data-testid': 'dialog-content' },
+        children,
+        showCloseButton ? React.createElement(MockDialogClose) : null
+      ),
     DialogHeader: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'dialog-header' }, children),
     DialogTitle: ({ children, ...props }) =>
@@ -668,7 +714,15 @@ vi.mock('@cherrystudio/ui', async () => {
       }
       return React.createElement('div', triggerProps, children)
     },
-    PopoverContent: ({ children, align, side, sideOffset, ...props }) => {
+    PopoverContent: ({
+      children,
+      align,
+      onEscapeKeyDown: _onEscapeKeyDown,
+      side,
+      sideOffset,
+      surface: _surface,
+      ...props
+    }) => {
       const context = React.useContext(PopoverContext)
       return context.open ? React.createElement('div', { ...props, 'data-testid': 'popover-content' }, children) : null
     },
@@ -704,8 +758,7 @@ vi.mock('@cherrystudio/ui', async () => {
       ),
     Badge: ({ children, ...props }) => React.createElement('span', { ...props, 'data-testid': 'badge' }, children),
     Separator: (props) => React.createElement('hr', { ...props, 'data-testid': 'separator' }),
-    Scrollbar: ({ children, ...props }) =>
-      React.createElement('div', { 'data-testid': 'scrollbar', ...props }, children),
+    ScrollArea: MockCherrystudioUI.ScrollArea,
     Dropzone: ({
       children,
       getFilesFromEvent: _getFilesFromEvent,
@@ -783,6 +836,8 @@ vi.mock('@cherrystudio/ui', async () => {
       React.createElement('div', { ...props, 'data-testid': 'select-content' }, children),
     SelectGroup: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'select-group' }, children),
+    SelectLabel: ({ children, ...props }) => React.createElement('div', props, children),
+    SelectSeparator: (props) => React.createElement('hr', props),
     SelectItem: ({ children, value, ...props }) => {
       const context = React.useContext(SelectContext)
       return React.createElement(
@@ -852,6 +907,7 @@ vi.mock('@cherrystudio/ui', async () => {
         tooltipText ? React.createElement('div', { 'data-testid': 'tooltip-content' }, tooltipText) : null
       )
     },
+    Progress,
     CircularProgress: ({ value, renderLabel, showLabel, ...props }) =>
       React.createElement(
         'div',
@@ -919,9 +975,12 @@ vi.mock('@cherrystudio/ui', async () => {
         : tag
     },
     Spinner: ({ text, ...props }) => React.createElement('div', { ...props, 'data-testid': 'spinner' }, text),
+    IndicatorLight: () => React.createElement('div', { 'data-testid': 'indicator-light' }),
     CodeEditor: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'code-editor' }, children),
     Flex: ({ children, ...props }) => React.createElement('div', { ...props, 'data-testid': 'flex' }, children),
+    FloatingSurface: ({ children, ...props }) =>
+      React.createElement('div', { ...props, 'data-slot': 'floating-surface' }, children),
     ExpandableText: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'expandable-text' }, children),
     // Add other commonly used UI components
@@ -985,8 +1044,7 @@ vi.mock('@cherrystudio/ui', async () => {
       React.createElement('div', { ...props, 'data-testid': 'help-tooltip' }, children),
     InfoTooltip: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'info-tooltip' }, children),
-    Scrollbar: ({ children, ...props }) =>
-      React.createElement('div', { 'data-testid': 'scrollbar', ...props }, children),
+    ScrollArea: MockCherrystudioUI.ScrollArea,
     Avatar: ({ children, src, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'avatar' }, src ? null : children),
     AvatarImage: ({ src, ...props }) => React.createElement('img', { ...props, src, 'data-testid': 'avatar-image' }),
@@ -994,14 +1052,15 @@ vi.mock('@cherrystudio/ui', async () => {
       React.createElement('div', { ...props, 'data-testid': 'avatar-fallback' }, children),
     EmojiAvatar: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'emoji-avatar' }, children),
-    EmojiIcon: ({ emoji, className, fluid, fontSize }) =>
+    EmojiIcon: ({ emoji, className, fluid, fontSize, size }) =>
       React.createElement(
         'div',
         {
           className,
           'data-testid': 'emoji-icon',
           ...(fluid !== undefined ? { 'data-fluid': String(fluid) } : {}),
-          ...(fontSize !== undefined ? { 'data-font-size': String(fontSize) } : {})
+          ...(fontSize !== undefined ? { 'data-font-size': String(fontSize) } : {}),
+          ...(size !== undefined ? { 'data-size': String(size) } : {})
         },
         React.createElement('span', { 'aria-hidden': 'true', 'data-testid': 'emoji-icon-background' }, emoji || '⭐️'),
         emoji
@@ -1036,8 +1095,26 @@ vi.mock('@cherrystudio/ui', async () => {
     Popover: ({ children, ...props }) => React.createElement('div', { ...props, 'data-testid': 'popover' }, children),
     PopoverTrigger: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'popover-trigger' }, children),
-    PopoverContent: ({ children, ...props }) =>
-      React.createElement('div', { ...props, 'data-testid': 'popover-content' }, children),
+    PopoverContent: ({
+      align,
+      children,
+      onEscapeKeyDown: _onEscapeKeyDown,
+      side,
+      sideOffset,
+      surface: _surface,
+      ...props
+    }) =>
+      React.createElement(
+        'div',
+        {
+          ...props,
+          'data-align': align,
+          'data-side': side,
+          'data-side-offset': sideOffset,
+          'data-testid': 'popover-content'
+        },
+        children
+      ),
     HoverCard: ({ children, openDelay: _openDelay, closeDelay: _closeDelay, ...props }) =>
       React.createElement('div', props, children),
     HoverCardTrigger: ({ children, asChild, ...props }) => {
@@ -1053,7 +1130,7 @@ vi.mock('@cherrystudio/ui', async () => {
       sideOffset: _sideOffset,
       collisionPadding: _collisionPadding,
       ...props
-    }) => React.createElement('div', props, children),
+    }) => React.createElement('div', { ...props, 'data-slot': 'hover-card-content' }, children),
     Skeleton: ({ children, ...props }) => React.createElement('div', { ...props, 'data-testid': 'skeleton' }, children),
     // Icon registry stubs
     PROVIDER_ICON_CATALOG: {},

@@ -5,6 +5,8 @@
  * Includes endpoints for tree visualization and conversation view.
  */
 
+import * as z from 'zod'
+
 import type { CursorPaginationParams } from '@shared/data/api/types'
 import type { BranchMessagesResponse, Message, MessageData, TreeResponse } from '@shared/data/types/message'
 import {
@@ -13,7 +15,6 @@ import {
   MessageSnapshotSchema,
   MessageStatusSchema
 } from '@shared/data/types/message'
-import * as z from 'zod'
 
 // ============================================================================
 // DTOs
@@ -40,6 +41,9 @@ export const CreateMessageSchema = z.strictObject({
    *   parent doesn't exist, or INVALID_OPERATION if parent belongs to a different topic.
    */
   parentId: z.string().nullable().optional(),
+  /** Source timestamps when importing existing messages. */
+  createdAt: z.iso.datetime().optional(),
+  updatedAt: z.iso.datetime().optional(),
   /** Message role — content roles only; the virtual root is created internally, not via this DTO */
   role: ContentMessageRoleSchema,
   /** Message content */
@@ -112,19 +116,6 @@ export interface ClearTopicMessagesResponse {
 // ============================================================================
 
 /**
- * Query parameters for GET /topics/:id/tree
- */
-export const TreeQuerySchema = z.strictObject({
-  /** Root node ID (defaults to tree root) */
-  rootId: z.string().optional(),
-  /** End node ID (defaults to topic.activeNodeId) */
-  nodeId: z.string().optional(),
-  /** Depth to expand beyond active path (-1 = all, 0 = path only, 1+ = layers) */
-  depth: z.number().int().optional()
-})
-export type TreeQueryParams = z.infer<typeof TreeQuerySchema>
-
-/**
  * Query parameters for GET /topics/:id/messages
  *
  * Uses "before cursor" semantics for loading historical messages:
@@ -156,6 +147,11 @@ export const DeleteMessageQuerySchema = z.strictObject({
 })
 export type DeleteMessageQuery = z.infer<typeof DeleteMessageQuerySchema>
 
+export const DeleteBranchQuerySchema = z.strictObject({
+  topicId: z.string().min(1)
+})
+export type DeleteBranchQuery = z.infer<typeof DeleteBranchQuerySchema>
+
 /**
  * Query parameters for GET /topics/:topicId/path
  */
@@ -179,6 +175,14 @@ export type PathThroughQueryParams = z.infer<typeof PathThroughQuerySchema>
  * - /messages/:id - Individual message operations
  */
 export type MessageSchemas = {
+  '/messages/:id/branch': {
+    DELETE: {
+      params: { id: string }
+      query: DeleteBranchQuery
+      response: DeleteMessageResponse
+    }
+  }
+
   /**
    * Delete the complete assistant reply group containing one representative.
    *
@@ -196,13 +200,12 @@ export type MessageSchemas = {
 
   /**
    * Tree query endpoint for visualization
-   * @example GET /topics/abc123/tree?depth=1
+   * @example GET /topics/abc123/tree
    */
   '/topics/:topicId/tree': {
-    /** Get tree structure for visualization */
+    /** Get the topic's whole message tree for visualization */
     GET: {
       params: { topicId: string }
-      query?: TreeQueryParams
       response: TreeResponse
     }
   }
@@ -271,8 +274,12 @@ export type MessageSchemas = {
     /**
      * Delete a message
      * - cascade=true: deletes message and all descendants
-     * - cascade=false: reparents children to grandparent
-     * - activeNodeStrategy='parent' (default): sets activeNodeId to parent if affected
+     * - cascade=false: an active grouped reply transfers children to the next live sibling
+     *   (previous at the end); otherwise reparents children to the parent.
+     * - activeNodeStrategy='parent' (default): if the active node is deleted, descends from that
+     *   sibling — or from the parent — to the newest surviving leaf, so remaining replies stay on
+     *   the conversation path; null when only the virtual root is left.
+     *   Surviving descendants retain their active node; grouped context deletion clears their context anchors.
      * - activeNodeStrategy='clear': sets activeNodeId to null if affected
      * - awaitingInputOnly=true: rejects unless the target is an awaiting-input user leaf
      */

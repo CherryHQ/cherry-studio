@@ -1,11 +1,12 @@
-import type * as FsUtils from '@main/utils/file'
-import type { PosixRelativeFilePath } from '@shared/utils/file'
+import fs from 'node:fs/promises'
+import { resolve as resolvePath } from 'node:path'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { loadDataMock, readFileMock } = vi.hoisted(() => ({
-  loadDataMock: vi.fn(),
-  readFileMock: vi.fn()
-}))
+import type * as FsUtils from '@main/utils/file'
+import type { PosixRelativeFilePath } from '@shared/utils/file'
+
+const readFileMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -15,21 +16,6 @@ vi.mock('@application', async () => {
 vi.mock('@main/utils/legacyFile', () => ({
   getFileExt: (path: string) => path.slice(path.lastIndexOf('.'))
 }))
-
-vi.mock('@vectorstores/readers/text', async () => {
-  const { Document } = await import('@vectorstores/core')
-
-  return {
-    TextFileReader: class MockTextFileReader {
-      loadData = loadDataMock.mockResolvedValue([
-        new Document({
-          text: 'file content',
-          metadata: { page: 1 }
-        })
-      ])
-    }
-  }
-})
 
 vi.mock('@vectorstores/readers/csv', () => ({ CSVReader: class MockCSVReader {} }))
 vi.mock('@vectorstores/readers/docx', () => ({ DocxReader: class MockDocxReader {} }))
@@ -53,18 +39,19 @@ const { loadSnapshotDocuments } = await import('../KnowledgeSnapshotReader')
 
 describe('knowledge reader metadata', () => {
   beforeEach(() => {
-    loadDataMock.mockClear()
     readFileMock.mockClear()
   })
 
-  it('normalizes file source metadata', async () => {
+  it('normalizes file source metadata', async ({ onTestFinished }) => {
+    const read = vi.spyOn(fs, 'readFile').mockResolvedValueOnce(Buffer.from('file content'))
+    onTestFinished(() => read.mockRestore())
     const documents = await loadFileDocuments({
       id: 'file-item-1',
       baseId: 'kb-1',
       groupId: null,
       type: 'file',
       data: {
-        source: '/tmp/original.txt',
+        source: resolvePath('/tmp/original.txt'),
         relativePath: 'original.txt' as PosixRelativeFilePath
       },
       status: 'processing',
@@ -73,9 +60,9 @@ describe('knowledge reader metadata', () => {
       updatedAt: '2026-04-08T00:00:00.000Z'
     })
 
-    expect(loadDataMock).toHaveBeenCalledWith('/mock/feature.knowledgebase.data/kb-1/raw/original.txt')
+    expect(read).toHaveBeenCalledWith(resolvePath('/mock/feature.knowledgebase.data/kb-1/raw/original.txt'))
     expect(documents[0]?.metadata).toEqual({
-      source: '/tmp/original.txt'
+      source: resolvePath('/tmp/original.txt')
     })
   })
 
@@ -103,7 +90,7 @@ describe('knowledge reader metadata', () => {
       'URL'
     )
 
-    expect(readFileMock).toHaveBeenCalledWith('/mock/feature.knowledgebase.data/kb-1/raw/example.md')
+    expect(readFileMock).toHaveBeenCalledWith(resolvePath('/mock/feature.knowledgebase.data/kb-1/raw/example.md'))
     expect(documents).toHaveLength(1)
     expect(documents[0]?.text).toBe('# Page\n\nbody [kept](https://example.com/link)\n')
     expect(documents[0]?.metadata).toEqual({
@@ -152,7 +139,7 @@ describe('knowledge reader metadata', () => {
       'note'
     )
 
-    expect(readFileMock).toHaveBeenCalledWith('/mock/feature.knowledgebase.data/kb-1/raw/My note.md')
+    expect(readFileMock).toHaveBeenCalledWith(resolvePath('/mock/feature.knowledgebase.data/kb-1/raw/My note.md'))
     expect(documents).toHaveLength(1)
     expect(documents[0]?.text).toBe('# Note title\n\nbody')
     expect(documents[0]?.metadata).toEqual({

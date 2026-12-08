@@ -1,11 +1,12 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { Button, NormalTooltip, Skeleton } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { formatCompactNumber } from '@renderer/utils/number'
 import { cn } from '@renderer/utils/style'
 import { getLocaleFirstDayOfWeek } from '@renderer/utils/time'
 import type { AiUsageRecordTimelineBucket } from '@shared/data/api/schemas/aiUsageRecords'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { formatCost, parseDateKey, startOfLocalDay, toDateKey } from './usageDisplay'
 import { UsagePanelTitle } from './UsageSettingsPrimitives'
@@ -56,19 +57,17 @@ export function buildHeatmapDays(
   const firstWeekDay = startOfLocalWeek(displayFirstDay, firstDayOfWeek)
   const lastWeekDay = endOfLocalWeek(rangeLastDay, firstDayOfWeek)
 
-  // Step by calendar date, not by DAY_MS: DST days are 23h/25h long, so millisecond
-  // arithmetic would duplicate or skip a local date around a transition.
+  // Construct each local day so a DST jump at midnight cannot carry its shifted hour forward.
   const days: { date: Date; key: string; isOutsideRange: boolean }[] = []
-  const cursor = new Date(firstWeekDay)
+  let date = startOfLocalDay(firstWeekDay)
 
-  while (cursor.getTime() <= lastWeekDay.getTime()) {
-    const date = new Date(cursor)
+  while (date.getTime() <= lastWeekDay.getTime()) {
     days.push({
       date,
       key: toDateKey(date),
       isOutsideRange: date.getTime() < rangeFirstDay.getTime() || date.getTime() > rangeLastDay.getTime()
     })
-    cursor.setDate(cursor.getDate() + 1)
+    date = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1)
   }
 
   return days
@@ -250,13 +249,17 @@ export default function UsageHeatmap({ buckets, costCurrency, isLoading, range }
           {weeks.map((week, weekIndex) => (
             <div
               key={week[0]?.key ?? weekIndex}
-              className="grid shrink-0"
+              className="grid shrink-0 grid-cols-1"
               style={{
                 width: CELL_SIZE,
                 gap: CELL_GAP,
                 gridTemplateRows: '16px auto'
               }}>
-              <div className="h-4 overflow-visible whitespace-nowrap pr-3 text-[10px] text-foreground-tertiary leading-4">
+              <div
+                className={cn(
+                  'h-4 overflow-visible whitespace-nowrap text-[10px] text-foreground-tertiary leading-4',
+                  weekIndex === weeks.length - 1 && 'justify-self-end'
+                )}>
                 {monthLabels[weekIndex]}
               </div>
 

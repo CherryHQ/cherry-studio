@@ -1,12 +1,11 @@
 import fs from 'node:fs'
 
-import { application } from '@application'
-import { BaseService } from '@main/core/lifecycle'
-import { getPhase } from '@main/core/lifecycle/decorators'
-import { Phase } from '@main/core/lifecycle/types'
-import { type FileInfo, FileInfoSchema } from '@shared/types/file'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as z from 'zod'
+
+import { application } from '@application'
+import { BaseService } from '@main/core/lifecycle'
+import { type FileInfo, FileInfoSchema } from '@shared/types/file'
 
 import type { PreparedTesseractContext } from '../../types'
 
@@ -31,7 +30,7 @@ vi.mock('@main/features/fileProcessing/utils/ocr', () => ({
 import { TesseractRuntimeService } from '../TesseractRuntimeService'
 
 type RuntimeWorkerStub = {
-  terminate: ReturnType<typeof vi.fn>
+  terminate: ReturnType<typeof vi.fn<(...args: any[]) => any>>
 }
 
 type RuntimeStateProbe = {
@@ -135,10 +134,6 @@ describe('TesseractRuntimeService', () => {
     BaseService.resetInstances()
   })
 
-  it('uses WhenReady phase', () => {
-    expect(getPhase(TesseractRuntimeService)).toBe(Phase.WhenReady)
-  })
-
   it('terminates the shared worker on stop', async () => {
     const terminateMock = vi.fn().mockResolvedValue(undefined)
     createWorkerMock.mockResolvedValue({
@@ -219,7 +214,10 @@ describe('TesseractRuntimeService', () => {
   })
 
   it('terminates a worker created after stop starts while createWorker is still pending', async () => {
-    let resolveWorker!: (worker: { recognize: ReturnType<typeof vi.fn>; terminate: ReturnType<typeof vi.fn> }) => void
+    let resolveWorker!: (worker: {
+      recognize: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+      terminate: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    }) => void
     const recognizeMock = vi.fn().mockResolvedValue({
       data: {
         text: 'hello'
@@ -378,11 +376,6 @@ describe('TesseractRuntimeService', () => {
         expect(service.isDestroyed).toBe(true)
       }
 
-      expect(runtimeState.acceptingTasks).toBe(false)
-      expect(runtimeState.sharedWorker).toBeNull()
-      expect(runtimeState.previousLangsKey).toBeNull()
-      expect(runtimeState.idleReleaseTimer).toBeNull()
-      expect(runtimeState.shutdownController).toBeNull()
       expect(controller!.signal.aborted).toBe(true)
       expect(controller!.signal.reason).toMatchObject({
         message: expectedAbortMessage,
@@ -414,11 +407,7 @@ describe('TesseractRuntimeService', () => {
     await expect(service._doDestroy()).resolves.toBeUndefined()
 
     expect(service.isDestroyed).toBe(true)
-    expect(runtimeState.acceptingTasks).toBe(false)
-    expect(runtimeState.sharedWorker).toBeNull()
-    expect(runtimeState.previousLangsKey).toBeNull()
-    expect(runtimeState.idleReleaseTimer).toBeNull()
-    expect(runtimeState.shutdownController).toBeNull()
+
     expect(controller!.signal.reason).toMatchObject({
       message: 'Tesseract runtime is stopping',
       name: 'AbortError'

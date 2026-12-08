@@ -1,61 +1,76 @@
+import { randomUUID } from 'node:crypto'
+
+import { dialog } from 'electron'
+
 import { application } from '@application'
-import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import { fileEntryService } from '@data/services/FileEntryService'
-import { messageService } from '@data/services/MessageService'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
+import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
+import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
+import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
+import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
+import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { createAgent } from '@main/ai/agents/createAgent'
+import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
+import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
 import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
-import { extractAgentSessionId, isAgentSessionTopic } from '@main/ai/agentSession/topic'
-import { inflateEntities, isToolOutputBlobEntry, reconstructOutput } from '@main/ai/contextBuild/toolOutputStore'
-import { AiStreamAdmissionError, WebContentsListener } from '@main/ai/streamManager'
-import { serializeError } from '@main/ai/utils/serializeError'
-import type {
-  AiStreamOpenRequest,
-  AiToolResultResponse,
-  PersistedToolOutput,
-  PersistedToolOutputBlobRef
-} from '@shared/ai/transport'
-import { blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
+import { childTimelines } from '@main/ai/agentSession/childTimelines'
+import { readToolResult } from '@main/ai/messages/toolResultRead'
+import { generateProfileStarters } from '@main/ai/profileStarters'
+import { AgentSessionForkError } from '@main/ai/runtime/fork'
+import { checkLocalAgent, listLocalAgentModels, readLocalAgentAccount } from '@main/ai/runtime/LocalRuntimeDriver'
+import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
+import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/codeCli'
+import { openRequestPath } from '@main/services/file'
+import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
+import { PathStaleVersionError } from '@main/utils/file'
+import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import type { LocalAgentAccount, LocalAgentConfiguration } from '@shared/ai/localAgent'
+import type { ProjectionNotification } from '@shared/ai/messageProjection'
+import { ErrorCode, isDataApiError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 import type { IpcHandlersFor, WindowId } from '@shared/ipc/types'
-import { isToolUIPart } from 'ai'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
+
+import { exposeAiError } from './exposeAiError'
 
 const logger = loggerService.withContext('ipc/ai')
 
-/**
- * Thin adapters for the AI routes. The non-streaming model ops delegate to `AiService`;
- * the streaming-chat ops delegate to `AiStreamManager`. Business logic, provider
- * resolution, the image abort registry and the stream registry all stay in those
- * services — these handlers only translate the IPC call.
- *
- * Every generating call is wrapped by {@link exposeAiError}: a provider/SDK failure
- * is re-thrown as an `AI_REQUEST_FAILED` IpcError carrying the full SerializedError
- * in `data`. Without this the renderer would only ever see `message` (Electron's
- * invoke reject drops `code`/`data`) — the detail this migration exists to surface.
- */
-async function exposeAiError<T>(route: string, op: () => Promise<T>): Promise<T> {
-  try {
-    return await op()
-  } catch (e) {
-    // Log the FULL serialized error at the source (statusCode / responseBody / AI SDK
-    // subtype). The `data` rides the IpcError for the renderer, but Electron's invoke
-    // reject keeps only `message`, and a downstream normalize (e.g. the paintings
-    // pipeline → `REMOTE_ERROR`) can collapse even that — so the only durable record of
-    // the real cause is this log. User-initiated aborts are control flow, not failures.
-    if (!(e instanceof Error && e.name === 'AbortError')) {
-      logger.error(`${route} failed`, serializeError(e))
-    }
-    throw new IpcError(aiErrorCodes.AI_REQUEST_FAILED, e instanceof Error ? e.message : String(e), serializeError(e))
-  }
+function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
+  draft: T,
+  agentId?: string
+): T & { account?: LocalAgentAccount } {
+  if (!agentId) return draft
+  const saved = agentProviderService.getBinding(agentId)
+  if (
+    !saved ||
+    draft.presetId !== saved.presetId ||
+    draft.executableOverride !== saved.executableOverride ||
+    draft.args.length !== saved.args.length ||
+    draft.args.some((arg, index) => arg !== saved.args[index]) ||
+    Object.keys(draft.env).length !== Object.keys(saved.env).length ||
+    Object.entries(draft.env).some(([key, value]) => value !== saved.env[key])
+  )
+    return draft
+
+  return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
 }
 
 async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
   try {
     return await op()
   } catch (error) {
+    if (error instanceof AgentSessionEditError) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, error.reason, { reason: error.reason })
+    }
     if (error instanceof AiStreamAdmissionError) {
       throw new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, error.reason, { reason: error.reason })
     }
@@ -74,60 +89,28 @@ function senderWebContents(senderId: WindowId | null): Electron.WebContents | un
   return application.get('WindowManager').getWindow(senderId)?.webContents
 }
 
-/** The persisted half of `ai.tool.get_result` — matches the same shape projection replaces. */
-async function findPersistedToolOutput(
-  topicId: string,
-  messageId: string,
-  toolCallId: string
-): Promise<AiToolResultResponse> {
-  try {
-    const parts = isAgentSessionTopic(topicId)
-      ? agentSessionMessageService.getSessionMessage(extractAgentSessionId(topicId), messageId).data.parts
-      : messageService.getById(messageId).data.parts
-    for (const part of parts ?? []) {
-      if (!isToolUIPart(part) || part.state !== 'output-available') continue
-      if (part.toolCallId !== toolCallId) continue
-      if (isPersistedToolOutput(part.output)) {
-        return { found: true, output: await resolvePersistedToolOutput(part.output) }
-      }
-      return { found: true, output: part.output }
-    }
-  } catch (e) {
-    logger.warn('ai.tool.get_result persisted lookup failed', { topicId, messageId, toolCallId, err: e })
-  }
-  return { found: false }
-}
+const followupEditors = new WeakMap<Electron.WebContents, { id?: string }>()
+const liveFollowupEditors = new Set<string>()
 
-/**
- * Rebuild a `$persistedToolOutput` envelope into the original output by
- * reading the blobs back from FileManager. When an entry is gone (manual DB
- * surgery, restore of an older backup) or is not a blob the tool-output store
- * wrote (a forged / colliding envelope in arbitrary tool output — the
- * ownership gate against reading unrelated entries), that blob degrades to
- * its stored excerpt with an explanatory note rather than `found: false` —
- * the renderer treats a miss as a permanent error, and the excerpt is still
- * real content.
- */
-async function resolvePersistedToolOutput(output: PersistedToolOutput): Promise<unknown> {
-  const ref = output.$persistedToolOutput
-  const readBlob = async (blob: PersistedToolOutputBlobRef): Promise<string> => {
-    try {
-      const entry = fileEntryService.findById(blob.fileEntryId)
-      if (!entry || !isToolOutputBlobEntry(entry)) throw new Error('entry is not a persisted tool-output blob')
-      const { content } = await application.get('FileManager').read(blob.fileEntryId, { encoding: 'text' })
-      return content
-    } catch (e) {
-      logger.warn('persisted tool output unavailable, serving excerpt', { fileEntryId: blob.fileEntryId, err: e })
-      return `${blob.head}\n\n[persisted output no longer available — showing excerpt of ${blob.totalChars} chars]\n\n${blob.tail}`
+function followupEditOwner(sender: Electron.WebContents) {
+  let editor = followupEditors.get(sender)
+  if (!editor) {
+    const windowEditor: { id?: string } = {}
+    const invalidate = () => {
+      if (windowEditor.id) liveFollowupEditors.delete(windowEditor.id)
+      windowEditor.id = undefined
     }
+    sender.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) invalidate()
+    })
+    sender.on('render-process-gone', invalidate)
+    sender.once('destroyed', invalidate)
+    followupEditors.set(sender, windowEditor)
+    editor = windowEditor
   }
-  if (ref.shape === 'entities') {
-    const texts = Object.fromEntries(
-      await Promise.all(ref.blobRefs.map(async (blob) => [blob.key, await readBlob(blob)] as const))
-    )
-    return inflateEntities(ref, texts)
-  }
-  return reconstructOutput(ref, await readBlob(blobRefsOf(ref)[0]))
+  const id = (editor.id ??= randomUUID())
+  liveFollowupEditors.add(id)
+  return { id, isLive: (owner: string) => liveFollowupEditors.has(owner) }
 }
 
 /**
@@ -152,16 +135,108 @@ function agentTaskNotFound(taskId: string): IpcError {
   return new IpcError(aiErrorCodes.AI_AGENT_TASK_NOT_FOUND, `Task not found: ${taskId}`)
 }
 
+async function restoreAgentSession(sessionId: string) {
+  try {
+    return await application.get('AgentLifecycleService').restoreSession(sessionId)
+  } catch (e) {
+    if (isDataApiError(e) && e.code === ErrorCode.NOT_FOUND) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, e.message)
+    }
+    throw e
+  }
+}
+
+async function exposeAgentSessionArchiveError<T>(operation: () => T | Promise<T>): Promise<T> {
+  try {
+    return await operation()
+  } catch (error) {
+    if (error instanceof AgentSessionArchiveBusyError) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_ARCHIVE_BUSY, error.message, {
+        sessionIds: error.sessionIds
+      })
+    }
+    if (isDataApiError(error) && error.code === ErrorCode.INVALID_OPERATION) {
+      const operation = (error.details as { operation?: string } | undefined)?.operation
+      if (operation === 'delete pinned session') {
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_PINNED, error.message)
+      }
+    }
+    throw error
+  }
+}
+
 export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
+  'ai.agent.delegation.read': async ({ originSessionId, requestId }) =>
+    application.get('AgentDelegationService').read(originSessionId, requestId),
+  'ai.agent.delegation.cancel': ({ originSessionId, requestId }) =>
+    application.get('AgentDelegationService').cancel(originSessionId, requestId),
+  'ai.agent.delegation.respond': async ({ originSessionId, requestId, approvalId, ...decision }, { senderId }) => {
+    if (!senderId) return false
+    return application.get('AgentDelegationService').respond(originSessionId, requestId, approvalId, decision)
+  },
+  'ai.agent.session.predict_prompt': (input) => application.get('AgentSessionRuntimeService').predictPrompt(input),
+  'ai.agent.session.abort_prediction': async ({ sessionId, requestId }) =>
+    application.get('AgentSessionRuntimeService').abortPromptPrediction(sessionId, requestId),
+  'ai.agent.import.prepare': async () => {
+    const result = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      filters: [{ name: 'DeepSeek', extensions: ['zip'] }]
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    return application.get('AgentImportService').prepare(result.filePaths[0])
+  },
+  'ai.agent.import.status': async () => application.get('AgentImportService').status(),
+  'ai.agent.import.start': async ({ id }) => application.get('AgentImportService').start(id),
+  'ai.agent.import.cancel': async ({ id }) => application.get('AgentImportService').cancel(id),
+
+  'ai.projection.attach': ({ target, subscriptionId }, { senderId }) => {
+    const sender = senderWebContents(senderId)
+    if (!sender || senderId === null) throw new Error('Projection subscription requires a window')
+    const send = (update: ProjectionNotification) =>
+      application.get('IpcApiService').send(senderId, 'ai.projection.changed', { subscriptionId, update })
+    return target.kind === 'topic'
+      ? application.get('AiStreamManager').attachProjection(sender, target.topicId, subscriptionId, send)
+      : childTimelines.attach(sender, target.sessionId, target.toolCallId, subscriptionId, send)
+  },
+  'ai.projection.detach': async ({ target, subscriptionId }, { senderId }) => {
+    const sender = senderWebContents(senderId)
+    if (!sender) return
+    if (target.kind === 'topic') application.get('AiStreamManager').detachProjection(sender, subscriptionId)
+    else childTimelines.subscriptions.detach(sender, subscriptionId)
+  },
+  'ai.agent.child.message': ({ sessionId, contextId, text }) =>
+    application.get('AgentSessionRuntimeService').messageChild(sessionId, contextId, text),
+  'ai.claude_code.binary.status': async () => application.get('ClaudeCodeBinaryService').getStatus(),
+  'ai.claude_code.binary.ensure': async () => application.get('ClaudeCodeBinaryService').ensure(),
+  'ai.claude_code.binary.retry': async () => application.get('ClaudeCodeBinaryService').ensure(true),
   // ── One-shot model calls — AiService owns the provider clients. ──
-  'ai.text.generate': (request) =>
-    exposeAiError('ai.text.generate', () => application.get('AiService').generateText(request)),
+  // A renderer one-shot call has no topic; it is its own conversation.
+  'ai.text.generate': ({ requestId, streamDeltas, ...request }, { senderId }) => {
+    const generate = { ...request, conversation: { id: `one-shot:${randomUUID()}` } }
+    return exposeAiError('ai.text.generate', () => {
+      if (requestId && streamDeltas && senderId) {
+        return application
+          .get('AiService')
+          .runTextStreamRequest(requestId, generate, (delta) =>
+            application.get('IpcApiService').send(senderId, 'ai.text.delta', { requestId, delta })
+          )
+      }
+      return requestId
+        ? application.get('AiService').runTextRequest(requestId, generate)
+        : application.get('AiService').generateText(generate)
+    })
+  },
+  'ai.profile_starters.generate': (input) =>
+    exposeAiError('ai.profile_starters.generate', () => generateProfileStarters(input)),
+  'ai.text.abort': async ({ requestId }) => {
+    application.get('AiService').abortRequest(requestId)
+  },
   'ai.embedding.embed_many': (request) =>
     exposeAiError('ai.embedding.embed_many', () => application.get('AiService').embedMany(request)),
   'ai.image.generate': ({ requestId, payload }) =>
     exposeAiError('ai.image.generate', () => application.get('AiService').runImageRequest(requestId, payload)),
   'ai.image.abort': async ({ requestId }) => {
-    application.get('AiService').abortImage(requestId)
+    application.get('AiService').abortRequest(requestId)
   },
 
   // ── Provider model catalog & reachability probe. ──
@@ -172,12 +247,11 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
 
   // ── Streaming chat — delegate to AiStreamManager, which owns the stream registry. ──
   'ai.stream.open': async (request, { senderId }) => {
+    if (!senderId) throw new Error('ai.stream.open requires a managed window')
     const wc = senderWebContents(senderId)
     if (!wc) throw new Error('ai.stream.open requires a managed window')
-    const subscriber = new WebContentsListener(wc, request.topicId)
-    return exposeAiStreamAdmission(() =>
-      application.get('AiStreamManager').dispatch(subscriber, request as AiStreamOpenRequest)
-    )
+    const dispatchRequest: MainDispatchRequest = { ...request, interactionWindowId: senderId }
+    return exposeAiStreamAdmission(() => application.get('AiStreamManager').dispatchCommand(dispatchRequest))
   },
   'ai.stream.attach': async (request, { senderId }) => {
     const wc = senderWebContents(senderId)
@@ -193,52 +267,282 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     await application.get('AiStreamManager').abortAndDrain(topicId, 'user-requested')
   },
 
-  // ── Tool calls — deferred output lookup + approval decisions. ──
-  'ai.tool.get_result': async ({ topicId, messageId, toolCallId }) => {
-    // Active stream first: it is the only source holding the value before the message persists.
-    const live = application.get('AiStreamManager').getDeferredToolOutput(topicId, toolCallId)
-    if (live.found) return live
-    return findPersistedToolOutput(topicId, messageId, toolCallId)
+  // ── Composer follow-up queue — main memory is the authority; windows are editors/viewers. ──
+  'ai.followups.enqueue': async (input, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.enqueue requires a managed window')
+    return application.get('ComposerFollowupQueueService').enqueue(input, senderId)
   },
+  'ai.followups.remove': async ({ topicId, id }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.remove requires a managed window')
+    return application.get('ComposerFollowupQueueService').remove(topicId, id)
+  },
+  'ai.followups.reorder': async ({ topicId, before, after }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.reorder requires a managed window')
+    return application.get('ComposerFollowupQueueService').reorder(topicId, before, after)
+  },
+  'ai.followups.set_paused': async ({ topicId, paused }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.set_paused requires a managed window')
+    return application.get('ComposerFollowupQueueService').setPaused(topicId, paused)
+  },
+  'ai.followups.send': ({ topicId, id }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.send requires a managed window')
+    return application.get('ComposerFollowupQueueService').send(topicId, id)
+  },
+  'ai.followups.begin_edit': async ({ topicId, id, outgoing }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.begin_edit requires a managed window')
+    return application.get('ComposerFollowupQueueService').beginEdit(topicId, id, senderId, outgoing)
+  },
+  'ai.followups.release_edit': async ({ topicId, id, consume }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.release_edit requires a managed window')
+    return application.get('ComposerFollowupQueueService').releaseEdit(topicId, id, senderId, { consume })
+  },
+
+  // ── Tool calls — deferred output lookup + approval decisions. ──
+  'ai.tool.get_result': readToolResult,
   // The continuation dispatch streams to the caller window, so it needs that window's WebContents.
   'ai.tool.respond_approval': (payload, { senderId }) =>
     application.get('AiService').respondToolApproval(payload, senderWebContents(senderId)),
 
   // ── Agent creation + session warm-connection lifecycle. ──
-  'ai.agent.create': createAgent,
-  'ai.agent.delete': ({ agentId, deleteSessions }) =>
-    application.get('AgentSessionDeliveryService').deleteAgent(agentId, deleteSessions),
+  'ai.local_agents.select_session_model': ({ sessionId, modelId }) =>
+    application.get('AgentSessionRuntimeService').selectLocalSessionModel(sessionId, modelId),
+  'ai.local_agents.set_config_option': ({ sessionId, configId, value }) =>
+    application.get('AgentSessionRuntimeService').setLocalConfigOption(sessionId, configId, value),
+  'ai.local_agents.set_thought_level': ({ sessionId, configId, value, modelId }) =>
+    application.get('AgentSessionRuntimeService').setLocalThoughtLevel(sessionId, configId, value, modelId),
+  'ai.local_agents.session_info': async ({ sessionId }) =>
+    application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId),
+  'ai.local_agents.set_session_interactive': async ({ sessionId, active }, { senderId }) => {
+    if (senderId)
+      await application.get('AgentSessionRuntimeService').setLocalSessionInteractive(senderId, sessionId, active)
+  },
+  'ai.local_agents.detect': detectLocalAgents,
+  'ai.local_agents.web_start': ({ agentId, ...config }) =>
+    application.get('LocalAgentWebUiService').start(resolveLocalAgentRequest(config, agentId)),
+  'ai.local_agents.web_stop': ({ presetId }) => application.get('LocalAgentWebUiService').stop(presetId),
+  'ai.local_agents.web_open': ({ presetId }) => application.get('LocalAgentWebUiService').openUrl(presetId),
+  'ai.codebuddy_web.status': () => application.get('CodeBuddyWebUiService').getStatus(),
+  'ai.codebuddy_web.start': ({ agentId, ...config }) =>
+    application.get('CodeBuddyWebUiService').start(resolveLocalAgentRequest(config, agentId)),
+  'ai.codebuddy_web.stop': () => application.get('CodeBuddyWebUiService').stop(),
+  'ai.local_agents.open_terminal': ({ agentId, ...config }) =>
+    openLocalAgentTerminal(resolveLocalAgentRequest(config, agentId)),
+  'ai.local_agents.check': async ({ agentId, ...config }) => {
+    if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
+    return checkLocalAgent(resolveLocalAgentRequest(config, agentId))
+  },
+  'ai.local_agents.models': async ({ agentId, ...config }) => {
+    if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
+    return listLocalAgentModels(resolveLocalAgentRequest(config, agentId))
+  },
+  'ai.local_agents.subscription_usage': ({ agentId, sessionId, force }) =>
+    application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId, { force }),
+  'ai.local_agents.read_account': ({ agentId, ...config }) =>
+    readLocalAgentAccount(resolveLocalAgentRequest(config, agentId)),
+  'ai.local_agents.authenticate': ({ requestId, agentId, config, methodId, secret, provider }, { senderId }) =>
+    application
+      .get('LocalAgentAuthService')
+      .authenticate(requestId, config, methodId, { secret, provider }, senderId, agentId),
+  'ai.local_agents.cancel_auth': ({ requestId }, { senderId }) =>
+    application.get('LocalAgentAuthService').cancel(requestId, senderId),
+  'ai.local_agents.respond_auth_consent': async ({ requestId, promptId, decision }, { senderId }) =>
+    application.get('LocalAgentAuthService').respondToBrowserConsent(requestId, promptId, decision, senderId),
+  'ai.local_agents.logout': ({ agentId, ...config }) =>
+    application.get('LocalAgentAuthService').logout(resolveLocalAgentRequest(config, agentId), agentId),
+  'ai.local_agents.select_model': ({ agentId, nativeModel, ...selection }) =>
+    selectLocalAgentModel(agentId, nativeModel, selection),
+  'ai.local_agents.update_settings': async ({ agentId, name, settings }) => {
+    const wasEnabled = agentService.getAgent(agentId)?.localRuntime?.enabled === true
+    const { encryptedEnv, ...localRuntime } = protectLocalAgentEnvironment(settings, agentId)
+    const agent = agentService.updateAgent(agentId, { name, localRuntime }, { encryptedLocalEnv: encryptedEnv })
+    if (!agent) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, 'Local Agent not found')
+    const authService = application.get('LocalAgentAuthService')
+    if (agent.localRuntime?.enabled === false) {
+      authService.onLocalAgentDisabled(agentId)
+    } else if (!wasEnabled && agent.localRuntime?.enabled === true) {
+      authService.onLocalAgentEnabled(agentId)
+    } else {
+      authService.invalidateAgentSubscriptionUsage(agentId)
+    }
+    return agent
+  },
+  'ai.local_agents.uninstall_components': ({ presetId, expectedPath }) =>
+    application.get('LocalAgentInstallService').getUninstallComponents(presetId, expectedPath),
+  'ai.local_agents.uninstall': ({ presetId, expectedPath, expectedComponents }) =>
+    application.get('LocalAgentInstallService').uninstall(presetId, expectedPath, expectedComponents),
+  'ai.local_agents.version': ({ presetId, latest }) =>
+    application.get('LocalAgentInstallService').getVersion(presetId, latest),
+  'ai.local_agents.install': ({ presetId, targetVersion, systemOnly }) =>
+    application.get('LocalAgentInstallService').install(presetId, targetVersion, systemOnly),
+  'ai.agent.create': async (input) => {
+    const agent = await createAgent(input)
+    if (agent.type === 'local') {
+      const authService = application.get('LocalAgentAuthService')
+      if (agent.localRuntime?.enabled) authService.onLocalAgentEnabled(agent.id)
+      else authService.onLocalAgentDisabled(agent.id)
+    }
+    return agent
+  },
+  'ai.agent.preview_config_change': async ({ approvalId }) => previewAgentConfigChange(approvalId),
+  'ai.agent.restore': async ({ agentId, launchSettings }) => {
+    try {
+      const agent = await application.get('AgentLifecycleService').restoreAgent(agentId, launchSettings)
+      const authService = application.get('LocalAgentAuthService')
+      if (agent.type === 'local' && agent.localRuntime?.enabled) authService.onLocalAgentEnabled(agentId)
+      else authService.invalidateAgentSubscriptionUsage(agentId)
+      return agent
+    } catch (error) {
+      if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
+        throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, error.message)
+      }
+      throw error
+    }
+  },
+  'ai.agent.delete': async ({ agentId, deleteSessions, permanent }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
+      permanent
+        ? application.get('AgentLifecycleService').purgeAgent(agentId)
+        : application.get('AgentLifecycleService').archiveAgent(agentId, { archiveSessions: deleteSessions })
+    )
+    application.get('LocalAgentAuthService').onLocalAgentDisabled(agentId)
+    return {
+      deleted: result.deleted,
+      ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
+    }
+  },
+  'ai.agent.delete_permanently': async ({ agentId, deleteSessions }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
+      application.get('AgentLifecycleService').deleteActiveAgentPermanently(agentId, deleteSessions)
+    )
+    application.get('LocalAgentAuthService').onLocalAgentDisabled(agentId)
+    return {
+      deleted: result.deleted,
+      ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
+    }
+  },
+  'ai.agent.attachment_selections.list': ({ sessionId }) =>
+    application.get('AttachmentPresenceService').list(sessionId),
   'ai.agent.sessions.delete': ({ agentId }) =>
-    application.get('AgentSessionDeliveryService').deleteAgentSessions(agentId),
+    exposeAgentSessionArchiveError(() => application.get('AgentLifecycleService').archiveAgentSessions(agentId)),
   'ai.agent.support_session.create': async () => ({ sessionId: createBuiltinSupportSession().id }),
-  // Warm-lease acquire: opens the live connection eagerly (not just a warm-query park) so the
-  // session's slash-command catalog is read into the cache before the first message — the
-  // warm-query handle can't expose it. Trace mode is no exception: the primed connection resolves
-  // the session's container trace up front and spawns with TRACEPARENT, and the one thing a traced
-  // turn must not reuse — a trace-less warm query — is refused by the driver itself.
-  // The per-session connection is shared across windows, so the runtime service aggregates leases
-  // by (session × sender WebContents) and tears down only once no window holds the session.
-  'ai.agent.session.prewarm': async ({ sessionId }, { senderId }) => {
-    application.get('AgentSessionRuntimeService').acquireWarmLease(sessionId, senderWebContents(senderId))
+  'ai.agent.assistant_session.create': async ({ workspace }) => {
+    try {
+      return { sessionId: createBuiltinAssistantSession(workspace).id }
+    } catch (error) {
+      if (isDataApiResourceNotFoundError(error, 'Workspace')) {
+        throw new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND, error.message)
+      }
+      throw error
+    }
   },
-  'ai.agent.session.close_warm': async ({ sessionId }, { senderId }) => {
-    application.get('AgentSessionRuntimeService').releaseWarmLease(sessionId, senderWebContents(senderId))
+  'ai.agent.skill_session.create': async ({ skillId }) => ({ sessionId: createBuiltinSkillSession(skillId).id }),
+  'ai.agent.session.commands': async ({ sessionId, refresh }) => {
+    if (refresh) await application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
   },
-  'ai.agent.session.delete': ({ sessionIds }) =>
-    application.get('AgentSessionDeliveryService').deleteSessions(sessionIds),
-  'ai.agent.session.reuse_or_create': (input) =>
-    application.get('AgentSessionDeliveryService').reuseOrCreateSession(input),
+  'ai.agent.session.delete': async ({ sessionIds, permanent }) => {
+    // Project the public shape: workspace cleanup details travel with the main-process
+    // result for Empty Archive, but the strict output schema publishes deletedIds only.
+    const result = await exposeAgentSessionArchiveError(() =>
+      permanent
+        ? application.get('AgentLifecycleService').purgeSessions(sessionIds)
+        : application.get('AgentLifecycleService').archiveSessions(sessionIds)
+    )
+    return { deletedIds: result.deletedIds }
+  },
+  'ai.agent.session.restore': ({ sessionId }) => restoreAgentSession(sessionId),
+  'ai.agent.session.delete_permanently': async ({ sessionIds }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
+      application.get('AgentLifecycleService').deleteActiveSessionsPermanently(sessionIds)
+    )
+    return { deletedIds: result.deletedIds }
+  },
+  'ai.agent.session.reuse_or_create': (input) => application.get('AgentLifecycleService').reuseOrCreateSession(input),
+  'ai.agent.session.fork': async ({ sourceSessionId, messageId }) => {
+    try {
+      return {
+        sessionId: await application.get('AgentSessionRuntimeService').forkSession(sourceSessionId, messageId)
+      }
+    } catch (error) {
+      logger.warn('Agent session fork failed', { sourceSessionId, messageId, error })
+      const failure =
+        error instanceof AgentSessionForkError || error instanceof AgentSessionForkSourceError
+          ? error.reason
+          : undefined
+      const reason = isAgentSessionForkFailureReason(failure) ? failure : 'operation_failed'
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, reason, { reason })
+    }
+  },
+  'ai.agent.workspace.register': async ({ path, name }) =>
+    agentWorkspaceStorageService.registerWorkspace(path, { name }),
   'ai.agent.workspace.delete': ({ workspaceId }) =>
-    application.get('AgentSessionDeliveryService').deleteWorkspace(workspaceId),
+    application.get('AgentLifecycleService').deleteWorkspace(workspaceId),
+
+  'ai.agent.session.edit_target': ({ sessionId, messageId }) =>
+    exposeAiStreamAdmission(() => application.get('AgentSessionRuntimeService').getEditTarget(sessionId, messageId)),
+  'ai.agent.session.change_followups': async ({ topicId, change }, { senderId }) => {
+    const sender = senderWebContents(senderId)
+    if (!sender || sender.isDestroyed()) return false
+    const editor = 'token' in change ? followupEditOwner(sender) : undefined
+    return exposeAiStreamAdmission(() =>
+      application.get('AgentSessionRuntimeService').changeFollowups(topicId, change, editor)
+    )
+  },
+  'ai.agent.session.edit_resend': ({ sessionId, target, ...input }, { senderId }) =>
+    exposeAiStreamAdmission(async () => {
+      const wc = senderWebContents(senderId)
+      if (!senderId || !wc) throw new Error('Edit and resend requires a managed window')
+      try {
+        return await application.get('AiStreamManager').dispatchCommand({
+          ...input,
+          trigger: 'edit-agent-message',
+          topicId: buildAgentSessionTopicId(sessionId),
+          editTarget: target,
+          interactionWindowId: senderId
+        })
+      } catch (error) {
+        if (error instanceof AgentSessionForkError) {
+          if (error.reason === 'unsupported_checkpoint') {
+            throw new AgentSessionEditError('checkpoint_unsupported')
+          }
+          const reason = isAgentSessionForkFailureReason(error.reason) ? error.reason : 'operation_failed'
+          throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, reason, { reason })
+        }
+        throw error
+      }
+    }),
 
   // ── Agent session runtime queries & commands. ──
+  'ai.agent.session.compact': ({ sessionId, generation, instructions }) =>
+    application.get('AgentSessionRuntimeService').compactSession(sessionId, generation, instructions),
+  'ai.agent.session.refresh_goal': ({ sessionId }) =>
+    application.get('AgentSessionRuntimeService').refreshSessionGoal(sessionId),
+  'ai.agent.session.run_slash_command': ({ sessionId, text, generation, commandName, contextId }, { senderId }) =>
+    application
+      .get('AgentSessionRuntimeService')
+      .runSlashCommand(sessionId, text, generation, senderId ?? undefined, commandName, contextId),
   'ai.agent.session.refresh_context_usage': async ({ sessionId }) => {
     application.get('AgentSessionRuntimeService').refreshContextUsageOnDemand(sessionId)
   },
   'ai.agent.session.stop_background_task': ({ sessionId, taskId }) =>
     application.get('AgentSessionRuntimeService').stopBackgroundTask(sessionId, taskId),
+  'ai.agent.session.open_path': async ({ sessionId, path }) => {
+    const workspacePath = agentSessionService.getById(sessionId).workspace.path
+    await openRequestPath(path, AbsoluteFilePathSchema.safeParse(workspacePath).data, {
+      channel: 'ai.agent.session.open_path'
+    })
+  },
 
   // ── Agent scheduled-task commands — thin delegation to the owning AgentJobsService. ──
+  'ai.agent.heartbeat.read': ({ agentId }) => application.get('AgentJobsService').readHeartbeatDocument(agentId),
+  'ai.agent.heartbeat.write': async ({ agentId, ...document }) => {
+    try {
+      return await application.get('AgentJobsService').writeHeartbeatDocument(agentId, document)
+    } catch (error) {
+      if (error instanceof PathStaleVersionError) throw new IpcError(fileErrorCodes.STALE_VERSION, error.message)
+      throw error
+    }
+  },
+  'ai.agent.heartbeat.run': ({ agentId }) => application.get('AgentJobsService').runHeartbeat(agentId),
   'ai.agent.task.create': ({ agentId, ...form }) =>
     exposeAgentTaskError(() => application.get('AgentJobsService').createTask(agentId, form)),
   'ai.agent.task.update': ({ agentId, taskId, patch }) =>
@@ -264,5 +568,12 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.agent.task.run': async ({ agentId, taskId }) => {
     const fired = await application.get('AgentJobsService').runTask(agentId, taskId)
     if (!fired) throw agentTaskNotFound(taskId)
+  },
+  'ai.temporary_topic.create': async (dto) => temporaryChatService.createTopic(dto),
+  'ai.temporary_topic.delete': async ({ id }) => {
+    temporaryChatService.deleteTopic(id)
+  },
+  'ai.temporary_topic.persist': async ({ id }) => {
+    temporaryChatService.persist(id)
   }
 }

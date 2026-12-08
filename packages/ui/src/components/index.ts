@@ -1,4 +1,7 @@
 // Primitive Components
+export { Progress } from './primitives/progress'
+export { KeyboardLayerProvider, type KeyboardLayerProps } from './primitives/keyboard-layer'
+export { BarVisualizer, type BarVisualizerProps, type BarVisualizerState } from './primitives/bar-visualizer'
 export { Avatar, AvatarBadge, AvatarFallback, AvatarGroup, AvatarGroupCount, AvatarImage } from './primitives/avatar'
 export { default as CircularProgress, type CircularProgressProps } from './primitives/circular-progress'
 export { default as CopyButton } from './primitives/copy-button'
@@ -6,8 +9,13 @@ export { default as CustomTag, type CustomTagProps } from './primitives/custom-t
 export { Divider, type DividerProps } from './primitives/divider'
 export { default as DividerWithText } from './primitives/divider-with-text'
 export { default as EmojiIcon } from './primitives/emoji-icon'
-export type { CustomFallbackProps, ErrorBoundaryCustomizedProps } from './primitives/error-boundary'
-export { ErrorBoundary } from './primitives/error-boundary'
+export type {
+  ErrorBoundaryProps,
+  ErrorDetailsProps,
+  ErrorFallbackProps,
+  FallbackProps
+} from './primitives/error-boundary'
+export { ErrorBoundary, ErrorDetails, ErrorFallback } from './primitives/error-boundary'
 export { default as IndicatorLight } from './primitives/indicator-light'
 export {
   DialogPortalContainerProvider,
@@ -24,6 +32,7 @@ export {
   type TooltipProps,
   TooltipProvider,
   TooltipRoot,
+  TooltipSurface,
   TooltipTrigger
 } from './primitives/tooltip'
 
@@ -44,12 +53,7 @@ export {
 } from './composites/date-time-picker'
 export { default as Ellipsis } from './composites/ellipsis'
 export { default as EmojiAvatar } from './composites/emoji-avatar'
-export {
-  EmptyState,
-  type EmptyStateIllustration,
-  type EmptyStatePreset,
-  type EmptyStateProps
-} from './composites/empty-state'
+export { EmptyState, type EmptyStateIllustration, type EmptyStateProps } from './composites/empty-state'
 export {
   type EntityItemBase,
   EntitySelector,
@@ -72,7 +76,6 @@ export {
   PageSidePanelSection,
   type PageSidePanelSectionProps
 } from './composites/page-side-panel'
-export { default as Scrollbar } from './composites/scrollbar'
 export { SearchInput, type SearchInputProps } from './composites/search-input'
 export { SelectDropdown, type SelectDropdownProps } from './composites/select-dropdown'
 
@@ -86,11 +89,10 @@ export {
   type CodeEditorHandles,
   type CodeEditorProps,
   type CodeMirrorTheme,
+  getCherryCmTheme,
   getCmThemeByName,
   getCmThemeNames
 } from './composites/code-editor'
-// DraggableList
-export { DraggableList, useDraggableReorder } from './composites/draggable-list'
 export {
   Form,
   FormControl,
@@ -138,7 +140,7 @@ export { MenuDivider, MenuItem, menuItemVariants, MenuList } from './composites/
 // PageHeader
 export { PageHeader, type PageHeaderProps } from './composites/page-header'
 // ReorderableList
-export { ReorderableList, type ReorderableListProps, type SortableDragHandleProps } from './composites/reorderable-list'
+export { ReorderableList, type ReorderableListProps } from './composites/reorderable-list'
 // Sortable
 export {
   CompositeInput,
@@ -146,7 +148,15 @@ export {
   type SelectGroup as CompositeInputSelectGroup,
   type SelectItem as CompositeInputSelectItem
 } from './composites/composite-input'
-export { BlurCancelPointerSensor, Sortable } from './composites/sortable'
+export {
+  BUTTON_HANDLE_DRAG_SENSORS,
+  DragDropRoot,
+  type DragDropRootProps,
+  Sortable,
+  type SortableAccessibility,
+  type SortableDragHandleProps,
+  type SortableItemId
+} from './composites/sortable'
 // TreeView
 export {
   type DragPosition,
@@ -180,6 +190,7 @@ export * from './primitives/dialog'
 export * from './primitives/drawer'
 export * from './primitives/dropdown-menu'
 export * from './primitives/field'
+export * from './primitives/floating-surface'
 export * from './primitives/hover-card'
 export * from './primitives/input'
 export * from './primitives/input-group'
@@ -191,6 +202,7 @@ export * from './primitives/pagination'
 export * from './primitives/popover'
 export * from './primitives/radio-group'
 export * from './primitives/resizable'
+export { ScrollArea } from './primitives/scroll-area'
 export * from './primitives/segmented-control'
 export * from './primitives/select'
 export * from './primitives/separator'
@@ -201,4 +213,5 @@ export * from './primitives/table'
 export * from './primitives/tabs'
 export * as Textarea from './primitives/textarea'
 export * from './primitives/toast'
+export * from './primitives/toggle-group'
 export * from './primitives/tree-select'

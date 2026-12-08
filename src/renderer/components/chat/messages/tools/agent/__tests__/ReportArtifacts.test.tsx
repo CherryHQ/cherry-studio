@@ -1,16 +1,23 @@
-import type * as CherryStudioUi from '@cherrystudio/ui'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
-import { setInlineFilePathHomePath } from '@renderer/utils/filePath'
-import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryStudioUi from '@cherrystudio/ui'
+import enUs from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
+import { setInlineFilePathHomePath } from '@renderer/utils/filePath'
+import type { ExternalOpenTarget } from '@shared/types/externalApp'
+
 import { MessageListProvider } from '../../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListProviderValue } from '../../../types'
-import { MessageReportArtifacts } from '../ReportArtifacts'
+import {
+  getLocalWrittenFilePaths,
+  getReportArtifactsViewModel,
+  isReportArtifactsToolResponse,
+  MessageReportArtifacts
+} from '../ReportArtifacts'
 
 // The global UI mock does not implement DropdownMenuTrigger's asChild contract,
 // so use the real menu primitives for these interaction tests.
@@ -38,6 +45,8 @@ const { externalOpenTargets, mockOpenTarget, mockUseExternalOpenTargets } = vi.h
   }
 })
 
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn().mockResolvedValue(undefined) } }))
+
 vi.mock('@renderer/hooks/useExternalOpenTargets', () => ({
   useExternalOpenTargets: mockUseExternalOpenTargets
 }))
@@ -51,12 +60,21 @@ vi.mock('@renderer/components/OpenTarget', () => ({
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18next>()),
   useTranslation: () => ({
-    t: (key: string) => {
+    t: (key: string, options?: { format?: string; count?: number }) => {
+      const messages: Record<string, string> = enUs
+      if (key.startsWith('chat.input.tools.file_type.') || key.startsWith('files.')) {
+        return messages[key]?.replace('{{format}}', options?.format ?? '') ?? key
+      }
+      if (key === 'chat.artifacts.show_remaining') {
+        return messages[key].replace('{{count}}', String(options?.count))
+      }
+      if (key === 'common.collapse') return 'Collapse'
       if (key === 'common.preview') return 'Preview'
       if (key === 'common.copied') return 'Copied'
       if (key === 'common.copy') return 'Copy'
       if (key === 'chat.input.tools.open_file') return 'Open File'
       if (key === 'chat.input.tools.open_file_error') return 'Failed to open file'
+      if (key === 'chat.input.tools.open_preview') return 'Open preview'
       if (key === 'chat.input.tools.open_with') return 'Open with'
       if (key === 'chat.input.tools.file_not_found') return 'File not found'
       if (key === 'agent.session.file_manager.finder') return 'Finder'
@@ -66,6 +84,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
 }))
 
 vi.mock('@iconify/react', () => ({
+  addCollection: vi.fn(),
   Icon: ({ icon }: { icon: string }) => <span data-icon={icon} />
 }))
 
@@ -101,6 +120,65 @@ describe('MessageReportArtifacts', () => {
     setInlineFilePathHomePath(undefined)
   })
 
+  it.each([1, 3])('keeps all %i deliverables accessible without a disclosure control', (count) => {
+    renderWithProvider(
+      <MessageReportArtifacts
+        toolResponses={[
+          {
+            id: 'small-list',
+            toolCallId: 'small-list',
+            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
+            status: 'done',
+            arguments: { artifacts: Array.from({ length: count }, (_, index) => ({ path: `dist/file-${index}.md` })) }
+          }
+        ]}
+      />
+    )
+
+    expect(screen.getAllByRole('button', { name: /^Preview / })).toHaveLength(count)
+    expect(screen.queryByRole('button', { name: /Show remaining files/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Collapse' })).not.toBeInTheDocument()
+  })
+
+  it.each([4, 12])('makes all %i deliverables reachable by keyboard and allows collapsing again', async (count) => {
+    const user = userEvent.setup()
+    renderWithProvider(
+      <MessageReportArtifacts
+        toolResponses={[
+          {
+            id: 'large-list',
+            toolCallId: 'large-list',
+            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
+            status: 'done',
+            arguments: { artifacts: Array.from({ length: count }, (_, index) => ({ path: `dist/file-${index}.md` })) }
+          }
+        ]}
+      />
+    )
+
+    expect(screen.getAllByRole('button', { name: /^Preview / })).toHaveLength(3)
+    expect(screen.queryByRole('button', { name: 'Preview file-3.md' })).not.toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: `Show remaining files (${count - 3})` })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+
+    await user.tab({ shift: true })
+    expect(toggle).toHaveFocus()
+    await user.keyboard('{Enter}')
+
+    expect(screen.getAllByRole('button', { name: /^Preview / })).toHaveLength(count)
+    expect(screen.getByRole('button', { name: `Preview file-${count - 1}.md` })).toBeInTheDocument()
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(toggle).toHaveAccessibleName('Collapse')
+    expect(toggle).toHaveFocus()
+
+    await user.keyboard(' ')
+
+    expect(screen.getAllByRole('button', { name: /^Preview / })).toHaveLength(3)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveAccessibleName(`Show remaining files (${count - 3})`)
+    expect(toggle).toHaveFocus()
+  })
+
   it('renders declared deliverables from tool arguments', () => {
     renderWithProvider(
       <MessageReportArtifacts
@@ -115,15 +193,55 @@ describe('MessageReportArtifacts', () => {
               artifacts: [{ path: 'dist/report.md', description: 'Report' }]
             },
             response: 'Recorded 1 artifact(s).'
-          } as NormalToolResponse
+          }
         ]}
       />
     )
 
     expect(screen.getByRole('button', { name: 'Preview report.md' })).toBeInTheDocument()
     expect(screen.getByText('report.md')).toBeInTheDocument()
-    expect(screen.queryByText('Created final outputs')).toBeNull()
-    expect(screen.queryByText('- Report')).toBeNull()
+  })
+
+  it.each([
+    ['slides.PPTX', 'PowerPoint presentation'],
+    ['legacy.ppt', 'PowerPoint presentation'],
+    ['report.docx', 'Word document'],
+    ['report.pdf', 'PDF document'],
+    ['report.md', 'Markdown document'],
+    ['page.html', 'HTML webpage'],
+    ['sheet.xlsx', 'Excel spreadsheet'],
+    ['data.csv', 'CSV spreadsheet'],
+    ['slides.odp', 'OpenDocument presentation'],
+    ['document.odt', 'OpenDocument document'],
+    ['sheet.ods', 'OpenDocument spreadsheet'],
+    ['photo.PNG', 'Image'],
+    ['music.mp3', 'Audio'],
+    ['movie.mp4', 'Video'],
+    ['backup.tar.gz', 'Archive'],
+    ['data.json', 'JSON file'],
+    ['script.py', 'PY file'],
+    ['unknown.xyz', 'XYZ file'],
+    ['unknown.constructor', 'CONSTRUCTOR file'],
+    ['README', 'File'],
+    ['.gitignore', 'File'],
+    ['report.', 'File']
+  ])('labels %s as %s without requiring a preview action', (fileName, label) => {
+    renderWithProvider(
+      <MessageReportArtifacts
+        toolResponses={[
+          {
+            id: 'file-type-test',
+            toolCallId: 'file-type-test',
+            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
+            status: 'done',
+            arguments: { artifacts: [{ path: `/folder.with.dots/${fileName}` }] }
+          }
+        ]}
+      />
+    )
+
+    expect(screen.getByText(label)).toBeInTheDocument()
+    expect(screen.queryByText('Open preview')).not.toBeInTheDocument()
   })
 
   it('uses the latest declaration for duplicate artifact paths', () => {
@@ -139,7 +257,7 @@ describe('MessageReportArtifacts', () => {
               summary: 'First summary',
               artifacts: [{ path: 'dist/report.md', description: 'Draft' }]
             }
-          } as NormalToolResponse,
+          },
           {
             id: 'tool-call-2',
             toolCallId: 'tool-call-2',
@@ -149,15 +267,12 @@ describe('MessageReportArtifacts', () => {
               summary: 'Final summary',
               artifacts: [{ path: 'dist/report.md', description: 'Final report' }]
             }
-          } as NormalToolResponse
+          }
         ]}
       />
     )
 
     expect(screen.getAllByRole('button', { name: 'Preview report.md' })).toHaveLength(1)
-    expect(screen.queryByText('Final summary')).toBeNull()
-    expect(screen.queryByText('- Final report')).toBeNull()
-    expect(screen.queryByText('- Draft')).toBeNull()
   })
 
   it('previews on card click and opens externally from the open-with menu', async () => {
@@ -173,25 +288,25 @@ describe('MessageReportArtifacts', () => {
             tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
             status: 'done',
             arguments: {
-              artifacts: [{ path: 'dist/report.md' }]
+              artifacts: [{ path: 'dist/report（终稿·含批注）.docx' }]
             }
-          } as NormalToolResponse
+          }
         ]}
       />,
       { openArtifactFile, resolvePath: (path) => `/workspace/${path}` }
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Preview report.md' }))
+    const artifactPath = '/workspace/dist/report（终稿·含批注）.docx'
+    expect(screen.getByText('Open preview')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Preview report（终稿·含批注）.docx' }))
     await waitFor(() => {
-      expect(openArtifactFile).toHaveBeenCalledWith('/workspace/dist/report.md')
+      expect(openArtifactFile).toHaveBeenCalledWith(artifactPath)
     })
 
-    expect(mockUseExternalOpenTargets).toHaveBeenLastCalledWith('/workspace/dist/report.md', 'file', { enabled: false })
-    await user.click(screen.getByRole('button', { name: 'Open with report.md' }))
-    expect(mockUseExternalOpenTargets).toHaveBeenCalledWith('/workspace/dist/report.md', 'file', { enabled: true })
+    await user.click(screen.getByRole('button', { name: 'Open with report（终稿·含批注）.docx' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Open File' }))
     await waitFor(() => {
-      expect(mockOpenTarget).toHaveBeenCalledWith('/workspace/dist/report.md', externalOpenTargets[0])
+      expect(mockOpenTarget).toHaveBeenCalledWith(artifactPath, externalOpenTargets[0])
     })
   })
 
@@ -211,7 +326,7 @@ describe('MessageReportArtifacts', () => {
             arguments: {
               artifacts: [{ path: '~/Desktop/report.html' }]
             }
-          } as NormalToolResponse
+          }
         ]}
       />,
       { openArtifactFile }
@@ -229,6 +344,36 @@ describe('MessageReportArtifacts', () => {
     })
   })
 
+  it('reveals an artifact while the external application list is still loading', async () => {
+    const user = userEvent.setup()
+    await mockUseExternalOpenTargets.withImplementation(
+      () => ({ data: undefined, error: undefined, targets: [], openTarget: mockOpenTarget }),
+      async () => {
+        renderWithProvider(
+          <MessageReportArtifacts
+            toolResponses={[
+              {
+                id: 'tool-call-1',
+                toolCallId: 'tool-call-1',
+                tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
+                status: 'done',
+                arguments: { artifacts: [{ path: '/workspace/report.md' }] }
+              }
+            ]}
+          />
+        )
+        await user.click(screen.getByRole('button', { name: 'Open with report.md' }))
+        await user.click(await screen.findByRole('menuitem', { name: 'Finder' }))
+        await waitFor(() => {
+          expect(ipcApi.request).toHaveBeenCalledWith('file.show_in_folder', {
+            kind: 'path',
+            path: '/workspace/report.md'
+          })
+        })
+      }
+    )
+  })
+
   it('runs artifact actions from the right-click context menu', async () => {
     const user = userEvent.setup()
     const copyText = vi.fn().mockResolvedValue(undefined)
@@ -244,7 +389,7 @@ describe('MessageReportArtifacts', () => {
             arguments: {
               artifacts: [{ path: '/workspace/dist/report.md' }]
             }
-          } as NormalToolResponse
+          }
         ]}
       />,
       { copyText }
@@ -265,8 +410,225 @@ describe('MessageReportArtifacts', () => {
 
     await waitFor(() => {
       expect(mockOpenTarget).toHaveBeenCalledWith('/workspace/dist/report.md', externalOpenTargets[0])
-      expect(mockOpenTarget).toHaveBeenCalledWith('/workspace/dist/report.md', externalOpenTargets[1])
+      expect(ipcApi.request).toHaveBeenCalledWith('file.show_in_folder', {
+        kind: 'path',
+        path: '/workspace/dist/report.md'
+      })
       expect(copyText).toHaveBeenCalledWith('/workspace/dist/report.md', { successMessage: 'Copied' })
     })
+  })
+})
+
+it.each(['invoking', 'error', 'cancelled'] as const)('does not declare artifacts from %s calls', (status) => {
+  expect(
+    getReportArtifactsViewModel([
+      {
+        id: 'nested',
+        toolCallId: 'nested',
+        tool: { id: 'artifact', name: 'report_artifacts', type: 'builtin' },
+        status,
+        arguments: { artifacts: [{ path: '/tmp/report.html' }] }
+      }
+    ])
+  ).toBeNull()
+})
+
+it('does not treat a foreign MCP tool as an artifact declaration', () => {
+  expect(
+    getReportArtifactsViewModel([
+      {
+        id: 'nested',
+        toolCallId: 'nested',
+        tool: {
+          id: 'artifact',
+          name: 'report_artifacts',
+          type: 'mcp',
+          serverId: 'foreign',
+          serverName: 'foreign',
+          description: '',
+          inputSchema: { type: 'object' }
+        },
+        status: 'done',
+        arguments: { artifacts: [{ path: '/tmp/report.html' }] }
+      }
+    ])
+  ).toBeNull()
+})
+
+it('keeps foreign artifact-named calls in the generic tool stream', () => {
+  expect(
+    isReportArtifactsToolResponse({
+      id: 'foreign',
+      arguments: {},
+      toolCallId: 'foreign',
+      status: 'done',
+      tool: {
+        id: 'foreign',
+        name: 'report_artifacts',
+        type: 'mcp',
+        serverId: 'foreign',
+        serverName: 'foreign',
+        description: '',
+        inputSchema: { type: 'object' }
+      }
+    })
+  ).toBe(false)
+})
+
+describe('getLocalWrittenFilePaths', () => {
+  it('collects deduplicated completed written files across localAcpTool, ACP: Write, and Codex fileChange while skipping deletes and failures', () => {
+    const paths = getLocalWrittenFilePaths([
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'acp-edit',
+        toolName: 'Edit',
+        state: 'output-available',
+        input: {
+          localAcpTool: {
+            title: 'Edit HTML',
+            kind: 'edit',
+            status: 'completed',
+            locations: [{ path: 'out/pelican.html' }],
+            content: [{ type: 'diff', path: 'out/extra.css', newText: 'body{}' }]
+          }
+        },
+        output: {}
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'acp-write-dup',
+        toolName: 'ACP: Write',
+        state: 'output-available',
+        input: { path: 'out/pelican.html', content: '<html />' },
+        output: {}
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'acp-failed',
+        toolName: 'Edit',
+        state: 'output-available',
+        input: {
+          localAcpTool: {
+            title: 'Failed edit',
+            kind: 'edit',
+            status: 'failed',
+            locations: [{ path: 'out/failed.html' }]
+          }
+        },
+        output: {}
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'codex-fc',
+        toolName: 'fileChange',
+        state: 'output-available',
+        input: {
+          changes: [
+            { path: 'src/created.ts', kind: { type: 'add' } },
+            { path: 'src/deleted.ts', kind: { type: 'delete' } },
+            { path: 'src/removed.ts', kind: 'delete' },
+            { path: 'src/updated.ts', kind: 'update' }
+          ]
+        },
+        output: { status: 'completed' }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'codex-declined',
+        toolName: 'fileChange',
+        state: 'output-available',
+        input: { changes: [{ path: 'src/declined.ts', kind: 'add' }] },
+        output: { status: 'declined' }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'pending-write',
+        toolName: 'ACP: Write',
+        state: 'input-available',
+        input: { path: 'out/in-progress.html' }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'external-write',
+        toolName: 'Write',
+        state: 'output-available',
+        input: {
+          path: 'out/external.html',
+          content: '<html />',
+          externalTool: {
+            title: 'Write',
+            name: 'Write',
+            kind: 'edit',
+            locations: [{ path: 'out/external.html' }]
+          }
+        },
+        output: {}
+      }
+    ] as any)
+
+    expect(paths).toEqual([
+      'out/extra.css',
+      'out/pelican.html',
+      'src/created.ts',
+      'src/updated.ts',
+      'out/external.html'
+    ])
+  })
+
+  it('extracts ACP rawInput fallback paths and local Claude Code writes while ignoring non-local or failed writes', () => {
+    const paths = getLocalWrittenFilePaths([
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'acp-raw-only',
+        toolName: 'Edit',
+        state: 'output-available',
+        input: {
+          localAcpTool: {
+            title: 'Edit HTML',
+            kind: 'edit',
+            status: 'completed',
+            rawInput: { TargetFile: 'out/raw-only.html' }
+          }
+        },
+        output: {}
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'claude-write',
+        toolName: 'Write',
+        state: 'output-available',
+        input: { file_path: 'claude/index.html', content: '<h1>hi</h1>' },
+        output: { ok: true },
+        callProviderMetadata: { cherry: { localAgentProtocol: 'claude' } }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'claude-notebook',
+        toolName: 'NotebookEdit',
+        state: 'output-available',
+        input: { notebook_path: 'claude/analysis.ipynb' },
+        output: { ok: true },
+        providerMetadata: { cherry: { localAgentProtocol: 'claude' } }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'claude-failed',
+        toolName: 'Write',
+        state: 'output-available',
+        input: { file_path: 'claude/failed.html' },
+        output: { isError: true },
+        callProviderMetadata: { cherry: { localAgentProtocol: 'claude' } }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'non-local-write',
+        toolName: 'Write',
+        state: 'output-available',
+        input: { file_path: 'ignored/non-local.html' },
+        output: { ok: true }
+      }
+    ] as any)
+
+    expect(paths).toEqual(['out/raw-only.html', 'claude/index.html', 'claude/analysis.ipynb'])
   })
 })

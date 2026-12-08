@@ -1,3 +1,6 @@
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { loggerService } from '@logger'
 import { toast } from '@renderer/services/toast'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
@@ -5,8 +8,6 @@ import { createComposerFileTokenSourceId } from '@renderer/utils/message/compose
 import type { FileEntry, FileEntryId } from '@shared/data/types/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { getFileTypeByExt } from '@shared/utils/file'
-import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef } from 'react'
-import { useTranslation } from 'react-i18next'
 
 const logger = loggerService.withContext('usePaintingComposerInputFiles')
 
@@ -126,6 +127,7 @@ export function usePaintingComposerInputFiles({
     }
 
     const epoch = draftEpochRef.current
+    let cancelled = false
     void (async () => {
       const cache = new Map<string, FileEntry>()
       const attachments: ComposerAttachment[] = []
@@ -149,14 +151,14 @@ export function usePaintingComposerInputFiles({
           unseeded.push(entry)
         }
       }
-      if (draftEpochRef.current !== epoch) return
+      if (cancelled || draftEpochRef.current !== epoch) return
       entryCacheRef.current = cache
       unseededEntriesRef.current = unseeded
       setFiles(attachments)
     })()
 
     return () => {
-      draftEpochRef.current++
+      cancelled = true
     }
   }, [paintingId, setFiles])
 

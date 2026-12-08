@@ -1,7 +1,9 @@
-import type { RichEditorRef } from '@renderer/components/RichEditor/types'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { type RefObject, useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+
+import type { RichEditorRef } from '@renderer/components/RichEditor/types'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 
@@ -10,7 +12,7 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
 }))
 
 vi.mock('@renderer/hooks/useCodeStyle', () => ({
-  useCodeStyle: () => ({ activeCmTheme: 'light', activeShikiTheme: 'one-light' }),
+  useCodeStyle: () => ({ activeCmTheme: 'light', activeCodeTheme: 'one-light' }),
   useCmTheme: () => 'light'
 }))
 
@@ -89,5 +91,127 @@ describe('NotesEditor RichEditor integration', () => {
     await waitFor(() => expect(undoButton).toBeEnabled())
     fireEvent.click(undoButton)
     await waitFor(() => expect(screen.getByText('notes.characters: 20')).toBeInTheDocument())
+  })
+
+  it('renders loaded bracket math in preview and read without rewriting, and preserves it on text edits', async () => {
+    const user = userEvent.setup()
+    const editorRef: RefObject<RichEditorRef | null> = { current: null }
+    const initialContent = String.raw`before \[ a^2+b^2=c^2 \] after`
+    let externalContent = initialContent
+    const TestEditor = () => {
+      const [content, setContent] = useState(initialContent)
+      return (
+        <NotesEditor
+          activeNodeId="/notes/math.md"
+          currentContent={content}
+          tokenCount={content.length}
+          editorRef={editorRef}
+          codeEditorRef={{ current: null }}
+          onMarkdownChange={(next) => {
+            externalContent = next
+            setContent(next)
+          }}
+        />
+      )
+    }
+    const { container } = render(<TestEditor />)
+    // KaTeX output and its error markers are the rendering contract for loaded formulas.
+    const expectFormula = async () => {
+      await waitFor(() => expect(container.querySelector('.katex')).not.toBeNull(), { timeout: 10_000 })
+      expect(container.querySelector('.katex-error, .inline-math-error, .block-math-error')).toBeNull()
+      expect(externalContent).toBe(initialContent)
+    }
+    await expectFormula()
+    await user.click(screen.getByRole('combobox'))
+    await user.click(screen.getByRole('option', { name: 'notes.settings.editor.view_mode.read_mode' }))
+    await expectFormula()
+    expect(container.querySelector('[contenteditable="true"]')).toBeNull()
+    await user.click(screen.getByRole('combobox'))
+    await user.click(screen.getByRole('option', { name: 'notes.settings.editor.edit_mode.preview_mode' }))
+    await expectFormula()
+    act(() => {
+      editorRef.current?.focus()
+      editorRef.current?.replaceRange({ from: 1, to: 8 }, 'edited ')
+    })
+    await waitFor(() => expect(externalContent).toBe(String.raw`edited \[ a^2+b^2=c^2 \] after`))
+  })
+
+  it('renders note-relative images in preview and read without rewriting, and preserves them across edits', async () => {
+    const user = userEvent.setup()
+    const editorRef: RefObject<RichEditorRef | null> = { current: null }
+    const initialContent = [
+      '# Export folder note',
+      '',
+      'Body line before the image.',
+      '',
+      '![](assets/img-1.png)',
+      '',
+      'Body line after the image.'
+    ].join('\n')
+    let externalContent = initialContent
+    const TestEditor = () => {
+      const [content, setContent] = useState(initialContent)
+      return (
+        <NotesEditor
+          activeNodeId="/notes/QA-relative-image-note.md"
+          imageBaseDir="/notes/"
+          currentContent={content}
+          tokenCount={content.length}
+          editorRef={editorRef}
+          codeEditorRef={{ current: null }}
+          onMarkdownChange={(next) => {
+            externalContent = next
+            setContent(next)
+          }}
+        />
+      )
+    }
+    const { container } = render(<TestEditor />)
+
+    const expectResolvedImage = async () => {
+      await waitFor(
+        () => expect(container.querySelector('img')?.getAttribute('src')).toBe('file:///notes/assets/img-1.png'),
+        { timeout: 10_000 }
+      )
+    }
+
+    await expectResolvedImage()
+    expect(externalContent).toBe(initialContent)
+
+    await user.click(screen.getByRole('combobox'))
+    await user.click(screen.getByRole('option', { name: 'notes.settings.editor.view_mode.read_mode' }))
+    await expectResolvedImage()
+    expect(externalContent).toBe(initialContent)
+
+    await user.click(screen.getByRole('combobox'))
+    await user.click(screen.getByRole('option', { name: 'notes.settings.editor.edit_mode.preview_mode' }))
+    await expectResolvedImage()
+    expect(externalContent).toBe(initialContent)
+
+    const endPos = editorRef.current!.getContent().length + 4
+    act(() => {
+      const surface = container.querySelector<HTMLElement>('[contenteditable="true"]')!
+      surface.focus()
+      editorRef.current?.executeCommand('setTextSelection', endPos)
+      editorRef.current?.executeCommand('splitBlock')
+      editorRef.current?.insertText('Edited during acceptance check.')
+    })
+
+    await waitFor(() =>
+      expect(externalContent).toBe(
+        [
+          '# Export folder note',
+          '',
+          'Body line before the image.',
+          '',
+          '![](assets/img-1.png)',
+          '',
+          'Body line after the image.',
+          '',
+          'Edited during acceptance check.'
+        ].join('\n')
+      )
+    )
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('file:///notes/assets/img-1.png')
   })
 })

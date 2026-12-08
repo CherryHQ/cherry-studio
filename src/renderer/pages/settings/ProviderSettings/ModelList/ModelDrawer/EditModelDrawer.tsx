@@ -1,4 +1,17 @@
-import { Button, Switch, Tooltip } from '@cherrystudio/ui'
+import { Check, ChevronDown, ChevronUp, CircleHelp } from 'lucide-react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import {
+  Button,
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+  Switch,
+  Tooltip
+} from '@cherrystudio/ui'
 import CopyIcon from '@renderer/components/icons/CopyIcon'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
@@ -7,14 +20,12 @@ import { getDefaultGroupName } from '@renderer/utils/naming'
 import type { UpdateModelDto } from '@shared/data/api/schemas/models'
 import { type EndpointType, type Model } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
-import { ChevronDown, ChevronUp, CircleHelp } from 'lucide-react'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
+import { useCopyToClipboard } from '../../hooks/useCopyToClipboard'
 import ProviderActions from '../../primitives/ProviderActions'
 import ProviderSection from '../../primitives/ProviderSection'
 import ProviderSettingsDrawer from '../../primitives/ProviderSettingsDrawer'
-import { drawerClasses, fieldClasses } from '../../primitives/ProviderSettingsPrimitives'
+import { drawerClasses, fieldClasses, ProviderHelpText } from '../../primitives/ProviderSettingsPrimitives'
 import {
   areModelClassificationsEqual,
   buildModelCapabilities,
@@ -25,6 +36,7 @@ import {
 import { ModelBasicFields } from './ModelBasicFields'
 import { ModelClassificationControls } from './ModelClassificationControls'
 import { ModelContextWindowFields } from './ModelContextWindowFields'
+import { ModelCustomParameters } from './ModelCustomParameters'
 import { ModelPricingFields } from './ModelPricingFields'
 import {
   applyModelPurpose,
@@ -43,6 +55,16 @@ import type {
   ModelPrimaryType
 } from './types'
 
+const EFFORT_LABEL_KEYS = {
+  minimal: 'assistants.settings.reasoning_effort.minimal',
+  low: 'assistants.settings.reasoning_effort.low',
+  medium: 'assistants.settings.reasoning_effort.medium',
+  high: 'assistants.settings.reasoning_effort.high',
+  xhigh: 'assistants.settings.reasoning_effort.xhigh',
+  max: 'assistants.settings.reasoning_effort.max',
+  ultra: 'assistants.settings.reasoning_effort.ultra'
+} as const
+
 interface EditModelDrawerProps {
   providerId: string
   open: boolean
@@ -51,6 +73,7 @@ interface EditModelDrawerProps {
 }
 
 interface BuildPatchOverrides {
+  reasoning?: UpdateModelDto['reasoning']
   name?: string
   group?: string
   endpointTypes?: EndpointType[]
@@ -73,6 +96,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const { t } = useTranslation()
   const { provider } = useProvider(providerId)
   const { updateModel } = useModelMutations()
+  const [modelIdCopied, copyModelId] = useCopyToClipboard()
   // Keep the last opened model around so `PageSidePanel`'s exit animation has stable content
   // after the parent clears its `editingModel` selection on close.
   const previousModelRef = useRef<Model | null>(modelProp)
@@ -80,6 +104,10 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
     previousModelRef.current = modelProp
   }
   const model = modelProp ?? previousModelRef.current
+  const [defaultEffort, setDefaultEffort] = useState<Model['userDefaultReasoningEffort']>()
+  const effortOptions = (model?.reasoning?.selectableEfforts ?? []).filter(
+    (effort) => effort !== 'none' && effort !== 'auto'
+  )
   const [name, setName] = useState('')
   const [group, setGroup] = useState('')
   const [endpointTypes, setEndpointTypes] = useState<EndpointType[]>([])
@@ -90,6 +118,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const [contextWindow, setContextWindow] = useState<number | null>(null)
   const [maxInputTokens, setMaxInputTokens] = useState<number | null>(null)
   const [maxOutputTokens, setMaxOutputTokens] = useState<number | null>(null)
+  const [pricing, setPricing] = useState<Model['pricing']>()
   const [initializedModel, setInitializedModel] = useState<Model | null>(null)
   const autoSavePendingItemsRef = useRef(new Map<string, AutoSaveQueueItem>())
   const autoSaveRunningRef = useRef(false)
@@ -108,6 +137,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       return
     }
 
+    setDefaultEffort(model.reasoning?.defaultEffort)
     setName(model.name)
     setGroup(model.group ?? '')
     setEndpointTypes(model.endpointTypes?.length ? [...model.endpointTypes] : [])
@@ -123,6 +153,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
     setContextWindow(model.contextWindow ?? null)
     setMaxInputTokens(model.maxInputTokens ?? null)
     setMaxOutputTokens(model.maxOutputTokens ?? null)
+    setPricing(model.pricing)
     setInitializedModel(model)
   }, [model, open])
 
@@ -179,6 +210,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
           : null
 
       return {
+        ...(overrides?.reasoning ? { reasoning: overrides.reasoning } : {}),
         name: nextName || model.name,
         group: nextGroup || model.group,
         ...(hasPurposeFieldsOverride && resolvedPurposeFields
@@ -275,6 +307,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
 
   const handlePricingCommit = useCallback(
     (pricing: NonNullable<Model['pricing']>) => {
+      setPricing(pricing)
       autoSave({ pricing })
     },
     [autoSave]
@@ -367,10 +400,9 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                   aria-label={t('message.copied')}
                   className={fieldClasses.inputActionButton}
                   onClick={() => {
-                    void navigator.clipboard.writeText(apiModelId)
-                    toast.success(t('message.copied'))
+                    void copyModelId(apiModelId)
                   }}>
-                  <CopyIcon size={14} />
+                  {modelIdCopied ? <Check size={14} className="text-success" /> : <CopyIcon size={14} />}
                 </button>
               }
               onModelIdChange={(value) => {
@@ -425,6 +457,22 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
           </div>
         </ProviderSection>
 
+        {open && (
+          <ProviderSection className={drawerClasses.section}>
+            <div className={drawerClasses.sectionCard}>
+              <ModelCustomParameters
+                key={model.id}
+                initialValue={model.customParameters}
+                onSave={(customParameters) =>
+                  updateModel(model.providerId, parseUniqueModelId(model.id).modelId, {
+                    customParameters
+                  })
+                }
+              />
+            </div>
+          </ProviderSection>
+        )}
+
         <ProviderActions>
           <Button
             type="button"
@@ -448,6 +496,9 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                   onInputModalityToggle={handleToggleInputModality}
                   onReset={handleResetClassification}
                 />
+                <ProviderHelpText className="mt-2">
+                  {t('settings.models.edit.classification_save_hint')}
+                </ProviderHelpText>
               </div>
 
               <div className={drawerClasses.sectionCard}>
@@ -465,6 +516,40 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                   onMaxOutputTokensCommit={(maxOutputTokens) => autoSave({ maxOutputTokens })}
                 />
               </div>
+
+              {effortOptions.length > 0 && (
+                <div className={drawerClasses.switchCard}>
+                  <div className="flex min-w-0 items-center justify-between gap-3">
+                    <label
+                      className="truncate font-normal text-[13px] text-muted-foreground leading-5"
+                      htmlFor="model-default-reasoning-effort">
+                      {t('settings.models.edit.default_reasoning_effort')}
+                    </label>
+                    <Select
+                      value={defaultEffort}
+                      onValueChange={(value) => {
+                        const effort = effortOptions.find((effort) => effort === value)
+                        if (!effort) return
+                        setDefaultEffort(effort)
+                        autoSave({ reasoning: { defaultEffort: effort } })
+                      }}>
+                      <SelectTrigger
+                        id="model-default-reasoning-effort"
+                        size="sm"
+                        aria-label={t('settings.models.edit.default_reasoning_effort')}>
+                        <SelectValue placeholder={t('assistants.settings.reasoning_effort.default')} />
+                      </SelectTrigger>
+                      <SelectContent align="end">
+                        {effortOptions.map((effort) => (
+                          <SelectItem key={effort} value={effort}>
+                            {t(EFFORT_LABEL_KEYS[effort])}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
 
               <div className={drawerClasses.switchCard}>
                 <div className="flex min-w-0 items-center justify-between gap-3">
@@ -493,7 +578,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
               <div className={drawerClasses.sectionCard}>
                 <ModelPricingFields
                   key={`${providerId}:${model.id}`}
-                  pricing={model.pricing}
+                  pricing={pricing}
                   onCommit={handlePricingCommit}
                 />
               </div>

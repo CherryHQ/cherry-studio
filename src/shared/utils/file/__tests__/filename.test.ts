@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest'
 
-import { sanitizeFilename, validateFileName } from '../filename'
+import { isValidPosixFileName, isValidWindowsFileName, sanitizeFilename, validateFileName } from '../filename'
+
+describe('Windows device names with superscript digits', () => {
+  it.each(['COM¹', 'COM²', 'COM³', 'LPT¹', 'LPT²', 'LPT³'])('recognizes %s with an extension', (device) => {
+    const name = `${device}.txt`
+
+    expect(isValidWindowsFileName(name)).toBe(false)
+    expect(validateFileName(name, 'win32').valid).toBe(false)
+    expect(isValidPosixFileName(name)).toBe(true)
+    expect(sanitizeFilename(name)).toBe('_.txt')
+  })
+
+  it('preserves a name when a superscript digit is outside the reserved set', () => {
+    expect(validateFileName('COM⁴.txt', 'win32').valid).toBe(true)
+    expect(sanitizeFilename('COM⁴.txt')).toBe('COM⁴.txt')
+  })
+})
 
 describe('sanitizeFilename', () => {
   it('replaces forbidden characters with underscore by default', () => {
@@ -29,6 +45,16 @@ describe('sanitizeFilename', () => {
     expect(sanitizeFilename('COM1.log')).toBe('_.log')
   })
 
+  it.each(['CON ', 'lpt9   ', `AUX${' '.repeat(252)}suffix`])(
+    'avoids a Windows device name after trimming %j',
+    (name) => {
+      const sanitized = sanitizeFilename(name)
+
+      expect(sanitized).toBe('untitled')
+      expect(validateFileName(sanitized, 'win32').valid).toBe(true)
+    }
+  )
+
   it('trims trailing whitespace and dots (Windows convention)', () => {
     expect(sanitizeFilename('hello.')).toBe('hello')
     expect(sanitizeFilename('hello  ')).toBe('hello')
@@ -39,6 +65,22 @@ describe('sanitizeFilename', () => {
     const long = 'a'.repeat(300)
     const result = sanitizeFilename(long)
     expect(result.length).toBe(255)
+  })
+
+  it('trims trailing whitespace exposed by truncation', () => {
+    // A space sits exactly at the 255-char cut: pre-fix left it as the final
+    // character, producing a Windows-illegal name ending in whitespace.
+    const name = 'x'.repeat(254) + ' ' + 'y'.repeat(50)
+    const result = sanitizeFilename(name)
+    expect(result).toBe('x'.repeat(254))
+    expect(result.endsWith(' ')).toBe(false)
+  })
+
+  it('trims trailing dot exposed by truncation', () => {
+    const name = 'x'.repeat(254) + '.' + 'y'.repeat(50)
+    const result = sanitizeFilename(name)
+    expect(result).toBe('x'.repeat(254))
+    expect(result.endsWith('.')).toBe(false)
   })
 
   it('returns "untitled" when every character was sanitised away', () => {
@@ -90,5 +132,21 @@ describe('validateFileName', () => {
 
   it('accepts a clean filename', () => {
     expect(validateFileName('hello.txt')).toEqual({ valid: true })
+  })
+})
+
+describe('filename edge cases', () => {
+  it('keeps surrogate pairs whole when truncating to 255 code units', () => {
+    const sanitized = sanitizeFilename('😀'.repeat(200))
+
+    expect(sanitized.length).toBeLessThanOrEqual(255)
+    expect([...sanitized].every((character) => character.length === 2)).toBe(true)
+  })
+
+  it('rejects ASCII control characters for win32 names', () => {
+    const result = validateFileName('report\u0001.pdf', 'win32')
+
+    expect(result.valid).toBe(false)
+    if (!result.valid) expect(result.error).toMatch(/control/i)
   })
 })

@@ -1,12 +1,17 @@
+import { Mutex } from 'async-mutex'
+
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import type { NotesSortType, NotesTreeNode } from '@renderer/types/note'
 import { getFileDirectory } from '@renderer/utils/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { TreeDirRoot, TreeNode } from '@shared/utils/file'
+import { isMarkdownNote } from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('NotesService')
 
 const MARKDOWN_EXT = '.md'
+const importWriteLock = new Mutex()
 let defaultNotesPathPromise: Promise<string> | null = null
 
 export interface UploadResult {
@@ -104,7 +109,11 @@ export async function addNote(
 ): Promise<{ path: string; name: string }> {
   const resolved = await resolveNotesPath(parentPath)
   const basePath = resolved.path
-  const { safeName } = await window.api.file.checkFileName(basePath, name, true)
+  let { safeName } = await window.api.file.checkFileName(basePath, name, true)
+  // Notes hides dotfiles. Check the visible name for collisions before writing it.
+  if (safeName.startsWith('.')) {
+    safeName = (await window.api.file.checkFileName(basePath, `_${safeName}`, true)).safeName
+  }
   const notePath = `${basePath}/${safeName}${MARKDOWN_EXT}`
   await window.api.file.write(notePath, content)
   return { path: notePath, name: safeName }
@@ -153,7 +162,7 @@ export async function resolveNotesPath(parentPath: string): Promise<ResolvedNote
   }
 
   try {
-    const isValid = await window.api.file.validateNotesDirectory(basePath)
+    const isValid = await ipcApi.request('file.validate_notes_directory', AbsoluteFilePathSchema.parse(basePath))
     if (isValid) {
       return {
         path: basePath,
@@ -191,11 +200,16 @@ export async function delNode(node: NotesTreeNode): Promise<void> {
   }
 }
 
+export class HiddenNoteNameError extends Error {}
+
 export async function renameNode(node: NotesTreeNode, newName: string): Promise<{ path: string; name: string }> {
   const isFile = node.type === 'file'
   const parentDir = normalizePath(getFileDirectory(node.externalPath))
   const { safeName, exists } = await window.api.file.checkFileName(parentDir, newName, isFile)
 
+  if (safeName.startsWith('.')) {
+    throw new HiddenNoteNameError(`Notes hides names starting with a dot: ${safeName}`)
+  }
   if (exists) {
     throw new Error(`Target name already exists: ${safeName}`)
   }
@@ -270,7 +284,7 @@ export async function uploadNotes(files: File[], targetPath: string): Promise<Up
  */
 async function uploadNotesLegacy(files: File[], targetPath: string): Promise<UploadResult> {
   const basePath = normalizePath(targetPath)
-  const markdownFiles = filterMarkdown(files)
+  const markdownFiles = files.filter((file) => isMarkdownNote(file.name))
   const skippedFiles = files.length - markdownFiles.length
 
   if (markdownFiles.length === 0) {
@@ -299,12 +313,12 @@ async function uploadNotesLegacy(files: File[], targetPath: string): Promise<Upl
     const results = await Promise.allSettled(
       batch.map(async (file) => {
         const { dir, name } = resolveFileTarget(file, basePath)
-        const { safeName } = await window.api.file.checkFileName(dir, name, true)
-        const finalPath = `${dir}/${safeName}${MARKDOWN_EXT}`
-
         const content = await file.text()
-        await window.api.file.write(finalPath, content)
-        return true
+        // Two accepted extensions can map to the same note. Let the next name check see this write.
+        await importWriteLock.runExclusive(async () => {
+          const { safeName } = await window.api.file.checkFileName(dir, name, true)
+          await window.api.file.write(`${dir}/${safeName}${MARKDOWN_EXT}`, content)
+        })
       })
     )
 
@@ -361,10 +375,6 @@ function normalizePath(value: string): string {
   return value.replace(/\\/g, '/')
 }
 
-function filterMarkdown(files: File[]): File[] {
-  return files.filter((file) => file.name.toLowerCase().endsWith(MARKDOWN_EXT))
-}
-
 function collectFolders(files: File[], basePath: string): Set<string> {
   const folders = new Set<string>()
 
@@ -401,15 +411,8 @@ async function createFolders(folders: Set<string>): Promise<void> {
 }
 
 function resolveFileTarget(file: File, basePath: string): { dir: string; name: string } {
-  if (!file.webkitRelativePath || !file.webkitRelativePath.includes('/')) {
-    const nameWithoutExt = file.name.endsWith(MARKDOWN_EXT) ? file.name.slice(0, -MARKDOWN_EXT.length) : file.name
-    return { dir: basePath, name: nameWithoutExt }
-  }
-
-  const parts = file.webkitRelativePath.split('/')
-  const fileName = parts.pop() || file.name
-  const dirPath = `${basePath}/${parts.join('/')}`
-  const nameWithoutExt = fileName.endsWith(MARKDOWN_EXT) ? fileName.slice(0, -MARKDOWN_EXT.length) : fileName
-
-  return { dir: dirPath, name: nameWithoutExt }
+  const relativePath = file.webkitRelativePath || ''
+  const slash = relativePath.lastIndexOf('/')
+  const dir = slash < 0 ? basePath : `${basePath}/${relativePath.slice(0, slash)}`
+  return { dir, name: file.name.slice(0, file.name.lastIndexOf('.')) }
 }

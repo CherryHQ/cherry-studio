@@ -1,8 +1,9 @@
+import { t } from 'i18next'
+import { v4 as uuid } from 'uuid'
+
 import { ipcApi } from '@renderer/ipc'
 import { isTranslateLangCode, type TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { TranslateLanguage } from '@shared/data/types/translate'
-import { t } from 'i18next'
-import { v4 as uuid } from 'uuid'
 
 /** Must stay in sync with main-side prefix (validated in `translateService.open`). */
 const TRANSLATE_STREAM_PREFIX = 'translate:'
@@ -45,15 +46,6 @@ export const translateText = async (
       }
     }
     if (signal && abortListener) signal.removeEventListener('abort', abortListener)
-  }
-
-  if (signal) {
-    abortListener = () => {
-      void ipcApi.request('ai.stream.abort', { topicId: streamId }).catch(() => {
-        // Already aborted / stream gone — main drives the final reject via the stream error event.
-      })
-    }
-    signal.addEventListener('abort', abortListener, { once: true })
   }
 
   return new Promise<string>((resolve, reject) => {
@@ -99,6 +91,16 @@ export const translateText = async (
         reject(err)
       })
     )
+
+    if (signal) {
+      abortListener = () => {
+        // A paused stream can emit done. Settle locally before it can look like a completed translation.
+        cleanup()
+        reject(new DOMException('Translation aborted', 'AbortError'))
+        void ipcApi.request('ai.stream.abort', { topicId: streamId }).catch(() => undefined)
+      }
+      signal.addEventListener('abort', abortListener, { once: true })
+    }
 
     ipcApi.request('translate.open', { streamId, text, targetLangCode }).catch((openError: unknown) => {
       cleanup()

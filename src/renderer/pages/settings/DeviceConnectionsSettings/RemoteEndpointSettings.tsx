@@ -1,0 +1,82 @@
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { advertisedEndpointSchema, directEndpointUrl, parseDirectEndpoint } from '@cherrystudio/remote-protocol'
+import { Field, FieldError, InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@cherrystudio/ui'
+import { toast } from '@renderer/services/toast'
+import type { AdvertisedRemoteEndpoint } from '@shared/data/preference/preferenceTypes'
+
+export function RemoteEndpointSettings({
+  endpoint,
+  onSave,
+  onClose
+}: {
+  endpoint: AdvertisedRemoteEndpoint | null
+  onClose: () => void
+  onSave: (endpoint: AdvertisedRemoteEndpoint | null) => Promise<void>
+}) {
+  const { t } = useTranslation()
+  const [value, setValue] = useState(endpoint ? (endpoint.inputUrl ?? directEndpointUrl(endpoint)) : '')
+  const [isInvalid, setIsInvalid] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
+  const save = async (address: string) => {
+    let next: AdvertisedRemoteEndpoint | null = null
+    const inputUrl = address.trim()
+    try {
+      if (inputUrl) next = { ...advertisedEndpointSchema.parse(parseDirectEndpoint(inputUrl)), inputUrl }
+    } catch {
+      setIsInvalid(true)
+      return
+    }
+    setIsInvalid(false)
+    setIsSaving(true)
+    try {
+      await onSave(next)
+      onClose()
+    } catch {
+      toast.error(t('common.save_failed'))
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        void save(value)
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !isSaving) onClose()
+      }}>
+      <Field data-invalid={isInvalid} className="gap-1.5">
+        <InputGroup>
+          <InputGroupInput
+            aria-label={t('deviceConnections.pairing.address')}
+            value={value}
+            disabled={isSaving}
+            aria-invalid={isInvalid}
+            aria-describedby={isInvalid ? 'remote-endpoint-error' : 'remote-endpoint-description'}
+            placeholder={t('deviceConnections.endpoint.placeholder')}
+            onChange={(event) => {
+              setValue(event.target.value)
+              setIsInvalid(false)
+            }}
+          />
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton type="submit" disabled={isSaving}>
+              {t('common.save')}
+            </InputGroupButton>
+          </InputGroupAddon>
+        </InputGroup>
+        {isInvalid ? (
+          <FieldError id="remote-endpoint-error">{t('deviceConnections.endpoint.invalid')}</FieldError>
+        ) : (
+          <p id="remote-endpoint-description" className="text-xs text-muted-foreground">
+            {t('deviceConnections.endpoint.description')}
+          </p>
+        )}
+      </Field>
+    </form>
+  )
+}

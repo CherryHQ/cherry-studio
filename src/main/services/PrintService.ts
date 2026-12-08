@@ -2,14 +2,16 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { type BrowserWindow, dialog } from 'electron'
+import MarkdownIt from 'markdown-it'
+
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
 import type { PrintableDocumentPayload } from '@shared/ipc/schemas/print'
-import { sanitizeFilename } from '@shared/utils/file'
-import { type BrowserWindow, dialog } from 'electron'
-import MarkdownIt from 'markdown-it'
+import { FILE_NAME_MAX_LENGTH, sanitizeFilename } from '@shared/utils/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('PrintService')
 
@@ -70,8 +72,11 @@ function toDataUrl(html: string): string {
 }
 
 function getDefaultPdfPath(title: string): string {
-  const sanitized = sanitizeFilename(title.trim()) || 'document'
-  return `${sanitized}.pdf`
+  const extension = '.pdf'
+  const trimmedTitle = title.trim()
+  const end = clampSurrogateBoundary(trimmedTitle, FILE_NAME_MAX_LENGTH - extension.length)
+  const sanitized = sanitizeFilename(trimmedTitle.slice(0, end)) || 'document'
+  return sanitized + extension
 }
 
 function buildRendererReadyScript(): string {
@@ -290,12 +295,21 @@ export class PrintService {
     }
   }
 
-  async exportToPdf(payload: PrintableDocumentPayload): Promise<boolean> {
-    const { canceled, filePath } = await dialog.showSaveDialog({
+  async exportToPdf(payload: PrintableDocumentPayload, senderId?: string | null): Promise<boolean> {
+    const dialogOptions = {
       title: t('dialog.save_as_pdf'),
       defaultPath: getDefaultPdfPath(payload.title),
       filters: [{ name: t('dialog.pdf_files'), extensions: ['pdf'] }]
-    })
+    }
+    // Parented dialog avoids the unparented-save crash with Unicode names.
+    // Missing or destroyed caller window falls back to the unparented overload.
+    const candidate: BrowserWindow | undefined = senderId
+      ? application.get('WindowManager').getWindow(senderId)
+      : undefined
+    const parent = candidate && !candidate.isDestroyed() ? candidate : undefined
+    const { canceled, filePath } = parent
+      ? await dialog.showSaveDialog(parent, dialogOptions)
+      : await dialog.showSaveDialog(dialogOptions)
 
     if (canceled || !filePath) {
       return false
@@ -306,7 +320,6 @@ export class PrintService {
 
     try {
       const pdfData = await window.webContents.printToPDF({
-        margins: { marginType: 'default' },
         pageSize: 'A4',
         preferCSSPageSize: true,
         printBackground: true

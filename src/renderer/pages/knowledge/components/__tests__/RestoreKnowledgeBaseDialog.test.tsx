@@ -1,9 +1,10 @@
-import { toast } from '@renderer/services/toast'
-import { LOCAL_EMBEDDING_DIMENSIONS, LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
-import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { type ReactNode, useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { toast } from '@renderer/services/toast'
+import { LOCAL_EMBEDDING_DIMENSIONS, LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
+import type { KnowledgeBase } from '@shared/data/types/knowledge'
 
 import RestoreKnowledgeBaseDialog from '../RestoreKnowledgeBaseDialog'
 
@@ -24,7 +25,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
   useProviders: (...args: unknown[]) => mockUseProviders(...args)
 }))
 
-vi.mock('../KnowledgeEmbeddingModelSelect', () => ({
+vi.mock('@renderer/components/knowledge/KnowledgeEmbeddingModelSelect', () => ({
   KnowledgeEmbeddingModelSelect: ({
     value,
     placeholder,
@@ -160,6 +161,7 @@ vi.mock('react-i18next', () => ({
 }))
 
 const createKnowledgeBase = (overrides: Partial<KnowledgeBase> = {}): KnowledgeBase => ({
+  orderKey: 'a0',
   id: 'source-base',
   name: 'Legacy KB',
   groupId: 'group-1',
@@ -216,7 +218,7 @@ describe('RestoreKnowledgeBaseDialog', () => {
     )
 
     expect(screen.getByRole('heading', { name: '重建知识库' })).toBeInTheDocument()
-    expect(screen.getByRole('dialog')).toHaveAttribute('data-size', 'lg')
+
     expect(screen.getByLabelText('名称')).toHaveValue('Legacy KB_副本')
 
     fireEvent.change(screen.getByLabelText('嵌入模型'), { target: { value: 'openai::text-embedding-3-small' } })

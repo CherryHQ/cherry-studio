@@ -1,6 +1,8 @@
 /** Coarse data matching for loaded messages outside the virtualized DOM. */
+
 import { findTextMatches } from '@renderer/utils/contentSearch'
 import { markdownToPlainText } from '@renderer/utils/markdown'
+import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { type PartEntry, projectCompletedMessageParts } from '../blocks/messagePartLayouts'
@@ -8,6 +10,7 @@ import { hasPartParentToolCallId } from '../tools/toolParentMetadata'
 import type { MessageListItem } from '../types'
 import { groupMessageListItems } from '../utils/messageGroupKey'
 import { isAssistantMultiModelGroup } from '../utils/messageGroupLayout'
+import { getMessageListPartId } from '../utils/messageListItem'
 
 interface MessageSearchDocument {
   messageId: string
@@ -41,6 +44,7 @@ export interface MessageSearchOptions {
   wholeWord: boolean
   includeUser: boolean
   renderUserTextAsMarkdown: boolean
+  keepIntermediateAssistantText?: boolean
   excludedMessageIds?: ReadonlySet<string>
 }
 
@@ -61,11 +65,11 @@ const searchTextCache = new WeakMap<object, CachedSearchText>()
 
 function getPartSearchText(part: Extract<CherryMessagePart, { type: 'text' }>, renderAsMarkdown: boolean): string {
   const source = part.text ?? ''
-  const cached = searchTextCache.get(part as object)
+  const cached = searchTextCache.get(part)
   if (cached?.source === source && cached.renderAsMarkdown === renderAsMarkdown) return cached.text
 
   const text = renderAsMarkdown ? markdownToPlainText(source) : source
-  searchTextCache.set(part as object, { renderAsMarkdown, source, text })
+  searchTextCache.set(part, { renderAsMarkdown, source, text })
   return text
 }
 
@@ -75,7 +79,7 @@ function getTopLevelPartEntries(parts: readonly CherryMessagePart[]): PartEntry[
 
 function projectMessageSearchDocuments(
   messages: readonly MessageListItem[],
-  partsByMessageId: Readonly<Record<string, CherryMessagePart[]>>,
+  partsByMessageId: MessagePartRows,
   options: MessageSearchOptions
 ): MessageSearchDocument[] {
   return messages.flatMap((message) => {
@@ -83,9 +87,13 @@ function projectMessageSearchDocuments(
     if (message.role !== 'assistant' && !(options.includeUser && message.role === 'user')) return []
     if (message.role === 'assistant' && message.status === 'pending') return []
 
-    const entries = getTopLevelPartEntries(partsByMessageId[message.id] ?? [])
+    const entries = getTopLevelPartEntries(messagePartsAt(partsByMessageId, message.id) ?? [])
     const searchableEntries =
-      message.role === 'assistant' ? projectCompletedMessageParts(entries).resultEntries : entries
+      message.role === 'assistant'
+        ? projectCompletedMessageParts(entries, {
+            keepIntermediateAssistantText: options.keepIntermediateAssistantText
+          }).items.flatMap((item) => (item.kind === 'part' ? [item.entry] : []))
+        : entries
 
     return searchableEntries.flatMap((entry): MessageSearchDocument[] => {
       if (entry.part.type !== 'text' || !entry.part.text) return []
@@ -93,7 +101,7 @@ function projectMessageSearchDocuments(
       return [
         {
           messageId: message.id,
-          partId: `${message.id}-part-${entry.index}`,
+          partId: getMessageListPartId(message, entry.index),
           role: message.role,
           text: getPartSearchText(entry.part, message.role === 'assistant' || options.renderUserTextAsMarkdown),
           sourcePart: entry.part
@@ -109,17 +117,17 @@ function getMatchCount(
   options: Pick<MessageSearchOptions, 'caseSensitive' | 'wholeWord'>
 ): number {
   const criteriaKey = `${searchText}\u0000${options.caseSensitive ? '1' : '0'}${options.wholeWord ? '1' : '0'}`
-  const cached = partMatchCache.get(document.sourcePart as object)
+  const cached = partMatchCache.get(document.sourcePart)
   if (cached?.criteriaKey === criteriaKey && cached.text === document.text) return cached.count
 
   const count = findTextMatches(document.text, searchText, options).length
-  partMatchCache.set(document.sourcePart as object, { criteriaKey, text: document.text, count })
+  partMatchCache.set(document.sourcePart, { criteriaKey, text: document.text, count })
   return count
 }
 
 export function computeMessageSearchMatches(
   messages: readonly MessageListItem[],
-  partsByMessageId: Readonly<Record<string, CherryMessagePart[]>>,
+  partsByMessageId: MessagePartRows,
   searchText: string,
   options: MessageSearchOptions
 ): MessageSearchMatch[] {

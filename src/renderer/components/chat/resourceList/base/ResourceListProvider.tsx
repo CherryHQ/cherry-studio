@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react'
 
+import { useLatest } from '@renderer/hooks/useLatest'
+import { matchesSearchText } from '@renderer/utils/pinyin'
+
 import {
   ResourceListActionsContext,
   ResourceListContext,
@@ -40,7 +43,7 @@ const EMPTY_FILTER_OPTIONS: ResourceListFilterOption<ResourceListItemBase>[] = [
 const EMPTY_GROUP_SEEDS: readonly ResourceListGroupSeed[] = []
 const getDefaultItemId = (item: ResourceListItemBase) => item.id
 const getDefaultItemLabel = (item: ResourceListItemBase) => item.name
-const UNGROUPED_RESOURCE_GROUP: ResourceListGroup = { id: 'ungrouped', label: '' }
+const UNGROUPED_RESOURCE_GROUP: ResourceListGroup = { id: 'ungrouped', label: '', synthetic: true }
 const UNSECTIONED_RESOURCE_SECTION: ResourceListSection = { id: 'resource-list:section:unsectioned', label: '' }
 
 type ResourceListGroupHeaderClickBehaviorResolver =
@@ -89,7 +92,7 @@ function getResourceListGroup<T extends ResourceListItemBase>(
 }
 
 function getResourceListGroupFromSeed(group: ResourceListGroupSeed): ResourceListGroup {
-  return { id: group.id, label: group.label, count: group.count }
+  return { id: group.id, label: group.label, count: group.count, synthetic: group.synthetic }
 }
 
 function normalizeCollapsedIds(collapsedIds: readonly string[] | unknown): readonly string[] {
@@ -109,7 +112,7 @@ function deriveResourceListItems<T extends ResourceListItemBase>({
   let next = [...items]
 
   if (normalizedQuery) {
-    next = next.filter((item) => getItemLabel(item).toLowerCase().includes(normalizedQuery))
+    next = next.filter((item) => matchesSearchText(getItemLabel(item), normalizedQuery))
   }
 
   if (filters.length > 0) {
@@ -141,7 +144,7 @@ function buildResourceListGroups<T extends ResourceListItemBase>({
   const collapsedIdSet = new Set(collapsedIds)
 
   if (!groupBy) {
-    const group = { id: 'all', label: '' }
+    const group = { id: 'all', label: '', synthetic: true }
     return [
       {
         group,
@@ -331,10 +334,12 @@ export type ResourceListProviderProps<T extends ResourceListItemBase> = {
   getItemLabel?: (item: T) => string
   getSectionHeaderAction?: ResourceListMeta<T>['getSectionHeaderAction']
   getGroupHeaderAction?: (group: ResourceListGroup) => ReactNode
+  hasGroupHeaderContextMenu?: ResourceListMeta<T>['hasGroupHeaderContextMenu']
   getGroupHeaderContextMenu?: ResourceListMeta<T>['getGroupHeaderContextMenu']
   getGroupHeaderLeadingAction?: ResourceListMeta<T>['getGroupHeaderLeadingAction']
   getGroupHeaderIcon?: ResourceListMeta<T>['getGroupHeaderIcon']
   isGroupHeaderIconVisible?: ResourceListMeta<T>['isGroupHeaderIconVisible']
+  getGroupHeaderLabelSuffix?: ResourceListMeta<T>['getGroupHeaderLabelSuffix']
   getGroupHeaderTooltip?: ResourceListMeta<T>['getGroupHeaderTooltip']
   groupHeaderClickBehavior?: ResourceListGroupHeaderClickBehaviorResolver
   getGroupHeaderKind?: (group: ResourceListGroup) => ResourceListGroupHeaderKind
@@ -379,6 +384,8 @@ export type ResourceListProviderProps<T extends ResourceListItemBase> = {
   onRenameItem?: (id: string, name: string) => void
   onGroupHeaderSelectItem?: (id: string) => void
   onEmptyGroupHeaderClick?: (group: ResourceListGroup) => boolean | void
+  onGroupHeaderDeletePermanently?: (group: ResourceListGroup) => void | Promise<void>
+  isGroupHeaderPermanentDeleteEligible?: (group: ResourceListGroup) => boolean
   onOpenContextMenu?: (id: string) => void
   onReorder?: (payload: ResourceListReorderPayload) => void
   onCollapsedStateChange?: (collapsedIds: string[]) => void
@@ -542,19 +549,21 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
   status = 'idle',
   selectedId: selectedIdProp,
   defaultSortId,
-  sortOptions = EMPTY_SORT_OPTIONS as ResourceListSortOption<T>[],
-  filterOptions = EMPTY_FILTER_OPTIONS as ResourceListFilterOption<T>[],
+  sortOptions = EMPTY_SORT_OPTIONS,
+  filterOptions = EMPTY_FILTER_OPTIONS,
   groupBy,
   groupSeeds = EMPTY_GROUP_SEEDS,
   sectionBy,
-  getItemId = getDefaultItemId as (item: T) => string,
-  getItemLabel = getDefaultItemLabel as (item: T) => string,
+  getItemId = getDefaultItemId,
+  getItemLabel = getDefaultItemLabel,
   getSectionHeaderAction,
   getGroupHeaderAction,
+  hasGroupHeaderContextMenu,
   getGroupHeaderContextMenu,
   getGroupHeaderLeadingAction,
   getGroupHeaderIcon,
   isGroupHeaderIconVisible,
+  getGroupHeaderLabelSuffix,
   getGroupHeaderTooltip,
   groupHeaderClickBehavior = 'toggle',
   getGroupHeaderKind,
@@ -575,6 +584,8 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
   onRenameItem,
   onGroupHeaderSelectItem,
   onEmptyGroupHeaderClick,
+  onGroupHeaderDeletePermanently,
+  isGroupHeaderPermanentDeleteEligible,
   onOpenContextMenu,
   onReorder,
   onCollapsedStateChange
@@ -793,13 +804,24 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
     collapsedStateRef.current = effectiveCollapsedIds
   }, [effectiveCollapsedIds])
 
+  // Hosts rebuild these from list data, and every row subscribes to `actions`, so depending on them
+  // would re-render all rows on any list change. They only run on events, after the latest commit.
+  const handlersRef = useLatest({
+    onCollapsedStateChange,
+    onGroupHeaderSelectItem,
+    onOpenContextMenu,
+    onRenameItem,
+    onReorder,
+    onSelectItem
+  })
+
   const notifyControlledCollapsedStateChange = useCallback(
     (nextCollapsedIds: readonly string[]) => {
       const next = [...new Set(nextCollapsedIds)]
       collapsedStateRef.current = next
-      onCollapsedStateChange?.(next)
+      handlersRef.current.onCollapsedStateChange?.(next)
     },
-    [onCollapsedStateChange]
+    [handlersRef]
   )
 
   const actions = useMemo(
@@ -820,14 +842,14 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
         } else {
           dispatch({ type: 'setActiveItem', id })
         }
-        onSelectItem?.(id)
+        handlersRef.current.onSelectItem?.(id)
       },
       startRename: (id: string) => {
         uiStore.setRenamingId(id)
         dispatch({ type: 'startRename', id })
       },
       commitRename: (id: string, name: string) => {
-        onRenameItem?.(id, name)
+        handlersRef.current.onRenameItem?.(id, name)
         uiStore.setRenamingId(null)
         dispatch({ type: 'cancelRename' })
       },
@@ -835,13 +857,13 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
         uiStore.setRenamingId(null)
         dispatch({ type: 'cancelRename' })
       },
-      openContextMenu: (id: string) => onOpenContextMenu?.(id),
+      openContextMenu: (id: string) => handlersRef.current.onOpenContextMenu?.(id),
       selectGroupHeaderItem: (id: string) => {
         if (!isSelectedControlled) {
           uiStore.setSelectedId(id)
           dispatch({ type: 'selectItem', id })
         }
-        const handleSelect = onGroupHeaderSelectItem ?? onSelectItem
+        const handleSelect = handlersRef.current.onGroupHeaderSelectItem ?? handlersRef.current.onSelectItem
         handleSelect?.(id)
       },
       showMoreInGroup: (groupId: string) =>
@@ -886,19 +908,15 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
 
         dispatch({ type: 'toggleGroup', groupId, defaultCount: defaultGroupVisibleCount })
       },
-      reorder: (payload: ResourceListReorderPayload) => onReorder?.(payload)
+      reorder: (payload: ResourceListReorderPayload) => handlersRef.current.onReorder?.(payload)
     }),
     [
       defaultGroupVisibleCount,
       groupLoadStep,
       isControlled,
       isSelectedControlled,
+      handlersRef,
       notifyControlledCollapsedStateChange,
-      onGroupHeaderSelectItem,
-      onOpenContextMenu,
-      onRenameItem,
-      onReorder,
-      onSelectItem,
       uiStore
     ]
   )
@@ -930,13 +948,17 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       sections: viewSections.map((section) => section.section),
       getSectionHeaderAction,
       getGroupHeaderAction,
+      hasGroupHeaderContextMenu,
       getGroupHeaderContextMenu,
       getGroupHeaderLeadingAction,
       getGroupHeaderIcon,
       isGroupHeaderIconVisible,
+      getGroupHeaderLabelSuffix,
       getGroupHeaderTooltip,
       getGroupHeaderClickBehavior,
       getGroupHeaderKind,
+      onGroupHeaderDeletePermanently,
+      isGroupHeaderPermanentDeleteEligible,
       onEmptyGroupHeaderClick,
       sortOptions,
       filterOptions,
@@ -972,9 +994,13 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       getGroupHeaderAction,
       getGroupHeaderClickBehavior,
       getGroupHeaderKind,
+      onGroupHeaderDeletePermanently,
+      isGroupHeaderPermanentDeleteEligible,
+      hasGroupHeaderContextMenu,
       getGroupHeaderContextMenu,
       getGroupHeaderIcon,
       getGroupHeaderLeadingAction,
+      getGroupHeaderLabelSuffix,
       getGroupHeaderTooltip,
       isGroupHeaderIconVisible,
       getItemId,
@@ -1033,7 +1059,7 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
           value={itemAccessors as unknown as ResourceListItemAccessors<ResourceListItemBase>}>
           <ResourceListMetaContext value={meta as unknown as ResourceListMeta<ResourceListItemBase>}>
             <ResourceListSourceItemsContext value={items}>
-              <ResourceListViewContext value={view as unknown as ResourceListView<ResourceListItemBase>}>
+              <ResourceListViewContext value={view}>
                 <ResourceListControlsContext value={controlsState}>
                   <ResourceListContext value={context as unknown as ResourceListContextValue<ResourceListItemBase>}>
                     {children}

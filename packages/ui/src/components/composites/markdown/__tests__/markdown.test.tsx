@@ -10,7 +10,7 @@ import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { Markdown } from '../markdown'
-import { withChatPlugins, withFullMarkdown } from '../presets'
+import { withChatPlugins, withFullMarkdown } from '../mermaid-presets'
 
 describe('Markdown (static)', () => {
   it('renders a heading with the prefixed id', () => {
@@ -34,13 +34,19 @@ describe('Markdown (static)', () => {
     expect(container.querySelector('#user-content-custom-anchor')).not.toBeNull()
   })
 
-  it('renders fenced code blocks', () => {
+  it('keeps single tildes literal while retaining double-tilde strikethrough', () => {
     const { container } = render(
-      <Markdown id="m2" plugins={withChatPlugins()}>
-        {'```ts\nconst x = 1\n```'}
+      <Markdown id="tilde-markdown" plugins={withChatPlugins()}>
+        {'~literal~ and ~~deleted~~\n\n`~inline~`\n\n```text\n~fenced~\n```\n\n$$\n\\tilde{x}\n$$'}
       </Markdown>
     )
-    expect(container.querySelector('pre')).not.toBeNull()
+
+    expect(container.textContent).toContain('~literal~ and deleted')
+    expect(container.querySelectorAll('del')).toHaveLength(1)
+    expect(container.querySelector('del')?.textContent).toBe('deleted')
+    expect(container.querySelector('code')?.textContent).toBe('~inline~')
+    expect(container.querySelector('pre code')?.textContent).toBe('~fenced~')
+    expect(container.querySelector('math')).not.toBeNull()
   })
 
   it('renders all GitHub alert types with their semantic classes', () => {
@@ -189,7 +195,7 @@ describe('Markdown (static)', () => {
     expect(container.innerHTML).not.toContain('alert(2)')
   })
 
-  it('preserves file hrefs without bypassing hardening for other links and images', () => {
+  it('preserves local file hrefs without bypassing hardening for remote file hosts or unsafe links', () => {
     const { container } = render(
       <Markdown
         id="file-links"
@@ -198,17 +204,35 @@ describe('Markdown (static)', () => {
           a: ({ children, href }) => <a href={href}>{children}</a>
         }}>
         {
-          '[Relative](./docs/guide.md)\n\n[Windows](C:/Users/Alice/README.md)\n\n[CDN](//cdn.example.com/page)\n\n![CDN image](//cdn.example.com/image.png)\n\n[Unsafe](javascript:alert(1))\n\n<span data-markdown-file-href="javascript:alert(2)">Forged</span>'
+          '[Relative](./docs/guide.md)\n\n[Windows](C:/Users/Alice/README.md)\n\n[LocalFile](file:///Users/Alice/report.html)\n\n[LocalhostFile](file://localhost/Users/Alice/out.md)\n\n[RemoteFile](file://attacker.example/share/secret.md)\n\n[BareFile](file:///)\n\n[CDN](//cdn.example.com/page)\n\n![CDN image](//cdn.example.com/image.png)\n\n[Unsafe](javascript:alert(1))\n\n<span data-markdown-file-href="javascript:alert(2)">Forged</span>'
         }
       </Markdown>
     )
 
     const links = container.querySelectorAll('a')
-    expect(links).toHaveLength(3)
+    expect(links).toHaveLength(5)
     expect(links[0].getAttribute('href')).toBe('./docs/guide.md')
     expect(links[1].getAttribute('href')).toBe('C:/Users/Alice/README.md')
-    expect(links[2].getAttribute('href')).toBe('https://cdn.example.com/page')
+    expect(links[2].getAttribute('href')).toBe('file:///Users/Alice/report.html')
+    expect(links[3].getAttribute('href')).toBe('file://localhost/Users/Alice/out.md')
+    expect(links[4].getAttribute('href')).toBe('https://cdn.example.com/page')
+    expect(container.querySelector('a[href*="attacker.example"]')).toBeNull()
+    expect(container.querySelector('a[href="file:///"]')).toBeNull()
     expect(container.querySelector('img')?.getAttribute('src')).toBe('https://cdn.example.com/image.png')
+  })
+
+  it('blocks local file hrefs when preserveFileLinkHrefs is omitted', () => {
+    const { container } = render(
+      <Markdown
+        id="file-links-disabled"
+        components={{
+          a: ({ children, href }) => <a href={href}>{children}</a>
+        }}>
+        {'[LocalFile](file:///Users/Alice/report.html)'}
+      </Markdown>
+    )
+
+    expect(container.querySelector('a[href^="file:"]')).toBeNull()
   })
 
   it('does not preserve a control-character-obfuscated external href as a file link', () => {
@@ -229,16 +253,115 @@ describe('Markdown (static)', () => {
     expect(container.innerHTML).not.toContain('attacker.example')
   })
 
-  it('forwards an extra rehype plugin', () => {
-    let visited = 0
-    const counterPlugin = () => (tree: { children: unknown[] }) => {
-      if (Array.isArray(tree.children)) visited = tree.children.length
+  it('does not preserve relative images by default', () => {
+    const { container } = render(
+      <Markdown id="relative-default">{'![](images/x.png)\n\n![diagram](images/x.png)'}</Markdown>
+    )
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.textContent).toBe('\ndiagram')
+  })
+
+  it.each(['images/x.png', './icon.svg#symbol', '../images/x%20y.png?v=1#detail'])(
+    'preserves the exact sanitized destination %s when enabled',
+    (src) => {
+      const { container } = render(
+        <Markdown id="relative-enabled" preserveRelativeImageSrcs>{`![diagram](${src})`}</Markdown>
+      )
+      expect(container.querySelector('img')?.getAttribute('src')).toBe(src)
+      expect(
+        container
+          .querySelector('img')
+          ?.getAttributeNames()
+          .filter((name) => name.startsWith('data-') && name !== 'data-streamdown')
+      ).toEqual([])
     }
-    render(
-      <Markdown id="m4" rehypePlugins={[counterPlugin as unknown as never]}>
-        {'A\n\nB\n\nC'}
+  )
+
+  it.each(['/x.png', 'http://example.com/x.png', 'https://example.com/x.png', 'data:image/png;base64,AAAA'])(
+    'keeps nonrelative image %s unchanged when enabled',
+    (src) => {
+      const { container } = render(
+        <Markdown id="nonrelative" preserveRelativeImageSrcs>{`![diagram](${src})`}</Markdown>
+      )
+      expect(container.querySelector('img')?.getAttribute('src')).toBe(src)
+    }
+  )
+
+  it.each([
+    'file:///tmp/x.png',
+    'javascript:alert',
+    'C:/docs/x.png',
+    'C:%5Cdocs%5Cx.png',
+    'images%5Cx.png',
+    'images%2Fx.png'
+  ])('does not grant preservation to %s', (src) => {
+    const { container } = render(
+      <Markdown id="unsafe-relative" preserveRelativeImageSrcs>{`![diagram](${src})`}</Markdown>
+    )
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.textContent).toBe('diagram')
+  })
+
+  it.each([
+    ['', null],
+    ['?v=1', null],
+    ['#symbol', null],
+    ['//cdn.example/x.png', '/x.png'],
+    ['./images%2Fx.png', '/images%2Fx.png'],
+    ['./images%5Cx.png', '/images%5Cx.png'],
+    [' ./x.png', null],
+    ['./x.png ', '/x.png'],
+    ['./x\n.png', '/x.png']
+  ])('leaves unsupported destination %j on the existing hardening path', (src, expected) => {
+    const { container } = render(
+      <Markdown id="unsupported-relative" preserveRelativeImageSrcs>{`<img alt="diagram" src="${src}">`}</Markdown>
+    )
+    expect(container.querySelector('img')?.getAttribute('src') ?? null).toBe(expected)
+  })
+
+  it('preserves sanitized images without trusting author markers or unsafe attributes', () => {
+    const { container } = render(
+      <Markdown id="relative-sanitize" preserveRelativeImageSrcs>
+        {
+          '<img src="images/x.png" onerror="alert(1)"><span data-markdown-image-src="file:///tmp/x.png">Forged</span><img src="file:///tmp/x.png" data-markdown-image-src="images/x.png">'
+        }
       </Markdown>
     )
-    expect(visited).toBeGreaterThan(0)
+    expect(container.querySelectorAll('img')).toHaveLength(1)
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('images/x.png')
+    expect(container.innerHTML).not.toContain('onerror')
+    expect(container.innerHTML).not.toContain('file:///')
+    expect(container.innerHTML).not.toContain('data-markdown-image-src')
+  })
+})
+
+describe('additional link protocols', () => {
+  it('keeps mixed-case schemes clickable without changing the destination', () => {
+    const { getByRole } = render(
+      <Markdown
+        id="mixed-case-protocol"
+        preserveFileLinkHrefs
+        components={{ a: ({ href, children }) => <a href={href}>{children}</a> }}
+        additionalLinkProtocols={['zotero']}>
+        {'[Note](ZoTeRo://select/items/ABCD1234)'}
+      </Markdown>
+    )
+
+    const link = getByRole('link', { name: 'Note' })
+    expect(link.tagName).toBe('A')
+    expect(link.getAttribute('href')).toBe('zotero://select/items/ABCD1234')
+  })
+
+  it.each([false, true])('only preserves injected application links (injected: %s)', (injected) => {
+    const href = 'zotero://select/items/Note'
+    const { container } = render(
+      <Markdown
+        id="protocol"
+        components={{ a: ({ href, children }) => <a href={href}>{children}</a> }}
+        additionalLinkProtocols={injected ? ['zotero'] : undefined}>
+        {`[Note](${href})`}
+      </Markdown>
+    )
+    expect(container.querySelector('a')?.getAttribute('href') ?? null).toBe(injected ? href : null)
   })
 })

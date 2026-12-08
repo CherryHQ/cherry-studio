@@ -1,27 +1,25 @@
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { preferenceService } from '@data/PreferenceService'
+import { useApiGatewayProvider } from '@renderer/hooks/useApiGatewayProvider'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { act, renderHook, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-
-import { useApiGatewayProvider } from '../useApiGatewayProvider'
+import type { ApiGatewayRuntimeAddress } from '@shared/types/apiGateway'
 
 const mocks = vi.hoisted(() => ({
-  apiGatewayConfig: { host: '127.0.0.1', port: 23333, apiKey: 'cs-sk-old', enabled: false } as {
-    host: string
-    port: number
-    apiKey: string | null
-    enabled: boolean
-  },
+  apiGatewayConfig: { host: '127.0.0.1', port: 23333, apiKey: 'cs-sk-old', enabled: false },
   apiGatewayRunning: false,
-  getApiGatewayRuntimeAddress: vi.fn<() => Promise<null | { host: string; port: number }>>(),
-  startApiGateway: vi.fn<() => Promise<null | { host: string; port: number }>>()
+  apiGatewayEndpoint: null as ApiGatewayRuntimeAddress | null,
+  getApiGatewayRuntimeAddress: vi.fn<() => Promise<ApiGatewayRuntimeAddress | null>>(),
+  startApiGateway: vi.fn<() => Promise<ApiGatewayRuntimeAddress | null>>()
 }))
 
 vi.mock('@renderer/hooks/useApiGateway', () => ({
   useApiGateway: () => ({
     apiGatewayConfig: mocks.apiGatewayConfig,
     apiGatewayRunning: mocks.apiGatewayRunning,
+    apiGatewayEndpoint: mocks.apiGatewayEndpoint,
     getApiGatewayRuntimeAddress: mocks.getApiGatewayRuntimeAddress,
     startApiGateway: mocks.startApiGateway
   })
@@ -35,20 +33,19 @@ describe('useApiGatewayProvider gateway lifecycle', () => {
   beforeEach(() => {
     mocks.apiGatewayConfig = { host: '127.0.0.1', port: 23333, apiKey: 'cs-sk-old', enabled: false }
     mocks.apiGatewayRunning = false
+    mocks.apiGatewayEndpoint = null
     mocks.getApiGatewayRuntimeAddress.mockReset()
     mocks.startApiGateway.mockReset()
     vi.mocked(preferenceService.get).mockReset()
+    vi.stubGlobal('api', { preference: { get: vi.fn() } })
   })
 
+  afterEach(() => vi.unstubAllGlobals())
+
   it('rejects when a non-running gateway fails to start', async () => {
-    // The reviewer's failure mode: a persisted key exists (main writes it before binding + it
-    // survives a stop), but the server is not listening and the start attempt fails.
-    mocks.apiGatewayRunning = false
     mocks.startApiGateway.mockResolvedValue(null)
     const { result } = renderHook(() => useApiGatewayProvider())
-
-    await expect(result.current!.ensureRunning()).rejects.toThrow(/failed to start/)
-    expect(preferenceService.get).not.toHaveBeenCalled()
+    await expect(result.current!.ensureRunning()).rejects.toThrow('Unified Gateway failed to start')
   })
 
   it('uses the bound runtime address instead of a stale cached preference after startup', async () => {
@@ -118,11 +115,30 @@ describe('useApiGatewayProvider gateway lifecycle', () => {
     )
   })
 
-  it('reads the key independently of gateway startup', async () => {
-    vi.mocked(preferenceService.get).mockResolvedValue('cs-sk-current')
-    const { result } = renderHook(() => useApiGatewayProvider())
+  it.each([null, 'cs-sk-old'])(
+    'reads the persisted key even when the renderer cache contains %s',
+    async (cachedKey) => {
+      vi.mocked(preferenceService.get).mockResolvedValue(cachedKey)
+      vi.mocked(window.api.preference.get)
+        .mockResolvedValueOnce('cs-sk-generated')
+        .mockResolvedValueOnce('cs-sk-rotated')
+      const { result } = renderHook(() => useApiGatewayProvider())
 
-    await expect(result.current!.getApiKey()).resolves.toBe('cs-sk-current')
-    expect(mocks.startApiGateway).not.toHaveBeenCalled()
+      await expect(result.current!.getApiKey()).resolves.toBe('cs-sk-generated')
+      await expect(result.current!.getApiKey()).resolves.toBe('cs-sk-rotated')
+    }
+  )
+
+  it('rejects a missing persisted key rather than using the old displayed key', async () => {
+    vi.mocked(window.api.preference.get).mockResolvedValue(null)
+    const { result } = renderHook(() => useApiGatewayProvider())
+    await expect(result.current!.getApiKey()).rejects.toThrow('Unified Gateway did not provide a key')
+  })
+
+  it('propagates a failed persisted read rather than falling back to the renderer cache', async () => {
+    vi.mocked(preferenceService.get).mockResolvedValue('cs-sk-old')
+    vi.mocked(window.api.preference.get).mockRejectedValue(new Error('IPC unavailable'))
+    const { result } = renderHook(() => useApiGatewayProvider())
+    await expect(result.current!.getApiKey()).rejects.toThrow('IPC unavailable')
   })
 })

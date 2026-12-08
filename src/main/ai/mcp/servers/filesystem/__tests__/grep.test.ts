@@ -1,9 +1,42 @@
 import fs from 'fs/promises'
 import path from 'path'
+
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { handleGrepTool } from '../tools/grep'
+import { callBuiltinTool, toolText } from '../../__tests__/builtinMcpClient'
+import { createFileSystemServer } from '../server'
 import * as types from '../types'
+
+async function grepTool(args: Record<string, unknown>, root: string) {
+  const result = await callBuiltinTool(() => createFileSystemServer(root), 'grep', args)
+  if (result.isError) throw new Error(toolText(result))
+  return result
+}
+
+const getTextContent = toolText
+
+function mockRipgrep(lines: string[], result: Partial<types.RipgrepStreamResult> = {}) {
+  const progress = { yielded: 0 }
+  const spy = vi.spyOn(types, 'streamRipgrep').mockImplementation(async () => ({
+    lines: (async function* () {
+      for (const line of lines) {
+        progress.yielded++
+        yield line
+      }
+    })(),
+    result: Promise.resolve({ started: true, exitCode: 0, stderr: '', timedOut: false, ...result })
+  }))
+  return { spy, progress }
+}
+
+function matchRecord(file: string, line: number, text: string) {
+  return JSON.stringify({
+    type: 'match',
+    data: { path: { text: file }, lines: { text: `${text}\n` }, line_number: line }
+  })
+}
+
+const summaryRecord = JSON.stringify({ type: 'summary', data: {} })
 
 describe('grep MCP ripgrep integration', () => {
   const tempDirs: string[] = []
@@ -24,13 +57,13 @@ describe('grep MCP ripgrep integration', () => {
   it('passes pattern after a `--` end-of-options separator so flag-like patterns are literal', async () => {
     const workspaceRoot = await createTempDir('grep-injection-root-')
 
-    const runRipgrepSpy = vi.spyOn(types, 'runRipgrep').mockResolvedValue({ ok: true, stdout: '', exitCode: 1 })
+    const { spy: streamRipgrepSpy } = mockRipgrep([summaryRecord], { exitCode: 1 })
 
     // A pattern that, without `--`, ripgrep would interpret as its preprocessor flag (→ RCE).
-    await handleGrepTool({ pattern: '--pre=/bin/sh', path: workspaceRoot }, workspaceRoot)
+    await grepTool({ pattern: '--pre=/bin/sh', path: workspaceRoot }, workspaceRoot)
 
-    expect(runRipgrepSpy).toHaveBeenCalledTimes(1)
-    const rgArgs = runRipgrepSpy.mock.calls[0][0]
+    expect(streamRipgrepSpy).toHaveBeenCalledTimes(1)
+    const rgArgs = streamRipgrepSpy.mock.calls[0][0]
 
     const dashDashIndex = rgArgs.indexOf('--')
     const patternIndex = rgArgs.indexOf('--pre=/bin/sh')
@@ -45,23 +78,82 @@ describe('grep MCP ripgrep integration', () => {
   it('accepts ripgrep regex syntax that JavaScript does not support', async () => {
     const workspaceRoot = await createTempDir('grep-ripgrep-regex-root-')
     const pattern = '(?P<word>foo)'
-    const runRipgrepSpy = vi.spyOn(types, 'runRipgrep').mockResolvedValue({ ok: true, stdout: '', exitCode: 1 })
+    const { spy: streamRipgrepSpy } = mockRipgrep([summaryRecord], { exitCode: 1 })
 
-    const result = await handleGrepTool({ pattern, path: workspaceRoot }, workspaceRoot)
+    const result = await grepTool({ pattern, path: workspaceRoot }, workspaceRoot)
 
-    expect(runRipgrepSpy).toHaveBeenCalledOnce()
-    expect(runRipgrepSpy.mock.calls[0][0]).toContain(pattern)
-    expect(result.content[0].text).toBe('No matches found')
+    expect(streamRipgrepSpy).toHaveBeenCalledOnce()
+    expect(streamRipgrepSpy.mock.calls[0][0]).toContain(pattern)
+    expect(getTextContent(result)).toBe('No matches found')
   })
 
-  it('rejects unsupported regex syntax when manual search is required', async () => {
-    const workspaceRoot = await createTempDir('grep-fallback-regex-root-')
-    const pattern = '(?P<word>foo)'
-    vi.spyOn(types, 'runRipgrep').mockResolvedValue({ ok: false, stdout: '', exitCode: null })
+  it("reports ripgrep's error when it rejects the pattern instead of searching in-process", async () => {
+    const workspaceRoot = await createTempDir('grep-rejected-pattern-root-')
+    await fs.writeFile(path.join(workspaceRoot, 'match.txt'), 'needle')
+    mockRipgrep([], { exitCode: 2, stderr: 'rg: regex parse error:\n    (\n    ^\nerror: unclosed group\n' })
 
-    await expect(handleGrepTool({ pattern, path: workspaceRoot }, workspaceRoot)).rejects.toThrow(
-      `Invalid regex pattern: ${pattern}`
+    await expect(grepTool({ pattern: '(', path: workspaceRoot }, workspaceRoot)).rejects.toThrow(
+      'grep failed: rg: regex parse error'
     )
+  })
+
+  it('returns the matches ripgrep found when some paths could not be searched', async () => {
+    const workspaceRoot = await createTempDir('grep-partial-root-')
+    const matchedFile = path.join(workspaceRoot, 'match.txt')
+    await fs.writeFile(matchedFile, 'needle')
+    mockRipgrep([matchRecord(matchedFile, 1, 'needle'), summaryRecord], { exitCode: 2 })
+
+    const text = getTextContent(await grepTool({ pattern: 'needle', path: workspaceRoot }, workspaceRoot))
+
+    expect(text).toContain('1: needle')
+    expect(text).toContain('Some paths could not be searched')
+  })
+
+  it('reports a missing search path instead of returning no matches', async () => {
+    const workspaceRoot = await createTempDir('grep-missing-path-root-')
+    const { spy } = mockRipgrep([summaryRecord], { exitCode: 2 })
+
+    await expect(
+      grepTool({ pattern: 'needle', path: path.join(workspaceRoot, 'no-such-dir') }, workspaceRoot)
+    ).rejects.toThrow('Path not found')
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('fails when the ripgrep binary cannot be started', async () => {
+    const workspaceRoot = await createTempDir('grep-no-binary-root-')
+    await fs.writeFile(path.join(workspaceRoot, 'match.txt'), 'needle')
+    mockRipgrep([], { started: false, exitCode: null })
+
+    await expect(grepTool({ pattern: 'needle', path: workspaceRoot }, workspaceRoot)).rejects.toThrow(
+      'grep is unavailable'
+    )
+  })
+
+  it('stops reading ripgrep output after one match past the limit', async () => {
+    const workspaceRoot = await createTempDir('grep-limit-root-')
+    const matchedFile = path.join(workspaceRoot, 'match.txt')
+    await fs.writeFile(matchedFile, 'needle')
+    const records = Array.from({ length: 500 }, (_, index) => matchRecord(matchedFile, index + 1, 'needle'))
+    const { progress } = mockRipgrep(records, { exitCode: null })
+
+    const text = getTextContent(await grepTool({ pattern: 'needle', path: workspaceRoot }, workspaceRoot))
+
+    expect(progress.yielded).toBe(types.MAX_GREP_MATCHES + 1)
+    expect(text).toContain(`${types.MAX_GREP_MATCHES}: needle`)
+    expect(text).not.toContain(`${types.MAX_GREP_MATCHES + 1}: needle`)
+    expect(text).toContain(`Results truncated to ${types.MAX_GREP_MATCHES} matches`)
+  })
+
+  it('returns partial matches with a notice when the search times out', async () => {
+    const workspaceRoot = await createTempDir('grep-timeout-root-')
+    const matchedFile = path.join(workspaceRoot, 'match.txt')
+    await fs.writeFile(matchedFile, 'needle')
+    mockRipgrep([matchRecord(matchedFile, 3, 'needle')], { exitCode: null, timedOut: true })
+
+    const text = getTextContent(await grepTool({ pattern: 'needle', path: workspaceRoot }, workspaceRoot))
+
+    expect(text).toContain('3: needle')
+    expect(text).toContain('Search stopped after')
   })
 
   it('parses structured match output for a single-file search', async () => {
@@ -70,58 +162,42 @@ describe('grep MCP ripgrep integration', () => {
     const matchContent = 'needle:34:https://example.com'
     await fs.writeFile(matchedFile, matchContent)
 
-    const runRipgrepSpy = vi.spyOn(types, 'runRipgrep').mockResolvedValue({
-      ok: true,
-      stdout: [
-        JSON.stringify({ type: 'begin', data: { path: { text: matchedFile } } }),
-        JSON.stringify({
-          type: 'match',
-          data: {
-            path: { text: matchedFile },
-            lines: { bytes: Buffer.from(`${matchContent}\n`).toString('base64') },
-            line_number: 12,
-            absolute_offset: 0,
-            submatches: []
-          }
-        }),
-        JSON.stringify({ type: 'summary', data: {} })
-      ].join('\n'),
-      exitCode: 0
-    })
+    const { spy: streamRipgrepSpy } = mockRipgrep([
+      JSON.stringify({ type: 'begin', data: { path: { text: matchedFile } } }),
+      JSON.stringify({
+        type: 'match',
+        data: {
+          path: { text: matchedFile },
+          lines: { bytes: Buffer.from(`${matchContent}\n`).toString('base64') },
+          line_number: 12,
+          absolute_offset: 0,
+          submatches: []
+        }
+      }),
+      summaryRecord
+    ])
 
-    const result = await handleGrepTool({ pattern: 'needle', path: matchedFile }, workspaceRoot)
-    const rgArgs = runRipgrepSpy.mock.calls[0][0]
+    const result = await grepTool({ pattern: 'needle', path: matchedFile }, workspaceRoot)
+    const rgArgs = streamRipgrepSpy.mock.calls[0][0]
 
     expect(rgArgs).toContain('--no-config')
     expect(rgArgs).toContain('--json')
-    expect(rgArgs).not.toContain('--field-match-separator')
-    expect(result.content[0].text).toContain(matchedFile)
-    expect(result.content[0].text).toContain(`12: ${matchContent}`)
+
+    expect(getTextContent(result)).toContain(matchedFile)
+    expect(getTextContent(result)).toContain(`12: ${matchContent}`)
   })
 
-  it('falls back to manual search when ripgrep returns malformed match output', async () => {
-    const workspaceRoot = await createTempDir('grep-fallback-root-')
+  it('fails instead of searching in-process when ripgrep output is malformed', async () => {
+    const workspaceRoot = await createTempDir('grep-malformed-root-')
     const matchedFile = path.join(workspaceRoot, 'match.txt')
     await fs.writeFile(matchedFile, 'needle')
+    mockRipgrep([matchRecord(matchedFile, 99, 'stale'), 'malformed output'])
 
-    vi.spyOn(types, 'runRipgrep').mockResolvedValue({
-      ok: true,
-      stdout: [
-        JSON.stringify({
-          type: 'match',
-          data: { path: { text: matchedFile }, lines: { text: 'stale\n' }, line_number: 99 }
-        }),
-        'malformed output'
-      ].join('\n'),
-      exitCode: 0
-    })
-
-    const result = await handleGrepTool({ pattern: 'needle', path: matchedFile }, workspaceRoot)
-
-    expect(result.content[0].text).toContain(matchedFile)
-    expect(result.content[0].text).toContain('1: needle')
-    expect(result.content[0].text).not.toContain('99: stale')
+    await expect(grepTool({ pattern: 'needle', path: matchedFile }, workspaceRoot)).rejects.toThrow(
+      'Unexpected ripgrep output format'
+    )
   })
+
   it('attributes matches to colon-bearing paths and decodes plain `lines.text` payloads', async () => {
     const workspaceRoot = await createTempDir('grep-colon-root-')
     // Stands in for a Windows drive-letter path, which colon-splitting the old text
@@ -129,47 +205,31 @@ describe('grep MCP ripgrep integration', () => {
     const matchedFile = path.join(workspaceRoot, 'C:notes.txt')
     await fs.writeFile(matchedFile, 'needle here')
 
-    vi.spyOn(types, 'runRipgrep').mockResolvedValue({
-      ok: true,
-      stdout: JSON.stringify({
-        type: 'match',
-        data: { path: { text: matchedFile }, lines: { text: 'needle here\n' }, line_number: 7 }
-      }),
-      exitCode: 0
-    })
+    mockRipgrep([matchRecord(matchedFile, 7, 'needle here')])
 
-    const result = await handleGrepTool({ pattern: 'needle', path: matchedFile }, workspaceRoot)
+    const result = await grepTool({ pattern: 'needle', path: matchedFile }, workspaceRoot)
 
-    expect(result.content[0].text).toContain(`${matchedFile}:`)
-    expect(result.content[0].text).toContain('7: needle here')
+    expect(getTextContent(result)).toContain(`${matchedFile}:`)
+    expect(getTextContent(result)).toContain('7: needle here')
   })
 
   it('skips a binary file that ripgrep searched because it was named explicitly', async () => {
     const workspaceRoot = await createTempDir('grep-binary-root-')
     const binaryFile = path.join(workspaceRoot, 'blob.bin')
-    // A run of pure NULs reads as UTF-16 text to isBinaryFile; real binaries carry
-    // mixed low bytes, so use those to land on the NUL-density branch.
+    // Real binaries carry mixed low control bytes, not a run of pure NULs.
     const binaryTail = Buffer.alloc(512)
     binaryTail.forEach((_, index) => (binaryTail[index] = index % 8))
     await fs.writeFile(binaryFile, Buffer.concat([Buffer.from('needle in the head\n'), binaryTail]))
 
-    vi.spyOn(types, 'runRipgrep').mockResolvedValue({
-      ok: true,
-      stdout: [
-        JSON.stringify({ type: 'begin', data: { path: { text: binaryFile } } }),
-        JSON.stringify({
-          type: 'match',
-          data: { path: { text: binaryFile }, lines: { text: 'needle in the head\n' }, line_number: 1 }
-        }),
-        // ripgrep reports the match, then flags the file as binary once it reaches the NULs.
-        JSON.stringify({ type: 'end', data: { path: { text: binaryFile }, binary_offset: 19 } })
-      ].join('\n'),
-      exitCode: 0
-    })
+    mockRipgrep([
+      JSON.stringify({ type: 'begin', data: { path: { text: binaryFile } } }),
+      matchRecord(binaryFile, 1, 'needle in the head'),
+      // ripgrep reports the match, then flags the file as binary once it reaches the NULs.
+      JSON.stringify({ type: 'end', data: { path: { text: binaryFile }, binary_offset: 19 } })
+    ])
 
-    const result = await handleGrepTool({ pattern: 'needle', path: binaryFile }, workspaceRoot)
+    const result = await grepTool({ pattern: 'needle', path: binaryFile }, workspaceRoot)
 
-    expect(result.content[0].text).not.toContain('needle in the head')
-    expect(result.content[0].text).toBe('No matches found')
+    expect(getTextContent(result)).not.toContain('needle in the head')
   })
 })

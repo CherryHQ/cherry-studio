@@ -1,11 +1,12 @@
+import { NotebookPen } from 'lucide-react'
+import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { Checkbox } from '@cherrystudio/ui'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { projectNotesTree } from '@renderer/services/NotesService'
 import { flattenTreeToFiles } from '@renderer/services/NotesTreeService'
-import { NotebookPen } from 'lucide-react'
-import { useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import type { NoteItem } from '../types'
 
@@ -18,14 +19,18 @@ interface NoteImportContentProps {
 const NoteImportContent = ({ selectedNotes, onToggle, onSelectionChange }: NoteImportContentProps) => {
   const { t } = useTranslation()
   const { notesPath } = useNotesSettings()
-  const { root, isLoading, error } = useDirectoryTree(notesPath || undefined)
+  const { root, version, isLoading, error } = useDirectoryTree(notesPath || undefined, {
+    extensions: ['.md'],
+    respectGitignore: false
+  })
 
   const noteFiles = useMemo(() => {
     if (!root || !notesPath) {
       return []
     }
     return flattenTreeToFiles(projectNotesTree(root, notesPath))
-  }, [root, notesPath])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Directory mutations retain root identity and increment version.
+  }, [root, version, notesPath])
 
   const selectedPaths = useMemo(() => new Set(selectedNotes.map((note) => note.externalPath)), [selectedNotes])
   const allNotesSelected = noteFiles.every((note) => selectedPaths.has(note.externalPath))

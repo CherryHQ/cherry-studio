@@ -4,23 +4,20 @@
  * holding all application-authored and bundled vendor stylesheets, which
  * compete by ordinary specificity/order within it exactly as they did
  * unlayered. Every layer loses to unlayered styles (user custom CSS) for
- * normal declarations — see docs/references/components/ui-semantic-contract.md. Must be
+ * normal declarations — see docs/dev/references/components/ui-semantic-contract.md. Must be
  * declared before any stylesheet loads; tailwind.css repeats it for windows
  * that skip this file.
  */
 @layer properties, theme, base, components, utilities, app;
 
 /* @import './color.css'; */
-@import './font.css' layer(app);
+@import './font.css';
 @import './markdown.css' layer(app);
 @import './scrollbar.css' layer(app);
 @import './container.css' layer(app);
 @import './animation.css' layer(app);
 @import './richtext.css' layer(app);
 @import './responsive.css' layer(app);
-@import '../fonts/icon-fonts/iconfont.css' layer(app);
-@import '../fonts/ubuntu/ubuntu.css' layer(app);
-@import '../fonts/country-flag-fonts/flag.css' layer(app);
 
 @layer base {
   @layer base {

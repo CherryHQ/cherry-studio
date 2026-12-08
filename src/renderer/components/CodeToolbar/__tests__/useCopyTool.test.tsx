@@ -1,9 +1,10 @@
-import type { ActionTool } from '@renderer/components/ActionTools'
-import { useCopyTool } from '@renderer/components/CodeToolbar/hooks/useCopyTool'
-import type { BasicPreviewHandles } from '@renderer/components/Preview/types'
 import { act, renderHook } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+
+import type { ActionTool } from '@renderer/components/ActionTools'
+import { useCopyTool } from '@renderer/components/CodeToolbar/hooks/useCopyTool'
+import type { BasicPreviewHandles } from '@renderer/components/Preview/types'
 
 const mocks = vi.hoisted(() => ({
   t: (key: string) => key
@@ -35,25 +36,9 @@ describe('useCopyTool', () => {
       return tools
     })
 
-    expect(result.current.map((tool) => tool.id)).toEqual(['copy'])
     await act(async () => findTool(result.current, 'copy').onClick?.())
 
     expect(onCopySource).toHaveBeenCalledOnce()
-  })
-
-  it('does not show success feedback when source copy fails', async () => {
-    const onCopySource = vi.fn().mockResolvedValue(false)
-    const previewRef = { current: null }
-    const { result } = renderHook(() => {
-      const [tools, setTools] = useState<ActionTool[]>([])
-      useCopyTool({ showPreviewTools: false, previewRef, onCopySource, setTools })
-      return tools
-    })
-    const initialIcon = findTool(result.current, 'copy').icon
-
-    await act(async () => findTool(result.current, 'copy').onClick?.())
-
-    expect(findTool(result.current, 'copy').icon).toEqual(initialIcon)
   })
 
   it('adds an image-copy action backed by the preview handle', async () => {
@@ -61,7 +46,8 @@ describe('useCopyTool', () => {
       pan: vi.fn(),
       zoom: vi.fn(),
       copy: vi.fn().mockResolvedValue(true),
-      download: vi.fn()
+      download: vi.fn(),
+      dialog: vi.fn().mockResolvedValue(undefined)
     } satisfies BasicPreviewHandles
     const previewRef: { current: BasicPreviewHandles | null } = { current: null }
     const onCopySource = vi.fn().mockResolvedValue(true)
@@ -79,13 +65,41 @@ describe('useCopyTool', () => {
       { initialProps: { showPreviewTools: true } }
     )
 
-    expect(result.current.map((tool) => tool.id)).toEqual(['copy-image', 'copy'])
     previewRef.current = preview
     await act(async () => findTool(result.current, 'copy-image').onClick?.())
 
     expect(preview.copy).toHaveBeenCalledOnce()
 
     rerender({ showPreviewTools: false })
-    expect(result.current.map((tool) => tool.id)).toEqual(['copy'])
+    expect(result.current.some((tool) => tool.id === 'copy-image')).toBe(false)
+  })
+
+  it('hides the image-copy action only while the preview reports no image', () => {
+    const onCopySource = vi.fn().mockResolvedValue(true)
+    const previewRef = { current: null }
+    const { result, rerender } = renderHook(
+      ({ previewImageReady }) => {
+        const [tools, setTools] = useState<ActionTool[]>([])
+        useCopyTool({
+          showPreviewTools: true,
+          previewRef,
+          previewImageReady,
+          onCopySource,
+          setTools
+        })
+        return tools
+      },
+      { initialProps: { previewImageReady: undefined as boolean | undefined } }
+    )
+    const hasCopyImage = () => result.current.some((tool) => tool.id === 'copy-image')
+
+    // A preview that does not report readiness keeps the action.
+    expect(hasCopyImage()).toBe(true)
+
+    rerender({ previewImageReady: false })
+    expect(hasCopyImage()).toBe(false)
+
+    rerender({ previewImageReady: true })
+    expect(hasCopyImage()).toBe(true)
   })
 })

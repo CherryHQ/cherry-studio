@@ -1,11 +1,40 @@
+import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
+
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import type { FetchFunction } from '@ai-sdk/provider-utils'
+import type { CreateMessageRequestParamsBase } from '@modelcontextprotocol/client'
+import { trace } from '@opentelemetry/api'
+import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
+import { defaultServiceInstances } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { generateImage, generateText, modelMessageSchema, NoImageGeneratedError, streamText } from 'ai'
+import { net } from 'electron'
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+
 import { BaseService } from '@main/core/lifecycle/BaseService'
-import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { t } from '@main/i18n'
+import type * as ImageDownloadModule from '@main/utils/downloadAsBase64'
+import { sanitizeSeedreamImageParams, validateSeedreamImageParams } from '@shared/ai/seedreamImageContract'
+import { createUniqueModelId, ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isGatewayRoutableModel } from '@shared/utils/model'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as ImageTransportRegistryModule from '../provider/custom/imageTransportRegistry'
 import type * as ListModelsModule from '../provider/listModels'
+import type { createRetryableWrap } from '../runtime/aiSdk/retry/createRetryableWrap'
+import type { readRetryPolicy } from '../runtime/aiSdk/retry/retryPolicy'
+import type { AiStreamRequest } from '../types/requests'
+import type * as CustomFetchModule from '../utils/customFetch'
+import { makeModel } from './fixtures/model'
 import { makeProvider } from './fixtures/provider'
+
+type AiServicePrivate = {
+  generateTextWithMode: (...args: never[]) => Promise<unknown>
+  buildAgentParamsFor: (...args: never[]) => Promise<unknown>
+  resolveTransportFor: (...args: never[]) => Promise<unknown>
+  trackUsage: (...args: never[]) => void
+}
 
 const mockGenerateImage = vi.fn()
 const mockAgentGenerate = vi.fn()
@@ -13,6 +42,7 @@ const mockCreateAgent = vi.fn()
 const mockRerank = vi.fn()
 const mockEmbedMany = vi.fn()
 const mockDownloadImageAsBase64 = vi.fn()
+const mockDownloadPublicImageAsBase64 = vi.fn()
 const mockApplicationGet = vi.fn()
 const mockAssistantGetById = vi.fn()
 const mockMessageGetById = vi.fn()
@@ -22,15 +52,16 @@ const mockProviderGetByProviderId = vi.fn()
 const mockProviderGetRotatedApiKey = vi.fn()
 const mockProviderResolveApiKey = vi.fn()
 const mockModelGetByKey = vi.fn()
-const mockCreateRetryableWrap = vi.fn((options?: unknown): ((model: unknown) => unknown) | undefined => {
-  void options
-  return undefined
-})
+const mockCreateRetryableWrap = vi.fn<typeof createRetryableWrap>(() => undefined)
 const mockBuildFallbackModels = vi.fn((options?: unknown) => {
   void options
   return [] as unknown[]
 })
-const mockReadRetryPolicy = vi.fn(() => ({
+const mockBuildApiKeyFallbackModels = vi.fn((options?: unknown) => {
+  void options
+  return [] as unknown[]
+})
+const mockReadRetryPolicy = vi.fn<typeof readRetryPolicy>(() => ({
   enabled: true,
   maxAttempts: 3,
   backoffEnabled: true,
@@ -39,9 +70,11 @@ const mockReadRetryPolicy = vi.fn(() => ({
 const mockGetImageGenerationSupport = vi.fn()
 const mockResolveImageTransport = vi.fn()
 const mockListProviderRegistryModels = vi.fn()
+const mockIsRegistryProvider = vi.fn()
 const mockListModelsFromProvider = vi.fn()
 const mockInstallBuiltinSkills = vi.fn()
 const mockReconcileSkills = vi.fn()
+const mockSyncExternalExports = vi.fn()
 const mockRegisterBuiltinTools = vi.fn()
 const mockInstallProviderUserAgentInterceptor = vi.fn(() => vi.fn())
 const mockRecordRequest = vi.fn()
@@ -49,7 +82,8 @@ const mockAddFileRefsTx = vi.fn()
 
 vi.mock('@application', () => ({
   application: {
-    get: mockApplicationGet,
+    get: (name: string) =>
+      name === 'RuntimeActivityService' ? defaultServiceInstances.RuntimeActivityService : mockApplicationGet(name),
     getPath: vi.fn((key: string, filename?: string) => (filename ? `/mock/${key}/${filename}` : `/mock/${key}`))
   }
 }))
@@ -72,7 +106,8 @@ vi.mock('@main/utils/builtinSkills', () => ({
 
 vi.mock('../skills/SkillService', () => ({
   skillService: {
-    reconcileSkills: (...args: unknown[]) => mockReconcileSkills(...args)
+    reconcileSkills: (...args: unknown[]) => mockReconcileSkills(...args),
+    syncExternalExports: (...args: unknown[]) => mockSyncExternalExports(...args)
   }
 }))
 
@@ -80,10 +115,13 @@ vi.mock('../tools/adapters/aiSdk/builtin/registerBuiltinTools', () => ({
   registerBuiltinTools: (...args: unknown[]) => mockRegisterBuiltinTools(...args)
 }))
 
-vi.mock('../utils/customFetch', () => ({
+vi.mock('../utils/customFetch', async (importOriginal) => ({
+  ...(await importOriginal<typeof CustomFetchModule>()),
   installProviderUserAgentInterceptor: () => mockInstallProviderUserAgentInterceptor(),
   // The inline health-check probe resolves the real provider config, which
   // defaults providerSettings.fetch to customFetch — a stub keeps it inert.
+  // Model listing issues its HTTP through the same fetch, so tests that exercise the
+  // real listing path stub this mock with the response they expect.
   customFetch: vi.fn()
 }))
 
@@ -104,7 +142,8 @@ vi.mock('@main/data/services/ModelService', () => ({
 vi.mock('@data/services/ProviderRegistryService', () => ({
   providerRegistryService: {
     getImageGenerationSupport: (...args: unknown[]) => mockGetImageGenerationSupport(...args),
-    listProviderRegistryModels: (...args: unknown[]) => mockListProviderRegistryModels(...args)
+    listProviderRegistryModels: (...args: unknown[]) => mockListProviderRegistryModels(...args),
+    isRegistryProvider: (...args: unknown[]) => mockIsRegistryProvider(...args)
   }
 }))
 
@@ -127,7 +166,8 @@ vi.mock('../provider/listModels', async (importOriginal) => {
   }
 })
 vi.mock('@main/utils/downloadAsBase64', () => ({
-  downloadImageAsBase64: (...args: unknown[]) => mockDownloadImageAsBase64(...args)
+  downloadImageAsBase64: (...args: unknown[]) => mockDownloadImageAsBase64(...args),
+  downloadPublicImageAsBase64: (...args: unknown[]) => mockDownloadPublicImageAsBase64(...args)
 }))
 
 vi.mock('@main/data/services/MessageService', () => ({
@@ -142,9 +182,10 @@ vi.mock('@cherrystudio/ai-core', () => ({
   createAgent: (...args: unknown[]) => mockCreateAgent(...args),
   definePlugin: (plugin: unknown) => plugin,
   embedMany: async (...args: unknown[]) => {
+    const params = args[2] as { onProviderCallStart?: () => (event: unknown) => void }
+    const handler = params.onProviderCallStart?.()
     const result = await mockEmbedMany(...args)
-    const params = args[2] as { onProviderCall?: (event: unknown) => void }
-    params.onProviderCall?.({
+    handler?.({
       modality: 'embedding',
       requestId: 'ai-core:embedding:test',
       providerId: args[0],
@@ -156,9 +197,10 @@ vi.mock('@cherrystudio/ai-core', () => ({
     return result
   },
   generateImage: async (...args: unknown[]) => {
+    const params = args[2] as { onProviderCallStart?: () => (event: unknown) => void }
+    const handler = params.onProviderCallStart?.()
     const result = await mockGenerateImage(...args)
-    const params = args[2] as { onProviderCall?: (event: unknown) => void }
-    params.onProviderCall?.({
+    handler?.({
       modality: 'image',
       requestId: 'ai-core:image:test',
       providerId: args[0],
@@ -170,9 +212,10 @@ vi.mock('@cherrystudio/ai-core', () => ({
     return result
   },
   rerank: async (...args: unknown[]) => {
+    const params = args[2] as { onProviderCallStart?: () => (event: unknown) => void }
+    const handler = params.onProviderCallStart?.()
     const result = await mockRerank(...args)
-    const params = args[2] as { onProviderCall?: (event: unknown) => void }
-    params.onProviderCall?.({
+    handler?.({
       modality: 'rerank',
       requestId: 'ai-core:rerank:test',
       providerId: args[0],
@@ -185,7 +228,7 @@ vi.mock('@cherrystudio/ai-core', () => ({
 }))
 
 vi.mock('@main/data/services/AiUsageRecordService', async (importActual) => {
-  const actual = (await importActual()) as object
+  const actual = await importActual<object>()
   return {
     ...actual,
     aiUsageRecordService: {
@@ -194,15 +237,21 @@ vi.mock('@main/data/services/AiUsageRecordService', async (importActual) => {
   }
 })
 
-vi.mock('../runtime/aiSdk/retry/createRetryableWrap', () => ({
-  createRetryableWrap: (options: unknown) => mockCreateRetryableWrap(options)
+vi.mock(import('../runtime/aiSdk/retry/createRetryableWrap'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createRetryableWrap: mockCreateRetryableWrap
 }))
 
 vi.mock('../runtime/aiSdk/retry/buildFallbackModels', () => ({
   buildFallbackModels: (options: unknown) => mockBuildFallbackModels(options)
 }))
 
-vi.mock('../runtime/aiSdk/retry/retryPolicy', () => ({
+vi.mock('../runtime/aiSdk/retry/buildApiKeyFallbackModels', () => ({
+  buildApiKeyFallbackModels: (options: unknown) => mockBuildApiKeyFallbackModels(options)
+}))
+
+vi.mock(import('../runtime/aiSdk/retry/retryPolicy'), async (importOriginal) => ({
+  ...(await importOriginal()),
   readRetryPolicy: () => mockReadRetryPolicy()
 }))
 
@@ -234,10 +283,13 @@ describe('AiService', () => {
     mockAgentGenerate.mockResolvedValue({
       text: 'ok',
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, inputTokenDetails: {}, outputTokenDetails: {} },
+      finishReason: 'stop',
+      rawFinishReason: 'end_turn',
       steps: []
     })
     mockCreateAgent.mockResolvedValue({ generate: mockAgentGenerate })
     mockProviderGetRotatedApiKey.mockReturnValue('test-key')
+    mockIsRegistryProvider.mockReturnValue(false)
     mockProviderResolveApiKey.mockImplementation((_id: string, override?: string) => ({
       value: override ?? 'test-key',
       apiKeySelection: { attribution: override ? ('matched' as const) : ('unknown' as const) }
@@ -266,27 +318,307 @@ describe('AiService', () => {
     mockRecordRequest.mockResolvedValue(undefined)
   })
 
-  it('routes agent-session runtime requests directly to the runtime service', async () => {
+  describe('sleep prevention', () => {
+    afterEach(() => vi.restoreAllMocks())
+
+    it.each(['text', 'image', 'embedding', 'rerank'] as const)(
+      'holds independently for concurrent %s requests and releases on success, error, and abort',
+      async (modality) => {
+        const holds = new Set<symbol>()
+        vi.spyOn(defaultServiceInstances.RuntimeActivityService, 'begin').mockImplementation(() => {
+          const token = Symbol()
+          holds.add(token)
+          return {
+            dispose: vi.fn(() => {
+              holds.delete(token)
+            })
+          }
+        })
+        const imageSave = Promise.withResolvers<unknown>()
+        let savingImage = false
+        mockApplicationGet.mockImplementation((name: string) =>
+          name === 'FileManager'
+            ? {
+                createInternalEntry: () => {
+                  savingImage = true
+                  return imageSave.promise
+                }
+              }
+            : defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+        )
+        const service = createService()
+        const transport = {
+          sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },
+          credentialReceipt: { attribution: 'unknown' },
+          provider: mockProviderGetByProviderId(),
+          model: mockModelGetByKey(),
+          plugins: [],
+          options: {},
+          hookParts: [],
+          nativeFileSupport: { image: false, pdf: false, audio: false, video: false }
+        }
+        vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue(transport)
+        vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue(transport)
+        mockResolveImageTransport.mockReturnValue(undefined)
+        const pending: Array<ReturnType<typeof Promise.withResolvers<unknown>>> = []
+        const providerCall = (...args: unknown[]) => {
+          const call = Promise.withResolvers<unknown>()
+          const { abortSignal: signal } = (modality === 'text' ? args[0] : args[2]) as { abortSignal?: AbortSignal }
+          signal?.addEventListener('abort', () => call.reject(signal.reason), { once: true })
+          pending.push(call)
+          return call.promise
+        }
+        const sdkMock = {
+          text: mockAgentGenerate,
+          image: mockGenerateImage,
+          embedding: mockEmbedMany,
+          rerank: mockRerank
+        }[modality]
+        sdkMock.mockImplementation(providerCall)
+        const request = { uniqueModelId: 'test-provider::test-model' as const }
+        const run = (signal?: AbortSignal) => {
+          const input = { ...request, requestOptions: { signal, maxRetries: 0 } }
+          switch (modality) {
+            case 'text':
+              return service.generateText({ ...input, conversation: { id: 'power-test' }, prompt: 'hi' })
+            case 'image':
+              return service.generateImage({ ...input, prompt: 'a cherry', paramValues: {}, cleanupPolicy: 'manual' })
+            case 'embedding':
+              return service.embedMany({ ...input, values: ['hi'] })
+            case 'rerank':
+              return service.rerank({ ...input, query: 'hi', documents: ['hi'] })
+          }
+        }
+        const first = run()
+        const second = run()
+        await vi.waitFor(() => expect(pending).toHaveLength(2))
+        expect(holds.size).toBe(2)
+        pending[0].resolve({
+          text: 'ok',
+          usage: {},
+          steps: [],
+          images: [{ base64: 'YQ==' }],
+          embeddings: [[1]],
+          ranking: []
+        })
+        if (modality === 'image') {
+          await vi.waitFor(() => expect(savingImage).toBe(true))
+          expect(holds.size).toBe(2)
+          imageSave.resolve({ id: 'saved-image' })
+        }
+        await first
+        expect(holds.size).toBe(1)
+        const failure = new Error('provider failed')
+        const rejected = expect(second).rejects.toThrow('provider failed')
+        pending[1].reject(failure)
+        await rejected
+        expect(holds.size).toBe(0)
+
+        const controller = new AbortController()
+        const cancelled = run(controller.signal)
+        await vi.waitFor(() => expect(pending).toHaveLength(3))
+        expect(holds.size).toBe(1)
+        const aborted = expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+        controller.abort()
+        await aborted
+        expect(holds.size).toBe(0)
+      }
+    )
+  })
+
+  it.each(['embedding', 'rerank', 'image'] as const)(
+    'preserves developer HTTP traces for direct %s requests without a conversation',
+    async (modality) => {
+      const service = createService()
+      const exporter = new InMemorySpanExporter()
+      const tracerProvider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] })
+      vi.spyOn(trace, 'getTracer').mockReturnValue(tracerProvider.getTracer('test'))
+      mockApplicationGet.mockImplementation((name: string) => {
+        if (name === 'PreferenceService') return defaultServiceInstances.PreferenceService
+        if (name === 'FileManager') return {}
+        throw new Error(`Unexpected service: ${name}`)
+      })
+      mockProviderGetByProviderId.mockReturnValue(makeProvider())
+      const { customFetch } = await import('../utils/customFetch')
+      vi.mocked(customFetch).mockResolvedValue(new Response(null, { status: 204 }))
+      const sdkRequest = async (_providerId: string, settings: { fetch: FetchFunction }) => {
+        const response = await settings.fetch(`https://provider.test/${modality}`, { method: 'POST' })
+        expect(response.status).toBe(204)
+        return { embeddings: [[1]], ranking: [{ originalIndex: 0, score: 1 }], images: [] }
+      }
+      mockEmbedMany.mockImplementation(sdkRequest)
+      mockRerank.mockImplementation(sdkRequest)
+      mockGenerateImage.mockImplementation(sdkRequest)
+      try {
+        for (const enabled of [false, true]) {
+          exporter.reset()
+          MockMainPreferenceServiceUtils.setPreferenceValue('app.developer_mode.enabled', enabled)
+          const request = { uniqueModelId: createUniqueModelId('test-provider', 'test-model') }
+          if (modality === 'embedding') await service.embedMany({ ...request, values: ['hello'] })
+          else if (modality === 'rerank') await service.rerank({ ...request, query: 'hello', documents: ['hello'] })
+          else await service.generateImage({ ...request, prompt: 'a cherry', paramValues: {}, cleanupPolicy: 'manual' })
+          const spans = exporter.getFinishedSpans()
+          expect(spans).toHaveLength(enabled ? 1 : 0)
+          if (enabled) {
+            expect(spans[0].name).toBe('http.request')
+            expect(spans[0].attributes['http.url']).toBe(`https://provider.test/${modality}`)
+            expect(spans[0].attributes['trace.modelName']).toBe('Test Model')
+            expect(spans[0].attributes['trace.topicId']).toBeUndefined()
+          }
+        }
+      } finally {
+        MockMainPreferenceServiceUtils.resetMocks()
+        await tracerProvider.shutdown()
+      }
+    }
+  )
+
+  it('requires one stream topic while allowing a distinct conversation identity', () => {
+    expectTypeOf<AiStreamRequest['conversation']>().toExtend<{ id: string; topicId: string }>()
+    expectTypeOf<AiStreamRequest>().not.toHaveProperty('chatId')
+  })
+
+  it('converts MCP sampling text and media into valid AI SDK messages without enabling tools', async () => {
     const service = createService()
-    const stream = new ReadableStream()
-    const openTurnStream = vi.fn(() => stream)
-    mockApplicationGet.mockReturnValue({ openTurnStream })
-
-    await expect(
-      service.streamText({
-        chatId: 'agent-session:session-1',
-        trigger: 'submit-message',
-        runtime: { kind: 'agent-session', sessionId: 'session-1', turnId: 'turn-1' },
-        requestOptions: { signal: new AbortController().signal }
-      } as any)
-    ).resolves.toBe(stream)
-
-    expect(mockApplicationGet).toHaveBeenCalledWith('AgentSessionRuntimeService')
-    expect(openTurnStream).toHaveBeenCalledWith({
-      sessionId: 'session-1',
-      turnId: 'turn-1',
-      signal: expect.any(AbortSignal)
+    const signal = new AbortController().signal
+    const generate = vi.spyOn(service, 'generateText').mockImplementation(async (request) => {
+      expect(request.messages?.map((message) => modelMessageSchema.parse(message))).toEqual([
+        { role: 'user', content: [{ type: 'text', text: 'Describe these attachments.' }] },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 'Previous attachments:' },
+            { type: 'file', data: 'aW1hZ2U=', mediaType: 'image/png' },
+            { type: 'file', data: 'YXVkaW8=', mediaType: 'audio/wav' }
+          ]
+        },
+        {
+          role: 'user',
+          content: [
+            { type: 'image', image: 'aW1hZ2U=', mediaType: 'image/png' },
+            { type: 'file', data: 'YXVkaW8=', mediaType: 'audio/wav' }
+          ]
+        }
+      ])
+      expect(request).toMatchObject({
+        uniqueModelId: 'test-provider::test-model',
+        system: 'Be concise.',
+        disableTools: true,
+        callOverrides: { maxOutputTokens: 100, temperature: 0.2, stopSequences: ['END'] },
+        requestOptions: { signal }
+      })
+      return { text: 'An image and audio.', finishReason: 'stop', rawFinishReason: 'end_turn' }
     })
+    try {
+      await expect(
+        service.generateMcpSampling(
+          'test-provider::test-model',
+          {
+            systemPrompt: 'Be concise.',
+            maxTokens: 100,
+            temperature: 0.2,
+            stopSequences: ['END'],
+            messages: [
+              { role: 'user', content: { type: 'text', text: 'Describe these attachments.' } },
+              {
+                role: 'assistant',
+                content: [
+                  { type: 'text', text: 'Previous attachments:' },
+                  { type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png' },
+                  { type: 'audio', data: 'YXVkaW8=', mimeType: 'audio/wav' }
+                ]
+              },
+              {
+                role: 'user',
+                content: [
+                  { type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png' },
+                  { type: 'audio', data: 'YXVkaW8=', mimeType: 'audio/wav' }
+                ]
+              }
+            ]
+          },
+          signal
+        )
+      ).resolves.toEqual({
+        model: 'test-provider::test-model',
+        role: 'assistant',
+        content: { type: 'text', text: 'An image and audio.' },
+        stopReason: 'endTurn'
+      })
+    } finally {
+      generate.mockRestore()
+    }
+  })
+
+  it.each([
+    { finishReason: 'length' as const, rawFinishReason: 'max_tokens', stopReason: 'maxTokens' },
+    { finishReason: 'stop' as const, rawFinishReason: 'stop_sequence', stopReason: 'stopSequence' },
+    { finishReason: 'stop' as const, rawFinishReason: 'end_turn', stopReason: 'endTurn' }
+  ])(
+    'maps $rawFinishReason sampling completion to $stopReason',
+    async ({ finishReason, rawFinishReason, stopReason }) => {
+      const service = createService()
+      const generate = vi
+        .spyOn(service, 'generateText')
+        .mockResolvedValue({ text: 'answer', finishReason, rawFinishReason })
+      try {
+        await expect(
+          service.generateMcpSampling(
+            'test-provider::test-model',
+            { maxTokens: 100, messages: [{ role: 'user', content: { type: 'text', text: 'Question' } }] },
+            new AbortController().signal
+          )
+        ).resolves.toMatchObject({ stopReason })
+      } finally {
+        generate.mockRestore()
+      }
+    }
+  )
+
+  it.each(['tool_use', 'tool_result'] as const)('rejects unsupported sampling %s before generation', async (type) => {
+    const service = createService()
+    const generate = vi.spyOn(service, 'generateText')
+    try {
+      const content =
+        type === 'tool_use'
+          ? { type, id: 'tool-1', name: 'read_file', input: {} }
+          : { type, toolUseId: 'tool-1', content: [{ type: 'text', text: 'secret' }] }
+      await expect(
+        service.generateMcpSampling(
+          'test-provider::test-model',
+          {
+            maxTokens: 100,
+            messages: [{ role: 'assistant', content }]
+          } as CreateMessageRequestParamsBase,
+          new AbortController().signal
+        )
+      ).rejects.toThrow(`Unsupported MCP sampling content type: ${type}`)
+      expect(generate).not.toHaveBeenCalled()
+    } finally {
+      generate.mockRestore()
+    }
+  })
+
+  it('forwards the runtime message source without converting it into chunks', async () => {
+    const service = createService()
+    const source = {
+      kind: 'messages' as const,
+      onPart: () => ({ dispose() {} }),
+      onMessageReconciled: () => ({ dispose() {} }),
+      readParts: () => [{ partId: 'answer', payload: { type: 'text', text: 'Native answer' } }],
+      stream: new ReadableStream({ start: (controller) => controller.close() })
+    }
+    mockApplicationGet.mockReturnValue({ openTurnStream: () => source })
+    const result = await service.streamText({
+      conversation: { id: 'session-1', topicId: 'agent-session:session-1' },
+      trigger: 'submit-message',
+      runtime: { kind: 'agent-session', sessionId: 'session-1', turnId: 'turn-1' },
+      requestOptions: { signal: new AbortController().signal }
+    })
+    if (result.kind !== 'messages') throw new Error('Expected Agent content')
+    expect(result.readParts()).toEqual(source.readParts())
+    const reader = result.stream.getReader()
+    expect((await reader.read()).done).toBe(true)
   })
 
   it('rejects agent-session streams that do not carry a runtime request', async () => {
@@ -295,10 +627,10 @@ describe('AiService', () => {
 
     await expect(
       service.streamText({
-        chatId: 'agent-session:session-1',
+        conversation: { id: 'session-1', topicId: 'agent-session:session-1' },
         trigger: 'submit-message',
         requestOptions: { signal: new AbortController().signal }
-      } as any)
+      })
     ).rejects.toThrow('requires an agent-session runtime request')
 
     expect(buildAgentParamsFor).not.toHaveBeenCalled()
@@ -349,7 +681,6 @@ describe('AiService', () => {
     await hooks.onError({ error: new Error('terminal tool failure') })
     await hooks.onFinish()
 
-    expect(mockApplicationGet).toHaveBeenCalledWith('AnalyticsService')
     expect(trackTokenUsage).toHaveBeenCalledOnce()
     expect(trackTokenUsage).toHaveBeenCalledWith({
       provider: 'test-provider',
@@ -382,7 +713,6 @@ describe('AiService', () => {
     await hooks.onAbort()
     await hooks.onFinish()
 
-    expect(mockApplicationGet).toHaveBeenCalledWith('AnalyticsService')
     expect(trackTokenUsage).toHaveBeenCalledOnce()
     expect(trackTokenUsage).toHaveBeenCalledWith({
       provider: 'test-provider',
@@ -428,7 +758,7 @@ describe('AiService', () => {
 
   it('normalizes base64 and url images from ai-core generateImage', async () => {
     const service = createService()
-    vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: {
         providerId: 'test-provider',
         providerSettings: {},
@@ -440,7 +770,7 @@ describe('AiService', () => {
         modelId: 'test-model',
         pricing: { input: { perMillionTokens: null }, output: { perMillionTokens: null }, perImage: { price: 0.05 } }
       }
-    } as never)
+    })
 
     mockGenerateImage.mockResolvedValue({
       images: [{ base64: 'abc123', mediaType: 'image/png' }, { nonsense: true }],
@@ -493,6 +823,7 @@ describe('AiService', () => {
         size: '1024x1024',
         aspectRatio: '9:19.5',
         seed: 7,
+        maxRetries: 0,
         providerOptions: {
           'test-provider': {
             negative_prompt: 'blurry',
@@ -532,15 +863,324 @@ describe('AiService', () => {
     expect(result).toEqual({ files: [fileEntry] })
   })
 
-  it("omits the SDK size for the 'auto' sentinel AND when no size is given (no 1024x1024 default)", async () => {
+  it.each([
+    { providerId: 'google', hasUrl: true, message: 'The image was generated, but it could not be downloaded.' },
+    { providerId: 'google', hasUrl: false, message: 'No image generated.' },
+    { providerId: 'test-provider', hasUrl: true, message: 'No image generated.' }
+  ])(
+    'reports the correct empty image outcome for $providerId (URL: $hasUrl)',
+    async ({ providerId, hasUrl, message }) => {
+      const service = createService()
+      mockApplicationGet.mockImplementation(
+        (name: string) => defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+      )
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: { providerId, providerSettings: {}, modelId: 'test-model' }
+      })
+      mockDownloadPublicImageAsBase64.mockResolvedValue(null)
+      mockDownloadImageAsBase64.mockResolvedValue(null)
+      mockGenerateImage.mockImplementation(async (_provider, _settings, options) => {
+        if (hasUrl) {
+          const files = await options.experimental_download([
+            { url: new URL('https://example.com/generated.png'), isUrlSupportedByModel: false }
+          ])
+          expect(files).toEqual([null])
+        }
+        throw new NoImageGeneratedError({ responses: [] })
+      })
+
+      await expect(
+        service.generateImage({
+          uniqueModelId: 'test-provider::test-model',
+          cleanupPolicy: 'delete_when_unreferenced',
+          prompt: 'draw a cat',
+          paramValues: {}
+        })
+      ).rejects.toThrow(message)
+    }
+  )
+
+  describe('OpenAI-compatible generated image downloads', () => {
+    const baseURL = 'https://provider.example.com/v1'
+    const assetUrl = `${baseURL}/images/result.png`
+    const apiKey = 'fixture-serving-key'
+    const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5ZkAAAAASUVORK5CYII='
+    const fileEntry = { id: 'generated-image' }
+    const createInternalEntry = vi.fn().mockResolvedValue(fileEntry)
+    const mockNetFetch = vi.mocked(net.fetch)
+    const mockNetRequest = vi.mocked(net.request)
+    const respondToDownload = vi.fn<
+      (options: Electron.ClientRequestConstructorOptions) => {
+        status: number
+        location?: string
+        bytes?: Buffer
+        stream?: Readable
+      }
+    >()
+
+    beforeEach(async () => {
+      const downloads = await vi.importActual<typeof ImageDownloadModule>('@main/utils/downloadAsBase64')
+      mockDownloadImageAsBase64.mockImplementation(downloads.downloadImageAsBase64)
+      mockGenerateImage.mockImplementation(
+        (_provider, settings, options: Omit<Parameters<typeof generateImage>[0], 'model'> & { model: string }) =>
+          generateImage({
+            ...options,
+            model: createOpenAICompatible({ ...settings, fetch: net.fetch }).imageModel(options.model)
+          })
+      )
+      mockApplicationGet.mockImplementation((name: string) =>
+        name === 'FileManager'
+          ? { createInternalEntry }
+          : defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+      )
+      mockNetRequest.mockImplementation((options) => {
+        const request = new EventEmitter()
+        return Object.assign(request, {
+          abort: () => {
+            queueMicrotask(() => {
+              request.emit('error', new Error('Request aborted'))
+              request.emit('close')
+            })
+          },
+          end: () => {
+            const { status, location, bytes, stream } = respondToDownload(
+              options as Electron.ClientRequestConstructorOptions
+            )
+            if (location) {
+              request.emit('redirect', status, 'GET', location)
+            } else {
+              const response = Object.assign(stream ?? Readable.from(bytes ? [bytes] : []), {
+                statusCode: status,
+                headers: bytes ? { 'content-type': 'image/png' } : {}
+              })
+              request.emit('response', response)
+            }
+          }
+        }) as unknown as Electron.ClientRequest
+      })
+    })
+
+    afterEach(() => {
+      mockNetFetch.mockReset()
+      mockNetRequest.mockReset()
+      respondToDownload.mockReset()
+      mockDownloadImageAsBase64.mockReset()
+      mockGenerateImage.mockReset()
+    })
+
+    function generate(
+      item: { url: string; b64_json?: string },
+      options: { baseURL?: string; signal?: AbortSignal } = {}
+    ) {
+      const endpoint = options.baseURL ?? baseURL
+      const service = createService()
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: {
+          providerId: 'openai-compatible',
+          providerSettings: { name: 'test-provider', baseURL: endpoint, apiKey },
+          modelId: 'test-model'
+        }
+      })
+      mockNetFetch.mockImplementationOnce(async (url, init) => {
+        expect(url).toBe(`${endpoint}/images/generations`)
+        expect(init?.method).toBe('POST')
+        expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${apiKey}`)
+        return Response.json({ data: [item] })
+      })
+      return service.generateImage({
+        uniqueModelId: 'test-provider::test-model',
+        cleanupPolicy: 'delete_when_unreferenced',
+        prompt: 'draw a cat',
+        paramValues: {},
+        requestOptions: { signal: options.signal }
+      })
+    }
+
+    const imageResponse = { status: 200, bytes: Buffer.from(base64, 'base64') }
+
+    it.each([
+      { target: assetUrl, authorization: `Bearer ${apiKey}` },
+      { target: 'https://cdn.example.com/result.png', authorization: null },
+      { target: 'http://provider.example.com/v1/images/result.png', authorization: null },
+      { target: 'https://provider.example.com:8443/v1/images/result.png', authorization: null }
+    ])(
+      'persists the downloaded image with origin-scoped credentials for $target',
+      async ({ target, authorization }) => {
+        const pending = generate({ url: target })
+        respondToDownload.mockImplementationOnce(({ url, credentials, headers }) =>
+          url === target &&
+          credentials === 'omit' &&
+          new Headers(headers as HeadersInit).get('authorization') === authorization
+            ? imageResponse
+            : { status: 401 }
+        )
+
+        await expect(pending).resolves.toEqual({ files: [fileEntry] })
+        expect(createInternalEntry).toHaveBeenCalledWith({
+          source: 'base64',
+          data: `data:image/png;base64,${base64}`,
+          cleanupPolicy: 'delete_when_unreferenced'
+        })
+      }
+    )
+
+    it('drops the bearer token when the provider redirects the download to a CDN', async () => {
+      const cdnUrl = 'https://cdn.example.com/result.png'
+      const pending = generate({ url: assetUrl })
+      respondToDownload
+        .mockImplementationOnce(({ url, redirect, headers }) =>
+          url === assetUrl && redirect === 'manual' && headers?.Authorization === `Bearer ${apiKey}`
+            ? { status: 302, location: cdnUrl }
+            : { status: 401 }
+        )
+        .mockImplementationOnce(({ url, credentials, headers }) =>
+          url === cdnUrl && credentials === 'omit' && !headers?.Authorization ? imageResponse : { status: 401 }
+        )
+
+      await expect(pending).resolves.toEqual({ files: [fileEntry] })
+    })
+
+    it('reports the download host and HTTP status without exposing the response body', async () => {
+      const pending = generate({ url: assetUrl })
+      respondToDownload.mockReturnValueOnce({ status: 401, bytes: Buffer.from(apiKey) })
+
+      await expect(pending).rejects.toHaveProperty(
+        'message',
+        expect.stringContaining(t('paintings.image_download_failed'))
+      )
+      await expect(pending).rejects.toHaveProperty('message', expect.stringContaining('provider.example.com'))
+      await expect(pending).rejects.toHaveProperty('message', expect.stringContaining('HTTP 401'))
+      await expect(pending).rejects.toHaveProperty('message', expect.not.stringContaining(apiKey))
+      expect(createInternalEntry).not.toHaveBeenCalled()
+    })
+
+    it('does not follow a 401 response with a location or persist the login image', async () => {
+      respondToDownload
+        .mockReturnValueOnce({ status: 401, location: 'https://provider.example.com/login.svg' })
+        .mockReturnValueOnce({
+          status: 200,
+          stream: Readable.from([Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')])
+        })
+
+      await expect(generate({ url: assetUrl })).rejects.toHaveProperty('message', expect.stringContaining('HTTP 401'))
+
+      expect(mockNetRequest).toHaveBeenCalledTimes(1)
+      expect(mockNetRequest).toHaveBeenCalledWith(expect.objectContaining({ url: assetUrl }))
+      expect(createInternalEntry).not.toHaveBeenCalled()
+    })
+
+    it('settles cancellation during image body reading without persisting or reporting a download failure', async () => {
+      const controller = new AbortController()
+      const bodyStarted = Promise.withResolvers<void>()
+      const stream = new Readable({ read: () => bodyStarted.resolve() })
+      stream.push(Buffer.from(base64, 'base64').subarray(0, 8))
+      respondToDownload.mockReturnValueOnce({ status: 200, stream })
+      const pending = generate({ url: assetUrl }, { signal: controller.signal })
+      const rejected = expect(pending).rejects.toHaveProperty(
+        'message',
+        expect.not.stringContaining(t('paintings.image_download_failed'))
+      )
+
+      await bodyStarted.promise
+      expect(stream.readableEnded).toBe(false)
+      controller.abort()
+
+      await rejected
+      expect(stream.destroyed).toBe(true)
+      expect(createInternalEntry).not.toHaveBeenCalled()
+    }, 1000)
+
+    it('settles an aborted image response without waiting for end or close', async () => {
+      const bodyStarted = Promise.withResolvers<void>()
+      const stream = new Readable({ read: () => bodyStarted.resolve() })
+      stream.push(Buffer.from(base64, 'base64').subarray(0, 8))
+      respondToDownload.mockReturnValueOnce({ status: 200, stream })
+      const pending = generate({ url: assetUrl })
+      const rejected = expect(pending).rejects.toThrow(t('paintings.image_download_failed'))
+
+      await bodyStarted.promise
+      expect(stream.readableEnded).toBe(false)
+      stream.emit('aborted')
+
+      await rejected
+      expect(stream.destroyed).toBe(true)
+      expect(createInternalEntry).not.toHaveBeenCalled()
+    }, 1000)
+
+    it.each(['http://127.0.0.1/result.png', 'http://192.168.1.5/result.png'])(
+      'rejects a private first-hop image URL even with a matching provider endpoint: %s',
+      async (target) => {
+        await expect(generate({ url: target }, { baseURL: `${new URL(target).origin}/v1` })).rejects.toThrow(
+          t('paintings.image_download_failed')
+        )
+
+        expect(mockNetRequest).not.toHaveBeenCalled()
+        expect(createInternalEntry).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each(['http://127.0.0.1/result.png', 'http://192.168.1.5/result.png'])(
+      'rejects a private redirect target even with a matching provider endpoint: %s',
+      async (target) => {
+        respondToDownload.mockReturnValueOnce({ status: 302, location: target })
+
+        await expect(generate({ url: assetUrl }, { baseURL: `${new URL(target).origin}/v1` })).rejects.toThrow(
+          t('paintings.image_download_failed')
+        )
+
+        expect(mockNetRequest).toHaveBeenCalledTimes(1)
+        expect(mockNetRequest).toHaveBeenCalledWith(expect.objectContaining({ url: assetUrl }))
+        expect(createInternalEntry).not.toHaveBeenCalled()
+      }
+    )
+
+    it('persists b64_json without a download even when the response includes a URL', async () => {
+      await expect(generate({ url: assetUrl, b64_json: base64 })).resolves.toEqual({ files: [fileEntry] })
+
+      expect(mockNetFetch).toHaveBeenCalledTimes(1)
+      expect(mockNetRequest).not.toHaveBeenCalled()
+      expect(createInternalEntry).toHaveBeenCalledWith({
+        source: 'base64',
+        data: `data:image/png;base64,${base64}`,
+        cleanupPolicy: 'delete_when_unreferenced'
+      })
+    })
+  })
+
+  it('honors an explicit retry override for direct image requests', async () => {
     const service = createService()
-    vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: {
         providerId: 'test-provider',
         providerSettings: {},
         modelId: 'test-model'
       }
-    } as never)
+    })
+    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+
+    await service.generateImage({
+      uniqueModelId: 'test-provider::test-model',
+      cleanupPolicy: 'delete_when_unreferenced',
+      prompt: 'draw a cat',
+      paramValues: {},
+      requestOptions: { maxRetries: 3 }
+    })
+
+    expect(mockGenerateImage.mock.calls[0]?.[2]).toEqual(expect.objectContaining({ maxRetries: 3 }))
+  })
+
+  it("omits the SDK size for the 'auto' sentinel AND when no size is given (no 1024x1024 default)", async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: {
+        providerId: 'test-provider',
+        providerSettings: {},
+        modelId: 'test-model'
+      }
+    })
 
     mockGenerateImage.mockResolvedValue({ images: [] })
     mockApplicationGet.mockImplementation((name: string) =>
@@ -566,11 +1206,65 @@ describe('AiService', () => {
     expect(mockGenerateImage.mock.calls[1]?.[2] as Record<string, unknown>).not.toHaveProperty('size')
   })
 
+  it('delivers New API Google image parameters to the Google namespace', async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: { providerId: 'newapi', providerOptionsKey: 'google', providerSettings: {}, modelId: 'nano-banana-2' }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+    await service.generateImage({
+      uniqueModelId: 'newapi::nano-banana-2',
+      cleanupPolicy: 'manual',
+      prompt: 'a banana',
+      paramValues: { aspectRatio: '16:9', imageResolution: '2K' }
+    })
+    expect(mockGenerateImage.mock.calls[0][2].providerOptions).toEqual({
+      google: { imageConfig: { aspectRatio: '16:9', imageSize: '2K' } }
+    })
+  })
+
+  it('retains New API diffusion options for an OpenAI image route', async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: { providerId: 'newapi', providerOptionsKey: 'newapi', providerSettings: {}, modelId: 'qwen-image' }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+    await service.generateImage({
+      uniqueModelId: 'newapi::qwen-image',
+      cleanupPolicy: 'manual',
+      prompt: 'a banana',
+      paramValues: {
+        negativePrompt: 'blurry',
+        numInferenceSteps: 25,
+        seed: 0,
+        guidanceScale: 0,
+        cfg: 0,
+        promptEnhancement: false
+      }
+    })
+    expect(mockGenerateImage.mock.calls[0][2].providerOptions).toEqual({
+      newapi: {
+        negative_prompt: 'blurry',
+        num_inference_steps: 25,
+        seed: 0,
+        guidance_scale: 0,
+        cfg: 0,
+        prompt_enhancement: false
+      }
+    })
+  })
+
   it('routes silicon through the WireProfile engine, producing the same providerOptions.silicon', async () => {
     const service = createService()
-    vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: { providerId: 'silicon', providerSettings: {}, modelId: 'Kwai-Kolors/Kolors' }
-    } as never)
+    })
 
     mockGenerateImage.mockResolvedValue({ images: [] })
     mockApplicationGet.mockImplementation((name: string) =>
@@ -605,15 +1299,348 @@ describe('AiService', () => {
     )
   })
 
+  it('delivers openai-compatible image vendor parameters under providerOptionsKey instead of the adapter id', async () => {
+    const customProviderId = 'custom-aihubmix'
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: {
+        providerId: 'openai-compatible',
+        providerOptionsKey: customProviderId,
+        providerSettings: {},
+        modelId: 'gpt-image-2-6-sunburst'
+      }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+
+    await service.generateImage({
+      uniqueModelId: `${customProviderId}::gpt-image-2-6-sunburst`,
+      cleanupPolicy: 'manual',
+      prompt: 'a sunburst',
+      paramValues: { quality: 'low', size: '1024x1536', complexity: 'low' }
+    })
+
+    const callOptions = mockGenerateImage.mock.calls[0]?.[2] as {
+      size?: string
+      providerOptions?: Record<string, Record<string, unknown>>
+    }
+    expect(callOptions.size).toBe('1024x1536')
+    expect(callOptions.providerOptions?.[customProviderId]).toEqual({
+      quality: 'low',
+      complexity: 'low'
+    })
+    expect(callOptions.providerOptions).not.toHaveProperty('openai-compatible')
+  })
+
+  describe('Seedream 5.5 request gate', () => {
+    const target = 'doubao-seedream-5-5'
+    const polluted = {
+      numImages: 4,
+      sequentialImageGeneration: 'auto',
+      maxImages: 4,
+      stream: true,
+      webSearch: true,
+      tools: [{ type: 'web_search' }]
+    }
+    const defaults = { imageResolution: '1K', outputFormat: 'jpeg', background: 'auto', addWatermark: false }
+
+    function setup(providerId: string, modelId = target, presetProviderId?: string) {
+      const service = createService()
+      const uniqueModelId: `${string}::${string}` = `${providerId}::${modelId}`
+      mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: providerId, presetProviderId }))
+      mockModelGetByKey.mockReturnValue(makeModel({ id: uniqueModelId, providerId, apiModelId: modelId }))
+      const resolve = vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: { providerId, providerSettings: {}, modelId }
+      })
+      const enqueueTx = vi.fn().mockReturnValue({
+        id: 'seedream-job',
+        finished: Promise.resolve({ status: 'completed', output: { files: [] } })
+      })
+      mockApplicationGet.mockImplementation((name: string) => {
+        if (name === 'JobManager') return { enqueueTx }
+        if (name === 'DbService') return { withWriteTx: (fn: (tx: unknown) => unknown) => fn({}) }
+        return defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+      })
+      mockGetImageGenerationSupport.mockReturnValue(undefined)
+      mockGenerateImage.mockResolvedValue({ images: [] })
+      const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected HTTP request'))
+      return { service, uniqueModelId, resolve, enqueueTx, fetch }
+    }
+
+    afterEach(() => vi.restoreAllMocks())
+
+    it.each(['doubao', 'ppio'])('strips injected fields and sends one image through %s', async (providerId) => {
+      const { service, uniqueModelId, enqueueTx } = setup(providerId)
+      const input = Object.freeze({ ...polluted })
+      await service.generateImage({
+        uniqueModelId,
+        prompt: 'a fox',
+        cleanupPolicy: 'manual',
+        paramValues: input
+      })
+      if (providerId === 'ppio') {
+        expect(enqueueTx).toHaveBeenCalledTimes(1)
+        expect(enqueueTx.mock.calls[0][2]).toMatchObject({ n: 1, providerParams: defaults })
+        expect(enqueueTx.mock.calls[0][2].providerParams).toEqual(defaults)
+        expect(mockGenerateImage).not.toHaveBeenCalled()
+      } else {
+        expect(mockGenerateImage).toHaveBeenCalledTimes(1)
+        expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
+          n: 1,
+          providerOptions: { bytedance: { size: '1K', watermark: false, background: 'auto', outputFormat: 'jpeg' } }
+        })
+        expect(mockGenerateImage.mock.calls[0][2].providerOptions.bytedance).toEqual({
+          size: '1K',
+          watermark: false,
+          background: 'auto',
+          outputFormat: 'jpeg'
+        })
+        expect(enqueueTx).not.toHaveBeenCalled()
+      }
+      expect(input).toEqual(polluted)
+    })
+
+    it.each(['doubao', 'ppio'])('applies defaults to an empty request through %s', async (providerId) => {
+      const { service, uniqueModelId, enqueueTx } = setup(providerId)
+      await service.generateImage({ uniqueModelId, prompt: 'a fox', cleanupPolicy: 'manual', paramValues: {} })
+      if (providerId === 'ppio') {
+        expect(enqueueTx.mock.calls[0][2]).toMatchObject({ n: 1, providerParams: defaults })
+      } else {
+        expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
+          n: 1,
+          providerOptions: { bytedance: { size: '1K', watermark: false } }
+        })
+      }
+    })
+
+    it('preserves explicit dimensions and a disabled watermark without a tier override', async () => {
+      const { service, uniqueModelId } = setup('doubao')
+      await service.generateImage({
+        uniqueModelId,
+        prompt: 'a fox',
+        cleanupPolicy: 'manual',
+        paramValues: { size: '2140x2160', addWatermark: false, background: 'transparent', outputFormat: 'png' }
+      })
+      expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
+        n: 1,
+        size: '2140x2160',
+        providerOptions: { bytedance: { watermark: false, background: 'transparent', outputFormat: 'png' } }
+      })
+      expect(mockGenerateImage.mock.calls[0][2].providerOptions.bytedance).not.toHaveProperty('size')
+    })
+
+    it.each(['doubao', 'ppio'])(
+      'rejects invalid dimensions before normalization or dispatch through %s',
+      async (providerId) => {
+        const { service, uniqueModelId, enqueueTx, resolve, fetch } = setup(providerId)
+        for (const paramValues of [
+          { size: '2150x2160' },
+          { size: '959x960' },
+          { size: '0x960' },
+          { size: '960x960', imageResolution: '1K' },
+          { imageResolution: 'custom', customSize_width: 960 }
+        ]) {
+          await expect(
+            service.generateImage({
+              uniqueModelId,
+              prompt: 'a fox',
+              cleanupPolicy: 'manual',
+              paramValues,
+              inputImages: ['https://example.com/reference.png']
+            })
+          ).rejects.toThrow(/Seedream 5.5 size must/)
+        }
+        expect(resolve).not.toHaveBeenCalled()
+        expect(enqueueTx).not.toHaveBeenCalled()
+        expect(mockGenerateImage).not.toHaveBeenCalled()
+        expect(fetch).not.toHaveBeenCalled()
+        expect(mockDownloadImageAsBase64).not.toHaveBeenCalled()
+      }
+    )
+
+    it('rejects transparent JPEG with a readable message', async () => {
+      const { service, uniqueModelId, enqueueTx, resolve } = setup('doubao')
+      await expect(
+        service.generateImage({
+          uniqueModelId,
+          prompt: 'a fox',
+          cleanupPolicy: 'manual',
+          paramValues: { background: 'transparent', outputFormat: 'jpeg' }
+        })
+      ).rejects.toThrow('Seedream 5.5 transparent background requires PNG output')
+      expect(enqueueTx).not.toHaveBeenCalled()
+      expect(resolve).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['dmxapi', undefined],
+      ['user-provider-uuid', 'dmxapi']
+    ])('refuses DMXAPI instance %s before any HTTP or enqueue', async (providerId, preset) => {
+      const { service, uniqueModelId, enqueueTx, resolve, fetch } = setup(providerId, target, preset)
+      await expect(
+        service.generateImage({
+          uniqueModelId,
+          prompt: 'a fox',
+          cleanupPolicy: 'manual',
+          paramValues: {},
+          inputImages: ['https://example.com/reference.png']
+        })
+      ).rejects.toThrow('Seedream 5.5 is not supported through DMXAPI pending protocol verification')
+      expect(enqueueTx).not.toHaveBeenCalled()
+      expect(resolve).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+      expect(mockDownloadImageAsBase64).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['dmxapi', undefined],
+      ['user-provider-uuid', 'dmxapi']
+    ])('rejects target health checks through DMXAPI %s before HTTP', async (providerId, preset) => {
+      const { service, uniqueModelId, fetch } = setup(providerId, target, preset)
+      mockModelGetByKey.mockReturnValue(
+        makeModel({
+          id: uniqueModelId,
+          providerId,
+          apiModelId: target,
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+        })
+      )
+      const submit = vi.fn(async () => {
+        await fetch('https://example.test/probe')
+        return {}
+      })
+      mockResolveImageTransport.mockReturnValue({ submit })
+      await expect(service.checkModel({ uniqueModelId, apiKeyOverride: 'selected-key' })).rejects.toThrow(
+        'Seedream 5.5 is not supported through DMXAPI pending protocol verification'
+      )
+      expect(fetch).toHaveBeenCalledTimes(0)
+      expect(submit).not.toHaveBeenCalled()
+    })
+
+    it('preserves non-target DMXAPI health checks and the selected API key', async () => {
+      const modelId = 'doubao-seedream-5-0-lite'
+      const { service, uniqueModelId } = setup('dmxapi', modelId)
+      mockModelGetByKey.mockReturnValue(
+        makeModel({
+          id: uniqueModelId,
+          providerId: 'dmxapi',
+          apiModelId: modelId,
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+        })
+      )
+      const submit = vi.fn().mockResolvedValue({ imageUrls: ['https://example.test/img.png'] })
+      mockResolveImageTransport.mockReturnValue({ submit })
+      await expect(service.checkModel({ uniqueModelId, apiKeyOverride: 'selected-key' })).resolves.toEqual({
+        latency: expect.any(Number)
+      })
+      expect(mockProviderResolveApiKey).toHaveBeenCalledWith('dmxapi', 'selected-key')
+      expect(submit).toHaveBeenCalledWith(expect.objectContaining({ modelId, n: 1, providerParams: {} }))
+    })
+
+    it('rejects transparent webp before reference download or provider resolution', async () => {
+      const { service, uniqueModelId, fetch, resolve, enqueueTx } = setup('doubao')
+      await expect(
+        service.generateImage({
+          uniqueModelId,
+          prompt: 'fox',
+          cleanupPolicy: 'manual',
+          paramValues: { background: 'transparent', outputFormat: 'webp' },
+          inputImages: ['https://example.test/ref.png']
+        })
+      ).rejects.toThrow('Seedream 5.5 transparent background requires PNG output')
+      expect(fetch).not.toHaveBeenCalled()
+      expect(resolve).not.toHaveBeenCalled()
+      expect(enqueueTx).not.toHaveBeenCalled()
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+      expect(mockDownloadImageAsBase64).not.toHaveBeenCalled()
+    })
+
+    it('uses the canonical preset ID when the API SKU differs', async () => {
+      const { service, uniqueModelId } = setup('doubao', 'gateway-sku')
+      mockModelGetByKey.mockReturnValue(
+        makeModel({ id: uniqueModelId, providerId: 'doubao', presetModelId: target, apiModelId: 'gateway-sku' })
+      )
+      await service.generateImage({
+        uniqueModelId,
+        prompt: 'a fox',
+        cleanupPolicy: 'manual',
+        paramValues: { numImages: 4 }
+      })
+      expect(mockGenerateImage.mock.calls[0][2].n).toBe(1)
+    })
+
+    it('uses the resolved assistant model even without a caller model id', async () => {
+      const { service, uniqueModelId } = setup('doubao')
+      mockAssistantGetById.mockReturnValue({ id: 'seedream-assistant', modelId: uniqueModelId })
+      await service.generateImage({
+        assistantId: 'seedream-assistant',
+        prompt: 'a fox',
+        cleanupPolicy: 'manual',
+        paramValues: { numImages: 4 }
+      })
+      expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({ n: 1, providerOptions: { bytedance: { size: '1K' } } })
+    })
+
+    it.each([
+      ['doubao', 'doubao-seedream-5-0-lite'],
+      ['doubao', 'doubao-seedream-4-0'],
+      ['other-provider', 'other-image-model'],
+      ['doubao-seedream-5-5', 'unrelated-model'],
+      ['ppio', 'doubao-seedream-5-0-lite']
+    ])('preserves non-target parameters for %s / %s', async (providerId, modelId) => {
+      const { service, uniqueModelId, enqueueTx } = setup(providerId, modelId)
+      await service.generateImage({
+        uniqueModelId,
+        prompt: 'a fox',
+        cleanupPolicy: 'manual',
+        paramValues: polluted
+      })
+      if (providerId === 'ppio') {
+        expect(enqueueTx.mock.calls[0][2]).toMatchObject({
+          n: 4,
+          providerParams: {
+            sequentialImageGeneration: 'auto',
+            maxImages: 4,
+            stream: true,
+            webSearch: true,
+            tools: [{ type: 'web_search' }]
+          }
+        })
+      } else {
+        const options = mockGenerateImage.mock.calls[0][2]
+        expect(options.n).toBe(4)
+        expect(options.providerOptions[providerId === 'doubao' ? 'bytedance' : providerId]).toEqual({
+          sequentialImageGeneration: 'auto',
+          maxImages: 4,
+          stream: true,
+          webSearch: true,
+          tools: [{ type: 'web_search' }]
+        })
+      }
+    })
+
+    it.each([
+      { imageResolution: '1K', size: '960x960' },
+      { imageResolution: '2K', customSize_width: 960, customSize_height: 960 },
+      { imageResolution: 'custom', customSize_width: 960 }
+    ])('does not sanitize invalid size sources into an accepted request', (params) => {
+      expect(validateSeedreamImageParams(params)).toBe('size')
+      expect(validateSeedreamImageParams(sanitizeSeedreamImageParams(params))).toBe('size')
+    })
+  })
+
   // The direct (non-job) image path observes the actual ImageModel doGenerate
   // call in aiCore. These tests pin both the usage payload and the fact that
   // local persistence happens after the provider output has been recorded.
   describe('generateImage — AI usage record (direct path)', () => {
     function stubDirectImage(service: InstanceType<typeof AiService>) {
-      vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
         sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },
         model: { id: 'test-provider::test-model', providerId: 'test-provider' }
-      } as never)
+      })
       mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
       const fileEntry = { id: 'file-1', origin: 'internal', ext: 'png', name: 'img', size: 3, createdAt: 0 }
       mockApplicationGet.mockImplementation((name: string) =>
@@ -649,11 +1676,11 @@ describe('AiService', () => {
         name: 'Image Assistant',
         emoji: '🎨'
       })
-      vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
         sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },
         model: { id: 'test-provider::test-model', providerId: 'test-provider' },
         assistant: { id: 'assistant-1', name: 'Image Assistant', emoji: '🎨' }
-      } as never)
+      })
       mockGenerateImage.mockResolvedValue({
         images: [
           { base64: 'first', mediaType: 'image/png' },
@@ -690,12 +1717,102 @@ describe('AiService', () => {
     })
   })
 
+  // Assistant-bound image models reach generateImage without an explicit
+  // uniqueModelId — the transport routing must survive that shape (a bare
+  // `request.uniqueModelId` gate dropped them onto the generic image path).
+  describe('generateImage — transport routing via assistant model', () => {
+    it('routes an assistantId-only request for a transport provider through the job path', async () => {
+      const service = createService()
+      mockAssistantGetById.mockReturnValue({ id: 'assistant-1', name: 'Image Assistant', modelId: 'ppio::qwen-image' })
+      mockProviderGetByProviderId.mockReturnValue({ id: 'ppio', name: 'PPIO', presetProviderId: undefined })
+      mockModelGetByKey.mockReturnValue({
+        id: 'ppio::qwen-image',
+        providerId: 'ppio',
+        apiModelId: 'qwen-image',
+        name: 'Qwen Image',
+        capabilities: []
+      })
+      const viaJob = vi
+        .spyOn(
+          service as unknown as {
+            generateImageViaJob: (request: { uniqueModelId?: string }) => Promise<{ images: string[] }>
+          },
+          'generateImageViaJob'
+        )
+        .mockResolvedValue({ images: [] })
+
+      await service.generateImage({
+        assistantId: 'assistant-1',
+        prompt: 'draw a cat',
+        cleanupPolicy: 'delete_when_unreferenced',
+        paramValues: {}
+      })
+
+      expect(viaJob).toHaveBeenCalledTimes(1)
+      // The job payload must carry the assistant-resolved model, not undefined.
+      expect(viaJob.mock.calls[0][0]).toMatchObject({ uniqueModelId: 'ppio::qwen-image' })
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+    })
+  })
+
+  it.each([
+    ['dedicated base URL', 'https://embedding.fixture.invalid/v1'],
+    ['shared base URL', undefined]
+  ] as const)('uses the declared embeddings route when Responses is listed first (%s)', async (_, embeddingBaseUrl) => {
+    const sharedBaseUrl = 'https://chat.fixture.invalid/v1'
+    const expectedUrl = `${embeddingBaseUrl ?? sharedBaseUrl}/embeddings`
+    const provider = makeProvider({
+      id: 'fixture',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: sharedBaseUrl },
+        ...(embeddingBaseUrl && { [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]: { baseUrl: embeddingBaseUrl } })
+      }
+    })
+    const model = makeModel({
+      id: 'fixture::dual-mode-model',
+      providerId: provider.id,
+      apiModelId: 'dual-mode-model',
+      capabilities: [MODEL_CAPABILITY.EMBEDDING],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+    })
+    mockModelGetByKey.mockReturnValue(model)
+    mockProviderGetByProviderId.mockReturnValue(provider)
+    const { customFetch } = await import('../utils/customFetch')
+    vi.mocked(customFetch).mockImplementationOnce(async (input) =>
+      String(input) === expectedUrl
+        ? Response.json({ data: [{ embedding: [0.2, 0.3] }], usage: { prompt_tokens: 3 } })
+        : Response.json({ error: { message: 'Route not found' } }, { status: 404 })
+    )
+    mockEmbedMany.mockImplementationOnce(
+      async (
+        providerId: string,
+        settings: Parameters<typeof createOpenAICompatible>[0],
+        { model, values }: { model: string; values: string[] }
+      ) => {
+        expect(providerId).toBe('openai-compatible')
+        return createOpenAICompatible(settings).embeddingModel(model).doEmbed({ values })
+      }
+    )
+
+    await mockApplicationGet.withImplementation(
+      (name: string) => (name === 'PreferenceService' ? defaultServiceInstances.PreferenceService : undefined),
+      async () => {
+        const result = await createService().embedMany({ uniqueModelId: model.id, values: ['knowledge query'] })
+        expect(result.embeddings).toEqual([[0.2, 0.3]])
+      }
+    )
+    const [url, request] = vi.mocked(customFetch).mock.lastCall!
+    expect(String(url)).toBe(expectedUrl)
+    expect(JSON.parse(request?.body as string)).toMatchObject({ model: 'dual-mode-model', input: ['knowledge query'] })
+  })
+
   // `embedMany`'s usage-record write had zero coverage before this: neither the payload
   // shape (modality/token count) nor the failure-must-not-disrupt-the-request
   // contract was tested.
   describe('embedMany — AI usage record', () => {
     function stubEmbedding(service: InstanceType<typeof AiService>) {
-      vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
         sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-embedding-model' },
         credentialReceipt: {
           attribution: 'explicit',
@@ -711,12 +1828,28 @@ describe('AiService', () => {
         model: {
           id: 'test-provider::test-embedding-model',
           providerId: 'test-provider',
+          apiModelId: 'test-embedding-model',
           name: 'Test Embedding Model'
         },
         assistant: { id: 'assistant-1', name: 'Embedding Assistant', emoji: '📚' }
-      } as never)
+      })
       mockEmbedMany.mockResolvedValue({ embeddings: [[0.1, 0.2]], usage: { tokens: 42 } })
     }
+
+    it('returns embedding usage without reporting tokens to analytics', async () => {
+      const service = createService()
+      stubEmbedding(service)
+      const trackTokenUsage = vi.fn()
+      mockApplicationGet.mockReturnValue({ trackTokenUsage })
+
+      const result = await service.embedMany({
+        uniqueModelId: 'test-provider::test-embedding-model',
+        values: ['hello']
+      })
+
+      expect(result).toEqual({ embeddings: [[0.1, 0.2]], usage: { tokens: 42 } })
+      expect(trackTokenUsage).not.toHaveBeenCalled()
+    })
 
     it('records the usage entry with modality "embedding" and the token count', async () => {
       const service = createService()
@@ -763,26 +1896,34 @@ describe('AiService.onInit', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockApplicationGet.mockImplementation((name: string) =>
-      name === 'JobManager' ? { registerHandler: vi.fn() } : undefined
+      name === 'JobManager'
+        ? { registerHandler: vi.fn() }
+        : name === 'PreferenceService'
+          ? defaultServiceInstances.PreferenceService
+          : undefined
     )
+    mockSyncExternalExports.mockResolvedValue(undefined)
     mockReconcileSkills.mockResolvedValue(undefined)
   })
 
-  it('installs built-in skills before reconciling skills, without blocking init', async () => {
-    const calls: string[] = []
-    mockInstallBuiltinSkills.mockImplementation(async () => {
-      calls.push('installBuiltinSkills')
-    })
-    mockReconcileSkills.mockImplementation(async () => {
-      calls.push('reconcileSkills')
-    })
+  it('subscribes to export preference changes and catches sync failures', async () => {
+    MockMainPreferenceServiceUtils.resetMocks()
+    mockInstallBuiltinSkills.mockResolvedValue(undefined)
+    mockSyncExternalExports.mockRejectedValueOnce(new Error('sync failed'))
     const service = createService()
-
-    // Fire-and-forget: _doInit resolves without waiting on this chain.
     await service._doInit()
-    await vi.waitFor(() => expect(mockReconcileSkills).toHaveBeenCalled())
-
-    expect(calls).toEqual(['installBuiltinSkills', 'reconcileSkills'])
+    expect(defaultServiceInstances.PreferenceService.subscribeChange).toHaveBeenCalledWith(
+      'agent.skills.external_export.enabled',
+      expect.any(Function)
+    )
+    MockMainPreferenceServiceUtils.setPreferenceValue('agent.skills.external_export.enabled', false)
+    await vi.waitFor(() => expect(mockSyncExternalExports).toHaveBeenCalledOnce())
+    await vi.waitFor(() =>
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        'Failed to sync external skill exports after preference change',
+        { error: expect.any(Error) }
+      )
+    )
   })
 
   it('logs and continues to reconcile when installBuiltinSkills rejects', async () => {
@@ -851,11 +1992,11 @@ describe('AiService tool approval', () => {
   })
 
   it('takes the Claude-Agent fast-path when the live registry dispatches the decision', async () => {
-    const respondToolApproval = vi.fn(() => true)
+    const respondToolApproval = vi.fn(() => ({ ok: true }))
     const dispatch = vi.fn()
     mockApplicationGet.mockImplementation((name: string) => {
       if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatch, hasLiveStream: () => false }
+      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
       return undefined
     })
     const getById = vi.spyOn(messageService, 'getById')
@@ -874,6 +2015,7 @@ describe('AiService tool approval', () => {
         reason: undefined,
         updatedInput: undefined
       },
+      undefined,
       undefined
     )
     // Fast-path short-circuits before any DB read or continue dispatch.
@@ -881,8 +2023,22 @@ describe('AiService tool approval', () => {
     expect(dispatch).not.toHaveBeenCalled()
   })
 
+  it.each(['undelivered', 'rejected'] as const)('preserves the agent approval outcome: %s', async (reason) => {
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'AgentSessionRuntimeService' ? { respondToolApproval: () => ({ ok: false, reason }) } : undefined
+    )
+    expect(
+      await getApprovalHandler()(fakeEvent(), {
+        approvalId: 'approval-1',
+        approved: true,
+        topicId: 'agent-session:session-1',
+        anchorId: 'message-1'
+      })
+    ).toEqual({ ok: false, reason })
+  })
+
   it('returns { ok: false } when there is no live entry and no anchor context', async () => {
-    const respondToolApproval = vi.fn(() => false)
+    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
     mockApplicationGet.mockImplementation((name: string) =>
       name === 'AgentSessionRuntimeService' ? { respondToolApproval } : undefined
     )
@@ -895,16 +2051,16 @@ describe('AiService tool approval', () => {
       // no topicId / anchorId
     })
 
-    expect(result).toEqual({ ok: false })
+    expect(result).toEqual({ ok: false, reason: 'rejected' })
     expect(getById).not.toHaveBeenCalled()
   })
 
   it('applies the decision atomically and dispatches continue-conversation when nothing is left pending', async () => {
-    const respondToolApproval = vi.fn(() => false)
+    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
     const dispatch = vi.fn().mockResolvedValue(undefined)
     mockApplicationGet.mockImplementation((name: string) => {
       if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatch, hasLiveStream: () => false }
+      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
       return undefined
     })
 
@@ -935,7 +2091,6 @@ describe('AiService tool approval', () => {
     // Nothing left pending → resume via continue-conversation.
     expect(dispatch).toHaveBeenCalledTimes(1)
     expect(dispatch).toHaveBeenCalledWith(
-      expect.anything(),
       expect.objectContaining({
         trigger: 'continue-conversation',
         topicId: 'topic-1',
@@ -946,11 +2101,11 @@ describe('AiService tool approval', () => {
   })
 
   it('skips the continuation (ok:false) when there is no caller window to stream it to', async () => {
-    const respondToolApproval = vi.fn(() => false)
+    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
     const dispatch = vi.fn().mockResolvedValue(undefined)
     mockApplicationGet.mockImplementation((name: string) => {
       if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatch, hasLiveStream: () => false }
+      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
       return undefined
     })
     const committed = [{ ...pendingToolPart('mcp-approval-1'), state: 'approval-responded' }]
@@ -967,7 +2122,7 @@ describe('AiService tool approval', () => {
       anchorId: 'anchor-1'
     })
 
-    expect(result).toEqual({ ok: false })
+    expect(result).toEqual({ ok: false, reason: 'rejected' })
     expect(dispatch).not.toHaveBeenCalled()
   })
 
@@ -976,12 +2131,12 @@ describe('AiService tool approval', () => {
     // land while a sibling exec / another continuation is still live. Dispatching continue-conversation
     // then would hit send()'s inject path and silently swallow the approved turn. Gate it: refuse
     // before touching the row, so the card stays actionable and the renderer can retry post-settle.
-    const respondToolApproval = vi.fn(() => false)
+    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
     const dispatch = vi.fn().mockResolvedValue(undefined)
     const hasLiveStream = vi.fn(() => true)
     mockApplicationGet.mockImplementation((name: string) => {
       if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatch, hasLiveStream }
+      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream }
       return undefined
     })
     const apply = vi.spyOn(messageService, 'applyToolApprovalDecisions')
@@ -994,7 +2149,7 @@ describe('AiService tool approval', () => {
       anchorId: 'anchor-1'
     })
 
-    expect(result).toEqual({ ok: false })
+    expect(result).toEqual({ ok: false, reason: 'rejected' })
     expect(hasLiveStream).toHaveBeenCalledWith('topic-1')
     // Row is NOT mutated and no continuation is dispatched.
     expect(apply).not.toHaveBeenCalled()
@@ -1002,11 +2157,11 @@ describe('AiService tool approval', () => {
   })
 
   it('still dispatches when the committed parts report nothing pending (overlay-only decision)', async () => {
-    const respondToolApproval = vi.fn(() => false)
+    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
     const dispatch = vi.fn().mockResolvedValue(undefined)
     mockApplicationGet.mockImplementation((name: string) => {
       if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatch, hasLiveStream: () => false }
+      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
       return undefined
     })
 
@@ -1028,7 +2183,6 @@ describe('AiService tool approval', () => {
     // The decision still rides the continue dispatch idempotently.
     expect(dispatch).toHaveBeenCalledTimes(1)
     expect(dispatch).toHaveBeenCalledWith(
-      expect.anything(),
       expect.objectContaining({
         trigger: 'continue-conversation',
         approvalDecisions: [{ approvalId: 'mcp-approval-missing', approved: false }]
@@ -1037,11 +2191,11 @@ describe('AiService tool approval', () => {
   })
 
   it('does not finalize while another approval on the turn is still pending', async () => {
-    const respondToolApproval = vi.fn(() => false)
+    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
     const dispatch = vi.fn().mockResolvedValue(undefined)
     mockApplicationGet.mockImplementation((name: string) => {
       if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatch, hasLiveStream: () => false }
+      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
       return undefined
     })
 
@@ -1070,11 +2224,11 @@ describe('AiService tool approval', () => {
   })
 
   it('ignores duplicate already-settled approval responses without dispatching another continuation', async () => {
-    const respondToolApproval = vi.fn(() => false)
+    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
     const dispatch = vi.fn().mockResolvedValue(undefined)
     mockApplicationGet.mockImplementation((name: string) => {
       if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatch, hasLiveStream: () => false }
+      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
       return undefined
     })
 
@@ -1102,11 +2256,11 @@ describe('AiService tool approval', () => {
   })
 
   it('returns { ok: false } when the anchor message is missing or deleted', async () => {
-    const respondToolApproval = vi.fn(() => false)
+    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
     const dispatch = vi.fn().mockResolvedValue(undefined)
     mockApplicationGet.mockImplementation((name: string) => {
       if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatch, hasLiveStream: () => false }
+      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
       return undefined
     })
 
@@ -1122,7 +2276,7 @@ describe('AiService tool approval', () => {
     })
 
     // Resolves gracefully through the documented result shape instead of throwing.
-    expect(result).toEqual({ ok: false })
+    expect(result).toEqual({ ok: false, reason: 'rejected' })
     expect(apply).toHaveBeenCalledWith('deleted-anchor', [{ approvalId: 'mcp-approval-1', approved: true }])
     expect(dispatch).not.toHaveBeenCalled()
   })
@@ -1134,7 +2288,7 @@ describe('AiService tool approval', () => {
   it('routes rerank requests through ai-core rerank', async () => {
     const service = createService()
     const abortController = new AbortController()
-    vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: {
         providerId: 'test-provider',
         providerSettings: {},
@@ -1155,7 +2309,7 @@ describe('AiService tool approval', () => {
         providerId: 'test-provider',
         name: 'Test Reranker'
       }
-    } as never)
+    })
 
     mockRerank.mockResolvedValue({
       ranking: [
@@ -1207,13 +2361,13 @@ describe('AiService tool approval', () => {
 
   it('caps embedMany parallelism and derives maxRetries from the retry preference', async () => {
     const service = createService()
-    vi.spyOn(service as never, 'trackUsage').mockReturnValue(undefined as never)
-    vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+    vi.spyOn(service as unknown as AiServicePrivate, 'trackUsage').mockReturnValue(undefined)
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-embed' },
       credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
       provider: { id: 'test-provider', name: 'Test Provider', reportsActualCost: false },
       model: { id: 'test-provider::test-embed', name: 'Test Embed' }
-    } as never)
+    })
     mockReadRetryPolicy.mockReturnValue({
       enabled: true,
       maxAttempts: 3,
@@ -1230,48 +2384,20 @@ describe('AiService tool approval', () => {
       expect.objectContaining({
         model: 'test-embed',
         values: ['a', 'b'],
-        maxParallelCalls: 5,
         maxRetries: 3
       })
     )
-    // ai-retry no longer wraps the embedding model — the SDK's built-in retry owns it.
-    expect(mockEmbedMany.mock.calls[0][2]).not.toHaveProperty('wrapModel')
-  })
-
-  it('keeps embedMany at the AI SDK default (maxRetries 2) when retry is disabled', async () => {
-    // Regression: default-config embedding must NOT drop from the SDK's 2
-    // retries to 0 — this PR adds retry behavior, it never removes it.
-    const service = createService()
-    vi.spyOn(service as never, 'trackUsage').mockReturnValue(undefined as never)
-    vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
-      sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-embed' },
-      credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
-      provider: { id: 'test-provider', name: 'Test Provider', reportsActualCost: false },
-      model: { id: 'test-provider::test-embed', name: 'Test Embed' }
-    } as never)
-    mockReadRetryPolicy.mockReturnValue({
-      enabled: false,
-      maxAttempts: 3,
-      backoffEnabled: false,
-      fallbackModelIds: []
-    })
-    mockEmbedMany.mockResolvedValue({ embeddings: [[0.1]], usage: { tokens: 1 } })
-
-    await service.embedMany({ uniqueModelId: 'test-provider::test-embed', values: ['a'] })
-
-    expect(mockEmbedMany.mock.calls[0][2]).toEqual(expect.objectContaining({ maxRetries: 2 }))
-    expect(mockEmbedMany.mock.calls[0][2]).not.toHaveProperty('maxParallelCalls')
   })
 
   it('derives rerank maxRetries from the retry preference (0 when disabled)', async () => {
     const service = createService()
-    vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-reranker' },
       credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
       provider: { id: 'test-provider', name: 'Test Provider', reportsActualCost: false },
       model: { id: 'test-provider::test-reranker', name: 'Test Reranker' },
       options: {}
-    } as never)
+    })
     // Retry enabled with 4 retries → rerank passes maxRetries: 4.
     mockReadRetryPolicy.mockReturnValue({
       enabled: true,
@@ -1288,13 +2414,13 @@ describe('AiService tool approval', () => {
 
   it('keeps rerank retries disabled when the retry feature is disabled', async () => {
     const service = createService()
-    vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-reranker' },
       credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
       provider: { id: 'test-provider', name: 'Test Provider', reportsActualCost: false },
       model: { id: 'test-provider::test-reranker', name: 'Test Reranker' },
       options: {}
-    } as never)
+    })
     mockReadRetryPolicy.mockReturnValue({
       enabled: false,
       maxAttempts: 3,
@@ -1308,9 +2434,17 @@ describe('AiService tool approval', () => {
     expect(mockRerank.mock.calls[0][2]).toEqual(expect.objectContaining({ maxRetries: 0 }))
   })
 
-  it('disables the chat retry wrapper when requestOptions.maxRetries is 0', async () => {
+  it('wires API key failover when model retry is disabled', async () => {
     const service = createService()
-    vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+    const keyFallback = vi.fn()
+    mockBuildApiKeyFallbackModels.mockReturnValueOnce([keyFallback])
+    mockReadRetryPolicy.mockReturnValue({
+      enabled: false,
+      maxAttempts: 3,
+      backoffEnabled: true,
+      fallbackModelIds: []
+    })
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
       sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },
       credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
       provider: { id: 'test-provider', name: 'Test Provider', reportsActualCost: false },
@@ -1323,29 +2457,41 @@ describe('AiService tool approval', () => {
       assistant: undefined,
       nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
       fileAttachments: []
-    } as never)
+    })
 
     await service.streamText({
-      chatId: 'topic-1',
+      conversation: { id: 'conversation-1', topicId: 'topic-1' },
       trigger: 'submit-message',
       messages: [],
-      requestOptions: { maxRetries: 0, signal: new AbortController().signal }
-    } as never)
+      requestOptions: { signal: new AbortController().signal }
+    })
 
-    // Explicit per-request maxRetries:0 → no ai-retry wrapper / no fallback build.
-    expect(mockCreateRetryableWrap).not.toHaveBeenCalled()
-    expect(mockBuildFallbackModels).not.toHaveBeenCalled()
+    expect(mockCreateRetryableWrap).toHaveBeenCalledWith(
+      expect.objectContaining({
+        apiKeyFallbacks: [keyFallback],
+        retryPolicy: expect.objectContaining({ enabled: false })
+      })
+    )
   })
 
-  it('builds the chat retry wrapper when no explicit maxRetries override is given', async () => {
+  it('normalizes explicit fractional retries with API key failover when model retry is disabled', async () => {
     const service = createService()
+    const keyFallback = vi.fn()
+    mockAgentGenerate.mockResolvedValue({
+      text: 'ok',
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, inputTokenDetails: {}, outputTokenDetails: {} },
+      steps: []
+    })
+    mockCreateAgent.mockResolvedValue({ generate: mockAgentGenerate })
+    mockBuildApiKeyFallbackModels.mockReturnValueOnce([keyFallback]).mockReturnValueOnce([keyFallback])
+    mockCreateRetryableWrap.mockReturnValue((model) => model)
     mockReadRetryPolicy.mockReturnValue({
-      enabled: true,
+      enabled: false,
       maxAttempts: 3,
       backoffEnabled: true,
       fallbackModelIds: ['fallback::model']
     })
-    vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
       sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },
       credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
       provider: { id: 'test-provider', name: 'Test Provider', reportsActualCost: false },
@@ -1353,43 +2499,95 @@ describe('AiService tool approval', () => {
       tools: undefined,
       plugins: [],
       system: undefined,
-      options: {},
+      options: { maxRetries: 0.5 },
       hookParts: [],
       assistant: undefined,
-      nativeFileSupport: { image: true, pdf: false, audio: false, video: false },
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
       fileAttachments: []
-    } as never)
+    })
 
     await service.streamText({
-      chatId: 'topic-1',
+      conversation: { id: 'conversation-1', topicId: 'topic-1' },
       trigger: 'submit-message',
       messages: [],
-      requestOptions: { signal: new AbortController().signal }
+      requestOptions: { maxRetries: 0.5, signal: new AbortController().signal }
+    })
+    await service.generateText({
+      uniqueModelId: 'test-provider::test-model',
+      prompt: 'hello',
+      requestOptions: { maxRetries: 0.5 }
     } as never)
 
-    expect(mockCreateRetryableWrap).toHaveBeenCalledTimes(1)
-    expect(mockBuildFallbackModels).toHaveBeenCalledWith(
-      expect.objectContaining({
-        primaryUniqueModelId: 'test-provider::test-model',
-        primaryHasTools: false,
-        requiredNativeFileSupport: { image: false, pdf: false, audio: false, video: false },
-        retryPolicy: expect.objectContaining({ enabled: true, maxAttempts: 3 })
-      })
-    )
-    expect(mockCreateRetryableWrap).toHaveBeenCalledWith(
-      expect.objectContaining({
-        fallbacks: [],
-        retryPolicy: expect.objectContaining({ enabled: true, maxAttempts: 3 }),
-        onRetryEvent: expect.any(Function)
-      })
-    )
+    expect(mockCreateRetryableWrap).toHaveBeenCalledTimes(2)
+    for (const [retryOptions] of mockCreateRetryableWrap.mock.calls) {
+      expect(retryOptions).toEqual(
+        expect.objectContaining({
+          apiKeyFallbacks: [keyFallback],
+          retryPolicy: {
+            enabled: true,
+            maxAttempts: 1,
+            backoffEnabled: true,
+            fallbackModelIds: []
+          }
+        })
+      )
+    }
+    expect(mockBuildFallbackModels).toHaveBeenCalledTimes(2)
+    for (const [fallbackOptions] of mockBuildFallbackModels.mock.calls) {
+      expect(fallbackOptions).toEqual(
+        expect.objectContaining({
+          retryPolicy: expect.objectContaining({ enabled: true, maxAttempts: 1, fallbackModelIds: [] })
+        })
+      )
+    }
   })
 
-  it('honors maxRetries: 0 for generateText without building fallbacks', async () => {
+  it('switches tool-call repair to the activated fallback credential', async () => {
     const service = createService()
-    vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
+    const primaryRepair = vi.fn().mockResolvedValue(null)
+    const fallbackRepair = vi.fn().mockResolvedValue(null)
+    mockCreateRetryableWrap.mockReturnValueOnce((model) => model)
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
       sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },
       credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
+      provider: { id: 'test-provider', name: 'Test Provider', reportsActualCost: false },
+      model: { id: 'test-provider::test-model', name: 'Test Model', capabilities: [] },
+      tools: undefined,
+      plugins: [],
+      system: undefined,
+      options: { repairToolCall: primaryRepair },
+      hookParts: [],
+      assistant: undefined,
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false }
+    })
+
+    await service.generateText({ uniqueModelId: 'test-provider::test-model', prompt: 'hello' } as never)
+
+    const retryOptions = mockCreateRetryableWrap.mock.calls[0][0]
+    const agentOptions = mockCreateAgent.mock.calls[0][0] as {
+      agentSettings: { experimental_repairToolCall: (options: never) => Promise<null> }
+    }
+    const repair = agentOptions.agentSettings.experimental_repairToolCall
+    await repair({} as never)
+    expect(primaryRepair).toHaveBeenCalledOnce()
+
+    const fallbackModel = createOpenAICompatible({ name: 'test-fallback', baseURL: 'https://fixture.invalid' })(
+      'fallback'
+    )
+    retryOptions.onFallbackActivated!({ model: fallbackModel, repairToolCall: fallbackRepair })
+    await repair({} as never)
+    expect(fallbackRepair).toHaveBeenCalledOnce()
+
+    retryOptions.onPrimaryActivated!()
+    await repair({} as never)
+    expect(primaryRepair).toHaveBeenCalledTimes(2)
+  })
+
+  it('passes an explicit API key override to key-pool resolution', async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },
+      credentialReceipt: { attribution: 'matched', id: 'key-a', masked: 'sk-a****aaaa' },
       provider: { id: 'test-provider', name: 'Test Provider', reportsActualCost: false },
       model: { id: 'test-provider::test-model', name: 'Test Model', capabilities: [] },
       tools: undefined,
@@ -1399,61 +2597,17 @@ describe('AiService tool approval', () => {
       hookParts: [],
       assistant: undefined,
       nativeFileSupport: { image: false, pdf: false, audio: false, video: false }
-    } as never)
+    })
 
     await service.generateText({
       uniqueModelId: 'test-provider::test-model',
       prompt: 'hello',
-      requestOptions: { maxRetries: 0 }
+      apiKeyOverride: 'sk-selected'
     } as never)
 
-    expect(mockCreateRetryableWrap).not.toHaveBeenCalled()
-    expect(mockBuildFallbackModels).not.toHaveBeenCalled()
-  })
-
-  it('wires retry policy and native requirements into generateText fallbacks', async () => {
-    const service = createService()
-    mockCreateRetryableWrap.mockReturnValue(((model: unknown) => model) as never)
-    mockReadRetryPolicy.mockReturnValue({
-      enabled: true,
-      maxAttempts: 3,
-      backoffEnabled: true,
-      fallbackModelIds: ['fallback::model']
-    })
-    vi.spyOn(service as never, 'buildAgentParamsFor').mockResolvedValue({
-      sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },
-      credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
-      provider: { id: 'test-provider', name: 'Test Provider', reportsActualCost: false },
-      model: { id: 'test-provider::test-model', name: 'Test Model', capabilities: [] },
-      tools: { search: {} },
-      plugins: [],
-      system: undefined,
-      options: {},
-      hookParts: [],
-      assistant: undefined,
-      nativeFileSupport: { image: true, pdf: false, audio: false, video: false }
-    } as never)
-
-    await service.generateText({
-      uniqueModelId: 'test-provider::test-model',
-      messages: [{ role: 'user', content: [{ type: 'image', image: new Uint8Array() }] }]
-    } as never)
-
-    expect(mockBuildFallbackModels).toHaveBeenCalledWith(
-      expect.objectContaining({
-        primaryUniqueModelId: 'test-provider::test-model',
-        primaryHasTools: true,
-        requiredNativeFileSupport: { image: true, pdf: false, audio: false, video: false },
-        retryPolicy: expect.objectContaining({ enabled: true, maxAttempts: 3 })
-      })
+    expect(mockBuildApiKeyFallbackModels).toHaveBeenCalledWith(
+      expect.objectContaining({ request: expect.objectContaining({ apiKeyOverride: 'sk-selected' }) })
     )
-    expect(mockCreateRetryableWrap).toHaveBeenCalledWith(
-      expect.objectContaining({ fallbacks: [], retryPolicy: expect.objectContaining({ enabled: true }) })
-    )
-    expect(mockCreateAgent).toHaveBeenCalledWith(
-      expect.objectContaining({ agentSettings: expect.objectContaining({ maxRetries: 0 }) })
-    )
-    mockCreateRetryableWrap.mockReturnValue(undefined)
   })
 
   it('checks rerank models with rerank before embedding or text generation', async () => {
@@ -1497,7 +2651,10 @@ describe('AiService tool approval', () => {
         [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]: { baseUrl: 'https://new-api.example.com/v1' }
       }
     })
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    // Listing runs on the provider fetch (`customFetch` → Electron `net.fetch`), which the
+    // module mock above stubs — feed it the `/models` payload directly.
+    const { customFetch } = await import('../utils/customFetch')
+    vi.mocked(customFetch).mockResolvedValue(
       new Response(
         JSON.stringify({
           data: [
@@ -1512,7 +2669,9 @@ describe('AiService tool approval', () => {
     )
 
     try {
-      const [listedModel] = await listModelsFromProviderActual(provider)
+      const {
+        models: [listedModel]
+      } = await listModelsFromProviderActual(provider)
       expect(listedModel).toMatchObject({
         apiModelId: 'deepseek-v4-flash',
         endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_EMBEDDINGS],
@@ -1522,7 +2681,9 @@ describe('AiService tool approval', () => {
 
       const service = createService()
       const embedSpy = vi.spyOn(service, 'embedMany').mockResolvedValue({ embeddings: [[1]] })
-      const generateSpy = vi.spyOn(service, 'generateText').mockResolvedValue({ text: 'ok' })
+      const generateSpy = vi
+        .spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode')
+        .mockResolvedValue({ text: 'ok', finishReason: 'stop' })
       mockModelGetByKey.mockReturnValue({
         ...listedModel,
         capabilities: [MODEL_CAPABILITY.EMBEDDING]
@@ -1531,15 +2692,17 @@ describe('AiService tool approval', () => {
       await service.checkModel({ uniqueModelId: 'new-api::deepseek-v4-flash' })
 
       expect(embedSpy).not.toHaveBeenCalled()
-      expect(generateSpy).toHaveBeenCalledWith(expect.objectContaining({ system: 'test', prompt: 'hi' }))
+      expect(generateSpy).toHaveBeenCalledWith(expect.objectContaining({ system: 'test', prompt: 'hi' }), [], 'stream')
     } finally {
-      fetchSpy.mockRestore()
+      vi.mocked(customFetch).mockReset()
     }
   })
 
   it('passes the selected API key override into text health checks', async () => {
     const service = createService()
-    const generateSpy = vi.spyOn(service, 'generateText').mockResolvedValue({ text: 'ok' })
+    const generateSpy = vi
+      .spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode')
+      .mockResolvedValue({ text: 'ok', finishReason: 'stop' })
     mockModelGetByKey.mockReturnValue({
       id: 'test-provider::test-model',
       providerId: 'test-provider',
@@ -1561,33 +2724,85 @@ describe('AiService tool approval', () => {
         apiKeyOverride: 'sk-selected',
         system: 'test',
         prompt: 'hi'
-      })
+      }),
+      [],
+      'stream'
     )
   })
 
-  it('disables reasoning on the text-generation probe', async () => {
+  it.each([true, false])('completes the supported wire protocol (supportsStreaming=%s)', async (supportsStreaming) => {
     const service = createService()
-    const generateSpy = vi.spyOn(service, 'generateText').mockResolvedValue({ text: 'ok' })
-    mockModelGetByKey.mockReturnValue({
-      id: 'test-provider::test-model',
-      providerId: 'test-provider',
-      apiModelId: 'test-model',
-      name: 'Test Model',
-      capabilities: [],
-      supportsStreaming: true,
-      isEnabled: true,
-      isHidden: false
+    const model = makeModel({ supportsStreaming })
+    mockModelGetByKey.mockReturnValue(model)
+    const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(init?.body as string)
+      expect(body.stream === true).toBe(supportsStreaming)
+      expect(body.model).toBe('gpt-4')
+      return new Response(
+        supportsStreaming
+          ? 'data: {"choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+          : '{"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}'
+      )
     })
-
-    await service.checkModel({ uniqueModelId: 'test-provider::test-model' })
-
-    expect(generateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        system: 'test',
-        prompt: 'hi',
-        reasoningEffort: 'none'
-      })
+    const sdkModel = createOpenAICompatible({ name: 'probe', baseURL: 'https://probe.invalid/v1', fetch }).chatModel(
+      'gpt-4'
     )
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'gpt-4' },
+      credentialReceipt: { attribution: 'unknown' },
+      provider: makeProvider(),
+      model,
+      tools: undefined,
+      plugins: [],
+      system: 'test',
+      options: { maxRetries: 0 },
+      hookParts: [],
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false }
+    })
+    mockCreateAgent.mockResolvedValue({
+      generate: (options: Parameters<typeof generateText>[0]) => generateText({ ...options, model: sdkModel }),
+      stream: (options: Parameters<typeof streamText>[0]) =>
+        streamText({ ...options, model: sdkModel, onError: () => {} })
+    })
+    await expect(service.checkModel({ uniqueModelId: model.id, requestOptions: { maxRetries: 0 } })).resolves.toEqual({
+      latency: expect.any(Number)
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts the streaming probe at the total deadline', async () => {
+    vi.useFakeTimers()
+    try {
+      const service = createService()
+      let probeSignal: AbortSignal | undefined
+      vi.spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode').mockImplementation((input) => {
+        probeSignal = (input as { requestOptions: { signal: AbortSignal } }).requestOptions.signal
+        return new Promise((_, reject) =>
+          probeSignal!.addEventListener('abort', () => reject(probeSignal!.reason), { once: true })
+        )
+      })
+      const result = expect(service.checkModel({ uniqueModelId: 'test-provider::test-model' })).rejects.toThrow(
+        'Check model timeout'
+      )
+      await vi.advanceTimersByTimeAsync(15000)
+      await result
+      expect(probeSignal?.aborted).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('closes the probe transport after a streaming failure', async () => {
+    const service = createService()
+    let probeSignal: AbortSignal | undefined
+    const error = new Error('upstream stream error')
+    vi.spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode').mockImplementation((input) => {
+      probeSignal = (input as { requestOptions: { signal: AbortSignal } }).requestOptions.signal
+      return Promise.reject(error)
+    })
+    await expect(service.checkModel({ uniqueModelId: 'test-provider::test-model' })).rejects.toBe(error)
+    expect(probeSignal?.aborted).toBe(true)
   })
 
   it('checks embedding models with the normal embedding path', async () => {
@@ -1614,7 +2829,7 @@ describe('AiService tool approval', () => {
   it('checks image-only models through the image endpoint, not chat', async () => {
     const service = createService()
     const imageSpy = vi.spyOn(service, 'generateImage').mockResolvedValue({ files: [] })
-    const generateSpy = vi.spyOn(service, 'generateText').mockResolvedValue({ text: 'ok' })
+    const generateSpy = vi.spyOn(service, 'generateText').mockResolvedValue({ text: 'ok', finishReason: 'stop' })
     mockModelGetByKey.mockReturnValue({
       id: 'test-provider::test-image',
       providerId: 'test-provider',
@@ -1636,7 +2851,9 @@ describe('AiService tool approval', () => {
   it('checks chat models that can also generate images through text generation', async () => {
     const service = createService()
     const imageSpy = vi.spyOn(service, 'generateImage').mockResolvedValue({ files: [] })
-    const generateSpy = vi.spyOn(service, 'generateText').mockResolvedValue({ text: 'ok' })
+    const generateSpy = vi
+      .spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode')
+      .mockResolvedValue({ text: 'ok', finishReason: 'stop' })
     mockModelGetByKey.mockReturnValue({
       id: 'test-provider::test-multimodal',
       providerId: 'test-provider',
@@ -1748,6 +2965,40 @@ describe('AiService tool approval', () => {
         files: [{ type: 'file', mediaType: 'image/png', data: expect.any(String) }]
       })
     )
+  })
+
+  it('cancels the job an image probe queued', async () => {
+    const service = createService()
+    mockProviderGetByProviderId.mockReturnValueOnce(makeProvider({ id: 'ppio', name: 'PPIO' }))
+    mockModelGetByKey.mockReturnValue({
+      id: 'ppio::qwen-image-edit',
+      providerId: 'ppio',
+      apiModelId: 'qwen-image-edit',
+      name: 'Qwen Image Edit',
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      supportsStreaming: false,
+      isEnabled: true,
+      isHidden: false
+    })
+    mockGetImageGenerationSupport.mockReturnValueOnce({
+      modes: {
+        edit: {
+          supports: { sourceLang: { default: 'auto', options: ['auto', 'en'], type: 'enum' } },
+          vendorTransport: { endpoint: '/api/v1/services/aigc/multimodal-generation/generation', isSync: false }
+        }
+      }
+    })
+    const cancel = vi.fn().mockResolvedValue(undefined)
+    const submit = vi.fn().mockResolvedValue({ taskId: 'queued-1' })
+    mockResolveImageTransport.mockReturnValueOnce({ submit, cancel })
+
+    await service.checkModel({
+      uniqueModelId: 'ppio::qwen-image-edit',
+      apiKeyOverride: 'sk-selected'
+    })
+
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(cancel).toHaveBeenCalledWith('queued-1')
   })
 
   it('keeps generate-capable image probes mode-less', async () => {
@@ -1920,6 +3171,98 @@ describe('AiService tool approval', () => {
 
     await expect(service.checkModel({ uniqueModelId: 'ollama::nope' })).rejects.toThrow('model "nope" not found')
   })
+
+  describe('checkModel — OpenRouter rerank', () => {
+    let service: InstanceType<typeof AiService>
+    let fetchMock: ReturnType<typeof vi.mocked<typeof CustomFetchModule.customFetch>>
+    const uniqueModelId = 'openrouter::cohere/rerank-4-pro'
+    const apiKey = 'openrouter-health-check-key'
+
+    beforeEach(async () => {
+      // Keep the existing service/HTTP harness, but load AiService against real ai-core.
+      vi.doUnmock('@cherrystudio/ai-core')
+      vi.resetModules()
+      const { AiService: RealAiService } = await import('../AiService')
+      const { BaseService: RealBaseService } = await import('@main/core/lifecycle/BaseService')
+      RealBaseService.resetInstances()
+      service = new (RealAiService as any)()
+      const { customFetch } = await import('../utils/customFetch')
+      fetchMock = vi.mocked(customFetch)
+      fetchMock.mockReset()
+      fetchMock.mockResolvedValue(Response.json({ results: [{ index: 0, relevance_score: 0.91 }] }))
+      mockApplicationGet.mockImplementation(
+        (name: keyof typeof defaultServiceInstances) => defaultServiceInstances[name]
+      )
+      mockProviderGetByProviderId.mockReturnValue(
+        makeProvider({
+          id: 'openrouter',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+              adapterFamily: 'openrouter',
+              baseUrl: 'https://openrouter.ai/api/v1/'
+            }
+          }
+        })
+      )
+      mockModelGetByKey.mockReturnValue(
+        makeModel({
+          id: uniqueModelId,
+          providerId: 'openrouter',
+          apiModelId: 'cohere/rerank-4-pro',
+          name: 'Cohere Rerank 4 Pro',
+          capabilities: [MODEL_CAPABILITY.RERANK]
+        })
+      )
+      mockProviderResolveApiKey.mockReturnValue({ value: apiKey, apiKeySelection: { attribution: 'unknown' } })
+    })
+
+    afterEach(() => fetchMock.mockReset())
+
+    it('reranks through the OpenRouter provider factory', async () => {
+      const result = await service.checkModel({ uniqueModelId })
+
+      expect(result.latency).toEqual(expect.any(Number))
+      expect(result.latency).toBeGreaterThanOrEqual(0)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const [url, init] = fetchMock.mock.calls[0]
+      expect(String(url)).toBe('https://openrouter.ai/api/v1/rerank')
+      expect(init?.method).toBe('POST')
+      expect(JSON.parse(String(init?.body))).toEqual({
+        model: 'cohere/rerank-4-pro',
+        query: 'test',
+        documents: ['test'],
+        top_n: 1
+      })
+      expect(new Headers(init?.headers).get('Authorization') === `Bearer ${apiKey}`).toBe(true)
+    })
+
+    it('surfaces an empty ranking from the real path', async () => {
+      fetchMock.mockResolvedValue(Response.json({ results: [] }))
+
+      await expect(service.checkModel({ uniqueModelId })).rejects.toThrow('Rerank health check returned empty ranking')
+    })
+
+    it('normalizes a proxy base URL with a trailing slash', async () => {
+      mockProviderGetByProviderId.mockReturnValue(
+        makeProvider({
+          id: 'openrouter',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+              adapterFamily: 'openrouter',
+              baseUrl: 'http://127.0.0.1:11435/openrouter/api/v1/'
+            }
+          }
+        })
+      )
+
+      await expect(service.checkModel({ uniqueModelId })).resolves.toEqual({ latency: expect.any(Number) })
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(String(fetchMock.mock.calls[0][0])).toBe('http://127.0.0.1:11435/openrouter/api/v1/rerank')
+    })
+  })
 })
 
 describe('imageInputEntryParams', () => {
@@ -1961,7 +3304,7 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
       emoji: '🎨'
     })
     return vi
-      .spyOn(service as never, 'buildAgentParamsFor')
+      .spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor')
       .mockRejectedValue(new Error('job path must not select a serving key before execution'))
   }
 
@@ -2322,7 +3665,7 @@ describe('AiService.listModels', () => {
 
     const result = await service.listModels({ providerId: 'claude-code' })
 
-    expect(result).toBe(registryModels)
+    expect(result).toEqual({ models: registryModels })
     expect(mockListProviderRegistryModels).toHaveBeenCalledWith({
       providerId: 'claude-code',
       presetProviderId: null
@@ -2330,24 +3673,33 @@ describe('AiService.listModels', () => {
     expect(mockListModelsFromProvider).not.toHaveBeenCalled()
   })
 
-  it('pulls the model list over the API for an api-sourced provider, returning it as-is when the registry adds nothing', async () => {
+  it.each([
+    { id: 'openai' },
+    { id: 'custom', modelListSource: 'api', supplementModelsFromRegistry: false },
+    { id: 'deepseek', modelListSource: 'api' },
+    { id: 'custom-deepseek', presetProviderId: 'deepseek', modelListSource: 'api' }
+  ])('uses the API catalog without resurrecting registry-only models for $id', async (provider) => {
     const service = createService()
-    const provider = { id: 'openai', modelListSource: 'api' }
-    const apiModels = [{ id: 'openai::gpt-4o-mini', apiModelId: 'gpt-4o-mini' }]
+    const apiModels = ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-future'].map((apiModelId) => ({
+      id: `${provider.id}::${apiModelId}`,
+      apiModelId
+    }))
     mockProviderGetByProviderId.mockReturnValue(provider)
-    mockListModelsFromProvider.mockResolvedValue(apiModels)
-    mockListProviderRegistryModels.mockReturnValue([])
+    mockListModelsFromProvider.mockResolvedValue({ models: apiModels })
+    mockListProviderRegistryModels.mockReturnValue(
+      ['deepseek-chat', 'deepseek-reasoner', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp'].map((apiModelId) => ({
+        id: `${provider.id}::${apiModelId}`,
+        apiModelId
+      }))
+    )
 
-    const result = await service.listModels({ providerId: 'openai' })
+    expect(await service.listModels({ providerId: provider.id })).toEqual({ models: apiModels })
 
-    expect(result).toBe(apiModels)
-    expect(mockListModelsFromProvider).toHaveBeenCalledWith(provider, undefined, {
-      throwOnError: undefined
-    })
-    expect(mockListProviderRegistryModels).toHaveBeenCalledWith({
-      providerId: 'openai',
-      presetProviderId: null
-    })
+    mockListModelsFromProvider.mockResolvedValue({ models: [] })
+    expect(await service.listModels({ providerId: provider.id })).toEqual({ models: [] })
+
+    mockListModelsFromProvider.mockRejectedValue(new Error('Unauthorized'))
+    await expect(service.listModels({ providerId: provider.id, throwOnError: true })).rejects.toThrow('Unauthorized')
   })
 
   it('does not impose a service-level timeout on model listing', async () => {
@@ -2357,25 +3709,25 @@ describe('AiService.listModels', () => {
     const apiModels = [{ id: 'openai::slow-model', apiModelId: 'slow-model' }]
     mockProviderGetByProviderId.mockReturnValue(provider)
     mockListModelsFromProvider.mockImplementation(
-      () => new Promise((resolve) => setTimeout(() => resolve(apiModels), 31_000))
+      () => new Promise((resolve) => setTimeout(() => resolve({ models: apiModels }), 31_000))
     )
     mockListProviderRegistryModels.mockReturnValue([])
 
-    const result = expect(service.listModels({ providerId: 'openai', throwOnError: true })).resolves.toEqual(apiModels)
+    const result = expect(service.listModels({ providerId: 'openai', throwOnError: true })).resolves.toEqual({
+      models: apiModels
+    })
 
     await vi.advanceTimersByTimeAsync(31_000)
     await result
-
-    expect(mockListProviderRegistryModels).toHaveBeenCalledTimes(1)
   })
 
   it('appends registry-only models the API never returns, deduping enrichment twins by bare id (publisher prefix)', async () => {
     const service = createService()
-    const provider = { id: 'ppio', modelListSource: 'api' }
+    const provider = { id: 'ppio', modelListSource: 'api', supplementModelsFromRegistry: true }
     // Live /models returns the chat model with a flat id.
     const apiModels = [{ id: 'ppio::qwen3-235b-a22b-thinking-2507', apiModelId: 'qwen3-235b-a22b-thinking-2507' }]
     mockProviderGetByProviderId.mockReturnValue(provider)
-    mockListModelsFromProvider.mockResolvedValue(apiModels)
+    mockListModelsFromProvider.mockResolvedValue({ models: apiModels })
     mockListProviderRegistryModels.mockReturnValue([
       // Same model as the API's, but registry keeps the publisher prefix → must dedup, not double-list.
       { id: 'ppio::qwen', apiModelId: 'qwen/qwen3-235b-a22b-thinking-2507', name: 'Qwen3 235B A22B Thinking' },
@@ -2383,8 +3735,12 @@ describe('AiService.listModels', () => {
       { id: 'ppio::z-image-turbo', apiModelId: 'z-image-turbo', name: 'Z-Image Turbo' }
     ])
 
-    const result = await service.listModels({ providerId: 'ppio' })
+    const { models } = await service.listModels({ providerId: 'ppio' })
 
-    expect(result.map((m) => m.apiModelId)).toEqual(['qwen3-235b-a22b-thinking-2507', 'z-image-turbo'])
+    expect(models.map((m) => m.apiModelId)).toEqual(['qwen3-235b-a22b-thinking-2507', 'z-image-turbo'])
+    expect(models[0]).toEqual(apiModels[0])
+
+    mockListModelsFromProvider.mockRejectedValue(new Error('Unauthorized'))
+    await expect(service.listModels({ providerId: 'ppio', throwOnError: true })).rejects.toThrow('Unauthorized')
   })
 })

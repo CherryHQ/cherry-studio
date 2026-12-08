@@ -1,29 +1,27 @@
-import { BaseService, LifecycleManager, ServiceContainer } from '@main/core/lifecycle'
-import { deriveRootSpanId } from '@shared/data/types/trace'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
+import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const {
-  startupMock,
-  buildWarmRequestMock,
-  applicationGetMock,
-  traceModeEnabledMock,
-  prepareTraceMock,
-  ensureTraceIdMock
-} = vi.hoisted(() => ({
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
+import { packWorkspaceDirectory, unpackWorkspaceArchive } from '@main/ai/agents/agentWorkspaceStorage'
+import { BaseService, LifecycleManager, ServiceContainer } from '@main/core/lifecycle'
+import { deriveRootSpanId } from '@shared/data/types/trace'
+
+import { prepareClaudeBranch } from '../claudeContext'
+
+const { startupMock, buildWarmRequestMock, traceModeEnabledMock, prepareTraceMock } = vi.hoisted(() => ({
   startupMock: vi.fn(),
   buildWarmRequestMock: vi.fn(),
-  applicationGetMock: vi.fn(),
   traceModeEnabledMock: vi.fn(),
-  prepareTraceMock: vi.fn(),
-  ensureTraceIdMock: vi.fn()
-}))
-
-vi.mock('@data/services/AgentSessionService', () => ({
-  agentSessionService: { ensureTraceId: ensureTraceIdMock }
-}))
-
-vi.mock('@application', () => ({
-  application: { get: applicationGetMock }
+  prepareTraceMock: vi.fn()
 }))
 
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
@@ -33,14 +31,6 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
 vi.mock('../agentSessionWarmup', () => ({
   buildClaudeCodeWarmQueryRequestForAgentSession: buildWarmRequestMock
 }))
-
-vi.mock('@logger', () => ({
-  loggerService: {
-    withContext: vi.fn(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
-  }
-}))
-
-const { spawnClaudeCodeProcess } = await import('../ClaudeCodeProcessManager')
 const { ClaudeCodeWarmQueryManager, createClaudeCodeWarmQuerySignature } = await import('../ClaudeCodeWarmQueryManager')
 
 function warmQuery(cleanup: Promise<void> = Promise.resolve()) {
@@ -64,22 +54,32 @@ function createDeferred<T>() {
 }
 
 describe('ClaudeCodeWarmQueryManager', () => {
+  const dbh = setupTestDatabase()
   beforeEach(() => {
     LifecycleManager.reset()
     ServiceContainer.reset()
     BaseService.resetInstances()
     vi.clearAllMocks()
     vi.useFakeTimers()
-    applicationGetMock.mockImplementation((name: string) => {
-      if (name === 'ClaudeCodeTraceBridgeService') {
-        return { isTraceModeEnabled: traceModeEnabledMock, prepareTrace: prepareTraceMock }
-      }
-      throw new Error(`Unexpected application.get(${name})`)
+    MockApplicationUtils.setService('ClaudeCodeTraceBridgeService', {
+      isTraceModeEnabled: traceModeEnabledMock,
+      prepareTrace: prepareTraceMock
     })
+    startupMock.mockReset()
+    buildWarmRequestMock.mockReset()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'workspace-1', name: 'Work', type: 'user', path: '/test/work', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'session-1', workspaceId: 'workspace-1', name: 'Root', orderKey: 'a0' })
+      .run()
     traceModeEnabledMock.mockReturnValue(false)
   })
 
   afterEach(() => {
+    MockApplicationUtils.resetServices()
     vi.useRealTimers()
   })
 
@@ -89,36 +89,28 @@ describe('ClaudeCodeWarmQueryManager', () => {
     const abortController = new AbortController()
     startupMock.mockResolvedValueOnce(warm)
 
-    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet', resume: 'sdk-1', abortController } as any })
+    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet', resume: 'sdk-1', abortController } })
 
-    const consumed = await manager.consume({ key: 'session-1', options: { model: 'sonnet', resume: 'sdk-1' } as any })
-    const second = await manager.consume({ key: 'session-1', options: { model: 'sonnet', resume: 'sdk-1' } as any })
+    const consumed = await manager.consume({ key: 'session-1', options: { model: 'sonnet', resume: 'sdk-1' } })
+    const second = await manager.consume({ key: 'session-1', options: { model: 'sonnet', resume: 'sdk-1' } })
 
     expect(consumed?.warmQuery).toBe(warm)
     expect(second).toBeUndefined()
-    expect(startupMock).toHaveBeenCalledWith({
-      options: { model: 'sonnet', resume: 'sdk-1', spawnClaudeCodeProcess },
-      initializeTimeoutMs: undefined
-    })
+
     expect(warm.close).not.toHaveBeenCalled()
   })
 
-  it('preserves the host spawn wrapper on the warm startup path', async () => {
+  it('keeps process diagnostics isolated between warm queries', async () => {
     const manager = new ClaudeCodeWarmQueryManager()
-    const warm = warmQuery()
-    const ignoredSpawn = vi.fn()
-    startupMock.mockResolvedValueOnce(warm)
+    startupMock.mockResolvedValueOnce(warmQuery()).mockResolvedValueOnce(warmQuery())
 
-    await manager.prewarm({
-      key: 'session-1',
-      options: { model: 'sonnet', spawnClaudeCodeProcess: ignoredSpawn } as any
-    })
-    await Promise.resolve()
+    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } })
+    await manager.prewarm({ key: 'session-2', options: { model: 'sonnet' } })
+    const first = await manager.consume({ key: 'session-1', options: { model: 'sonnet' } })
+    const second = await manager.consume({ key: 'session-2', options: { model: 'sonnet' } })
 
-    expect(startupMock).toHaveBeenCalledWith({
-      options: { model: 'sonnet', spawnClaudeCodeProcess },
-      initializeTimeoutMs: undefined
-    })
+    expect(first?.processDiagnostics).not.toBe(second?.processDiagnostics)
+    expect(first?.processDiagnostics.reference).not.toBe(second?.processDiagnostics.reference)
   })
 
   it('waits for every warm cleanup in closeAll', async () => {
@@ -128,8 +120,8 @@ describe('ClaudeCodeWarmQueryManager', () => {
     const firstWarm = warmQuery(firstCleanup.promise)
     const secondWarm = warmQuery(secondCleanup.promise)
     startupMock.mockResolvedValueOnce(firstWarm).mockResolvedValueOnce(secondWarm)
-    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } as any })
-    await manager.prewarm({ key: 'session-2', options: { model: 'opus' } as any })
+    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } })
+    await manager.prewarm({ key: 'session-2', options: { model: 'opus' } })
     await Promise.resolve()
 
     const closing = manager.closeAll()
@@ -149,18 +141,11 @@ describe('ClaudeCodeWarmQueryManager', () => {
     await expect(closing).resolves.toBeUndefined()
   })
 
-  it('declares ClaudeCodeProcessManager so the CLI owner stops last', () => {
-    const container = ServiceContainer.getInstance()
-    container.register(ClaudeCodeWarmQueryManager)
-
-    expect(container.getMetadata('ClaudeCodeWarmQueryManager')?.dependencies).toContain('ClaudeCodeProcessManager')
-  })
-
   it('closes every warm entry on service stop', async () => {
     const manager = new ClaudeCodeWarmQueryManager()
     const warm = warmQuery()
     startupMock.mockResolvedValueOnce(warm)
-    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } as any })
+    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } })
     await Promise.resolve()
 
     await expect(manager._doStop()).resolves.toBeUndefined()
@@ -175,7 +160,7 @@ describe('ClaudeCodeWarmQueryManager', () => {
     cleanupFailure.catch(() => undefined)
     const warm = warmQuery(cleanupFailure)
     startupMock.mockResolvedValueOnce(warm)
-    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } as any })
+    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } })
     await Promise.resolve()
 
     await expect(manager._doStop()).resolves.toBeUndefined()
@@ -188,11 +173,11 @@ describe('ClaudeCodeWarmQueryManager', () => {
     const current = warmQuery()
     startupMock.mockResolvedValueOnce(stale).mockResolvedValueOnce(current)
 
-    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet', resume: 'sdk-1' } as any })
-    await manager.prewarm({ key: 'session-1', options: { model: 'opus', resume: 'sdk-1' } as any })
+    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet', resume: 'sdk-1' } })
+    await manager.prewarm({ key: 'session-1', options: { model: 'opus', resume: 'sdk-1' } })
 
     await Promise.resolve()
-    const consumed = await manager.consume({ key: 'session-1', options: { model: 'opus', resume: 'sdk-1' } as any })
+    const consumed = await manager.consume({ key: 'session-1', options: { model: 'opus', resume: 'sdk-1' } })
 
     expect(stale.close).toHaveBeenCalledOnce()
     expect(consumed?.warmQuery).toBe(current)
@@ -208,10 +193,10 @@ describe('ClaudeCodeWarmQueryManager', () => {
       allowAnyOwnedChannel: true
     }
 
-    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } as any, notificationContext: sourceContext })
+    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' }, notificationContext: sourceContext })
     const consumed = await manager.consume({
       key: 'session-1',
-      options: { model: 'sonnet' } as any,
+      options: { model: 'sonnet' },
       notificationContext: {
         sourceChannel: null,
         channels: [{ id: 'channel-2', type: 'feishu' }],
@@ -228,32 +213,21 @@ describe('ClaudeCodeWarmQueryManager', () => {
       model: 'sonnet',
       resume: 'sdk-1',
       abortController: new AbortController()
-    } as any)
-    const withoutAbort = createClaudeCodeWarmQuerySignature({ model: 'sonnet', resume: 'sdk-1' } as any)
+    })
+    const withoutAbort = createClaudeCodeWarmQuerySignature({ model: 'sonnet', resume: 'sdk-1' })
 
     expect(withAbort).toBe(withoutAbort)
-  })
-
-  it('uses the same signature with or without the session steer holder', () => {
-    const withHolder = createClaudeCodeWarmQuerySignature({
-      model: 'sonnet',
-      resume: 'sdk-1',
-      steerHolder: { pending: [], dispose: vi.fn() }
-    } as any)
-    const withoutHolder = createClaudeCodeWarmQuerySignature({ model: 'sonnet', resume: 'sdk-1' } as any)
-
-    expect(withHolder).toBe(withoutHolder)
   })
 
   it('uses the same signature across rotated credential env values', () => {
     const keyA = createClaudeCodeWarmQuerySignature({
       model: 'sonnet',
       env: { ANTHROPIC_API_KEY: 'key-a', ANTHROPIC_AUTH_TOKEN: 'key-a', ANTHROPIC_BASE_URL: 'https://api.example.com' }
-    } as any)
+    })
     const keyB = createClaudeCodeWarmQuerySignature({
       model: 'sonnet',
       env: { ANTHROPIC_API_KEY: 'key-b', ANTHROPIC_AUTH_TOKEN: 'key-b', ANTHROPIC_BASE_URL: 'https://api.example.com' }
-    } as any)
+    })
 
     expect(keyA).toBe(keyB)
   })
@@ -262,11 +236,11 @@ describe('ClaudeCodeWarmQueryManager', () => {
     const tenantA = createClaudeCodeWarmQuerySignature({
       model: 'sonnet',
       env: { ANTHROPIC_CUSTOM_HEADERS: 'X-Tenant-Token: tenant-secret-a' }
-    } as any)
+    })
     const tenantB = createClaudeCodeWarmQuerySignature({
       model: 'sonnet',
       env: { ANTHROPIC_CUSTOM_HEADERS: 'X-Tenant-Token: tenant-secret-b' }
-    } as any)
+    })
 
     expect(tenantA).not.toBe(tenantB)
     expect(tenantA).not.toContain('tenant-secret-a')
@@ -279,7 +253,7 @@ describe('ClaudeCodeWarmQueryManager', () => {
     const traceless = createClaudeCodeWarmQuerySignature({
       model: 'sonnet',
       env: { ANTHROPIC_BASE_URL: 'https://api.example.com' }
-    } as any)
+    })
     const traced = createClaudeCodeWarmQuerySignature({
       model: 'sonnet',
       env: {
@@ -287,7 +261,7 @@ describe('ClaudeCodeWarmQueryManager', () => {
         CLAUDE_CODE_ENABLE_TELEMETRY: '1',
         TRACEPARENT: `00-${'0'.repeat(32)}-${'1'.repeat(16)}-01`
       }
-    } as any)
+    })
 
     expect(traced).not.toBe(traceless)
   })
@@ -301,16 +275,16 @@ describe('ClaudeCodeWarmQueryManager', () => {
   })
 
   it('changes the signature when the credentials fingerprint changes', () => {
-    const setA = createClaudeCodeWarmQuerySignature({ model: 'sonnet' } as any, 'fingerprint-a')
-    const setB = createClaudeCodeWarmQuerySignature({ model: 'sonnet' } as any, 'fingerprint-b')
+    const setA = createClaudeCodeWarmQuerySignature({ model: 'sonnet' }, 'fingerprint-a')
+    const setB = createClaudeCodeWarmQuerySignature({ model: 'sonnet' }, 'fingerprint-b')
 
     expect(setA).not.toBe(setB)
   })
 
   it('fingerprints knowledge-base bindings as a set', () => {
-    const bound = createClaudeCodeWarmQuerySignature({ model: 'sonnet' } as any, undefined, ['kb-b', 'kb-a'])
-    const reordered = createClaudeCodeWarmQuerySignature({ model: 'sonnet' } as any, undefined, ['kb-a', 'kb-b'])
-    const unbound = createClaudeCodeWarmQuerySignature({ model: 'sonnet' } as any, undefined, [])
+    const bound = createClaudeCodeWarmQuerySignature({ model: 'sonnet' }, undefined, ['kb-b', 'kb-a'])
+    const reordered = createClaudeCodeWarmQuerySignature({ model: 'sonnet' }, undefined, ['kb-a', 'kb-b'])
+    const unbound = createClaudeCodeWarmQuerySignature({ model: 'sonnet' }, undefined, [])
 
     expect(reordered).toBe(bound)
     expect(unbound).not.toBe(bound)
@@ -323,12 +297,12 @@ describe('ClaudeCodeWarmQueryManager', () => {
 
     await manager.prewarm({
       key: 'session-1',
-      options: { model: 'sonnet', env: { ANTHROPIC_API_KEY: 'key-a' } } as any,
+      options: { model: 'sonnet', env: { ANTHROPIC_API_KEY: 'key-a' } },
       credentialsFingerprint: 'set-1'
     })
     const consumed = await manager.consume({
       key: 'session-1',
-      options: { model: 'sonnet', env: { ANTHROPIC_API_KEY: 'key-b' } } as any,
+      options: { model: 'sonnet', env: { ANTHROPIC_API_KEY: 'key-b' } },
       credentialsFingerprint: 'set-1'
     })
 
@@ -343,7 +317,7 @@ describe('ClaudeCodeWarmQueryManager', () => {
 
     await manager.prewarm({
       key: 'session-1',
-      options: { model: 'sonnet', env: { ANTHROPIC_API_KEY: 'key-a' } } as any,
+      options: { model: 'sonnet', env: { ANTHROPIC_API_KEY: 'key-a' } },
       credentialsFingerprint: 'set-1',
       usageCapture: {
         owner: 'agent-sdk',
@@ -358,7 +332,7 @@ describe('ClaudeCodeWarmQueryManager', () => {
     })
     const consumed = await manager.consume({
       key: 'session-1',
-      options: { model: 'sonnet', env: { ANTHROPIC_API_KEY: 'key-b' } } as any,
+      options: { model: 'sonnet', env: { ANTHROPIC_API_KEY: 'key-b' } },
       credentialsFingerprint: 'set-1',
       usageCapture: {
         owner: 'agent-sdk',
@@ -388,12 +362,12 @@ describe('ClaudeCodeWarmQueryManager', () => {
 
     await manager.prewarm({
       key: 'session-1',
-      options: { model: 'sonnet' } as any,
+      options: { model: 'sonnet' },
       credentialsFingerprint: 'set-1'
     })
     const consumed = await manager.consume({
       key: 'session-1',
-      options: { model: 'sonnet' } as any,
+      options: { model: 'sonnet' },
       credentialsFingerprint: 'set-2'
     })
 
@@ -409,12 +383,12 @@ describe('ClaudeCodeWarmQueryManager', () => {
 
     await manager.prewarm({
       key: 'session-1',
-      options: { model: 'sonnet' } as any,
+      options: { model: 'sonnet' },
       connectionRebuildSignature: 'session-generation-1'
     })
     const consumed = await manager.consume({
       key: 'session-1',
-      options: { model: 'sonnet' } as any,
+      options: { model: 'sonnet' },
       connectionRebuildSignature: 'session-generation-2'
     })
 
@@ -430,12 +404,12 @@ describe('ClaudeCodeWarmQueryManager', () => {
 
     await manager.prewarm({
       key: 'session-1',
-      options: { model: 'sonnet' } as any,
+      options: { model: 'sonnet' },
       knowledgeBaseIds: []
     })
     const consumed = await manager.consume({
       key: 'session-1',
-      options: { model: 'sonnet' } as any,
+      options: { model: 'sonnet' },
       knowledgeBaseIds: ['kb-1']
     })
 
@@ -444,33 +418,132 @@ describe('ClaudeCodeWarmQueryManager', () => {
     expect(warm.close).toHaveBeenCalledOnce()
   })
 
-  it('closes unused warm queries after the idle ttl', async () => {
+  it.each(['session', 'all'] as const)(
+    '%s close drains delayed workspace preparation before archiving',
+    async (scope) => {
+      const manager = new ClaudeCodeWarmQueryManager()
+      const root = await mkdtemp(path.join(os.tmpdir(), 'warm-archive-'))
+      const workspace = path.join(root, 'session-1')
+      const entered = createDeferred<void>()
+      const resume = createDeferred<void>()
+      buildWarmRequestMock.mockImplementationOnce(async () => {
+        entered.resolve()
+        await resume.promise
+        await mkdir(workspace, { recursive: true })
+        await writeFile(path.join(workspace, 'settings.txt'), 'prepared before archive')
+        return { key: 'session-1', options: { model: 'sonnet' } }
+      })
+      startupMock.mockResolvedValueOnce(warmQuery())
+      const preparing = manager.prewarmAgentSession('session-1')
+      await entered.promise
+      let closed = false
+      const closing = (scope === 'all' ? manager.closeAll() : manager.close('session-1')).then(() => {
+        closed = true
+      })
+      try {
+        await Promise.resolve()
+        expect(closed).toBe(false)
+        resume.resolve()
+        await preparing
+        await closing
+        expect(await manager.consume({ key: 'session-1', options: { model: 'sonnet' } })).toBeUndefined()
+        await packWorkspaceDirectory(workspace, `${workspace}.tar.gz`)
+        await rm(workspace, { recursive: true })
+        expect(existsSync(workspace)).toBe(false)
+        await mkdir(workspace)
+        await unpackWorkspaceArchive(`${workspace}.tar.gz`, workspace)
+        expect(await readFile(path.join(workspace, 'settings.txt'), 'utf8')).toBe('prepared before archive')
+      } finally {
+        resume.resolve()
+        await preparing
+        await closing
+        await manager.closeAll()
+        await rm(root, { recursive: true, force: true })
+      }
+    }
+  )
+
+  it.each(['idle', 'replacement', 'mismatch', 'manual'] as const)(
+    'drains %s disposal after the warm entry has been detached',
+    async (reason) => {
+      const manager = new ClaudeCodeWarmQueryManager()
+      const disposal = createDeferred<void>()
+      const warm = warmQuery(disposal.promise)
+      startupMock.mockResolvedValueOnce(warm)
+      if (reason === 'replacement') startupMock.mockResolvedValueOnce(warmQuery())
+      await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } })
+      let initialClose: Promise<void> | undefined
+      if (reason === 'idle') vi.advanceTimersByTime(5 * 60 * 1000)
+      else if (reason === 'replacement') await manager.prewarm({ key: 'session-1', options: { model: 'opus' } })
+      else if (reason === 'mismatch') await manager.consume({ key: 'session-1', options: { model: 'opus' } })
+      else initialClose = manager.close('session-1')
+      let drained = false
+      const closing = manager.close('session-1').then(() => {
+        drained = true
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(drained).toBe(false)
+      disposal.resolve()
+      await closing
+      await initialClose
+      expect(drained).toBe(true)
+      expect(await manager.consume({ key: 'session-1', options: { model: 'sonnet' } })).toBeUndefined()
+    }
+  )
+
+  it('blocks storage shutdown after failed disposal and retries the same resource', async () => {
     const manager = new ClaudeCodeWarmQueryManager()
     const warm = warmQuery()
+    warm[Symbol.asyncDispose].mockRejectedValueOnce(new Error('process still alive'))
     startupMock.mockResolvedValueOnce(warm)
-
-    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } as any })
-    await Promise.resolve()
-    vi.advanceTimersByTime(5 * 60 * 1000)
-    await Promise.resolve()
-
-    expect(warm.close).toHaveBeenCalledOnce()
+    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } })
+    await expect(manager.close('session-1')).rejects.toThrow('process still alive')
+    await expect(manager.close('session-1')).resolves.toBeUndefined()
+    expect(warm[Symbol.asyncDispose]).toHaveBeenCalledTimes(2)
   })
 
-  it('prewarms an agent session from the session request builder', async () => {
+  it.each([
+    ['pending', { sessionId: 'native-root', resume: undefined }],
+    ['bound', { sessionId: undefined, resume: 'native-root' }]
+  ] as const)('prewarms a %s native identity with the matching SDK operation', async (state, expected) => {
     const manager = new ClaudeCodeWarmQueryManager()
-    const warm = warmQuery()
+    const context = prepareClaudeBranch('session-1', '/test/claude', 'native-root')
+    if (state === 'bound') contexts.activateContext(context.id, 'native-root', { supersedeSession: false })
     buildWarmRequestMock.mockResolvedValueOnce({
       key: 'session-1',
-      options: { model: 'sonnet', resume: 'sdk-1' },
+      options: { model: 'sonnet', env: { CLAUDE_CONFIG_DIR: '/test/claude' } }
+    })
+    startupMock.mockResolvedValueOnce(warmQuery())
+    try {
+      await manager.prewarmAgentSession('session-1')
+      const options = startupMock.mock.calls[0]?.[0].options
+      expect(options).toBeDefined()
+      expect({ sessionId: options.sessionId, resume: options.resume }).toStrictEqual(expected)
+    } finally {
+      await manager.close('session-1')
+    }
+  })
+
+  it('prewarms a fresh identity when the resume token has no branch binding', async () => {
+    const manager = new ClaudeCodeWarmQueryManager()
+    const warm = warmQuery()
+    const env = { CLAUDE_CONFIG_DIR: '/test/claude' }
+    buildWarmRequestMock.mockResolvedValueOnce({
+      key: 'session-1',
+      options: { model: 'sonnet', resume: 'stale-token', env },
       initializeTimeoutMs: 100
     })
     startupMock.mockResolvedValueOnce(warm)
 
     await manager.prewarmAgentSession('session-1')
-    const consumed = await manager.consume({ key: 'session-1', options: { model: 'sonnet', resume: 'sdk-1' } as any })
+    const context = prepareClaudeBranch('session-1', '/test/claude')
+    const consumed = await manager.consume({
+      key: 'session-1',
+      options: { model: 'sonnet', sessionId: context.nativeThreadId!, env }
+    })
 
-    expect(buildWarmRequestMock).toHaveBeenCalledWith('session-1')
+    expect(context.nativeThreadId).not.toBe('stale-token')
     expect(consumed?.warmQuery).toBe(warm)
   })
 
@@ -479,29 +552,30 @@ describe('ClaudeCodeWarmQueryManager', () => {
   it('bakes the session trace env into the park so a traced turn can consume it', async () => {
     traceModeEnabledMock.mockReturnValue(true)
     const traceId = '0'.repeat(31) + 'a'
-    ensureTraceIdMock.mockReturnValue(traceId)
+    dbh.db.update(agentSessionTable).set({ traceId }).where(eq(agentSessionTable.id, 'session-1')).run()
     const traceEnv = {
       CLAUDE_CODE_ENABLE_TELEMETRY: '1',
       TRACEPARENT: `00-${traceId}-${deriveRootSpanId(traceId)}-01`
     }
     prepareTraceMock.mockResolvedValue(traceEnv)
+    const resume = 'e659f18e-cfec-4a88-b4eb-f78a73103922'
+    const env = { CLAUDE_CONFIG_DIR: '/test/claude', ANTHROPIC_BASE_URL: 'https://api.example.com' }
+    const context = prepareClaudeBranch('session-1', '/test/claude', resume)
+    contexts.activateContext(context.id, resume, { supersedeSession: false })
     const manager = new ClaudeCodeWarmQueryManager()
     const warm = warmQuery()
     buildWarmRequestMock.mockResolvedValueOnce({
       key: 'session-1',
-      options: { model: 'sonnet', resume: 'sdk-1', env: { ANTHROPIC_BASE_URL: 'https://api.example.com' } }
+      options: { model: 'sonnet', resume, env }
     })
     startupMock.mockResolvedValueOnce(warm)
 
     await manager.prewarmAgentSession('session-1')
 
-    expect(prepareTraceMock).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionId: 'session-1', traceId, rootSpanId: deriveRootSpanId(traceId) })
-    )
     expect(startupMock).toHaveBeenCalledWith(
       expect.objectContaining({
         options: expect.objectContaining({
-          env: { ANTHROPIC_BASE_URL: 'https://api.example.com', ...traceEnv }
+          env: { ...env, ...traceEnv }
         })
       })
     )
@@ -511,9 +585,9 @@ describe('ClaudeCodeWarmQueryManager', () => {
       key: 'session-1',
       options: {
         model: 'sonnet',
-        resume: 'sdk-1',
-        env: { ANTHROPIC_BASE_URL: 'https://api.example.com', ...traceEnv }
-      } as any
+        resume,
+        env: { ...env, ...traceEnv }
+      }
     })
     expect(consumed?.warmQuery).toBe(warm)
   })

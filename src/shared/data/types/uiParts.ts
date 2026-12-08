@@ -23,9 +23,12 @@
  * - data-retry (transient model-retry/fallback status; shown live, never persisted)
  */
 
-import type { CompactionAnchorData } from '@shared/ai/compaction'
-import { type FileType, FileTypeSchema } from '@shared/types/file'
 import * as z from 'zod'
+
+import type { CompactionAnchorData } from '@shared/ai/compaction'
+import type { AgentSessionMessagePartData, ExternalContentPartData } from '@shared/ai/externalPart'
+import type { LocalAgentPlan } from '@shared/ai/localAgent'
+import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileType, FileTypeSchema } from '@shared/types/file'
 
 import type { SerializedError } from '../../types/error'
 import type { CherryMessagePart } from './message'
@@ -84,6 +87,7 @@ export interface AgentTaskEventPartData {
   error?: string
   /** Per-task edge authority for whether this task has detached from its spawning turn. */
   isBackgrounded?: boolean
+  canStop?: boolean
   skipTranscript?: boolean
   usage?: {
     totalTokens?: number
@@ -114,19 +118,19 @@ export interface CodePartData {
  * is being retried or failed over to a fallback model, and stripped before the
  * assistant message is persisted (see PersistenceListener). Never written to DB.
  */
-export type RetryPartData =
-  | {
-      state: 'retrying'
-      /** Model id that will handle the upcoming attempt. */
-      modelId: string
-      /** 1-based number of the upcoming attempt, including the original call. */
-      attempt: number
-      /** Short human reason, e.g. "http 429: rate limit exceeded". */
-      reason: string
-    }
-  | {
-      state: 'settled'
-    }
+export const RetryPartDataSchema = z.discriminatedUnion('state', [
+  z.object({
+    state: z.literal('retrying'),
+    /** Model id that will handle the upcoming attempt. */
+    modelId: z.string(),
+    /** 1-based number of the upcoming attempt, including the original call. */
+    attempt: z.number(),
+    /** Short human reason, e.g. http 429: rate limit exceeded. */
+    reason: z.string()
+  }),
+  z.object({ state: z.literal('settled') })
+])
+export type RetryPartData = z.infer<typeof RetryPartDataSchema>
 
 // ============================================================================
 // Cherry DataUIPart type map (for useChat dataPartSchemas)
@@ -137,6 +141,14 @@ export type RetryPartData =
  * Used with `useChat({ dataPartSchemas })` to enable type-safe custom parts.
  */
 export type CherryDataPartTypes = {
+  'external-content': ExternalContentPartData
+  'agent-session-message': AgentSessionMessagePartData
+  /** @deprecated Read-only legacy alias of `'external-content'`. */
+  'acp-content': ExternalContentPartData
+  /** @deprecated Read-only legacy alias of `'agent-session-message'`. */
+  'acp-session-message': AgentSessionMessagePartData
+  'agent-plan': LocalAgentPlan
+  'imported-status': { status: string }
   error: ErrorPartData
   translation: TranslationPartData
   video: VideoPartData
@@ -144,6 +156,7 @@ export type CherryDataPartTypes = {
   'compaction-anchor': CompactionAnchorPartData
   'conversation-reset': ConversationResetPartData
   'agent-task-event': AgentTaskEventPartData
+  'agent-session-fork': { sourceSessionId: string }
   'knowledge-scope': KnowledgeScopePartData
   clear: ClearPartData
   code: CodePartData
@@ -172,6 +185,8 @@ export interface CherryReasoningMeta {
 
 /** Cherry metadata on a ToolUIPart / DynamicToolUIPart. */
 export interface CherryToolMeta {
+  /** Host-computed command policy evidence; presentation only, never an authorization source. */
+  commandPolicy?: CommandApprovalDetails
   /** Approval bridge transport. */
   transport?: string
   /** Tool name (used by approval bridge before the part has been finalized). */
@@ -184,6 +199,13 @@ export interface CherryToolMeta {
     serverName?: string
     type?: 'mcp' | 'builtin' | 'provider'
   }
+}
+
+export interface CommandApprovalDetails {
+  cwd?: string
+  revision: string
+  reason: string
+  rules: { ruleId: string; reasonCode: string; evidence: string }[]
 }
 
 /** A single actionable step in an AI error diagnosis. */
@@ -214,10 +236,15 @@ export interface CherryFileMeta {
    * `chat_message_file_ref` rows after migration.
    */
   fileEntryId?: string
+  /** Previously persisted workspace copy; retained only for existing message references. */
+  workingFileEntryId?: string
+  /** Upload-time integrity metadata for the managed attachment. */
+  remoteAttachment?: { sha256: string; byteLength: number }
   /** Composer file token association identity. Not a path, filename, or file storage id. */
   fileTokenSourceId?: string
   /** Safe composer-only source marker used to restore sent-message token previews. */
   composerFileKind?: 'pasted-text'
+  originalPath?: AbsoluteFilePath
 }
 
 /**
@@ -256,7 +283,7 @@ const ComposerMessageFileTokenPayloadSchema: z.ZodType<ComposerMessageFileTokenP
   size: z.number().optional()
 })
 
-const ComposerMessageTokenKindSchema = z.enum([
+export const ComposerMessageTokenKindSchema = z.enum([
   'skill',
   'link',
   'file',
@@ -264,7 +291,8 @@ const ComposerMessageTokenKindSchema = z.enum([
   'command',
   'knowledge',
   'reference',
-  'quote'
+  'quote',
+  'webviewAnnotation'
 ])
 
 const ComposerMessageTokenSchema: z.ZodType<ComposerMessageToken> = z.object({
@@ -275,6 +303,7 @@ const ComposerMessageTokenSchema: z.ZodType<ComposerMessageToken> = z.object({
   description: z.string().optional(),
   index: z.number(),
   textOffset: z.number(),
+  sourceMessageId: z.string().optional(),
   promptText: z.string().optional(),
   payload: ComposerMessageFileTokenPayloadSchema.optional()
 })
@@ -307,9 +336,14 @@ export const CherryToolMetaSchema: z.ZodType<CherryToolMeta> = z.object({
 })
 
 export const CherryFileMetaSchema: z.ZodType<CherryFileMeta> = z.object({
+  workingFileEntryId: z.string().optional(),
   fileEntryId: z.string().optional(),
+  remoteAttachment: z
+    .object({ sha256: z.string().regex(/^[a-f0-9]{64}$/), byteLength: z.number().int().nonnegative() })
+    .optional(),
   fileTokenSourceId: z.string().optional(),
-  composerFileKind: z.literal('pasted-text').optional()
+  composerFileKind: z.literal('pasted-text').optional(),
+  originalPath: AbsoluteFilePathSchema.optional()
 })
 
 const DiagnosisStepSchema: z.ZodType<DiagnosisStep> = z.object({
@@ -385,7 +419,7 @@ export function withKnowledgeScopePart(parts: CherryMessagePart[], baseIds: read
     {
       type: KNOWLEDGE_SCOPE_PART_TYPE,
       data: { baseIds: uniqueBaseIds }
-    } as CherryMessagePart
+    }
   ]
 }
 
@@ -426,6 +460,7 @@ export interface ComposerMessageToken {
   description?: string
   index: number
   textOffset: number
+  sourceMessageId?: string
   promptText?: string
   payload?: ComposerMessageTokenPayload
 }
@@ -469,5 +504,5 @@ export function withCherryMeta<P extends CherryMessagePart>(
       ...existingMeta,
       cherry: { ...existingCherry, ...(patch as Record<string, unknown>) }
     }
-  } as P
+  }
 }

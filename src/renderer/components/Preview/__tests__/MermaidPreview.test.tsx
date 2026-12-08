@@ -1,175 +1,146 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { MermaidRenderRequest } from '@renderer/types/mermaid'
 
 import MermaidPreview from '../MermaidPreview'
 
-type RenderFunction = (content: string, container: HTMLDivElement) => Promise<void>
-type RenderOptions = { shouldRender?: () => boolean }
+const mocks = vi.hoisted(() => ({ resolveMermaidTheme: vi.fn() }))
 
-const mocks = vi.hoisted(() => ({
-  mermaid: {
-    parse: vi.fn(),
-    render: vi.fn()
-  },
-  useMermaid: vi.fn(),
-  useDebouncedRender: vi.fn(),
-  renderSvgInShadowHost: vi.fn(),
-  renderFunction: undefined as RenderFunction | undefined,
-  renderOptions: undefined as RenderOptions | undefined,
-  containerRef: { current: null as HTMLDivElement | null },
-  hookState: {
-    error: null as string | null,
-    isLoading: false
-  },
-  observerCallback: undefined as MutationCallback | undefined,
-  observer: {
-    observe: vi.fn(),
-    disconnect: vi.fn(),
-    takeRecords: vi.fn()
-  },
-  imageActions: {
-    pan: vi.fn(),
-    zoom: vi.fn(),
-    copy: vi.fn(),
-    download: vi.fn(),
-    dialog: vi.fn()
-  }
-}))
-
-vi.mock('@renderer/hooks/useMermaid', () => ({
-  useMermaid: () => mocks.useMermaid()
-}))
-
-vi.mock('../hooks/useDebouncedRender', () => ({
-  useDebouncedRender: (content: string, renderFunction: RenderFunction, options: RenderOptions) => {
-    mocks.useDebouncedRender(content, renderFunction, options)
-    mocks.renderFunction = renderFunction
-    mocks.renderOptions = options
-    return {
-      containerRef: mocks.containerRef,
-      ...mocks.hookState,
-      triggerRender: vi.fn(),
-      cancelRender: vi.fn(),
-      clearError: vi.fn(),
-      setLoading: vi.fn()
-    }
-  }
-}))
-
-vi.mock('../utils', () => ({
-  renderSvgInShadowHost: mocks.renderSvgInShadowHost
+vi.mock('@cherrystudio/ui/mermaid', () => ({
+  resolveMermaidTheme: mocks.resolveMermaidTheme
 }))
 
 vi.mock('@renderer/components/ActionTools', () => ({
-  useImageTools: () => mocks.imageActions
+  useImageTools: () => ({ pan: vi.fn(), zoom: vi.fn(), copy: vi.fn(), download: vi.fn(), dialog: vi.fn() })
 }))
 
-vi.mock('@renderer/components/icons/LoadingIcon', () => ({
-  default: () => <div data-testid="loading-indicator" />
-}))
+class FakeWorker {
+  static current: FakeWorker
+  pending: MermaidRenderRequest[] = []
+  onmessage: ((event: MessageEvent) => void) | null = null
+  constructor() {
+    FakeWorker.current = this
+  }
+  postMessage(request: MermaidRenderRequest) {
+    this.pending.push(request)
+  }
+  reply(result: { svg: string } | { error: string }) {
+    const request = this.pending.shift()!
+    this.onmessage?.({ data: { id: request.id, ...result } } as MessageEvent)
+  }
+}
 
-vi.mock('nanoid', () => ({
-  nanoid: () => 'test-id'
-}))
+const source = 'flowchart LR\nA-->B'
+const svg = (label: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 80"><text>${label}</text></svg>`
+const host = (container: HTMLElement) => container.querySelector<HTMLDivElement>('.mermaid')!
+const mounted = (container: HTMLElement) => host(container).shadowRoot?.querySelector('svg')
+const startRender = () =>
+  act(() => {
+    vi.advanceTimersByTime(300)
+  })
+const reply = (label: string) => act(async () => FakeWorker.current.reply({ svg: svg(label) }))
 
 describe('MermaidPreview', () => {
-  const content = 'graph TD\nA-->B'
-
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.renderFunction = undefined
-    mocks.renderOptions = undefined
-    mocks.containerRef.current = null
-    mocks.hookState.error = null
-    mocks.hookState.isLoading = false
-    mocks.useMermaid.mockReturnValue({
-      mermaid: mocks.mermaid,
-      isLoading: false,
-      error: null,
-      forceRenderKey: 0
+    vi.useFakeTimers()
+    vi.stubGlobal('Worker', FakeWorker)
+    mocks.resolveMermaidTheme.mockReturnValue({
+      appearance: 'dark',
+      roles: {},
+      seriesPalette: [],
+      fontFamily: 'Inter',
+      fontSize: '14px'
     })
-    mocks.mermaid.parse.mockResolvedValue(true)
-    mocks.mermaid.render.mockResolvedValue({
-      svg: '<svg><g transform="translate(undefined, NaN)">diagram</g></svg>'
-    })
-
-    vi.stubGlobal(
-      'MutationObserver',
-      vi.fn().mockImplementation((callback: MutationCallback) => {
-        mocks.observerCallback = callback
-        return mocks.observer
-      })
-    )
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    cleanup()
+    await act(async () => {
+      while (FakeWorker.current?.pending.length) FakeWorker.current.reply({ svg: svg('cleanup') })
+    })
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
-  it('parses and renders Mermaid output into the preview host', async () => {
-    render(<MermaidPreview>{content}</MermaidPreview>)
-    const container = mocks.containerRef.current!
-    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ width: 640 } as DOMRect)
+  it('mounts the worker SVG and never enlarges a contained diagram past its own height', async () => {
+    const { container } = render(<MermaidPreview fit="contain">{source}</MermaidPreview>)
+    startRender()
+    await reply('A to B')
 
-    await mocks.renderFunction?.(content, container)
-
-    const measureElement = mocks.mermaid.render.mock.calls[0][2]
-    expect(mocks.mermaid.parse).toHaveBeenCalledWith(content)
-    expect(mocks.mermaid.render).toHaveBeenCalledWith('mermaid-test-id', content, measureElement)
-    expect(mocks.renderSvgInShadowHost).toHaveBeenCalledWith(
-      '<svg><g transform="translate(0, 0)">diagram</g></svg>',
-      container
-    )
-    expect(document.body).not.toContainElement(measureElement)
+    expect(mounted(container)).toHaveTextContent('A to B')
+    expect(mounted(container)?.style.maxHeight).toBe('80px')
   })
 
-  it('surfaces Mermaid initialization state ahead of render state', () => {
-    mocks.useMermaid.mockReturnValue({
-      mermaid: mocks.mermaid,
-      isLoading: true,
-      error: null,
-      forceRenderKey: 0
-    })
-    const { rerender } = render(<MermaidPreview>{content}</MermaidPreview>)
+  it('keeps the last good diagram when a newer source fails to render', async () => {
+    const { container, rerender } = render(<MermaidPreview>{source}</MermaidPreview>)
+    startRender()
+    await reply('first')
+    rerender(<MermaidPreview>{'flowchart LR\nA-->'}</MermaidPreview>)
+    startRender()
+    await act(async () => FakeWorker.current.reply({ error: 'parse error' }))
 
-    expect(screen.getByTestId('loading-indicator')).toBeInTheDocument()
-
-    mocks.useMermaid.mockReturnValue({
-      mermaid: mocks.mermaid,
-      isLoading: false,
-      error: 'Mermaid initialization failed',
-      forceRenderKey: 0
-    })
-    mocks.hookState.error = 'Diagram rendering failed'
-    rerender(<MermaidPreview>{`${content}\nB-->C`}</MermaidPreview>)
-
-    expect(screen.getByText('Mermaid initialization failed')).toBeInTheDocument()
-    expect(screen.queryByText('Diagram rendering failed')).not.toBeInTheDocument()
+    expect(screen.getByText('parse error')).toBeInTheDocument()
+    expect(mounted(container)).toHaveTextContent('first')
   })
 
-  it('updates the render gate when a folded diagram becomes visible', () => {
-    render(<MermaidPreview>{content}</MermaidPreview>)
-    const container = mocks.containerRef.current!
+  it.each(['flowchart LR\nB-->C', ''])('ignores a pending SVG when the source changes to %j', async (nextSource) => {
+    const { container, rerender } = render(<MermaidPreview>{source}</MermaidPreview>)
+    startRender()
+    await reply('last good')
+    rerender(<MermaidPreview>{'flowchart LR\nA-->C'}</MermaidPreview>)
+    startRender()
+    rerender(<MermaidPreview>{nextSource}</MermaidPreview>)
 
-    Object.defineProperties(container, {
-      offsetParent: { configurable: true, value: null },
-      offsetWidth: { configurable: true, value: 0 },
-      offsetHeight: { configurable: true, value: 0 }
-    })
-    act(() => {
-      mocks.observerCallback?.([], mocks.observer as unknown as MutationObserver)
-    })
-    expect(mocks.renderOptions?.shouldRender?.()).toBe(false)
+    await reply('obsolete')
 
-    Object.defineProperties(container, {
-      offsetParent: { configurable: true, value: document.body },
-      offsetWidth: { configurable: true, value: 640 },
-      offsetHeight: { configurable: true, value: 480 }
-    })
-    act(() => {
-      mocks.observerCallback?.([], mocks.observer as unknown as MutationObserver)
-    })
+    expect(mounted(container)).toHaveTextContent('last good')
+    if (nextSource) {
+      startRender()
+      await reply('latest')
+      expect(mounted(container)).toHaveTextContent('latest')
+    }
+  })
 
-    expect(mocks.renderOptions?.shouldRender?.()).toBe(true)
+  it('ignores a pending SVG after the renderer options change', async () => {
+    const { container, rerender } = render(<MermaidPreview>{source}</MermaidPreview>)
+    startRender()
+    rerender(<MermaidPreview fit="contain">{source}</MermaidPreview>)
+
+    await reply('obsolete width render')
+
+    expect(mounted(container)?.textContent).toBeUndefined()
+    startRender()
+    await reply('contained')
+    expect(mounted(container)).toHaveTextContent('contained')
+    expect(mounted(container)?.style.maxHeight).toBe('80px')
+  })
+
+  it('mounts the newest SVG when the service coalesces queued source changes', async () => {
+    const { container, rerender } = render(<MermaidPreview>{source}</MermaidPreview>)
+    startRender()
+    rerender(<MermaidPreview>{'flowchart LR\nB-->C'}</MermaidPreview>)
+    startRender()
+    rerender(<MermaidPreview>{'flowchart LR\nC-->D'}</MermaidPreview>)
+    startRender()
+
+    await reply('obsolete running render')
+    expect(mounted(container)?.textContent).toBeUndefined()
+    expect(FakeWorker.current.pending[0].source).toBe('flowchart LR\nC-->D')
+    await reply('latest coalesced render')
+    expect(mounted(container)).toHaveTextContent('latest coalesced render')
+  })
+
+  it('does not write a pending SVG into an unmounted preview', async () => {
+    const { container, unmount } = render(<MermaidPreview>{source}</MermaidPreview>)
+    startRender()
+    const detachedHost = host(container)
+    unmount()
+
+    await reply('obsolete')
+
+    expect(detachedHost.shadowRoot?.querySelector('svg')?.textContent).toBeUndefined()
   })
 })

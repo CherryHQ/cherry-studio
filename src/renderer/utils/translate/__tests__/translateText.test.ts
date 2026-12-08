@@ -1,6 +1,12 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { parseTranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { TranslateLanguage } from '@shared/data/types/translate'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+interface IpcMock {
+  request: (route: string, input: unknown) => unknown
+  on: (event: string, callback: (payload: unknown) => void) => () => void
+}
 
 vi.mock('i18next', () => ({
   t: (key: string) => `t(${key})`
@@ -9,10 +15,10 @@ vi.mock('i18next', () => ({
 // AI stream calls go through ipcApi.request('ai.stream_*') / ipcApi.on('ai.stream_*') and
 // `translate.open` now goes through ipcApi.request('translate.open', …). `ipcMock` is re-pointed
 // at the fresh per-test mock in beforeEach.
-const { ipcMock } = vi.hoisted(() => ({
+const { ipcMock } = vi.hoisted((): { ipcMock: IpcMock } => ({
   ipcMock: {
-    request: (() => undefined) as (route: string, input: unknown) => unknown,
-    on: (() => () => {}) as (event: string, cb: (p: unknown) => void) => () => void
+    request: () => undefined,
+    on: () => () => {}
   }
 }))
 vi.mock('@renderer/ipc', () => ({
@@ -47,23 +53,23 @@ const TARGET = {
 } as TranslateLanguage
 
 interface MockAiApi {
-  streamAbort: ReturnType<typeof vi.fn>
-  onStreamChunk: ReturnType<typeof vi.fn>
-  onStreamDone: ReturnType<typeof vi.fn>
-  onStreamError: ReturnType<typeof vi.fn>
+  streamAbort: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  onStreamChunk: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  onStreamDone: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  onStreamError: ReturnType<typeof vi.fn<(...args: any[]) => any>>
 }
 
 interface MockListeners {
   chunk: Array<(data: { topicId: string; chunk: unknown }) => void>
-  done: Array<(data: { topicId: string }) => void>
+  done: Array<(data: { topicId: string; status: 'success' | 'paused' }) => void>
   error: Array<(data: { topicId: string; error?: { name?: string; message?: string } }) => void>
 }
 
 function createMocks(): {
   ai: MockAiApi
-  translateOpen: ReturnType<typeof vi.fn>
+  translateOpen: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   listeners: MockListeners
-  request: ReturnType<typeof vi.fn>
+  request: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   on: (event: string, cb: (p: unknown) => void) => () => void
 } {
   const listeners: MockListeners = { chunk: [], done: [], error: [] }
@@ -76,7 +82,7 @@ function createMocks(): {
         if (i >= 0) listeners.chunk.splice(i, 1)
       }
     }),
-    onStreamDone: vi.fn((cb: (data: { topicId: string }) => void) => {
+    onStreamDone: vi.fn((cb: MockListeners['done'][number]) => {
       listeners.done.push(cb)
       return () => {
         const i = listeners.done.indexOf(cb)
@@ -108,11 +114,11 @@ function createMocks(): {
   const on = (event: string, cb: (p: unknown) => void): (() => void) => {
     switch (event) {
       case 'ai.stream.chunk':
-        return ai.onStreamChunk(cb as never)
+        return ai.onStreamChunk(cb)
       case 'ai.stream.done':
-        return ai.onStreamDone(cb as never)
+        return ai.onStreamDone(cb)
       case 'ai.stream.error':
-        return ai.onStreamError(cb as never)
+        return ai.onStreamError(cb)
       default:
         return () => {}
     }
@@ -121,7 +127,7 @@ function createMocks(): {
 }
 
 /** Pull the renderer-generated streamId from the latest `ipcApi.request('translate.open', …)` call. */
-function lastStreamId(request: ReturnType<typeof vi.fn>): string {
+function lastStreamId(request: ReturnType<typeof vi.fn<(...args: any[]) => any>>): string {
   const calls = request.mock.calls.filter(([route]) => route === 'translate.open')
   if (calls.length === 0) throw new Error("ipcApi.request('translate.open', …) has not been called yet")
   return (calls[calls.length - 1][1] as { streamId: string }).streamId
@@ -133,8 +139,8 @@ function emitChunk(listeners: MockListeners, delta: string, topicId: string) {
   }
 }
 
-function emitDone(listeners: MockListeners, topicId: string) {
-  for (const cb of [...listeners.done]) cb({ topicId })
+function emitDone(listeners: MockListeners, topicId: string, status: 'success' | 'paused' = 'success') {
+  for (const cb of [...listeners.done]) cb({ topicId, status })
 }
 
 function emitError(listeners: MockListeners, error: { name?: string; message: string }, topicId: string) {
@@ -142,7 +148,7 @@ function emitError(listeners: MockListeners, error: { name?: string; message: st
 }
 
 /** Wait until `translate.open` has resolved — guarantees subscribers are wired. */
-async function waitForOpen(request: ReturnType<typeof vi.fn>) {
+async function waitForOpen(request: ReturnType<typeof vi.fn<(...args: any[]) => any>>) {
   await vi.waitFor(() => expect(request).toHaveBeenCalledWith('translate.open', expect.anything()))
   // Microtask flush so the await on `open()` returns and listeners register.
   await Promise.resolve()
@@ -150,8 +156,8 @@ async function waitForOpen(request: ReturnType<typeof vi.fn>) {
 }
 
 let mockAi: MockAiApi
-let mockRequest: ReturnType<typeof vi.fn>
-let mockTranslateOpen: ReturnType<typeof vi.fn>
+let mockRequest: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+let mockTranslateOpen: ReturnType<typeof vi.fn<(...args: any[]) => any>>
 let mockListeners: MockListeners
 
 beforeEach(() => {
@@ -312,21 +318,36 @@ describe('translateText (main-driven streaming)', () => {
   })
 
   describe('abort signal', () => {
-    it('calls streamAbort with the streamId when the signal fires mid-stream', async () => {
+    it.each(['', 'partial'])('does not complete a cancelled translation with output %j', async (partial) => {
       const controller = new AbortController()
-      const promise = translateText('source', TARGET, undefined, controller.signal)
+      const onResponse = vi.fn()
+      const promise = translateText('source', TARGET, onResponse, controller.signal)
+      const cancelled = expect(promise).rejects.toMatchObject({ name: 'AbortError' })
       await waitForOpen(mockRequest)
       const streamId = lastStreamId(mockRequest)
 
-      emitChunk(mockListeners, 'partial', streamId)
+      if (partial) emitChunk(mockListeners, partial, streamId)
       controller.abort()
-      // Main would emit an abort-shaped error in response; simulate it here so
-      // the function's reject path completes.
-      emitError(mockListeners, { name: 'AbortError', message: 'aborted' }, streamId)
+      emitChunk(mockListeners, 'late text', streamId)
+      emitDone(mockListeners, streamId, 'paused')
 
-      await promise.catch(() => undefined)
-
+      await cancelled
       expect(mockAi.streamAbort).toHaveBeenCalledWith({ topicId: streamId })
+      expect(onResponse.mock.calls).toEqual(partial ? [[partial, false]] : [])
+      expect(mockListeners).toEqual({ chunk: [], done: [], error: [] })
+    })
+
+    it('unsubscribes when cancelling even if main sends no terminal event', async () => {
+      const controller = new AbortController()
+      const promise = translateText('source', TARGET, undefined, controller.signal)
+      const result = promise.catch((error: unknown) => error)
+      await waitForOpen(mockRequest)
+      mockAi.streamAbort.mockRejectedValueOnce(new Error('IPC unavailable'))
+
+      controller.abort()
+
+      expect(mockListeners).toEqual({ chunk: [], done: [], error: [] })
+      await expect(result).resolves.toMatchObject({ name: 'AbortError' })
     })
 
     it('rejects synchronously when the supplied signal is already aborted', async () => {

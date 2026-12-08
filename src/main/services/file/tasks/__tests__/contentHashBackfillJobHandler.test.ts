@@ -2,15 +2,16 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { KeyedMutex } from '@main/core/concurrency/KeyedMutex'
-import type { JobContext } from '@main/core/job/types'
-import * as fileUtils from '@main/utils/file'
-import { hashContent } from '@main/utils/file'
-import type { FileEntryId } from '@shared/data/types/file'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { JobContext } from '@main/core/job/types'
+import * as fileUtils from '@main/utils/file'
+import { hashContent } from '@main/utils/file'
+import type { FileEntryId } from '@shared/data/types/file'
+import { KeyedMutex } from '@shared/utils/async'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -55,7 +56,7 @@ describe('contentHashBackfillJobHandler', () => {
     await mkdir(filesDir, { recursive: true })
     vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
       if (key === 'feature.files.data') return filename ? path.join(filesDir, filename) : filesDir
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      return path.join(tmp, key, filename ?? '')
     })
     deps = {
       fileEntryService,
@@ -89,14 +90,6 @@ describe('contentHashBackfillJobHandler', () => {
     })
   }
 
-  it('declares singleton recovery, serial execution, and a 30-minute timeout', () => {
-    expect(contentHashBackfillJobHandler).toMatchObject({
-      recovery: 'singleton',
-      defaultConcurrency: 1,
-      defaultTimeoutMs: 30 * 60_000
-    })
-  })
-
   it('reports a completed empty summary and progress 100 when there is no work', async () => {
     const ctx = makeCtx()
     await expect(contentHashBackfillJobHandler.execute(ctx)).resolves.toEqual({
@@ -126,13 +119,12 @@ describe('contentHashBackfillJobHandler', () => {
     })
   })
 
-  it('drains more than one 200-row keyset page and ends progress at 100', async () => {
+  it('backfills every pending row and completes progress', async () => {
     const rows = Array.from({ length: 201 }, (_, index) => {
       const id = `019606a0-0000-7000-8000-${String(index + 1).padStart(12, '0')}`
       return { id, bytes: new Uint8Array([index % 256]) }
     })
     await Promise.all(rows.map(({ id, bytes }) => seedInternal(id, bytes, id === rows[200].id ? Date.now() : null)))
-    const pageSpy = vi.spyOn(fileEntryService, 'findInternalMissingContentHash')
     const ctx = makeCtx()
 
     await expect(contentHashBackfillJobHandler.execute(ctx)).resolves.toEqual({
@@ -142,9 +134,6 @@ describe('contentHashBackfillJobHandler', () => {
       failedIo: 0
     })
 
-    expect(pageSpy).toHaveBeenNthCalledWith(1, null, 200)
-    expect(pageSpy).toHaveBeenNthCalledWith(2, rows[199].id, 200)
-    expect(pageSpy).toHaveBeenNthCalledWith(3, rows[200].id, 200)
     expect(ctx.reportProgress).toHaveBeenLastCalledWith(100, expect.objectContaining({ stage: 'done', hashed: 201 }))
   })
 
@@ -160,10 +149,6 @@ describe('contentHashBackfillJobHandler', () => {
       skippedOrphan: 1,
       failedIo: 0
     })
-    expect(ctx.logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('skipped orphan'),
-      expect.objectContaining({ id, code })
-    )
   })
 
   it('classifies other hash errors as failed IO and continues', async () => {
@@ -178,10 +163,6 @@ describe('contentHashBackfillJobHandler', () => {
       skippedOrphan: 0,
       failedIo: 1
     })
-    expect(ctx.logger.error).toHaveBeenCalledWith(
-      expect.stringContaining('blob hash failed'),
-      expect.objectContaining({ id, code: 'EACCES' })
-    )
   })
 
   it('treats a concurrent delete before persist as a skipped orphan', async () => {

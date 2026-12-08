@@ -1,13 +1,15 @@
-import type {
-  QuickPanelContextType,
-  QuickPanelFilterFn,
-  QuickPanelInputAdapter,
-  QuickPanelListItem,
-  QuickPanelOpenOptions,
-  QuickPanelSortFn,
-  QuickPanelTriggerInfo
-} from '@renderer/components/QuickPanel'
 import * as tinyPinyin from 'tiny-pinyin'
+
+import {
+  calculateMatchScore,
+  type QuickPanelContextType,
+  type QuickPanelFilterFn,
+  type QuickPanelInputAdapter,
+  type QuickPanelListItem,
+  type QuickPanelOpenOptions,
+  type QuickPanelSortFn,
+  type QuickPanelTriggerInfo
+} from '@renderer/components/QuickPanel'
 
 import type { ComposerToolLauncher, ComposerToolLauncherSource } from '../toolLauncher'
 import { ComposerPanelSymbol } from './symbols'
@@ -59,6 +61,35 @@ export type ComposerUnifiedPanelSelectHandler = (
   }
 ) => void
 
+export function prepareComposerQuickPanelSearch({
+  inputAdapter,
+  queryAnchor,
+  triggerInfo
+}: Pick<ComposerUnifiedPanelResourceContext, 'inputAdapter' | 'queryAnchor' | 'triggerInfo'>) {
+  const text = inputAdapter?.getText()
+  const cursorOffset = inputAdapter ? (inputAdapter.getCursorOffset?.() ?? text?.length ?? 0) : undefined
+  let searchAnchor =
+    triggerInfo?.type === 'input' ? queryAnchor : (queryAnchor ?? triggerInfo?.position ?? cursorOffset)
+
+  if (inputAdapter && triggerInfo?.type === 'input' && queryAnchor !== undefined) {
+    const liveText = inputAdapter.getText()
+    const rangeEnd = inputAdapter.getCursorOffset?.() ?? liveText.length
+    if (rangeEnd > queryAnchor) {
+      inputAdapter.deleteTriggerRange({ from: queryAnchor, to: rangeEnd })
+      inputAdapter.focus()
+      searchAnchor = undefined
+    }
+  }
+
+  return {
+    queryAnchor: searchAnchor,
+    trackInputQuery: true,
+    consumeQueryOnDismiss: true,
+    triggerInfo:
+      searchAnchor === undefined ? { type: 'button' as const } : { type: 'button' as const, position: searchAnchor }
+  }
+}
+
 function createQuickPanelWithParent(
   quickPanel: QuickPanelContextType,
   parentPanel?: QuickPanelOpenOptions
@@ -77,7 +108,14 @@ function createQuickPanelWithParent(
 }
 
 function getLauncherSearchText(launcher: ComposerToolLauncher) {
-  return [launcher.label, launcher.description, launcher.tooltip, launcher.disabledReason, launcher.suffix]
+  return [
+    launcher.label,
+    launcher.shortcut,
+    launcher.description,
+    launcher.tooltip,
+    launcher.disabledReason,
+    launcher.suffix
+  ]
     .map((value) => (typeof value === 'string' ? value : ''))
     .join(' ')
 }
@@ -138,9 +176,12 @@ const sortUnifiedQuickPanelItems: QuickPanelSortFn = (items, searchText) => {
     .map((item, index) => ({
       item,
       index,
+      score: calculateMatchScore(item, searchText),
       metadata: getUnifiedPanelSortMetadata(item)
     }))
     .sort((a, b) => {
+      if (a.score !== b.score) return b.score - a.score
+
       const layerDiff = getUnifiedPanelSortLayer(a.metadata?.section) - getUnifiedPanelSortLayer(b.metadata?.section)
       if (layerDiff !== 0) return layerDiff
 
@@ -259,6 +300,7 @@ function createUnifiedPanelListItem(
   return {
     id: launcher.id,
     label: launcher.label,
+    shortcut: launcher.shortcut,
     description: getLauncherDescription(launcher),
     tooltip: launcher.tooltip,
     tooltipAnchor: launcher.tooltipAnchor,
@@ -272,15 +314,14 @@ function createUnifiedPanelListItem(
     action: ({ context, parentPanel: actionParentPanel, queryAnchor, searchText }) => {
       const parentPanel = actionParentPanel ?? options.getRootPanelOptions?.()
       const triggerInfo = context.triggerInfo ?? options.quickPanel.triggerInfo
+      const nextQueryAnchor = triggerInfo?.type === 'input' ? undefined : queryAnchor
 
       if (children.length > 0) {
         openUnifiedPanelSubmenu(launcher, {
           ...options,
           ancestorLauncherIds: nextAncestorLauncherIds,
           parentPanel,
-          queryAnchor,
-          searchText,
-          triggerInfo
+          queryAnchor: nextQueryAnchor
         })
         return
       }
@@ -290,7 +331,7 @@ function createUnifiedPanelListItem(
         createUnifiedPanelActionOptions({
           ...options,
           parentPanel,
-          queryAnchor,
+          queryAnchor: nextQueryAnchor,
           searchText,
           triggerInfo
         })
@@ -310,7 +351,7 @@ function createUnifiedPanelRootSearchItems(
   }
 ): QuickPanelListItem[] {
   const ancestorLauncherIds = new Set(options.ancestorLauncherIds)
-  if (ancestorLauncherIds.has(launcher.id)) return []
+  if (launcher.disabled || ancestorLauncherIds.has(launcher.id)) return []
   ancestorLauncherIds.add(launcher.id)
 
   const customPanelItems = (launcher.rootSearchItems ?? [])
@@ -319,53 +360,51 @@ function createUnifiedPanelRootSearchItems(
   const submenuItems = getUnifiedChildren(launcher, ancestorLauncherIds).flatMap((child) => {
     const childAncestorLauncherIds = new Set(ancestorLauncherIds)
     childAncestorLauncherIds.add(child.id)
-    const isSelectableLeaf =
+    const children = getUnifiedChildren(child, childAncestorLauncherIds)
+    const childItems =
       (child.kind === 'command' || child.kind === 'dialog') &&
       !child.disabled &&
       Boolean(child.action) &&
-      getUnifiedChildren(child, childAncestorLauncherIds).length === 0
-    const childItems = isSelectableLeaf
-      ? [
-          asUnifiedPanelRootSearchItem(
-            createUnifiedPanelListItem(child, {
-              ...options,
-              ancestorLauncherIds,
-              source: getLauncherPreferredSource(child)
-            })
-          )
-        ]
-      : []
+      children.length === 0
+        ? [
+            asUnifiedPanelRootSearchItem(
+              createUnifiedPanelListItem(child, {
+                ...options,
+                ancestorLauncherIds,
+                source: getLauncherPreferredSource(child)
+              })
+            )
+          ]
+        : []
 
-    return childItems
+    return [...childItems, ...createUnifiedPanelRootSearchItems(child, { ...options, ancestorLauncherIds })]
   })
 
   return [...customPanelItems, ...submenuItems]
 }
 
-function openUnifiedPanelSubmenu(
+type UnifiedPanelSubmenuItemOptions = Omit<Parameters<typeof createUnifiedPanelListItem>[1], 'source'>
+
+export function createUnifiedPanelSubmenuItems(
   launcher: ComposerToolLauncher,
-  options: {
-    inputAdapter?: QuickPanelInputAdapter
-    quickPanel: QuickPanelContextType
-    onToolLauncherSelect?: ComposerUnifiedPanelSelectHandler
-    getRootPanelOptions?: () => QuickPanelOpenOptions
-    parentPanel?: QuickPanelOpenOptions
-    queryAnchor?: number
-    searchText?: string
-    triggerInfo?: QuickPanelTriggerInfo
-    ancestorLauncherIds?: ReadonlySet<string>
-  }
-) {
+  options: UnifiedPanelSubmenuItemOptions
+): QuickPanelListItem[] {
   const nextAncestorLauncherIds = new Set(options.ancestorLauncherIds)
   nextAncestorLauncherIds.add(launcher.id)
-  const childItems = getUnifiedChildren(launcher, nextAncestorLauncherIds).map((child) =>
+  return getUnifiedChildren(launcher, nextAncestorLauncherIds).map((child) =>
     createUnifiedPanelListItem(child, {
       ...options,
       ancestorLauncherIds: nextAncestorLauncherIds,
       source: getLauncherPreferredSource(child)
     })
   )
+}
 
+function openUnifiedPanelSubmenu(
+  launcher: ComposerToolLauncher,
+  options: UnifiedPanelSubmenuItemOptions & { parentPanel?: QuickPanelOpenOptions; queryAnchor?: number }
+) {
+  const childItems = createUnifiedPanelSubmenuItems(launcher, options)
   options.quickPanel.open({
     title: typeof launcher.label === 'string' ? launcher.label : undefined,
     list: childItems,
@@ -377,7 +416,8 @@ function openUnifiedPanelSubmenu(
     queryAnchor: options.queryAnchor,
     // A submenu is opened by a selection, so its query starts empty and is typed, not triggered.
     triggerInfo: { type: 'button' },
-    trackInputQuery: true
+    trackInputQuery: true,
+    consumeQueryOnDismiss: true
   })
 }
 

@@ -14,6 +14,7 @@ export function exportViewToUIMessage(message: MessageExportView): CherryUIMessa
   if (message.siblingsGroupId !== undefined) metadata.siblingsGroupId = message.siblingsGroupId
   if (message.modelId) metadata.modelId = message.modelId
   if (message.messageSnapshot) metadata.messageSnapshot = message.messageSnapshot
+  if (message.provenance) metadata.provenance = message.provenance
   if (message.stats) {
     metadata.stats = message.stats
     if (message.stats.totalTokens) metadata.totalTokens = message.stats.totalTokens
@@ -22,9 +23,9 @@ export function exportViewToUIMessage(message: MessageExportView): CherryUIMessa
   return {
     id: message.id,
     role: message.role,
-    parts: message.parts as CherryUIMessage['parts'],
+    parts: message.parts,
     metadata
-  } as CherryUIMessage
+  }
 }
 
 /** Attach each message's earlier citable tool parts so a list export resolves re-cited ids like the screen. */
@@ -44,7 +45,7 @@ export function withPriorCitationParts(messages: MessageExportView[]): MessageEx
 export function createPartsByMessageId(messages: CherryUIMessage[]): Record<string, CherryMessagePart[]> {
   const partsByMessageId: Record<string, CherryMessagePart[]> = {}
   for (const message of messages) {
-    partsByMessageId[message.id] = (message.parts ?? []) as CherryMessagePart[]
+    partsByMessageId[message.id] = message.parts ?? []
   }
   return partsByMessageId
 }

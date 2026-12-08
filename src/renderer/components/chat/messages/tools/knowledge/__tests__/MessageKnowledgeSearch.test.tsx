@@ -1,4 +1,3 @@
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -15,7 +14,7 @@ vi.mock('@renderer/i18n/resolver', () => ({
 }))
 
 vi.mock('lucide-react', async (importOriginal) => {
-  const actual = (await importOriginal()) as Record<string, unknown>
+  const actual = await importOriginal<Record<string, unknown>>()
   return {
     ...actual,
     FileSearch: ({ className, size }: { className?: string; size?: number | string }) => (
@@ -28,21 +27,18 @@ describe('MessageKnowledgeSearchToolTitle', () => {
   it('wraps result details in the shared disclosure container', async () => {
     render(
       <MessageKnowledgeSearchToolTitle
-        toolResponse={
-          {
-            id: 'tool-call-1',
-            toolCallId: 'tool-call-1',
-            tool: { id: 'knowledge-search', name: 'kb_search', type: 'builtin' },
-            status: 'done',
-            arguments: { query: 'Cherry Studio', baseIds: ['base-1'] },
-            response: [{ id: 1, content: 'Cherry Studio', score: 0.9 }]
-          } as NormalToolResponse
-        }
+        toolResponse={{
+          id: 'tool-call-1',
+          toolCallId: 'tool-call-1',
+          tool: { id: 'knowledge-search', name: 'kb_search', type: 'builtin' },
+          status: 'done',
+          arguments: { query: 'Cherry Studio', baseIds: ['base-1'] },
+          response: [{ id: 1, content: 'Cherry Studio', score: 0.9 }]
+        }}
       />
     )
 
     expect(screen.getByText('1 search results')).toBeInTheDocument()
-    expect(screen.queryByTestId('file-search-icon')).toBeNull()
 
     fireEvent.click(screen.getByRole('button'))
     expect(await screen.findByText('Cherry Studio')).toBeInTheDocument()

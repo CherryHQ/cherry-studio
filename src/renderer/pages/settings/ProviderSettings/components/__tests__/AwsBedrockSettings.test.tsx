@@ -1,7 +1,8 @@
-import AwsBedrockSettings from '@renderer/pages/settings/ProviderSettings/ProviderSpecific/AwsBedrockSettings'
-import { toast } from '@renderer/services/toast'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import AwsBedrockSettings from '@renderer/pages/settings/ProviderSettings/ProviderSpecific/AwsBedrockSettings'
+import { toast } from '@renderer/services/toast'
 
 const updateAuthConfigMock = vi.fn()
 const useProviderMock = vi.fn()
@@ -11,6 +12,8 @@ const commitInputApiKeyNowMock = vi.fn()
 const radioGroupPropsSpy = vi.fn()
 
 vi.mock('@cherrystudio/ui', () => ({
+  HelpTooltip: () => null,
+
   Button: ({ children, onClick, ...props }: any) => (
     <button type="button" onClick={onClick} {...props}>
       {children}

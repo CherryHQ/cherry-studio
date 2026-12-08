@@ -1,9 +1,6 @@
 /**
  * Filename validation + sanitization — pure-string utilities usable from both
- * main and renderer. Promoted from `src/main/utils/file/legacyFile.ts` per
- * the `v2-refactor-temp/docs/file-manager/utils-file-migration.md` Phase 1b.1
- * plan: this module is the SoT; `legacyFile.ts` re-exports for back-compat
- * during the consumer-migration window.
+ * main and renderer.
  *
  * Two layers, deliberately separated:
  *
@@ -21,7 +18,7 @@
  *
  * Platform notes:
  * - Windows: rejects `< > : " / \ | ? *` and reserved names (CON / PRN /
- *   AUX / NUL / COM1-9 / LPT1-9), plus filenames ending in `.` or space.
+ *   AUX / NUL / COM and LPT followed by 1–9 or ¹–³), plus filenames ending in `.` or space.
  * - macOS: additionally rejects `:` — convention only, see above.
  * - Linux / other Unix: additionally rejects `/`.
  * - All platforms: rejects empty strings and embedded `NUL` (`\0`) characters.
@@ -34,6 +31,8 @@
  * main-process `loggerService`; that helper stays in `legacyFile.ts` until a
  * shared logging surface lands.
  */
+
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 export type ValidateFileNameResult = { valid: true } | { valid: false; error: string }
 
@@ -90,7 +89,7 @@ const WINDOWS_INVALID_CHARS = /[<>:"/\\|?*]/
 const WINDOWS_CONTROL_CHARS = /[\x00-\x1f]/
 
 /** Windows device names, reserved with or without an extension (`CON`, `COM1.txt`). */
-const WINDOWS_RESERVED_NAMES = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/i
+const WINDOWS_RESERVED_NAMES = /^(CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³])(\.|$)/i
 
 /**
  * Whether a single path SEGMENT can exist on a POSIX filesystem.
@@ -173,6 +172,9 @@ export function validateFileName(
   }
 
   if (platform === 'win32') {
+    if (WINDOWS_CONTROL_CHARS.test(fileName)) {
+      return { valid: false, error: 'File name cannot contain ASCII control characters.' }
+    }
     if (WINDOWS_INVALID_CHARS.test(fileName)) {
       return { valid: false, error: 'File name contains characters not supported by Windows: < > : " / \\ | ? *' }
     }
@@ -206,10 +208,11 @@ export function validateFileName(
  *
  * Steps (in order):
  * 1. Replace `< > : " / \ | ? *` and ASCII control chars (0x00-0x1f) with `replacement`.
- * 2. Replace Windows-reserved prefixes (CON / PRN / AUX / NUL / COM1-9 /
- *    LPT1-9) — preserves the trailing `.<ext>` or end-of-string.
- * 3. Trim trailing whitespace and dots (Windows convention).
- * 4. Truncate to 255 characters (filesystem limit).
+ * 2. Replace Windows-reserved prefixes (CON / PRN / AUX / NUL / COM and LPT
+ *    followed by 1–9 or ¹–³) — preserves the trailing `.<ext>` or end-of-string.
+ * 3. Truncate to 255 characters (filesystem limit).
+ * 4. Trim trailing whitespace and dots (Windows convention) — runs after
+ *    truncation so a cut cannot leave an exposed interior space/dot at the end.
  */
 export function sanitizeFilename(fileName: string, replacement = '_'): string {
   if (!fileName) return ''
@@ -220,10 +223,12 @@ export function sanitizeFilename(fileName: string, replacement = '_'): string {
     // oxlint-disable-next-line no-control-regex
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, replacement)
     .replace(WINDOWS_RESERVED_NAMES, `${replacement}$2`)
-    .replace(/[\s.]+$/, '')
-    .substring(0, FILE_NAME_MAX_LENGTH)
 
-  if (!sanitized) {
+  // 255 is a UTF-16 budget; cutting between a surrogate pair would leave a lone
+  // half that Node writes as U+FFFD, so the on-disk name stops matching.
+  sanitized = sanitized.slice(0, clampSurrogateBoundary(sanitized, FILE_NAME_MAX_LENGTH)).replace(/[\s.]+$/, '')
+
+  if (!sanitized || WINDOWS_RESERVED_NAMES.test(sanitized)) {
     sanitized = 'untitled'
   }
 

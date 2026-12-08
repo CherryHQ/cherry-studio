@@ -1,22 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import {
-  buildResourceListItemDropAnchor,
-  compareResourceOrderKey,
-  type ResourceListReorderPayload,
-  type ResourceListStatus
-} from './base'
+import { buildResourceListItemDropAnchor, compareResourceOrderKey } from '@renderer/utils/chat/resourceListBase'
+import { applyOptimisticOrder } from '@renderer/utils/resourceEntity'
+
+import type { ResourceListReorderPayload, ResourceListStatus } from './base'
 import type { ResourceEntityRailItem } from './ResourceEntityRail'
 import { useOwnerResourceActivation } from './useOwnerResourceActivation'
 
 export type ResourceEntityRailReorderAnchor = ReturnType<typeof buildResourceListItemDropAnchor>
 
 type UseResourceEntityRailParams<TEntity extends ResourceEntityRailItem, TResource> = {
-  /** Every entity (already mapped to a rail item). The hook filters to those with resources and orders them. */
+  /** Every visible entity, already mapped to a rail item. */
   entities: readonly TEntity[]
-  /** Every resource for the current scope; an entity is only visible while it owns at least one. */
-  resources: readonly TResource[]
-  getResourceParentId: (resource: TResource) => string | null | undefined
   activeEntityId?: string | null
   isLoading: boolean
   isError: boolean
@@ -39,15 +34,12 @@ type UseResourceEntityRailResult<TEntity> = {
 }
 
 /**
- * Shared behavior for the classic-layout entity rail (assistants / agents): only entities that own
- * resources are shown, ordered by `orderKey` with optimistic drag reordering, clicking enters the
- * latest resource (or creates a blank resource), and reordering persists the real `orderKey`. Data fetching,
- * pins, deletion, and context menus stay in the per-variant component.
+ * Shared behavior for the classic-layout entity rail (assistants / agents): entities are ordered by
+ * `orderKey` with optimistic drag reordering and activate their latest resource (or create one).
+ * Variant components own visibility, data, pins, deletion, and context menus.
  */
 export function useResourceEntityRail<TEntity extends ResourceEntityRailItem, TResource>({
   entities,
-  resources,
-  getResourceParentId,
   activeEntityId,
   isLoading,
   isError,
@@ -73,10 +65,6 @@ export function useResourceEntityRail<TEntity extends ResourceEntityRailItem, TR
     cancelOwnerResourceActivation()
   }, [activeEntityId, cancelOwnerResourceActivation])
 
-  const entityIdsWithResources = useMemo(
-    () => new Set(resources.map(getResourceParentId).filter((id): id is string => !!id)),
-    [getResourceParentId, resources]
-  )
   const orderSignature = useMemo(
     () => entities.map((entity) => `${entity.id}:${entity.orderKey ?? ''}`).join('|'),
     [entities]
@@ -87,27 +75,17 @@ export function useResourceEntityRail<TEntity extends ResourceEntityRailItem, TR
   }, [orderSignature])
 
   const items = useMemo<TEntity[]>(() => {
-    const filtered = entities.filter((entity) => entityIdsWithResources.has(entity.id))
-    const ordered = [...filtered].sort((a, b) => compareResourceOrderKey(a.orderKey, b.orderKey))
-    let base = ordered
-    if (optimisticOrderIds) {
-      const byId = new Map(ordered.map((entity) => [entity.id, entity]))
-      const optimistic = optimisticOrderIds.flatMap((id) => {
-        const entity = byId.get(id)
-        return entity ? [entity] : []
-      })
-      const optimisticIds = new Set(optimisticOrderIds)
-      base = [...optimistic, ...ordered.filter((entity) => !optimisticIds.has(entity.id))]
-    }
+    const ordered = [...entities].sort((a, b) => compareResourceOrderKey(a.orderKey, b.orderKey))
+    const base = optimisticOrderIds ? applyOptimisticOrder(ordered, optimisticOrderIds) : ordered
 
     // Float pinned entities into the rail's "pinned" group at the top, preserving their relative order.
     const pinned = base.filter((entity) => entity.pinned)
     if (pinned.length === 0) return base
     return [...pinned, ...base.filter((entity) => !entity.pinned)]
-  }, [entities, entityIdsWithResources, optimisticOrderIds])
+  }, [entities, optimisticOrderIds])
 
   const listStatus: ResourceListStatus = isError ? 'error' : isLoading && items.length === 0 ? 'loading' : 'idle'
-  const selectedId = activeEntityId && entityIdsWithResources.has(activeEntityId) ? activeEntityId : null
+  const selectedId = activeEntityId && items.some((item) => item.id === activeEntityId) ? activeEntityId : null
 
   const handleReorder = useCallback(
     async (payload: ResourceListReorderPayload) => {
