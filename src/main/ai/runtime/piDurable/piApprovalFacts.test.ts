@@ -222,6 +222,20 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     }
   )
 
+  // Catches PowerShell reaching the guards as Bash, whose parser misses a submitter only PowerShell resolves.
+  it('asks before the Assistant submits feedback through PowerShell syntax', async () => {
+    const { handler, emitted } = buildGate({ builtinRole: 'assistant', getPermissionMode: () => 'acceptEdits' })
+    void handler(toolEvent('powershell', { command: 'g`h issue create' }), extCtx)
+    await flush()
+    expect(emitted).toHaveLength(1)
+    expect(emitted[0].request).toMatchObject({
+      toolName: 'powershell',
+      providerMetadata: {
+        cherry: { commandPolicy: { reason: expect.stringContaining('Submitting Cherry Studio feedback') } }
+      }
+    })
+  })
+
   // Catches a child task drawing UI that its parent, which reads only the child's final text, never sees.
   it('blocks render_ui from a child task and leaves it to the session', async () => {
     const tool = 'mcp__cherry_tools__render_ui'
