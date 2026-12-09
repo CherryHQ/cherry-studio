@@ -22,8 +22,7 @@ it('selects a single mode and updates the two shortcut roles together', async ()
         translation: {
           'settings.shortcuts.number_keys.title': 'Number shortcuts',
           'settings.shortcuts.number_keys.conversations': 'Select conversation',
-          'settings.shortcuts.number_keys.tabs': 'Switch tabs',
-          'settings.shortcuts.number_keys.description': '{{conversations}} for conversations; {{tabs}} for tabs'
+          'settings.shortcuts.number_keys.tabs': 'Switch tabs'
         }
       }
     }
@@ -45,12 +44,9 @@ it('selects a single mode and updates the two shortcut roles together', async ()
   await screen.findByRole('option', { name: /Switch tabs/ })
   await user.keyboard('{Home}{Enter}')
   expect(screen.getByRole('combobox', { name: 'Number shortcuts' })).toHaveTextContent('Switch tabs')
-  expect(screen.getByText(/for conversations; .*for tabs/)).toHaveTextContent(
-    /(Alt\+|⌃) 1–9 for conversations; (Ctrl\+|⌘) 1–9 for tabs/
-  )
 })
 
-it('selects Off and shows its description', async () => {
+it('selects and displays the Off mode', async () => {
   const i18n = createInstance()
   await i18n.init({
     lng: 'en',
@@ -59,8 +55,7 @@ it('selects Off and shows its description', async () => {
       en: {
         translation: {
           'settings.shortcuts.number_keys.title': 'Number shortcuts',
-          'settings.shortcuts.number_keys.off': 'Off',
-          'settings.shortcuts.number_keys.off_description': 'Number shortcuts are turned off.'
+          'settings.shortcuts.number_keys.off': 'Off'
         }
       }
     }
@@ -90,5 +85,4 @@ it('selects Off and shows its description', async () => {
   await user.keyboard('{End}{Enter}')
   expect(onChange).toHaveBeenCalledWith('off')
   expect(screen.getByRole('combobox', { name: 'Number shortcuts' })).toHaveTextContent('Off')
-  expect(screen.getByText('Number shortcuts are turned off.')).toBeInTheDocument()
 })

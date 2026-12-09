@@ -14,8 +14,10 @@ import {
   DropdownMenuTrigger,
   RowFlex,
   Switch,
-  ToggleGroup,
-  ToggleGroupItem,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   Tooltip
 } from '@cherrystudio/ui'
 import { preferenceService } from '@data/PreferenceService'
@@ -623,7 +625,7 @@ const ShortcutSettings: FC = () => {
         <div className="min-w-0 pr-2">
           <div className="truncate text-[14px] text-foreground">{record.label}</div>
         </div>
-        <div className="flex min-h-8 items-center justify-end">{renderShortcutCell(record)}</div>
+        <div className="flex min-h-9 items-center justify-end">{renderShortcutCell(record)}</div>
         <div className="flex justify-end">
           {!record.preference.binding.length ? (
             <Tooltip content={t('settings.shortcuts.bind_first_to_enable')}>
@@ -680,47 +682,47 @@ const ShortcutSettings: FC = () => {
         }
       />
 
-      <ToggleGroup
-        type="single"
-        variant="pills"
-        size="sm"
-        className="mb-4 flex-wrap justify-start gap-y-2 px-4"
+      <Tabs
+        variant="line"
+        className="gap-0"
         value={activeGroup}
         onValueChange={(value) => {
-          if (!value) return
           setActiveGroup(value as ShortcutSettingsFilterGroup)
           setSearchQuery('')
         }}>
-        {groupOptions.map((option) => (
-          <ToggleGroupItem key={option.value} value={option.value}>
-            {option.label}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-
-      <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
-        <SettingDivider className={settingsFlatDividerClassName} />
-        {showNumberSettings && (
-          <>
-            <div ref={focusedCommand && isNumberShortcut(focusedCommand) ? focusedRowRef : undefined}>
-              <NumberShortcutSettings
-                mode={numberMode}
-                saving={savingNumberMode}
-                onChange={(mode) => void handleNumberModeChange(mode)}
-              />
-            </div>
-            {visibleShortcuts.length > 0 && <SettingDivider className={settingsFlatDividerClassName} />}
-          </>
-        )}
-        {visibleShortcuts.length > 0 ? (
-          <div>{visibleShortcuts.map(renderShortcutRow)}</div>
-        ) : (
-          !showNumberSettings && (
-            <div className="py-10 text-center text-sm text-muted-foreground">{t('settings.shortcuts.empty')}</div>
-          )
-        )}
-        <SettingDivider className={settingsFlatDividerClassName} />
-      </SettingGroup>
+        <TabsList aria-label={t('settings.shortcuts.title')} className="mx-4 flex-wrap gap-y-0">
+          {groupOptions.map((option) => (
+            <TabsTrigger key={option.value} value={option.value} className="max-w-full whitespace-normal">
+              {option.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value={activeGroup} className="min-w-0">
+          <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+            <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
+            {showNumberSettings && (
+              <>
+                <div ref={focusedCommand && isNumberShortcut(focusedCommand) ? focusedRowRef : undefined}>
+                  <NumberShortcutSettings
+                    mode={numberMode}
+                    saving={savingNumberMode}
+                    onChange={(mode) => void handleNumberModeChange(mode)}
+                  />
+                </div>
+                {visibleShortcuts.length > 0 && <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />}
+              </>
+            )}
+            {visibleShortcuts.length > 0 ? (
+              <div>{visibleShortcuts.map(renderShortcutRow)}</div>
+            ) : (
+              !showNumberSettings && (
+                <div className="py-10 text-center text-sm text-muted-foreground">{t('settings.shortcuts.empty')}</div>
+              )
+            )}
+            <SettingDivider className={cn(settingsFlatDividerClassName, 'mt-0')} />
+          </SettingGroup>
+        </TabsContent>
+      </Tabs>
     </SettingsContentColumn>
   )
 }

@@ -453,9 +453,12 @@ describe('ShortcutSettings shortcut recorder', () => {
     const search = screen.getByRole('searchbox', { name: 'common.search' })
     expect(search).toHaveFocus()
     await user.type(search, 'Search')
-    await user.click(screen.getByRole('radio', { name: 'settings.shortcuts.categories.chat' }))
+    const chatTab = screen.getByRole('tab', { name: 'settings.shortcuts.categories.chat' })
+    await user.click(chatTab)
 
     expect(search).toHaveValue('')
+    expect(chatTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'settings.shortcuts.categories.chat' })).toBeVisible()
     expect(screen.getByText('Next chat')).toBeInTheDocument()
   })
 

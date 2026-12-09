@@ -680,9 +680,9 @@ export function LocalAgentLogin({
         <div className="flex shrink-0 items-center gap-1.5">
           {hasLoginAction && (
             <Button
-              variant="default"
+              variant="outline"
               size="sm"
-              className="h-8 shrink-0 gap-1.5 rounded-lg border border-transparent text-xs shadow-none"
+              className="h-8 shrink-0 gap-1.5 rounded-lg border-border-subtle text-xs shadow-none"
               disabled={disabled || busy}
               onClick={triggerLogin}>
               <LogIn className="size-3.5" />

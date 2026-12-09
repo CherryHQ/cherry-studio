@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
+import { HelpTooltip, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
 import { SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { settingsControlClasses, settingsSelectContentClassName } from '@renderer/pages/settings/settingsStyles'
 import type { NumberShortcutMode } from '@renderer/utils/numberShortcuts'
@@ -18,24 +18,14 @@ export function NumberShortcutSettings({
 }) {
   const { t } = useTranslation()
   const primary = isMac ? '⌘' : 'Ctrl+'
-  const secondary = isMac ? '⌃' : 'Alt+'
   const conversationLabel = `${primary} 1–9 ${t('settings.shortcuts.number_keys.conversations')}`
   const tabLabel = `${primary} 1–9 ${t('settings.shortcuts.number_keys.tabs')}`
   return (
-    <SettingRow id="setting-shortcut-number-keys" className="scroll-mt-6">
-      <div className="min-w-0">
-        <SettingRowTitle>{t('settings.shortcuts.number_keys.title')}</SettingRowTitle>
-        <div className="mt-0.5 text-xs text-muted-foreground">
-          {mode === 'custom'
-            ? t('settings.shortcuts.number_keys.custom_description')
-            : mode === 'off'
-              ? t('settings.shortcuts.number_keys.off_description')
-              : t('settings.shortcuts.number_keys.description', {
-                  conversations: `${mode === 'conversation' ? primary : secondary} 1–9`,
-                  tabs: `${mode === 'tab' ? primary : secondary} 1–9`
-                })}
-        </div>
-      </div>
+    <SettingRow id="setting-shortcut-number-keys" className="min-h-13 scroll-mt-6 py-2">
+      <SettingRowTitle>
+        {t('settings.shortcuts.number_keys.title')}
+        {mode === 'custom' && <HelpTooltip content={t('settings.shortcuts.number_keys.custom_description')} />}
+      </SettingRowTitle>
       <Select
         value={mode}
         disabled={saving}

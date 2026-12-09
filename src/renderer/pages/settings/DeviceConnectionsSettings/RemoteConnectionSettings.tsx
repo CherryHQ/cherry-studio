@@ -216,8 +216,12 @@ export function RemoteConnectionSettings({
           </Select>
         </SettingRow>
 
-        {isOfficialSelected && isLoginRequired && (
-          <SettingRow className="mt-3">
+        {(relayChoice === 'custom' || isLoginRequired || isPlanRequired) && (
+          <SettingDivider className={settingsFlatDividerClassName} />
+        )}
+
+        {isLoginRequired && (
+          <SettingRow>
             <span className="text-xs text-muted-foreground">{t('deviceConnections.relay.status.signInPrompt')}</span>
             <Button size="sm" disabled={isSaving} loading={isAuthorizing} onClick={() => void signIn()}>
               {t('deviceConnections.setup.login')}
@@ -225,8 +229,8 @@ export function RemoteConnectionSettings({
           </SettingRow>
         )}
 
-        {isOfficialSelected && isPlanRequired && (
-          <SettingRow className="mt-3">
+        {isPlanRequired && (
+          <SettingRow>
             <span className="text-xs text-warning">{t('deviceConnections.relay.status.entitlement_required')}</span>
             <Button size="sm" onClick={() => void startCherryCloudSubscription()}>
               {t('deviceConnections.relay.view_plans')}
@@ -237,7 +241,7 @@ export function RemoteConnectionSettings({
         {relayChoice === 'custom' && (
           <form
             id="managed-relay-form"
-            className="mt-3 flex flex-col gap-3"
+            className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault()
               void saveCustomAddress()
@@ -356,7 +360,12 @@ export function RemoteConnectionSettings({
           />
         </SettingRow>
 
-        {isDirectReady && <div className="mt-3 flex flex-col gap-3">{addressControls}</div>}
+        {isDirectReady && (
+          <>
+            <SettingDivider className={settingsFlatDividerClassName} />
+            <div className="flex flex-col gap-3">{addressControls}</div>
+          </>
+        )}
       </section>
     </div>
   )
