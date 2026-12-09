@@ -31,6 +31,7 @@ import { isMac } from '@renderer/utils/platform'
 import type { ComposerShortcut, ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
+import MessageChromePreview from './MessageChromePreview'
 import {
   SettingDivider,
   SettingGroup,
@@ -444,6 +445,14 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
                 ))}
               </SelectContent>
             </Select>
+          </SettingRow>
+          <SettingDivider />
+          <SettingRow id="setting-appearance-message-chrome" className="scroll-mt-6">
+            <SettingRowTitleSmall>{t('settings.messages.chrome.label')}</SettingRowTitleSmall>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-foreground-tertiary text-xs">{t('settings.messages.chrome.hint')}</span>
+              <MessageChromePreview />
+            </div>
           </SettingRow>
           <SettingDivider />
           <SettingRow id="setting-appearance-multi-model-style" className="scroll-mt-6">
