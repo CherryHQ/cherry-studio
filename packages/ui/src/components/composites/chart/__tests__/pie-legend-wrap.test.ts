@@ -80,18 +80,37 @@ describe('buildPieChart legend pagination', () => {
 })
 
 describe('buildPieChart legend overlap guard (#27054)', () => {
-  it('caps a wrapped legend name at two lines with an explicit ellipsis', () => {
+  it('caps a legend name that out-renders two lines with an explicit ellipsis', () => {
     const longName = 'W'.repeat(190)
     const option = buildPieChart({ data: [{ name: longName, value: 1 }] }, false, theme)
     const legend = option.legend as {
       formatter?: (name: string) => string
       textStyle?: { height?: number }
     }
-    const formatted = legend.formatter?.(longName)
-    // ~22 worst-case glyphs fit a 240px line at the 12px legend font; two lines
-    // stay inside the 32px item height, so the block cannot grow over the pie.
-    expect(formatted).toBe(`${'W'.repeat(41)}…`)
+    // Wide glyphs render ~11.3px each at the 12px legend font, so the two
+    // 240px lines (inside the 32px item height) hold 41 of them plus the
+    // ellipsis; the block cannot grow over the pie.
+    expect(legend.formatter?.(longName)).toBe(`${'W'.repeat(41)}…`)
     expect(legend.textStyle?.height).toBe(32)
+  })
+
+  it('caps a full-width CJK name that would otherwise wrap to three lines', () => {
+    // 41 full-width glyphs render 492px, past the 480px two-line budget; a
+    // fixed 41-character cap still let them wrap onto a third line.
+    const longName = '\u56fd'.repeat(41)
+    const option = buildPieChart({ data: [{ name: longName, value: 1 }] }, false, theme)
+    const legend = option.legend as { formatter?: (name: string) => string }
+    expect(legend.formatter?.(longName)).toBe(`${'\u56fd'.repeat(39)}…`)
+  })
+
+  it('keeps names that fit within two lines intact instead of cutting by character count', () => {
+    const option = buildPieChart({ data }, false, theme)
+    const legend = option.legend as { formatter?: (name: string) => string }
+    // Narrow glyphs: 50 of them render ~132px and fit a single line, but a
+    // fixed character cap would have cut them.
+    expect(legend.formatter?.('i'.repeat(50))).toBe('i'.repeat(50))
+    // This 59-character mixed-case name renders within two lines.
+    expect(legend.formatter?.(data[0].name)).toBe(data[0].name)
   })
 
   it('leaves shorter names untouched and keeps a caller-provided formatter', () => {

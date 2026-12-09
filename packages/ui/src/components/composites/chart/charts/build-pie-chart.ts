@@ -9,15 +9,57 @@ import { toOptionObject } from './build-cartesian-option'
 
 registerEchartsModules([EchartsPieChart, LegendComponent, TimelineComponent, TooltipComponent])
 
-// A long category name wraps within the legend item width; without a line cap the
-// wrapped block grows tall enough to cover pie sectors (#27054). Two lines at the
-// 12px legend font hold roughly 42 worst-case glyphs in the 240px item width, so
-// longer names are cut with an explicit ellipsis (the ECharts legend ignores
-// lineOverflow) and the legend tooltip carries the full name on hover.
-const LEGEND_NAME_MAX_CHARS = 41
+// A long category name wraps within the legend item width; without a cap the
+// wrapped block grows tall enough to cover pie sectors (#27054). Names are
+// capped by rendered width, not character count: a name that fits the two
+// wrapped lines stays intact, and only a longer one is cut with an explicit
+// ellipsis (the ECharts legend ignores lineOverflow). The legend tooltip
+// carries the full name on hover.
+const LEGEND_FONT_SIZE = 12
+const LEGEND_FONT = `${LEGEND_FONT_SIZE}px sans-serif`
+const LEGEND_LINE_WIDTH = 240
+const LEGEND_NAME_MAX_WIDTH = LEGEND_LINE_WIDTH * 2
+
+// Widths come from a shared canvas, the same measureText ECharts uses for
+// layout. Environments without canvas (unit tests) fall back to zrender's
+// per-glyph table, encoded one char per glyph from code 32 with the width in
+// hundredths of the font size biased by 20; unlisted glyphs count full-width.
+let legendMeasureContext: CanvasRenderingContext2D | null | undefined
+
+const GLYPH_WIDTH_MAP: Record<string, number> = {}
+{
+  const encoded =
+    "007LLmW'55;N0500LLLLLLLLLL00NNNLzWW\\\\WQb\\0FWLg\\bWb\\WQ\\WrWWQ000CL5LLFLL0LL**F*gLLLL5F0LF\\FFF5.5N"
+  for (let i = 0; i < encoded.length; i++) {
+    GLYPH_WIDTH_MAP[String.fromCharCode(i + 32)] = (encoded.charCodeAt(i) - 20) / 100
+  }
+}
+
+function legendTextWidth(text: string): number {
+  if (legendMeasureContext === undefined) {
+    legendMeasureContext = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+    if (legendMeasureContext) legendMeasureContext.font = LEGEND_FONT
+  }
+  if (legendMeasureContext) return legendMeasureContext.measureText(text).width
+  let width = 0
+  for (const glyph of text) width += (GLYPH_WIDTH_MAP[glyph] ?? 1) * LEGEND_FONT_SIZE
+  return width
+}
 
 function formatLegendName(name: string): string {
-  return name.length > LEGEND_NAME_MAX_CHARS ? `${name.slice(0, LEGEND_NAME_MAX_CHARS)}…` : name
+  if (legendTextWidth(name) <= LEGEND_NAME_MAX_WIDTH) return name
+  // Longest prefix that still fits the two lines once the ellipsis is added.
+  let low = 0
+  let high = name.length - 1
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (legendTextWidth(`${name.slice(0, mid)}…`) <= LEGEND_NAME_MAX_WIDTH) {
+      low = mid
+    } else {
+      high = mid - 1
+    }
+  }
+  return `${name.slice(0, low)}…`
 }
 
 function buildSeries(data: PieChartDatum[], hasTimeline: boolean, theme: ChartTheme) {
