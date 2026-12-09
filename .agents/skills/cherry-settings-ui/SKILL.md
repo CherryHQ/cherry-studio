@@ -1,24 +1,24 @@
 ---
 name: cherry-settings-ui
-description: 统一 Cherry Studio 常规设置页和设置列表页的布局、对齐、分割线、间距和控件尺寸。资源详情页使用各自的界面规范。
+description: Standardize layout, alignment, dividers, spacing, and control sizes on Cherry Studio settings pages and settings lists. Resource detail pages follow their own UI guidelines.
 ---
 
-# 设置页界面规范
+# Settings UI Guidelines
 
-适用范围限于常规设置页及其设置子页，以及设置区的资源列表。MCP 详情页、Skill 详情页等单个资源的详情界面沿用各自的布局与交互。
+Apply these rules to general settings pages and their subpages, and to resource lists within Settings. Individual resource detail pages, such as MCP and Skill detail pages, follow their own layout and interaction guidelines.
 
-1. 复用 `SettingsContentColumn`、`SettingsPageHeader` 和 `SettingRow`。标题、说明、分组标题、分类标签、设置行起点和条目名称沿同一条左边线对齐。列表页的筛选、搜索和主操作优先同排靠右。
-2. 使用 `SettingGroup` 的 `plain` 变体做无外框列表。设置项之间用 `SettingDivider`，有分组时，标题下和最后一项下也加分割线。平铺列表项默认和悬停时都保持透明。整行可点击时，悬停显示手型，键盘聚焦显示内侧轮廓。行内按钮各自提供交互反馈。
-3. 分割线比控件边框浅，组间留白大于组内行间距。颜色和间距以 [设置页共享样式](../../../src/renderer/pages/settings/settingsStyles.ts) 为准。
-4. 输入框、下拉框和操作按钮使用同一高度。开关和帮助图标沿用原控件尺寸。同组图标按钮的点击区域等大，图标按渲染后的可见轮廓对齐。
-5. 各行控件右对齐。下拉框与页面其他输入控件复用共享宽度档位，内容长度相近时尽量等宽。引擎、服务商等决定后续配置的下拉框，与同组输入行的控件总宽度对齐。短数字和独立的短选项用紧凑尺寸，长文本和模型名称预留空间。按钮按文字定宽，窄窗口允许换行。
-6. 输入框带「检查」等按钮时，输入框和按钮共用相邻输入行的控件总宽度。输入框左边缘对齐，按钮紧跟在输入框右侧。窄窗口可让控件组整体换行，输入框和按钮保持同一行。
-7. 下拉菜单的宽度跟随触发框，展开时左右边缘与触发框对齐。
-8. URL、令牌、ID 和路径等文本输入的值和占位文字左对齐。占位文字用简短的提示或示例，如「备份目录」的占位写「选择目录」。需要比较或对齐单位的数值输入，其值和占位文字右对齐。带单位的组合输入框与普通输入框使用相同背景，单位留在数值右侧。
-9. 依赖其他设置的选项与同组设置项左对齐。依赖相同前置配置的操作和选项共用启用条件。依赖条件不满足时保留原位，标签和控件置灰，禁用控件并保留原值。条件恢复后重新启用。
-10. 清除快捷键、路径等已设值时，使用独立的「清除」描边按钮（`Button` 的 `outline` 变体），与字段等高并放在字段右侧。无值可清除时保留按钮位置并置灰禁用，避免字段宽度跳动。
-11. 次要说明放进页面标题或设置项标签旁的「？」帮助提示，复用 `HelpTooltip`。影响操作判断的关键信息直接显示在设置项旁。
-12. 页面、分组或设置项标题已说明操作范围时，按钮使用简短的动作词，如「备份」「恢复」。含义相同的设置跨页面复用已有的翻译键。
-13. 刷新或重新检查整组状态时，使用低权重的 `ghost` 图标按钮，紧跟分组标题并与标题垂直居中，提供 `Tooltip` 和无障碍名称。单项操作放在对应设置行右侧。
-14. 导航项和对应的页标题共用简短的功能名称与翻译键。图标对应功能对象。支持多种格式的文档解析用通用文档图标，只处理单一格式的入口可用对应的格式图标。
-15. 设置页样式改动限于目标页面，保留共享组件在其他界面中的用法。
+1. Reuse `SettingsContentColumn`, `SettingsPageHeader`, and `SettingRow`. Align page titles, descriptions, group headings, category labels, setting rows, and item names to a common left edge. On list pages, place filters, search, and the primary action in a single right-aligned row where possible.
+2. Use the `plain` variant of `SettingGroup` for lists without an outer border. Use `SettingDivider` between settings and, for each group, below the heading and after the last item. Keep flat list rows transparent at rest and on hover. When the whole row is clickable, show a pointer cursor on hover and an inset outline on keyboard focus. Give inline buttons their own interaction feedback.
+3. Keep dividers lighter than control borders. Leave more space between groups than between rows in the same group. Follow the [shared settings styles](../../../src/renderer/pages/settings/settingsStyles.ts) for color and spacing.
+4. Use the same height for text inputs, dropdowns, and action buttons. Keep switches and help icons at their standard sizes. Give icon buttons in the same group equal hit areas and align their visible icon shapes.
+5. Right-align controls within each row. Use the shared width presets for dropdowns and other input controls, with matching widths for content of similar length. Match the width of an engine or provider dropdown that determines subsequent settings to the total control width of input rows in the same group. Use compact controls for short numbers and standalone short options, and allow more room for long text and model names. Size buttons to their labels and let them wrap to the next line in narrow windows.
+6. When an input has an action such as **Check**, give the input and button together the same width as the controls in adjacent input rows. Align the left edges of the inputs and place the button directly to the right of its input. In narrow windows, the pair can move to the next line together.
+7. Match the dropdown menu width to its trigger. Align both edges of the open menu with the edges of the trigger.
+8. Left-align text values and placeholders for inputs such as URLs, tokens, IDs, and paths. Use short hints or examples for placeholders, such as **Choose a folder** for **Backup folder**. Right-align values and placeholders for numeric inputs when users need to compare values or align units. Use the same background for inputs with unit labels as for regular inputs, with the unit on the right.
+9. Keep dependent settings aligned with the other rows in their group. Controls and actions with the same prerequisite should share the same availability condition. When the prerequisite is missing, keep them in place, dim the labels and controls, disable interaction, and preserve the current values. Re-enable them when the prerequisite is met again.
+10. For clearing a shortcut, path, or other saved value, use a separate **Clear** button with the `outline` variant of `Button`. Match the field height and place the button to its right. Keep the button in place, dimmed and disabled, when there is no value to clear so the field width stays stable.
+11. Put secondary explanations in a **?** help tooltip next to the page title or setting label using `HelpTooltip`. Show information that affects the user's decision directly beside the setting.
+12. When the page title, group heading, or setting label already establishes the scope, use a short action label such as **Back up** or **Restore**. Reuse existing translation keys for settings with the same meaning across pages.
+13. For refreshing or rechecking an entire group, use a low-emphasis `ghost` icon button immediately after the group heading and center it vertically with the heading. Provide a `Tooltip` and an accessible name. Place actions for individual items on the right side of their respective rows.
+14. Use the same concise feature name and translation key for a navigation item and its page title. Choose an icon that represents the feature. Use a generic document icon for document parsing that supports multiple formats. A feature that handles a single format can use a format-specific icon.
+15. Scope style changes to the target settings page and preserve how shared components are used elsewhere.
