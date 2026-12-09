@@ -35,6 +35,7 @@ import { getOrderedThinkingOptions } from '@renderer/utils/reasoning'
 import { isUniqueModelId, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { SettingsPath } from '@shared/data/types/settingsPath'
+
 import type { SelectorShellBottomAction } from '../SelectorShell'
 import { SelectorShell } from '../SelectorShell'
 import type { ModelSelectorTag } from './filters'
