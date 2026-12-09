@@ -1130,13 +1130,18 @@ export function GitHubIssuesPage() {
                 <button
                   type="button"
                   onClick={() => setDescriptionOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
+                  aria-expanded={descriptionOpen}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
                   <span>{t('issues.description')}</span>
-                  {descriptionOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                  <ChevronRight
+                    className={`size-3.5 motion-safe:transition-transform motion-safe:duration-200 ${descriptionOpen ? 'rotate-90' : ''}`}
+                  />
                 </button>
                 {descriptionOpen &&
                   (activeDetail.body.trim() ? (
-                    <IssueMarkdownBody content={activeDetail.body} onOpenUrl={openExternalUrl} />
+                    <div className="motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
+                      <IssueMarkdownBody content={activeDetail.body} onOpenUrl={openExternalUrl} />
+                    </div>
                   ) : (
                     <div className="text-xs italic text-muted-foreground">{t('pr.overview.empty_body')}</div>
                   ))}

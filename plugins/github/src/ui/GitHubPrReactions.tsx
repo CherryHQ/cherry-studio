@@ -74,7 +74,7 @@ export function GitHubPrReactionBar({
                 type="button"
                 aria-pressed={reacted}
                 onClick={() => onToggle(content, !reacted)}
-                className={`inline-flex size-7 items-center justify-center rounded-md text-base hover:bg-accent ${
+                className={`inline-flex size-7 items-center justify-center rounded-md text-base transition-colors hover:bg-accent ${
                   reacted ? 'bg-info-subtle' : ''
                 }`}>
                 {REACTION_EMOJI[content]}

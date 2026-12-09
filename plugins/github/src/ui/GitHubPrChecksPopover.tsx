@@ -33,7 +33,7 @@ function CheckRow({
       type="button"
       disabled={!url}
       onClick={() => url && onOpenUrl(url)}
-      className="group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs enabled:hover:bg-accent disabled:cursor-default">
+      className="group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors enabled:hover:bg-resource-list-row-hover disabled:cursor-default">
       <CheckStateIcon state={check.normalizedState} />
       <span className="min-w-0 flex-1 truncate text-foreground" title={check.workflowName ?? check.name}>
         {check.name}
