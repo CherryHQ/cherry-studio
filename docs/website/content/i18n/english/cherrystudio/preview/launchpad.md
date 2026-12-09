@@ -7,6 +7,8 @@ The Launchpad provides centralized access to Cherry Studio's core features. Clic
 
 ![The 12 built-in app entries in the Launchpad](../../../../assets/b4539807b479a62f865de58f.webp)
 
+*Captured in an earlier version, where the **Mini Apps** tile was labeled **MiniApp**.*
+
 ## Default Apps
 
 The Launchpad currently includes 12 built-in apps:

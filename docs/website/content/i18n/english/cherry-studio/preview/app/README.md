@@ -38,7 +38,7 @@ Select the service you want to open from the mini app grid.
 {% endstep %}
 {% endstepper %}
 
-<figure><img src="../../../../../assets/5c8457fa5b971eef205757ef.webp" alt=""><figcaption><p>Mini app grid with dozens of built-in services; click <code>+</code> in the top right, or the <strong>Add mini app</strong> tile at the end of the grid, to add any webpage</p></figcaption></figure>
+<figure><img src="../../../../../assets/5c8457fa5b971eef205757ef.webp" alt=""><figcaption><p>Mini app grid with dozens of built-in services; click <code>+</code> in the top right, or the <strong>Add mini app</strong> tile at the end of the grid, to add any webpage (captured in an earlier version, where the tab was named <strong>Apps</strong>)</p></figcaption></figure>
 
 There is a **search box** at the top of the page. `+` in the top right (or the **Add mini app** tile at the end of the grid) adds a custom webpage, and `☰` opens **Mini App Display Settings**.
 
