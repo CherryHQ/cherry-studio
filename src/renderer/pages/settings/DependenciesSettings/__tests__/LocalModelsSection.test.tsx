@@ -812,4 +812,24 @@ describe('LocalModelsSection', () => {
     await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1))
     expect(screen.getByText('settings.voice.model.funasr')).toBeInTheDocument()
   })
+
+  it('keeps the Resume action disabled for incompatible models with retained partial bytes', async () => {
+    const id = 'qwen3.8-flash-next-iq4_nl'
+    publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0, keptBytes: 1024 * 1024 })
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? { host: HOST, models: [{ id, capability: 'llm', memory: { fit: 'not_recommended' } }] }
+        : undefined
+    )
+
+    render(<LocalModelsSection />)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'settings.dependencies.localModels.showIncompatible' })
+    )
+    expect(
+      within(cardNamed('Qwen3.8-Flash-Next')).getByRole('button', {
+        name: 'settings.dependencies.localModels.resume'
+      })
+    ).toBeDisabled()
+  })
 })

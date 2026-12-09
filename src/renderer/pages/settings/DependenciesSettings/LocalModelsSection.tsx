@@ -499,6 +499,8 @@ const ModelCard: FC<ModelCardProps> = ({
     footerStatus = facts.length > 0 && <span className="truncate text-muted-foreground">{facts.join(' · ')}</span>
   }
 
+  const downloadBlocked = status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')
+
   let action: ReactNode = null
   if (notice) {
     const resolve = () => {
@@ -506,7 +508,11 @@ const ModelCard: FC<ModelCardProps> = ({
       else void (notice === 'modelUnavailable' ? enable() : download())
     }
     action = (
-      <Button variant="outline" size="sm" onClick={resolve}>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={downloadBlocked && notice !== 'insufficientDisk' && notice !== 'modelUnavailable'}
+        onClick={resolve}>
         {(notice === 'downloadFailed' || notice === 'incompleteCache') && <RefreshCw className="size-3.5" />}
         {(notice === 'missingRuntime' || notice === 'partial') && <Download className="size-3.5" />}
         {t(CARD_NOTICES[notice].actionKey)}
@@ -514,11 +520,7 @@ const ModelCard: FC<ModelCardProps> = ({
     )
   } else if (!ready || isChat) {
     action = (
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')}
-        onClick={() => void download()}>
+      <Button variant="outline" size="sm" disabled={downloadBlocked} onClick={() => void download()}>
         {ready ? (
           <MessageSquareText className="size-3.5" />
         ) : retrying ? (
