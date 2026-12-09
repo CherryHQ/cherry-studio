@@ -1655,6 +1655,55 @@
       "description": "Independent conversation list sorting"
     },
     {
+      "targetKey": "chat.message.chrome.avatar.assistant",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the avatar on assistant messages"
+    },
+    {
+      "targetKey": "chat.message.chrome.avatar.user",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the avatar on user messages"
+    },
+    {
+      "targetKey": "chat.message.chrome.background.assistant",
+      "type": "boolean",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Assistant message background fill: null follows the message style, true forces fill, false removes it"
+    },
+    {
+      "targetKey": "chat.message.chrome.background.user",
+      "type": "boolean",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "User message background fill: null follows the message style, true forces fill, false removes it"
+    },
+    {
+      "targetKey": "chat.message.chrome.provider_name",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Show an optional provider label on assistant messages"
+    },
+    {
+      "targetKey": "chat.message.chrome.timestamp.assistant",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the timestamp on assistant messages"
+    },
+    {
+      "targetKey": "chat.message.chrome.timestamp.user",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the timestamp on user messages"
+    },
+    {
       "targetKey": "chat.narrow_mode.resizable",
       "type": "boolean",
       "defaultValue": false,
