@@ -3864,6 +3864,7 @@
   "paintings.mask.description": "Dipingi le aree da modificare. Le aree non dipinte restano invariate.",
   "paintings.mask.edit": "Modifica maschera",
   "paintings.mask.eraser": "Gomma",
+  "paintings.mask.svg_conflict": "SVG a livelli: no maschere. Usa Automatico.",
   "paintings.mask.title": "Editor maschera",
   "paintings.mask.tool": "Strumento maschera",
   "paintings.mode.edit": "Modifica",

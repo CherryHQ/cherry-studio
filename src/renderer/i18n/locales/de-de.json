@@ -3864,6 +3864,7 @@
   "paintings.mask.description": "Übermalen Sie die Bereiche, die geändert werden sollen. Nicht übermalte Bereiche bleiben unverändert.",
   "paintings.mask.edit": "Maske bearbeiten",
   "paintings.mask.eraser": "Radiergummi",
+  "paintings.mask.svg_conflict": "SVG mit Ebenen ohne Maske. Automatisch wählen.",
   "paintings.mask.title": "Masken-Editor",
   "paintings.mask.tool": "Maskenwerkzeug",
   "paintings.mode.edit": "Bearbeiten",

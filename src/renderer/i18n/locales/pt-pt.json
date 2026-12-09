@@ -3864,6 +3864,7 @@
   "paintings.mask.description": "Pinte as áreas que pretende alterar. As áreas não pintadas mantêm-se inalteradas.",
   "paintings.mask.edit": "Editar máscara",
   "paintings.mask.eraser": "Borracha",
+  "paintings.mask.svg_conflict": "SVG em camadas sem máscara. Usa Automático.",
   "paintings.mask.title": "Editor de máscara",
   "paintings.mask.tool": "Ferramenta de máscara",
   "paintings.mode.edit": "Editar",

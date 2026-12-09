@@ -3864,6 +3864,7 @@
   "paintings.mask.description": "변경할 영역을 칠하세요. 칠하지 않은 영역은 그대로 유지됩니다.",
   "paintings.mask.edit": "마스크 편집",
   "paintings.mask.eraser": "지우개",
+  "paintings.mask.svg_conflict": "레이어 SVG: 마스크 불가. 자동으로 변경.",
   "paintings.mask.title": "마스크 편집기",
   "paintings.mask.tool": "마스크 도구",
   "paintings.mode.edit": "편집",
