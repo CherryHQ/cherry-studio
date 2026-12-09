@@ -1125,6 +1125,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     ])
     const parts = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
     expect(parts.every(({ type }) => type !== 'image_url' && type !== 'file')).toBe(true)
+    expect(messages.at(-1)).toMatchObject({ role: 'user', content: followUp })
   })
 
   // #25526: Claude Code embeds `x-anthropic-billing-header:` in `system`; non-Anthropic
