@@ -3958,6 +3958,7 @@
   "paintings.upscale.detail": "Détail",
   "paintings.upscale.image_required": "Veuillez d’abord importer une image à agrandir",
   "paintings.upscale.prompt_placeholder": "Importez une image à agrandir. Les prompts textuels sont ignorés lors de l’agrandissement.",
+  "paintings.upscale.requires_2k_for_8k": "L’agrandissement en 8K nécessite une image source d’au moins 2K (ou dont le côté le plus long mesure ≥ 4096 px). Agrandissez d’abord l’image en 2K.",
   "paintings.upscale.resemblance": "Similarité",
   "paintings.watermark": "Ajouter un filigrane",
   "paintings.zhipu.custom_size_divisible": "La taille personnalisée doit être divisible par 16",
