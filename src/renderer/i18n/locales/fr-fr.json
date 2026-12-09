@@ -4652,6 +4652,7 @@
   "settings.about.updateError": "Erreur lors de la mise à jour",
   "settings.about.updateNotAvailable": "Votre logiciel est déjà à jour",
   "settings.about.updateNotPublished": "Aucune mise à jour publiée n'est disponible pour le moment. Réessayez plus tard.",
+  "settings.about.updateSettings": "Paramètres de mise à jour",
   "settings.about.website.button": "Visiter le site web",
   "settings.about.website.title": "Site web officiel",
   "settings.agent.language.combo_label": "Préréglage de langue de réponse",

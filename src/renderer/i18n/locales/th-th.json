@@ -4652,6 +4652,7 @@
   "settings.about.updateError": "ข้อผิดพลาดในการอัปเดต",
   "settings.about.updateNotAvailable": "คุณใช้เวอร์ชันล่าสุดอยู่",
   "settings.about.updateNotPublished": "ยังไม่มีอัปเดตที่เผยแพร่ โปรดลองอีกครั้งภายหลัง",
+  "settings.about.updateSettings": "การตั้งค่าการอัปเดต",
   "settings.about.website.button": "เว็บไซต์",
   "settings.about.website.title": "เว็บไซต์อย่างเป็นทางการ",
   "settings.agent.language.combo_label": "พรีเซ็ตภาษาที่ตอบกลับ",

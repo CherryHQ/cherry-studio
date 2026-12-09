@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactI18nextModule from 'react-i18next'
 import type * as StreamdownModule from 'streamdown'
@@ -7,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import enUS from '@renderer/i18n/locales/en-us.json'
 import i18n from '@renderer/i18n/resolver'
+import { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
 
 vi.unmock('@cherrystudio/ui')
 
@@ -133,7 +135,7 @@ describe('AboutSettings diagnostics entry', () => {
 
     await renderAboutSettings()
 
-    await waitFor(() => expect(mocks.showDoctor).toHaveBeenCalledWith({ initialPanel: 'report' }))
+    await waitFor(() => expect(mocks.showDoctor).toHaveBeenCalledWith({ initialPanel: 'report', settingsLayout: true }))
     expect(mocks.navigate).toHaveBeenCalledWith({
       to: '/settings/about',
       search: expect.any(Function),
@@ -175,10 +177,42 @@ describe('AboutSettings repository controls accessibility', () => {
 
     const repositoryButton = screen.getByRole('button', { name: 'settings.about.repository' })
     expect(screen.queryByRole('button', { name: 'Cherry Studio' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    expect(within(repositoryButton).queryByRole('img')).not.toBeInTheDocument()
 
     await user.click(repositoryButton)
     expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', REPOSITORY_URL)
+  })
+})
+
+describe('AboutSettings update settings', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.search = {}
+    mocks.request.mockImplementation(async (route: string) => {
+      if (route === 'app.get_info') return { isPortable: false, version: '2.0.0' }
+      return undefined
+    })
+    MockUsePreferenceUtils.resetMocks()
+  })
+
+  afterEach(() => MockUsePreferenceUtils.resetMocks())
+
+  it('keeps the saved update channel visible and disabled until the test plan is enabled', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('app.dist.test_plan.enabled', false)
+    MockUsePreferenceUtils.setPreferenceValue('app.dist.test_plan.channel', UpgradeChannel.BETA)
+    const user = userEvent.setup()
+    const { rerender } = render(<AboutSettings />)
+    await screen.findByText('v2.0.0')
+
+    const beta = () => screen.getByRole('radio', { name: 'settings.general.test_plan.beta_version' })
+    expect(beta()).toBeChecked()
+    expect(beta()).toBeDisabled()
+
+    await user.click(screen.getByRole('switch', { name: 'settings.general.test_plan.title' }))
+    rerender(<AboutSettings />)
+
+    expect(beta()).toBeEnabled()
+    expect(beta()).toBeChecked()
   })
 })
 

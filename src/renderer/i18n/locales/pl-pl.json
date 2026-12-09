@@ -4700,6 +4700,7 @@
   "settings.about.updateError": "Błąd aktualizacji",
   "settings.about.updateNotAvailable": "Używasz najnowszej wersji",
   "settings.about.updateNotPublished": "Opublikowana aktualizacja nie jest jeszcze dostępna. Spróbuj ponownie później.",
+  "settings.about.updateSettings": "Ustawienia aktualizacji",
   "settings.about.website.button": "Strona WWW",
   "settings.about.website.title": "Oficjalna strona WWW",
   "settings.agent.language.combo_label": "Predefiniowany język odpowiedzi",

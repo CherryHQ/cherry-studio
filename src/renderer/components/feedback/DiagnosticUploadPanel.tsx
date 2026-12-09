@@ -1,4 +1,4 @@
-import { ExternalLink } from 'lucide-react'
+import { ArrowUpRight, ExternalLink } from 'lucide-react'
 import type { FormEvent } from 'react'
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -35,6 +35,7 @@ interface DiagnosticUploadPanelProps {
   readonly onBusyChange?: (busy: boolean) => void
   readonly onClose: () => void
   readonly onDescriptionChange: (description: string) => void
+  readonly settingsLayout?: boolean
 }
 
 export interface DiagnosticUploadPanelHandle {
@@ -47,7 +48,8 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
   description,
   onBusyChange,
   onClose,
-  onDescriptionChange
+  onDescriptionChange,
+  settingsLayout
 }: DiagnosticUploadPanelProps & { ref?: React.RefObject<DiagnosticUploadPanelHandle | null> }) {
   const { t } = useTranslation()
   const uploadFormId = useId()
@@ -243,6 +245,7 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
         {result ? (
           <UploadResultContent
             result={result}
+            settingsLayout={settingsLayout}
             savedUpload={savedUpload}
             onReveal={revealBundle}
             onOpenReport={openReport}
@@ -349,16 +352,19 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
 
 function UploadResultContent({
   result,
+  settingsLayout,
   savedUpload,
   onReveal,
   onOpenReport
 }: {
   readonly result: UploadResult
+  readonly settingsLayout?: boolean
   readonly savedUpload: SavedUploadResult | null
   readonly onReveal: () => Promise<void>
   readonly onOpenReport: () => Promise<void>
 }) {
   const { t } = useTranslation()
+  const FeedbackLinkIcon = settingsLayout ? ArrowUpRight : ExternalLink
   if (result.status === 'uploaded') {
     return (
       <Alert type="success" showIcon role="status" aria-live="polite" aria-atomic="true">
@@ -374,7 +380,7 @@ function UploadResultContent({
             <code className="min-w-0 break-all">{result.reportUrl}</code>
             <CopyButton textToCopy={result.reportUrl} aria-label={t('settings.about.diagnostics.report.copy_url')} />
             <Button variant="link" size="sm" className="h-auto px-0" onClick={() => void onOpenReport()}>
-              <ExternalLink className="mr-1 size-3.5" aria-hidden />
+              <FeedbackLinkIcon className="mr-1 size-3.5" aria-hidden />
               {t('settings.about.feedback.history.open')}
             </Button>
           </div>

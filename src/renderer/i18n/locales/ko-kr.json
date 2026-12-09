@@ -4652,6 +4652,7 @@
   "settings.about.updateError": "업데이트 오류",
   "settings.about.updateNotAvailable": "최신 버전을 사용 중입니다",
   "settings.about.updateNotPublished": "아직 게시된 업데이트가 없습니다. 나중에 다시 시도하세요.",
+  "settings.about.updateSettings": "업데이트 설정",
   "settings.about.website.button": "웹사이트",
   "settings.about.website.title": "공식 웹사이트",
   "settings.agent.language.combo_label": "응답 언어 프리셋",

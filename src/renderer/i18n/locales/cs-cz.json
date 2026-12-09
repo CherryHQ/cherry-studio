@@ -4656,6 +4656,7 @@
   "settings.about.updateError": "Chyba aktualizace",
   "settings.about.updateNotAvailable": "Používáte nejnovější verzi",
   "settings.about.updateNotPublished": "Zatím není k dispozici žádná publikovaná aktualizace. Zkuste to později.",
+  "settings.about.updateSettings": "Nastavení aktualizací",
   "settings.about.website.button": "Zobrazit",
   "settings.about.website.title": "Oficiální web",
   "settings.agent.language.combo_label": "Přednastavený jazyk odpovědí",

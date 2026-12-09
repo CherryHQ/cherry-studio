@@ -4656,6 +4656,7 @@
   "settings.about.updateError": "Eroare actualizare",
   "settings.about.updateNotAvailable": "Utilizezi cea mai recentă versiune",
   "settings.about.updateNotPublished": "Nu există încă o actualizare publicată. Încercați din nou mai târziu.",
+  "settings.about.updateSettings": "Setări de actualizare",
   "settings.about.website.button": "Site web",
   "settings.about.website.title": "Site oficial",
   "settings.agent.language.combo_label": "Presetare limbă răspunsuri",

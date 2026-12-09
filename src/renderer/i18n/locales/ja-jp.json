@@ -4652,6 +4652,7 @@
   "settings.about.updateError": "更新エラー",
   "settings.about.updateNotAvailable": "最新バージョンを使用しています",
   "settings.about.updateNotPublished": "公開済みの更新はまだありません。しばらくしてから再試行してください。",
+  "settings.about.updateSettings": "アップデート設定",
   "settings.about.website.button": "ウェブサイト",
   "settings.about.website.title": "公式ウェブサイト",
   "settings.agent.language.combo_label": "返信言語プリセット",

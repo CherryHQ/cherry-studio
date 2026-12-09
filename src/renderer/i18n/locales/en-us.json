@@ -4652,6 +4652,7 @@
   "settings.about.updateError": "Update error",
   "settings.about.updateNotAvailable": "You are using the latest version",
   "settings.about.updateNotPublished": "No published update is available yet. Please try again later.",
+  "settings.about.updateSettings": "Update Settings",
   "settings.about.website.button": "Website",
   "settings.about.website.title": "Official Website",
   "settings.agent.language.combo_label": "Reply language preset",

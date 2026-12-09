@@ -4652,6 +4652,7 @@
   "settings.about.updateError": "Erro ao atualizar",
   "settings.about.updateNotAvailable": "Já está a utilizar a versão mais recente",
   "settings.about.updateNotPublished": "Ainda não há uma atualização publicada. Tente novamente mais tarde.",
+  "settings.about.updateSettings": "Definições de atualização",
   "settings.about.website.button": "Ver",
   "settings.about.website.title": "Site oficial",
   "settings.agent.language.combo_label": "Predefinição de idioma de resposta",

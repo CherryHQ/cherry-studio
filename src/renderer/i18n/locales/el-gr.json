@@ -4652,6 +4652,7 @@
   "settings.about.updateError": "Σφάλμα κατά την ενημέρωση",
   "settings.about.updateNotAvailable": "Το λογισμικό σας είναι ήδη στην πιο πρόσφατη έκδοση",
   "settings.about.updateNotPublished": "Δεν υπάρχει ακόμα δημοσιευμένη ενημέρωση. Δοκιμάστε ξανά αργότερα.",
+  "settings.about.updateSettings": "Ρυθμίσεις ενημερώσεων",
   "settings.about.website.button": "Προβολή",
   "settings.about.website.title": "Ιστοσελίδα",
   "settings.agent.language.combo_label": "Προεπιλογή γλώσσας απαντήσεων",
