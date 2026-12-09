@@ -477,7 +477,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     })
     const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
     try {
-      // A noisy 2400 px PNG, the kind of screenshot an MCP tool returns: far above 1568 px and 1.5 MiB.
+      // A noisy 2400 px PNG, the kind of screenshot an MCP tool returns: above 2000 px and 1.5 MiB.
       const png = await sharp({
         create: {
           width: 2400,

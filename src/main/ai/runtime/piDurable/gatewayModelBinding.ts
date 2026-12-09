@@ -32,10 +32,11 @@ import {
 const OBJECT_TRANSPORT_API_KEY = 'cherry-object-transport'
 
 /**
- * Size that tool images (`read`, MCP, code mode) are fitted to before they enter the transcript. Every
- * later turn replays them, so pi's 2000 px / 4.5 MiB default fills a 32 MiB gateway body in about seven reads.
+ * Size that tool images (`read`, MCP, code mode) are fitted to before they enter the transcript. Every later
+ * turn replays them, so pi's 4.5 MiB default fills a 32 MiB gateway body in about seven reads. Edges stay at
+ * the 2000 px MCP clamp: computer-use clicks use screenshot pixels, so a smaller edge would shift them.
  */
-export const PI_TOOL_IMAGE_RESIZE = { maxWidth: 1568, maxHeight: 1568, maxBytes: 1.5 * 1024 * 1024 } as const
+export const PI_TOOL_IMAGE_RESIZE = { maxWidth: 2000, maxHeight: 2000, maxBytes: 1.5 * 1024 * 1024 } as const
 
 /** Native Pi protocols target Cherry's internal gateway; Cherry retains provider credentials and billing. */
 export async function createPiGatewayModelBinding(

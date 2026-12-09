@@ -10,22 +10,17 @@ import type { CherryUIMessage } from '@shared/data/types/message'
 
 const MiB = 1024 * 1024
 
-export interface ImageHistoryBudget {
-  /** Inline image bytes above which older images are omitted. */
-  high: number
-  /** Inline image bytes the request is brought down to (at most). */
-  target: number
-  /** Omitted bytes are rounded up to this step so the cut point, and the cached prefix, rarely moves. */
-  step: number
-}
-
-/** Leaves room under a 32 MiB request body for text history, tool schemas, and JSON framing. */
-export const AGENT_IMAGE_HISTORY_BUDGET: ImageHistoryBudget = { high: 20 * MiB, target: 12 * MiB, step: 4 * MiB }
+/**
+ * Inline image bytes above which older images are omitted (`high`), the most that remain afterwards
+ * (`target`), and the step omitted bytes are rounded up to so the cut point, and the cached prefix,
+ * rarely moves. Leaves room under a 32 MiB request body for text history, tool schemas, and JSON framing.
+ */
+export const AGENT_IMAGE_HISTORY_BUDGET = { high: 20 * MiB, target: 12 * MiB, step: 4 * MiB } as const
 
 export const OMITTED_HISTORY_IMAGE_TEXT =
-  '[image omitted from this request to stay under the request size limit; read the file again if you still need it]'
+  '[image omitted from this request to stay under the request size limit; if you still need it, re-read its source or ask the user to share it again]'
 
-export interface ImageHistoryBudgetResult {
+interface ImageHistoryBudgetResult {
   messages: CherryUIMessage[]
   omittedCount: number
   /** Wire bytes (data URL length) removed from the request. */
@@ -40,14 +35,12 @@ function inlineImageBytes(part: CherryUIMessage['parts'][number]): number {
 
 /**
  * Replace the oldest inline images with a text placeholder when the request's inline image
- * bytes exceed `budget.high`, bringing them to at most `budget.target`. Images in the last user
+ * bytes exceed `AGENT_IMAGE_HISTORY_BUDGET.high`, bringing them to at most its `target`. Images in the last user
  * message (the newest tool result or the current attachments) are always kept. Returns the input
  * array unchanged when nothing is omitted.
  */
-export function pruneHistoryImages(
-  messages: CherryUIMessage[],
-  budget: ImageHistoryBudget = AGENT_IMAGE_HISTORY_BUDGET
-): ImageHistoryBudgetResult {
+export function pruneHistoryImages(messages: CherryUIMessage[]): ImageHistoryBudgetResult {
+  const budget = AGENT_IMAGE_HISTORY_BUDGET
   let total = 0
   for (const message of messages) for (const part of message.parts) total += inlineImageBytes(part)
   if (total <= budget.high) return { messages, omittedCount: 0, omittedBytes: 0 }

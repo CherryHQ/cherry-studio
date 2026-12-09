@@ -232,6 +232,7 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     callOverrides,
     adapterOptions,
     internal,
+    continuationAppended: continuedMessages !== positionedMessages,
     modelString: request.modelString
   }
 }

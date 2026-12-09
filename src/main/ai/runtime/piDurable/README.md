@@ -35,7 +35,7 @@ and after loading. `automation` stays offered upfront, and nested calls still pa
 read-only annotation; other MCP operations use native unsafe replay semantics.
 
 Every later turn replays tool images, so their size is bounded twice. The gateway binding registers each model with
-`inputLimits.images.resize` (`PI_TOOL_IMAGE_RESIZE`: 1568 px per side, 1.5 MiB of base64). `read` and the native
+`inputLimits.images.resize` (`PI_TOOL_IMAGE_RESIZE`: 1.5 MiB of base64, edges kept at 2000 px so computer-use screenshot coordinates hold). `read` and the native
 `fit-images` extension, which `durableDesktop.ts` installs for MCP and codemode images, fit images to it before they
 enter the transcript. The gateway then omits the oldest replayed images from a request once they exceed its image budget
 (`apiGateway/utils/imageHistoryBudget.ts`); the transcript itself keeps them.

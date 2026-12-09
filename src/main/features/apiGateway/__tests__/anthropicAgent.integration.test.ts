@@ -11,6 +11,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { tempDir } from '@test-helpers/piGateway'
 import { createTestBehavior } from '@test-helpers/piTestSupport'
 import { eq } from 'drizzle-orm'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -34,6 +35,7 @@ import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
+import { OMITTED_HISTORY_IMAGE_TEXT } from '../utils/imageHistoryBudget'
 
 const mocks = vi.hoisted(() => ({
   internal: true,
@@ -1112,6 +1114,76 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     })
 
     expect(sentBody.system).toMatchObject([{ type: 'text', text: `${billingBlock.text}\n\n${promptBlock.text}` }])
+  })
+
+  it.each([
+    { internal: true, keptImages: 2 },
+    { internal: false, keptImages: 5 }
+  ])('bounds replayed tool images only for internal Agent requests (internal: $internal)', async (scenario) => {
+    mocks.internal = scenario.internal
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'wire::vision-model',
+        providerId: 'wire',
+        modelId: 'vision-model',
+        name: 'vision-model',
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION],
+        supportsStreaming: true,
+        isEnabled: true,
+        orderKey: 'a1',
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+      })
+      .run()
+    type SentBlock = { type: string; text?: string; content?: SentBlock[]; source?: { data: string } }
+    let sent: Array<{ content: string | SentBlock[] }> = []
+    mocks.transport.mockImplementation(async (_url, init) => {
+      sent = JSON.parse(String(init?.body)).messages
+      return anthropicResponse(false)
+    })
+    // Five decodable ~4.6 MiB screenshots (pi `read` caps at 4.5 MiB): about 23 MiB of base64, over the 20 MiB budget.
+    const png = await sharp({
+      create: {
+        width: 1200,
+        height: 1000,
+        channels: 3,
+        background: '#000',
+        noise: { type: 'gaussian', mean: 128, sigma: 80 }
+      }
+    })
+      .png()
+      .toBuffer()
+    const data = png.toString('base64')
+    expect(data.length * 5).toBeGreaterThan(20 * 1024 * 1024)
+    const history: MessageParam[] = [{ role: 'user', content: 'Inspect the screenshots' }]
+    for (let index = 0; index < 5; index++) {
+      const id = `read-${index}`
+      history.push(
+        { role: 'assistant', content: [{ type: 'tool_use', id, name: 'echo', input: { value: index } }] },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: id,
+              content: [
+                {
+                  type: 'image',
+                  source: { type: 'base64', media_type: 'image/png', data }
+                }
+              ]
+            }
+          ]
+        }
+      )
+    }
+
+    await request(history, false, { model: 'wire:vision-model', thinking: { type: 'disabled' } })
+
+    const blocks = sent.flatMap((message) => (typeof message.content === 'string' ? [] : message.content))
+    const nested = blocks.flatMap((block) => [block, ...(block.content ?? [])])
+    expect(nested.filter((block) => block.type === 'image')).toHaveLength(scenario.keptImages)
+    expect(nested.filter((block) => block.text === OMITTED_HISTORY_IMAGE_TEXT)).toHaveLength(5 - scenario.keptImages)
   })
 
   it('breaks bound tool pinning when a new visible user message is merged into the tool_result message', async () => {

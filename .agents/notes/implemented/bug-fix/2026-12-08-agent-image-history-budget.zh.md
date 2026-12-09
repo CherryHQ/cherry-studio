@@ -13,7 +13,7 @@ Agent 会话中返回图片的工具结果（pi-durable 的 `read`、Codex 的 `
 - `src/main/features/apiGateway/utils/imageHistoryBudget.ts` 按线上长度统计内联 `data:` 图片。总量超过 20 MiB 时，从最老的图片开始替换为文本占位，直到剩余不超过 12 MiB。每张工具结果图片前的锚点文本保留，模型仍能知道被省略的图片来自哪次调用。最后一条 user 消息里的图片（最新的工具结果或本轮附件）永远不会被省略。
 - 需要省略的字节数按 4 MiB 向上取整。历史增长时，只有总量跨过一个步长，分界点才会后移，所以大多数轮次的 prompt 缓存前缀都能保留。
 - `prepareGatewayMessage` 只对内部请求（`isInternalRequest`）应用这个预算。修改的只是本次请求的副本，保存的 transcript 和 UI 中的图片全部保留。外部 API 客户端的请求原样透传。
-- pi 注册网关模型时设置 `inputLimits.images.resize`：单边 1568 px、1.5 MiB（`PI_TOOL_IMAGE_RESIZE`）。`durableDesktop.ts` 安装原生的 `fit-images` 扩展，让 MCP 和 codemode 的图片与 `read` 一样按这个上限压缩。这样在开始省略之前，同样的预算能容纳约 3 倍数量的图片。
+- pi 注册网关模型时设置 `inputLimits.images.resize`：每张图 base64 不超过 1.5 MiB（`PI_TOOL_IMAGE_RESIZE`）。边长仍为 2000 px，与 MCP 的上限一致：computer use 的点击坐标以截图像素为准，缩小边长会让点击偏移。`durableDesktop.ts` 安装原生的 `fit-images` 扩展，让 MCP 和 codemode 的图片与 `read` 一样按这个上限压缩。这样在开始省略之前，同样的预算能容纳约 3 倍数量的图片。
 
 ## Alternatives considered
 
@@ -24,11 +24,12 @@ Agent 会话中返回图片的工具结果（pi-durable 的 `read`、Codex 的 `
 
 ## Consequences
 
-一旦超出预算，模型看到的是占位文本而不是最老的图片，仍需要时得重新读取文件。Claude Code 会在自己的 CLI 内部拦下超过 32 MB 的请求，请求到不了网关（#22524），所以这个预算对那种情况无效。除 Cherry Cloud 32 MiB 请求体上限以外的上游限制没有按提供商单独建模，固定预算在这个上限下预留了余量。
+一旦超出预算，模型看到的是占位文本而不是最老的图片，仍需要时得重新读取来源，或请用户再发一次。Claude Code 会在自己的 CLI 内部拦下超过 32 MB 的请求，请求到不了网关（#22524），所以这个预算对那种情况无效。除 Cherry Cloud 32 MiB 请求体上限以外的上游限制没有按提供商单独建模，固定预算在这个上限下预留了余量。
 
 ## Verification
 
 - 回归：`pnpm test:main src/main/features/apiGateway/utils/__tests__/imageHistoryBudget.test.ts`，5 个测试通过。故障注入：把函数改成空操作（即修复前的行为）时，超限测试和步长测试失败；去掉当前轮保护时，当前轮测试失败；去掉步长取整时，缓存前缀测试失败。
 - 回归：`pnpm test:main src/main/ai/runtime/piDurable/gatewayModelBinding.test.ts`，注册的模型经 pi 的 `imageLimits` 解析为 `PI_TOOL_IMAGE_RESIZE`。去掉 `inputLimits` 时测试失败。
-- 回归：`durableDesktop.test.ts` 把一张 MCP 工具返回的 2400 px PNG 交给已安装的 `afterTool` hook，输出图片不超过 1568 px 和 1.5 MiB。不安装 `fit-images` 时测试失败，图片仍是 2400 px。
+- 回归：`durableDesktop.test.ts` 把一张 MCP 工具返回的 2400 px PNG 交给已安装的 `afterTool` hook，输出图片不超过 2000 px 和 1.5 MiB。不安装 `fit-images` 时测试失败，图片仍是 2400 px。
+- 回归：`anthropicAgent.integration.test.ts` 通过 `processMessage` 向一个记录请求体的 Anthropic 上游发送 5 张可解码的约 4.6 MiB 工具图片。内部请求保留 2 张图、3 条占位文本；外部请求 5 张全部保留。
 - 调用方：`gatewayModelBinding`、`durableDesktop`、`durableMcp`、内部 Anthropic Agent 网关集成测试、`objectStream.startup`、`agentContinuation.serialization` 测试均通过。
