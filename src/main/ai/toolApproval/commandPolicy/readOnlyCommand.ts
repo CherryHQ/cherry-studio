@@ -156,6 +156,9 @@ const GIT_BRANCH_WRITE_OPTIONS = new Set([
 
 const GIT_GREP_PAGER_OPTION = '--open-files-in-pager'
 
+// rg runs `--pre` on every searched file and `--hostname-bin` once at startup, even with no match.
+const RG_EXEC_OPTIONS = ['--pre', '--hostname-bin']
+
 const SAFE_FD_DUP = /^[012]?>&[012]-?$/
 const OUTPUT_TO_NULL_OPERATOR = /^(?:[012]?>>?\|?|&>>?)$/
 const SAFE_ENV_ASSIGNMENT = /^(?:LC_[A-Z_]+|LANG|TZ|NO_COLOR|CLICOLOR|TERM|COLUMNS)=/
@@ -247,7 +250,9 @@ function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandD
 
   const args = rawArgs(command)
   if (name === 'git') return isReadOnlyGitCommand(command)
-  if (name === 'rg') return !args.some((arg) => arg === '--pre' || arg.startsWith('--pre='))
+  if (name === 'rg') {
+    return !args.some((arg) => RG_EXEC_OPTIONS.some((option) => arg === option || arg.startsWith(`${option}=`)))
+  }
   if (name === 'date') return args.length === 0
   if (name === 'uniq') return args.length <= 1 && args.every((arg) => SIMPLE_INPUT_PATH.test(arg))
   if (name === 'sort') return args.every((arg) => SIMPLE_INPUT_PATH.test(arg))
