@@ -18,8 +18,8 @@ it('offers editing on earlier user messages and disables it while the session is
         topic: { id: 'agent-session:source', assistantId: 'agent-1', name: 'Source', messages: [] } as unknown as Topic,
         messages,
         historyActions: {
-          'user-a': { fork: 'not_turn_boundary', edit: null },
-          'user-b': { fork: 'not_turn_boundary', edit: null }
+          'user-a': { fork: 'not_turn_boundary', edit: null, delete: null },
+          'user-b': { fork: 'not_turn_boundary', edit: null, delete: null }
         },
         partsByMessageId: {},
         isLoading: false,
@@ -46,7 +46,7 @@ it('does not offer edit without Main checkpoint approval, including unsupported 
       isLoading: false,
       messageNavigation: 'anchor',
       startEditing: async () => {},
-      historyActions: { user: { fork: 'unsupported_checkpoint', edit: 'checkpoint_unsupported' } }
+      historyActions: { user: { fork: 'unsupported_checkpoint', edit: 'checkpoint_unsupported', delete: null } }
     })
   )
   expect(result.current.actions.canEditMessage!(result.current.state.messages[0])).toBe(false)

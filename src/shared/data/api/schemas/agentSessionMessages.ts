@@ -5,6 +5,7 @@
 import * as z from 'zod'
 
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
+import { agentSessionDeleteFailureReasons } from '@shared/ai/agentSessionDelete'
 import { AgentSessionDeliverySchema } from '@shared/ai/agentSessionDelivery'
 import { agentSessionEditFailureReasons } from '@shared/ai/agentSessionEdit'
 import { AGENT_SESSION_FORK_FAILURE_REASONS } from '@shared/ai/agentSessionFork'
@@ -60,7 +61,9 @@ const AgentSessionMessageBaseSchema = z.strictObject({
 const AgentSessionHistoryActionsSchema = z.strictObject({
   /** Main permits the action with null; otherwise the value explains why it is unavailable. */
   fork: z.enum(AGENT_SESSION_FORK_FAILURE_REASONS).nullable(),
-  edit: z.enum(agentSessionEditFailureReasons).nullable()
+  edit: z.enum(agentSessionEditFailureReasons).nullable(),
+  /** Main permits single/bulk deletion with null; otherwise the row stays to avoid false retry fixes. */
+  delete: z.enum(agentSessionDeleteFailureReasons).nullable()
 })
 export type AgentSessionHistoryActions = z.infer<typeof AgentSessionHistoryActionsSchema>
 

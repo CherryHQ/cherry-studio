@@ -187,6 +187,46 @@ describe('AgentSessionMessageService', () => {
     // The product row stays so the UI does not present deletion as a successful retry fix;
     // fork-from-before remains the verified clean recovery path.
     expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).id).toBe(ASSISTANT_MESSAGE_ID)
+    // Main eligibility mirrors the guard so the renderer never offers Delete for the bound reply.
+    expect(
+      agentSessionMessageService.readDeleteFailures(SESSION_ID, [ASSISTANT_MESSAGE_ID]).get(ASSISTANT_MESSAGE_ID)
+    ).toBe('native_input_binding')
+    expect(agentSessionMessageService.readDeleteFailures(SESSION_ID, [USER_MESSAGE_ID]).get(USER_MESSAGE_ID)).toBe(
+      'native_input_binding'
+    )
+  })
+
+  it('allows deletion after a detached native archive is marked reclaimable so the reply stays out of the replacement reference prompt', () => {
+    const user = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'poisoned' }] }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: user.id,
+      message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+    })
+    const context = prepareClaudeBranch(SESSION_ID, '/test/context', 'native-thread')
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ inputContextId: context.id })
+      .where(eq(agentSessionMessageTable.id, USER_MESSAGE_ID))
+      .run()
+    expect(
+      agentSessionMessageService.readDeleteFailures(SESSION_ID, [ASSISTANT_MESSAGE_ID]).get(ASSISTANT_MESSAGE_ID)
+    ).toBe('native_input_binding')
+    agentSessionContextService.detachBranchTx(dbh.db, context.id)
+    expect(
+      agentSessionMessageService.readDeleteFailures(SESSION_ID, [ASSISTANT_MESSAGE_ID]).get(ASSISTANT_MESSAGE_ID)
+    ).toBeNull()
+    expect(agentSessionMessageService.readDeleteFailures(SESSION_ID, [USER_MESSAGE_ID]).get(USER_MESSAGE_ID)).toBeNull()
+    agentSessionMessageService.deleteSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)
+    expect(() => agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)).toThrow()
   })
 
   it('stores the latest cumulative native-session snapshot without changing message content, activity or invocation costs', async () => {

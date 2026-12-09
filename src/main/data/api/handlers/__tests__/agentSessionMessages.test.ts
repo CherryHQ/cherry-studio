@@ -65,7 +65,7 @@ describe('Agent session message reads', () => {
     if (!('items' in page)) throw new Error('Expected a message page')
     expect(page.items).toEqual([compact])
     expect(compact.siblings).toEqual(expect.arrayContaining([reply.id, sibling.id]))
-    expect(compact.historyActions).toEqual({ fork: 'unsupported_checkpoint', edit: 'invalid_target' })
+    expect(compact.historyActions).toEqual({ fork: 'unsupported_checkpoint', edit: 'invalid_target', delete: null })
     const part = compact.data.parts?.[0]
     expect(part?.type === 'dynamic-tool' && isDeferredToolOutput(part.output)).toBe(true)
     await expect(detail.GET({ params })).resolves.toMatchObject({ data: { parts: [{ output }] } })
