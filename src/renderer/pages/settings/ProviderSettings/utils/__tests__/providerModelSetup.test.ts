@@ -52,22 +52,26 @@ describe('getProviderSetupErrorDetails', () => {
   it.each([
     ['Access denied for sk-existing', 'HTTP 403: Access denied for ••••'],
     ['HTTP 403: Access denied', 'HTTP 403: Access denied'],
+    ['HTTP 401: Upstream unauthorized', 'HTTP 403: HTTP 401: Upstream unauthorized', 'error.diagnosis.auth'],
     ['', 'HTTP 403']
-  ])('formats a structured HTTP 403 with message %j', (message, expectedSummary) => {
-    const error = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, {
-      name: 'AI_APICallError',
-      message,
-      stack: null,
-      statusCode: 403,
-      responseBody: null,
-      data: null
-    })
+  ])(
+    'formats a structured HTTP 403 with message %j',
+    (message, expectedSummary, i18nKey = 'error.diagnosis.permission') => {
+      const error = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, {
+        name: 'AI_APICallError',
+        message,
+        stack: null,
+        statusCode: 403,
+        responseBody: null,
+        data: null
+      })
 
-    expect(getProviderSetupErrorDetails(error, ['sk-existing'])).toMatchObject({
-      i18nKey: 'error.diagnosis.permission',
-      summary: expectedSummary
-    })
-  })
+      expect(getProviderSetupErrorDetails(error, ['sk-existing'])).toMatchObject({
+        i18nKey,
+        summary: expectedSummary
+      })
+    }
+  )
 
   it('preserves the masked summary for a plain error without a structured status', () => {
     const error = new Error('Request rejected for sk-existing')

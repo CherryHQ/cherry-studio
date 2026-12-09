@@ -75,7 +75,7 @@ export function getProviderSetupErrorDetails(error: unknown, secrets: Iterable<s
     statusCode === undefined
       ? healthCheckErrorToDisplayString(serializedError)
       : providerErrorText(serializedError).trim()
-  if (statusCode !== undefined && !/^HTTP \d{3}\b/i.test(summary)) {
+  if (statusCode !== undefined && /^HTTP (\d{3})\b/i.exec(summary)?.[1] !== String(statusCode)) {
     summary = summary ? `HTTP ${statusCode}: ${summary}` : `HTTP ${statusCode}`
   }
   for (const secret of secrets) {
