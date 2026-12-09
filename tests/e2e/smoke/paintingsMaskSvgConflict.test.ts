@@ -2,7 +2,10 @@ import { writeFile } from 'node:fs/promises'
 
 import sharp from 'sharp'
 
+import de from '../../../src/renderer/i18n/locales/de-de.json'
 import en from '../../../src/renderer/i18n/locales/en-us.json'
+import ru from '../../../src/renderer/i18n/locales/ru-ru.json'
+import zh from '../../../src/renderer/i18n/locales/zh-cn.json'
 import { uiSelector } from '../../../src/renderer/utils/uiContract'
 import type { AbsoluteFilePath } from '../../../src/shared/types/file'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
@@ -20,6 +23,7 @@ test('blocks Send for a mask with Layered SVG and restores it with Auto', async 
   ).toBeVisible({ timeout: 60000 })
   await page.evaluate(async (privacyVersion) => {
     await window.api.preference.set('app.language', 'en-US')
+    await window.api.preference.set('chat.input.send_message_shortcut', ['Enter'])
     await window.api.preference.set('app.onboarding.provider_setup.status', 'skipped')
     await window.api.preference.set('app.privacy.policy_version', privacyVersion)
   }, LATEST_PRIVACY_POLICY_VERSION)
@@ -128,6 +132,44 @@ test('blocks Send for a mask with Layered SVG and restores it with Auto', async 
   const settings = view.getByRole('button', { name: new RegExp(`^${labels.settings}:`) })
   const outputFormat = page.getByRole('combobox', { name: labels.outputFormat })
 
+  async function selectFormat(catalog: typeof en, option: string) {
+    const trigger = view.getByRole('button', { name: new RegExp(`^${catalog['common.settings']}:`) })
+    const format = page.getByRole('combobox', { name: catalog['paintings.ppio.output_format'] })
+    await trigger.click()
+    await format.click()
+    await page.getByRole('option', { name: option, exact: true }).click()
+    await expect(format).toHaveText(option)
+    await trigger.click()
+  }
+
+  async function probeToast(catalog: typeof en, recovery: string, screenshot: string) {
+    const message = catalog['paintings.mask.svg_conflict']
+    const alert = page.getByRole('alert').filter({ hasText: message })
+    const title = alert.getByTitle(message, { exact: true })
+    await expect(title).toBeVisible()
+    const text = await title.innerText()
+    const geometry = await title.evaluate((el) => {
+      const { textOverflow, whiteSpace } = window.getComputedStyle(el)
+      return {
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        titleHeight: el.getBoundingClientRect().height,
+        cardWidth: el.closest('[role="alert"]')!.getBoundingClientRect().width,
+        textOverflow,
+        whiteSpace
+      }
+    })
+    expect(text).toBe(message)
+    expect(text).toContain(recovery)
+    expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth)
+    expect(geometry.textOverflow).not.toBe('ellipsis')
+    expect(geometry.whiteSpace).not.toBe('nowrap')
+    const path = testInfo.outputPath(screenshot)
+    await page.screenshot({ path })
+    await testInfo.attach(screenshot, { path, contentType: 'image/png' })
+    return { text, ...geometry }
+  }
+
   await settings.click()
   await expect(outputFormat).toHaveText(labels.auto)
   await settings.click()
@@ -138,11 +180,7 @@ test('blocks Send for a mask with Layered SVG and restores it with Auto', async 
   await page.screenshot({ path: autoPath })
   await testInfo.attach('01-auto-with-mask-send-enabled.png', { path: autoPath, contentType: 'image/png' })
 
-  await settings.click()
-  await outputFormat.click()
-  await page.getByRole('option', { name: labels.svg, exact: true }).click()
-  await expect(outputFormat).toHaveText(labels.svg)
-  await settings.click()
+  await selectFormat(en, labels.svg)
   await expect(send).toHaveAttribute('aria-disabled', 'true')
   const svgWithMask = await send.getAttribute('aria-disabled')
   const svgPath = testInfo.outputPath('02-svg-with-mask-send-disabled.png')
@@ -153,17 +191,14 @@ test('blocks Send for a mask with Layered SVG and restores it with Auto', async 
   const alert = page.getByRole('alert').filter({ hasText: labels.conflict })
   await expect(alert).toBeVisible()
   await expect(alert).toHaveText(labels.conflict)
-  const toastText = await alert.innerText()
-  const toastPath = testInfo.outputPath('03-blocked-toast.png')
-  await page.screenshot({ path: toastPath })
-  await testInfo.attach('03-blocked-toast.png', { path: toastPath, contentType: 'image/png' })
+  const englishToast = await probeToast(en, labels.auto, '03-blocked-toast.png')
+  expect(englishToast.titleHeight).toBeLessThanOrEqual(30)
+  expect(Math.abs(englishToast.cardWidth - 420)).toBeLessThanOrEqual(2)
   await expect(pause).toHaveCount(0)
+  await alert.getByRole('button', { name: en['common.close'], exact: true }).click()
+  await expect(alert).toBeHidden()
 
-  await settings.click()
-  await outputFormat.click()
-  await page.getByRole('option', { name: labels.auto, exact: true }).click()
-  await expect(outputFormat).toHaveText(labels.auto)
-  await settings.click()
+  await selectFormat(en, labels.auto)
   await expect(maskActive).toBeVisible()
   await expect(send).not.toHaveAttribute('aria-disabled', 'true')
   const recoveredAuto = await send.getAttribute('aria-disabled')
@@ -176,8 +211,48 @@ test('blocks Send for a mask with Layered SVG and restores it with Auto', async 
   await expect(uiLocator(view, 'paintings.artboard')).toBeVisible()
   await expect(uiLocator(view, 'paintings.artboard.artboard-viewer').locator('img')).toHaveCount(0)
 
+  await selectFormat(en, labels.svg)
+  const editor = view.locator(
+    'textarea[data-ui~="part:composer-input"], [data-ui~="part:composer-input"] [contenteditable="true"]'
+  )
+  const localizedToasts: (Awaited<ReturnType<typeof probeToast>> & { locale: string; attempt: number })[] = []
+  for (const { locale, catalog, recovery, attempts } of [
+    { locale: 'ru-RU', catalog: ru, recovery: `«${ru['paintings.output_format_options.auto']}»`, attempts: 2 },
+    { locale: 'de-DE', catalog: de, recovery: de['paintings.output_format_options.auto'], attempts: 1 },
+    { locale: 'zh-CN', catalog: zh, recovery: zh['paintings.output_format_options.auto'], attempts: 1 }
+  ] as const) {
+    await page.evaluate((language) => window.api.preference.set('app.language', language), locale)
+    await expect(view.getByRole('button', { name: new RegExp(`^${catalog['common.settings']}:`) })).toBeVisible()
+    await expect(send).toHaveAttribute('aria-disabled', 'true')
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      await editor.press('Enter')
+      const probe = await probeToast(catalog, recovery, `${locale}-enter-${attempt}.png`)
+      localizedToasts.push({ locale, attempt, ...probe })
+      if (locale === 'zh-CN') {
+        expect(probe.titleHeight).toBeLessThanOrEqual(30)
+        expect(Math.abs(probe.cardWidth - englishToast.cardWidth)).toBeLessThanOrEqual(2)
+      }
+      const localizedAlert = page.getByRole('alert').filter({ hasText: catalog['paintings.mask.svg_conflict'] })
+      await localizedAlert.getByRole('button', { name: catalog['common.close'], exact: true }).click()
+      await expect(localizedAlert).toBeHidden()
+    }
+  }
+
+  await selectFormat(zh, zh['paintings.output_format_options.auto'])
+  await expect(view.getByLabel(zh['paintings.mask.active']).first()).toBeVisible()
+  await expect(send).not.toHaveAttribute('aria-disabled', 'true')
+  const recoveredAutoZh = await send.getAttribute('aria-disabled')
+  await expect(pause).toHaveCount(0)
+
   const probePath = testInfo.outputPath('probe.json')
-  const probe = { seeded, ariaDisabled: { autoWithMask, svgWithMask, recoveredAuto }, toastText, labels }
+  const probe = {
+    seeded,
+    ariaDisabled: { autoWithMask, svgWithMask, recoveredAuto, recoveredAutoZh },
+    toastText: englishToast.text,
+    englishToast,
+    localizedToasts,
+    labels
+  }
   await writeFile(probePath, JSON.stringify(probe, null, 2))
   await testInfo.attach('probe.json', { path: probePath, contentType: 'application/json' })
 })
