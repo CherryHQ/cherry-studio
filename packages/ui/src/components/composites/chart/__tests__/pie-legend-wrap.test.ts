@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest'
+
+import { buildPieChart } from '../charts/build-pie-chart'
+import type { ChartTheme } from '../use-chart-theme'
+
+const theme: ChartTheme = {
+  background: '#ffffff',
+  border: '#dddddd',
+  colors: ['#111111', '#222222'],
+  foregroundTertiary: '#999999',
+  muted: '#eeeeee',
+  mutedForeground: '#666666',
+  popover: '#ffffff',
+  popoverForeground: '#000000'
+}
+
+const data = [
+  { name: 'International space station collaborative research funding', value: 980 },
+  { name: 'Renewable energy infrastructure development program', value: 420 }
+]
+
+describe('buildPieChart legend text wrapping', () => {
+  it('wraps long category names instead of clipping them on legend pages (#26923, #26900)', () => {
+    const option = buildPieChart({ data }, false, theme)
+    const legend = option.legend as { textStyle?: { width?: number; overflow?: string } }
+    expect(legend.textStyle?.width).toBe(240)
+    expect(legend.textStyle?.overflow).toBe('break')
+  })
+
+  it('wraps long category names for timeline pies too (#26923, #26900)', () => {
+    const option = buildPieChart(
+      {
+        data,
+        timeline: {
+          currentIndex: 1,
+          frames: [
+            { label: '2024', data },
+            { label: '2025', data }
+          ]
+        }
+      },
+      false,
+      theme
+    )
+    const baseOption = option.baseOption as { legend?: { textStyle?: { width?: number; overflow?: string } } }
+    expect(baseOption.legend?.textStyle?.width).toBe(240)
+    expect(baseOption.legend?.textStyle?.overflow).toBe('break')
+  })
+})
