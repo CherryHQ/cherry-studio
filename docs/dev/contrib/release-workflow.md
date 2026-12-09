@@ -22,6 +22,8 @@ sources:
   - scripts/release/check-backport-guardrails.js
   - scripts/release/validate-backport-adaptation.js
   - .agents/skills/prepare-release/SKILL.md
+  - .agents/skills/gh-pr-review/references/pr-review.md
+  - .github/pull_request_template.md
   - scripts/release/js-bundle.js
   - scripts/release/js-bundle-cache.js
   - scripts/release/release-metadata.js
@@ -45,7 +47,7 @@ The release branch is the source of every installer and release asset. `main` re
 | Dispatch | Successful `release/v<X>.<Y>` push **CI** | **Auto Release Build** | Skips in `Accumulating` state; dispatches one exact-head build in `Releasing` state |
 | Build | `release/v<X>.<Y>` | **Release** | Creates or moves the draft tag, uploads artifacts, and composes the release body |
 | Backport | Merged `main` PR (Milestone or `hotfix:`) | **Backport Release Fixes** | Deterministic apply on clean patches; read-only Agent adapts conflicts into Draft PRs |
-| Review | `main` and `release/v<X>.<Y>` PRs | **Claude** | Runs semantic Out-of-Scope (Diff-to-PR-Description) and code-review verification |
+| Review | `main` and `release/v<X>.<Y>` PRs | `/gh-pr-review` | Runs semantic Out-of-Scope (`[B9]` Diff-to-PR-Description) and code-review verification |
 | Approve and publish | Successful exact-head all-platform build | **Release** | Waits for `release` Environment approval, revalidates hotfixes and Milestone backports, and publishes |
 | Mirror packages | Published GitHub Release | **Release** | Uploads the recorded COS assets to GitCode |
 | Synchronize | Published GitHub Release | **Post Release** | Applies structured metadata updates to `main`, opens `release-sync/v<version>`, and closes Milestone |
@@ -198,13 +200,13 @@ All fixes still land on `main` first:
 **Backport Release Fixes** runs in two isolated jobs under the `release-state` write lock:
 
 - **`prepare-backport` (`contents: read`)**: Runs deterministic `backport-patch.js` (`git apply --3way`). On clean patches it skips LLM execution, applies any `Releasing`-state bilingual `release-note` fence deterministically, and checks guardrails. On `git apply --3way` conflicts it invokes a bounded read-only Claude Agent to adapt conflicts minimally with scoped `vitest`/`oxlint` verification and record source deviations.
-- **`backport` (`contents: write`)**: Enforces deterministic hard guardrails (blocks `main` merges, `migrations/sqlite-drizzle/**` and `src/main/data/db/schemas/**` changes, and unauthorized metadata/control-plane edits), creates the GitHub-verified DCO commit, and opens the backport PR (ready for review on clean applies so **Claude** PR Review runs Out-of-Scope checks immediately, or **Draft** when conflict-adapted).
+- **`backport` (`contents: write`)**: Enforces deterministic hard guardrails (blocks `main` merges, `migrations/sqlite-drizzle/**` and `src/main/data/db/schemas/**` changes, and unauthorized metadata/control-plane edits), creates the GitHub-verified DCO commit, and opens the backport PR (ready for review on clean applies so `/gh-pr-review` and maintainers can run Out-of-Scope and code review immediately, or **Draft** when conflict-adapted).
 
 Track the source pull request by its release-line labels:
 
 | Label | Meaning | Operator action |
 | --- | --- | --- |
-| `backport/v<X>.<Y>` | A backport pull request is open | Review the backport PR (including PR Review Out-of-Scope checks) and wait for CI (`release-guardrails`) |
+| `backport/v<X>.<Y>` | A backport pull request is open | Review the backport PR (including `/gh-pr-review` Out-of-Scope checks) and wait for CI (`release-guardrails`) |
 | `backported/v<X>.<Y>` | The backport pull request was merged, or the fix was already present | In `Releasing` state, wait for CI and the automatic rebuild; in `Accumulating` state, continue collecting fixes until **Pre Release** |
 | `backport-failed/v<X>.<Y>` | Conflict adaptation, guardrail validation, or preparation failed, or the backport PR closed unmerged | Inspect the workflow diagnostics, apply explicit guardrail override if approved, or complete a manual backport PR |
 

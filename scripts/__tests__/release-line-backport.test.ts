@@ -277,25 +277,47 @@ describe('Agent backport conflict adaptation validation', () => {
     })
     expect(body).toContain('<!-- release-backport-source-pr: 123 -->')
     expect(body).toContain('Adapted import path for v2.3')
-    expect(body).toContain('claude.yml')
+    expect(body).toContain('/gh-pr-review')
   })
 })
 
 describe('updated release workflow contracts', () => {
   const workflowRoot = path.resolve(import.meta.dirname, '../../.github/workflows')
 
-  it('invokes Claude conflict-adaptation Agent only on conflict and skips LLM on clean patches', () => {
+  it('invokes Claude conflict-adaptation Agent only on conflict and enforces Out-of-Scope checks in gh-pr-review and PR template', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '../..')
     const backportWf = parse(fs.readFileSync(path.join(workflowRoot, 'backport-release-fixes.yml'), 'utf8'))
     const prepSteps = backportWf.jobs['prepare-backport'].steps
     const agentStep = prepSteps.find((s: { id?: string }) => s.id === 'agent')
     expect(agentStep).toBeDefined()
     expect(agentStep.if).toContain("steps.apply-patch.outputs.status == 'conflict'")
 
-    const claudeWf = parse(fs.readFileSync(path.join(workflowRoot, 'claude.yml'), 'utf8'))
-    const reviewStep = claudeWf.jobs['claude-review'].steps.find((s: { id?: string }) => s.id === 'claude-review')
-    expect(reviewStep.with.prompt).toContain('Out-of-Scope')
-    expect(reviewStep.with.prompt).toContain('<!-- release-backport-source-pr: N -->')
-    expect(reviewStep.with.prompt).toContain('release/v*')
+    const prTemplate = fs.readFileSync(path.join(repoRoot, '.github/pull_request_template.md'), 'utf8')
+    expect(prTemplate).toContain('Out of scope:')
+    expect(prTemplate).toContain('PR Title Lint')
+
+    const prReviewSkill = fs.readFileSync(
+      path.join(repoRoot, '.agents/skills/gh-pr-review/references/pr-review.md'),
+      'utf8'
+    )
+    expect(prReviewSkill).toContain('PR scope alignment')
+    expect(prReviewSkill).toContain('Out-of-Scope')
+    expect(prReviewSkill).toContain('<!-- release-backport-source-pr: N -->')
+    expect(prReviewSkill).toContain('release/v*')
+
+    const checklist = fs.readFileSync(
+      path.join(repoRoot, '.agents/skills/gh-pr-review/references/code-checklist.md'),
+      'utf8'
+    )
+    expect(checklist).toContain('B9. Scope Alignment')
+
+    const teamsReview = fs.readFileSync(
+      path.join(repoRoot, '.agents/skills/gh-pr-review/references/teams-review.md'),
+      'utf8'
+    )
+    expect(teamsReview).toContain('PR_TITLE')
+    expect(teamsReview).toContain('PR_BODY')
+    expect(teamsReview).toContain('[B9]')
   })
 
   it('skips Auto Release Build in Accumulating state and passes branch + tag in Releasing state', () => {

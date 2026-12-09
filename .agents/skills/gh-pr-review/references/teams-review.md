@@ -158,6 +158,10 @@ Each reviewer receives:
 - **Scope**: file list + changed line ranges for its module. Reviewers fetch
   diffs and read additional context themselves as needed — coordinator does NOT
   pass raw diff or file contents.
+- **PR context** (when invoked through `pr-review.md`): `PR_TITLE`, `PR_BODY`
+  (including `Before`/`After`, `Out of scope`, and linked issues),
+  `BASE_BRANCH`, and (for `release/v*` PRs) the referenced source PR number so
+  reviewers can check `B9. Scope Alignment` against declared intent.
 - **Checklist**: `code-checklist.md` for code, `doc-checklist.md` for doc, both
   for mixed. Include the checklist content verbatim in the reviewer prompt.
   Include `cherry-review-guidance.md` verbatim for code, mixed, architecture
@@ -204,7 +208,11 @@ Phase 3.
 
 After all reviewer agents complete, normalize every finding to its issue claim,
 current `file:line` citation and snippet, reviewer reasoning, and the minimum
-module scope or evidence needed to test it. Launch a single verifier agent in a
+module scope or evidence needed to test it. For `[B9]` scope-alignment findings,
+include `PR_TITLE`, `PR_BODY` (`Before`/`After`/`Out of scope`), and any
+`release/v*` source-PR reference as the minimum evidence so the independent
+verifier can stress-test whether the hunk is genuinely out of scope or strictly
+required by callers, types, or tests. Launch a single verifier agent in a
 fresh session with that normalized list. Do not include reviewer conversation
 history, full reports, scratch artifact files, or incidental/raw tool output;
 include a specifically identified artifact or excerpt only when it is required

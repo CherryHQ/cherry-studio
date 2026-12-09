@@ -66,7 +66,7 @@ function renderAdaptationSummary(
     '',
     `- **Patch Mode**: \`${patchMode}\``,
     `- **Verification**: ${verificationSummary || 'Deterministic git apply --3way succeeded.'}`,
-    '- **Semantic Out-of-Scope Audit**: Evaluated by PR Review (`claude.yml`).'
+    '- **Semantic Out-of-Scope Audit**: Evaluated during PR Review (`/gh-pr-review`).'
   ]
 
   if (deviationsFromSource.length > 0) {

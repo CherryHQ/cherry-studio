@@ -61,7 +61,7 @@ When contributing to Cherry Studio, please follow these guidelines:
    - Build and tag releases from this branch, never from `main`
    - Pull requests targeting `main` and `release/v*` must pass **PR Title Lint** (`@commitlint/cli` with `commitlint.config.mjs`, Conventional Commits + `kebab-case` scope, including `hotfix`)
    - Merged `main` PRs carrying an active-minor Milestone (assigned before or after merge) or a `hotfix:` title trigger `backport-release-fixes.yml`, which opens clean backports deterministically and invokes a read-only Agent only when `git apply --3way` conflicts (opening a Draft backport PR after scoped verification)
-   - Merge backport PRs only after CI (`release-guardrails` and tests) and PR review (including semantic Out-of-Scope alignment in `claude.yml`) pass; in `Releasing` state, push CI automatically rebuilds the draft release
+   - Merge backport PRs only after CI (`release-guardrails` and tests) and PR review (including semantic Out-of-Scope alignment via `/gh-pr-review`) pass; in `Releasing` state, push CI automatically rebuilds the draft release
    - Resolve any automatically reported backport or guardrail failure without merging `main` into the release branch
    - Publishing the GitHub Release closes the matching Milestone, returns the release line to `Accumulating` state, and opens a structured metadata-only sync PR on `main`
    - Follow the [Release Workflow Operations](./release-workflow.md) runbook to prepare, build, backport, publish, and synchronize a release

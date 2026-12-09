@@ -162,6 +162,20 @@ Improvements to code quality, performance, and maintainability.
 - No new Redux, Dexie, or ElectronStore dependency is introduced on `main`;
   v1 maintenance belongs on the `v1` branch
 
+### B9. Scope Alignment (Out-of-Scope)
+> Flag only — report for splitting, reverting, or documenting; do not auto-fix.
+> Applies when PR title/description or declared change intent is available (see
+> `pr-review.md` § PR scope alignment).
+- Every logical changed hunk traces to the PR title, `Before`/`After`
+  description, `Out of scope` exclusions, or linked issues (`drive-by-refactor`,
+  `undocumented-behavior-change`, `unrelated-fix`, `extra-feature`,
+  `conflict-drift`)
+- Supporting edits strictly required by callers, types, imports, or tests are
+  verified before flagging to avoid false positives
+- On `release/v*` backport PRs, compare against the referenced source PR
+  (`<!-- release-backport-source-pr: N -->`) and flag any `conflict-drift` or
+  unattributed extra change as High risk
+
 ---
 
 ## C. Conventions & Documentation

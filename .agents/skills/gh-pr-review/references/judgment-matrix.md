@@ -66,6 +66,11 @@ defines **whether to fix** a discovered issue.
   them for the user's awareness rather than auto-fixing.
 - `console.log` → `loggerService`: always worth fixing (project convention).
 - Hardcoded UI strings → i18n: always worth fixing (project convention).
+- Scope alignment (Out-of-Scope, B9): flag only — never auto-fix. Confirmed
+  localized drive-by refactors or unrelated fixes on `main` are Medium risk
+  (report options to split/revert or document); undocumented behavior changes,
+  risky unrelated refactors, or any `conflict-drift` / unattributed extra
+  changes on `release/v*` backport PRs are High risk.
 - Mandatory-doc violations (naming conventions, process architecture docs,
   data docs, plus on-demand lifecycle/IPC/window/job docs when touched):
   always worth reporting at Warning minimum; never excluded as style
