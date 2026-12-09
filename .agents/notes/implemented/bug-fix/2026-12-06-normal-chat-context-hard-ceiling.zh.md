@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-待发送提示词遵守 `max(trigger, 90% input room)` 硬上限。当估计值仍超限且 LLM 摘要无法运行或找不到边界时，turn-start 历史与 in-loop `prepareStep` 回退到非 LLM 滑动窗口，丢弃最旧轮次直到估计值符合上限。窗口仅对齐到 `user` 行，保留前置 `system` 消息与工具调用原子性，保留当前问题，且不推进持久压缩边界；单条消息超限则按原样发送，使服务方 400 仍能按 `context_length` 分类并给出清理或压缩动作。关闭上下文管理时仍按原样发送。
+待发送提示词遵守 `max(trigger, 90% input room)` 硬上限。当估计值仍超限且 LLM 摘要无法运行或找不到边界时，turn-start 历史与 in-loop `prepareStep` 回退到非 LLM 滑动窗口，丢弃最旧轮次直到估计值符合上限。窗口仅对齐到 `user` 行，保留前置 `system` 消息与工具调用原子性，保留当前问题，且不推进持久压缩边界；单条消息超限则按原样发送，使服务方 400 仍能按 `context_length` 分类并给出清理或压缩动作。回退会校验完整候选（前缀加后缀）后再发送，因此不会单独转发仍超限的最新轮次，且 in-loop 保护在摘要失败后依然有效。窗口化后的附件白名单保留完整路径的 `read_file` 句柄，同名附件幸存时句柄不变。关闭上下文管理时仍按原样发送。
 
 ## Alternatives considered
 

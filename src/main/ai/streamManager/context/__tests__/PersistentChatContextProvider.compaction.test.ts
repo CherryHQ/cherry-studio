@@ -934,6 +934,46 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     expect(mockSetCompactionSummary).not.toHaveBeenCalled()
   })
 
+  it('2h. hard-ceiling window preserves raw-path handles when the oldest same-named attachment drops out (#25897)', async () => {
+    // Three same-named attachments: full pass handles are
+    // `report.pdf`, `report.pdf (2)`, `report.pdf (3)`. The ceiling drops u1,
+    // so recomputing from the suffix alone would reassign `(2)` → base and
+    // let a reference to the second file resolve to the third.
+    const BIG = 'word '.repeat(1000)
+    const withFile = (msg: Record<string, unknown>, entryId: string) => {
+      ;(msg.data as { parts: unknown[] }).parts.push({
+        type: 'file',
+        mediaType: 'text/plain',
+        url: `file:///tmp/${entryId}.pdf`,
+        filename: 'report.pdf',
+        providerMetadata: { cherry: { fileEntryId: entryId } }
+      })
+      return msg
+    }
+    const path = [
+      withFile(fakeMsg('u1', 'user', BIG), 'fe-1'),
+      fakeMsg('a1', 'assistant', BIG),
+      withFile(fakeMsg('u2', 'user', BIG), 'fe-2'),
+      fakeMsg('a2', 'assistant', BIG),
+      withFile(fakeMsg('u3', 'user', BIG), 'fe-3')
+    ]
+    mockGetPathToNode.mockReturnValue(path)
+    compressionOn()
+    mockSummarizeModelMessages.mockRejectedValueOnce(new Error('compressor unavailable'))
+
+    const { messages, prepared } = await makeHistory('u3')
+
+    const ids = messages.map((m) => m.id)
+    expect(ids).not.toContain('u1')
+    expect(ids).toContain('u3')
+    expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+    // Survivors keep their full-pass handles, not the trimmed-suffix reassignment.
+    expect(prepared.models[0].request.retainedContext?.fileAttachments).toEqual([
+      { fileEntryId: 'fe-2', handle: 'report.pdf (2)', displayName: 'report.pdf' },
+      { fileEntryId: 'fe-3', handle: 'report.pdf (3)', displayName: 'report.pdf' }
+    ])
+  })
+
   it('3. existing marker, under budget → apply marker, no new summarization', async () => {
     // a1 has a compactionSummary → applyDeepestMarker replaces [u1,a1] with [summary(a1)].
     // Resulting effective = [summary(a1), u2, a2, u3] — well under 3200 token threshold.
