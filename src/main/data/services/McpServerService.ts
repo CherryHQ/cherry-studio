@@ -6,7 +6,7 @@
  * - Listing with optional filters (isActive, type)
  */
 
-import { and, asc, eq, inArray, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, type SQL, sql } from 'drizzle-orm'
 import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
@@ -194,23 +194,8 @@ export class McpServerService {
 
   createMany(dtos: CreateMcpServerDto[]): McpServer[] {
     const created = application.get('DbService').withWriteTx((tx) => {
-      const names = new Set<string>()
-      for (const dto of dtos) {
-        this.validateName(dto.name)
-        if (names.has(dto.name)) {
-          throw DataApiErrorFactory.conflict(`MCP server '${dto.name}' already exists`, 'McpServer')
-        }
-        names.add(dto.name)
-      }
-
-      const existing = tx
-        .select({ name: mcpServerTable.name })
-        .from(mcpServerTable)
-        .where(inArray(mcpServerTable.name, [...names]))
-        .get()
-      if (existing) {
-        throw DataApiErrorFactory.conflict(`MCP server '${existing.name}' already exists`, 'McpServer')
-      }
+      // Names are display labels, as in create() and update(): duplicates are accepted.
+      for (const dto of dtos) this.validateName(dto.name)
 
       return dtos.map(({ sortOrder, isActive, ...rest }) => {
         const [row] = tx

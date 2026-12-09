@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -18,6 +18,8 @@ import { BrowserSessionService } from '@main/features/browser'
 import type * as FileUtils from '@main/utils/file'
 
 import { GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL, SHELL_PLAN_DENIAL } from '../guardRules'
+import { createClaudeCodeQueryOptions } from '../queryOptions'
+import type * as SandboxSettings from '../sandboxSettings'
 
 const APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies()
   .filter(({ approval }) => approval !== 'auto')
@@ -69,7 +71,13 @@ const mocks = vi.hoisted(() => ({
   getTurnTrustedNotifyChannels: vi.fn(),
   rtkRewrite: vi.fn(),
   platform: { isLinux: false, isMac: false },
-  isWin: false
+  isWin: false,
+  sandboxAvailability: vi.fn()
+}))
+
+vi.mock('../sandboxSettings', async (importOriginal) => ({
+  ...(await importOriginal<typeof SandboxSettings>()),
+  checkClaudeCodeSandboxAvailability: mocks.sandboxAvailability
 }))
 
 vi.mock('electron', () => ({
@@ -333,6 +341,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     mocks.applicationGetPath.mockImplementation((key: string) => `/app/${key}`)
     mocks.platform.isLinux = false
     mocks.platform.isMac = false
+    mocks.sandboxAvailability.mockResolvedValue({ available: false, reason: 'not under test' })
     mocks.getShellEnv.mockResolvedValue({})
     mocks.refreshShellEnv.mockResolvedValue({})
     mocks.getBinaryPath.mockResolvedValue('/usr/local/bin/bun')
@@ -896,6 +905,168 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.skills).not.toContain('pdf') // shared SKILL.md name never whitelisted
     expect(settings.skills).not.toContain('pdf-legacy') // disabled skill excluded
     expect(settings.skills?.some((skill) => path.isAbsolute(skill))).toBe(false)
+  })
+
+  describe('managed skill working directories', () => {
+    let root: string
+    let workspace: string
+    let library: string
+    let mirror: string
+    let installed: string
+    let mirrored: string
+    let outside: string
+
+    beforeEach(async () => {
+      root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'claude-skill-roots-')))
+      workspace = path.join(root, 'workspace')
+      library = path.join(root, 'Skills')
+      mirror = path.join(root, 'Agents', '.claude', 'skills')
+      installed = path.join(library, 'enabled-skill')
+      mirrored = path.join(mirror, 'enabled-skill')
+      outside = path.join(root, 'outside')
+      await Promise.all(
+        [workspace, installed, mirrored, outside, path.join(library, 'disabled-skill')].map((directory) =>
+          mkdir(directory, { recursive: true })
+        )
+      )
+      await writeFile(path.join(library, 'file-not-directory'), '')
+      mocks.applicationGetPath.mockImplementation((key: string, filename?: string) => {
+        const base =
+          key === 'feature.agents.skills' ? library : key === 'feature.agents.claude.skills' ? mirror : `/app/${key}`
+        return filename ? path.join(base, filename) : base
+      })
+      mocks.listSkills.mockResolvedValue([
+        { folderName: 'enabled-skill', isEnabled: true, source: 'local' },
+        { folderName: 'enabled-skill', isEnabled: true, source: 'local' },
+        { folderName: 'disabled-skill', isEnabled: false, source: 'local' },
+        { folderName: 'missing-skill', isEnabled: true, source: 'local' },
+        { folderName: 'file-not-directory', isEnabled: true, source: 'local' },
+        { folderName: 'replaced-skill', isEnabled: true, source: 'local' },
+        { folderName: '', isEnabled: true, source: 'local' }
+      ])
+    })
+
+    afterEach(async () => {
+      await rm(root, { recursive: true, force: true })
+    })
+
+    const build = () =>
+      buildClaudeCodeSessionSettings(
+        { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: workspace } } as never,
+        {} as never
+      )
+
+    it('gives the Full Access SDK only persistent folders for enabled user skills', async () => {
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { permission_mode: 'bypassPermissions' } })
+      await symlink(outside, path.join(library, 'replaced-skill'), 'junction')
+      await symlink(outside, path.join(mirror, 'replaced-skill'), 'junction')
+      const options = createClaudeCodeQueryOptions({ modelId: 'claude-sonnet', settings: await build() })
+
+      expect(options.permissionMode).toBe('bypassPermissions')
+      expect(options.additionalDirectories).toEqual([path.join('/app/feature.agents.data', 'agent-1'), installed])
+    })
+
+    it('directs tools to the installed skill instead of its detached discovery copy', async () => {
+      const settings = await build()
+
+      expect(settings.systemPrompt).toMatchObject({
+        append: expect.stringContaining(JSON.stringify(installed))
+      })
+    })
+
+    it.each(['Write', 'Edit'])('retains normal approval for %s on a detached user skill copy', async (tool) => {
+      const decide = fileDecision(await build())
+
+      await expect(decide(tool, path.join(mirrored, 'reference.md'))).resolves.toBe('ask')
+      await expect(decide(tool, path.join(installed, 'reference.md'))).resolves.toBeUndefined()
+    })
+
+    it('keeps built-in skills discoverable without adding their shared directories to the Full Access SDK query', async () => {
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { permission_mode: 'bypassPermissions' } })
+      await Promise.all(
+        [library, mirror].map((parent) => mkdir(path.join(parent, 'builtin-skill'), { recursive: true }))
+      )
+      mocks.listSkills.mockResolvedValue([
+        { folderName: 'builtin-skill', isEnabled: true, source: 'builtin' },
+        { folderName: 'enabled-skill', isEnabled: true, source: 'local' }
+      ])
+      const settings = await build()
+      const options = createClaudeCodeQueryOptions({ modelId: 'claude-sonnet', settings })
+
+      expect(options.skills).toEqual(['builtin-skill', 'enabled-skill'])
+      expect(options.additionalDirectories).toEqual([path.join('/app/feature.agents.data', 'agent-1'), installed])
+    })
+
+    it.each(['Write', 'Edit'])('retains approval for %s on a shared built-in skill mirror', async (tool) => {
+      mocks.listSkills.mockResolvedValue([{ folderName: 'enabled-skill', isEnabled: true, source: 'builtin' }])
+      const decide = fileDecision(await build())
+
+      await expect(decide(tool, path.join(mirrored, 'reference.md'))).resolves.toBe('ask')
+    })
+
+    it('does not add host skill folders for sealed agents', async () => {
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { builtin_role: 'support' } })
+      const settings = await build()
+
+      expect(settings.additionalDirectories).toEqual([path.join('/app/feature.agents.data', 'agent-1')])
+      expect(settings.settingSources).toEqual([])
+      expect(JSON.stringify(settings.systemPrompt)).not.toContain('Managed Skill Directories')
+    })
+
+    function fileDecision(settings: Awaited<ReturnType<typeof build>>) {
+      const hook = settings.hooks?.PreToolUse?.[0]?.hooks.find((candidate) => candidate.name === 'toolGuardHook')
+      expect(hook).toBeDefined()
+      return async (toolName: string, filePath: string) => {
+        const result = await hook!(
+          { hook_event_name: 'PreToolUse', tool_name: toolName, tool_input: { file_path: filePath } } as never,
+          'tool-use-1',
+          {} as never
+        )
+        return (result as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput
+          ?.permissionDecision
+      }
+    }
+
+    it('uses real paths for skill file operations without allowing disabled skills or symlink escapes', async () => {
+      await symlink(outside, path.join(installed, 'escape'), 'junction')
+      await rm(mirrored, { recursive: true })
+      await symlink(installed, mirrored, 'junction')
+      const settings = await build()
+      const decide = fileDecision(settings)
+
+      for (const tool of ['Read', 'Write', 'Edit']) {
+        await expect(decide(tool, path.join(mirrored, 'reference.md'))).resolves.toBeUndefined()
+        await expect(decide(tool, path.join(library, 'disabled-skill', 'reference.md'))).resolves.toBe('ask')
+        await expect(decide(tool, path.join(installed, 'escape', 'private.txt'))).resolves.toBe('ask')
+        await expect(decide(tool, path.join(outside, 'private.txt'))).resolves.toBe('ask')
+      }
+      expect(settings.additionalDirectories).toEqual([path.join('/app/feature.agents.data', 'agent-1'), installed])
+    })
+
+    it('keeps ordinary skill Bash available in Full Access and retains mandatory command denials', async () => {
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { permission_mode: 'bypassPermissions' } })
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: () => ({ approval: 'auto' }),
+        isDisabled: () => false,
+        getPermissionMode: () => 'bypassPermissions',
+        update: vi.fn(),
+        setPermissionMode: vi.fn()
+      })
+      const settings = await build()
+      const options = { signal: new AbortController().signal, toolUseID: 'tool-use-1', requestId: 'request-1' }
+      const script = { command: `bash "${path.join(installed, 'run.sh').replaceAll('\\', '/')}"` }
+
+      await expect(settings.canUseTool!('Bash', script, options)).resolves.toEqual({
+        behavior: 'allow',
+        updatedInput: script
+      })
+      await expect(settings.canUseTool!('Bash', { command: 'mise use --global node' }, options)).resolves.toMatchObject(
+        {
+          behavior: 'deny',
+          message: expect.stringContaining('direct mise mutation')
+        }
+      )
+    })
   })
 
   it('keeps Task management available on newer models while leaving TodoWrite disabled', async () => {
@@ -3761,7 +3932,47 @@ describe('buildClaudeCodeSessionSettings', () => {
     }
 
     beforeEach(() => {
-      mocks.platform.isMac = true
+      mocks.sandboxAvailability.mockResolvedValue({ available: true })
+    })
+
+    describe('on Linux', () => {
+      const untrustedPath = [
+        'tools',
+        '',
+        '/workspace/project/node_modules/.bin',
+        '/app/feature.agents.data/agent-1/bin',
+        `/tmp/claude-${process.getuid?.() ?? 0}/bin`,
+        '/tmp/claude/bin',
+        '/usr/local/bin',
+        '/usr/bin'
+      ].join(path.delimiter)
+
+      beforeEach(() => {
+        mocks.platform.isLinux = true
+        mocks.getShellEnv.mockResolvedValue({ PATH: untrustedPath, DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/bus' })
+      })
+
+      it('probes and sandboxes the CLI with only PATH entries the session cannot write', async () => {
+        useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
+
+        const settings = await build()
+
+        const trusted = ['/usr/local/bin', '/usr/bin'].join(path.delimiter)
+        expect(mocks.sandboxAvailability.mock.calls[0][1].PATH).toBe(trusted)
+        expect(settings.sandbox).toBeDefined()
+        expect(settings.env?.PATH).toBe(trusted)
+      })
+
+      it('keeps per-call approval and the session PATH when the trusted dependencies are missing', async () => {
+        mocks.sandboxAvailability.mockResolvedValue({ available: false, reason: 'bubblewrap (bwrap) not installed' })
+        useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
+
+        const settings = await build()
+
+        expect(settings.sandbox).toBeUndefined()
+        expect(settings.env?.PATH).toBe(untrustedPath)
+        await expect(preToolUseDecision(settings, { command: 'ls' })).resolves.toBe('ask')
+      })
     })
 
     it('sandboxes Support Bash on macOS and runs local commands without asking (AC1, AC2)', async () => {
@@ -3773,8 +3984,11 @@ describe('buildClaudeCodeSessionSettings', () => {
         enabled: true,
         failIfUnavailable: true,
         autoAllowBashIfSandboxed: true,
-        network: { strictAllowlist: true, allowedDomains: [] }
+        network: { strictAllowlist: true, allowedDomains: [] },
+        filesystem: { denyRead: ['/app/sys.home'], allowRead: expect.arrayContaining(['/app/sys.home/.gitconfig']) }
       })
+      // Relative PATH entries must resolve in the probe as they will for the CLI.
+      expect(mocks.sandboxAvailability).toHaveBeenCalledWith(expect.any(String), expect.any(Object), settings.cwd)
       await expect(preToolUseDecision(settings, { command: 'ls -la' })).resolves.toBeUndefined()
     })
 
@@ -3814,8 +4028,8 @@ describe('buildClaudeCodeSessionSettings', () => {
       )
     })
 
-    it('keeps per-call approval and no sandbox for Support outside macOS (AC6)', async () => {
-      mocks.platform.isMac = false
+    it('keeps per-call approval and no sandbox for Support when the CLI reports none', async () => {
+      mocks.sandboxAvailability.mockResolvedValue({ available: false, reason: 'bubblewrap is not installed' })
       useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
 
       const settings = await build()
@@ -3883,7 +4097,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       })
 
       it('adds nothing when the session has no sandbox', async () => {
-        mocks.platform.isMac = false
+        mocks.sandboxAvailability.mockResolvedValue({ available: false, reason: 'bubblewrap is not installed' })
         useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
         const settings = await build()
 

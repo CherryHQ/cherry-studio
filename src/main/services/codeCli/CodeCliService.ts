@@ -670,6 +670,9 @@ export class CodeCliService extends BaseService {
     if (cliTool === CodeCli.OPEN_CODE) {
       env.OPENCODE_DISABLE_AUTOUPDATE = 'true'
     }
+    if (cliTool === CodeCli.CLAUDE_CODE && availability.source === 'bundled') {
+      env.DISABLE_AUTOUPDATER = '1'
+    }
 
     if (cliTool === CodeCli.ANTIGRAVITY_CLI && normal) {
       let launchConfig

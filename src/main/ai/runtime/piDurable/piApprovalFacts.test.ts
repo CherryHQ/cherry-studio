@@ -77,6 +77,7 @@ function buildGate(
     nonBypassableApprovalTools: ReadonlySet<string>
     delegationTools: ReadonlySet<string>
     builtinRole: string
+    sandboxed: boolean
   }> = {}
 ) {
   const emitted: Extract<AgentRuntimeEvent, { type: 'tool-approval-request' }>[] = []
@@ -924,6 +925,72 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       expect(emitted).toHaveLength(1)
       expect(emitted[0].type).toBe('tool-approval-request')
     })
+  })
+})
+
+describe('Support Bash on a sandboxed connection', () => {
+  const support = (mode: AgentPermissionMode, interaction?: PiApprovalContext['getInteractionState']) =>
+    buildGate({
+      builtinRole: 'support',
+      sandboxed: true,
+      getPermissionMode: () => mode,
+      ...(interaction ? { getInteractionState: interaction } : {})
+    })
+
+  // Catches a contained command still asking in the modes the sandbox covers (AC1).
+  it.each(['default', 'acceptEdits'] as const)('runs a contained command without a card in %s', async (mode) => {
+    const { handler, emitted } = support(mode)
+    await expect(handler(toolEvent('bash', { command: 'ls' }), extCtx)).resolves.toBeUndefined()
+    await expect(
+      handler(toolEvent('bash', { command: 'ls', dangerouslyDisableSandbox: false }), extCtx)
+    ).resolves.toBeUndefined()
+    expect(emitted).toHaveLength(0)
+  })
+
+  // Catches an escape running without the user, or without saying it leaves the sandbox (AC2).
+  it.each([true, 'true', 1])('asks before an escape (%s) and names the sandbox', async (flag) => {
+    const { handler, emitted } = support('acceptEdits')
+    const pending = handler(toolEvent('bash', { command: 'gh auth status', dangerouslyDisableSandbox: flag }), extCtx)
+    await flush()
+    expect(emitted).toHaveLength(1)
+    expect(JSON.stringify(emitted[0].request.providerMetadata?.cherry?.commandPolicy)).toContain('outside the sandbox')
+    toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: false })
+    await expect(pending).resolves.toMatchObject({ block: true })
+  })
+
+  // Catches Full Access stopping an escape it already permits (AC2).
+  it('runs an escape without a card under Full Access', async () => {
+    const { handler, emitted } = support('bypassPermissions')
+    await expect(
+      handler(toolEvent('bash', { command: 'gh auth status', dangerouslyDisableSandbox: true }), extCtx)
+    ).resolves.toBeUndefined()
+    expect(emitted).toHaveLength(0)
+  })
+
+  // Catches the sandbox lifting plan mode or the unattended denial (AC4).
+  it('keeps plan mode and headless turns as without the sandbox', async () => {
+    await expect(support('plan').handler(toolEvent('bash', { command: 'ls' }), extCtx)).resolves.toMatchObject({
+      block: true
+    })
+    const headless = support('default', () => ({ currentTurn: 'headless', userResponse: 'unavailable' }))
+    await expect(headless.handler(toolEvent('bash', { command: 'ls' }), extCtx)).resolves.toMatchObject({
+      block: true
+    })
+    expect(headless.emitted).toHaveLength(0)
+  })
+
+  // Catches the sandboxed state leaking to PowerShell or to a connection without a sandbox (AC3, AC8).
+  it('still asks for PowerShell and for Bash on an unsandboxed connection', async () => {
+    const powershell = support('default')
+    void powershell.handler(toolEvent('powershell', { command: 'Get-ChildItem' }), extCtx)
+    await flush()
+    expect(powershell.emitted).toHaveLength(1)
+    toolApprovalRegistry.clear('test-reset')
+
+    const plain = buildGate({ builtinRole: 'support', getPermissionMode: () => 'default' })
+    void plain.handler(toolEvent('bash', { command: 'ls' }), extCtx)
+    await flush()
+    expect(plain.emitted).toHaveLength(1)
   })
 })
 

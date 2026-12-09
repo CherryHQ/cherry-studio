@@ -38,7 +38,6 @@ export { acpCommandCatalog, type AcpDesktopEvents } from './desktopUpdates'
 export { updateAcpCompactionSummary } from './compactionSummary'
 export { acpPermissionChoice, acpPermissionControl } from './permissionMode'
 export { mapAcpPermissionOptions, type AcpPermissionOption, type AcpPermissionRequest } from './permissions'
-export { encodeAcpAttachment, type AcpAttachmentSource } from './prompt'
 export { createAcpRuntime } from './runtime'
 export { launchAcpStdio } from './stdioLauncher'
 export type {
