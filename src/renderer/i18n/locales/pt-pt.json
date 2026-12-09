@@ -3958,6 +3958,7 @@
   "paintings.upscale.detail": "Detalhe",
   "paintings.upscale.image_required": "Carregue primeiro uma imagem para aumentar",
   "paintings.upscale.prompt_placeholder": "Carregue uma imagem para aumentar. Os prompts de texto são ignorados ao aumentar.",
+  "paintings.upscale.requires_2k_for_8k": "O aumento de resolução para 8K requer uma imagem de entrada de pelo menos 2K (ou com o lado mais longo ≥ 4096 px). Aumente primeiro a resolução para 2K.",
   "paintings.upscale.resemblance": "Similaridade",
   "paintings.watermark": "Adicionar marca d'água",
   "paintings.zhipu.custom_size_divisible": "Tamanho personalizado deve ser divisível por 16",
