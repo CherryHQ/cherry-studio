@@ -11,9 +11,7 @@ import {
   Copy,
   ExternalLink,
   GitBranch,
-  GitMerge,
   GitPullRequest,
-  GitPullRequestClosed,
   LayoutList,
   Loader2,
   RefreshCw,
@@ -45,7 +43,8 @@ import {
   Tabs,
   TabsContent,
   TabsList,
-  TabsTrigger
+  TabsTrigger,
+  Tooltip
 } from '@cherrystudio/ui'
 
 import type {
@@ -79,12 +78,12 @@ import { GitHubPrAgentDrawer } from './GitHubPrAgentDrawer'
 import { GitHubPrChecksPill, GitHubPrChecksSection } from './GitHubPrChecksPopover'
 import { GitHubPrCodeTab } from './GitHubPrCodeTab'
 import { GitHubPrCommentBox, GitHubPrReviewPopover } from './GitHubPrComposer'
-import { GitHubPrConversation } from './GitHubPrConversation'
+import { GitHubPrConversation, ReviewStateBadge } from './GitHubPrConversation'
 import { GitHubPrFiltersMenu } from './GitHubPrFiltersMenu'
 import { GitHubPrPrimaryAction, GitHubPrUpdateBranch } from './GitHubPrHeaderControls'
 import { EditButton, InlineMarkdownEditor, InlineTitleEditor } from './GitHubPrInlineEditors'
 import { GitHubPrLabelPicker, GitHubPrReviewerPicker } from './GitHubPrMetaPickers'
-import { formatRelativeTime, GitHubLabelBadge, SmallAvatar } from './githubVisuals'
+import { formatRelativeTime, GitHubLabelBadge, MERGED_TEXT_CLASS, PrStateIcon, SmallAvatar } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { DEFAULT_PR_CLIENT_FILTERS, extractPrFilterFacets, filterPrItems, type PrClientFilters } from './prFilterLogic'
 import type { PendingReviewComment } from './prReviewDraftStore'
@@ -112,19 +111,6 @@ function readInitialMergeMethod(): PrMergeMethod {
     // Ignore blocked storage.
   }
   return 'squash'
-}
-
-function PrStateGlyph({
-  state,
-  isDraft
-}: {
-  readonly state: AccountPullRequestItem['state']
-  readonly isDraft: boolean
-}) {
-  if (state === 'MERGED') return <GitMerge className="size-3.5 shrink-0 text-purple-600 dark:text-purple-400" />
-  if (state === 'CLOSED') return <GitPullRequestClosed className="size-3.5 shrink-0 text-error" />
-  if (isDraft) return <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground" />
-  return <GitPullRequest className="size-3.5 shrink-0 text-success" />
 }
 
 function ChecksGlyph({
@@ -982,7 +968,7 @@ export function GitHubPrInboxPage() {
       <div className="flex h-full items-center justify-center p-6" data-testid="github-pr-inbox-page">
         <div className="w-full max-w-md rounded-xl border border-border bg-card p-5">
           <div className="flex items-start gap-3">
-            <Terminal className="mt-0.5 size-5 shrink-0 text-amber-500" />
+            <Terminal className="mt-0.5 size-5 shrink-0 text-warning" />
             <div className="space-y-2">
               <h2 className="text-sm font-semibold text-foreground">
                 {auth.installed ? t('setup.login_title') : t('setup.install_title')}
@@ -1032,14 +1018,14 @@ export function GitHubPrInboxPage() {
         onMouseEnter={() => prefetchPr.schedule(item)}
         onFocus={() => prefetchPr.schedule(item)}
         onMouseLeave={prefetchPr.cancel}
-        className={`flex w-full flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
+        className={`flex w-full flex-col gap-1.5 rounded-lg px-3 py-2.5 text-left transition-colors ${
           isSelected
-            ? 'border-border bg-accent/75 text-foreground shadow-2xs'
-            : 'border-transparent text-foreground hover:bg-accent/45'
+            ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
+            : 'text-foreground hover:bg-resource-list-row-hover'
         }`}>
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <PrStateGlyph state={item.state} isDraft={item.isDraft} />
+            <PrStateIcon state={item.state} isDraft={item.isDraft} />
             <span className="shrink-0 font-mono text-xs text-muted-foreground">#{item.number}</span>
             <span className="truncate text-xs font-medium text-foreground">{item.title}</span>
           </div>
@@ -1175,7 +1161,7 @@ export function GitHubPrInboxPage() {
             </div>
 
             {inbox?.totalCount !== undefined && (
-              <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-3 py-1.5 text-[11px] text-muted-foreground">
                 <span className="tabular-nums">
                   {t('inbox.loaded_summary', {
                     loaded: filteredItems.length,
@@ -1185,7 +1171,7 @@ export function GitHubPrInboxPage() {
                 <button
                   type="button"
                   onClick={() => setViewMode((v) => (v === 'grouped' ? 'flat' : 'grouped'))}
-                  className="font-medium text-primary hover:underline">
+                  className="font-medium text-link hover:underline">
                   {viewMode === 'grouped' ? t('inbox.view.flat_label') : t('inbox.view.grouped_label')}
                 </button>
               </div>
@@ -1194,7 +1180,7 @@ export function GitHubPrInboxPage() {
             <ScrollArea className="min-h-0 flex-1">
               <div className="space-y-2 p-2">
                 {listError && (inbox?.items.length ?? 0) > 0 && (
-                  <div className="flex items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  <div className="flex items-start justify-between gap-2 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
                     <div className="flex min-w-0 items-start gap-2">
                       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                       <span className="break-words">{listError}</span>
@@ -1276,7 +1262,7 @@ export function GitHubPrInboxPage() {
           {/* Right pane: Multi-tab PR details */}
           <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
             {openTabs.length > 0 && (
-              <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-background-subtle/50 px-3">
+              <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-background-subtle px-3">
                 {openTabs.map((tab) => {
                   const isCurrent = tab.key === activeKey
                   const tabDetail = detailsByKey[tab.key]
@@ -1286,19 +1272,23 @@ export function GitHubPrInboxPage() {
                       className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
                         isCurrent
                           ? 'border-border bg-background font-medium text-foreground shadow-2xs'
-                          : 'border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+                          : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
                       }`}>
                       <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
-                        <PrStateGlyph state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />
+                        <PrStateIcon state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />
                         <span className="font-mono">#{tab.number}</span>
                       </button>
-                      <button
-                        type="button"
-                        aria-label={t('common.cancel')}
-                        onClick={() => closePrTab(tab.key)}
-                        className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-                        <X className="size-3" />
-                      </button>
+                      <Tooltip content={t('inbox.close_tab')} asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={t('inbox.close_tab')}
+                          onClick={() => closePrTab(tab.key)}
+                          className="size-4 rounded-sm text-muted-foreground hover:text-foreground">
+                          <X className="size-3" />
+                        </Button>
+                      </Tooltip>
                     </div>
                   )
                 })}
@@ -1307,7 +1297,7 @@ export function GitHubPrInboxPage() {
 
             {!activeTab ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
-                <GitPullRequest className="size-8 text-muted-foreground/50" />
+                <GitPullRequest className="size-8 text-foreground-tertiary" />
                 <p>{t('inbox.select_pr_hint')}</p>
               </div>
             ) : !activeDetail && loadingDetailKey === activeTab.key ? (
@@ -1333,7 +1323,7 @@ export function GitHubPrInboxPage() {
                         <span
                           className={`inline-flex items-center gap-1 font-mono ${
                             activeDetail.state === 'MERGED'
-                              ? 'text-purple-600 dark:text-purple-400'
+                              ? MERGED_TEXT_CLASS
                               : activeDetail.state === 'CLOSED'
                                 ? 'text-error'
                                 : 'text-success'
@@ -1344,6 +1334,26 @@ export function GitHubPrInboxPage() {
                       </button>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {agentHost && (
+                          <Button
+                            type="button"
+                            variant={agentDrawerOpen ? 'secondary' : 'outline'}
+                            size="sm"
+                            aria-pressed={agentDrawerOpen}
+                            data-testid="github-pr-agent-toggle"
+                            onClick={() => setAgentDrawerOpen((open) => !open)}
+                            className="h-7 gap-1.5 text-xs">
+                            <Bot className="size-3.5" />
+                            <span>{t('pr.agent.button')}</span>
+                            {activePrLinkedSessionCount > 0 && (
+                              <span
+                                data-testid="github-pr-agent-session-count"
+                                className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 text-[10px] font-medium tabular-nums text-secondary-foreground">
+                                {activePrLinkedSessionCount}
+                              </span>
+                            )}
+                          </Button>
+                        )}
                         <GitHubPrReviewPopover
                           prKey={activeTab.key}
                           open={reviewPopoverOpen}
@@ -1450,8 +1460,9 @@ export function GitHubPrInboxPage() {
 
                       <button
                         type="button"
+                        aria-label={t('inbox.copy_checkout_cmd')}
                         onClick={() => void copyText(`gh pr checkout ${activeDetail.number}`)}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground">
+                        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground">
                         <span>gh pr checkout {activeDetail.number}</span>
                         {copiedCheckout ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
                       </button>
@@ -1557,27 +1568,15 @@ export function GitHubPrInboxPage() {
                                 {activeDetail.reviewers.length === 0 ? (
                                   <span className="text-muted-foreground">{t('inbox.none')}</span>
                                 ) : (
-                                  activeDetail.reviewers.map((rev) => {
-                                    const stateCls =
-                                      rev.state === 'APPROVED'
-                                        ? 'bg-success-subtle text-success-subtle-foreground'
-                                        : rev.state === 'CHANGES_REQUESTED'
-                                          ? 'bg-error-subtle text-error-subtle-foreground'
-                                          : 'bg-info-subtle text-info-subtle-foreground'
-                                    return (
-                                      <span
-                                        key={rev.login}
-                                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
-                                        <SmallAvatar login={rev.login} avatarUrl={rev.avatarUrl} size={16} />
-                                        <span>{rev.login}</span>
-                                        {rev.state && (
-                                          <span className={`rounded px-1 py-0.5 text-[10px] font-medium ${stateCls}`}>
-                                            {rev.state}
-                                          </span>
-                                        )}
-                                      </span>
-                                    )
-                                  })
+                                  activeDetail.reviewers.map((rev) => (
+                                    <span
+                                      key={rev.login}
+                                      className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
+                                      <SmallAvatar login={rev.login} avatarUrl={rev.avatarUrl} size={16} />
+                                      <span>{rev.login}</span>
+                                      {rev.state && <ReviewStateBadge state={rev.state} t={t} />}
+                                    </span>
+                                  ))
                                 )}
                                 {activeDetail.viewerCanWrite && (
                                   <GitHubPrReviewerPicker
@@ -1690,32 +1689,6 @@ export function GitHubPrInboxPage() {
                       </ScrollArea>
                     )}
                   </Tabs>
-
-                  {agentHost && !agentDrawerOpen && (
-                    <div className="pointer-events-none absolute right-5 bottom-5 z-20 flex justify-end">
-                      <Button
-                        type="button"
-                        variant={agentDrawerOpen ? 'default' : 'outline'}
-                        size="sm"
-                        data-testid="github-pr-agent-toggle"
-                        onClick={() => setAgentDrawerOpen((open) => !open)}
-                        className="pointer-events-auto h-9 gap-1.5 rounded-full px-3.5 text-xs shadow-md">
-                        <Bot className="size-4" />
-                        <span>{t('pr.agent.button')}</span>
-                        {activePrLinkedSessionCount > 0 && (
-                          <span
-                            data-testid="github-pr-agent-session-count"
-                            className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums ${
-                              agentDrawerOpen
-                                ? 'bg-primary-foreground/20 text-primary-foreground'
-                                : 'bg-info text-white'
-                            }`}>
-                            {activePrLinkedSessionCount}
-                          </span>
-                        )}
-                      </Button>
-                    </div>
-                  )}
                 </ResizablePanel>
 
                 {agentDrawerOpen && agentHost && (

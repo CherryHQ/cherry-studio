@@ -99,7 +99,6 @@ export const vcsUiPlugin = defineUiPlugin({
         if (!scope.workspacePath) return null
         return {
           instanceKey: `vcs-changes:${scope.workspacePath}`,
-          title: 'Changes',
           readiness: 'ready',
           canMaximize: true
         }

@@ -8,7 +8,8 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuTrigger,
-  Input
+  Input,
+  Tooltip
 } from '@cherrystudio/ui'
 
 import type { AccountPullRequestDetail, PrReactionContent, PullRequestReviewThread } from '../server/rpcContract'
@@ -20,13 +21,15 @@ import { buildConversation, isBotLogin } from './prReviewLogic'
 
 type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
-function ReviewStateBadge({ state, t }: { readonly state: string; readonly t: TranslateFn }) {
+export function ReviewStateBadge({ state, t }: { readonly state: string; readonly t: TranslateFn }) {
   const cls =
     state === 'APPROVED'
       ? 'border-success-border bg-success-subtle text-success-subtle-foreground'
       : state === 'CHANGES_REQUESTED'
         ? 'border-error-border bg-error-subtle text-error-subtle-foreground'
-        : 'border-border bg-muted text-muted-foreground'
+        : state === 'PENDING'
+          ? 'border-warning-border bg-warning-subtle text-warning-subtle-foreground'
+          : 'border-border bg-muted text-muted-foreground'
   const key =
     state === 'APPROVED'
       ? 'pr.review.state.approved'
@@ -34,7 +37,9 @@ function ReviewStateBadge({ state, t }: { readonly state: string; readonly t: Tr
         ? 'pr.review.state.changes_requested'
         : state === 'DISMISSED'
           ? 'pr.review.state.dismissed'
-          : 'pr.review.state.commented'
+          : state === 'PENDING'
+            ? 'pr.review.state.pending'
+            : 'pr.review.state.commented'
   return (
     <Badge variant="outline" className={`h-4 px-1.5 text-[10px] ${cls}`}>
       {t(key)}
@@ -73,13 +78,17 @@ function CommentHeader({
       {extra}
       {createdAt && <span className="text-[11px] text-muted-foreground">{formatRelativeTime(createdAt, t)}</span>}
       {url && (
-        <button
-          type="button"
-          onClick={() => onOpenUrl(url)}
-          aria-label={t('pr.open_in_browser')}
-          className="text-muted-foreground hover:text-foreground">
-          <ExternalLink className="size-3" />
-        </button>
+        <Tooltip content={t('pr.open_in_browser')} asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => onOpenUrl(url)}
+            aria-label={t('pr.open_in_browser')}
+            className="size-5 text-muted-foreground hover:text-foreground">
+            <ExternalLink className="size-3" />
+          </Button>
+        </Tooltip>
       )}
     </div>
   )
@@ -119,7 +128,7 @@ function ThreadCard({
   if (!expanded) {
     const root = thread.comments[0]
     return (
-      <div className="rounded-lg border border-border/70 bg-card/70 px-3 py-2 text-xs">
+      <div className="rounded-lg border border-border-subtle bg-background-subtle px-3 py-2 text-xs">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
@@ -153,13 +162,17 @@ function ThreadCard({
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           {thread.isResolved && (
-            <button
-              type="button"
-              onClick={() => setExpanded(false)}
-              className="text-muted-foreground hover:text-foreground"
-              aria-label={t('pr.conversation.collapse_resolved')}>
-              <ChevronDown className="size-3.5" />
-            </button>
+            <Tooltip content={t('pr.conversation.collapse_resolved')} asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setExpanded(false)}
+                className="size-5 text-muted-foreground hover:text-foreground"
+                aria-label={t('pr.conversation.collapse_resolved')}>
+                <ChevronDown className="size-3.5" />
+              </Button>
+            </Tooltip>
           )}
           <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-foreground">
             <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
@@ -183,13 +196,13 @@ function ThreadCard({
       </div>
 
       {thread.comments[0]?.diffHunk && (
-        <pre className="max-h-36 overflow-auto rounded bg-muted/60 p-2 font-mono text-[11px] text-muted-foreground">
+        <pre className="max-h-36 overflow-auto rounded bg-muted p-2 font-mono text-[11px] text-muted-foreground">
           {thread.comments[0].diffHunk}
         </pre>
       )}
 
       {thread.comments.map((comment) => (
-        <div key={comment.id} className="group space-y-1.5 rounded bg-muted/40 px-2.5 py-2">
+        <div key={comment.id} className="group space-y-1.5 rounded bg-background-subtle px-2.5 py-2">
           <div className="flex items-center justify-between gap-2">
             <CommentHeader
               author={comment.author}

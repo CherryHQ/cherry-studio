@@ -347,6 +347,56 @@ describe('Renderer plugin host bridges', () => {
     expect(screen.getByTestId('streaming-flag')).toHaveTextContent('true')
   })
 
+  it('titles a plugin right panel from its translated titleKey when resolve omits a title', async () => {
+    const pluginId = 'fixture.titled'
+    const registry = new UiPluginRegistry()
+    const bridgeDisposable = attachPluginI18nBridge(registry, i18n)
+    const scope: AgentSessionScope = {
+      sessionId: 'sess-1',
+      workspaceId: 'ws-1',
+      workspacePath: '/workspace',
+      isStreaming: false
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        setup(ctx) {
+          ctx.i18n.registerLoaders({ 'en-us': async () => ({ 'panel.diff.title': 'Translated Changes' }) })
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'fixture.titled.panel',
+            titleKey: 'panel.diff.title',
+            resolve: (s) => ({ instanceKey: `titled:${s.sessionId}`, readiness: 'ready' }),
+            component: () => <div>panel body</div>
+          })
+        }
+      })
+    )
+
+    function Harness() {
+      const capabilities = usePluginRightPanelCapabilities<AgentSessionScope>((s) => s, registry)
+      return (
+        <I18nextProvider i18n={i18n}>
+          <CherryPluginUiHostProvider>
+            <RightPanelProvider
+              capabilities={capabilities}
+              scope={scope}
+              defaultPanelId="fixture.titled.panel"
+              defaultOpen>
+              <RightPanelViewport />
+            </RightPanelProvider>
+          </CherryPluginUiHostProvider>
+        </I18nextProvider>
+      )
+    }
+
+    render(<Harness />)
+
+    expect(await screen.findByText('Translated Changes')).toBeInTheDocument()
+    registry.disablePlugin(pluginId)
+    bridgeDisposable.dispose()
+  })
+
   it('refreshes mounted plugin translations on lazy bundle arrival and falls back to host keys', async () => {
     const pluginId = 'fixture.lazy.i18n'
     const registry = new UiPluginRegistry()
