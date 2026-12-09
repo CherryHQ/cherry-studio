@@ -598,4 +598,11 @@ describe('remote interaction projection', () => {
       vi.mocked(previewAgentConfigChange).mockReset()
     }
   })
+
+  it.each(['PowerShell', 'powershell'])('includes destructive risk notices for raw %s tool approvals', (toolName) => {
+    const { form } = describeInteraction(identity, toolName, {
+      command: 'Remove-Item -Recurse -Force ./dist'
+    })
+    expect(form?.notices).toEqual(expect.arrayContaining([{ tone: 'danger', text: expect.any(String) }]))
+  })
 })

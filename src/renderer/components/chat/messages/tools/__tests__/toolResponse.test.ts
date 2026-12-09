@@ -367,6 +367,8 @@ describe('toolResponse adapter', () => {
 
   it.each<[string, string, string, CanonicalToolCall]>([
     ['pi-agent', 'bash', 'Bash', { kind: 'shell', rawName: 'bash', command: 'ls' }],
+    ['pi-agent', 'powershell', 'Bash', { kind: 'shell', rawName: 'powershell', command: 'ls' }],
+    ['claude-agent', 'PowerShell', 'Bash', { kind: 'shell', rawName: 'PowerShell', command: 'ls' }],
     ['dsh-agent', 'bash', 'Bash', { kind: 'shell', rawName: 'bash', command: 'ls' }],
     ['dsh-agent', 'pwsh', 'Bash', { kind: 'shell', rawName: 'pwsh', command: 'ls' }],
     ['dsh-agent', 'read', 'Read', { kind: 'read', rawName: 'read', filePath: 'a.ts' }],
