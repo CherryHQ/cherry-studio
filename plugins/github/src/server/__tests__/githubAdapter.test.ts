@@ -33,6 +33,10 @@ function createMockGh(
     runGh: vi.fn(async (args, opts) => {
       calls.push(args)
       inputs.push(opts?.input)
+      // Mirror real gh: `pr view -R <repo>` without a number/branch argument is a usage error.
+      if (args[0] === 'pr' && args[1] === 'view' && args[2] === '-R') {
+        throw new CliCommandError('gh', args, 1, '', 'argument required when using the --repo flag')
+      }
       const res = handler(args, opts?.input)
       if (res instanceof Error) throw res
       return { stdout: res.stdout ?? '', stderr: res.stderr ?? '' }
@@ -674,9 +678,9 @@ describe('createGhCliGitHubAdapter', () => {
       getVcsProvider: () => provider,
       getSettings: async () => ({
         githubHost: 'ghe.internal.example',
-        ghPath: '',
+        ghExecutablePath: '',
         prDefaultDraft: false,
-        defaultMergeMethod: 'squash',
+        prDefaultMergeMethod: 'squash',
         agentInjectContext: true
       })
     })
