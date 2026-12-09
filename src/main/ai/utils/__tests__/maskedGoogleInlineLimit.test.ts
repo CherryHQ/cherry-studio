@@ -110,6 +110,49 @@ describe('withMaskedGoogleInlineLimit', () => {
     expect(metadata.orientation).toBeUndefined()
   })
 
+  it('keeps an orientation-6 WebP base aligned with its mask', async () => {
+    const webp = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#ff0000' } })
+      .composite([
+        { input: { create: { width: 32, height: 48, channels: 3, background: '#00ff00' } }, left: 32, top: 0 }
+      ])
+      .withMetadata({ orientation: 6 })
+      .webp({ lossless: true })
+      .toBuffer()
+    const maskPng = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#ffffff' } })
+      .png()
+      .toBuffer()
+    const maskPart = { ...mask, inlineData: { mimeType: 'image/png', data: maskPng.toString('base64') } }
+    const body = imageBody({ inlineData: { mimeType: 'image/png', data: webp.toString('base64') } }).replace(
+      JSON.stringify(mask),
+      JSON.stringify(maskPart)
+    )
+
+    await fetch(endpoint, { method: 'POST', body })
+
+    const parts = JSON.parse(next.mock.calls[0]?.[1]?.body as string).contents[0].parts
+    const { inlineData } = parts[2]
+    expect(inlineData.mimeType).toBe('image/jpeg')
+    const jpeg = sharp(Buffer.from(inlineData.data, 'base64'))
+    const metadata = await jpeg.metadata()
+    expect(metadata).toMatchObject({ format: 'jpeg', width: 64, height: 48, channels: 3, hasAlpha: false })
+    expect(metadata.orientation).toBeUndefined()
+    expect(parts[3]).toEqual(maskPart)
+    expect(await sharp(Buffer.from(parts[3].inlineData.data, 'base64')).metadata()).toMatchObject({
+      width: 64,
+      height: 48
+    })
+
+    const pixels = await jpeg.raw().toBuffer()
+    const redOffset = (12 * 64 + 16) * 3
+    const greenOffset = (12 * 64 + 48) * 3
+    expect(pixels[redOffset]).toBeGreaterThan(240)
+    expect(pixels[redOffset + 1]).toBeLessThan(15)
+    expect(pixels[redOffset + 2]).toBeLessThan(15)
+    expect(pixels[greenOffset]).toBeLessThan(15)
+    expect(pixels[greenOffset + 1]).toBeGreaterThan(240)
+    expect(pixels[greenOffset + 2]).toBeLessThan(15)
+  })
+
   it.each([
     ['remote fileData', { fileData: { fileUri: 'https://example.test/base.png' } }],
     ['non-string data', { inlineData: { data: 123 } }],

@@ -54,8 +54,13 @@ export function withMaskedGoogleInlineLimit(next: FetchFunction): FetchFunction 
     try {
       const sharp = (await import('sharp')).default
       init.signal?.throwIfAborted()
-      output = await sharp(bytes, { limitInputPixels: MAX_IMAGE_EDIT_INPUT_PIXELS })
-        .autoOrient()
+      const pipeline = sharp(bytes, { limitInputPixels: MAX_IMAGE_EDIT_INPUT_PIXELS })
+      const metadata = await pipeline.metadata()
+      init.signal?.throwIfAborted()
+      // Chromium ignores WebP EXIF orientation, so previews and masks use the original pixels.
+      // Sharp would reorient those pixels and misalign the base image with the mask.
+      if (metadata.format !== 'webp') pipeline.autoOrient()
+      output = await pipeline
         .flatten({ background: '#ffffff' })
         .jpeg({ quality: GOOGLE_INLINE_FALLBACK_JPEG_QUALITY })
         .toBuffer()
