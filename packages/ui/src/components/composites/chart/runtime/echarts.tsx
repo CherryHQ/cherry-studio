@@ -95,12 +95,15 @@ export function Echarts({
       'legendselectall',
       'legendinverseselect'
     ]
-    const handleLegendSelectChanged = (params: { selected?: Record<string, boolean> }) => {
+    const handleLegendSelectChanged = (params: unknown) => {
       const handler = onLegendAllDeselectedChangeRef.current
       if (!handler) return
-      const selected = params.selected ?? {}
-      const names = Object.keys(selected)
-      handler(names.length > 0 && names.every((name) => !selected[name]))
+      const selected =
+        typeof params === 'object' && params !== null && 'selected' in params
+          ? (params as { selected?: Record<string, boolean> }).selected
+          : undefined
+      const names = Object.keys(selected ?? {})
+      handler(names.length > 0 && names.every((name) => !selected?.[name]))
     }
     instance.on?.('click', handleClick)
     instance.on?.('timelinechanged', handleTimelineChanged)
