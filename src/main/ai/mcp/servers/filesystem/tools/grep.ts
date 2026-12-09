@@ -80,6 +80,45 @@ function parseRipgrepMatch(line: string): GrepMatch | null {
   }
 }
 
+function splitIncludePatterns(include: string): string[] {
+  const patterns: string[] = []
+  let start = 0
+  let braceDepth = 0
+  let inCharClass = false
+  let charClassStart = -1
+
+  for (let i = 0; i < include.length; i++) {
+    const ch = include[i]
+    if (inCharClass) {
+      // A leading `]` (optionally after `!` or `^`) is a literal character, not the class closer.
+      if (
+        ch === ']' &&
+        i > charClassStart + 1 &&
+        !(i === charClassStart + 2 && (include[charClassStart + 1] === '!' || include[charClassStart + 1] === '^'))
+      ) {
+        inCharClass = false
+      }
+      continue
+    }
+    if (ch === '[') {
+      inCharClass = true
+      charClassStart = i
+    } else if (ch === '{') {
+      braceDepth++
+    } else if (ch === '}' && braceDepth > 0) {
+      braceDepth--
+    } else if (ch === ',' && braceDepth === 0) {
+      const pattern = include.slice(start, i).trim()
+      if (pattern) patterns.push(pattern)
+      start = i + 1
+    }
+  }
+
+  const tail = include.slice(start).trim()
+  if (tail) patterns.push(tail)
+  return patterns
+}
+
 // Handler implementation
 export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseDir: string): Promise<CallToolResult> {
   if (!data.pattern) {
@@ -124,10 +163,7 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
   ]
 
   if (data.include) {
-    for (const pat of data.include
-      .split(',')
-      .map((p) => p.trim())
-      .filter(Boolean)) {
+    for (const pat of splitIncludePatterns(data.include)) {
       rgArgs.push('--glob', pat)
     }
   }
