@@ -17,7 +17,8 @@ export function useGroups(entityType: EntityType, options: { enabled?: boolean }
   })
   useDataChange(enabled ? '/groups' : [], () => void refetch())
   const groups = useMemo(() => {
-    const filtered = (data ?? []).filter((group) => group.entityType === entityType)
+    if (!Array.isArray(data)) return EMPTY_GROUPS
+    const filtered = data.filter((group) => group.entityType === entityType)
     return filtered.length === 0 ? EMPTY_GROUPS : filtered
   }, [data, entityType])
 
