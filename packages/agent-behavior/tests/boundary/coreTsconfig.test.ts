@@ -1,23 +1,29 @@
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import ts from 'typescript'
+import { createFileSystemLayer } from '@typescript/native/fs'
+import { API, formatDiagnostics } from '@typescript/native/sync'
 import { describe, expect, it } from 'vitest'
 
 const PKG = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const PROBE = join(PKG, 'src/core/__probe__.ts')
 
 function diagnose(code: string): string[] {
-  const { config, error } = ts.readConfigFile(join(PKG, 'tsconfig.core.json'), ts.sys.readFile)
-  if (error) throw new Error(ts.flattenDiagnosticMessageText(error.messageText, '\n'))
-  const { options } = ts.parseJsonConfigFileContent(config, ts.sys, PKG)
-  const host = ts.createCompilerHost(options)
-  const readFile = host.readFile.bind(host)
-  const fileExists = host.fileExists.bind(host)
-  host.readFile = (file) => (file === PROBE ? code : readFile(file))
-  host.fileExists = (file) => file === PROBE || fileExists(file)
-  const program = ts.createProgram({ rootNames: [PROBE], options, host })
-  return ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
+  using api = new API()
+  const { options, errors } = api.parseConfigFile(join(PKG, 'tsconfig.core.json'))
+  using snapshot = api.createSnapshot({
+    fileSystem: createFileSystemLayer([[PROBE, code]]),
+    createPrograms: [{ rootFiles: [PROBE], compilerOptions: options }]
+  })
+  const program = snapshot.operation.createdPrograms[0]
+  const diagnostics = [
+    ...errors,
+    ...program.getGlobalDiagnostics(),
+    ...program.getProgramDiagnostics(),
+    ...program.getSyntacticDiagnostics(),
+    ...program.getSemanticDiagnostics()
+  ]
+  return diagnostics.map((diagnostic) => formatDiagnostics([diagnostic], api))
 }
 
 describe('core tsconfig', () => {

@@ -1,0 +1,25 @@
+import { createContext, use } from 'react'
+
+import type { GenUiField } from '@cherrystudio/gen-ui-protocol'
+
+export interface GenUiContextValue {
+  /** False while the UI streams, a reply is generating, or the surface cannot send messages. */
+  interactive: boolean
+  fields: ReadonlyMap<string, GenUiField>
+  /** A field's current value; undefined until the user touches it. */
+  valueOf: (name: string) => unknown
+  setValue: (name: string, value: unknown) => void
+  send: (message: string) => void
+}
+
+export const GenUiContext = createContext<GenUiContextValue>({
+  interactive: false,
+  fields: new Map(),
+  valueOf: () => undefined,
+  setValue: () => {},
+  send: () => {}
+})
+
+export function useGenUi(): GenUiContextValue {
+  return use(GenUiContext)
+}

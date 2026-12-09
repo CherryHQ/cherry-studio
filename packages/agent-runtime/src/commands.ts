@@ -5,9 +5,17 @@ export interface RuntimeCommand {
   name: string
   description: string
   argumentHint: string
+  /** This command invokes a Skill in the runtime's catalog. */
+  skill?: true
   builtin?: boolean
+  /** Send the command as a regular message when it includes input. */
+  argsAsMessage?: true
+  /** Always send the command as a regular user message, even without arguments. */
+  submitAsMessage?: true
   aliases?: readonly string[]
   subcommands?: readonly string[]
+  /** The harness provides native goal snapshots for this /goal command. */
+  goalStatus?: true
 }
 
 export interface RuntimeCommandCatalog<OfflineInput = never> {
@@ -23,6 +31,7 @@ export interface RuntimeCommandInvocation {
 }
 
 export interface RuntimeSkillCommand extends RuntimeCommand {
+  skill: true
   skillPath: string
 }
 
@@ -30,9 +39,17 @@ export function formatRuntimeCommand({ name, args }: Pick<RuntimeCommandInvocati
   return args ? `/${name} ${args}` : `/${name}`
 }
 
-export function skillCommand({ name, description, filePath }: { name: string; description: string; filePath: string }) {
+export function skillCommand({
+  name,
+  description,
+  filePath
+}: {
+  name: string
+  description: string
+  filePath: string
+}): RuntimeSkillCommand | undefined {
   if (!/^[\w-]+$/.test(name)) return
-  return { name: `skill:${name}`, description, argumentHint: '', builtin: false, skillPath: filePath }
+  return { name: `skill:${name}`, description, argumentHint: '', builtin: false, skill: true, skillPath: filePath }
 }
 
 export function buildSkillCommandPrompt(descriptorPath: string, args: string): string {

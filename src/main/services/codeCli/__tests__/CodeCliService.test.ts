@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CommandResolverModule from '@main/utils/commandResolver'
 import { CODE_CLI_TOOL_PRESETS } from '@shared/data/presets/codeCliTools'
 import type { CodeCliRunInput } from '@shared/ipc/schemas/codeCli'
 import type { BinaryRemoveRequest, BinaryRemoveResult } from '@shared/types/binary'
@@ -18,10 +19,14 @@ const installerMock = vi.hoisted(() => ({
   installCli: vi.fn(),
   uninstallCli: vi.fn()
 }))
-const claudeBinaryMock = vi.hoisted(() => ({ getInstalledExecutable: vi.fn<() => string | undefined>() }))
+const claudeBinaryMock = vi.hoisted(() => ({
+  getInstalledExecutable: vi.fn<() => string | undefined>(),
+  getStatus: vi.fn<() => { version?: string } | undefined>()
+}))
 const deepSeekHarnessMock = vi.hoisted(() => ({ writeConfigFiles: vi.fn() }))
 const hermesDashboardMock = vi.hoisted(() => ({ writeConfigFiles: vi.fn() }))
 const antigravityLaunchMock = vi.hoisted(() => vi.fn())
+const findAllCommandsInEnvMock = vi.hoisted(() => vi.fn<(name: string) => Promise<string[]>>())
 const skillServiceMock = vi.hoisted(() => ({
   syncBuiltinSkill: vi.fn<(folder: string, ...args: unknown[]) => Promise<boolean>>(() => Promise.resolve(false)),
   uninstallBuiltinSkill: vi.fn<(folder: string, ...args: unknown[]) => Promise<boolean>>(() => Promise.resolve(false))
@@ -117,6 +122,11 @@ vi.mock('@main/services/RegionService', () => ({
   regionService: { isInChina: vi.fn().mockResolvedValue(false) }
 }))
 
+vi.mock('@main/utils/commandResolver', async (importOriginal) => ({
+  ...(await importOriginal<typeof CommandResolverModule>()),
+  findAllCommandsInEnv: findAllCommandsInEnvMock
+}))
+
 vi.mock('child_process', () => ({
   // run() awaits the child's spawn/error race before reporting success, so the
   // fake child must emit 'spawn' to its listener.
@@ -190,6 +200,7 @@ describe('CodeCliService', () => {
     installerMock.installCli.mockResolvedValue({ ok: true, reused: false, path: '/usr/local/bin/codex' })
     installerMock.uninstallCli.mockResolvedValue({ ok: true })
     claudeBinaryMock.getInstalledExecutable.mockReset()
+    claudeBinaryMock.getStatus.mockReset()
     binaryManagerMock.removeTool.mockResolvedValue({ status: 'removed' })
     skillServiceMock.syncBuiltinSkill.mockReset().mockResolvedValue(false)
     skillServiceMock.uninstallBuiltinSkill.mockReset().mockResolvedValue(false)
@@ -579,6 +590,57 @@ describe('CodeCliService', () => {
     })
   })
 
+  describe('run (bundled Claude launch)', () => {
+    const originalPlatform = process.platform
+
+    beforeEach(async () => {
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+      const fs = (await import('node:fs')).default
+      vi.mocked(fs.existsSync).mockReturnValue(true)
+    })
+
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    })
+
+    it('sets DISABLE_AUTOUPDATER=1 only when launching bundled Claude binary', async () => {
+      vi.useFakeTimers()
+      try {
+        const fs = (await import('node:fs')).default
+        const { codeCliService } = await loadModules()
+
+        binaryManagerMock.getToolSnapshots.mockResolvedValueOnce({
+          claude: { name: 'claude', availability: { source: 'none' } }
+        })
+        claudeBinaryMock.getInstalledExecutable.mockReturnValue('/mock/sdk/claude')
+        claudeBinaryMock.getStatus.mockReturnValue({ version: '2.1.100' })
+
+        const bundledResult = await codeCliService.run({
+          mode: 'own-login',
+          cliTool: CodeCli.CLAUDE_CODE,
+          directory: '/tmp/project'
+        })
+        expect(bundledResult.success).toBe(true)
+        const bundledScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        expect(bundledScript).toContain("export DISABLE_AUTOUPDATER='1'")
+
+        binaryManagerMock.getToolSnapshots.mockResolvedValueOnce({
+          claude: { name: 'claude', availability: { source: 'system', path: '/usr/bin/claude' } }
+        })
+        const systemResult = await codeCliService.run({
+          mode: 'own-login',
+          cliTool: CodeCli.CLAUDE_CODE,
+          directory: '/tmp/project'
+        })
+        expect(systemResult.success).toBe(true)
+        const systemScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        expect(systemScript).not.toContain('DISABLE_AUTOUPDATER')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
   describe('run (Antigravity session configuration)', () => {
     const originalPlatform = process.platform
 
@@ -692,6 +754,7 @@ describe('CodeCliService', () => {
   // AppleScript). It must be single-quoted so a path with spaces / $() / backticks can't inject.
   // Skipped on win32: `process.platform` is pinned to darwin below, but `node:path` still follows
   // the host, so the assembled command mixes `\` separators and `;` PATH delimiters into sh syntax.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture exercises POSIX shell quoting.
   describe.skipIf(process.platform === 'win32')('run (launch command shell-quotes the directory)', () => {
     const originalPlatform = process.platform
 
@@ -750,6 +813,7 @@ describe('CodeCliService', () => {
       expect(script).toContain("cd '/projects/中文 folder'")
     })
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture exercises POSIX shell quoting.
     it.skipIf(process.platform === 'win32')(
       'passes terminal arguments verbatim without letting them run shell syntax',
       async () => {
@@ -782,6 +846,18 @@ describe('CodeCliService', () => {
           usesCherryExecutionEnv: false
         })
       ).rejects.toThrow('Unsupported terminal argument')
+    })
+
+    it.each(['BAD;rm -rf /', '1INVALID', 'A=B', 'BAD KEY'])('refuses invalid env variable key %s', async (badKey) => {
+      const { codeCliService } = await loadModules()
+      await expect(
+        codeCliService.openTerminal({
+          executable: '/usr/local/bin/agent',
+          args: [],
+          env: { [badKey]: 'value' },
+          usesCherryExecutionEnv: false
+        })
+      ).rejects.toThrow('Unsupported terminal environment variable')
     })
 
     it('refuses a deleted working directory without opening a terminal', async () => {
@@ -951,6 +1027,57 @@ describe('CodeCliService', () => {
         expect(call).toBeDefined()
         const script = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
         expect(script).toContain("cd '/tmp/$(reboot) proj'")
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
+  describe('run (bundled Claude launch)', () => {
+    const originalPlatform = process.platform
+
+    beforeEach(async () => {
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+      const fs = (await import('node:fs')).default
+      vi.mocked(fs.existsSync).mockReturnValue(true)
+    })
+
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    })
+
+    it('sets DISABLE_AUTOUPDATER=1 only when launching bundled Claude binary', async () => {
+      vi.useFakeTimers()
+      try {
+        const fs = (await import('node:fs')).default
+        const { codeCliService } = await loadModules()
+
+        binaryManagerMock.getToolSnapshots.mockResolvedValueOnce({
+          claude: { name: 'claude', availability: { source: 'none' } }
+        })
+        claudeBinaryMock.getInstalledExecutable.mockReturnValue('/mock/sdk/claude')
+        claudeBinaryMock.getStatus.mockReturnValue({ version: '2.1.100' })
+
+        const bundledResult = await codeCliService.run({
+          mode: 'own-login',
+          cliTool: CodeCli.CLAUDE_CODE,
+          directory: '/tmp/project'
+        })
+        expect(bundledResult.success).toBe(true)
+        const bundledScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        expect(bundledScript).toContain("export DISABLE_AUTOUPDATER='1'")
+
+        binaryManagerMock.getToolSnapshots.mockResolvedValueOnce({
+          claude: { name: 'claude', availability: { source: 'system', path: '/usr/bin/claude' } }
+        })
+        const systemResult = await codeCliService.run({
+          mode: 'own-login',
+          cliTool: CodeCli.CLAUDE_CODE,
+          directory: '/tmp/project'
+        })
+        expect(systemResult.success).toBe(true)
+        const systemScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        expect(systemScript).not.toContain('DISABLE_AUTOUPDATER')
       } finally {
         vi.useRealTimers()
       }
@@ -1240,11 +1367,63 @@ describe('CodeCliService', () => {
     })
   })
 
+  describe('run (bundled Claude launch)', () => {
+    const originalPlatform = process.platform
+
+    beforeEach(async () => {
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+      const fs = (await import('node:fs')).default
+      vi.mocked(fs.existsSync).mockReturnValue(true)
+    })
+
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    })
+
+    it('sets DISABLE_AUTOUPDATER=1 only when launching bundled Claude binary', async () => {
+      vi.useFakeTimers()
+      try {
+        const fs = (await import('node:fs')).default
+        const { codeCliService } = await loadModules()
+
+        binaryManagerMock.getToolSnapshots.mockResolvedValueOnce({
+          claude: { name: 'claude', availability: { source: 'none' } }
+        })
+        claudeBinaryMock.getInstalledExecutable.mockReturnValue('/mock/sdk/claude')
+        claudeBinaryMock.getStatus.mockReturnValue({ version: '2.1.100' })
+
+        const bundledResult = await codeCliService.run({
+          mode: 'own-login',
+          cliTool: CodeCli.CLAUDE_CODE,
+          directory: '/tmp/project'
+        })
+        expect(bundledResult.success).toBe(true)
+        const bundledScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        expect(bundledScript).toContain("export DISABLE_AUTOUPDATER='1'")
+
+        binaryManagerMock.getToolSnapshots.mockResolvedValueOnce({
+          claude: { name: 'claude', availability: { source: 'system', path: '/usr/bin/claude' } }
+        })
+        const systemResult = await codeCliService.run({
+          mode: 'own-login',
+          cliTool: CodeCli.CLAUDE_CODE,
+          directory: '/tmp/project'
+        })
+        expect(systemResult.success).toBe(true)
+        const systemScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        expect(systemScript).not.toContain('DISABLE_AUTOUPDATER')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
   describe('run (linux launch falls back to a detected terminal emulator)', () => {
     const originalPlatform = process.platform
 
     beforeEach(async () => {
       Object.defineProperty(process, 'platform', { value: 'linux', configurable: true })
+      findAllCommandsInEnvMock.mockResolvedValue([])
       platformMock.isMac = false
       platformMock.isWin = false
       const fs = (await import('node:fs')).default
@@ -1263,28 +1442,14 @@ describe('CodeCliService', () => {
       })) as never)
     })
 
-    /** `which` probes report only `hits` as found; the final launch spawn emits 'spawn'. */
+    /** Only `hits` are found on PATH; the launch spawn emits 'spawn'. */
     async function mockLinuxSpawn(hits: string[]) {
+      findAllCommandsInEnvMock.mockImplementation(async (name) => (hits.includes(name) ? [`/usr/bin/${name}`] : []))
       const { spawn } = await import('child_process')
-      vi.mocked(spawn).mockImplementation(((cmd: string, args: string[]) => {
-        if (cmd === 'which') {
-          return {
-            on: (event: string, cb: (code: number) => void) => {
-              if (event === 'close') cb(hits.includes(args[0]) ? 0 : 1)
-            }
-          }
-        }
-        return {
-          once: (event: string, cb: () => void) => {
-            if (event === 'spawn') cb()
-          },
-          on: () => {}
-        }
-      }) as never)
       return spawn
     }
 
-    it('probes with `which` and launches the first detected terminal (gnome-terminal)', async () => {
+    it('launches the first detected terminal (gnome-terminal)', async () => {
       const spawn = await mockLinuxSpawn(['gnome-terminal'])
       const { codeCliService } = await loadModules()
 
@@ -1349,14 +1514,7 @@ describe('CodeCliService', () => {
 
     it('reports a failed launch when the terminal process errors at spawn', async () => {
       const { spawn } = await import('child_process')
-      vi.mocked(spawn).mockImplementation(((cmd: string) => {
-        if (cmd === 'which') {
-          return {
-            on: (event: string, cb: (code: number) => void) => {
-              if (event === 'close') cb(1)
-            }
-          }
-        }
+      vi.mocked(spawn).mockImplementation((() => {
         // The launch child fails asynchronously (ENOENT for the missing fallback
         // terminal); run() must lose the spawn/error race and report failure.
         return {

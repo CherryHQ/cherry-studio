@@ -124,6 +124,8 @@ describe('AboutSettings diagnostics entry', () => {
     await renderAboutSettings()
 
     expect(screen.queryByText('System diagnostics')).not.toBeInTheDocument()
+    expect(screen.queryByText('settings.about.sandbox.title')).not.toBeInTheDocument()
+    expect(document.getElementById('setting-about-sandbox')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'settings.about.debug.open' }))
     expect(mocks.request).toHaveBeenCalledWith('system.toggle_dev_tools')
   })
@@ -203,24 +205,28 @@ describe('AboutSettings repository entry', () => {
   })
 
   it.each([
-    ['zh-CN', 'https://cherryai.com.cn'],
-    ['zh-TW', 'https://cherryai.com.cn'],
-    ['en-US', 'https://cherryai.com'],
-    ['ja-JP', 'https://cherryai.com']
-  ])('opens the language-specific official website for %s', async (language, expectedUrl) => {
-    const previousLanguage = i18n.language
-    await i18n.changeLanguage(language)
-    try {
-      const user = userEvent.setup()
-      await renderAboutSettings()
+    ['zh-CN', 'https://cherryai.com.cn', 'https://enterprise.cherry-ai.com'],
+    ['zh-TW', 'https://cherryai.com.cn', 'https://enterprise.cherry-ai.com'],
+    ['en-US', 'https://cherryai.com', 'https://enterprise.cherryai.com/'],
+    ['ja-JP', 'https://cherryai.com', 'https://enterprise.cherryai.com/']
+  ])(
+    'opens the language-specific official and enterprise websites for %s',
+    async (language, officialUrl, enterpriseUrl) => {
+      const previousLanguage = i18n.language
+      await i18n.changeLanguage(language)
+      try {
+        const user = userEvent.setup()
+        await renderAboutSettings()
 
-      for (const button of screen.getAllByRole('button', { name: 'settings.about.website.button' })) {
-        await user.click(button)
+        for (const button of screen.getAllByRole('button', { name: 'settings.about.website.button' })) {
+          await user.click(button)
+        }
+
+        expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', officialUrl)
+        expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', enterpriseUrl)
+      } finally {
+        await i18n.changeLanguage(previousLanguage)
       }
-
-      expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', expectedUrl)
-    } finally {
-      await i18n.changeLanguage(previousLanguage)
     }
-  })
+  )
 })

@@ -18,7 +18,7 @@ import {
   Signal
 } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
-import { getAppEdition } from '@main/utils/appEdition'
+import { desktopRegionService } from '@main/services/DesktopRegionService'
 import { CHERRY_CLOUD_MODEL_GROUP, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import {
   createUniqueModelId,
@@ -45,6 +45,12 @@ import { Sequencer } from '@shared/utils/async'
 import { cherryAccountCredentialStore } from './CherryAccountCredentialStore'
 import { CherryCloudLoopbackCallback } from './CherryCloudLoopbackCallback'
 import {
+  CLOUD_API_ORIGINS,
+  getAccountEdition,
+  getTrustedStoredCloudOrigin,
+  resolveConfiguredCloudOrigin
+} from './cloudOrigin'
+import {
   accountSnapshotSchema,
   accountPlansSchema,
   amdDesktopEntryResponseSchema,
@@ -57,10 +63,6 @@ import { createAuthorizationSecrets, createDeviceKeyPair, createDeviceSignature,
 import { getMachineCode } from './machineCode'
 
 const logger = loggerService.withContext('CherryCloudService')
-const PRODUCTION_API_ORIGINS = {
-  cn: 'https://cloud.cherryai.com.cn',
-  global: 'https://cloud.cherryai.com'
-} as const
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000
 const CLOUD_CONTROL_REQUEST_TIMEOUT_MS = 30_000
 const CLOUD_MODEL_SYNC_CACHE_TTL_MS = 60_000
@@ -92,6 +94,7 @@ type AuthorizationOperation = {
 }
 type LoginSettlement = CherryCloudLoginResult | { outcome: 'failed'; error: unknown }
 type PendingAuthorization = {
+  apiOrigin: string
   authorizationId: string
   state: string
   codeVerifier: string
@@ -99,6 +102,7 @@ type PendingAuthorization = {
   operation: AuthorizationOperation
 }
 type ProductSession = {
+  apiOrigin: string
   accessToken: string
   accessExpiresAt: number
   refreshToken: string
@@ -118,9 +122,7 @@ function emptyState(): CherryCloudState {
 }
 
 export function resolveCherryCloudApiOrigin(): string {
-  const configuredOrigin = import.meta.env.MAIN_VITE_CHERRY_CLOUD_API_ORIGIN?.trim()
-  if (configuredOrigin) return new URL(configuredOrigin).origin
-  return PRODUCTION_API_ORIGINS[getAppEdition()]
+  return resolveConfiguredCloudOrigin() ?? CLOUD_API_ORIGINS[desktopRegionService.getEdition()]
 }
 
 function platformName(): 'darwin' | 'windows' | 'linux' {
@@ -317,12 +319,12 @@ export class CherryCloudService extends BaseService {
   }
 
   public getApiOrigin(): string {
-    return resolveCherryCloudApiOrigin()
+    return this.cloudState.session?.apiOrigin ?? resolveCherryCloudApiOrigin()
   }
 
   // The account center must stay on the API origin, where browser sign-in sets its session cookie.
   public getAccountOrigin(): string {
-    return resolveCherryCloudApiOrigin()
+    return this.getApiOrigin()
   }
 
   public startLogin(): Promise<CherryCloudLoginResult> {
@@ -389,13 +391,22 @@ export class CherryCloudService extends BaseService {
     this.assertAuthorizationOperation(operation)
     if (current.phase !== 'signed-out') return current
 
+    const configuredOrigin = resolveConfiguredCloudOrigin()
+    let apiOrigin = configuredOrigin
+    if (!apiOrigin) {
+      const edition = await desktopRegionService.resolveLoginEdition(operation.controller.signal)
+      this.assertLifecycleGeneration(lifecycleGeneration)
+      this.assertAuthorizationOperation(operation)
+      apiOrigin = CLOUD_API_ORIGINS[edition]
+    }
+
     const machineCode = await getMachineCode()
     this.assertLifecycleGeneration(lifecycleGeneration)
     this.assertAuthorizationOperation(operation)
     this.machineCode = machineCode
     const device = this.getOrCreateDevice()
     const secrets = createAuthorizationSecrets()
-    const loopbackCallback = await this.openLoopbackCallback(lifecycleGeneration, operation)
+    const loopbackCallback = await this.openLoopbackCallback(lifecycleGeneration, operation, apiOrigin)
     if (this.lifecycleGeneration !== lifecycleGeneration) {
       loopbackCallback.dispose()
       if (this.loopbackCallback === loopbackCallback) this.loopbackCallback = null
@@ -417,12 +428,14 @@ export class CherryCloudService extends BaseService {
           ...(loopbackCallback ? { callback_port: loopbackCallback.port } : {})
         },
         createDesktopAuthorizationResponseSchema,
+        apiOrigin,
         operation.controller.signal
       )
       this.assertLifecycleGeneration(lifecycleGeneration)
       this.assertAuthorizationOperation(operation)
       loopbackCallback.setExpiresAt(created.expires_at)
       pending = {
+        apiOrigin,
         authorizationId: created.authorization_id,
         state: secrets.state,
         codeVerifier: secrets.codeVerifier,
@@ -454,13 +467,14 @@ export class CherryCloudService extends BaseService {
 
   private async openLoopbackCallback(
     lifecycleGeneration: number,
-    operation: AuthorizationOperation
+    operation: AuthorizationOperation,
+    apiOrigin: string
   ): Promise<CherryCloudLoopbackCallback> {
     this.loopbackCallback?.dispose()
     const receiver = await CherryCloudLoopbackCallback.open(async (url) => {
       await this.handleCallback(url)
       if (this.loopbackCallback === receiver) this.loopbackCallback = null
-    }, resolveCherryCloudApiOrigin())
+    }, apiOrigin)
     if (this.lifecycleGeneration !== lifecycleGeneration) {
       receiver.dispose()
       this.assertLifecycleGeneration(lifecycleGeneration)
@@ -550,6 +564,7 @@ export class CherryCloudService extends BaseService {
           code_verifier: pending.codeVerifier
         },
         exchangeDesktopAuthorizationResponseSchema,
+        pending.apiOrigin,
         pending.operation.controller.signal
       )
       if (
@@ -562,6 +577,7 @@ export class CherryCloudService extends BaseService {
 
       const tokenSet = exchanged.token_set
       const session = {
+        apiOrigin: pending.apiOrigin,
         accessToken: tokenSet.access_token,
         accessExpiresAt: accessExpiresAt(tokenSet.expires_in),
         refreshToken: tokenSet.refresh_token,
@@ -575,6 +591,7 @@ export class CherryCloudService extends BaseService {
       if (!device) throw new Error('Cherry Cloud device credentials are unavailable')
 
       this.persistSession(device, session)
+      this.applyAccountRegion(session.apiOrigin)
       this.clearPendingExpiryTimer()
       if (this.authorizationOperation === pending.operation) this.authorizationOperation = null
       this.invalidateModelSync()
@@ -942,7 +959,7 @@ export class CherryCloudService extends BaseService {
     // The entry URL is a bearer credential: never log it or the response body.
     if (!payload.success) throw new CherryCloudAmdEntryError('invalid response')
     const entryUrl = payload.data.entry_url
-    if (new URL(entryUrl).origin !== new URL(resolveCherryCloudApiOrigin()).origin) {
+    if (new URL(entryUrl).origin !== new URL(this.getApiOrigin()).origin) {
       throw new CherryCloudAmdEntryError('entry is not on the Cherry Cloud API origin')
     }
     if (!isSenderCurrent()) return
@@ -1014,7 +1031,7 @@ export class CherryCloudService extends BaseService {
 
   /** The plan catalog needs no session, so the model picker can offer paid models before sign-in. */
   public async getPublicPlans(): Promise<CherryCloudPublicPlanCatalog> {
-    const response = await net.fetch(`${resolveCherryCloudApiOrigin()}/api/v1/public/plans`, {
+    const response = await net.fetch(`${this.getApiOrigin()}/api/v1/public/plans`, {
       redirect: 'error',
       signal: AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)
     })
@@ -1323,7 +1340,7 @@ export class CherryCloudService extends BaseService {
         { status: 401, headers: { 'Content-Type': 'application/json' } }
       )
     }
-    const url = this.resolveRequestUrl(path)
+    const url = this.resolveRequestUrl(path, session.apiOrigin)
     const headers = new Headers(init?.headers)
     const idempotencyKey =
       url.pathname === '/v1/messages' || url.pathname === '/v1/chat/completions'
@@ -1425,7 +1442,7 @@ export class CherryCloudService extends BaseService {
     if (!session) return this.currentStatus()
     await this.clearSession(session)
 
-    const url = this.resolveRequestUrl('/api/v1/product-sessions/current')
+    const url = this.resolveRequestUrl('/api/v1/product-sessions/current', session.apiOrigin)
     void this.signedFetch(
       url,
       {
@@ -1484,7 +1501,7 @@ export class CherryCloudService extends BaseService {
 
   private async refreshSession(session: ProductSession): Promise<ProductSession> {
     const body = JSON.stringify({ session_id: session.sessionId, refresh_token: session.refreshToken })
-    const url = new URL('/api/v1/product-sessions/refresh', `${resolveCherryCloudApiOrigin()}/`)
+    const url = new URL('/api/v1/product-sessions/refresh', session.apiOrigin)
     const response = await this.signedFetch(
       url,
       {
@@ -1563,6 +1580,11 @@ export class CherryCloudService extends BaseService {
     this.invalidateAccountRefreshes()
     this.resetAccountFacts()
     this.clearSessionExpiryTimer()
+    try {
+      desktopRegionService.resetToSystemEdition()
+    } catch (error) {
+      logger.warn('Failed to reset the desktop region after sign-out', { error })
+    }
     this.finishSessionCleanup()
   }
 
@@ -1576,9 +1598,9 @@ export class CherryCloudService extends BaseService {
     }
   }
 
-  private resolveRequestUrl(path: string): URL {
-    const url = new URL(path, `${resolveCherryCloudApiOrigin()}/`)
-    if (url.origin !== new URL(resolveCherryCloudApiOrigin()).origin) {
+  private resolveRequestUrl(path: string, origin = resolveCherryCloudApiOrigin()): URL {
+    const url = new URL(path, `${origin}/`)
+    if (url.origin !== new URL(origin).origin) {
       throw new Error('Cherry Cloud signed requests must stay on the configured API origin')
     }
     return url
@@ -1591,6 +1613,7 @@ export class CherryCloudService extends BaseService {
     options: { bearer: boolean; idempotencyKey?: string }
   ): Promise<Response> {
     init?.signal?.throwIfAborted()
+    if (url.origin !== new URL(session.apiOrigin).origin) throw new Error('Cherry Cloud session origin mismatch')
     const device = this.cloudState.device
     if (!device) throw new Error('Cherry Cloud device credentials are unavailable')
     const machineCode = this.machineCode ?? (await getMachineCode())
@@ -1645,31 +1668,44 @@ export class CherryCloudService extends BaseService {
   }
 
   private async restoreSession(): Promise<void> {
-    const stored = cherryAccountCredentialStore.get()
+    const stored = desktopRegionService.takeStartupCredentials()
     if (!stored) return
 
     const device = { publicKey: stored.devicePublicKey, privateKey: stored.devicePrivateKey }
-    const session = stored.session?.apiOrigin === resolveCherryCloudApiOrigin() ? stored.session : null
+    const session = stored.session
+    const apiOrigin = getTrustedStoredCloudOrigin(session?.apiOrigin)
 
     this.cloudState = {
       device,
       pending: null,
-      session: session
-        ? {
-            accessToken: '',
-            accessExpiresAt: 0,
-            refreshToken: session.refreshToken,
-            sessionId: session.sessionId,
-            sessionExpiresAt: session.sessionExpiresAt,
-            deviceId: session.deviceId,
-            accountId: session.accountId,
-            displayName: session.displayName
-          }
-        : null
+      session:
+        session && apiOrigin
+          ? {
+              apiOrigin,
+              accessToken: '',
+              accessExpiresAt: 0,
+              refreshToken: session.refreshToken,
+              sessionId: session.sessionId,
+              sessionExpiresAt: session.sessionExpiresAt,
+              deviceId: session.deviceId,
+              accountId: session.accountId,
+              displayName: session.displayName
+            }
+          : null
     }
     if (this.cloudState.session) this.sessionGeneration += 1
     if (this.cloudState.session) this.scheduleSessionExpiry(this.cloudState.session)
     await this.pruneExpiredState()
+  }
+
+  private applyAccountRegion(origin: string): void {
+    const edition = getAccountEdition(origin)
+    if (!edition) return
+    try {
+      desktopRegionService.setEdition(edition)
+    } catch (error) {
+      logger.warn('Failed to apply desktop account region', { error })
+    }
   }
 
   private persistSession(device: CherryCloudDevice, session: ProductSession): void {
@@ -1678,7 +1714,7 @@ export class CherryCloudService extends BaseService {
       devicePublicKey: device.publicKey,
       devicePrivateKey: device.privateKey,
       session: {
-        apiOrigin: resolveCherryCloudApiOrigin(),
+        apiOrigin: session.apiOrigin,
         refreshToken: session.refreshToken,
         sessionId: session.sessionId,
         sessionExpiresAt: session.sessionExpiresAt,
@@ -1720,18 +1756,24 @@ export class CherryCloudService extends BaseService {
     return new SignatureClient('cherry-studio', clientSecret).generateSignature(options)
   }
 
-  private async postJson<T>(path: string, body: unknown, schema: ZodType<T>, signal?: AbortSignal): Promise<T> {
+  private async postJson<T>(
+    path: string,
+    body: unknown,
+    schema: ZodType<T>,
+    origin: string,
+    signal: AbortSignal
+  ): Promise<T> {
     const bodyString = JSON.stringify(body)
     const signature = this.clientSignature({ method: 'POST', path, body: bodyString })
     let response: Response
     try {
       const timeoutSignal = AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)
-      response = await net.fetch(`${resolveCherryCloudApiOrigin()}${path}`, {
+      response = await net.fetch(`${origin}${path}`, {
         method: 'POST',
         redirect: 'error',
         headers: { 'Content-Type': 'application/json', ...signature },
         body: bodyString,
-        signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+        signal: AbortSignal.any([signal, timeoutSignal])
       })
     } catch (error) {
       if (signal?.aborted) throw error

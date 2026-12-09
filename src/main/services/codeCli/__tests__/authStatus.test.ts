@@ -15,6 +15,8 @@ describe('native authentication status', () => {
     ['claude', ['auth', 'status', '--json'], '{"loggedIn":"false"}', 'unknown'],
     ['qoder', ['status', '-o', 'json'], '{"logged_in":false}', 'signed-out'],
     ['qoder', ['status', '-o', 'json'], '{"logged_in":true}', 'signed-in'],
+    ['atomcode', ['status'], "\n  Not logged in.\n  Run 'atomcode login' to authenticate.\n", 'signed-out'],
+    ['atomcode', ['status'], 'unexpected output', 'unknown'],
     ['command-code', ['status', '--json'], '{"authenticated":true}', 'signed-in'],
     ['opencode', ['auth', 'list', '--format', 'json'], '[]', 'signed-out'],
     [
@@ -96,6 +98,11 @@ describe('native authentication status', () => {
       'codebuddy-code',
       '{"type":"control_response","response":{"request_id":"cherry-account","subtype":"success","response":{"account":{"nickname":"Example User","token":"private"}}}}',
       { displayName: 'Example User' }
+    ],
+    [
+      'atomcode',
+      '\n  Logged in as: alice (42)\n  Name: Alice\n  Email: alice@example.com\n  Auth file: /tmp/auth.toml\n',
+      { id: '42', displayName: 'Alice', email: 'alice@example.com' }
     ]
   ] as const)('returns only the active %s account identity', async (presetId, output, account) => {
     vi.mocked(resolveLocalAgentCli).mockResolvedValue({ executable: '/configured/cli', source: 'system', env: {} })

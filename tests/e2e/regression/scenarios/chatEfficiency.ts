@@ -149,7 +149,13 @@ export async function chatEfficiency(app: RegressionApp, page: Page, testInfo: T
     const queue = page.locator(`[id="${queueId}"]`)
     await queue.getByRole('button', { name: 'Edit', exact: true }).first().click()
     await expect(editor).toHaveText('MP18_EDIT_ORIGINAL')
-    await expect(page.getByRole('button', { name: 'Queued (1)', exact: true })).toBeVisible()
+    // Editing reopens the draft in place: the dock keeps the row and marks it "Editing",
+    // so the header still counts both follow-ups (QueuedFollowupsDock.tsx:91,198).
+    const editingRow = queue
+      .getByText('MP18_EDIT_ORIGINAL', { exact: true })
+      .locator('xpath=ancestor::div[.//button[@aria-label="Edit"]][1]')
+    await expect(editingRow.getByText('Editing', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Queued (2)', exact: true })).toBeVisible()
     await send('MP18_EDITED')
     await expect(page.getByRole('button', { name: 'Queued (2)', exact: true })).toBeVisible()
     await queue.getByRole('button', { name: 'Remove', exact: true }).first().click()

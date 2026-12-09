@@ -5,6 +5,7 @@ import en from '@renderer/i18n/locales/en-us.json'
 import i18n from '@renderer/i18n/resolver'
 import type { FileMetadata } from '@renderer/types/file'
 import type { FileEntry } from '@shared/data/types/file'
+import type { ImageGenerationSupport } from '@shared/data/types/model'
 
 import modelCatalog from '../../../../../../packages/provider-registry/data/models.json'
 import providerModelCatalog from '../../../../../../packages/provider-registry/data/provider-models.json'
@@ -333,19 +334,19 @@ describe('Seedream 5.5 request contract', () => {
       size: '1024x1024',
       outputFormat: 'jpeg',
       background: 'auto',
-      addWatermark: true
+      addWatermark: false
     })
   })
-  it('actually transmits target defaults and preserves explicit false', async () => {
+  it('actually transmits target defaults and preserves explicit true', async () => {
     await canonicalGenerate(makeInput({}, target))
     expect(lastGenerateCall().paramValues).toEqual({
       imageResolution: '1K',
       outputFormat: 'jpeg',
       background: 'auto',
-      addWatermark: true
+      addWatermark: false
     })
-    await canonicalGenerate(makeInput({ addWatermark: false }, target))
-    expect(lastGenerateCall().paramValues.addWatermark).toBe(false)
+    await canonicalGenerate(makeInput({ addWatermark: true }, target))
+    expect(lastGenerateCall().paramValues.addWatermark).toBe(true)
   })
   it.each([
     [{ size: '2150x2160' }, 'paintings.seedream.invalid_size'],
@@ -580,5 +581,77 @@ describe('DashScope newly registered image models (A2)', () => {
     ).rejects.toMatchObject({ name: 'PaintingGenerateError', code: 'INPUT_IMAGE_LIMIT_EXCEEDED' })
     expect(binaryImage).not.toHaveBeenCalled()
     expect(generatePaintingMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('Nano Banana 3 upscale and hard-mask contract', () => {
+  const nanoBananaEnum = (options: string[], fallback: string, render?: 'chips') =>
+    ({ type: 'enum', options, default: fallback, ...(render && { render }) }) as const
+  const generateSupports = {
+    aspectRatio: nanoBananaEnum(['ASPECT_1_1', 'ASPECT_16_9'], 'ASPECT_1_1', 'chips'),
+    imageResolution: nanoBananaEnum(['1K', '2K', '4K', '8K'], '1K', 'chips'),
+    background: nanoBananaEnum(['auto', 'transparent', 'opaque'], 'auto'),
+    outputFormat: nanoBananaEnum(['auto', 'svg'], 'auto')
+  }
+  const support: ImageGenerationSupport = {
+    modes: {
+      generate: { maxInputImages: 14, supports: generateSupports },
+      edit: { maxInputImages: 14, supports: generateSupports },
+      upscale: {
+        requirePrompt: false,
+        maxInputImages: 14,
+        supports: { imageResolution: nanoBananaEnum(['2K', '4K', '8K'], '2K', 'chips') }
+      }
+    }
+  }
+  const inputFiles = [{ id: 'base', ext: 'png' }] as unknown as FileEntry[]
+  const maskDataUrl = 'data:image/png;base64,TUFTSw=='
+
+  beforeEach(() => {
+    generatePaintingMock.mockClear()
+    const binaryImage = vi.fn(async () => ({ data: [1, 2, 3], mime: 'image/png' }))
+    ;(window as unknown as { api: unknown }).api = { file: { binaryImage } }
+  })
+
+  it('upscales with an empty prompt and only the upscale-mode params, never a mask', async () => {
+    const input = makeInput(
+      { aspectRatio: 'ASPECT_16_9', imageResolution: '8K', background: 'transparent', outputFormat: 'svg' },
+      { providerId: 'gemini', model: 'gemini-nano-banana-3', mode: 'upscale', prompt: '', inputFiles, maskDataUrl }
+    )
+
+    await canonicalGenerate(input, { mode: 'upscale', support })
+
+    const call = generatePaintingMock.mock.calls.at(-1)?.[0] as CapturedGenerate & { prompt: string; mask?: string }
+    expect(call.prompt).toBe('')
+    expect(call.paramValues).toEqual({ imageResolution: '8K' })
+    expect(call.inputImages).toEqual(['data:image/png;base64,AQID'])
+    expect(call).not.toHaveProperty('mask')
+  })
+
+  it('still requires a prompt for generation on the same model', async () => {
+    await expect(
+      canonicalGenerate(makeInput({}, { providerId: 'gemini', model: 'gemini-nano-banana-3', prompt: '' }), {
+        mode: 'generate',
+        support
+      })
+    ).rejects.toMatchObject({ code: 'PROMPT_REQUIRED' })
+  })
+
+  it('sends the draft mask with an edit of the attached base image', async () => {
+    await canonicalGenerate(
+      makeInput({}, { providerId: 'gemini', model: 'gemini-nano-banana-3', inputFiles, maskDataUrl }),
+      { mode: 'edit', support }
+    )
+
+    expect(generatePaintingMock.mock.calls.at(-1)?.[0]).toHaveProperty('mask', maskDataUrl)
+  })
+
+  it('drops a stale mask when generating without a base image', async () => {
+    await canonicalGenerate(makeInput({}, { providerId: 'gemini', model: 'gemini-nano-banana-3', maskDataUrl }), {
+      mode: 'generate',
+      support
+    })
+
+    expect(generatePaintingMock.mock.calls.at(-1)?.[0]).not.toHaveProperty('mask')
   })
 })

@@ -28,7 +28,7 @@ import {
   resolveSteerShortcut
 } from '@renderer/utils/input'
 import { isMac } from '@renderer/utils/platform'
-import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
+import type { ComposerShortcut, ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
 import {
@@ -80,6 +80,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const [confirmDeleteMessage, setConfirmDeleteMessage] = usePreference('chat.message.confirm_delete')
   const [messageNavigation, setMessageNavigation] = usePreference('chat.message.navigation_mode')
   const [narrowMode, setNarrowMode] = usePreference('chat.narrow_mode')
+  const [narrowModeResizable, setNarrowModeResizable] = usePreference('chat.narrow_mode.resizable')
   const [thoughtAutoCollapse, setThoughtAutoCollapse] = usePreference('chat.message.thought.auto_collapse')
   const [keepIntermediateAssistantText, setKeepIntermediateAssistantText] = usePreference(
     'chat.message.keep_intermediate_text'
@@ -90,6 +91,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const [multiModelMessageStyle, setMultiModelMessageStyle] = usePreference('chat.message.multi_model.style')
   const [mathEnableSingleDollar, setMathEnableSingleDollar] = usePreference('chat.message.math.single_dollar')
   const [showInputEstimatedTokens, setShowInputEstimatedTokens] = usePreference('chat.input.show_estimated_tokens')
+  const [contextUsageFormat, setContextUsageFormat] = usePreference('chat.input.context_usage_format')
   const [pasteLongTextAsFile, setPasteLongTextAsFile] = usePreference('chat.input.paste_long_text_as_file')
   const [pasteLongTextThreshold, setPasteLongTextThreshold] = usePreference('chat.input.paste_long_text_threshold')
   const [renderInputMessageAsMarkdown, setRenderInputMessageAsMarkdown] = usePreference(
@@ -186,7 +188,6 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const renderSection = (title: string, children: ReactNode) => (
     <PageSettingGroup theme={theme} className={sectionClassName}>
       <SettingTitle>{title}</SettingTitle>
-      <SettingDivider />
       <SettingGroup>{children}</SettingGroup>
     </PageSettingGroup>
   )
@@ -296,6 +297,24 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
             />
           </SettingRow>
           <SettingDivider />
+          <SettingRow id="setting-appearance-context-usage-format" className="scroll-mt-6">
+            <SettingRowTitleSmall>{t('settings.messages.input.context_usage_format.label')}</SettingRowTitleSmall>
+            <Select
+              value={contextUsageFormat}
+              onValueChange={(value) => void setContextUsageFormat(value as ContextUsageDisplayFormat)}>
+              <SelectTrigger
+                aria-label={t('settings.messages.input.context_usage_format.label')}
+                size="sm"
+                className="w-[220px] text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="text-sm">
+                <SelectItem value="compact">{t('settings.messages.input.context_usage_format.compact')}</SelectItem>
+                <SelectItem value="exact">{t('settings.messages.input.context_usage_format.exact')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingRow>
+          <SettingDivider />
           <SettingRow id="setting-appearance-markdown-rendering-input-message" className="scroll-mt-6">
             <SettingSwitch
               checked={renderInputMessageAsMarkdown}
@@ -345,6 +364,19 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
           <SettingRow id="setting-appearance-wide-mode" className="scroll-mt-6">
             <SettingSwitch checked={wideMode} onCheckedChange={setWideMode} label={t('settings.messages.wide_mode')} />
           </SettingRow>
+          {!wideMode && (
+            <>
+              <SettingDivider />
+              <SettingRow id="setting-appearance-narrow-mode-resizable" className="scroll-mt-6 pl-2">
+                <SettingSwitch
+                  checked={narrowModeResizable}
+                  onCheckedChange={setNarrowModeResizable}
+                  label={t('settings.messages.narrow_mode_resizable.label')}
+                  hint={t('settings.messages.narrow_mode_resizable.hint')}
+                />
+              </SettingRow>
+            </>
+          )}
           <SettingDivider />
           <SettingRow id="setting-appearance-use-serif-font" className="scroll-mt-6">
             <SettingSwitch

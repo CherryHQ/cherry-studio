@@ -9,7 +9,6 @@ import {
   isPartBatch,
   runtimeId,
   type Activity,
-  type CompactThread,
   type InputState,
   type Observation,
   type Subagent
@@ -45,10 +44,6 @@ import { AsyncEventQueue } from '@shared/utils/async'
 
 import { validateEditedInput } from '../../agentSession/editInput'
 import { buildAgentUserContent } from '../agentUserContent'
-import { PiChildTasks } from '../pi/PiChildTasks'
-import { PiInvalidConnectionSnapshotError } from '../pi/piConnectionSignature'
-import { PiMessageMetadata } from '../pi/PiMessageMetadata'
-import { PiTurnUsage } from '../pi/PiTurnUsage'
 import { PROMPT_SUGGESTION_INSTRUCTION } from '../promptSuggestion'
 import { withRuntimeSkillPrompt } from '../skillCommands'
 import type { RuntimeSlashCommand } from '../types'
@@ -67,6 +62,10 @@ import { type UnavailableNativeContext, unavailableNativeContext } from '../type
 import type { DurableBackend, DurableRoot } from './DurableBackend'
 import type { prepareDurableBranch } from './durableContext'
 import { saveDurableRequest } from './durableRequest'
+import { PiChildTasks } from './PiChildTasks'
+import { PiInvalidConnectionSnapshotError } from './piConnectionSignature'
+import { PiMessageMetadata } from './PiMessageMetadata'
+import { PiTurnUsage } from './PiTurnUsage'
 
 const logger = loggerService.withContext('PiDurableRuntimeConnection')
 
@@ -102,6 +101,14 @@ function isCompactCommand(text: string) {
 export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   get contextId(): string | undefined {
     return this.context?.id
+  }
+
+  get sessionId(): string {
+    return this.input.sessionId
+  }
+
+  get isClosing(): boolean {
+    return this.closing
   }
 
   readonly retainWhileIdle = true
@@ -197,7 +204,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       }
     }
     const opened = await this.runtime.open({
-      backendId: runtimeId(this.context.backendId),
+      backendId: runtimeId(this.context.durableStoreId!),
       id: runtimeId(this.context.nativeThreadId!)
     })
     if (opened.status === 'rejected' && opened.error.code === 'not-found')
@@ -213,7 +220,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.providerSessionId = await this.handle.durable.providerSessionId()
     const observed = await this.handle.durable.observe(
       (batch) => this.onObservation(batch),
-      Object.keys(this.context.checkpointMapping?.root?.sources ?? {})
+      Object.keys(this.context.projectionState?.root?.sources ?? {})
     )
     if (observed.status !== 'confirmed') throw new Error(observed.error.message)
     this.observation = observed.value
@@ -308,6 +315,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                 status: 'done',
                 phase: 'agent-session',
                 trigger,
+                ...(compacted.value.summary && { summary: compacted.value.summary }),
                 completedAt: new Date().toISOString()
               }
             })
@@ -343,7 +351,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       inputId,
       this.runtime &&
         this.context && {
-          backendId: this.context.backendId,
+          backendId: this.context.durableStoreId!,
           lookupInput: this.runtime.lookupInput
         }
     )
@@ -423,10 +431,9 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   readonly compactWithInstructions = true as const
 
-  get compact(): CompactThread | undefined {
+  get compact(): AgentRuntimeConnection['compact'] {
     const handle = this.handle
-    const compact = handle?.compact
-    if (!compact || this.closing || this.input.headless) return
+    if (!handle?.compact || this.closing || this.input.headless) return
     return async (instructions) => {
       if (this.sending || this.active || this.closing || this.compacting || this.handle !== handle)
         return {
@@ -435,7 +442,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         }
       this.compacting = true
       try {
-        return await compact(instructions)
+        return await handle.durable.compact(instructions)
       } finally {
         this.compacting = false
       }
@@ -561,7 +568,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     })()
     this.admission = submitted.catch(() => undefined)
     const result = await submitted
-    applyNativeSubmissionResult(this.input.sessionId, this.context!.id, result)
+    const admitted = applyNativeSubmissionResult(this.input.sessionId, this.context!.id, result)
+    if (admitted) this.context = admitted
     if (result.status !== 'acknowledged') {
       throw new Error(result.error.message)
     }
@@ -658,7 +666,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           forkAnchor: {
             checkpoint: {
               runtime: 'pi-durable',
-              backendId: this.context!.backendId,
+              backendId: this.context!.durableStoreId!,
               conversationId: this.handle!.thread.id,
               entryId: answer.entryId
             }
@@ -745,7 +753,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
               forkAnchor: {
                 checkpoint: {
                   runtime: 'pi-durable',
-                  backendId: this.context!.backendId,
+                  backendId: this.context!.durableStoreId!,
                   conversationId: this.handle!.thread.id,
                   entryId
                 }
@@ -766,6 +774,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.childTasks.showSubagents(event.views, !this.handle || event.thread === this.handle.thread.id)
     } else if (!this.handle || event.thread === this.handle.thread.id) {
       if (event.type === 'goal-round') this.nextOrigin = { kind: 'goal-round', round: event.round.round }
+      if (event.type === 'goal-status') this.events.push({ type: 'goal-status', status: event.status })
       if (event.type === 'goal-notice') {
         if (!this.slashCommands.has(event.requestKey)) this.projection?.notice(event.notice.text)
       }
@@ -777,7 +786,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   private childKey(id: string): string {
-    return JSON.stringify([this.context!.backendId, id])
+    return JSON.stringify([this.context!.durableStoreId!, id])
   }
 
   private childOrigin(id: string) {
@@ -814,7 +823,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     await resource.projection.stop()
     if (resource.through && this.access)
       await this.access.owner.acknowledgeChild(
-        this.access.root.context.backendId,
+        this.access.root.context.durableStoreId!,
         resource.handle.thread.id,
         resource.through
       )
@@ -893,7 +902,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       .then(async () => {
         if (granted) handle = granted
         else {
-          const opened = await this.runtime!.open({ backendId: runtimeId(this.context!.backendId), id: runtimeId(id) })
+          const opened = await this.runtime!.open({
+            backendId: runtimeId(this.context!.durableStoreId!),
+            id: runtimeId(id)
+          })
           if (opened.status !== 'confirmed') throw new Error(opened.error.message)
           handle = opened.value
         }
@@ -1086,7 +1098,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       try {
         const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
         const next = await this.desktop!.reconcile(nextInput, this.active)
-        if (next.permissionChanged) await this.handle!.durable.permissionModeChanged()
+        if (next.permissionChanged) {
+          await this.handle!.durable.permissionModeChanged()
+          await toolApprovalRegistry.reevaluate(this.input.sessionId, this.context?.id)
+        }
         if (
           this.failure ||
           next.signature !== this.desktop!.snapshot.signature ||
@@ -1124,13 +1139,15 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   async drainChildWrites(): Promise<void> {
-    await this.runtime?.settled()
+    await this.runtime?.settled('writes')
     await this.observation?.drain()
     if (this.closing) {
       await this.closePromise
       return
     }
+    for (const child of this.children.values()) if (child.state === 'releasing') await child.pending
     for (const child of await this.childResources()) await child.projection.drain()
+    for (const child of this.children.values()) if (child.state === 'releasing') await child.pending
   }
 
   close(): Promise<void> {

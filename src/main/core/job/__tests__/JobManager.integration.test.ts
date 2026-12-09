@@ -37,7 +37,7 @@ import { JobManager } from '@main/core/job/JobManager'
 import type { JobHandle, JobHandler, JobSettledEvent } from '@main/core/job/types'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
-import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
+import { JOB_ERROR_CODES, type JobSnapshot } from '@shared/data/api/schemas/jobs'
 
 import { drainTrailingDispatch } from './_helpers'
 
@@ -951,7 +951,7 @@ describe('JobManager integration', () => {
   })
 
   describe('graceful shutdown', () => {
-    it('aborts in-flight handlers and re-queues the interrupted retryable attempt for replay', async () => {
+    it('aborts in-flight retry handlers and resets them to pending without burning retry budget', async () => {
       const { scheduler, jobManager } = await bootstrapManager({
         handlers: [['shutdown.slow', makeSlowHandler('retry') as JobHandler]]
       })
@@ -968,46 +968,113 @@ describe('JobManager integration', () => {
         } as never
       )
 
-      // Wait for dispatch + handler.execute to be inside its await — the handler
-      // signals that itself, so _doStop() cannot race a fixed sleep.
       await drainAllQueues(jobManager)
       await entered
       onSlowHandlerEntered = null
 
-      // A shutdown interruption is not a user cancellation: the attempt
-      // re-queues with its retry budget intact so startup recovery replays it,
-      // instead of settling terminal-cancelled (issue #21645). handle.finished
-      // stays unsettled by design (onStop discards the resolvers).
       await jobManager._doStop()
       const row = jobService.getById(handle.id)
-      expect(row === null || row === undefined ? 'missing' : (row as { status: string }).status).not.toBe('cancelled')
-      expect(row?.status === 'delayed' || row?.status === 'pending').toBe(true)
-      expect(row?.attempt).toBe(1)
+      expect(row?.status).toBe('pending')
+      expect(row?.attempt).toBe(0)
 
       await teardownManager(scheduler, jobManager)
     })
 
-    it('does not claim queued work after shutdown begins', async () => {
+    it('resets maxAttempts: 1 retry handlers to pending on shutdown without triggering failure settlement', async () => {
+      let settledCalled = false
+      const handler: JobHandler<SlowInput> = {
+        ...makeSlowHandler('retry'),
+        defaultRetryPolicy: { maxAttempts: 1, backoff: 'fixed', baseDelayMs: 1000, maxDelayMs: 1000 },
+        onSettled() {
+          settledCalled = true
+        }
+      }
+      const { scheduler, jobManager } = await bootstrapManager({
+        handlers: [['shutdown.retry1', handler as JobHandler]]
+      })
+
+      const entered = new Promise<void>((resolve) => {
+        onSlowHandlerEntered = resolve
+      })
+      const handle = jobManager.enqueue('shutdown.retry1' as never, { message: 'one', sleepMs: 5000 } as never, {
+        maxAttempts: 1
+      })
+      await drainAllQueues(jobManager)
+      await entered
+      onSlowHandlerEntered = null
+
+      await jobManager._doStop()
+      const row = jobService.getById(handle.id)
+      expect(row?.status).toBe('pending')
+      expect(row?.attempt).toBe(0)
+      expect(settledCalled).toBe(false)
+
+      await teardownManager(scheduler, jobManager)
+    })
+
+    it.each([1, 3])(
+      'finalizes recovery: abandon handlers as cancelled on shutdown (maxAttempts=%i)',
+      async (maxAttempts) => {
+        let settledStatus: string | undefined
+        const handler: JobHandler<SlowInput> = {
+          ...makeSlowHandler('abandon'),
+          onSettled(event) {
+            settledStatus = event.status
+          }
+        }
+        const { scheduler, jobManager } = await bootstrapManager({
+          handlers: [['shutdown.abandon', handler as JobHandler]]
+        })
+
+        const entered = new Promise<void>((resolve) => {
+          onSlowHandlerEntered = resolve
+        })
+        const handle = jobManager.enqueue('shutdown.abandon' as never, { message: 'ab', sleepMs: 5000 } as never, {
+          maxAttempts
+        })
+        await drainAllQueues(jobManager)
+        await entered
+        onSlowHandlerEntered = null
+
+        await jobManager._doStop()
+        const row = jobService.getById(handle.id)
+        expect(row?.status).toBe('cancelled')
+        expect(row?.error?.code).toBe(JOB_ERROR_CODES.CANCELLED)
+        expect(settledStatus).toBe('cancelled')
+
+        await teardownManager(scheduler, jobManager)
+      }
+    )
+
+    it('does not claim queued work after _doStop() begins while draining an in-flight job', async () => {
       let executeCount = 0
-      const countingHandler: JobHandler = {
+      const entered = Promise.withResolvers<void>()
+      const countingHandler: JobHandler<SlowInput> = {
         recovery: 'retry',
         defaultConcurrency: 1,
-        async execute() {
+        async execute(ctx) {
           executeCount++
+          if (executeCount === 1) {
+            entered.resolve()
+            await new Promise<void>((_resolve, reject) => {
+              ctx.signal.addEventListener('abort', () => reject(new Error('AbortError')), { once: true })
+            })
+          }
           return { echoed: 'echo: queued' } satisfies SlowOutput
         }
       }
       const { scheduler, jobManager } = await bootstrapManager({
-        handlers: [['shutdown.gated', countingHandler]]
+        handlers: [['shutdown.gated', countingHandler as JobHandler]]
       })
 
-      // A settlement tick landing after the drain snapshot must not claim the
-      // queued job: the claim gate is closed for the shutdown window (issue
-      // #21645).
-      ;(jobManager as unknown as { _isShuttingDown: boolean })._isShuttingDown = true
-      jobManager.enqueue('shutdown.gated' as never, { message: 'queued', sleepMs: 1 } as never)
-      await drainAllQueues(jobManager)
-      expect(executeCount).toBe(0)
+      const first = jobManager.enqueue('shutdown.gated' as never, { message: 'first' } as never)
+      await entered.promise
+      const second = jobManager.enqueue('shutdown.gated' as never, { message: 'queued' } as never)
+
+      await jobManager._doStop()
+      expect(executeCount).toBe(1)
+      expect(jobService.getById(first.id)?.status).toBe('pending')
+      expect(jobService.getById(second.id)?.status).toBe('pending')
 
       await teardownManager(scheduler, jobManager)
     })
@@ -1040,7 +1107,7 @@ describe('JobManager integration', () => {
     })
   })
 
-  describe('queue suspension and local execution probe', () => {
+  describe('queue suspension, local execution wait, and zombie cancellation', () => {
     it('suspendQueue holds claims until the last nested hold disposes', async () => {
       let ran = 0
       const handler: JobHandler = {
@@ -1074,7 +1141,39 @@ describe('JobManager integration', () => {
       await teardownManager(scheduler, jobManager)
     })
 
-    it('isExecutingLocally tracks the in-flight executor set', async () => {
+    it('isolates suspendQueue holds across onDestroy/re-init so stale disposals do not release new holds', async () => {
+      let ran = 0
+      const handler: JobHandler = {
+        recovery: 'abandon',
+        defaultQueue: () => 'suspend.restart',
+        async execute() {
+          ran++
+          return { ok: true }
+        }
+      }
+      const { scheduler, jobManager } = await bootstrapManager({ handlers: [['suspend.restart', handler]] })
+
+      const staleHold = jobManager.suspendQueue('suspend.restart')
+      await jobManager._doStop()
+      await jobManager._doDestroy()
+      await jobManager._doInit()
+      jobManager.registerHandler('suspend.restart' as never, handler)
+
+      const freshHold = jobManager.suspendQueue('suspend.restart')
+      staleHold.dispose()
+      jobManager.enqueue('suspend.restart' as never, {} as never)
+      await drainAllQueues(jobManager)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(ran).toBe(0)
+
+      freshHold.dispose()
+      await vi.waitFor(() => expect(ran).toBe(1))
+
+      await drainAllQueues(jobManager)
+      await teardownManager(scheduler, jobManager)
+    })
+
+    it('waitForLocalExecution reports non-local immediately, resolves on finish, and returns false on timeout', async () => {
       const release = Promise.withResolvers<void>()
       const handler: JobHandler = {
         recovery: 'abandon',
@@ -1085,15 +1184,43 @@ describe('JobManager integration', () => {
       }
       const { scheduler, jobManager } = await bootstrapManager({ handlers: [['executing.probe', handler]] })
 
-      expect(jobManager.isExecutingLocally('missing-job')).toBe(false)
+      await expect(jobManager.waitForLocalExecution('missing-job', 100)).resolves.toBe(true)
+
       const handle = jobManager.enqueue('executing.probe' as never, {} as never)
-      await vi.waitFor(() => expect(jobManager.isExecutingLocally(handle.id)).toBe(true))
+      await vi.waitFor(() => expect(jobService.getById(handle.id)?.status).toBe('running'))
+
+      await expect(jobManager.waitForLocalExecution(handle.id, 10)).resolves.toBe(false)
+
+      const waitPromise = jobManager.waitForLocalExecution(handle.id, 5000)
       release.resolve()
+      await expect(waitPromise).resolves.toBe(true)
       await handle.finished
-      // The executor set entry is dropped as the run unwinds after settle.
-      await vi.waitFor(() => expect(jobManager.isExecutingLocally(handle.id)).toBe(false))
 
       await drainAllQueues(jobManager)
+      await teardownManager(scheduler, jobManager)
+    })
+
+    it('cancel finalizes a non-local running zombie row as cancelled', async () => {
+      const handler: JobHandler = {
+        recovery: 'retry',
+        async execute() {
+          return { ok: true }
+        }
+      }
+      const { scheduler, jobManager } = await bootstrapManager({ handlers: [['zombie.target', handler]] })
+
+      const inserted = jobService.create({
+        type: 'zombie.target',
+        queue: 'zombie.target',
+        status: 'running',
+        idempotencyKey: 'zombie:1',
+        scheduledAt: 0,
+        input: {}
+      })
+
+      await expect(jobManager.cancel(inserted.id, 'zombie cleanup')).resolves.toEqual({ outcome: 'cancelled' })
+      expect(jobService.getById(inserted.id)?.status).toBe('cancelled')
+
       await teardownManager(scheduler, jobManager)
     })
   })

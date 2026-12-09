@@ -315,6 +315,55 @@
       "when": 1795780867972,
       "tag": "0044_agent_provider_storage",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1796196532609,
+      "tag": "0045_jittery_ego",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1796273463857,
+      "tag": "0046_awesome_fenris",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1796297531666,
+      "tag": "0047_agent_thread_harness_ownership",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1796366473873,
+      "tag": "0048_green_phalanx",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1796369027913,
+      "tag": "0049_remove_legacy_pi_runtime_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1796409107004,
+      "tag": "0050_model_custom_parameters",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1796612468409,
+      "tag": "0051_slim_blade",
+      "breakpoints": true
     }
   ],
   "version": "7"

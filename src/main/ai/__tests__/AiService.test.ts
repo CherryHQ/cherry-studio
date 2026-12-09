@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 
+import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import type { CreateMessageRequestParamsBase } from '@modelcontextprotocol/client'
@@ -257,7 +258,8 @@ vi.mock(import('../runtime/aiSdk/retry/retryPolicy'), async (importOriginal) => 
 
 const { listModels: listModelsFromProviderActual } =
   await vi.importActual<typeof ListModelsModule>('../provider/listModels')
-const { AiService, imageInputEntryParams, resolveRequiredNativeFileSupport } = await import('../AiService')
+const { AiService, imageInputEntryParams, resolveGeneratedImageMediaType, resolveRequiredNativeFileSupport } =
+  await import('../AiService')
 const { messageService } = await import('@main/data/services/MessageService')
 
 /**
@@ -1226,6 +1228,133 @@ describe('AiService', () => {
     })
   })
 
+  describe('Nano Banana 3 through the real @ai-sdk/google image model', () => {
+    const svgBase64 = Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString(
+      'base64'
+    )
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5ZkAAAAASUVORK5CYII='
+    const requests: Array<{ url: string; body: any }> = []
+    const createInternalEntry = vi.fn(async ({ data }: { data: string }) => ({ id: data.slice(0, 30) }))
+
+    function useGoogleResponse(parts: unknown[]) {
+      mockGenerateImage.mockImplementation(
+        (_provider, _settings, options: Omit<Parameters<typeof generateImage>[0], 'model'> & { model: string }) =>
+          generateImage({
+            ...options,
+            model: createGoogleGenerativeAI({
+              apiKey: 'test-key',
+              fetch: async (input, init) => {
+                requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+                return Response.json({ candidates: [{ content: { parts } }] })
+              }
+            }).image(options.model)
+          })
+      )
+    }
+
+    function generateWithGoogle(
+      modelId: string,
+      request: Partial<Parameters<InstanceType<typeof AiService>['generateImage']>[0]>
+    ) {
+      const service = createService()
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: { providerId: 'google', providerSettings: {}, modelId }
+      })
+      return service.generateImage({
+        uniqueModelId: `google::${modelId}`,
+        cleanupPolicy: 'manual',
+        prompt: 'a banana',
+        paramValues: {},
+        ...request
+      })
+    }
+
+    beforeEach(() => {
+      requests.length = 0
+      createInternalEntry.mockClear()
+      mockApplicationGet.mockImplementation((name: string) =>
+        name === 'FileManager' ? { createInternalEntry } : undefined
+      )
+    })
+
+    afterEach(() => {
+      mockGenerateImage.mockReset()
+    })
+
+    it('sends upscale as an UPSCALE task with only the source image and no aspectRatio', async () => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await generateWithGoogle('gemini-nano-banana-3', {
+        mode: 'upscale',
+        prompt: 'ignored for upscale',
+        inputImages: [`data:image/png;base64,${pngBase64}`],
+        paramValues: { aspectRatio: '16:9', imageResolution: '8K' }
+      })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].body.contents).toEqual([
+        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }] }
+      ])
+      expect(requests[0].body.generationConfig.imageConfig).toEqual({ imageSize: '8K', task: 'UPSCALE' })
+    })
+
+    it('keeps the prompt and aspectRatio for upscale on non-NB3 Gemini image models', async () => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await generateWithGoogle('gemini-nano-banana-2.1', {
+        mode: 'upscale',
+        prompt: 'upscale this',
+        inputImages: [`data:image/png;base64,${pngBase64}`],
+        paramValues: { aspectRatio: '16:9' }
+      })
+
+      expect(requests[0].body.contents[0].parts[0]).toEqual({ text: 'upscale this' })
+      expect(requests[0].body.generationConfig.imageConfig).toEqual({ aspectRatio: '16:9' })
+    })
+
+    it('persists the SVG layer as image/svg+xml next to the PNG for svg output', async () => {
+      useGoogleResponse([
+        { text: 'layers' },
+        { inlineData: { mimeType: 'image/svg+xml', data: svgBase64 } },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 } }
+      ])
+
+      await generateWithGoogle('gemini-nano-banana-3', {
+        paramValues: { outputFormat: 'svg', background: 'transparent' }
+      })
+
+      expect(requests[0].body.generationConfig).toEqual(
+        expect.objectContaining({
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: { background: 'TRANSPARENT', task: 'SVG_LAYERING' }
+        })
+      )
+      expect(createInternalEntry.mock.calls.map(([params]) => params.data)).toEqual([
+        `data:image/svg+xml;base64,${svgBase64}`,
+        `data:image/png;base64,${pngBase64}`
+      ])
+    })
+  })
+
+  describe('resolveGeneratedImageMediaType', () => {
+    const encode = (text: string) => Buffer.from(text).toString('base64')
+
+    it.each([
+      ['a bare <svg> root', encode('<svg xmlns="http://www.w3.org/2000/svg"/>'), undefined],
+      ['an XML prolog before <svg>', encode('<?xml version="1.0"?>\n<svg></svg>'), 'image/png'],
+      ['leading whitespace', encode('\n  <svg></svg>'), 'image/png']
+    ])('detects SVG from %s', (_label, base64, declared) => {
+      expect(resolveGeneratedImageMediaType(base64, declared)).toBe('image/svg+xml')
+    })
+
+    it('keeps PNG bytes and non-PNG declared types untouched', () => {
+      expect(resolveGeneratedImageMediaType('iVBORw0KGgo=', 'image/png')).toBe('image/png')
+      expect(resolveGeneratedImageMediaType('iVBORw0KGgo=')).toBe('image/png')
+      expect(resolveGeneratedImageMediaType(encode('<?xml version="1.0"?><note/>'), undefined)).toBe('image/png')
+      expect(resolveGeneratedImageMediaType(encode('<svg/>'), 'image/webp')).toBe('image/webp')
+    })
+  })
+
   it('retains New API diffusion options for an OpenAI image route', async () => {
     const service = createService()
     vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
@@ -1344,7 +1473,7 @@ describe('AiService', () => {
       webSearch: true,
       tools: [{ type: 'web_search' }]
     }
-    const defaults = { imageResolution: '1K', outputFormat: 'jpeg', background: 'auto', addWatermark: true }
+    const defaults = { imageResolution: '1K', outputFormat: 'jpeg', background: 'auto', addWatermark: false }
 
     function setup(providerId: string, modelId = target, presetProviderId?: string) {
       const service = createService()
@@ -1389,11 +1518,11 @@ describe('AiService', () => {
         expect(mockGenerateImage).toHaveBeenCalledTimes(1)
         expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
           n: 1,
-          providerOptions: { bytedance: { size: '1K', watermark: true, background: 'auto', outputFormat: 'jpeg' } }
+          providerOptions: { bytedance: { size: '1K', watermark: false, background: 'auto', outputFormat: 'jpeg' } }
         })
         expect(mockGenerateImage.mock.calls[0][2].providerOptions.bytedance).toEqual({
           size: '1K',
-          watermark: true,
+          watermark: false,
           background: 'auto',
           outputFormat: 'jpeg'
         })
@@ -1410,7 +1539,7 @@ describe('AiService', () => {
       } else {
         expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
           n: 1,
-          providerOptions: { bytedance: { size: '1K', watermark: true } }
+          providerOptions: { bytedance: { size: '1K', watermark: false } }
         })
       }
     })
@@ -1753,6 +1882,58 @@ describe('AiService', () => {
       expect(viaJob.mock.calls[0][0]).toMatchObject({ uniqueModelId: 'ppio::qwen-image' })
       expect(mockGenerateImage).not.toHaveBeenCalled()
     })
+  })
+
+  it.each([
+    ['dedicated base URL', 'https://embedding.fixture.invalid/v1'],
+    ['shared base URL', undefined]
+  ] as const)('uses the declared embeddings route when Responses is listed first (%s)', async (_, embeddingBaseUrl) => {
+    const sharedBaseUrl = 'https://chat.fixture.invalid/v1'
+    const expectedUrl = `${embeddingBaseUrl ?? sharedBaseUrl}/embeddings`
+    const provider = makeProvider({
+      id: 'fixture',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: sharedBaseUrl },
+        ...(embeddingBaseUrl && { [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]: { baseUrl: embeddingBaseUrl } })
+      }
+    })
+    const model = makeModel({
+      id: 'fixture::dual-mode-model',
+      providerId: provider.id,
+      apiModelId: 'dual-mode-model',
+      capabilities: [MODEL_CAPABILITY.EMBEDDING],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+    })
+    mockModelGetByKey.mockReturnValue(model)
+    mockProviderGetByProviderId.mockReturnValue(provider)
+    const { customFetch } = await import('../utils/customFetch')
+    vi.mocked(customFetch).mockImplementationOnce(async (input) =>
+      String(input) === expectedUrl
+        ? Response.json({ data: [{ embedding: [0.2, 0.3] }], usage: { prompt_tokens: 3 } })
+        : Response.json({ error: { message: 'Route not found' } }, { status: 404 })
+    )
+    mockEmbedMany.mockImplementationOnce(
+      async (
+        providerId: string,
+        settings: Parameters<typeof createOpenAICompatible>[0],
+        { model, values }: { model: string; values: string[] }
+      ) => {
+        expect(providerId).toBe('openai-compatible')
+        return createOpenAICompatible(settings).embeddingModel(model).doEmbed({ values })
+      }
+    )
+
+    await mockApplicationGet.withImplementation(
+      (name: string) => (name === 'PreferenceService' ? defaultServiceInstances.PreferenceService : undefined),
+      async () => {
+        const result = await createService().embedMany({ uniqueModelId: model.id, values: ['knowledge query'] })
+        expect(result.embeddings).toEqual([[0.2, 0.3]])
+      }
+    )
+    const [url, request] = vi.mocked(customFetch).mock.lastCall!
+    expect(String(url)).toBe(expectedUrl)
+    expect(JSON.parse(request?.body as string)).toMatchObject({ model: 'dual-mode-model', input: ['knowledge query'] })
   })
 
   // `embedMany`'s usage-record write had zero coverage before this: neither the payload

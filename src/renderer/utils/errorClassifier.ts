@@ -1,6 +1,7 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
@@ -104,14 +105,23 @@ function readStructuredStatus(value: unknown): number | undefined {
 }
 
 /**
- * The model / provider ids from a locally raised resolution failure ("Cannot resolve modelId…").
- * Main rejects those before any provider call, so the ids are the only layer detail the user can
- * act on — a provider 404 body already names the model in its own text. Null for anything else.
+ * The model / provider ids from a locally raised resolution failure ("Cannot resolve modelId…",
+ * "Model with id '…' not found", or "Provider with id '…' not found"). Main rejects those before
+ * any provider call, so the ids are the only layer detail the user can act on — a provider 404
+ * body already names the model in its own text. Null for anything else.
  */
 export function getLocalModelResolutionFailure(
   error?: SerializedError
 ): { providerId?: string; modelId?: string } | null {
   const message = typeof error?.message === 'string' ? error.message : ''
+  const status = error ? getErrorHttpStatus(error) : undefined
+  if (
+    error?.name === 'AI_APICallError' ||
+    (error && isSerializedAiSdkRetryError(error)) ||
+    (status !== undefined && !(error?.name === 'DataApiError' && status === 404))
+  ) {
+    return null
+  }
 
   // AiService cannot supply an identifier when neither the request nor assistant has a model.
   // Keep the local failure recognizable without treating the word "not" as a model ID.
@@ -144,10 +154,11 @@ export function getLocalModelResolutionFailure(
     return null
   }
 
+  // Format 4: "Provider with id 'provider' not found" (DataApiErrorFactory.notFound)
   const providerIdMatch = /^Provider with id '(.+)' not found$/s.exec(message)
   if (providerIdMatch) return { providerId: providerIdMatch[1] }
 
-  // Format 4: "Model with id 'provider/model' not found" (DataApiErrorFactory.notFound)
+  // Format 5: "Model with id 'provider/model' not found" (DataApiErrorFactory.notFound)
   const modelIdMatch = /^Model with id '([^']+)' not found$/.exec(message)
   if (modelIdMatch) {
     return { modelId: modelIdMatch[1] }
@@ -229,10 +240,23 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   if (!error || error.errorSource === 'local') return classify('unknown')
 
   if (
+    getErrorHttpStatus(error) === undefined &&
+    error.message?.includes('GitHub Copilot CLI: no platform package found.')
+  ) {
+    return {
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.local_agent_host_required',
+      navTarget: '/settings/local-agents?id=copilot'
+    }
+  }
+
+  if (
     /model is not supported when using Codex with a ChatGPT account/i.test(
       [error.message, getSafeProviderErrorMessage(error)].join('\n')
     )
   ) {
+    if (providerId === OPENAI_CODEX_PROVIDER_ID) return classify('model')
+
     return {
       category: 'model',
       i18nKey: 'error.diagnosis.codex_model_unsupported',
@@ -312,10 +336,6 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     if (!nestedRecovery && nestedClassification.navTarget) nestedRecovery = nestedClassification
   }
   if (nestedRecovery) return nestedRecovery
-
-  if (category === 'unknown' && error.streamStage === 'response-stream' && !error.i18nKey) {
-    return classify('stream')
-  }
 
   return classify(category)
 }

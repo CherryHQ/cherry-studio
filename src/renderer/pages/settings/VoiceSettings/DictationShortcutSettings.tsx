@@ -6,6 +6,7 @@ import { Button, HelpTooltip, Switch, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { SettingDivider, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { useCommandContextSnapshot, useCommandShortcutPreferences } from '@renderer/hooks/command'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import {
   dictationShortcutsConflict,
   formatDictationShortcut,
@@ -14,6 +15,7 @@ import {
   parseDictationShortcut
 } from '@renderer/utils/dictationShortcut'
 import { isMac, isWin } from '@renderer/utils/platform'
+import { cn } from '@renderer/utils/style'
 import { getShortcutBindingFromKeyboardEvent, isShortcutModifier } from '@shared/utils/shortcut'
 
 function ShortcutRow({ mode, disabled }: { mode: 'hold' | 'toggle'; disabled: boolean }) {
@@ -89,11 +91,12 @@ function ShortcutRow({ mode, disabled }: { mode: 'hold' | 'toggle'; disabled: bo
           </span>
         )}
       </div>
-      <div className="flex items-center gap-1">
+      <div className={cn('flex items-center gap-1.5', settingsControlClasses.model)}>
         <Button
           disabled={disabled}
           variant="outline"
-          className="w-full justify-start sm:w-64"
+          size="lg"
+          className="min-w-0 flex-1 justify-start px-3"
           aria-label={label}
           aria-pressed={recording}
           onClick={() => {
@@ -159,7 +162,7 @@ function ShortcutRow({ mode, disabled }: { mode: 'hold' | 'toggle'; disabled: bo
             <Button
               disabled={disabled}
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label={t('settings.voice.shortcuts.clear', { name: label })}
               onClick={() => void setValue('').catch(() => setError('save_failed'))}>
               <X className="size-4" />
