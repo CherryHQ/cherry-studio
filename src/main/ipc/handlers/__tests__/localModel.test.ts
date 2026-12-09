@@ -10,15 +10,17 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const result = mockApplicationFactory()
   const originalGet = result.application.get.getMockImplementation()!
-  const originalGetOptional = result.application.getOptional.getMockImplementation()!
   result.application.get.mockImplementation((name: string) => {
     if (name === 'LocalModelService') return localModelService
+    if (name === 'LlmInferenceService') return llmInferenceService
     return originalGet(name)
   })
-  result.application.getOptional.mockImplementation(((name: string) => {
-    if (name === 'LlmInferenceService') return llmInferenceService
-    return originalGetOptional(name)
-  }) as typeof originalGetOptional)
+  result.application.getOptional.mockImplementation((name: string) => {
+    if (name === 'LlmInferenceService') {
+      throw new Error("Service 'LlmInferenceService' is not conditional — use get('LlmInferenceService').")
+    }
+    return undefined
+  })
   return result
 })
 vi.mock('@main/services/RegionService', () => ({ regionService: { isInChina } }))
