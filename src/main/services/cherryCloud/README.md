@@ -68,7 +68,9 @@ For local development, `MAIN_VITE_CHERRY_CONFIG_ORIGIN` points sign-in at
 another Config Service, and `MAIN_VITE_CHERRY_CLOUD_REGION_ORIGINS`
 (`cn=<origin>,global=<origin>`) replaces the trusted Cloud origins. With
 `MAIN_VITE_CHERRY_CLOUD_API_ORIGIN` set, sign-in succeeds only when Config
-Service names that origin.
+Service names that origin. The accounts-portal SDK accepts only HTTPS Cloud API
+origins, so signing in against a local HTTP backend needs a TLS proxy in front
+of it.
 
 ## AMD entry
 
