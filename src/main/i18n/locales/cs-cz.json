@@ -331,6 +331,7 @@
   "paintings.generate_failed": "Generování obrázku selhalo",
   "paintings.image_download_failed": "Obrázek byl vygenerován, ale nepodařilo se ho stáhnout.",
   "paintings.image_mix_failed": "Míchání obrázků selhalo",
+  "paintings.mask.resolution_unsupported": "Úpravy s maskou nepodporují rozlišení 4K ani 8K. Vyberte 1K nebo 2K, případně masku odeberte.",
   "remote.interaction.accept": "Přijmout",
   "remote.interaction.allow": "Povolit",
   "remote.interaction.allow_always": "Povolit vždy",

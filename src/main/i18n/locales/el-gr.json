@@ -331,6 +331,7 @@
   "paintings.generate_failed": "Αποτυχία δημιουργίας εικόνας",
   "paintings.image_download_failed": "Η εικόνα δημιουργήθηκε, αλλά δεν ήταν δυνατή η λήψη της.",
   "paintings.image_mix_failed": "Αποτυχία ανάμειξης εικόνων",
+  "paintings.mask.resolution_unsupported": "Η επεξεργασία με μάσκα δεν υποστηρίζει ανάλυση 4K ή 8K. Επιλέξτε 1K ή 2K ή αφαιρέστε τη μάσκα.",
   "remote.interaction.accept": "Αποδοχή",
   "remote.interaction.allow": "Επιτρέπεται",
   "remote.interaction.allow_always": "Να επιτρέπεται πάντα",

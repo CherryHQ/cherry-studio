@@ -331,6 +331,7 @@
   "paintings.generate_failed": "Không thể tạo hình ảnh",
   "paintings.image_download_failed": "Ảnh đã được tạo nhưng không thể tải xuống.",
   "paintings.image_mix_failed": "Không thể trộn các hình ảnh",
+  "paintings.mask.resolution_unsupported": "Chỉnh sửa bằng mặt nạ không hỗ trợ độ phân giải 4K hoặc 8K. Hãy chọn 1K hoặc 2K, hoặc xóa mặt nạ.",
   "remote.interaction.accept": "Chấp nhận",
   "remote.interaction.allow": "Cho phép",
   "remote.interaction.allow_always": "Luôn cho phép",

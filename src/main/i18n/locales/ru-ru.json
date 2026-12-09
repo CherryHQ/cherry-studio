@@ -331,6 +331,7 @@
   "paintings.generate_failed": "Не удалось сгенерировать изображение",
   "paintings.image_download_failed": "Изображение было создано, но скачать его не удалось.",
   "paintings.image_mix_failed": "Не удалось объединить изображения",
+  "paintings.mask.resolution_unsupported": "Редактирование с маской не поддерживает разрешения 4K и 8K. Выберите 1K или 2K либо удалите маску.",
   "remote.interaction.accept": "Принять",
   "remote.interaction.allow": "Разрешить",
   "remote.interaction.allow_always": "Всегда разрешать",

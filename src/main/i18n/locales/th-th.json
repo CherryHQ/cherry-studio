@@ -331,6 +331,7 @@
   "paintings.generate_failed": "ไม่สามารถสร้างรูปภาพได้",
   "paintings.image_download_failed": "สร้างภาพแล้ว แต่ไม่สามารถดาวน์โหลดได้",
   "paintings.image_mix_failed": "ไม่สามารถผสมรูปภาพได้",
+  "paintings.mask.resolution_unsupported": "การแก้ไขด้วยมาสก์ไม่รองรับความละเอียด 4K หรือ 8K โปรดเลือก 1K หรือ 2K หรือลบมาสก์",
   "remote.interaction.accept": "ยอมรับ",
   "remote.interaction.allow": "อนุญาต",
   "remote.interaction.allow_always": "อนุญาตเสมอ",

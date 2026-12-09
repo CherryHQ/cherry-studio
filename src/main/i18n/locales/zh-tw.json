@@ -331,6 +331,7 @@
   "paintings.generate_failed": "無法產生圖片",
   "paintings.image_download_failed": "圖片已生成，但下載失敗。",
   "paintings.image_mix_failed": "無法混合圖片",
+  "paintings.mask.resolution_unsupported": "遮罩編輯不支援 4K 或 8K 解析度。請選擇 1K 或 2K，或移除遮罩。",
   "remote.interaction.accept": "接受",
   "remote.interaction.allow": "允許",
   "remote.interaction.allow_always": "一律允許",

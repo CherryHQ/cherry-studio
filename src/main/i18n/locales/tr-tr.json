@@ -331,6 +331,7 @@
   "paintings.generate_failed": "Görüntü oluşturulamadı",
   "paintings.image_download_failed": "Görsel oluşturuldu ancak indirilemedi.",
   "paintings.image_mix_failed": "Görüntüler harmanlanamadı",
+  "paintings.mask.resolution_unsupported": "Maskeli düzenleme 4K veya 8K çözünürlüğü desteklemez. 1K ya da 2K çözünürlüğü seçin veya maskeyi kaldırın.",
   "remote.interaction.accept": "Kabul et",
   "remote.interaction.allow": "İzin ver",
   "remote.interaction.allow_always": "Her zaman izin ver",

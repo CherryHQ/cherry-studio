@@ -1233,8 +1233,10 @@ describe('AiService', () => {
       'base64'
     )
     const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5ZkAAAAASUVORK5CYII='
-    const requests: Array<{ url: string; body: any }> = []
+    const requests: Array<{ url: string; method: string | undefined; body: any }> = []
     const createInternalEntry = vi.fn(async ({ data }: { data: string }) => ({ id: data.slice(0, 30) }))
+    const dataUrl = `data:image/png;base64,${pngBase64}`
+    const maskedEdit = { mode: 'edit' as const, inputImages: [dataUrl], mask: dataUrl }
 
     function useGoogleResponse(parts: unknown[]) {
       mockGenerateImage.mockImplementation(
@@ -1244,7 +1246,7 @@ describe('AiService', () => {
             model: createGoogleGenerativeAI({
               apiKey: 'test-key',
               fetch: async (input, init) => {
-                requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+                requests.push({ url: String(input), method: init?.method, body: JSON.parse(String(init?.body)) })
                 return Response.json({ candidates: [{ content: { parts } }] })
               }
             }).image(options.model)
@@ -1252,16 +1254,18 @@ describe('AiService', () => {
       )
     }
 
-    function generateWithGoogle(
+    function generateOnRoute(
       modelId: string,
-      request: Partial<Parameters<InstanceType<typeof AiService>['generateImage']>[0]>
+      request: Partial<Parameters<InstanceType<typeof AiService>['generateImage']>[0]>,
+      providerId = 'google',
+      providerOptionsKey = providerId
     ) {
       const service = createService()
       vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
-        sdkConfig: { providerId: 'google', providerSettings: {}, modelId }
+        sdkConfig: { providerId, providerOptionsKey, providerSettings: {}, modelId }
       })
       return service.generateImage({
-        uniqueModelId: `google::${modelId}`,
+        uniqueModelId: `${providerId}::${modelId}`,
         cleanupPolicy: 'manual',
         prompt: 'a banana',
         paramValues: {},
@@ -1273,7 +1277,9 @@ describe('AiService', () => {
       requests.length = 0
       createInternalEntry.mockClear()
       mockApplicationGet.mockImplementation((name: string) =>
-        name === 'FileManager' ? { createInternalEntry } : undefined
+        name === 'FileManager'
+          ? { createInternalEntry }
+          : defaultServiceInstances[name as keyof typeof defaultServiceInstances]
       )
     })
 
@@ -1281,10 +1287,108 @@ describe('AiService', () => {
       mockGenerateImage.mockReset()
     })
 
+    it.each([
+      { imageResolution: '4K' },
+      { imageResolution: '8K' },
+      { imageResolution: ' 8k ' },
+      { imageResolution: '2K', size: '4K' }
+    ])('rejects a masked Google request with %j before sending a POST', async (paramValues) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await expect(
+        generateOnRoute('gemini-nano-banana-3', { ...maskedEdit, mode: undefined, paramValues })
+      ).rejects.toMatchObject({ code: 'REMOTE_ERROR', message: t('paintings.mask.resolution_unsupported') })
+      expect(requests).toHaveLength(0)
+    })
+
+    it.each([
+      [{ imageResolution: '1K' }, '1K'],
+      [{ imageResolution: '2K' }, '2K'],
+      [{ imageResolution: '4K', size: '2K' }, '2K'],
+      [{ imageResolution: '2K', resolution: '4K' }, '2K'],
+      [{ resolution: '4K' }, undefined]
+    ] as const)('sends a masked Google request with %j as imageSize %s', async (paramValues, imageSize) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await generateOnRoute('gemini-nano-banana-3', { ...maskedEdit, paramValues })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].method).toBe('POST')
+      expect(requests[0].body.generationConfig.imageConfig?.imageSize).toBe(imageSize)
+      expect(requests[0].body.contents[0].parts).toEqual([
+        { text: 'a banana' },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 }, imageMetadata: { referenceType: 'BASE_IMAGE' } },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 }, imageMetadata: { referenceType: 'MASK' } }
+      ])
+    })
+
+    it.each([
+      ['4K', undefined],
+      ['4K', [dataUrl]],
+      ['8K', undefined],
+      ['8K', [dataUrl]]
+    ] as const)('sends an unmasked Google request at %s with input images %j', async (imageResolution, inputImages) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await generateOnRoute('gemini-nano-banana-3', {
+        inputImages: inputImages && [...inputImages],
+        paramValues: { imageResolution }
+      })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].method).toBe('POST')
+      expect(requests[0].body.generationConfig.imageConfig.imageSize).toBe(imageResolution)
+      for (const part of requests[0].body.contents[0].parts) {
+        expect(part).not.toHaveProperty('imageMetadata')
+      }
+    })
+
+    it.each([
+      ['cherryin', { resolution: '4K' }],
+      ['cherryin-chat', { resolution: '4K' }],
+      ['aihubmix', { resolution: '4K' }],
+      ['gateway', { imageResolution: '4K' }],
+      ['dmxapi', { imageResolution: '4K', size: '2K' }],
+      ['newapi', { imageResolution: '2K', size: '4K' }]
+    ] as const)('rejects masked edits on %s for %j before calling the provider', async (providerId, paramValues) => {
+      mockGenerateImage.mockResolvedValue({ images: [] })
+
+      await expect(
+        generateOnRoute(
+          'gemini-nano-banana-3',
+          { ...maskedEdit, paramValues },
+          providerId,
+          providerId === 'newapi' ? 'google' : providerId
+        )
+      ).rejects.toMatchObject({ code: 'REMOTE_ERROR', message: t('paintings.mask.resolution_unsupported') })
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['cherryin', { imageResolution: '2K', resolution: '4K' }],
+      ['cherryin', { imageResolution: 'auto', resolution: '4K' }],
+      ['cherryin-chat', { imageResolution: '2K', resolution: '4K' }],
+      ['cherryin-chat', { imageResolution: 'auto', resolution: '4K' }],
+      ['aihubmix', { imageResolution: '2K', resolution: '4K' }],
+      ['aihubmix', { imageResolution: 'auto', resolution: '4K' }],
+      ['gateway', { resolution: '4K' }],
+      ['google-vertex', { imageResolution: '4K' }]
+    ] as const)('passes masked edits on %s through for %j', async (providerId, paramValues) => {
+      mockGenerateImage.mockResolvedValue({ images: [] })
+
+      await generateOnRoute('gemini-nano-banana-3', { ...maskedEdit, paramValues }, providerId)
+
+      expect(mockGenerateImage).toHaveBeenCalledExactlyOnceWith(
+        providerId,
+        {},
+        expect.objectContaining({ prompt: { text: 'a banana', images: [dataUrl], mask: dataUrl } })
+      )
+    })
+
     it('sends upscale as an UPSCALE task with only the source image and no aspectRatio', async () => {
       useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
 
-      await generateWithGoogle('gemini-nano-banana-3', {
+      await generateOnRoute('gemini-nano-banana-3', {
         mode: 'upscale',
         prompt: 'ignored for upscale',
         inputImages: [`data:image/png;base64,${pngBase64}`],
@@ -1301,7 +1405,7 @@ describe('AiService', () => {
     it('keeps the prompt and aspectRatio for upscale on non-NB3 Gemini image models', async () => {
       useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
 
-      await generateWithGoogle('gemini-nano-banana-2.1', {
+      await generateOnRoute('gemini-nano-banana-2.1', {
         mode: 'upscale',
         prompt: 'upscale this',
         inputImages: [`data:image/png;base64,${pngBase64}`],
@@ -1319,7 +1423,7 @@ describe('AiService', () => {
         { inlineData: { mimeType: 'image/png', data: pngBase64 } }
       ])
 
-      await generateWithGoogle('gemini-nano-banana-3', {
+      await generateOnRoute('gemini-nano-banana-3', {
         paramValues: { outputFormat: 'svg', background: 'transparent' }
       })
 

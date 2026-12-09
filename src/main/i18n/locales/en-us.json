@@ -331,6 +331,7 @@
   "paintings.generate_failed": "Failed to generate image",
   "paintings.image_download_failed": "The image was generated, but it could not be downloaded.",
   "paintings.image_mix_failed": "Failed to mix images",
+  "paintings.mask.resolution_unsupported": "Masked edits don't support 4K or 8K. Choose 1K or 2K, or remove the mask.",
   "remote.interaction.accept": "Accept",
   "remote.interaction.allow": "Allow",
   "remote.interaction.allow_always": "Always Allow",

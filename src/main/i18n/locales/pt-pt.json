@@ -331,6 +331,7 @@
   "paintings.generate_failed": "Falha ao gerar imagem",
   "paintings.image_download_failed": "A imagem foi gerada, mas não foi possível transferi-la.",
   "paintings.image_mix_failed": "Falha ao misturar imagens",
+  "paintings.mask.resolution_unsupported": "A edição com máscara não suporta resoluções de 4K ou 8K. Escolha 1K ou 2K ou remova a máscara.",
   "remote.interaction.accept": "Aceitar",
   "remote.interaction.allow": "Permitir",
   "remote.interaction.allow_always": "Permitir sempre",

@@ -331,6 +331,7 @@
   "paintings.generate_failed": "Fehler beim Generieren des Bildes",
   "paintings.image_download_failed": "Das Bild wurde erstellt, konnte aber nicht heruntergeladen werden.",
   "paintings.image_mix_failed": "Fehler beim Mischen der Bilder",
+  "paintings.mask.resolution_unsupported": "Beim Bearbeiten mit einer Maske werden 4K und 8K nicht unterstützt. Wählen Sie 1K oder 2K oder entfernen Sie die Maske.",
   "remote.interaction.accept": "Annehmen",
   "remote.interaction.allow": "Erlauben",
   "remote.interaction.allow_always": "Immer erlauben",
