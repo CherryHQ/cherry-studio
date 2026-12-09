@@ -189,8 +189,9 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
                 {name}
                 {dir && <span className="ms-1 text-muted-foreground">{dir}</span>}
               </button>
-              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                +{file.additions} −{file.deletions}
+              <span className="shrink-0 text-[11px] tabular-nums">
+                <span className="text-success">+{file.additions}</span>{' '}
+                <span className="text-error">−{file.deletions}</span>
               </span>
             </div>
           )

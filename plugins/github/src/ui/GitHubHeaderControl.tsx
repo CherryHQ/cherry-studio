@@ -25,7 +25,8 @@ import {
   DialogTitle,
   Input,
   Label,
-  Textarea
+  Textarea,
+  Tooltip
 } from '@cherrystudio/ui'
 
 import type { GitHubRpcContract, WorkspaceGitHubStatus } from '../server/rpcContract'
@@ -300,37 +301,40 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
           <div className="flex items-center justify-between gap-1.5">
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
               <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
-              <span title={status.branch ?? 'HEAD'} className="truncate font-mono text-xs font-medium text-foreground">
+              <span title={status.branch ?? 'HEAD'} className="truncate text-xs font-medium text-foreground">
                 {status.branch ?? 'HEAD'}
               </span>
             </span>
             <div className="flex shrink-0 items-center gap-1">
               {overviewModel.showPushSync && (
+                <Tooltip content={t('header.quick.push')}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="github-sync-push-btn"
+                    aria-label={t('header.quick.push')}
+                    disabled={busy || !overviewModel.canPushSync}
+                    onClick={() => handleTriggerAction('push')}
+                    className="h-6 gap-0.5 px-1.5 text-[11px] font-medium tabular-nums">
+                    <ArrowUp className="size-3" />
+                    <span>{status.ahead}</span>
+                  </Button>
+                </Tooltip>
+              )}
+              <Tooltip content={t('header.quick.pull')}>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  data-testid="github-sync-push-btn"
-                  disabled={busy || !overviewModel.canPushSync}
-                  title={t('header.quick.push')}
-                  onClick={() => handleTriggerAction('push')}
-                  className="h-6 gap-0.5 px-1.5 text-[11px] font-medium tabular-nums">
-                  <ArrowUp className="size-3" />
-                  <span>{status.ahead}</span>
+                  data-testid="github-sync-pull-btn"
+                  disabled={busy || !overviewModel.canPull}
+                  onClick={() => handleTriggerAction('pull')}
+                  className="h-6 gap-1 px-1.5 text-[11px] font-medium tabular-nums">
+                  <ArrowDown className="size-3" />
+                  <span>{status.behind > 0 ? status.behind : t('header.quick.pull')}</span>
                 </Button>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-testid="github-sync-pull-btn"
-                disabled={busy || !overviewModel.canPull}
-                title={t('header.quick.pull')}
-                onClick={() => handleTriggerAction('pull')}
-                className="h-6 gap-1 px-1.5 text-[11px] font-medium tabular-nums">
-                <ArrowDown className="size-3" />
-                <span>{status.behind > 0 ? status.behind : t('header.quick.pull')}</span>
-              </Button>
+              </Tooltip>
             </div>
           </div>
           {subtitleText && (
