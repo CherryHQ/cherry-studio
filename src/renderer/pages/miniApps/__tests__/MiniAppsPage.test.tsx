@@ -1,9 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type * as DndKitReact from '@dnd-kit/react'
+import { installDndDomStubs } from '@test-mocks/dndDomStubs'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type React from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUI from '@cherrystudio/ui'
+import type * as DragDropRootModule from '@cherrystudio/ui/components/composites/sortable/drag-drop-root'
 import type * as UseCacheModule from '@data/hooks/useCache'
 import type * as MiniAppPresets from '@shared/data/presets/miniApps'
 import type { MiniApp, SiteMiniApp } from '@shared/data/types/miniApp'
@@ -34,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   updateAppStatus: vi.fn().mockResolvedValue(undefined),
   hideMiniApp: vi.fn().mockResolvedValue(undefined),
   removeCustomMiniApp: vi.fn().mockResolvedValue(undefined),
+  reorderMiniAppsByStatus: vi.fn().mockResolvedValue(undefined),
   setMiniAppPinned: vi.fn(),
   openTab: vi.fn(),
   request: vi.fn().mockResolvedValue(null),
@@ -50,6 +54,26 @@ const mocks = vi.hoisted(() => ({
   }))
 }))
 
+const dnd = vi.hoisted(() => ({ manager: null as ReturnType<typeof DndKitReact.useDragDropManager> }))
+
+vi.mock('@cherrystudio/ui/components/composites/sortable/drag-drop-root', async (importOriginal) => {
+  const actual = await importOriginal<typeof DragDropRootModule>()
+  const { useDragDropManager } = await vi.importActual<typeof DndKitReact>('@dnd-kit/react')
+  const ManagerProbe = () => {
+    dnd.manager = useDragDropManager()
+    return null
+  }
+  return {
+    ...actual,
+    DragDropRoot: ({ children, ...props }: React.ComponentProps<typeof actual.DragDropRoot>) => (
+      <actual.DragDropRoot {...props}>
+        <ManagerProbe />
+        {children}
+      </actual.DragDropRoot>
+    )
+  }
+})
+
 vi.mock('@renderer/hooks/useMiniApps', () => ({
   useMiniApps: () => ({
     allApps: mocks.allApps,
@@ -62,6 +86,7 @@ vi.mock('@renderer/hooks/useMiniApps', () => ({
     updateAppStatus: mocks.updateAppStatus,
     hideMiniApp: mocks.hideMiniApp,
     removeCustomMiniApp: mocks.removeCustomMiniApp,
+    reorderMiniAppsByStatus: mocks.reorderMiniAppsByStatus,
     isLoading: false,
     error: null
   })
@@ -233,7 +258,38 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
+function appGridOrder() {
+  const [, addTile] = screen.getAllByRole('button', { name: 'miniApp.add.title' })
+  return within(addTile.parentElement!)
+    .getAllByRole('button')
+    .flatMap((button) => button.getAttribute('aria-label') ?? [])
+}
+
+async function dragApp(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  targetId: string,
+  { disabled = false } = {}
+) {
+  await user.pointer({
+    keys: '[MouseLeft>]',
+    target: screen.getByRole('button', { name }),
+    coords: { clientX: 100, clientY: 100 }
+  })
+  await user.pointer({ target: document.body, coords: { clientX: 120, clientY: 100 } })
+  if (disabled) {
+    expect(dnd.manager?.dragOperation.status.idle).toBe(true)
+  } else {
+    await waitFor(() => expect(dnd.manager?.dragOperation.status.dragging).toBe(true))
+    // jsdom has no grid geometry, so supply the collision target to the real manager.
+    act(() => void dnd.manager?.actions.setDropTarget(targetId))
+  }
+  await user.pointer({ keys: '[/MouseLeft]', target: document.body })
+}
+
 describe('MiniAppsPage', () => {
+  beforeAll(installDndDomStubs)
+
   beforeEach(() => {
     mocks.apps = [
       stubApp({ appId: 'chatgpt', name: 'ChatGPT', url: 'https://chat.openai.com', logo: 'chat-logo' }),
@@ -245,6 +301,7 @@ describe('MiniAppsPage', () => {
     mocks.updateAppStatus.mockClear()
     mocks.hideMiniApp.mockReset().mockImplementation((appId: string) => mocks.updateAppStatus(appId, 'disabled'))
     mocks.removeCustomMiniApp.mockClear()
+    mocks.reorderMiniAppsByStatus.mockReset().mockResolvedValue(undefined)
     mocks.openTab.mockClear()
     mocks.request.mockReset().mockResolvedValue(null)
     mocks.toastError.mockClear()
@@ -266,6 +323,132 @@ describe('MiniAppsPage', () => {
 
     expect(screen.getByText('ChatGPT')).toBeInTheDocument()
     expect(screen.queryByText('Gemini')).not.toBeInTheDocument()
+  })
+
+  it('shows the new visible order while saving and resumes sorting after the list refreshes', async () => {
+    const user = userEvent.setup()
+    const [chatgpt, defaultGemini] = mocks.apps
+    const gemini: MiniApp = { ...defaultGemini, status: 'pinned', orderKey: 'a1' }
+    const claude = stubApp({ appId: 'claude', name: 'Claude', url: 'https://claude.ai', orderKey: 'a2' })
+    mocks.apps = [chatgpt, gemini, claude]
+    mocks.allApps = mocks.apps
+    mocks.pinned = [gemini]
+    const save = Promise.withResolvers<void>()
+    mocks.reorderMiniAppsByStatus.mockReturnValueOnce(save.promise)
+    const { rerender } = render(<MiniAppsPage />)
+
+    await dragApp(user, 'Claude', chatgpt.appId)
+
+    expect(appGridOrder()).toEqual(['Claude', 'ChatGPT', 'Gemini', 'miniApp.add.title'])
+    const catalog = screen.getByRole('heading', { name: 'miniApp.builtin.not_installed' }).closest('section')!
+    expect(within(catalog).getByRole('button', { name: 'Notes' })).toBeInTheDocument()
+    expect(within(catalog).getByRole('button', { name: 'Draw' })).toBeInTheDocument()
+    expect(mocks.reorderMiniAppsByStatus).toHaveBeenCalledExactlyOnceWith('visible', [claude, chatgpt, gemini])
+
+    await dragApp(user, 'Gemini', claude.appId, { disabled: true })
+    expect(mocks.reorderMiniAppsByStatus).toHaveBeenCalledTimes(1)
+
+    await act(async () => save.resolve())
+    const renamedClaude = { ...claude, name: 'Claude Updated' }
+    mocks.apps = [renamedClaude, chatgpt, gemini]
+    rerender(<MiniAppsPage />)
+    expect(appGridOrder()).toEqual(['Claude Updated', 'ChatGPT', 'Gemini', 'miniApp.add.title'])
+
+    await dragApp(user, 'Gemini', claude.appId)
+    expect(mocks.reorderMiniAppsByStatus).toHaveBeenNthCalledWith(2, 'visible', [gemini, renamedClaude, chatgpt])
+  })
+
+  it('opens a dragged app only on the subsequent independent click', async () => {
+    const user = userEvent.setup()
+    render(<MiniAppsPage />)
+
+    await dragApp(user, 'ChatGPT', 'gemini')
+    expect(mocks.openTab).toHaveBeenCalledTimes(0)
+
+    await user.click(screen.getByRole('button', { name: 'ChatGPT' }))
+    expect(mocks.openTab).toHaveBeenCalledExactlyOnceWith('/app/mini-app/chatgpt', {
+      title: 'ChatGPT',
+      icon: 'chat-logo'
+    })
+  })
+
+  it('restores the saved order and allows retry when saving fails', async () => {
+    const user = userEvent.setup()
+    const [chatgpt, gemini] = mocks.apps
+    const save = Promise.withResolvers<void>()
+    mocks.reorderMiniAppsByStatus.mockReturnValueOnce(save.promise)
+    render(<MiniAppsPage />)
+
+    await dragApp(user, 'Gemini', chatgpt.appId)
+    expect(appGridOrder()).toEqual(['Gemini', 'ChatGPT', 'miniApp.add.title'])
+
+    await act(async () => save.reject(new Error('Save failed')))
+    expect(mocks.toastError).toHaveBeenCalledExactlyOnceWith('miniApp.reorder_failed')
+    expect(appGridOrder()).toEqual(['ChatGPT', 'Gemini', 'miniApp.add.title'])
+
+    await dragApp(user, 'Gemini', chatgpt.appId)
+    expect(mocks.reorderMiniAppsByStatus).toHaveBeenNthCalledWith(2, 'visible', [gemini, chatgpt])
+  })
+
+  it('keeps search results clickable and allows sorting again after clearing search', async () => {
+    const user = userEvent.setup()
+    const [chatgpt, gemini] = mocks.apps
+    const claude = stubApp({ appId: 'claude', name: 'Claude', url: 'https://claude.ai' })
+    mocks.apps = [chatgpt, gemini, claude]
+    render(<MiniAppsPage />)
+
+    const search = screen.getByPlaceholderText('common.search')
+    await user.type(search, '.com')
+    await dragApp(user, 'Gemini', chatgpt.appId, { disabled: true })
+    expect(mocks.reorderMiniAppsByStatus).not.toHaveBeenCalled()
+    expect(appGridOrder()).toEqual(['ChatGPT', 'Gemini', 'miniApp.add.title'])
+    await user.click(screen.getByRole('button', { name: 'ChatGPT' }))
+    expect(mocks.openTab).toHaveBeenCalledExactlyOnceWith('/app/mini-app/chatgpt', {
+      title: 'ChatGPT',
+      icon: 'chat-logo'
+    })
+
+    await user.clear(search)
+    await dragApp(user, 'Gemini', chatgpt.appId)
+    expect(mocks.reorderMiniAppsByStatus).toHaveBeenCalledExactlyOnceWith('visible', [gemini, chatgpt, claude])
+  })
+
+  it('tabs directly to an installed tile and launches it with Enter in the grid and during search', async () => {
+    const user = userEvent.setup()
+    render(<MiniAppsPage />)
+
+    // Let dnd-kit's accessibility plugin update the drag activators before testing Tab order.
+    await waitFor(() => expect(document.querySelector('[aria-roledescription="draggable"]')).not.toBeNull())
+
+    const search = screen.getByPlaceholderText('common.search')
+    const chatgpt = screen.getByRole('button', { name: 'ChatGPT' })
+    search.focus()
+    await user.tab()
+    expect(chatgpt).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(mocks.openTab).toHaveBeenCalledExactlyOnceWith('/app/mini-app/chatgpt', {
+      title: 'ChatGPT',
+      icon: 'chat-logo'
+    })
+    expect(dnd.manager?.dragOperation.status.idle).toBe(true)
+
+    const [, addTile] = screen.getAllByRole('button', { name: 'miniApp.add.title' })
+    const grid = addTile.parentElement!
+    for (const tile of [chatgpt, screen.getByRole('button', { name: 'Gemini' })]) {
+      const interactiveAncestor = tile.parentElement!.closest('[role="button"], [tabindex="0"]')
+      expect(grid.contains(interactiveAncestor)).toBe(false)
+    }
+
+    mocks.openTab.mockClear()
+    await user.type(search, 'chat')
+    screen.getByRole('button', { name: 'common.clear' }).focus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'ChatGPT' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(mocks.openTab).toHaveBeenCalledExactlyOnceWith('/app/mini-app/chatgpt', {
+      title: 'ChatGPT',
+      icon: 'chat-logo'
+    })
   })
 
   it('finds a translated tile by its displayed name, original name, and URL', async () => {
@@ -382,7 +565,7 @@ describe('MiniAppsPage', () => {
     const item = { kind: 'file', type: '', getAsFile: () => convertedFile }
 
     fireEvent.dragEnter(page!, { dataTransfer: { files: [], items: [item], types: ['Files'], dropEffect: 'none' } })
-    expect(await screen.findByRole('status')).toHaveTextContent('miniApp.install.drop_here')
+    expect(await within(page as HTMLElement).findByRole('status')).toHaveTextContent('miniApp.install.drop_here')
 
     fireEvent.drop(page!, {
       dataTransfer: { files: [nativeFile], items: [item], types: ['Files'], dropEffect: 'none' }
@@ -394,7 +577,7 @@ describe('MiniAppsPage', () => {
       })
     })
     expect(fileApi.getPathForFile).toHaveBeenCalledWith(nativeFile)
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(within(page as HTMLElement).queryByRole('status')).toBeNull()
   })
 
   it('rejects drops that are not exactly one .miniapp package', async () => {
@@ -424,7 +607,7 @@ describe('MiniAppsPage', () => {
     fireEvent.dragEnter(page!, { dataTransfer })
     fireEvent.drop(page!, { dataTransfer })
 
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(within(page as HTMLElement).queryByRole('status')).toBeNull()
     expect(fileApi.getPathForFile).not.toHaveBeenCalled()
     expect(mocks.request).not.toHaveBeenCalledWith('mini_app.install.preview_file', expect.anything())
   })

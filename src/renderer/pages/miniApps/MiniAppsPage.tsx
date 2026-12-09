@@ -1,11 +1,11 @@
+import { arrayMove } from '@dnd-kit/helpers'
 import { Menu, PackagePlus, Plus } from 'lucide-react'
 import type { FC } from 'react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import BeatLoader from 'react-spinners/BeatLoader'
 
-import { ScrollArea } from '@cherrystudio/ui'
-import { Button, EmptyState, SearchInput, Tooltip, useDropzone } from '@cherrystudio/ui'
+import { Button, EmptyState, ScrollArea, SearchInput, Sortable, Tooltip, useDropzone } from '@cherrystudio/ui'
 import { InstallConsentDialog } from '@renderer/components/MiniApp/InstallConsentDialog'
 import App from '@renderer/components/MiniApp/MiniApp'
 import { Navbar, NavbarCenter } from '@renderer/components/Navbar'
@@ -29,6 +29,7 @@ import { useBuiltinMiniApps } from './useBuiltinMiniApps'
 import { useMiniAppPackageDrop } from './useMiniAppPackageDrop'
 
 const MINI_APPS_LOADING_COLOR = 'var(--muted-foreground)'
+const SORTABLE_CONTENTS_STYLE = { display: 'contents' } as const
 
 const MiniAppsPage: FC = () => {
   const { t, i18n } = useTranslation()
@@ -50,8 +51,15 @@ const MiniAppsPage: FC = () => {
     error,
     updateAppStatus,
     hideMiniApp,
-    removeCustomMiniApp
+    removeCustomMiniApp,
+    reorderMiniAppsByStatus
   } = useMiniApps()
+  const [orderedApps, setOrderedApps] = useState(miniApps)
+  const [isReordering, setIsReordering] = useState(false)
+  useEffect(() => {
+    setOrderedApps(miniApps)
+  }, [miniApps])
+
   const { shortcuts, setPinned } = useSidebarShortcuts()
   const { openTab } = useTabs()
   const openTabRef = useRef(openTab)
@@ -103,17 +111,36 @@ const MiniAppsPage: FC = () => {
   // EVERY row, not `miniApps`: a disabled official app is still installed.
   const builtinApps = useBuiltinMiniApps(allApps, i18n.language)
 
-  const filteredApps = search
-    ? miniApps.filter(
+  const isSearching = search.length > 0
+  const filteredApps = isSearching
+    ? orderedApps.filter(
         (app) =>
           app.name.toLowerCase().includes(search.toLowerCase()) ||
           (app.nameKey && t(app.nameKey).toLowerCase().includes(search.toLowerCase())) ||
           app.url.includes(search.toLowerCase())
       )
-    : miniApps
+    : orderedApps
   const filteredBuiltins = search
     ? builtinApps.filter((entry) => entry.name.toLowerCase().includes(search.toLowerCase()))
     : builtinApps
+
+  const handleMiniAppsSortEnd = useCallback(
+    ({ oldIndex, newIndex }: { oldIndex: number; newIndex: number }) => {
+      if (isSearching || isReordering || oldIndex === newIndex) return
+      const nextApps = arrayMove(orderedApps, oldIndex, newIndex)
+      setOrderedApps(nextApps)
+      setIsReordering(true)
+      reorderMiniAppsByStatus('visible', nextApps)
+        .catch(() => {
+          setOrderedApps(miniAppsRef.current)
+          toast.error(t('miniApp.reorder_failed'))
+        })
+        .finally(() => {
+          setIsReordering(false)
+        })
+    },
+    [isReordering, isSearching, orderedApps, reorderMiniAppsByStatus, t]
+  )
 
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
@@ -225,24 +252,34 @@ const MiniAppsPage: FC = () => {
               <>
                 {filteredApps.length > 0 && (
                   <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(84px,92px))] justify-center gap-x-4 gap-y-8 px-2 pt-12 pb-8 sm:gap-x-5 md:gap-x-6">
-                    {filteredApps.map((app) => (
-                      <App
-                        key={app.appId}
-                        app={app}
-                        size={56}
-                        variant="launchpad"
-                        onOpen={openMiniApp}
-                        onEditCustom={editCustomApp}
-                        onUpdateStatus={updateAppStatus}
-                        onHide={hideMiniApp}
-                        onRemoveCustom={removeCustomMiniApp}
-                        onToggleSidebarFavorite={toggleMiniApp}
-                        isPinned={pinnedIds.has(app.appId)}
-                        isSidebarFavorite={sidebarFavoriteIds.has(app.appId)}
-                        isOpened={openedIds.has(app.appId)}
-                        isActive={miniAppShow && currentMiniAppId === app.appId}
-                      />
-                    ))}
+                    <Sortable
+                      items={filteredApps}
+                      itemKey="appId"
+                      layout="grid"
+                      listStyle={SORTABLE_CONTENTS_STYLE}
+                      dragHandle
+                      disabled={isSearching || isReordering}
+                      onSortEnd={handleMiniAppsSortEnd}
+                      renderItem={(app, { dragHandleProps }) => (
+                        <div ref={dragHandleProps?.ref} role="group" tabIndex={-1} className="outline-none">
+                          <App
+                            app={app}
+                            size={56}
+                            variant="launchpad"
+                            onOpen={openMiniApp}
+                            onEditCustom={editCustomApp}
+                            onUpdateStatus={updateAppStatus}
+                            onHide={hideMiniApp}
+                            onRemoveCustom={removeCustomMiniApp}
+                            onToggleSidebarFavorite={toggleMiniApp}
+                            isPinned={pinnedIds.has(app.appId)}
+                            isSidebarFavorite={sidebarFavoriteIds.has(app.appId)}
+                            isOpened={openedIds.has(app.appId)}
+                            isActive={miniAppShow && currentMiniAppId === app.appId}
+                          />
+                        </div>
+                      )}
+                    />
                     <Button
                       type="button"
                       variant="ghost"
