@@ -163,11 +163,12 @@ describe('usePaintingComposerInputFiles appendSignal (iterate #25593)', () => {
   it('invalidates a retained signal on model-switch clear and stays empty after a dock remount', async () => {
     const onAppendSignalConsumed = vi.fn()
     const entry = makeEntry('fe-iterate')
+    type RemountProps = {
+      appendSignal: { entry: FileEntry; nonce: number; paintingId: string } | null
+      inputCapability: 'accept' | 'reject'
+    }
     const { result, rerender } = renderHook(
-      (props: {
-        appendSignal: { entry: FileEntry; nonce: number; paintingId: string } | null
-        inputCapability: 'accept' | 'reject'
-      }) => {
+      (props: RemountProps) => {
         const [files, setFiles] = useState<ComposerAttachment[]>([])
         const { materializeInputs } = usePaintingComposerInputFiles({
           paintingId: 'p1',
@@ -181,7 +182,7 @@ describe('usePaintingComposerInputFiles appendSignal (iterate #25593)', () => {
         })
         return { files, materializeInputs }
       },
-      { initialProps: { appendSignal: null as never, inputCapability: 'accept' as const } }
+      { initialProps: { appendSignal: null, inputCapability: 'accept' } }
     )
     await act(async () => {})
     rerender({ appendSignal: { entry, nonce: 11, paintingId: 'p1' }, inputCapability: 'accept' })
