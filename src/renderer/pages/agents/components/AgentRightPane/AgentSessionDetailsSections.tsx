@@ -121,16 +121,20 @@ function RunTaskList({
     <div className="space-y-1.5">
       {tasks.map((task) => {
         const toolCallId = onOpenFlow && isSubagentRunTask(task) ? task.toolUseId : undefined
+        const primaryLabel = task.status === 'in_progress' && task.activeText ? task.activeText : task.title
         const content = (
           <>
             <TaskStatusIcon status={task.status} />
             <div className="min-w-0 flex-1">
               {/* Rows persisted before summaries were kept out of titles can carry prose here — clamp it. */}
-              <div
-                title={task.status === 'in_progress' && task.activeText ? task.activeText : task.title}
-                className="line-clamp-2 text-xs leading-5 wrap-break-word text-foreground">
-                {task.status === 'in_progress' && task.activeText ? task.activeText : task.title}
+              <div title={primaryLabel} className="line-clamp-2 text-xs leading-5 wrap-break-word text-foreground">
+                {primaryLabel}
               </div>
+              {task.summary && task.summary !== primaryLabel && (
+                <div className="mt-0.5 line-clamp-2 text-xs leading-4 wrap-break-word text-muted-foreground">
+                  {task.summary}
+                </div>
+              )}
               <div className="mt-0.5 truncate text-xs text-muted-foreground">
                 {[task.subagentType ?? task.workflowName ?? task.taskType, formatRunTaskUsage(task.usage)]
                   .filter(Boolean)
@@ -153,7 +157,9 @@ function RunTaskList({
             ) : (
               content
             )}
-            {task.status === 'in_progress' && <RunTaskStopButton sessionId={sessionId} taskId={task.id} />}
+            {task.status === 'in_progress' && task.canStop !== false && (
+              <RunTaskStopButton sessionId={sessionId} taskId={task.id} />
+            )}
           </div>
         )
       })}
@@ -192,7 +198,9 @@ function WorkflowRunTaskList({ tasks, sessionId }: { tasks: AgentRunTask[]; sess
               ) : null}
               {metadata ? <div className="mt-0.5 truncate text-xs text-muted-foreground">{metadata}</div> : null}
             </div>
-            {task.status === 'in_progress' && <RunTaskStopButton sessionId={sessionId} taskId={task.id} />}
+            {task.status === 'in_progress' && task.canStop !== false && (
+              <RunTaskStopButton sessionId={sessionId} taskId={task.id} />
+            )}
           </div>
         )
       })}
@@ -560,10 +568,7 @@ function RunSection({
 }) {
   const { t } = useTranslation()
   if (!tasks.length) return null
-  const current = tasks
-    .filter((task) => task.status !== 'completed' && task.status !== 'stopped')
-    .toSorted((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status])
-  const finished = tasks.filter((task) => task.status === 'completed' || task.status === 'stopped')
+  const ordered = tasks.toSorted((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status])
   const labels = {
     in_progress: t('message.tools.status.running'),
     error: t('message.tools.status.error'),
@@ -584,18 +589,7 @@ function RunSection({
     )
   return (
     <DetailsSection id={id} title={title} icon={icon} summary={summary}>
-      {renderTasks(current)}
-      {finished.length > 0 && (
-        <Accordion type="single" collapsible>
-          <DetailsSection
-            id="finished"
-            title={t('agent.right_pane.info.finished_tasks')}
-            icon={null}
-            summary={finished.length}>
-            {renderTasks(finished)}
-          </DetailsSection>
-        </Accordion>
-      )}
+      {renderTasks(ordered)}
     </DetailsSection>
   )
 }

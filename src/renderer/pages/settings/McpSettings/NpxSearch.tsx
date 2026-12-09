@@ -178,6 +178,7 @@ const NpxSearch: FC = () => {
                           toast.error(t('settings.mcp.addError'))
                         }
                       }}
+                      aria-label={isInstalled ? t('settings.mcp.npx_list.installed') : t('common.add')}
                       disabled={isInstalled}>
                       {isInstalled ? <Check size={14} className="text-primary" /> : <Plus size={14} />}
                     </Button>

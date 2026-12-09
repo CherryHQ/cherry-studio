@@ -34,7 +34,6 @@ describe('DesktopRegionService', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
-    DesktopRegionService.resetInstances()
   })
 
   it.each([
@@ -51,12 +50,10 @@ describe('DesktopRegionService', () => {
     const oldRow = db.db.insert(appStateTable).values({ key, value }).returning().get()
     const fetch = vi.spyOn(net, 'fetch')
     const service = new DesktopRegionService()
-    await service._doInit()
 
     expect(service.getEdition()).toBe('global')
     expect(fetch).not.toHaveBeenCalled()
     expect(db.db.select().from(appStateTable).where(inArray(appStateTable.key, oldRegionKeys)).all()).toEqual([oldRow])
-    await service._doStop()
   })
 
   it.each([
@@ -83,11 +80,9 @@ describe('DesktopRegionService', () => {
       })
       const fetch = vi.spyOn(net, 'fetch')
       const service = new DesktopRegionService()
-      await service._doInit()
 
       expect(service.getEdition()).toBe(edition)
       expect(fetch).not.toHaveBeenCalled()
-      await service._doStop()
     }
   )
 
@@ -104,21 +99,18 @@ describe('DesktopRegionService', () => {
     const get = vi.mocked(cherryAccountCredentialStore.get)
     get.mockReturnValueOnce(initial).mockReturnValue(updated)
     const service = new DesktopRegionService()
-    await service._doInit()
 
     expect(service.takeStartupCredentials()).toBe(initial)
     expect(get).toHaveBeenCalledTimes(1)
 
     expect(service.takeStartupCredentials()).toBe(updated)
     expect(get).toHaveBeenCalledTimes(2)
-    await service._doStop()
   })
 
   it('resolves each login without changing the running region', async () => {
     const fetch = vi.spyOn(net, 'fetch').mockResolvedValueOnce(resolvedRegion('CN'))
     fetch.mockResolvedValueOnce(resolvedRegion('GLOBAL'))
     const service = new DesktopRegionService()
-    await service._doInit()
     expect(fetch).not.toHaveBeenCalled()
 
     const signal = new AbortController().signal
@@ -137,7 +129,6 @@ describe('DesktopRegionService', () => {
     await expect(service.resolveLoginEdition(signal)).resolves.toBe('global')
     expect(service.getEdition()).toBe('global')
     expect(db.db.select().from(appStateTable).where(inArray(appStateTable.key, oldRegionKeys)).all()).toEqual([])
-    await service._doStop()
   })
 
   it.each([
@@ -146,13 +137,11 @@ describe('DesktopRegionService', () => {
   ])('falls back to current system settings for an unusable response ($status)', async ({ status, body }) => {
     vi.spyOn(net, 'fetch').mockResolvedValueOnce(Response.json(body, { status }))
     const service = new DesktopRegionService()
-    await service._doInit()
 
     const signal = new AbortController().signal
     service.setEdition('cn')
     await expect(service.resolveLoginEdition(signal)).resolves.toBe('global')
     expect(service.getEdition()).toBe('cn')
-    await service._doStop()
   })
 
   it('ignores a cancelled attempt even if resolution returns an area', async () => {
@@ -162,10 +151,8 @@ describe('DesktopRegionService', () => {
       return resolvedRegion('CN')
     })
     const service = new DesktopRegionService()
-    await service._doInit()
 
     await expect(service.resolveLoginEdition(controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
     expect(service.getEdition()).toBe('global')
-    await service._doStop()
   })
 })

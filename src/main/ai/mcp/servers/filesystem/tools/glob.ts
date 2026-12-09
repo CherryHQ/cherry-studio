@@ -5,7 +5,15 @@ import type { CallToolResult } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
 import type { FileInfo } from '../types'
-import { expandHome, logger, MAX_FILES_LIMIT, runRipgrep, validatePath, validatePathWithRoot } from '../types'
+import {
+  expandHome,
+  logger,
+  MAX_FILES_LIMIT,
+  RIPGREP_TIMEOUT_MS,
+  streamRipgrep,
+  validatePath,
+  validatePathWithRoot
+} from '../types'
 
 // Schema definition
 export const GlobToolSchema = z.object({
@@ -69,46 +77,34 @@ export async function handleGlobTool(
 
   // Use ripgrep for file listing
   logger.debug('Running ripgrep with args', { rgArgs })
-  const rgResult = await runRipgrep(rgArgs)
-  logger.debug('Ripgrep result', {
-    ok: rgResult.ok,
-    exitCode: rgResult.exitCode,
-    stdoutLength: rgResult.stdout.length,
-    stdoutPreview: rgResult.stdout.slice(0, 500)
-  })
+  const rg = await streamRipgrep(rgArgs, { timeoutMs: RIPGREP_TIMEOUT_MS })
+  for await (const line of rg.lines) {
+    const filePath = line.trim()
+    if (!filePath) continue
 
-  // Process results if we have stdout content
-  // Exit code 2 can indicate partial errors (e.g., permission denied on some dirs) but still have valid results
-  if (rgResult.ok && rgResult.stdout.length > 0) {
-    const lines = rgResult.stdout.split('\n').filter(Boolean)
-    logger.debug('Parsed lines from ripgrep', { lineCount: lines.length, lines })
+    if (files.length >= MAX_FILES_LIMIT) {
+      truncated = true
+      break
+    }
 
-    for (const line of lines) {
-      if (files.length >= MAX_FILES_LIMIT) {
-        truncated = true
-        break
-      }
+    const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(validPath, filePath)
 
-      const filePath = line.trim()
-      if (!filePath) continue
-
-      const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(validPath, filePath)
-
-      try {
-        // Re-validate each result to filter out symlink escapes (--follow traverses symlinks)
-        await validatePath(absolutePath, discoveryRoots)
-        const stats = await fs.stat(absolutePath)
-        files.push({
-          path: absolutePath,
-          type: 'file', // ripgrep --files only returns files
-          size: stats.size,
-          modified: stats.mtime
-        })
-      } catch (error) {
-        logger.debug('Failed to stat or validate file from ripgrep output, skipping', { file: absolutePath, error })
-      }
+    try {
+      // Re-validate each result to filter out symlink escapes (--follow traverses symlinks)
+      await validatePath(absolutePath, discoveryRoots)
+      const stats = await fs.stat(absolutePath)
+      files.push({
+        path: absolutePath,
+        type: 'file', // ripgrep --files only returns files
+        size: stats.size,
+        modified: stats.mtime
+      })
+    } catch (error) {
+      logger.debug('Failed to stat or validate file from ripgrep output, skipping', { file: absolutePath, error })
     }
   }
+  const rgResult = await rg.result
+  logger.debug('Ripgrep result', { started: rgResult.started, exitCode: rgResult.exitCode, fileCount: files.length })
 
   // Sort by modification time (newest first)
   files.sort((a, b) => {
@@ -127,6 +123,12 @@ export async function handleGlobTool(
       output.push('')
       output.push(`(Results truncated to ${MAX_FILES_LIMIT} files. Consider using a more specific pattern.)`)
     }
+  }
+  if (rgResult.timedOut) {
+    output.push('')
+    output.push(
+      `(Search stopped after ${RIPGREP_TIMEOUT_MS / 1000}s; results may be incomplete. Narrow the path or pattern.)`
+    )
   }
 
   return {

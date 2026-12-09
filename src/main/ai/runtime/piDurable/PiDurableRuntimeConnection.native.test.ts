@@ -40,6 +40,7 @@ import {
   toolCallPart
 } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 // oxlint-disable-next-line no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { eq } from 'drizzle-orm'
@@ -62,16 +63,17 @@ import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
+import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { mcpServerService } from '@data/services/McpServerService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
-import { savedChildView } from '@main/ai/agentSession/childArchive'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { createDurableBackend, openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
@@ -79,6 +81,7 @@ import { readForkResources } from '@main/ai/agentSession/fork/resources'
 import { bindNativeInput, lookupNativeInput, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { getPiTraceContext, observabilitySinks } from '@main/ai/observability'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
@@ -99,22 +102,25 @@ import { ProviderSchema } from '@shared/data/types/provider'
 import type { SpanEntity } from '@shared/data/types/trace'
 import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
+import type { McpTool } from '@shared/types/mcp'
 
 import type * as AgentMcpServers from '../agentMcpServers'
 import { prepareClaudeBranch } from '../claudeCode/claudeContext'
 import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
 import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
-import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import type { AgentRuntimeConnection, AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
 import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
 import type * as GatewayBinding from './gatewayModelBinding'
+import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } from './piApprovalFacts'
 import { listPiSkillCommands } from './piCommandCatalog'
 import type * as PiConnectionSources from './piConnectionSignature'
 import type { PiConnectionSnapshot } from './piConnectionSignature'
 import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
+import { buildPiMcpToolName } from './piMcpExtension'
 
 const modelId = 'test::test-model'
 
@@ -2186,24 +2192,34 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
-  it('confirms a written summary for standalone compaction of a longer conversation', async () => {
-    mocks.binding.mockImplementation(async () =>
-      createTestBinding({ model: { ...MODEL, contextWindow: 1_000_000 }, stream: script.model })
-    )
-    setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Compacted history')])
-    const { connection, events } = await connect()
-    await connection.send({ message: message('Original objective') })
-    await done(events)
-    events.length = 0
-    await connection.send({ message: message('Recent context '.repeat(8000)) })
-    await done(events)
+  it.each([
+    { modelLimit: 0, summaryBudget: 13_107 },
+    { modelLimit: 4096, summaryBudget: 4096 }
+  ])(
+    'writes a standalone compaction summary with a model limit of $modelLimit',
+    async ({ modelLimit, summaryBudget }) => {
+      mocks.binding.mockImplementation(async () =>
+        createTestBinding({
+          model: { ...MODEL, contextWindow: 1_000_000, maxTokens: modelLimit },
+          stream: script.model
+        })
+      )
+      setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Compacted history')])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Original objective') })
+      await done(events)
+      events.length = 0
+      await connection.send({ message: message('Recent context '.repeat(8000)) })
+      await done(events)
 
-    await expect(connection.compact!()).resolves.toEqual({
-      status: 'confirmed',
-      value: { compacted: true, summary: 'Compacted history' }
-    })
-    expect(script.calls).toHaveLength(3)
-  })
+      await expect(connection.compact!()).resolves.toEqual({
+        status: 'confirmed',
+        value: { compacted: true, summary: 'Compacted history' }
+      })
+      expect(script.calls).toHaveLength(3)
+      expect(script.calls[2].maxTokens).toBe(summaryBudget)
+    }
+  )
 
   it('shows an unchanged-history reply when manual compaction has no summary to commit', async () => {
     const { connection, events } = await connect()
@@ -2404,6 +2420,171 @@ describe('desktop Pi Durable connection', () => {
     expect(toolApprovalRegistry.size()).toBe(0)
   })
 
+  describe('MCP Auto Approve in auto mode', () => {
+    function mountApprovalTools() {
+      const allowed = 'allowed_tool'
+      const restricted = 'restricted_tool'
+      const server = mcpServerService.create({
+        name: 'Approval Fixture',
+        isActive: true,
+        disabledAutoApproveTools: [restricted]
+      })
+      snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'auto' }
+      snapshot.agent.mcps = [server.id]
+      snapshot.mcpServerSnapshots = new Map([[server.id, server]])
+      const tools = [allowed, restricted].map(
+        (name): McpTool => ({
+          id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: name }),
+          name,
+          description: 'Approval fixture tool',
+          inputSchema: { type: 'object', properties: {} },
+          serverId: server.id,
+          serverName: server.name,
+          type: 'mcp'
+        })
+      )
+      mocks.catalog.mockImplementation((serverId: string) => (serverId === server.id ? tools : []))
+      const counts = { allowed: 0, restricted: 0 }
+      vi.spyOn(application.get('McpRuntimeService'), 'callTool').mockImplementation(async ({ serverId, name }) => {
+        expect(serverId).toBe(server.id)
+        if (name === allowed) counts.allowed++
+        else if (name === restricted) counts.restricted++
+        else throw new Error(`Unexpected MCP tool: ${name}`)
+        return { content: [{ type: 'text', text: `Executed ${name}` }] }
+      })
+
+      return {
+        server,
+        allowed,
+        counts,
+        allowedPiName: buildPiMcpToolName(server.id, allowed),
+        restrictedPiName: buildPiMcpToolName(server.id, restricted),
+        search: assistantReply(
+          [toolCallPart('search', 'tool_search', { query: 'approval fixture', limit: 2 })],
+          'toolUse'
+        )
+      }
+    }
+
+    beforeEach(async () => {
+      const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+      mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+      // Browser and computer automation need a live Electron session.
+      for (const key of ['app.browser.agent_control.enabled', 'app.computer_use.agent_control.enabled'] as const) {
+        const previous = MockMainPreferenceServiceUtils.getPreferenceValue(key)
+        MockMainPreferenceServiceUtils.setPreferenceValue(key, false)
+        onTestFinished(() => MockMainPreferenceServiceUtils.setPreferenceValue(key, previous))
+      }
+    })
+
+    const callTool = (id: string, name: string, args = {}) => assistantReply([toolCallPart(id, name, args)], 'toolUse')
+
+    it('executes only approved MCP calls and applies saved policy changes on the same connection', async () => {
+      const { server, allowed, counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
+      setScript([
+        search,
+        callTool('allowed', allowedPiName),
+        callTool('approve-restricted', restrictedPiName),
+        callTool('deny-restricted', restrictedPiName),
+        assistantReply('Finished first turn'),
+        callTool('newly-allowed', restrictedPiName),
+        assistantReply('Finished second turn'),
+        callTool('newly-restricted', allowedPiName),
+        assistantReply('Finished third turn')
+      ])
+      const { connection, events } = await connect()
+      const approvalEvents = () => events.filter((event) => event.type === 'tool-approval-request')
+
+      await connection.send({ message: message('Use both tools') })
+      await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(1)
+      expect(script.calls[1].tools.map(({ name }) => name)).toEqual(
+        expect.arrayContaining([allowedPiName, restrictedPiName])
+      )
+      expect(approvalEvents()[0].request).toMatchObject({
+        toolCallId: 'approve-restricted',
+        toolName: restrictedPiName
+      })
+      expect(counts).toEqual({ allowed: 1, restricted: 0 })
+      toolApprovalRegistry.dispatch(approvalEvents()[0].request.approvalId, { approved: true })
+
+      await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(2)
+      expect(approvalEvents()[1].request).toMatchObject({
+        toolCallId: 'deny-restricted',
+        toolName: restrictedPiName
+      })
+      expect(counts.restricted).toBe(1)
+      toolApprovalRegistry.dispatch(approvalEvents()[1].request.approvalId, { approved: false })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(counts.restricted).toBe(1)
+      expect(script.calls[4].messages).toContainEqual(
+        expect.objectContaining({ role: 'toolResult', toolCallId: 'deny-restricted', isError: true })
+      )
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(approvalEvents()).toHaveLength(2)
+
+      events.length = 0
+      mcpServerService.update(server.id, { disabledAutoApproveTools: [] })
+      await connection.send({ message: message('Use the newly allowed tool') })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(approvalEvents()).toHaveLength(0)
+      expect(counts.restricted).toBe(2)
+
+      events.length = 0
+      mcpServerService.update(server.id, { disabledAutoApproveTools: [allowed] })
+      await connection.send({ message: message('Use the newly restricted tool') })
+      await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(1)
+      expect(approvalEvents()[0].request).toMatchObject({
+        toolCallId: 'newly-restricted',
+        toolName: allowedPiName
+      })
+      expect(counts.allowed).toBe(1)
+      toolApprovalRegistry.dispatch(approvalEvents()[0].request.approvalId, { approved: true })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(approvalEvents()).toHaveLength(1)
+      expect(counts).toEqual({ allowed: 2, restricted: 2 })
+    })
+
+    it('returns unattended denials for direct and nested MCP calls to the next model request', async () => {
+      const { counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
+      input.headless = true
+      mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+      setScript([
+        search,
+        callTool('allowed', allowedPiName),
+        callTool('restricted', restrictedPiName),
+        callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Use both tools, including from a script') })
+      await done(events, APPROVAL_WAIT.timeout)
+
+      expect(events.filter((event) => event.type === 'error' || event.type === 'tool-approval-request')).toEqual([])
+      expect(script.calls[1].tools.map(({ name }) => name)).toEqual(
+        expect.arrayContaining([allowedPiName, restrictedPiName])
+      )
+      expect(counts).toEqual({ allowed: 1, restricted: 0 })
+      for (const [index, toolCallId, toolName] of [
+        [3, 'restricted', restrictedPiName],
+        [4, 'nested', 'codemode']
+      ] as const) {
+        expect(script.calls[index].messages).toContainEqual(
+          expect.objectContaining({
+            role: 'toolResult',
+            toolCallId,
+            toolName,
+            isError: true,
+            content: expect.arrayContaining([
+              expect.objectContaining({ text: expect.stringContaining(MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL) })
+            ])
+          })
+        )
+      }
+    })
+  })
+
   // Catches a mid-turn mode switch that only reaches the next turn: the running turn's next tool call
   // would still be approved (or skipped) under the mode the user just left.
   it.each([
@@ -2454,6 +2635,88 @@ describe('desktop Pi Durable connection', () => {
     expect(events.filter((event) => event.type === 'error')).toEqual([])
     expect(approvals()).toHaveLength(asksForWrite ? 2 : 1)
     expect(readFileSync(join(directory, 'after-switch.txt'), 'utf8')).toBe('written')
+  })
+
+  it('releases a parked write approval when switching default → bypassPermissions mid-turn', async () => {
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+    setScript([
+      assistantReply([toolCallPart('write-1', 'write', { path: 'durable-released.txt', content: 'ok' })], 'toolUse'),
+      assistantReply('durable write completed')
+    ])
+    const { connection, events } = await connect()
+    await connection.send({ message: message('write file') })
+    const approvals = () => events.filter((event) => event.type === 'tool-approval-request')
+    await expect.poll(() => approvals().length, APPROVAL_WAIT).toBe(1)
+    expect(existsSync(join(directory, 'durable-released.txt'))).toBe(false)
+    expect(toolApprovalRegistry.size()).toBe(1)
+
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'bypassPermissions' }
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('patched')
+
+    await done(events, APPROVAL_WAIT.timeout)
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+    expect(toolApprovalRegistry.size()).toBe(0)
+    expect(readFileSync(join(directory, 'durable-released.txt'), 'utf8')).toBe('ok')
+  })
+
+  it('leaves a parked bash approval pending when switching default → acceptEdits mid-turn', async () => {
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+    setScript([
+      assistantReply([toolCallPart('bash-stay', 'bash', { command: 'printf kept > durable-kept.txt' })], 'toolUse'),
+      assistantReply('done')
+    ])
+    const { connection, events } = await connect()
+    await connection.send({ message: message('run bash') })
+    const approvals = () => events.filter((event) => event.type === 'tool-approval-request')
+    await expect.poll(() => approvals().length, APPROVAL_WAIT).toBe(1)
+
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'acceptEdits' }
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('patched')
+
+    expect(toolApprovalRegistry.size()).toBe(1)
+    expect(toolApprovalRegistry.peek(approvals()[0].request.approvalId)).toBeDefined()
+    expect(existsSync(join(directory, 'durable-kept.txt'))).toBe(false)
+  })
+
+  it('keeps AskUserQuestion pending when switching default → bypassPermissions mid-turn', async () => {
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+    setScript([
+      assistantReply(
+        [
+          toolCallPart('ask-keep', 'AskUserQuestion', {
+            questions: [
+              {
+                question: 'Which option?',
+                header: 'Option',
+                options: [
+                  { label: 'A', description: 'First' },
+                  { label: 'B', description: 'Second' }
+                ]
+              }
+            ]
+          })
+        ],
+        'toolUse'
+      ),
+      assistantReply('answered A')
+    ])
+    const { connection, events } = await connect()
+    await connection.send({ message: message('ask me') })
+    const approvals = () => events.filter((event) => event.type === 'tool-approval-request')
+    await expect.poll(() => approvals().length, APPROVAL_WAIT).toBe(1)
+
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'bypassPermissions' }
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('patched')
+
+    expect(toolApprovalRegistry.size()).toBe(1)
+    expect(toolApprovalRegistry.peek(approvals()[0].request.approvalId)).toBeDefined()
+
+    toolApprovalRegistry.dispatch(approvals()[0].request.approvalId, {
+      approved: true,
+      updatedInput: { answers: { 'Which option?': 'A' } }
+    })
+    await done(events, APPROVAL_WAIT.timeout)
+    expect(JSON.stringify(script.calls.at(-1)!.messages)).toContain('A')
   })
 
   it('applies a channel override for its turn and restores Agent permissions for the next turn', async () => {
@@ -3347,6 +3610,70 @@ describe('desktop Pi Durable connection', () => {
     flushing.open()
     await closing
     expect(view.snapshot().available).toBe(false)
+  })
+
+  // Catches a failed release handing its half-closed connection to the next connect.
+  it.each([
+    [
+      'owner shutdown',
+      (connection: PiDurableRuntimeConnection) =>
+        vi.spyOn(connection['access']!.owner, 'shutdown').mockRejectedValueOnce(new Error('release failed'))
+    ],
+    [
+      'access flush',
+      () =>
+        vi.spyOn(toolApprovalRegistry, 'abort').mockImplementationOnce(() => {
+          throw new Error('release failed')
+        })
+    ]
+  ] as const)('reopens a working connection after %s fails during close', async (_, failRelease) => {
+    const first = await connect()
+    failRelease(first.connection)
+    await expect(first.connection.close()).rejects.toThrow('release failed')
+
+    const second = await connect()
+    expect(second.connection).not.toBe(first.connection)
+    const prompt = message('After failed close')
+    await second.connection.send({ message: prompt, context: await readSessionHistory(input.sessionId, prompt.id) })
+    await savedAnswer(second)
+  })
+
+  it('rejects reconnect while a failed release keeps failing', async () => {
+    const first = await connect()
+    const shutdown = vi
+      .spyOn(first.connection['access']!.owner, 'shutdown')
+      .mockRejectedValue(new Error('release failed'))
+    try {
+      await expect(first.connection.close()).rejects.toThrow('release failed')
+      await expect(driver.connect(input)).rejects.toThrow('release failed')
+    } finally {
+      shutdown.mockRestore()
+    }
+  })
+
+  // Catches a sibling connect queued behind a release that stopped the shared owner and then failed its flush.
+  it('opens a sibling context after a queued release stops the owner and fails its flush', async () => {
+    sharedHosts()
+    const parent = await connect()
+    await parent.connection.send({ message: message('remember original') })
+    const answer = await savedAnswer(parent)
+    const forkId = await new AgentSessionForkOperations().fork(input.sessionId, answer.id)
+    vi.spyOn(toolApprovalRegistry, 'abort').mockImplementationOnce(() => {
+      throw new Error('release failed')
+    })
+    const closing = expect(parent.connection.close()).rejects.toThrow('release failed')
+    const parentSessionId = input.sessionId
+    const retryClose = vi.fn(async (connection: AgentRuntimeConnection) => connection.close())
+    input = { ...input, sessionId: forkId, retryClose }
+    const child = await connect()
+    await closing
+    expect(retryClose).toHaveBeenLastCalledWith(parent.connection, parentSessionId)
+
+    setScript([assistantReply('fork answer')])
+    await child.connection.send({ message: message('fork followup') })
+    await done(child.events)
+    expect(text(child.events)).toContain('fork answer')
+    expect(child.events.filter((event) => event.type === 'error')).toEqual([])
   })
 
   it.each(['shutdown', 'stop'] as const)('distinguishes %s from durable cancellation', async (action) => {

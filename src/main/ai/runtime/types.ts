@@ -119,10 +119,17 @@ export interface AgentRuntimeConnectInput {
    * the later `steer-boundary` confirms placement without creating another execution.
    */
   onSteerInjected?: (inputIds: readonly string[]) => void
+  /**
+   * Host-owned retry of another connection's failed close that blocks this connect, so the host's close
+   * bookkeeping for `sessionId` and its close deadline apply.
+   */
+  retryClose?: (connection: AgentRuntimeConnection, sessionId: string) => Promise<void>
 }
 
 export interface LocalRuntimeConnectInput extends AgentRuntimeConnectInput {
   localTarget: LocalLaunchTarget
+  systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+  additionalDirectories?: readonly string[]
 }
 
 export interface AgentRuntimeUserInput {
@@ -332,6 +339,7 @@ export interface AgentRuntimeConnection {
   selectModel?(modelId: string): Promise<LocalAgentSessionInfo>
   setConfigOption?(configId: string, value: string | boolean): Promise<LocalAgentSessionInfo>
   setMode?(configId: string, value: string): Promise<LocalAgentSessionInfo>
+  applyPermissionMode?(mode: AgentPermissionMode): Promise<AgentRuntimeReconcileResult>
   setThoughtLevel?(configId: string, value: string): Promise<LocalAgentSessionInfo>
   /** The configured Runtime owner remains resident until explicit retirement. */
   readonly retainWhileIdle?: boolean

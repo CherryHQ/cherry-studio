@@ -862,13 +862,16 @@ workspace is a strict descendant of `userData` and the target stays inside that 
 workspace equal to or above `userData` creates no exception, and the Agent data directory is not an
 exception by itself. Structured read tools are unaffected.
 
-Shell inspection is deliberately best-effort. It recognizes literal quoted or unquoted tokens,
-control separators, paths relative to the initial cwd, absolute and literal home paths, SQLite
-`file:` URIs, sidecars, and option values after `=`. For direct Python, Node.js, and Bun commands,
-it also checks path literals embedded in inline code; ordinary interpreter use in the workspace
-remains available. It does not model `cd`, expand arbitrary variables or globs, inspect
-substitutions, evaluate constructed interpreter paths, or read script contents. A literal match is
-denied even when the command appears read-only.
+Shell inspection is deliberately best-effort. It reuses the command-policy parser
+(`resolveInvocationCommands`) with the tool's own dialect, so Bash and PowerShell quoting decode the
+way the shell executes them, and nested `bash -c` or `powershell -Command` code is inspected too. It
+checks command words, environment assignments, redirection targets, and heredoc bodies; paths
+relative to the initial cwd; absolute and literal home paths; SQLite `file:` URIs; sidecars; and
+option values after `=`. For direct Python, Node.js, and Bun commands, it also checks path literals
+embedded in inline code; ordinary interpreter use in the workspace remains available. Input the
+parser could not analyze still receives a literal scan. It does not model `cd`, expand variables
+other than a literal `$HOME`, expand globs, evaluate constructed interpreter paths, or read script
+contents. A literal match is denied even when the command appears read-only.
 
 This hook is a tool-call policy boundary, not a sandbox or an operating-system security boundary.
 It does not inspect third-party MCP argument schemas, constrain child processes, or promise safety
@@ -1261,6 +1264,20 @@ the existing backend/context tables bind it to product sessions. Reopen validate
 native identity. A new turn can start a fresh context when the bound history is missing.
 For open Agents, Pi Durable renders the Pi SDK's global and workspace-ancestor context files before each
 model request, so changes and removals replace the previously shown project instructions.
+
+`DurableBackend` installs two desktop prompt extensions per root namespace: `cherry.desktop` (full root
+sections: `agent_identity`, `project_context`, `skills`, `mcp_instructions`, and `cwd`) and
+`cherry.desktop-child` (workspace-scoped sections only: `project_context` for open Agents and `cwd`).
+When `configureChild` configures a non-forked (`fork: false`) subagent, it uses `childAgentConfig` by
+default — selecting `cherry.desktop-child`, clearing `instructions` (`null`), and keeping coding,
+`codemode`, `tool-search`, MCP, disabled-tool filters, and model-scoped `tool_intent` from
+`cherry.behavior`. It also removes `render_ui`, because the parent reads only the child's final text. This excludes parent Agent System Prompt instructions, persona/memory files
+(`SOUL.md`, `USER.md`, `FACT.md`), the parent skill catalog, and MCP server instructions from isolated
+subagents. A forked subagent (`fork: true`) or an Agent with explicit opt-in
+`configuration.subagent_context: 'inherit'` (default `'clean'`) retains the parent's `agentConfig` so
+forked children keep their parent's prompt prefix intact. During live root replacement, retired extension
+reclamation remaps each retired extension by its un-namespaced base name so isolated children stay on
+`cherry.desktop-child` and do not receive `cherry.desktop`.
 
 Children use the same independent projection/archive and `ai.projection.*` transport.
 Background occupancy retains the native owner. Attributed background-result facts keep the owning

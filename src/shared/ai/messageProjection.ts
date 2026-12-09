@@ -1,6 +1,7 @@
-import { isEqual, isPlainObject, omit } from 'es-toolkit'
+import { isEqual, omit } from 'es-toolkit'
 
 import type { ExecutionId } from '@shared/ai/executionIdentity'
+import { patchExternalToolTerminalDelta } from '@shared/ai/externalTool'
 import type { DeferredToolResultRef } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { ErrorPartData } from '@shared/data/types/uiParts'
@@ -125,33 +126,7 @@ export function updatedPartValue(before: Part | undefined, patch: LivePartPatch)
   if (patch.type === 'part-add') return before ? undefined : patch.part
   if (!before) return
   if (patch.type === 'part-tool-terminal') {
-    const { toolCallId, terminalId, drop, append, truncated } = patch.delta
-    if (before.type !== 'dynamic-tool' || before.toolCallId !== toolCallId) return
-    const input = before.input
-    if (!isPlainObject(input) || !isPlainObject(input.localAcpTool)) return
-    const tool = input.localAcpTool
-    if (!isPlainObject(tool.terminals) || !isPlainObject(tool.terminalDetails)) return
-    const old: unknown = tool.terminals[terminalId]
-    const details: unknown = tool.terminalDetails[terminalId]
-    if (
-      typeof old !== 'string' ||
-      !isPlainObject(details) ||
-      !Number.isSafeInteger(drop) ||
-      drop < 0 ||
-      drop > old.length
-    )
-      return
-    return {
-      ...before,
-      input: {
-        ...input,
-        localAcpTool: {
-          ...tool,
-          terminals: { ...tool.terminals, [terminalId]: old.slice(drop) + append },
-          terminalDetails: { ...tool.terminalDetails, [terminalId]: { ...details, truncated } }
-        }
-      }
-    }
+    return patchExternalToolTerminalDelta(before, patch.delta)
   }
   if (patch.type === 'part-correct' || patch.type === 'part-put') {
     if (
