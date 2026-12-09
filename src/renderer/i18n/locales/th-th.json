@@ -5220,6 +5220,7 @@
   "settings.dependencies.localModels.sources": "แหล่งที่มาของโมเดล",
   "settings.dependencies.localModels.stage.preparing": "กำลังเตรียม…",
   "settings.dependencies.localModels.stage.runtime": "กำลังดาวน์โหลดรันไทม์…",
+  "settings.dependencies.localModels.stage.verifying": "กำลังตรวจสอบไฟล์…",
   "settings.dependencies.localModels.stage.weights": "กำลังดาวน์โหลดไฟล์โมเดล…",
   "settings.dependencies.localModels.status.downloading": "กำลังดาวน์โหลด…",
   "settings.dependencies.localModels.status.ready": "พร้อม",

@@ -5220,6 +5220,7 @@
   "settings.dependencies.localModels.sources": "모델 출처",
   "settings.dependencies.localModels.stage.preparing": "준비 중…",
   "settings.dependencies.localModels.stage.runtime": "런타임 다운로드 중…",
+  "settings.dependencies.localModels.stage.verifying": "파일 확인 중…",
   "settings.dependencies.localModels.stage.weights": "모델 파일 다운로드 중…",
   "settings.dependencies.localModels.status.downloading": "다운로드 중…",
   "settings.dependencies.localModels.status.ready": "준비됨",

@@ -32,6 +32,10 @@ export interface BundleDownloadOptions {
   onProgress?: (fraction: number) => void
   /** Host of each mirror as a file starts fetching from it, including fallbacks. */
   onSource?: (host: string) => void
+  /** Byte delta transferred from the network for speed/ETA tracking. */
+  onBytes?: (deltaBytes: number) => void
+  /** Called right before hashing a completed large download file. */
+  onVerifying?: () => void
   /** Re-validates disk space when a fallback discards a partial file. */
   onDiscardPartial?: () => Promise<void>
 }
@@ -50,7 +54,7 @@ export async function downloadBundleFiles(
   files: readonly BundleFile[],
   options: BundleDownloadOptions
 ): Promise<void> {
-  const { sourceOrder, signal, installDir, onProgress, onSource, onDiscardPartial } = options
+  const { sourceOrder, signal, installDir, onProgress, onSource, onBytes, onVerifying, onDiscardPartial } = options
   const { githubMirror } = readInstallMirrorSettings()
   const totalWeight = files.reduce((sum, file) => sum + file.weight, 0)
   let doneWeight = 0
@@ -83,6 +87,8 @@ export async function downloadBundleFiles(
         path.join(installDir, file.relPath),
         signal,
         (fraction) => onProgress?.((doneWeight + file.weight * fraction) / totalWeight),
+        onBytes,
+        onVerifying,
         onDiscardPartial
       )
       preferredHost = host
@@ -98,12 +104,22 @@ async function writeBundleFile(
   dest: string,
   signal: AbortSignal,
   onProgress: (fraction: number) => void,
+  onBytes?: (deltaBytes: number) => void,
+  onVerifying?: () => void,
   onDiscardPartial?: () => Promise<void>
 ): Promise<void> {
   const { derivation, sha256 } = file
   const sizeBytes = 'sizeBytes' in file ? file.sizeBytes : undefined
   if (!derivation) {
-    await streamToFileVerified(url, dest, { sha256, signal, sizeBytes, onProgress, onDiscardPartial })
+    await streamToFileVerified(url, dest, {
+      sha256,
+      signal,
+      sizeBytes,
+      onProgress,
+      onBytes,
+      onVerifying,
+      onDiscardPartial
+    })
     return
   }
   // Derived files are small configs whose bytes are rewritten before they land, so

@@ -5220,6 +5220,7 @@
   "settings.dependencies.localModels.sources": "模型来源",
   "settings.dependencies.localModels.stage.preparing": "准备中…",
   "settings.dependencies.localModels.stage.runtime": "正在下载运行时…",
+  "settings.dependencies.localModels.stage.verifying": "正在校验文件…",
   "settings.dependencies.localModels.stage.weights": "正在下载模型文件…",
   "settings.dependencies.localModels.status.downloading": "下载中…",
   "settings.dependencies.localModels.status.ready": "已就绪",

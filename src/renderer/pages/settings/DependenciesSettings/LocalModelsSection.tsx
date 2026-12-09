@@ -153,8 +153,20 @@ type CardNotice = keyof typeof CARD_NOTICES
 const DOWNLOAD_STAGE_KEYS = {
   preparing: 'settings.dependencies.localModels.stage.preparing',
   runtime: 'settings.dependencies.localModels.stage.runtime',
-  weights: 'settings.dependencies.localModels.stage.weights'
+  weights: 'settings.dependencies.localModels.stage.weights',
+  verifying: 'settings.dependencies.localModels.stage.verifying'
 } as const
+
+function formatEta(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds))
+  if (whole < 60) return `${whole}s`
+  const mins = Math.floor(whole / 60)
+  const secs = whole % 60
+  if (mins < 60) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`
+  const hours = Math.floor(mins / 60)
+  const remMins = mins % 60
+  return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`
+}
 
 const ENGINE_STATUS_KEYS = {
   active: 'settings.dependencies.localModels.engine.active',
@@ -444,8 +456,20 @@ const ModelCard: FC<ModelCardProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const card = MODEL_CARDS[id]
   const name = useDisplayName()(id)
-  const { status, percent, remainingDownloadBytes, keptBytes, stage, source, notice, download, cancel, enable } =
-    useLocalModelCard(id, name, capability === 'llm' ? onCreateAgent : undefined)
+  const {
+    status,
+    percent,
+    remainingDownloadBytes,
+    keptBytes,
+    stage,
+    source,
+    bytesPerSecond,
+    etaSeconds,
+    notice,
+    download,
+    cancel,
+    enable
+  } = useLocalModelCard(id, name, capability === 'llm' ? onCreateAgent : undefined)
   const isChat = capability === 'llm'
   const ready = status === 'ready'
   const downloading = status === 'downloading'
@@ -620,7 +644,16 @@ const ModelCard: FC<ModelCardProps> = ({
                   {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
                   {stage === 'weights' && source && <span> · {source}</span>}
                 </span>
-                <span className="shrink-0">{percent}%</span>
+                <span className="shrink-0">
+                  {stage !== 'verifying' && bytesPerSecond !== undefined && bytesPerSecond > 0 && (
+                    <>
+                      {formatFileSize(bytesPerSecond)}/s
+                      {etaSeconds !== undefined && etaSeconds > 0 && ` · ${formatEta(etaSeconds)}`}
+                      {' · '}
+                    </>
+                  )}
+                  {percent}%
+                </span>
               </div>
             </div>
             <Button

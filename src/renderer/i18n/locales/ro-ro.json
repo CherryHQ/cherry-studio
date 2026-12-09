@@ -5224,6 +5224,7 @@
   "settings.dependencies.localModels.sources": "Surse model",
   "settings.dependencies.localModels.stage.preparing": "Se pregătește…",
   "settings.dependencies.localModels.stage.runtime": "Se descarcă mediul de rulare…",
+  "settings.dependencies.localModels.stage.verifying": "Se verifică fișierele…",
   "settings.dependencies.localModels.stage.weights": "Se descarcă fișierele modelului…",
   "settings.dependencies.localModels.status.downloading": "Se descarcă…",
   "settings.dependencies.localModels.status.ready": "Gata",

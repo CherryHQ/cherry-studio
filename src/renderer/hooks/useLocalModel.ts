@@ -35,6 +35,8 @@ export function useLocalModel(id: LocalModelBundleId) {
     keptBytes: snapshot?.keptBytes,
     stage: snapshot?.stage,
     source: snapshot?.source,
+    bytesPerSecond: snapshot?.bytesPerSecond,
+    etaSeconds: snapshot?.etaSeconds,
     download,
     cancel,
     remove

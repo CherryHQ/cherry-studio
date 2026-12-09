@@ -72,6 +72,29 @@ it('does not mistake an Intel "Corporation" adapter for AMD under Vulkan', async
   expect(await readGpu('vulkan')).toEqual({ name: 'AMD Radeon 890M', vendor: 'amd' })
 })
 
+it('checks CUDA_PATH/bin on Windows even when PATH omits the CUDA toolkit', async () => {
+  const originalCudaPath = process.env.CUDA_PATH
+  const cudaRoot = path.resolve(path.sep, 'cuda-toolkit-12')
+  process.env.CUDA_PATH = cudaRoot
+  try {
+    const expectedDir = path.join(cudaRoot, 'bin')
+    vi.mocked(access).mockImplementation(async (file) => {
+      const target = String(file)
+      if (
+        path.dirname(target) === expectedDir &&
+        ['cublas64_12.dll', 'cublasLt64_12.dll', 'cudart64_12.dll'].includes(path.basename(target))
+      ) {
+        return
+      }
+      throw new Error('File not found')
+    })
+    expect(await hasWindowsCudaLibraries()).toBe(true)
+  } finally {
+    if (originalCudaPath === undefined) delete process.env.CUDA_PATH
+    else process.env.CUDA_PATH = originalCudaPath
+  }
+})
+
 it('reports the vendor of the only adapter on a CPU-only machine', async () => {
   const readGpu = await freshReadGpu()
   graphics.mockResolvedValueOnce({ controllers: [INTEL_IGPU], displays: [] })

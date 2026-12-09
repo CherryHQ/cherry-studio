@@ -5220,6 +5220,7 @@
   "settings.dependencies.localModels.sources": "Nguồn mô hình",
   "settings.dependencies.localModels.stage.preparing": "Đang chuẩn bị…",
   "settings.dependencies.localModels.stage.runtime": "Đang tải môi trường chạy…",
+  "settings.dependencies.localModels.stage.verifying": "Đang xác minh tệp…",
   "settings.dependencies.localModels.stage.weights": "Đang tải tệp mô hình…",
   "settings.dependencies.localModels.status.downloading": "Đang tải xuống…",
   "settings.dependencies.localModels.status.ready": "Sẵn sàng",

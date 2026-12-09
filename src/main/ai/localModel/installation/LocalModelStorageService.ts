@@ -111,6 +111,22 @@ export class LocalModelStorageService {
     return { weights, archives, extracted }
   }
 
+  /** Total bytes already present on disk (complete files + validated `.part` chunks) for an uninstalled bundle. */
+  keptBundleBytes(bundle: ModelBundle): number {
+    const dir = this.bundleInstallDir(bundle)
+    let kept = 0
+    for (const file of bundle.files) {
+      const target = this.bundleFilePath(bundle, file, dir)
+      const stat = fs.statSync(target, { throwIfNoEntry: false })
+      if (stat?.isFile() && stat.size >= file.minBytes) {
+        kept += stat.size
+      } else if (!file.derivation) {
+        kept += resumablePartialBytesSync(target, file.sha256)
+      }
+    }
+    return kept
+  }
+
   /** The files a download still has to fetch. Everything already on disk is left alone, so
    * repairing a half-finished install — or one missing only its shared runtime — does not
    * re-fetch hundreds of MB that are already there. */

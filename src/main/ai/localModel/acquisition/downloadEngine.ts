@@ -37,6 +37,8 @@ export interface StreamDownloadOptions {
   sizeBytes?: number
   stallTimeoutMs?: number
   onProgress?: (fraction: number) => void
+  onBytes?: (deltaBytes: number) => void
+  onVerifying?: () => void
   onDiscardPartial?: () => Promise<void>
   rangeOptions?: RangeDownloadOptions
 }
@@ -100,14 +102,17 @@ export async function rankMirrorsBySpeed(
   }
 
   const probeOne = async (url: string) => {
-    const start = performance.now()
+    const fetchStart = performance.now()
+    let bodyStart: number | undefined
     let received = 0
     try {
       const response = await net.fetch(url, {
         headers: { Range: `bytes=0-${probeBytes - 1}` },
         signal: raceController.signal
       })
-      if (!response.ok || !response.body) return { url, ok: false, bytes: 0, bytesPerSec: 0 }
+      bodyStart = performance.now()
+      const ttfbMs = Math.round(bodyStart - fetchStart)
+      if (!response.ok || !response.body) return { url, ok: false, bytes: 0, bytesPerSec: 0, ttfbMs }
       const reader = response.body.getReader()
       try {
         while (received < probeBytes) {
@@ -118,17 +123,18 @@ export async function rankMirrorsBySpeed(
       } finally {
         await reader.cancel().catch(() => {})
       }
-      if (received === 0) return { url, ok: false, bytes: 0, bytesPerSec: 0 }
-      const elapsedSec = Math.max((performance.now() - start) / 1000, 0.001)
+      if (received === 0) return { url, ok: false, bytes: 0, bytesPerSec: 0, ttfbMs }
+      const elapsedSec = Math.max((performance.now() - bodyStart) / 1000, 0.001)
       armGrace()
-      return { url, ok: true, bytes: received, bytesPerSec: received / elapsedSec }
+      return { url, ok: true, bytes: received, bytesPerSec: received / elapsedSec, ttfbMs }
     } catch {
-      if (signal.aborted) return { url, ok: false, bytes: 0, bytesPerSec: 0 }
-      const elapsedSec = Math.max((performance.now() - start) / 1000, 0.001)
+      const ttfbMs = Math.round((bodyStart ?? performance.now()) - fetchStart)
+      if (signal.aborted) return { url, ok: false, bytes: 0, bytesPerSec: 0, ttfbMs }
+      const elapsedSec = Math.max((performance.now() - (bodyStart ?? fetchStart)) / 1000, 0.001)
       const minPartial = Math.min(64 * 1024, probeBytes)
       return received >= minPartial
-        ? { url, ok: true, bytes: received, bytesPerSec: received / elapsedSec }
-        : { url, ok: false, bytes: received, bytesPerSec: 0 }
+        ? { url, ok: true, bytes: received, bytesPerSec: received / elapsedSec, ttfbMs }
+        : { url, ok: false, bytes: received, bytesPerSec: 0, ttfbMs }
     }
   }
 
@@ -143,7 +149,8 @@ export async function rankMirrorsBySpeed(
         winner: new URL(succeeded[0].url).host,
         speedsMBps: Object.fromEntries(
           results.map((r) => [new URL(r.url).host, r.ok ? Number((r.bytesPerSec / (1024 * 1024)).toFixed(2)) : 0])
-        )
+        ),
+        ttfbMs: Object.fromEntries(results.map((r) => [new URL(r.url).host, r.ttfbMs]))
       })
     }
     return [...succeeded.map((r) => r.url), ...failed.map((r) => r.url)]
@@ -185,7 +192,7 @@ async function fetchWithHeaderTimeout(
  * single stream when the server responds with `200 OK` instead of `206 Partial Content`.
  */
 export async function streamToFileVerified(url: string, dest: string, options: StreamDownloadOptions): Promise<void> {
-  const { sha256, signal, sizeBytes, onProgress, onDiscardPartial, rangeOptions } = options
+  const { sha256, signal, sizeBytes, onProgress, onBytes, onVerifying, onDiscardPartial, rangeOptions } = options
   const target = AbsoluteFilePathSchema.parse(dest)
   const minBytes = rangeOptions?.minBytes ?? PARALLEL_RANGE_MIN_BYTES
   const stallTimeoutMs = options.stallTimeoutMs ?? rangeOptions?.stallTimeoutMs ?? RANGE_STALL_TIMEOUT_MS
@@ -193,7 +200,7 @@ export async function streamToFileVerified(url: string, dest: string, options: S
   if (sizeBytes === undefined || sizeBytes < minBytes) {
     const response = await fetchWithHeaderTimeout(url, {}, signal, stallTimeoutMs)
     if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} for ${url}`)
-    await streamResponseToFileVerified(response, url, target, sha256, signal, onProgress, stallTimeoutMs)
+    await streamResponseToFileVerified(response, url, target, sha256, signal, onProgress, stallTimeoutMs, onBytes)
     return
   }
 
@@ -211,6 +218,7 @@ export async function streamToFileVerified(url: string, dest: string, options: S
     if (resumeState) {
       const firstMissing = firstMissingChunkIndex(resumeState.chunkCount, resumeState.completed)
       if (firstMissing === -1) {
+        onVerifying?.()
         const digest = await hashFileSha256(partPath, signal)
         if (digest === sha256) {
           await fs.promises.rename(partPath, target)
@@ -254,7 +262,16 @@ export async function streamToFileVerified(url: string, dest: string, options: S
             throw error
           }
         }
-        await streamResponseToFileVerified(initialResponse, url, target, sha256, signal, onProgress, stallTimeoutMs)
+        await streamResponseToFileVerified(
+          initialResponse,
+          url,
+          target,
+          sha256,
+          signal,
+          onProgress,
+          stallTimeoutMs,
+          onBytes
+        )
         return
       }
       await initialResponse.body.cancel().catch(() => {})
@@ -271,7 +288,16 @@ export async function streamToFileVerified(url: string, dest: string, options: S
     }
 
     if (!resumeState && parsedRange.total <= parsedRange.end + 1) {
-      await streamResponseToFileVerified(initialResponse, url, target, sha256, signal, onProgress, stallTimeoutMs)
+      await streamResponseToFileVerified(
+        initialResponse,
+        url,
+        target,
+        sha256,
+        signal,
+        onProgress,
+        stallTimeoutMs,
+        onBytes
+      )
       return
     }
 
@@ -298,7 +324,9 @@ export async function streamToFileVerified(url: string, dest: string, options: S
         stallTimeoutMs,
         initialChunk,
         completedChunks: resumeState?.completed,
-        onProgress
+        onProgress,
+        onBytes,
+        onVerifying
       })
     } catch (error) {
       if (allowFreshRetry && resumeState && error instanceof CompositeDigestMismatchError) {
@@ -321,7 +349,8 @@ async function streamResponseToFileVerified(
   sha256: string,
   signal: AbortSignal,
   onProgress?: (fraction: number) => void,
-  stallTimeoutMs = RANGE_STALL_TIMEOUT_MS
+  stallTimeoutMs = RANGE_STALL_TIMEOUT_MS,
+  onBytes?: (deltaBytes: number) => void
 ): Promise<void> {
   const total = Number(response.headers.get('content-length')) || 0
   const hash = crypto.createHash('sha256')
@@ -349,6 +378,7 @@ async function streamResponseToFileVerified(
       armStall()
       received += chunk.length
       hash.update(chunk)
+      onBytes?.(chunk.length)
       if (total > 0) onProgress?.(received / total)
       callback(null, chunk)
     }
@@ -500,6 +530,8 @@ async function parallelRangeDownload(
     initialChunk: { index: number; body: ReadableStream<Uint8Array> } | null
     completedChunks?: ReadonlySet<number>
     onProgress?: (fraction: number) => void
+    onBytes?: (deltaBytes: number) => void
+    onVerifying?: () => void
   }
 ): Promise<void> {
   const {
@@ -511,7 +543,9 @@ async function parallelRangeDownload(
     stallTimeoutMs,
     initialChunk,
     completedChunks,
-    onProgress
+    onProgress,
+    onBytes,
+    onVerifying
   } = options
 
   await ensureDir(AbsoluteFilePathSchema.parse(path.dirname(target)))
@@ -561,6 +595,7 @@ async function parallelRangeDownload(
     if (delta <= 0) return
     chunkReceived[chunkIndex] += delta
     totalReceived += delta
+    onBytes?.(delta)
     reportFraction(Math.min(0.99, totalReceived / total))
   }
 
@@ -737,6 +772,7 @@ async function parallelRangeDownload(
     await activeHandle.close()
     fh = null
 
+    onVerifying?.()
     const digest = await hashFileSha256(partPath, signal)
     if (digest !== sha256) {
       shouldCleanupPart = true

@@ -272,6 +272,14 @@ export class LocalModelService extends BaseService {
           ...(keptBytes > 0 && { keptBytes })
         }
       }
+    } else if (
+      !bundle.runtime?.chat &&
+      snapshot.status !== 'downloading' &&
+      snapshot.status !== 'unsupported' &&
+      snapshot.status !== 'ready'
+    ) {
+      const keptBytes = localModelStorageService.keptBundleBytes(bundle)
+      if (keptBytes > 0) snapshot = { ...snapshot, keptBytes }
     }
     cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, { ...snapshots, [id]: snapshot })
   }
