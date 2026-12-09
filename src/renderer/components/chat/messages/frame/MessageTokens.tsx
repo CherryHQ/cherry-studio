@@ -189,9 +189,12 @@ const MessageTokens: FC<MessageTokensProps> = ({ message }) => {
     const showThroughput =
       aiUsageMessageKind === 'agent-session' ||
       parts.some((part) =>
-        part.type === 'text' || part.type === 'reasoning'
+        part.type === 'text'
           ? !!part.text.trim()
-          : !isHiddenPart(part) && part.type !== 'data-error' && part.type !== 'data-compaction-anchor'
+          : part.type !== 'reasoning' &&
+            !isHiddenPart(part) &&
+            part.type !== 'data-error' &&
+            part.type !== 'data-compaction-anchor'
       )
     const tokensPerSecond = stats && showThroughput ? getMessageModelTokensPerSecond(stats) : undefined
     const throughputLabel =

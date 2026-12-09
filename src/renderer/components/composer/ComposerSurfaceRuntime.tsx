@@ -2791,7 +2791,7 @@ export default function ComposerSurfaceRuntime({
               : 'contents'
         }>
         {isCompact ? <ComposerToolMenu inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} /> : null}
-        {leadingContent ? <div className="shrink-0 pt-1.5 pl-3.5">{leadingContent}</div> : null}
+        {leadingContent ? <div className="flex shrink-0 items-center gap-1 pt-1.5 pl-3.5">{leadingContent}</div> : null}
         <div
           ref={frameRef}
           data-ui="part:composer-input"

@@ -278,6 +278,39 @@ const semanticConfig = () => [
   { id: 'future-option', name: 'Future', type: 'future', currentValue: 'default' },
   extraConfig()[1]
 ]
+const speedConfig = () => [
+  {
+    id: 'speed',
+    name: 'Speed',
+    category: 'speed',
+    type: 'select',
+    currentValue: secondaryValues.speed ?? 'standard',
+    options: [
+      { value: 'standard', name: 'Standard' },
+      { value: 'fast', name: 'Fast' }
+    ]
+  },
+  {
+    id: 'fast-toggle',
+    name: 'Fast toggle',
+    category: 'speed',
+    type: 'boolean',
+    currentValue: secondaryValues['fast-toggle'] ?? false
+  },
+  {
+    id: 'context-size',
+    name: 'Context size',
+    category: 'model_config',
+    type: 'select',
+    currentValue: secondaryValues['context-size'] ?? 'small',
+    options: [
+      { value: 'small', name: 'Small' },
+      { value: 'large', name: 'Large' }
+    ]
+  },
+  mode(),
+  thought()
+]
 let promptId
 let previousGrokPromptId
 const finish = (turnId = 'turn') => {
@@ -334,6 +367,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       return emit({ id, error: { code: -32602, message: 'Boolean capability required' } })
     if (scenario === 'notices' && !message.params.clientCapabilities?.session?.notices)
       return emit({ id, error: { code: -32602, message: 'Notice capability required' } })
+    if (
+      scenario === 'plans-and-subagents' &&
+      (!message.params.clientCapabilities?.plan || !message.params.clientCapabilities?.subagents)
+    )
+      return emit({ id, error: { code: -32602, message: 'Plan and subagent capabilities required' } })
     reply(
       id,
       protocol === 'acp'
@@ -344,11 +382,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             agentCapabilities: {
               loadSession: scenario !== 'no-resume' && scenario !== 'resume-only',
               ...(scenario === 'acp-http-mcp' ? { mcpCapabilities: { http: true } } : {}),
-              ...(scenario.startsWith('resume') || scenario.startsWith('close')
+              ...(scenario === 'auth-logout' ? { auth: { logout: {} } } : {}),
+              ...(scenario.startsWith('resume') || scenario.startsWith('close') || scenario.startsWith('session-caps-')
                 ? {
                     sessionCapabilities: {
-                      ...(scenario.startsWith('resume') ? { resume: scenario === 'resume-null' ? null : {} } : {}),
-                      ...(scenario.startsWith('close') ? { close: scenario === 'close-null' ? null : {} } : {})
+                      ...(scenario.startsWith('resume') || scenario.startsWith('session-caps-')
+                        ? { resume: scenario === 'resume-null' ? null : {} }
+                        : {}),
+                      ...(scenario.startsWith('close') ? { close: scenario === 'close-null' ? null : {} } : {}),
+                      ...(scenario === 'session-caps-append'
+                        ? { additionalDirectories: {}, systemPrompt: {} }
+                        : scenario === 'session-caps-override'
+                          ? { additionalDirectories: {}, systemPrompt: { mode: { override: {} } } }
+                          : {})
                     }
                   }
                 : {}),
@@ -364,6 +410,14 @@ createInterface({ input: process.stdin }).on('line', (line) => {
                     id: 'oauth-personal',
                     name: 'Google',
                     ...(scenario === 'auth-terminal' ? { type: 'terminal', args: ['--login'] } : {}),
+                    ...(scenario === 'auth-terminal-metadata'
+                      ? {
+                          type: 'terminal',
+                          description: 'Authenticate via interactive terminal',
+                          args: ['auth', '--sso'],
+                          env: { ACP_ENV: 'prod' }
+                        }
+                      : {}),
                     ...(scenario === 'auth-legacy-terminal'
                       ? { _meta: { 'terminal-auth': { command: 'fixture' } } }
                       : {})
@@ -373,6 +427,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           }
         : { userAgent: 'fixture' }
     )
+  } else if (method === 'logout') {
+    reply(id, {})
   } else if (method === 'authenticate') {
     if (scenario === 'auth-pending') return
     if (scenario === 'auth-rejected' || scenario === 'auth-secret') {
@@ -486,6 +542,36 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         sessionUpdate: 'available_commands_update',
         availableCommands: [
           { name: 'review', description: 'Review changes', ...entries[preset] },
+          ...(preset === 'grok-build'
+            ? [
+                {
+                  name: 'ship',
+                  description: 'Run ship workflow',
+                  _meta: {
+                    bareName: 'ship',
+                    qualifiedName: 'project:ship',
+                    path: '/fixture/ship.md',
+                    workflowSource: 'project'
+                  }
+                },
+                {
+                  name: 'deep-research',
+                  description: 'Built-in Grok research workflow',
+                  _meta: {
+                    workflowSource: 'builtin',
+                    workflowPath: null
+                  }
+                },
+                {
+                  name: 'feature-dev',
+                  description: 'Plugin command',
+                  _meta: {
+                    scope: 'plugin',
+                    path: '/fixture/plugins/feature-dev/commands/feature-dev.md'
+                  }
+                }
+              ]
+            : []),
           { name: 'compact', description: 'Compact conversation history' },
           { name: 'plan', description: 'Plan the task' }
         ]
@@ -590,10 +676,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             }
           }
         : {}),
-      ...(scenario === 'legacy-models' || scenario === 'both-models'
+      ...(scenario === 'legacy-models' || scenario === 'both-models' || scenario === 'legacy-models-no-active'
         ? {
             models: {
-              currentModelId: 'legacy-default',
+              currentModelId: scenario === 'legacy-models-no-active' ? '' : 'legacy-default',
               availableModels: [
                 {
                   modelId: 'legacy-model',
@@ -635,42 +721,45 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         nativePermissionOptions[scenario]?.() ??
         (scenario === 'config-semantics'
           ? semanticConfig()
-          : scenario === 'config-multiple'
-            ? multipleConfig()
-            : scenario === 'mode-legacy' ||
-                scenario === 'grok-legacy-effort' ||
-                scenario === 'thought-legacy-only' ||
-                scenario.startsWith('mode-legacy-upgrade')
-              ? undefined
-              : scenario === 'mode-legacy-null'
-                ? null
-                : scenario === 'mode-legacy-empty' ||
-                    scenario === 'no-models' ||
-                    scenario === 'legacy-models' ||
-                    scenario === 'initial-updates'
-                  ? []
-                  : [
-                      ...((scenario.startsWith('mode') && scenario !== 'mode-legacy') ||
-                      scenario.startsWith('resume') ||
-                      scenario.startsWith('acp-policy-')
-                        ? [mode()]
-                        : []),
-                      ...(scenario.startsWith('thought') || scenario.startsWith('resume') ? [thought()] : []),
-                      ...(scenario.startsWith('config') ? extraConfig() : []),
-                      {
-                        id: 'model',
-                        category: 'model',
-                        name: 'Model',
-                        type: 'select',
-                        currentValue:
-                          scenario === 'thought-resume'
-                            ? 'fixture-model'
-                            : scenario === 'acp-usage-zero-size'
-                              ? 'google/gemini-4-neon'
-                              : 'fixture-default',
-                        options: [fixtureModelOption]
-                      }
-                    ])
+          : scenario === 'config-speed'
+            ? speedConfig()
+            : scenario === 'config-multiple'
+              ? multipleConfig()
+              : scenario === 'mode-legacy' ||
+                  scenario === 'grok-legacy-effort' ||
+                  scenario === 'thought-legacy-only' ||
+                  scenario.startsWith('mode-legacy-upgrade')
+                ? undefined
+                : scenario === 'mode-legacy-null'
+                  ? null
+                  : scenario === 'mode-legacy-empty' ||
+                      scenario === 'no-models' ||
+                      scenario === 'legacy-models' ||
+                      scenario === 'legacy-models-no-active' ||
+                      scenario === 'initial-updates'
+                    ? []
+                    : [
+                        ...((scenario.startsWith('mode') && scenario !== 'mode-legacy') ||
+                        scenario.startsWith('resume') ||
+                        scenario.startsWith('acp-policy-')
+                          ? [mode()]
+                          : []),
+                        ...(scenario.startsWith('thought') || scenario.startsWith('resume') ? [thought()] : []),
+                        ...(scenario.startsWith('config') ? extraConfig() : []),
+                        {
+                          id: 'model',
+                          category: 'model',
+                          name: 'Model',
+                          type: 'select',
+                          currentValue:
+                            scenario === 'thought-resume'
+                              ? 'fixture-model'
+                              : scenario === 'acp-usage-zero-size'
+                                ? 'google/gemini-4-neon'
+                                : 'fixture-default',
+                          options: [fixtureModelOption]
+                        }
+                      ])
     })
   } else if (method === '_x.ai/models/list') {
     if (scenario !== 'grok-model-catalog') return emit({ id, error: { code: -32601, message: 'Method not found' } })
@@ -730,6 +819,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       return reply(id, { configOptions: nativePermissionOptions[scenario]() })
     }
     if (scenario === 'config-semantics') return reply(id, { configOptions: [extraConfig()[1], mode()] })
+    if (scenario === 'config-speed') {
+      secondaryValues[message.params.configId] = message.params.value
+      return reply(id, { configOptions: speedConfig() })
+    }
     if (scenario === 'config-multiple') {
       secondaryValues[message.params.configId] = message.params.value
       return reply(id, { configOptions: multipleConfig() })
@@ -771,6 +864,46 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     reply(id, {
       configOptions: [fixtureModelConfig(message.params.value)]
     })
+  } else if (method === 'thread/read') {
+    if (message.params?.threadId === 'child-codex-1') {
+      reply(id, {
+        thread: {
+          id: 'child-codex-1',
+          turns: [
+            {
+              id: 'child-turn-1',
+              status: 'completed',
+              items: [
+                {
+                  type: 'reasoning',
+                  id: 'child-r1',
+                  summary: ['Inspecting main process files'],
+                  content: []
+                },
+                {
+                  type: 'commandExecution',
+                  id: 'child-cmd-1',
+                  command: '/bin/zsh -lc "cat README.md"',
+                  cwd,
+                  commandActions: [{ type: 'read', command: 'cat README.md', name: 'cat', path: 'README.md' }],
+                  status: 'completed',
+                  aggregatedOutput: '# Cherry Studio',
+                  exitCode: 0,
+                  durationMs: 5
+                },
+                {
+                  type: 'agentMessage',
+                  id: 'child-msg-1',
+                  text: 'Main process layout verified.'
+                }
+              ]
+            }
+          ]
+        }
+      })
+    } else {
+      reply(id, { thread: { id: message.params?.threadId ?? 'native-session', turns: [] } })
+    }
   } else if (method === 'model/list') {
     const efforts = [
       { reasoningEffort: 'low', description: 'Fast' },
@@ -1095,6 +1228,83 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       frame('item/completed', { item: { type: 'agentMessage', id: 'a', phase: 'commentary', text: 'Working.' } })
       frame('item/completed', { item: { type: 'agentMessage', id: 'b', phase: 'final_answer', text: 'Finished.' } })
       finish()
+      return
+    }
+    if (scenario === 'codex-tools-and-subagent') {
+      const frame = (method, payload) =>
+        emit({ method, params: { threadId: 'native-session', turnId: 'turn', ...payload } })
+      frame('item/started', {
+        item: {
+          type: 'commandExecution',
+          id: 'cmd-1',
+          command: '/bin/zsh -lc "ls src"',
+          cwd,
+          commandActions: [{ type: 'unknown', command: 'ls src' }],
+          status: 'inProgress',
+          aggregatedOutput: null,
+          exitCode: null,
+          durationMs: null
+        }
+      })
+      frame('item/commandExecution/outputDelta', { itemId: 'cmd-1', delta: 'main/\n' })
+      frame('item/completed', {
+        item: {
+          type: 'commandExecution',
+          id: 'cmd-1',
+          command: '/bin/zsh -lc "ls src"',
+          cwd,
+          commandActions: [{ type: 'unknown', command: 'ls src' }],
+          status: 'completed',
+          aggregatedOutput: 'main/\nrenderer/',
+          exitCode: 0,
+          durationMs: 14
+        }
+      })
+      frame('item/completed', {
+        item: {
+          type: 'fileChange',
+          id: 'fc-1',
+          changes: [{ path: 'src/out.ts', kind: { type: 'add' }, diff: '+export const ok = true' }],
+          status: 'completed'
+        }
+      })
+      frame('item/started', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'collab-1',
+          tool: 'spawnAgent',
+          status: 'inProgress',
+          senderThreadId: 'native-session',
+          receiverThreadIds: ['child-codex-1'],
+          prompt: 'Inspect README and summarize',
+          model: 'gpt-5-codex',
+          agentsStates: { 'child-codex-1': { status: 'running', message: null } }
+        }
+      })
+      frame('item/completed', {
+        item: {
+          type: 'subAgentActivity',
+          id: 'act-1',
+          kind: 'started',
+          agentThreadId: 'child-codex-1',
+          agentPath: '/root/explorer',
+          model: 'gpt-5-codex'
+        }
+      })
+      frame('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'collab-1',
+          tool: 'spawnAgent',
+          status: 'completed',
+          senderThreadId: 'native-session',
+          receiverThreadIds: ['child-codex-1'],
+          prompt: 'Inspect README and summarize',
+          model: 'gpt-5-codex',
+          agentsStates: { 'child-codex-1': { status: 'completed', message: 'Summary ready.' } }
+        }
+      })
+      setTimeout(() => finish(), 40)
       return
     }
     if (scenario === 'acp-policy-yolo' || scenario === 'acp-policy-plan') {
@@ -1566,6 +1776,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       if (scenario === 'compaction-cancel') return
       if (scenario === 'compaction-failed') compact('first', 'failed', { error: 'Summary failed' })
       if (scenario === 'compaction-completed') compact('first', 'completed')
+      if (scenario === 'compaction-summary') {
+        update({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'first',
+          content: { type: 'text', text: 'First chunk. ' }
+        })
+        update({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'first',
+          content: { type: 'text', text: 'Second chunk.' }
+        })
+        compact('first', 'completed')
+      }
     }
     if (scenario === 'session-cost') {
       for (const cost of [
@@ -1726,6 +1949,67 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       finish()
       return
     }
+    if (scenario === 'plans-and-subagents') {
+      update({
+        sessionUpdate: 'plan_update',
+        plan: {
+          type: 'items',
+          planId: 'plan-a',
+          entries: [{ content: 'Step A', priority: 'high', status: 'in_progress' }]
+        }
+      })
+      update({
+        sessionUpdate: 'plan_update',
+        plan: { type: 'markdown', planId: 'plan-b', content: '- Markdown plan', path: `${cwd}/plan.md` }
+      })
+      update({
+        sessionUpdate: 'plan_update',
+        plan: {
+          type: 'items',
+          planId: 'plan-a',
+          entries: [{ content: 'Step A', priority: 'high', status: 'completed' }]
+        }
+      })
+      update({ sessionUpdate: 'plan_removed', planId: 'plan-b' })
+      update({ sessionUpdate: 'plan_removed', planId: 'unknown-plan' })
+      update({
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child-session',
+        title: 'Research helper',
+        state: { state: 'running' }
+      })
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'delegate-1',
+        title: 'Delegate task',
+        status: 'in_progress',
+        content: [{ type: 'session', sessionId: 'child-session' }]
+      })
+      emit({
+        method: 'session/update',
+        params: {
+          sessionId: 'child-session',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'CHILD LEAK' } }
+        }
+      })
+      update({
+        sessionUpdate: 'session_message',
+        messageId: 'msg-1',
+        senderSessionId: 'native-session',
+        recipientSessionId: 'child-session'
+      })
+      update({
+        sessionUpdate: 'session_message_chunk',
+        messageId: 'msg-1',
+        content: { type: 'text', text: 'SESSION MSG LEAK' }
+      })
+      emit({
+        id: 'child-read',
+        method: 'fs/read_text_file',
+        params: { sessionId: 'child-session', path: `${cwd}/child.txt` }
+      })
+      return
+    }
     if (scenario === 'rich-output') {
       update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Inspect first' } })
       update({ sessionUpdate: 'plan', entries: [{ content: 'Inspect', priority: 'high', status: 'in_progress' }] })
@@ -1764,6 +2048,27 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (scenario === 'crash') process.exit(7)
     if (scenario === 'cancel') return
+    if (scenario.startsWith('elicitation-url-')) {
+      const elicitationId = scenario
+      const url = scenario === 'elicitation-url-unsafe' ? 'javascript:alert(1)' : 'https://example.com/oauth'
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'url',
+          sessionId: 'native-session',
+          elicitationId,
+          url,
+          message: 'Authorize browser access'
+        }
+      })
+      if (scenario === 'elicitation-url-complete') {
+        setTimeout(() => {
+          emit({ method: 'elicitation/complete', params: { elicitationId } })
+        }, 30)
+      }
+      return
+    }
     if (scenario.startsWith('elicitation')) {
       emit({
         id: 'elicitation',
@@ -1779,6 +2084,92 @@ createInterface({ input: process.stdin }).on('line', (line) => {
               enabled: { type: 'boolean', default: false }
             },
             required: ['count', 'enabled']
+          }
+        }
+      })
+      return
+    }
+    if (scenario === 'acp-ask-user-tool-call') {
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'ask-tool-1',
+        title: 'AskUserQuestion',
+        name: 'AskUserQuestion',
+        status: 'in_progress',
+        rawInput: {
+          questions: [
+            {
+              id: 'env',
+              question: 'Deploy target?',
+              header: 'Target',
+              options: [{ label: 'Staging' }, { label: 'Production' }]
+            }
+          ]
+        }
+      })
+      update({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'ask-tool-1',
+        status: 'completed',
+        rawOutput: { answers: { 'Deploy target?': 'Production' } }
+      })
+      text('done')
+      finish()
+      return
+    }
+    if (scenario === 'acp-ask-user-elicitation-linked') {
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'ask-elicit-1',
+        title: 'AskUserQuestion',
+        name: 'AskUserQuestion',
+        status: 'in_progress',
+        rawInput: {
+          questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }] }]
+        }
+      })
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: 'native-session',
+          toolCallId: 'ask-elicit-1',
+          message: 'Choose target',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              target: { type: 'string', enum: ['Staging', 'Production'] }
+            },
+            required: ['target']
+          }
+        }
+      })
+      return
+    }
+    if (scenario === 'acp-tool-elicitation-linked') {
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'deploy-tool-1',
+        title: 'Deploy service',
+        name: 'deploy_service',
+        status: 'in_progress',
+        rawInput: { service: 'api' }
+      })
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: 'native-session',
+          toolCallId: 'deploy-tool-1',
+          message: 'Enter release tag',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              tag: { type: 'string' }
+            },
+            required: ['tag']
           }
         }
       })
@@ -1915,6 +2306,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       text('hello')
       finish()
     }
+  } else if (id === 'child-read') {
+    text(`child-read:${message.result.content}`)
+    emit({
+      id: 'foreign-read',
+      method: 'fs/read_text_file',
+      params: { sessionId: 'foreign-session', path: `${cwd}/child.txt` }
+    })
+  } else if (id === 'foreign-read') {
+    text(`|foreign-code:${message.error?.code}`)
+    update({
+      sessionUpdate: 'subagent_update',
+      sessionId: 'child-session',
+      state: { state: 'idle', stopReason: 'end_turn' }
+    })
+    update({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'delegate-1',
+      status: 'completed'
+    })
+    finish()
   } else if (id === 'write-permission') {
     if (scenario === 'approved-write-later-turn') {
       finish()

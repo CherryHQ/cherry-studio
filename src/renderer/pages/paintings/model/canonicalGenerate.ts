@@ -95,8 +95,11 @@ export async function canonicalGenerate<T extends PaintingData>(
   if (!modelId) throw createPaintingGenerateError('MISSING_REQUIRED_FIELDS')
 
   const prompt = (painting.prompt ?? '').trim()
+  // Upscaling enlarges the input image directly, so it needs no prompt unless the registry says so.
   const promptRequired =
-    typeof options.requirePrompt === 'function' ? options.requirePrompt(painting) : (options.requirePrompt ?? true)
+    typeof options.requirePrompt === 'function'
+      ? options.requirePrompt(painting)
+      : (options.requirePrompt ?? mode !== 'upscale')
   if (promptRequired && !prompt) throw createPaintingGenerateError('PROMPT_REQUIRED')
 
   // 1. Validate / coerce raw form params through the central catalog. Soft-fail:
@@ -120,6 +123,15 @@ export async function canonicalGenerate<T extends PaintingData>(
     if (key === 'customSize_width' || key === 'customSize_height') continue
     if (value === undefined || value === '' || value === null) continue
     paramValues[key] = value
+  }
+
+  // The draft keeps generate-mode picks for toggling back, but upscale endpoints reject
+  // them (e.g. Google 400s on `aspectRatio`), so send only what the upscale mode declares.
+  const upscaleSupports = mode === 'upscale' ? options.support?.modes?.upscale?.supports : undefined
+  if (upscaleSupports) {
+    for (const key of Object.keys(paramValues)) {
+      if (!(key in upscaleSupports)) delete paramValues[key]
+    }
   }
 
   // GIF sheets have a shared pixel budget; let the API fit frame dimensions automatically.
@@ -162,6 +174,9 @@ export async function canonicalGenerate<T extends PaintingData>(
         )
       : undefined
 
+  // A mask only applies to an edit of the first input image.
+  const mask = mode === 'edit' && inputImageFiles.length > 0 ? painting.maskDataUrl : undefined
+
   return generatePainting({
     provider,
     signal: abortController.signal,
@@ -170,6 +185,7 @@ export async function canonicalGenerate<T extends PaintingData>(
     ...(options.mode && { mode: options.mode }),
     paramValues: isSeedream5xTargetModel(modelId) ? sanitizeSeedreamImageParams(paramValues) : paramValues,
     ...(painting.requestTimeoutMs && { requestTimeoutMs: painting.requestTimeoutMs }),
-    ...(inputImages && { inputImages })
+    ...(inputImages && { inputImages }),
+    ...(mask && { mask })
   })
 }

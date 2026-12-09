@@ -4,6 +4,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
+import { desktopRegionService } from '@main/services/DesktopRegionService'
 import type { CherryCloudStatus } from '@shared/ipc/schemas/cherryCloud'
 
 import {
@@ -150,9 +151,7 @@ export class CherryCloudNotificationService extends BaseService {
 
   private follow(status: CherryCloudStatus): void {
     const accountId =
-      status.phase === 'signed-in' && application.get('DesktopRegionService').getEdition() === 'cn'
-        ? status.accountId
-        : null
+      status.phase === 'signed-in' && desktopRegionService.getEdition() === 'cn' ? status.accountId : null
     if (this.connection?.accountId === accountId && this.connection?.scopeId === status.scopeId) return
     this.disconnect()
     if (!accountId) return

@@ -8,6 +8,7 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import {
@@ -69,7 +70,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     protected readonly sessionId: string,
     protected readonly agentId: string,
     protected readonly config: LocalAgentRuntime,
-    private target: LocalLaunchTarget,
+    protected target: LocalLaunchTarget,
     protected readonly headless = false
   ) {
     if (target.kind === 'resume') this.context = target.context
@@ -114,7 +115,14 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     const current = agentProviderService.getBinding(this.agentId)
     if (!current?.enabled) return this.active ? 'rebuild' : 'invalid'
     if (this.closed) return 'rebuild'
-    return localBindingMatches(this.target, current, this.config.browserControl) ? 'current' : 'rebuild'
+    return localBindingMatches(
+      this.target,
+      current,
+      this.config.browserControl,
+      this.headless ? undefined : agentSessionService.getLocalModel(this.sessionId)
+    )
+      ? 'current'
+      : 'rebuild'
   }
 
   protected publishResumeToken(token: string) {
@@ -136,7 +144,8 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
           this.config.browserControl,
           nativeId,
           undefined,
-          tx
+          tx,
+          this.headless
         )
         if (!context) throw new Error('Local agent binding changed during the context switch')
         return context
@@ -160,9 +169,24 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
 
   claimLocalContext(inputId: string, resume = this.nativeThreadId): boolean {
     if (this.context && (!resume || this.context.nativeThreadId === resume)) {
-      return localBindingMatches(this.target, agentProviderService.getBinding(this.agentId), this.config.browserControl)
+      return localBindingMatches(
+        this.target,
+        agentProviderService.getBinding(this.agentId),
+        this.config.browserControl,
+        this.headless ? undefined : agentSessionService.getLocalModel(this.sessionId)
+      )
     }
-    const context = localContext(this.sessionId, this.agentId, inputId, this.target, this.config.browserControl, resume)
+    const context = localContext(
+      this.sessionId,
+      this.agentId,
+      inputId,
+      this.target,
+      this.config.browserControl,
+      resume,
+      undefined,
+      undefined,
+      this.headless
+    )
     if (!context) return false
     this.context = resume && !context.nativeThreadId ? bindLocalContext(context.id, resume) : context
     this.target = { ...this.target, kind: 'resume', context: this.context }
@@ -317,7 +341,13 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     return { approved: false, reason }
   }
 
-  protected async elicit(message: string, schema: unknown, agentName: string, requestSignal: AbortSignal) {
+  protected async elicit(
+    message: string,
+    schema: unknown,
+    agentName: string,
+    requestSignal: AbortSignal,
+    toolCallId?: string
+  ) {
     const parsed = ElicitationFormSchema.safeParse(schema)
     if (!parsed.success) throw new RangeError('Unsupported elicitation schema')
     let validator: ReturnType<typeof elicitationValidator>
@@ -333,7 +363,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       options: elicitationChoices(field),
       multiSelect: field.type === 'array'
     }))
-    const id = randomUUID()
+    const id = toolCallId ?? randomUUID()
     const input = {
       questions: questions.length
         ? questions

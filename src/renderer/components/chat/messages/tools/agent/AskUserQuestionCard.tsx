@@ -6,7 +6,11 @@ import { Badge, Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
 
-import { type AskUserQuestionItem, parseAskUserQuestionToolInput } from '../shared/agentToolTypes'
+import {
+  AskUserQuestionAnswerSchema,
+  type AskUserQuestionItem,
+  parseAskUserQuestionToolInput
+} from '../shared/agentToolTypes'
 import { SkeletonValue } from '../shared/GenericTools'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { AgentToolDisclosure, AgentToolDisclosureLabel } from './AgentToolDisclosure'
@@ -47,6 +51,7 @@ interface CompletedContentProps {
 }
 
 function CompletedContent({ question, answer }: CompletedContentProps) {
+  const { t } = useTranslation()
   return (
     <div className="space-y-2">
       <div className="flex min-w-0 items-center gap-2">
@@ -59,8 +64,9 @@ function CompletedContent({ question, answer }: CompletedContentProps) {
       </div>
       {answer && (
         <div className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 p-2">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
-          <span className="text-sm text-primary">{answer}</span>
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          <span className="shrink-0 text-foreground text-xs">{t('agent.askUserQuestion.answered')}</span>
+          <span className="text-primary text-sm">{answer}</span>
         </div>
       )}
     </div>
@@ -79,8 +85,17 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
     const parsedInput = parseAskUserQuestionToolInput(toolResponse.arguments)
     const parsedOutput = parseAskUserQuestionToolInput(toolResponse.response)
     const parsedOptimisticInput = parseAskUserQuestionToolInput(optimisticInput)
+    const fallbackResponseAnswers =
+      !parsedOutput &&
+      toolResponse.response &&
+      typeof toolResponse.response === 'object' &&
+      !Array.isArray(toolResponse.response) &&
+      'answers' in toolResponse.response
+        ? AskUserQuestionAnswerSchema.safeParse((toolResponse.response as Record<string, unknown>).answers).data
+        : undefined
     const questions = parsedInput?.questions ?? parsedOptimisticInput?.questions ?? parsedOutput?.questions ?? []
     const answers = {
+      ...fallbackResponseAnswers,
       ...parsedOutput?.answers,
       ...parsedInput?.answers,
       ...parsedOptimisticInput?.answers

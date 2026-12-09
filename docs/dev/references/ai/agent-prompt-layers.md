@@ -62,7 +62,9 @@ actual exposure: `tools.mcp__cherry_tools__…()` inside `codemode` while codemo
 is enabled; otherwise, on Pi Durable only, a direct call after `tool_search`
 loads the tool, because Durable defers MCP tools while Pi exposes them to
 codemode only and leaves `tool_search` inactive. With no path left, the
-guidance that names those tools is omitted.
+guidance that names those tools is omitted. The Inline UI section is the exception:
+`render_ui` carries the always-load key, so Pi Durable offers it upfront and the
+section names a direct call on every runtime. Scripts cannot call it.
 
 Pi and Pi Durable send the current workspace path in a `<cwd>` section.
 The Agent editor shows the workspace path as read-only. A preview opened from

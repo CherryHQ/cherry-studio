@@ -28,6 +28,10 @@ vi.mock('@main/core/lifecycle', async (importOriginal) => {
   return { ...actual, BaseService: MockBaseService }
 })
 
+vi.mock('@main/services/DesktopRegionService', () => ({
+  desktopRegionService: { getEdition: () => edition.current }
+}))
+
 const { CherryCloudNotificationService } = await import('../CherryCloudNotificationService')
 
 type Reply = Response | (() => Response)
@@ -113,7 +117,6 @@ beforeEach(() => {
     authenticatedFetch,
     refreshAccount
   })
-  MockApplicationUtils.setService('DesktopRegionService', { getEdition: () => edition.current })
   MockApplicationUtils.setService('NotificationService', { publish })
 })
 
