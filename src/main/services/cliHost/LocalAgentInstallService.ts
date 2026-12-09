@@ -646,12 +646,31 @@ export class LocalAgentInstallService extends BaseService {
           // repairs/upgrades via managed.
           let systemOwnsUpgrade = false
           if (existing.source === 'system') {
+            let upgradeRecipe: Awaited<ReturnType<LocalAgentInstallService['recipe']>>
             try {
-              const upgradeRecipe = await this.recipe(preset, targetVersion)
-              systemOwnsUpgrade =
-                !!upgradeRecipe && (await this.canUpgradeInstallation(upgradeRecipe, preset.executable, existing.path))
+              upgradeRecipe = await this.recipe(preset, targetVersion)
             } catch {
-              systemOwnsUpgrade = false
+              // Recipe resolution failed (invalid target, registry): leave the
+              // managed tree alone and let the system flow below report the
+              // authoritative result instead of shadowing it via managed.
+              upgradeRecipe = undefined
+              systemOwnsUpgrade = true
+            }
+            if (!systemOwnsUpgrade) {
+              if (!upgradeRecipe) {
+                // No recipe means the system flow reports unsupported; a
+                // managed repair would shadow that with an unrelated copy.
+                systemOwnsUpgrade = true
+              } else {
+                try {
+                  systemOwnsUpgrade = await this.canUpgradeInstallation(upgradeRecipe, preset.executable, existing.path)
+                } catch {
+                  // Ownership cannot be established (npm root lookup failed).
+                  // Repairing managed and returning the unchanged system path
+                  // would misreport success, so preserve unsupported.
+                  return { ok: false, reason: 'unsupported' }
+                }
+              }
             }
           }
           if (!systemOwnsUpgrade) {
@@ -924,10 +943,55 @@ export class LocalAgentInstallService extends BaseService {
       if (onAbort) abortSignal.removeEventListener('abort', onAbort)
     }
     abortSignal.throwIfAborted()
-    await refreshShellEnv()
-    const detected = await this.detect(preset, {})
+    // Post-repair discovery (shell refresh + detection) has no abort signal
+    // and can outlive the 5s service stop budget. Race it against the service
+    // abort so quitting settles as typed `stopping` instead of a stop timeout.
+    const discovery = (async () => {
+      await refreshShellEnv()
+      return await this.detect(preset, {})
+    })()
+    void discovery.catch(() => undefined)
+    let onPostAbort: (() => void) | undefined
+    let detected: Awaited<ReturnType<LocalAgentInstallService['detect']>>
+    try {
+      detected = await Promise.race([
+        discovery,
+        new Promise<never>((_, reject) => {
+          if (abortSignal.aborted) {
+            reject(abortSignal.reason ?? new Error('Aborted'))
+            return
+          }
+          onPostAbort = () => reject(abortSignal.reason ?? new Error('Aborted'))
+          abortSignal.addEventListener('abort', onPostAbort, { once: true })
+        })
+      ])
+    } catch (error) {
+      if (abortSignal.aborted) return { ok: false, reason: 'stopping' }
+      throw error
+    } finally {
+      if (onPostAbort) abortSignal.removeEventListener('abort', onPostAbort)
+    }
+    if (abortSignal.aborted) return { ok: false, reason: 'stopping' }
     application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
     if (detected.source === 'none') return { ok: false, reason: 'not_detected', manager: 'npm' }
+    if (targetVersion) {
+      // A targeted repair must yield the requested version. System PATH
+      // shadows a repaired managed copy, so returning `detected` blindly can
+      // report success for the unchanged system executable.
+      let detectedVersion: string | undefined
+      if ('version' in detected && typeof detected.version === 'string') detectedVersion = detected.version
+      else {
+        try {
+          detectedVersion = await readInstalledPackageVersion(detected.path)
+        } catch {
+          detectedVersion = undefined
+        }
+      }
+      const normalize = (value: string | undefined) => (value ? (valid(value) ?? value) : undefined)
+      if (normalize(detectedVersion) !== normalize(targetVersion)) {
+        return { ok: false, reason: 'unsupported' }
+      }
+    }
     const env = await getRawShellEnv(abortSignal)
     const dependencyFailure = await this.ensureModelDependencies(preset, detected.path, env)
     if (dependencyFailure) return dependencyFailure

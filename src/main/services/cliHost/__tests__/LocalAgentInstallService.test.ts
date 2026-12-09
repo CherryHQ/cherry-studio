@@ -1288,6 +1288,131 @@ else process.exit(1);
     expect(calls).toEqual([['install', '--global', '@deepseek-ai/dsh@0.2.1']])
   })
 
+  it('preserves unsupported when system DSH ownership cannot be verified (#19313)', async () => {
+    // When the npm ownership probe fails, repairing managed and returning the
+    // unchanged system executable would misreport success. The targeted
+    // upgrade must preserve unsupported instead.
+    state.name = 'dsh'
+    await writeRunnableStub(path.join(state.root, 'dsh'))
+    const binaryManager = application.get('BinaryManager') as any
+    const installByName = vi.fn(async () => {
+      throw new Error('managed repair must not run when ownership is unknown')
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        return {
+          ...base,
+          dsh: {
+            name: 'dsh',
+            availability: { source: 'system', path: path.join(state.root, 'dsh') },
+            application: { status: 'broken' }
+          }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const service = new LocalAgentInstallService()
+    vi.spyOn(service as any, 'canUpgradeInstallation').mockRejectedValue(new Error('npm root unavailable'))
+    const result = await service.install('deepseek-harness', '0.2.1')
+    expect(installByName).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ ok: false, reason: 'unsupported' })
+  })
+
+  it('rejects a targeted managed DSH repair that still resolves to the system executable (#19313)', async () => {
+    // System PATH shadows a repaired managed copy. A targeted repair that
+    // still detects the old system version must not report success for the
+    // unchanged executable.
+    state.name = 'dsh'
+    state.target = path.join(state.root, 'node_modules')
+    const directory = path.join(state.target, '@deepseek-ai', 'dsh')
+    await mkdir(directory, { recursive: true })
+    await writeFile(
+      path.join(directory, 'package.json'),
+      JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.0', bin: { dsh: 'bin.js' } })
+    )
+    await writeFile(path.join(directory, 'bin.js'), 'installed')
+    await symlink(path.join(directory, 'bin.js'), path.join(state.root, 'dsh'))
+    const binaryManager = application.get('BinaryManager') as any
+    const installByName = vi.fn(async ({ name, targetVersion }: { name: string; targetVersion?: string }) => {
+      expect(name).toBe('dsh')
+      expect(targetVersion).toBe('0.2.1')
+      state.managed.dsh = '/managed/dsh'
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        return {
+          ...base,
+          dsh: {
+            name: 'dsh',
+            availability: { source: 'system', path: path.join(state.root, 'dsh') },
+            application: { status: 'broken' }
+          }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const service = new LocalAgentInstallService()
+    vi.spyOn(service as any, 'canUpgradeInstallation').mockResolvedValue(false)
+    const result = await service.install('deepseek-harness', '0.2.1')
+    expect(installByName).toHaveBeenCalledWith({ name: 'dsh', targetVersion: '0.2.1' })
+    expect(result).toMatchObject({ ok: false, reason: 'unsupported' })
+  })
+
+  it('settles post-repair discovery as stopping when quitting during the follow-up (#19313)', async () => {
+    // After the managed repair settles, a slow shell refresh/detection must
+    // not hold onStop past the 5s budget: the follow-up races the service
+    // abort and settles as typed stopping.
+    const binaryManager = application.get('BinaryManager') as any
+    let releaseDiscovery!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseDiscovery = resolve
+    })
+    let repaired = false
+    const installByName = vi.fn(async () => {
+      state.managed.dsh = '/managed/dsh'
+      repaired = true
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        if (!repaired) {
+          return {
+            ...base,
+            dsh: { name: 'dsh', availability: { source: 'none' }, application: { status: 'broken' } }
+          }
+        }
+        // Post-repair detection hangs until released.
+        await gate
+        return base
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const service = new LocalAgentInstallService()
+    ;(service as any).onInit()
+    const installing = service.install('deepseek-harness')
+    await vi.waitFor(() => expect(installByName).toHaveBeenCalled())
+    // Wait until the post-repair follow-up is pending (a snapshot call after
+    // the managed repair started).
+    await vi.waitFor(() => {
+      const calls = getToolSnapshots.mock.calls.filter(([names]) => names.includes('dsh')).length
+      expect(calls).toBeGreaterThan(2)
+    })
+    const stopping = (service as any).onStop()
+    const timeout = (ms: number, message: string) =>
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(message)), ms))
+    await expect(Promise.race([stopping, timeout(2000, 'stop timed out')])).resolves.toBeUndefined()
+    await expect(Promise.race([installing, timeout(2000, 'install did not settle on abort')])).resolves.toMatchObject({
+      ok: false,
+      reason: 'stopping'
+    })
+    releaseDiscovery()
+  })
+
   it('settles a delegated DSH repair within the stop budget on abort (#19313)', async () => {
     // Quitting during a delegated 30-min managed repair must not consume the
     // 5s service stop budget: the delegated operation races the service abort
