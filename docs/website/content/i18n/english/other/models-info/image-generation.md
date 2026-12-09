@@ -4,7 +4,7 @@ Data comes from the model catalog bundled with Cherry Studio ([provider-registry
 
 Context length and max output are abbreviated with K / M and rounded (1K is roughly 1,000–1,024 tokens, 1M roughly one million), e.g. 131,072 and 128,000 both read 128K. Hover a value to see the exact number; confirm limits with the model provider.
 
-> **Data updated**: 2026-12-07 21:36:12 UTC / 2026-12-08 05:36:12 CST (Beijing time)
+> **Data updated**: 2026-12-09 23:15:48 UTC / 2026-12-10 07:15:48 CST (Beijing time)
 
 <div data-models-table="num:2,3;sort:1;search:0,1;cap:4:Function calling,Reasoning,Image recognition,Speech recognition,Video understanding,Structured output,File input;in:5:Image input=Image,Audio input=Audio,Video input=Video;out:6:Text output=Text">
 
@@ -88,6 +88,7 @@ Context length and max output are abbreviated with K / M and rounded (1K is roug
 | Nano Banana 2<br><code>gemini-3-1-flash-image</code> | google | <span title="131,072">128K</span> | <span title="65,536">64K</span> | Reasoning, Image recognition, Image generation, Video understanding, Structured output, File input | Text, Image, Video | Text, Image |
 | Nano Banana 2 Lite<br><code>gemini-3-1-flash-lite-image</code> | google | <span title="65,536">64K</span> | <span title="65,536">64K</span> | Function calling, Reasoning, Image recognition, Image generation, Structured output, File input | Text, Image | Text, Image |
 | Nano Banana 2.1<br><code>gemini-nano-banana-2-1</code> | google | <span title="131,072">128K</span> | <span title="32,768">32K</span> | Reasoning, Image recognition, Image generation, Video understanding, File input | Text, Image, Video | Text, Image |
+| Nano Banana 3<br><code>gemini-nano-banana-3</code> | google | <span title="131,072">128K</span> | <span title="65,536">64K</span> | Reasoning, Image recognition, Image generation, Video understanding, File input | Text, Image, Video | Text, Image |
 | Nano Banana Preview (Gemini 2.5 Flash Image Preview)<br><code>gemini-2-5-flash-image-preview</code> | google | - | - | Reasoning, Image recognition, Image generation, File input | Text, Image | Text, Image |
 | Nano Banana Pro<br><code>nano-banana-pro-preview</code> | google | <span title="131,072">128K</span> | <span title="32,768">32K</span> | Reasoning, Image recognition, Image generation, File input | Text, Image | Text, Image |
 | Nano Banana Pro (Gemini 3 Pro Image)<br><code>gemini-3-pro-image</code> | google | <span title="131,072">128K</span> | <span title="32,768">32K</span> | Function calling, Reasoning, Image recognition, Image generation, Structured output, File input | Text, Image | Text, Image |
