@@ -178,23 +178,28 @@ describe('WebSearchSettings', () => {
     })
   })
 
-  const getKeywordProviderSection = () =>
-    screen.getByRole('region', { name: 'settings.tool.websearch.search_provider' })
+  const getKeywordProviderSection = () => screen.getByRole('region', { name: 'settings.tool.websearch.keyword_search' })
   const getFetchProviderSection = () =>
     screen.getByRole('region', { name: 'settings.tool.websearch.fetch_urls_provider' })
+  const openConfiguration = (section: HTMLElement) => {
+    const trigger = within(section).queryByRole('button', { name: /^marketplace\.configure / })
+    if (trigger) fireEvent.click(trigger)
+    return section
+  }
   const getAdvancedSettingsTrigger = () =>
-    within(getKeywordProviderSection()).getByRole('button', { name: 'common.advanced_settings' })
+    within(getKeywordProviderSection()).getByRole('button', { name: 'settings.tool.websearch.search_result_settings' })
   const openAdvancedSettings = () => {
+    openConfiguration(getKeywordProviderSection())
     const trigger = getAdvancedSettingsTrigger()
     if (trigger.getAttribute('aria-expanded') !== 'true') {
       fireEvent.click(trigger)
     }
   }
 
-  it('reveals advanced settings when expanded', () => {
+  it('reveals search result settings inside the keyword search configuration', () => {
     render(<WebSearchSettings />)
 
-    const keywordProviderSection = getKeywordProviderSection()
+    const keywordProviderSection = openConfiguration(getKeywordProviderSection())
     const advancedSettingsTrigger = getAdvancedSettingsTrigger()
     const searchResultTitle = within(keywordProviderSection).getByText(
       'settings.tool.websearch.search_max_result.label'
@@ -218,8 +223,6 @@ describe('WebSearchSettings', () => {
     expect(blacklistTitle).toBeVisible()
   })
 
-  // The preference governs every capability section, so it lives in its own group rather than under
-  // one section's advanced settings — no accordion interaction needed to reach it.
   it('persists model-native web-tool priority changes', async () => {
     render(<WebSearchSettings />)
 
@@ -476,6 +479,8 @@ describe('WebSearchSettings', () => {
     expect(
       within(methodControl).getByRole('radio', { name: 'settings.tool.websearch.compression.method.none' })
     ).toBeChecked()
+    const cutoff = screen.getByPlaceholderText('settings.tool.websearch.compression.cutoff.limit.placeholder')
+    expect(cutoff).toBeDisabled()
 
     fireEvent.click(
       within(methodControl).getByRole('radio', { name: 'settings.tool.websearch.compression.method.cutoff' })
@@ -487,15 +492,13 @@ describe('WebSearchSettings', () => {
     rerender(<WebSearchSettings />)
 
     expect(screen.getByRole('radio', { name: 'settings.tool.websearch.compression.method.cutoff' })).toBeChecked()
-    expect(
-      screen.getByPlaceholderText('settings.tool.websearch.compression.cutoff.limit.placeholder')
-    ).toBeInTheDocument()
+    expect(cutoff).toBeEnabled()
   })
 
   it('uses the selected keyword provider as the default', async () => {
     const { rerender } = render(<WebSearchSettings />)
 
-    const section = getKeywordProviderSection()
+    const section = openConfiguration(getKeywordProviderSection())
     fireEvent.click(within(section).getByRole('button', { name: /^Exa logo Exa$/ }))
 
     await waitFor(() => {
@@ -513,7 +516,7 @@ describe('WebSearchSettings', () => {
   it('saves API key drafts before checking keyword providers', async () => {
     render(<WebSearchSettings />)
 
-    const section = getKeywordProviderSection()
+    const section = openConfiguration(getKeywordProviderSection())
     fireEvent.change(within(section).getByPlaceholderText('settings.provider.api_key.label'), {
       target: { value: 'tavily-key' }
     })
@@ -534,7 +537,7 @@ describe('WebSearchSettings', () => {
   it('keeps local API key drafts when provider overrides change externally', () => {
     const { rerender } = render(<WebSearchSettings />)
 
-    const section = getKeywordProviderSection()
+    const section = openConfiguration(getKeywordProviderSection())
     fireEvent.change(within(section).getByPlaceholderText('settings.provider.api_key.label'), {
       target: { value: 'draft-tavily-key' }
     })
@@ -552,7 +555,7 @@ describe('WebSearchSettings', () => {
   it('checks the active fetchUrls capability with the fixed URL probe', async () => {
     const { rerender } = render(<WebSearchSettings />)
 
-    const section = getFetchProviderSection()
+    const section = openConfiguration(getFetchProviderSection())
     fireEvent.click(within(section).getByRole('button', { name: /Jina/ }))
 
     await waitFor(() => {
@@ -575,7 +578,8 @@ describe('WebSearchSettings', () => {
 
     render(<WebSearchSettings />)
 
-    fireEvent.click(within(getKeywordProviderSection()).getByRole('button', { name: 'settings.tool.websearch.check' }))
+    const section = openConfiguration(getKeywordProviderSection())
+    fireEvent.click(within(section).getByRole('button', { name: 'settings.tool.websearch.check' }))
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('settings.tool.websearch.check_failed: check failed')
@@ -587,7 +591,7 @@ describe('WebSearchSettings', () => {
 
     render(<WebSearchSettings />)
 
-    const section = getKeywordProviderSection()
+    const section = openConfiguration(getKeywordProviderSection())
     fireEvent.change(within(section).getByPlaceholderText('settings.provider.api_key.label'), {
       target: { value: 'tavily-key' }
     })
@@ -597,6 +601,42 @@ describe('WebSearchSettings', () => {
       expect(toast.error).toHaveBeenCalledWith('settings.tool.websearch.errors.save_failed')
     })
     expect(ipcRequestMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps an unsaved credential editable after switching to another configuration and back', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.mockPreferenceError('chat.web_search.provider_overrides', new Error('persist failed'))
+    render(<WebSearchSettings />)
+
+    const keywordSection = getKeywordProviderSection()
+    const fetchSection = getFetchProviderSection()
+    await user.click(within(keywordSection).getByRole('button', { name: /^marketplace\.configure / }))
+    const apiKey = within(keywordSection).getByLabelText('settings.provider.api_key.label')
+    await user.type(apiKey, 'local-draft')
+
+    await user.click(within(fetchSection).getByRole('button', { name: /^marketplace\.configure / }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.tool.websearch.errors.save_failed'))
+    expect(apiKey).not.toBeVisible()
+
+    await user.click(within(keywordSection).getByRole('button', { name: /^marketplace\.configure / }))
+    expect(apiKey).toBeVisible()
+    expect(apiKey).toHaveValue('local-draft')
+    expect(within(fetchSection).queryByRole('button', { name: /^common\.collapse / })).not.toBeInTheDocument()
+  })
+
+  it('shows a configuration warning only while the selected provider is missing required settings', () => {
+    const { rerender } = render(<WebSearchSettings />)
+    const warning = 'settings.tool.websearch.needs_configuration'
+
+    expect(within(getKeywordProviderSection()).getByText(warning)).toBeVisible()
+    expect(within(getFetchProviderSection()).queryByText(warning)).not.toBeInTheDocument()
+
+    MockUsePreferenceUtils.simulateExternalPreferenceChange('chat.web_search.provider_overrides', {
+      tavily: { apiKeys: ['saved-key'] }
+    })
+    rerender(<WebSearchSettings />)
+
+    expect(within(getKeywordProviderSection()).queryByText(warning)).not.toBeInTheDocument()
   })
 
   it('shows a fallback instead of throwing when the API key list provider is missing', async () => {

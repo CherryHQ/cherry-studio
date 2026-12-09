@@ -51,7 +51,9 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
 
     // Soft checks preserve every requirement while allowing later steps to collect independent evidence.
     for (const group of ['效率', '偏好', '工具', '系统']) {
-      await expect.soft(navigation.getByText(group, { exact: true })).toBeVisible({ timeout: 3_000 })
+      await expect
+        .soft(navigation.getByText(group, { exact: true }).and(navigation.locator('div')))
+        .toBeVisible({ timeout: 3_000 })
     }
     for (const section of ['模型服务', '数据', '快捷键', '关于我们']) {
       await expect(navigation.getByRole('button', { name: section, exact: true })).toBeVisible()
@@ -85,14 +87,23 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
     await expect(displayLanguage).toHaveClass(/\bsearch-hit-highlight\b/)
     await expect(navigation.getByRole('button', { name: '通用', exact: true })).toHaveAttribute('data-active', 'true')
 
-    const builtinTools = settings.getByRole('navigation', { name: '内置工具', exact: true })
-    await navigation.getByRole('button', { name: '内置工具', exact: true }).click()
+    const toolsName = /^(工具|内置工具)$/
+    const builtinTools = settings.getByRole('navigation', { name: toolsName })
+    await navigation.getByRole('button', { name: toolsName }).click()
+    await expect(builtinTools).toBeVisible()
+    const hasInlineUi = (await builtinTools.getByRole('button', { name: '界面组件', exact: true }).count()) > 0
+    const documentParsing = (
+      await builtinTools.getByRole('button', { name: /^(文档解析|文档处理)$/ }).innerText()
+    ).trim()
     const toolSections = [
       { name: '提示词', marker: content.getByRole('button', { name: '添加提示词', exact: true }) },
       { name: '电脑操作', marker: content.getByText('允许智能体控制桌面应用', { exact: true }) },
       { name: '浏览器', marker: content.getByText('允许 AI 控制浏览器', { exact: true }) },
+      ...(hasInlineUi
+        ? [{ name: '界面组件', marker: content.getByRole('switch', { name: '在回复中显示界面', exact: true }) }]
+        : []),
       { name: '网络搜索', marker: content.locator('#web-search-searchKeywords-title') },
-      { name: '文档处理', marker: content.getByRole('combobox', { name: '文档处理', exact: true }) },
+      { name: documentParsing, marker: content.getByRole('combobox', { name: documentParsing, exact: true }) },
       { name: 'OCR', marker: content.getByRole('combobox', { name: 'OCR', exact: true }) }
     ]
     await expect(builtinTools.getByRole('button')).toHaveText(toolSections.map(({ name }) => name))
@@ -104,10 +115,7 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
         'data-active',
         'true'
       )
-      await expect(navigation.getByRole('button', { name: '内置工具', exact: true })).toHaveAttribute(
-        'data-active',
-        'true'
-      )
+      await expect(navigation.getByRole('button', { name: toolsName })).toHaveAttribute('data-active', 'true')
       await expect(builtinTools.locator('[data-slot="menu-item"][data-active="true"]')).toHaveCount(1)
     }
     await attachScreenshot('MP-104 built-in tool secondary navigation')

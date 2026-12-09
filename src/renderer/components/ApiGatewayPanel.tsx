@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   ChevronDown,
   ExternalLink,
   Eye,
@@ -409,6 +410,7 @@ export default function ApiGatewayPanel({
   const gatewayActive = apiGatewayRunning || restarting
   const lanUnavailable = !apiGatewayRunning && !lanEnabled
   const groupVariant = settingsLayout ? 'plain' : undefined
+  const DocumentationIcon = settingsLayout ? ArrowUpRight : ExternalLink
   const groupClassName = settingsLayout ? settingsFlatGroupClassName : undefined
   const dividerClassName = settingsLayout ? settingsFlatDividerClassName : undefined
   const settingsDivider = settingsLayout && <SettingDivider className={settingsFlatDividerClassName} />
@@ -546,7 +548,7 @@ export default function ApiGatewayPanel({
               className={cn('text-muted-foreground', settingsLayout && 'ml-auto h-8')}
               disabled={!apiGatewayRunning}
               onClick={() => void openExternalWebsite(`${localOrigin}/openapi`)}>
-              <ExternalLink size={13} />
+              <DocumentationIcon size={13} />
               {t('apiGateway.documentation.title')}
             </Button>
           )}
