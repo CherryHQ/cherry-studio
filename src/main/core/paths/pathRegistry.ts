@@ -540,6 +540,7 @@ const NO_ENSURE = [
   'app.root',
   'app.install',
   'app.exe_file',
+  'app.portable_executable',
   'app.extra_resources',
   'feature.voice.helper_file',
   'feature.external_app.native_file',
