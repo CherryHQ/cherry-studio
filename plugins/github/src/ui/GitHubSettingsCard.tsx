@@ -41,7 +41,7 @@ export function GitHubSettingsCard() {
   }, [refresh])
 
   return (
-    <div className="rounded-xl border border-border/80 bg-card/60 p-4">
+    <div className="rounded-xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
           <Terminal className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
@@ -51,12 +51,12 @@ export function GitHubSettingsCard() {
               {pluginDisabled ? (
                 <Badge variant="outline">{t('settings.status.disabled_badge')}</Badge>
               ) : status?.installed && status.authenticated ? (
-                <Badge variant="secondary" className="gap-1 text-emerald-600 dark:text-emerald-400">
+                <Badge className="gap-1 border-success-border bg-success-subtle text-success-subtle-foreground">
                   <CheckCircle2 className="size-3" />
                   {t('settings.status.connected')}
                 </Badge>
               ) : status ? (
-                <Badge variant="destructive" className="gap-1">
+                <Badge className="gap-1 border-error-border bg-error-subtle text-error-subtle-foreground">
                   <XCircle className="size-3" />
                   {status.installed ? t('settings.status.unauthenticated') : t('settings.status.missing')}
                 </Badge>
@@ -79,7 +79,7 @@ export function GitHubSettingsCard() {
       {pluginDisabled && <p className="mt-3 text-xs text-muted-foreground">{t('settings.status.enable_hint')}</p>}
 
       {!pluginDisabled && status && (
-        <div className="mt-3 space-y-1.5 rounded-lg bg-muted/40 px-3 py-2.5 text-xs">
+        <div className="mt-3 space-y-1.5 rounded-lg bg-background-subtle px-3 py-2.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-muted-foreground">{t('settings.status.host_label')}</span>
             <span className="font-mono text-foreground">{status.host}</span>
@@ -110,7 +110,7 @@ export function GitHubSettingsCard() {
         </div>
       )}
 
-      {errorMessage && <p className="mt-3 text-xs text-destructive">{errorMessage}</p>}
+      {errorMessage && <p className="mt-3 text-xs text-error">{errorMessage}</p>}
     </div>
   )
 }
