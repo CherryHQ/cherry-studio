@@ -30,7 +30,10 @@ export async function normalizeImageEditInputs(
     const metadata = await pipeline.metadata()
     signal?.throwIfAborted()
     if (inspectAlpha && metadata.hasAlpha) {
-      const output = await pipeline.autoOrient().flatten({ background: '#ffffff' }).png().toBuffer()
+      // Chromium ignores WebP EXIF orientation, so previews and masks use the original pixels.
+      // Sharp would reorient those pixels and misalign the base image with the mask.
+      if (metadata.format !== 'webp') pipeline.autoOrient()
+      const output = await pipeline.flatten({ background: '#ffffff' }).png().toBuffer()
       signal?.throwIfAborted()
       normalized.push(`data:image/png;base64,${output.toString('base64')}`)
       continue

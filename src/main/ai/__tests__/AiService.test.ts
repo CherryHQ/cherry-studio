@@ -1374,6 +1374,61 @@ describe('AiService', () => {
       expect(result.files).toEqual([fileEntry])
     })
 
+    it('aligns the flattened WebP BASE_IMAGE with the MASK in a masked NB3 edit', async () => {
+      const width = 200
+      const height = 160
+      const rgba = Buffer.alloc(width * height * 4)
+      const maskPixels = Buffer.alloc(width * height)
+      for (let y = 0; y < height; y++) {
+        const rowStart = y * width
+        const top = y < height / 2
+        rgba.fill(Buffer.from(top ? [255, 0, 0, 128] : [0, 0, 255, 128]), rowStart * 4, (rowStart + width / 2) * 4)
+        rgba.fill(
+          Buffer.from(top ? [0, 255, 0, 128] : [255, 255, 0, 128]),
+          (rowStart + width / 2) * 4,
+          (rowStart + width) * 4
+        )
+        if (top) maskPixels.fill(255, rowStart, rowStart + width / 2)
+      }
+      const base = await sharp(rgba, { raw: { width, height, channels: 4 } })
+        .withMetadata({ orientation: 6 })
+        .webp({ lossless: true })
+        .toBuffer()
+      const mask = await sharp(maskPixels, { raw: { width, height, channels: 1 } })
+        .png()
+        .toBuffer()
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await setupImageModel('gemini-nano-banana-3').generate({
+        mode: 'edit',
+        inputImages: [`data:image/webp;base64,${base.toString('base64')}`],
+        mask: `data:image/png;base64,${mask.toString('base64')}`
+      })
+
+      expect(requests).toHaveLength(1)
+      const parts: ImagePart[] = requests[0].body.contents[0].parts
+      const basePart = parts.find((part) => part.imageMetadata?.referenceType === 'BASE_IMAGE')
+      expect(basePart?.inlineData?.mimeType).toBe('image/png')
+      const output = sharp(Buffer.from(basePart?.inlineData?.data ?? '', 'base64'))
+      const metadata = await output.metadata()
+      expect(metadata).toMatchObject({ format: 'png', width, height, channels: 3, hasAlpha: false })
+      expect(metadata.exif).toBeUndefined()
+      expect(metadata.orientation).toBeUndefined()
+
+      const maskPart = parts.find((part) => part.imageMetadata?.referenceType === 'MASK')
+      const outputMask = sharp(Buffer.from(maskPart?.inlineData?.data ?? '', 'base64'))
+      expect(await outputMask.metadata()).toMatchObject({ width, height })
+      const outputMaskPixels = await outputMask.greyscale().raw().toBuffer()
+      const editable = 40 * width + 50
+      expect(outputMaskPixels[editable]).toBe(255)
+      expect(outputMaskPixels[40 * width + 150]).toBe(0)
+      const outputPixels = await output.raw().toBuffer()
+      expect([
+        [255, 127, 127],
+        [255, 128, 128]
+      ]).toContainEqual([...outputPixels.subarray(editable * 3, editable * 3 + 3)])
+    })
+
     it('preserves the transparent NB3 input when no mask is supplied', async () => {
       const base = (await transparentPng(32, 32)).toString('base64')
       useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
