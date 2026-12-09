@@ -3958,6 +3958,7 @@
   "paintings.upscale.detail": "Λεπτομέρεια",
   "paintings.upscale.image_required": "Ανεβάστε πρώτα μια εικόνα για μεγέθυνση",
   "paintings.upscale.prompt_placeholder": "Ανεβάστε μια εικόνα για μεγέθυνση. Οι οδηγίες κειμένου αγνοούνται κατά τη μεγέθυνση.",
+  "paintings.upscale.requires_2k_for_8k": "Η αναβάθμιση σε 8K απαιτεί εικόνα εισόδου τουλάχιστον 2K (ή με μεγαλύτερη πλευρά ≥ 4096 px). Αναβαθμίστε πρώτα την εικόνα σε 2K.",
   "paintings.upscale.resemblance": "Ομοιότητα",
   "paintings.watermark": "Προσθήκη υδατογραφήματος",
   "paintings.zhipu.custom_size_divisible": "Το προσαρμοσμένο μέγεθος πρέπει να διαιρείται με το 16",
