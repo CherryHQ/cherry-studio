@@ -37,8 +37,9 @@ export default defineProvider({
         maxOutputTokens: 32768
       },
       pricing: {
-        input: { currency: 'USD', perMillionTokens: 0.18 },
-        output: { currency: 'USD', perMillionTokens: 0.8 }
+        cacheRead: { currency: 'USD', perMillionTokens: 0.125 },
+        input: { currency: 'USD', perMillionTokens: 0.25 },
+        output: { currency: 'USD', perMillionTokens: 2 }
       }
     }
   ]

@@ -45209,13 +45209,17 @@
       "name": "Huihui Qwen3.8 27B Abliterated",
       "ownedBy": "huihui-ai",
       "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.125
+        },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.18
+          "perMillionTokens": 0.25
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0.8
+          "perMillionTokens": 2
         }
       },
       "providerId": "trueopen"
@@ -46856,5 +46860,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5bd255cc9fcac9a7"
+  "version": "70f5849462eb3612"
 }
