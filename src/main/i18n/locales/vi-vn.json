@@ -331,6 +331,8 @@
   "paintings.generate_failed": "Không thể tạo hình ảnh",
   "paintings.image_download_failed": "Ảnh đã được tạo nhưng không thể tải xuống.",
   "paintings.image_mix_failed": "Không thể trộn các hình ảnh",
+  "paintings.upscale.requires_2k_for_8k": "Để nâng lên 8K, ảnh đầu vào phải có độ phân giải ít nhất 2K hoặc có cạnh dài nhất ≥ 4096 px. Hãy nâng ảnh lên 2K trước.",
+  "paintings.upscale.unverifiable_size_for_8k": "Không thể xác minh kích thước ảnh đầu vào để nâng lên 8K. Hãy dùng ảnh trên thiết bị có độ phân giải ít nhất 2K hoặc có cạnh dài nhất ≥ 4096 px, hoặc nâng ảnh lên 2K trước.",
   "remote.interaction.accept": "Chấp nhận",
   "remote.interaction.allow": "Cho phép",
   "remote.interaction.allow_always": "Luôn cho phép",

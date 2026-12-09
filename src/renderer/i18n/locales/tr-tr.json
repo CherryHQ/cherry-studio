@@ -3958,6 +3958,7 @@
   "paintings.upscale.detail": "Ayrıntı",
   "paintings.upscale.image_required": "Lütfen önce büyütülecek bir görsel yükleyin",
   "paintings.upscale.prompt_placeholder": "Büyütülecek bir görsel yükleyin. Büyütme sırasında metin istemleri yok sayılır.",
+  "paintings.upscale.requires_2k_for_8k": "8K’ya yükseltmek için en az 2K çözünürlüğünde veya en uzun kenarı ≥ 4096 piksel olan bir giriş görseli gerekir. Görseli önce 2K’ya yükseltin.",
   "paintings.upscale.resemblance": "Benzerlik",
   "paintings.watermark": "Filigran Ekle",
   "paintings.zhipu.custom_size_divisible": "Özel boyut 16'ya tam bölünebilmelidir",

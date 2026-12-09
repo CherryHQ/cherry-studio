@@ -331,6 +331,8 @@
   "paintings.generate_failed": "Nie udało się wygenerować obrazu",
   "paintings.image_download_failed": "Obraz został wygenerowany, ale nie udało się go pobrać.",
   "paintings.image_mix_failed": "Nie udało się połączyć obrazów",
+  "paintings.upscale.requires_2k_for_8k": "Skalowanie do 8K wymaga obrazu wejściowego o rozdzielczości co najmniej 2K (lub o dłuższym boku ≥ 4096 px). Najpierw przeskaluj obraz do 2K.",
+  "paintings.upscale.unverifiable_size_for_8k": "Nie udało się zweryfikować wymiarów obrazu wejściowego do skalowania do 8K. Użyj lokalnego obrazu o rozdzielczości co najmniej 2K (lub o dłuższym boku ≥ 4096 px) albo najpierw przeskaluj obraz do 2K.",
   "remote.interaction.accept": "Zaakceptuj",
   "remote.interaction.allow": "Zezwól",
   "remote.interaction.allow_always": "Zezwalaj zawsze",

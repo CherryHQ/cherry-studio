@@ -331,6 +331,8 @@
   "paintings.generate_failed": "Αποτυχία δημιουργίας εικόνας",
   "paintings.image_download_failed": "Η εικόνα δημιουργήθηκε, αλλά δεν ήταν δυνατή η λήψη της.",
   "paintings.image_mix_failed": "Αποτυχία ανάμειξης εικόνων",
+  "paintings.upscale.requires_2k_for_8k": "Η αναβάθμιση σε 8K απαιτεί εικόνα εισόδου τουλάχιστον 2K (ή με μεγαλύτερη πλευρά ≥ 4096 px). Αναβαθμίστε πρώτα την εικόνα σε 2K.",
+  "paintings.upscale.unverifiable_size_for_8k": "Δεν ήταν δυνατή η επαλήθευση των διαστάσεων της εικόνας εισόδου για αναβάθμιση σε 8K. Χρησιμοποιήστε μια τοπική εικόνα τουλάχιστον 2K (ή με μεγαλύτερη πλευρά ≥ 4096 px) ή αναβαθμίστε την πρώτα σε 2K.",
   "remote.interaction.accept": "Αποδοχή",
   "remote.interaction.allow": "Επιτρέπεται",
   "remote.interaction.allow_always": "Να επιτρέπεται πάντα",

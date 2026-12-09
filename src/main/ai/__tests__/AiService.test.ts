@@ -1263,6 +1263,13 @@ describe('AiService', () => {
         .toBuffer()
     }
 
+    async function createPngBase64(width: number, height: number) {
+      const png = await sharp({ create: { width, height, channels: 3, background: 'white' } })
+        .png()
+        .toBuffer()
+      return png.toString('base64')
+    }
+
     function useGoogleResponse(parts: unknown[]) {
       mockGenerateImage.mockImplementation(
         (_provider, _settings, options: Omit<Parameters<typeof generateImage>[0], 'model'> & { model: string }) =>
@@ -1310,6 +1317,13 @@ describe('AiService', () => {
         return undefined
       })
     })
+
+    function generateWithGoogle(
+      modelId: string,
+      request: Partial<Parameters<InstanceType<typeof AiService>['generateImage']>[0]>
+    ) {
+      return setupImageModel(modelId).generate(request)
+    }
 
     afterEach(() => {
       mockGenerateImage.mockReset()
@@ -1396,7 +1410,7 @@ describe('AiService', () => {
 
     it('sends upscale as an UPSCALE task with only the source image and no aspectRatio', async () => {
       useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
-      const source = (await transparentPng(32, 32)).toString('base64')
+      const source = (await transparentPng(2048, 2048)).toString('base64')
 
       await setupImageModel('gemini-nano-banana-3').generate({
         mode: 'upscale',
@@ -1410,6 +1424,115 @@ describe('AiService', () => {
         { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: source } }] }
       ])
       expect(requests[0].body.generationConfig.imageConfig).toEqual({ imageSize: '8K', task: 'UPSCALE' })
+    })
+
+    it.each([
+      [512, 512],
+      [2048, 1024],
+      [2049, 1000]
+    ])('rejects %i×%i 8K upscale inputs before sending a Google request', async (width, height) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+      const input = await createPngBase64(width, height)
+      await expect
+        .soft(
+          generateWithGoogle('gemini-nano-banana-3', {
+            mode: 'upscale',
+            inputImages: [`data:image/png;base64,${input}`],
+            paramValues: { imageResolution: '8K' }
+          })
+        )
+        .rejects.toMatchObject({
+          name: 'PaintingGenerateError',
+          code: 'REMOTE_ERROR',
+          message: t('paintings.upscale.requires_2k_for_8k')
+        })
+      expect(requests).toHaveLength(0)
+    })
+
+    it.each([
+      { label: 'remote URL', inputImages: ['https://example.com/512x512.png'] },
+      { label: 'corrupted PNG', inputImages: ['data:image/png;base64,AAAA'] },
+      { label: 'corrupted JPEG', inputImages: ['data:image/jpeg;base64,/9j/'] },
+      { label: 'empty inputs', inputImages: [] },
+      { label: 'missing inputs', inputImages: undefined }
+    ])('rejects unverifiable 8K upscale input ($label) before running the SDK', async ({ inputImages }) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+      await expect
+        .soft(
+          generateWithGoogle('gemini-nano-banana-3', {
+            mode: 'upscale',
+            inputImages,
+            paramValues: { imageResolution: '8K' }
+          })
+        )
+        .rejects.toMatchObject({
+          name: 'PaintingGenerateError',
+          code: 'REMOTE_ERROR',
+          message: t('paintings.upscale.unverifiable_size_for_8k')
+        })
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+      expect(requests).toHaveLength(0)
+    })
+
+    it.each([
+      { label: 'long-side exemption', width: 4096, height: 512, params: { imageResolution: '8K' } },
+      { label: '2K tier', width: 512, height: 512, params: { imageResolution: '2K' } },
+      { label: '4K tier', width: 512, height: 512, params: { imageResolution: '4K' } },
+      { label: 'stale resolution field', width: 512, height: 512, params: { imageResolution: '2K', resolution: '8K' } }
+    ])('sends a Google upscale request for $label', async ({ width, height, params }) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+      const input = await createPngBase64(width, height)
+      await generateWithGoogle('gemini-nano-banana-3', {
+        mode: 'upscale',
+        inputImages: [`data:image/png;base64,${input}`],
+        paramValues: params
+      })
+      expect(requests).toHaveLength(1)
+      expect(requests[0].body.generationConfig.imageConfig).toEqual({
+        imageSize: params.imageResolution,
+        task: 'UPSCALE'
+      })
+    })
+
+    it('uses the AiHubMix resolution alias only when imageResolution is absent', async () => {
+      const service = createService()
+      const modelId = 'gemini-nano-banana-3'
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: { providerId: 'aihubmix', providerSettings: {}, modelId }
+      })
+      mockGenerateImage.mockResolvedValue({ images: [] })
+      const input = await createPngBase64(512, 512)
+      const request: Parameters<typeof service.generateImage>[0] = {
+        uniqueModelId: createUniqueModelId('aihubmix', modelId),
+        cleanupPolicy: 'manual',
+        prompt: '',
+        mode: 'upscale',
+        inputImages: [`data:image/png;base64,${input}`],
+        paramValues: { resolution: '8K' }
+      }
+      await expect(service.generateImage(request)).rejects.toMatchObject({
+        name: 'PaintingGenerateError',
+        code: 'REMOTE_ERROR',
+        message: t('paintings.upscale.requires_2k_for_8k')
+      })
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+
+      const paramValues = { imageResolution: '2K', resolution: '8K' }
+      await service.generateImage({ ...request, paramValues })
+      expect(mockGenerateImage).toHaveBeenCalledTimes(1)
+      expect(mockGenerateImage.mock.calls[0][2].providerOptions.aihubmix).toEqual(paramValues)
+    })
+
+    it('allows a small input for an 8K Google edit request', async () => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+      const input = await createPngBase64(512, 512)
+      await generateWithGoogle('gemini-nano-banana-3', {
+        mode: 'edit',
+        inputImages: [`data:image/png;base64,${input}`],
+        paramValues: { imageResolution: '8K' }
+      })
+      expect(requests).toHaveLength(1)
+      expect(requests[0].body.generationConfig.imageConfig).toEqual({ imageSize: '8K' })
     })
 
     it('keeps the prompt and aspectRatio for upscale on non-NB3 Gemini image models', async () => {
