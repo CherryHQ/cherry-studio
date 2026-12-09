@@ -31,13 +31,16 @@ export function Chart(props: ChartProps) {
   const instanceRef = useRef<EChartsType | null>(null)
   const [legendSelection, setLegendSelection] = useState<Record<string, boolean>>({})
   useEffect(() => {
-    // ECharts keeps legend selection across timeline frames and option
-    // updates, so keep each category's state by name and only default new
-    // categories to selected.
+    // Mirror the live legend instead of assuming: a timeline frame switch
+    // keeps the legend's selection, while recreating the chart or replacing
+    // the legend on a non-timeline option rebuild clears it (#26925).
     if (props.type === 'pie') {
-      setLegendSelection((prev) =>
-        Object.fromEntries(props.data.map((datum) => [datum.name, prev[datum.name] ?? true]))
-      )
+      const liveOption = instanceRef.current?.getOption() as
+        | { legend?: { selected?: Record<string, boolean> } | Array<{ selected?: Record<string, boolean> }> }
+        | undefined
+      const liveLegend = Array.isArray(liveOption?.legend) ? liveOption?.legend[0] : liveOption?.legend
+      const selected = liveLegend?.selected
+      setLegendSelection(Object.fromEntries(props.data.map((datum) => [datum.name, selected?.[datum.name] ?? true])))
     }
   }, [option, props])
 

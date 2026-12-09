@@ -6,6 +6,8 @@ export interface GenUiContextValue {
   /** False while the UI streams, a reply is generating, or the surface cannot send messages. */
   interactive: boolean
   fields: ReadonlyMap<string, GenUiField>
+  /** Accessible name for a Chart node's pie legend toggle group when the node omits one. */
+  chartLegendLabel?: string
   /** A field's current value; undefined until the user touches it. */
   valueOf: (name: string) => unknown
   setValue: (name: string, value: unknown) => void

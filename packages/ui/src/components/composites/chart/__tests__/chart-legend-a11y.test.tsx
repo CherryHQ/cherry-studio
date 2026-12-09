@@ -6,17 +6,28 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Chart } from '../chart'
 
 type EchartsTestProps = {
-  chartInstanceRef?: { current: { dispatchAction: (action: unknown) => void } | null }
+  chartInstanceRef?: {
+    current: { dispatchAction: (action: unknown) => void; getOption: () => unknown } | null
+  }
   onLegendSelectionChange?: (selected: Record<string, boolean>) => void
 }
 
 // ECharts needs a canvas jsdom lacks; the option builder tests cover the option.
 let echartsProps: EchartsTestProps | undefined
 const dispatchAction = vi.fn()
+// The selection map the mocked instance reports through getOption, mirroring
+// what a real ECharts instance keeps (timeline frames) or clears (legend
+// replacement) on its own.
+const liveLegend: { selected: Record<string, boolean> } = { selected: {} }
 vi.mock('../runtime/echarts', () => ({
   Echarts: (props: EchartsTestProps) => {
     echartsProps = props
-    if (props.chartInstanceRef) props.chartInstanceRef.current = { dispatchAction }
+    if (props.chartInstanceRef) {
+      props.chartInstanceRef.current = {
+        dispatchAction,
+        getOption: () => ({ legend: [{ selected: liveLegend.selected }] })
+      }
+    }
     return <div data-testid="echarts" />
   }
 }))
@@ -54,6 +65,7 @@ Object.defineProperty(window, 'matchMedia', {
 afterEach(() => {
   cleanup()
   dispatchAction.mockClear()
+  liveLegend.selected = {}
 })
 
 const data = [
@@ -92,12 +104,29 @@ describe('Chart pie legend keyboard operation (#26925)', () => {
   })
 
   it('keeps a category deselected across timeline frames while new categories default to selected', () => {
-    // ECharts keeps legend selection across timeline frames and option
-    // updates, so the buttons must keep it too (#26925).
+    // ECharts keeps the legend's selection across a timeline frame switch, so
+    // the buttons mirror it (#26925).
     const { rerender } = render(<Chart type="pie" ariaLabel="Spending" data={data} />)
-    act(() => echartsProps?.onLegendSelectionChange?.({ Housing: true, Food: false, Transport: true }))
+    act(() => {
+      liveLegend.selected = { Housing: true, Food: false, Transport: true }
+      echartsProps?.onLegendSelectionChange?.(liveLegend.selected)
+    })
     rerender(<Chart type="pie" ariaLabel="Spending" data={[...data, { name: 'Other', value: 90 }]} />)
     expect(screen.getByRole('button', { name: 'Food' }).getAttribute('aria-pressed')).toBe('false')
     expect(screen.getByRole('button', { name: 'Other' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('reselects a category when the chart recreates its legend on an option rebuild', () => {
+    // Replacing the legend clears the instance's selection map, so the
+    // buttons must drop the stale deselection too (#26925).
+    const { rerender } = render(<Chart type="pie" ariaLabel="Spending" data={data} />)
+    act(() => {
+      liveLegend.selected = { Housing: true, Food: false, Transport: true }
+      echartsProps?.onLegendSelectionChange?.(liveLegend.selected)
+    })
+    expect(screen.getByRole('button', { name: 'Food' }).getAttribute('aria-pressed')).toBe('false')
+    liveLegend.selected = {}
+    rerender(<Chart type="pie" ariaLabel="Spending" data={data.map((datum) => ({ ...datum }))} />)
+    expect(screen.getByRole('button', { name: 'Food' }).getAttribute('aria-pressed')).toBe('true')
   })
 })
