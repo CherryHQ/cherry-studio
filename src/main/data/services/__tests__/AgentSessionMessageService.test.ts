@@ -229,6 +229,79 @@ describe('AgentSessionMessageService', () => {
     expect(() => agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)).toThrow()
   })
 
+  it('blocks deletion once a replacement has delivered its reference handoff, even though the old binding is reclaimable', () => {
+    const user = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'poisoned' }] }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: user.id,
+      message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+    })
+    const context = prepareClaudeBranch(SESSION_ID, '/test/context', 'native-thread')
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ inputContextId: context.id })
+      .where(eq(agentSessionMessageTable.id, USER_MESSAGE_ID))
+      .run()
+    agentSessionContextService.detachBranchTx(dbh.db, context.id)
+    expect(
+      agentSessionMessageService.readDeleteFailures(SESSION_ID, [ASSISTANT_MESSAGE_ID]).get(ASSISTANT_MESSAGE_ID)
+    ).toBeNull()
+    const replacement = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: SESSION_ID,
+      runtimeKind: 'claude-code',
+      nativeThreadId: 'native-replacement',
+      status: 'pending',
+      handoffCutoffMessageId: ASSISTANT_MESSAGE_ID,
+      handoffStatus: 'pending',
+      projectionState: { referenceHistory: true }
+    })
+    agentSessionContextService.activateContextTx(dbh.db, replacement.id, 'native-replacement')
+    expect(
+      agentSessionMessageService.readDeleteFailures(SESSION_ID, [ASSISTANT_MESSAGE_ID]).get(ASSISTANT_MESSAGE_ID)
+    ).toBe('native_input_binding')
+    expect(agentSessionMessageService.readDeleteFailures(SESSION_ID, [USER_MESSAGE_ID]).get(USER_MESSAGE_ID)).toBe(
+      'native_input_binding'
+    )
+    expect(() => agentSessionMessageService.deleteSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)).toThrow(
+      'native input binding'
+    )
+  })
+
+  it('mirrors the cross-session delivery lock in the history read so Delete never offers a row Main would reject', async () => {
+    await seedSession({ id: 'receiver-session', name: 'Receiver', orderKey: 'a1' })
+    const sender = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'sender' }] }
+      }
+    })
+    insertAgentSessionMessages(dbh.db, {
+      id: 'receiver-request',
+      sessionId: 'receiver-session',
+      role: 'user',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'deliver' }], deliveryReplyAnchor: sender.id } as never,
+      deliveryStatus: 'accepted',
+      createdAt: 1,
+      updatedAt: 1
+    })
+    expect(agentSessionMessageService.readDeleteFailures(SESSION_ID, [sender.id]).get(sender.id)).toBe(
+      'native_input_binding'
+    )
+    expect(() => agentSessionMessageService.deleteSessionMessage(SESSION_ID, sender.id)).toThrow('native input binding')
+  })
+
   it('stores the latest cumulative native-session snapshot without changing message content, activity or invocation costs', async () => {
     expect(agentSessionMessageService.getSessionCost(SESSION_ID)).toBeNull()
     agentSessionMessageService.saveSessionCost(SESSION_ID, {
