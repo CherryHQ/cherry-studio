@@ -5292,6 +5292,7 @@
   "settings.dependencies.localModels.sources": "Источники модели",
   "settings.dependencies.localModels.stage.preparing": "Подготовка…",
   "settings.dependencies.localModels.stage.runtime": "Загрузка среды выполнения…",
+  "settings.dependencies.localModels.stage.verifying": "Проверка файлов…",
   "settings.dependencies.localModels.stage.weights": "Загрузка файлов модели…",
   "settings.dependencies.localModels.status.downloading": "Загрузка…",
   "settings.dependencies.localModels.status.ready": "Готов",

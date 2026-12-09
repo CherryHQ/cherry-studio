@@ -89,9 +89,12 @@ let detection: Promise<LlamaAcceleration | undefined> | undefined
 
 /** The pinned Windows CUDA backends link against cuBLAS 13 or CUDA 12. The upstream driver probe also accepts CUDA 11. */
 export async function hasWindowsCudaLibraries(): Promise<boolean> {
-  const dirs = [path.dirname(process.execPath), ...(process.env.PATH ?? '').split(path.delimiter)]
+  const cudaEnvDirs = Object.entries(process.env)
+    .filter(([key, value]) => Boolean(value) && /^CUDA_PATH(?:_V(?:12|13)_.*)?$/i.test(key))
+    .map(([, value]) => path.join(value!, 'bin'))
+  const dirs = [path.dirname(process.execPath), ...cudaEnvDirs, ...(process.env.PATH ?? '').split(path.delimiter)]
   if (process.env.SystemRoot) dirs.push(path.join(process.env.SystemRoot, 'System32'))
-  const searchPaths = dirs.filter((dir) => path.isAbsolute(dir))
+  const searchPaths = [...new Set(dirs.filter((dir) => path.isAbsolute(dir)))]
   const has = (dll: string) =>
     Promise.any(searchPaths.map((dir) => access(path.join(dir, dll)))).then(
       () => true,

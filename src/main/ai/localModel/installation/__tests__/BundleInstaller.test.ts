@@ -626,4 +626,41 @@ describe('chat download space preflight with resumable partials', () => {
       statfsOverride.freeBytes = undefined
     }
   })
+
+  it('keeps getStatusInfo as not_downloaded after cancelling a multi-file download mid-way, while fresh instances flag incomplete_cache', async () => {
+    downloadBundleFiles.mockImplementationOnce(async (_bundle, _files, options: { signal: AbortSignal }) => {
+      writeFiles('config.json')
+      void manager.cancel()
+      throw options.signal.reason ?? new Error('download cancelled')
+    })
+
+    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('cancelled')
+
+    expect(manager.getStatusInfo()).toEqual({ status: 'not_downloaded' })
+    expect(newManager().getStatusInfo()).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
+  })
+
+  it('transitions stage to verifying before hashing and clears speed/ETA', async () => {
+    downloadBundleFiles.mockImplementationOnce(
+      async (
+        _bundle,
+        _files,
+        options: { onSource?: (h: string) => void; onBytes?: (n: number) => void; onVerifying?: () => void }
+      ) => {
+        options.onSource?.('modelscope.cn')
+        options.onBytes?.(1024)
+        options.onVerifying?.()
+        expect(manager.getStatusSnapshot()).toMatchObject({
+          status: 'downloading',
+          stage: 'verifying'
+        })
+        expect(manager.getStatusSnapshot().bytesPerSecond).toBeUndefined()
+        expect(manager.getStatusSnapshot().etaSeconds).toBeUndefined()
+        installComplete()
+      }
+    )
+
+    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('ready')
+    expect(statusUpdates().some((s) => (s as { stage?: string }).stage === 'verifying')).toBe(true)
+  })
 })

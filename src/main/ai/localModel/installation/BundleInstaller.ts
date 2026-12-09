@@ -12,6 +12,7 @@ import type {
 } from '@shared/data/presets/localModel'
 
 import { downloadBundleFiles } from '../acquisition/bundleDownload'
+import { resumablePartialBytesSync } from '../acquisition/downloadEngine'
 import { detectLlamaAcceleration } from '../acquisition/llamaAcceleration'
 import { type DownloadSourcePreference, type ModelSourceId, modelSourceOrder } from '../acquisition/modelSource'
 import { type ArtifactRegistryId, artifactRegistryOrder } from '../acquisition/tarballArtifact'
@@ -30,6 +31,8 @@ interface DownloadAttempt {
   percent: number
   stage: LocalModelDownloadStage
   source?: string
+  bytesPerSecond?: number
+  etaSeconds?: number
   promise: Promise<LocalModelDownloadResult>
 }
 
@@ -74,6 +77,7 @@ export class BundleInstaller {
   private attempt: DownloadAttempt | null = null
   private removalInFlight: Promise<{ removed: boolean }> | null = null
   private lastDownloadError?: LocalModelErrorCode
+  private pausedByCancel = false
   private incompleteLogged = false
 
   constructor(
@@ -92,7 +96,14 @@ export class BundleInstaller {
     const info = this.getStatusInfo()
     const attempt = this.attempt
     if (attempt && info.status === 'downloading') {
-      return { ...info, percent: attempt.percent, stage: attempt.stage, source: attempt.source }
+      return {
+        ...info,
+        percent: attempt.percent,
+        stage: attempt.stage,
+        source: attempt.source,
+        ...(attempt.bytesPerSecond !== undefined && { bytesPerSecond: attempt.bytesPerSecond }),
+        ...(attempt.etaSeconds !== undefined && { etaSeconds: attempt.etaSeconds })
+      }
     }
     return { ...info, percent: info.status === 'ready' ? 100 : 0 }
   }
@@ -116,8 +127,9 @@ export class BundleInstaller {
       case 'incomplete':
         // Text-only installations already have every weight. Offer the normal incremental download.
         if (
-          state.missingFiles.length === 1 &&
-          this.bundle.files.some((file) => file.key === 'projector' && file.relPath === state.missingFiles[0])
+          this.pausedByCancel ||
+          (state.missingFiles.length === 1 &&
+            this.bundle.files.some((file) => file.key === 'projector' && file.relPath === state.missingFiles[0]))
         ) {
           return { status: 'not_downloaded' }
         }
@@ -153,6 +165,7 @@ export class BundleInstaller {
     }
 
     this.lastDownloadError = undefined
+    this.pausedByCancel = false
     const controller = new AbortController()
     const promise = Promise.resolve().then(() => this.runDownloadAttempt(controller, resolvePreference))
     this.attempt = { controller, phase: 'active', percent: 0, stage: 'preparing', promise }
@@ -211,6 +224,7 @@ export class BundleInstaller {
     if (this.attempt?.controller === controller) this.attempt.phase = 'draining'
     releaseReservations?.()
     this.lastDownloadError = outcome.kind === 'error' ? outcome.terminal.errorCode : undefined
+    this.pausedByCancel = outcome.kind === 'result' && outcome.result === 'cancelled'
     if (outcome.kind === 'error' || outcome.result === 'cancelled') {
       await this.runSharedArtifactFinalizer()
     }
@@ -263,7 +277,9 @@ export class BundleInstaller {
     const totalWeight = artifactWeight + filesWeight || 1
     let doneWeight = 0
 
-    const report = (update: Partial<Pick<DownloadAttempt, 'percent' | 'stage' | 'source'>>) => {
+    const report = (
+      update: Partial<Pick<DownloadAttempt, 'percent' | 'stage' | 'source' | 'bytesPerSecond' | 'etaSeconds'>>
+    ) => {
       const attempt = this.attempt
       if (attempt?.controller.signal !== signal) return
       Object.assign(attempt, update)
@@ -271,7 +287,9 @@ export class BundleInstaller {
         status: 'downloading',
         percent: attempt.percent,
         stage: attempt.stage,
-        source: attempt.source
+        source: attempt.source,
+        ...(attempt.bytesPerSecond !== undefined && { bytesPerSecond: attempt.bytesPerSecond }),
+        ...(attempt.etaSeconds !== undefined && { etaSeconds: attempt.etaSeconds })
       })
     }
     const advance = (fraction: number) => report({ percent: Math.round((100 * fraction) / totalWeight) })
@@ -295,12 +313,48 @@ export class BundleInstaller {
       signal.throwIfAborted()
       report({ stage: 'weights' })
       const base = doneWeight
+      const installDir = localModelStorageService.bundleInstallDir(this.bundle)
+      const totalPendingBytes = pending.every((file) => 'sizeBytes' in file && file.sizeBytes !== undefined)
+        ? pending.reduce((sum, file) => {
+            const size = 'sizeBytes' in file && file.sizeBytes !== undefined ? file.sizeBytes : 0
+            const reusable = file.derivation
+              ? 0
+              : Math.min(size, resumablePartialBytesSync(path.join(installDir, file.relPath), file.sha256))
+            return sum + Math.max(0, size - reusable)
+          }, 0)
+        : undefined
+      const samples: Array<{ at: number; bytes: number }> = []
+      let transferredBytes = 0
+      let lastSpeedPublishAt = 0
+      const SPEED_WINDOW_MS = 2_000
+      const SPEED_PUBLISH_INTERVAL_MS = 500
+      const onBytes = (delta: number) => {
+        if (delta <= 0) return
+        const now = Date.now()
+        transferredBytes += delta
+        samples.push({ at: now, bytes: delta })
+        while (samples.length > 0 && now - samples[0].at > SPEED_WINDOW_MS) samples.shift()
+        if (now - lastSpeedPublishAt < SPEED_PUBLISH_INTERVAL_MS) return
+        const windowSpanMs = samples.length > 1 ? now - samples[0].at : 0
+        if (windowSpanMs < 250) return
+        const windowBytes = samples.reduce((sum, sample) => sum + sample.bytes, 0)
+        const bytesPerSecond = Math.round((windowBytes * 1000) / windowSpanMs)
+        const remainingBytes = totalPendingBytes !== undefined ? Math.max(0, totalPendingBytes - transferredBytes) : 0
+        const etaSeconds =
+          totalPendingBytes !== undefined && bytesPerSecond > 0 && remainingBytes > 0
+            ? Math.ceil(remainingBytes / bytesPerSecond)
+            : undefined
+        lastSpeedPublishAt = now
+        report({ stage: 'weights', bytesPerSecond, etaSeconds })
+      }
       await downloadBundleFiles(this.bundle, pending, {
         signal,
-        installDir: localModelStorageService.bundleInstallDir(this.bundle),
+        installDir,
         sourceOrder,
         onProgress: (fraction) => advance(base + filesWeight * fraction),
-        onSource: (source) => report({ source }),
+        onSource: (source) => report({ stage: 'weights', source }),
+        onBytes,
+        onVerifying: () => report({ stage: 'verifying', bytesPerSecond: undefined, etaSeconds: undefined }),
         onDiscardPartial: this.bundle.runtime?.chat
           ? () => this.checkChatDownloadSpace(localModelStorageService.pendingBundleFiles(this.bundle))
           : undefined
@@ -405,6 +459,7 @@ export class BundleInstaller {
 
     try {
       await this.cancel()
+      this.pausedByCancel = false
       await this.waitForStartupSweep?.(new AbortController().signal)
       const root = localModelStorageService.bundleRootDir(this.bundle)
       await this.hooks.terminateRuntimeThen(() => fs.promises.rm(root, { recursive: true, force: true }))

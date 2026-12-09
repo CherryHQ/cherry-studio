@@ -5220,6 +5220,7 @@
   "settings.dependencies.localModels.sources": "Πηγές μοντέλου",
   "settings.dependencies.localModels.stage.preparing": "Προετοιμασία…",
   "settings.dependencies.localModels.stage.runtime": "Λήψη περιβάλλοντος εκτέλεσης…",
+  "settings.dependencies.localModels.stage.verifying": "Επαλήθευση αρχείων…",
   "settings.dependencies.localModels.stage.weights": "Λήψη αρχείων μοντέλου…",
   "settings.dependencies.localModels.status.downloading": "Λήψη…",
   "settings.dependencies.localModels.status.ready": "Έτοιμος",

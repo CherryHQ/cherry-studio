@@ -276,13 +276,25 @@ describe('parallel Range downloads', () => {
 
     const dest = path.join(workDir, 'model.gguf')
     const fractions: number[] = []
+    let bytesTransferred = 0
+    let verifyingCalled = false
     await streamToFileVerified('https://mirror/model.gguf', dest, {
       sha256: digest,
       sizeBytes: big.length,
       signal: new AbortController().signal,
       rangeOptions: { minBytes: 32, chunkBytes: 16, concurrency: 3 },
+      onBytes: (delta) => {
+        expect(verifyingCalled).toBe(false)
+        bytesTransferred += delta
+      },
+      onVerifying: () => {
+        verifyingCalled = true
+      },
       onProgress: (f) => fractions.push(f)
     })
+
+    expect(bytesTransferred).toBe(big.length)
+    expect(verifyingCalled).toBe(true)
 
     expect(rangeHeaders[0]).toBe('bytes=0-15')
     expect(rangeHeaders.length).toBeGreaterThan(1)
@@ -721,5 +733,35 @@ describe('rankMirrorsBySpeed', () => {
     await expect(rankMirrorsBySpeed(['https://a.example/f', 'https://b.example/f'], controller.signal)).rejects.toThrow(
       'cancelled'
     )
+  })
+
+  it('ranks mirrors by body transfer throughput rather than handshake TTFB', async () => {
+    vi.mocked(net.fetch).mockImplementation((async (input: unknown) => {
+      const url = String(input)
+      // fast-body has higher TTFB (50ms) but streams body immediately; slow-body responds immediately but streams slowly (60ms).
+      const headerDelayMs = url.includes('fast-body') ? 50 : 2
+      const bodyDelayMs = url.includes('fast-body') ? 1 : 60
+      await new Promise((r) => setTimeout(r, headerDelayMs))
+      return {
+        ok: true,
+        status: 206,
+        headers: { get: () => null },
+        body: new ReadableStream<Uint8Array>({
+          async start(controller) {
+            await new Promise((r) => setTimeout(r, bodyDelayMs))
+            controller.enqueue(new Uint8Array(256))
+            controller.close()
+          }
+        })
+      }
+    }) as unknown as typeof net.fetch)
+
+    const ranked = await rankMirrorsBySpeed(
+      ['https://slow-body.example/f', 'https://fast-body.example/f'],
+      new AbortController().signal,
+      { probeBytes: 256, timeoutMs: 2000, graceMs: 1000 }
+    )
+
+    expect(ranked[0]).toBe('https://fast-body.example/f')
   })
 })
