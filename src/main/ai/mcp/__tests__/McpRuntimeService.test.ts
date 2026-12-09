@@ -11,8 +11,8 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 const mcpPackageMock = vi.hoisted(() => ({
-  isReady: true,
-  getResolvedMcpConfig: vi.fn()
+  getResolvedMcpConfig: vi.fn(),
+  cleanup: vi.fn()
 }))
 const mcpCatalogMock = vi.hoisted(() => ({
   clearSharedToolsCache: vi.fn(),
@@ -31,7 +31,6 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
     McpCatalogService: mcpCatalogMock,
-    McpPackageService: mcpPackageMock,
     WindowManager: { getWindow: interactionMocks.getWindow },
     IpcApiService: { send: interactionMocks.send, broadcastToType: interactionMocks.broadcastToType }
   } as Record<string, unknown>)
@@ -39,6 +38,10 @@ vi.mock('@application', async () => {
 
 vi.mock('../connections/ExternalMcpConnection', () => ({
   createExternalMcpConnection: connectionFactoryMocks.createExternal
+}))
+
+vi.mock('../McpPackageService', () => ({
+  mcpPackageService: mcpPackageMock
 }))
 
 const getByIdMock = vi.fn<(id: string) => McpServer>()
@@ -915,7 +918,6 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
   beforeEach(() => {
     BaseService.resetInstances()
     getByIdMock.mockReset()
-    mcpPackageMock.isReady = true
     mcpPackageMock.getResolvedMcpConfig.mockReset()
   })
 

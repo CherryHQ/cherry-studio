@@ -320,9 +320,7 @@ export class McpRuntimeService extends BaseService {
     if (relative === '' || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
       return null
     }
-    const packages = application.get('McpPackageService')
-    if (!packages.isReady) return null
-    const resolved = packages.getResolvedMcpConfig(resolvedDxtPath)
+    const resolved = mcpPackageService.getResolvedMcpConfig(resolvedDxtPath)
     if (!resolved) return null
     return {
       command: resolved.command,
