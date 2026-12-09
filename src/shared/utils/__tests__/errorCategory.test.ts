@@ -599,3 +599,21 @@ describe('request body buffer limit', () => {
     expect(classifyErrorCategory({ text })).not.toBe('payload')
   })
 })
+
+describe('classifyErrorCategory local VRAM and memory exhaustion', () => {
+  it.each([
+    'A context size of 24 is too large for the available VRAM',
+    'A context size of 24 is too large for the available VRAM and RAM (including swap)',
+    'Not enough VRAM to fit the model with the specified settings',
+    'CUDA out of memory',
+    'Vulkan out of memory',
+    'ggml_backend_cuda: failed to allocate CUDA buffer'
+  ])('classifies %s as prefill_memory for status-less and 400 errors', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('prefill_memory')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('prefill_memory')
+  })
+
+  it('preserves structured server failure status ahead of memory exhaustion wording', () => {
+    expect(classifyErrorCategory({ text: 'CUDA out of memory', status: 503 })).toBe('server')
+  })
+})
