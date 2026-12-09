@@ -610,7 +610,11 @@ export class MainWindowService extends BaseService {
     main.webContents.on('did-fail-load', onLoadError)
     main.webContents.on('preload-error', onPreloadError)
     main.once('closed', onClosed)
-    if (application.startupPanel) main.once('show', () => application.dismissStartupPanel())
+    if (application.startupPanel) {
+      // Tray launches keep Main hidden, so dismiss the completed upgrade panel before Dock sync.
+      if (launch === 'tray') application.dismissStartupPanel()
+      else main.once('show', () => application.dismissStartupPanel())
+    }
     main.once('ready-to-show', () => {
       drawable = true
       if (this.pendingMainContent?.window === main) update()
