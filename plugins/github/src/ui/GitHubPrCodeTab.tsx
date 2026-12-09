@@ -40,7 +40,8 @@ import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
-  Textarea
+  Textarea,
+  Tooltip
 } from '@cherrystudio/ui'
 import { CHERRY_CODE_THEME, cherryCodeTheme } from '@cherrystudio/ui/code-highlight'
 
@@ -60,6 +61,7 @@ import {
 } from './diffFileTreeModel'
 import { EditButton, InlineMarkdownEditor } from './GitHubPrInlineEditors'
 import { GitHubPrReactionBar } from './GitHubPrReactions'
+import { MERGED_TEXT_CLASS } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { type PendingReviewComment, reviewDraftStore, useReviewDraft } from './prReviewDraftStore'
 import { type DraftAnchor, selectionToDraftAnchor } from './prReviewLogic'
@@ -107,14 +109,14 @@ const STATUS_LETTER_CLS: Record<DiffFileStatusLetter, string> = {
   A: 'text-success',
   M: 'text-info',
   D: 'text-error',
-  R: 'text-purple-600 dark:text-purple-400'
+  R: MERGED_TEXT_CLASS
 }
 
 const STATUS_DOT_CLS: Record<DiffFileStatusLetter, string> = {
   A: 'bg-success',
   M: 'bg-info',
   D: 'bg-error',
-  R: 'bg-purple-600 dark:bg-purple-400'
+  R: 'bg-violet-600 dark:bg-violet-400'
 }
 
 function useDocumentDarkMode(): boolean {
@@ -490,7 +492,7 @@ export function GitHubPrCodeTab({
       </div>
       <div className="space-y-1.5">
         {thread.comments.map((c) => (
-          <div key={c.id} className="group space-y-1 rounded bg-muted/45 px-2.5 py-1.5">
+          <div key={c.id} className="group space-y-1 rounded bg-background-subtle px-2.5 py-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-foreground">@{c.author}</span>
               {c.viewerCanUpdate && editingCommentId !== c.id && (
@@ -554,12 +556,12 @@ export function GitHubPrCodeTab({
       return (
         <div
           key={comment.id}
-          className="my-1.5 rounded-lg border border-info/50 bg-info-subtle/30 p-3 text-xs shadow-xs">
+          className="my-1.5 rounded-lg border border-info-border bg-info-subtle p-3 text-xs shadow-xs">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <Badge
                 variant="outline"
-                className="h-4 border-info/50 bg-info-subtle px-1.5 text-[10px] text-info-subtle-foreground">
+                className="h-4 border-info-border bg-info-subtle px-1.5 text-[10px] text-info-subtle-foreground">
                 {t('pr.review.pending_badge')}
               </Badge>
               <span className="font-mono text-[11px] text-muted-foreground">{rangeText}</span>
@@ -573,13 +575,17 @@ export function GitHubPrCodeTab({
                 onClick={onOpenReviewComposer}>
                 {t('pr.composer.mode_review_count', { count: draft.comments.length })}
               </Button>
-              <button
-                type="button"
-                onClick={() => reviewDraftStore.removeComment(prKey, comment.id)}
-                aria-label={t('pr.composer.remove_draft')}
-                className="p-1 text-muted-foreground hover:text-destructive">
-                <Trash2 className="size-3.5" />
-              </button>
+              <Tooltip content={t('pr.composer.remove_draft')} asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => reviewDraftStore.removeComment(prKey, comment.id)}
+                  aria-label={t('pr.composer.remove_draft')}
+                  className="size-6 text-muted-foreground hover:text-destructive">
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </Tooltip>
             </div>
           </div>
           <IssueMarkdownBody content={comment.body} onOpenUrl={onOpenUrl} />
@@ -606,13 +612,17 @@ export function GitHubPrCodeTab({
               {path}:{rangeLabel}
             </span>
           </span>
-          <button
-            type="button"
-            onClick={() => setActiveDraft(null)}
-            aria-label={t('common.cancel')}
-            className="text-muted-foreground hover:text-foreground">
-            <X className="size-3.5" />
-          </button>
+          <Tooltip content={t('common.cancel')} asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setActiveDraft(null)}
+              aria-label={t('common.cancel')}
+              className="size-6 text-muted-foreground hover:text-foreground">
+              <X className="size-3.5" />
+            </Button>
+          </Tooltip>
         </div>
         <Textarea.Input
           autoFocus
@@ -656,7 +666,7 @@ export function GitHubPrCodeTab({
               type="button"
               onClick={() => setCollapsedDirs((prev) => ({ ...prev, [node.path]: !dirCollapsed }))}
               style={{ paddingLeft: 8 + depth * 12 }}
-              className="flex h-6 w-full items-center gap-1 rounded-sm pr-2 text-left text-[11.5px] text-muted-foreground hover:bg-accent/55 hover:text-foreground">
+              className="flex h-6 w-full items-center gap-1 rounded-sm pr-2 text-left text-[11.5px] text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground">
               {dirCollapsed ? (
                 <ChevronRight className="size-3 shrink-0" />
               ) : (
@@ -680,12 +690,12 @@ export function GitHubPrCodeTab({
           style={{ paddingLeft: 8 + depth * 12 }}
           className={`flex h-6 w-full items-center gap-1.5 rounded-sm pr-2 text-left text-[11.5px] transition-colors ${
             isActive
-              ? 'bg-accent font-medium text-foreground'
+              ? 'bg-resource-list-row-selected font-medium text-resource-list-row-selected-foreground'
               : isViewed
-                ? 'text-muted-foreground/70 hover:bg-accent/45 hover:text-foreground'
-                : 'text-foreground hover:bg-accent/55'
+                ? 'text-foreground-tertiary hover:bg-resource-list-row-hover hover:text-foreground'
+                : 'text-foreground hover:bg-resource-list-row-hover'
           }`}>
-          <FileCode2 className="size-3.5 shrink-0 text-info" />
+          <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{node.name}</span>
           <span className={`shrink-0 font-mono text-[10.5px] font-semibold ${STATUS_LETTER_CLS[node.entry.status]}`}>
             {node.entry.status}
@@ -706,13 +716,13 @@ export function GitHubPrCodeTab({
                   <span className="truncate">
                     {selectedCommit ? selectedCommit.messageHeadline : t('inbox.code.all_commits')}
                   </span>
-                  <ChevronDown className="size-3 shrink-0 opacity-70" />
+                  <ChevronDown className="size-3 shrink-0" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-80">
                 <DropdownMenuItem onSelect={() => onSelectCommit(null)}>
                   <span className="flex-1">{t('inbox.code.all_commits')}</span>
-                  {selectedCommitOid === null && <span className="text-xs text-primary">✓</span>}
+                  {selectedCommitOid === null && <Check className="size-3.5 text-muted-foreground" />}
                 </DropdownMenuItem>
                 {detail.commits.map((c) => (
                   <DropdownMenuItem key={c.oid} onSelect={() => onSelectCommit(c.oid)}>
@@ -720,7 +730,7 @@ export function GitHubPrCodeTab({
                     <span className="ml-2 shrink-0 font-mono text-[11px] text-muted-foreground">
                       {c.oid.slice(0, 7)}
                     </span>
-                    {selectedCommitOid === c.oid && <span className="ml-1.5 text-xs text-primary">✓</span>}
+                    {selectedCommitOid === c.oid && <Check className="ml-1.5 size-3.5 text-muted-foreground" />}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
@@ -728,7 +738,7 @@ export function GitHubPrCodeTab({
           )}
 
           <span className="shrink-0 tabular-nums">{t('inbox.code.file_count', { count: visibleFiles.length })}</span>
-          <span aria-hidden className="text-muted-foreground/50">
+          <span aria-hidden className="text-foreground-tertiary">
             ·
           </span>
           <span className="shrink-0 tabular-nums">
@@ -746,101 +756,109 @@ export function GitHubPrCodeTab({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <Button
-            type="button"
-            variant={hideWhitespace ? 'secondary' : 'ghost'}
-            size="icon"
-            aria-pressed={hideWhitespace}
-            aria-label={hideWhitespace ? t('inbox.code.show_whitespace') : t('inbox.code.hide_whitespace')}
-            title={hideWhitespace ? t('inbox.code.show_whitespace') : t('inbox.code.hide_whitespace')}
-            className="size-7"
-            onClick={() => setHideWhitespace((v) => !v)}>
-            <Pilcrow className="size-3.5" />
-          </Button>
+          <Tooltip content={hideWhitespace ? t('inbox.code.show_whitespace') : t('inbox.code.hide_whitespace')}>
+            <Button
+              type="button"
+              variant={hideWhitespace ? 'secondary' : 'ghost'}
+              size="icon"
+              aria-pressed={hideWhitespace}
+              aria-label={hideWhitespace ? t('inbox.code.show_whitespace') : t('inbox.code.hide_whitespace')}
+              className="size-7"
+              onClick={() => setHideWhitespace((v) => !v)}>
+              <Pilcrow className="size-3.5" />
+            </Button>
+          </Tooltip>
 
-          <div className="flex items-center rounded-md border border-border-subtle bg-muted/40 p-0.5">
-            <Button
-              type="button"
-              variant={diffStyle === 'unified' ? 'secondary' : 'ghost'}
-              size="icon"
-              aria-pressed={diffStyle === 'unified'}
-              aria-label={t('inbox.code.stacked_view')}
-              title={t('inbox.code.stacked_view')}
-              className="size-6 rounded-sm"
-              onClick={() => setDiffStyle('unified')}>
-              <Rows3 className="size-3.5" />
-            </Button>
-            <Button
-              type="button"
-              variant={diffStyle === 'split' ? 'secondary' : 'ghost'}
-              size="icon"
-              aria-pressed={diffStyle === 'split'}
-              aria-label={t('inbox.code.split_view')}
-              title={t('inbox.code.split_view')}
-              className="size-6 rounded-sm"
-              onClick={() => setDiffStyle('split')}>
-              <Columns2 className="size-3.5" />
-            </Button>
+          <div className="flex items-center rounded-md border border-border-subtle bg-background-subtle p-0.5">
+            <Tooltip content={t('inbox.code.stacked_view')}>
+              <Button
+                type="button"
+                variant={diffStyle === 'unified' ? 'secondary' : 'ghost'}
+                size="icon"
+                aria-pressed={diffStyle === 'unified'}
+                aria-label={t('inbox.code.stacked_view')}
+                className="size-6 rounded-sm"
+                onClick={() => setDiffStyle('unified')}>
+                <Rows3 className="size-3.5" />
+              </Button>
+            </Tooltip>
+            <Tooltip content={t('inbox.code.split_view')}>
+              <Button
+                type="button"
+                variant={diffStyle === 'split' ? 'secondary' : 'ghost'}
+                size="icon"
+                aria-pressed={diffStyle === 'split'}
+                aria-label={t('inbox.code.split_view')}
+                className="size-6 rounded-sm"
+                onClick={() => setDiffStyle('split')}>
+                <Columns2 className="size-3.5" />
+              </Button>
+            </Tooltip>
           </div>
 
-          <Button
-            type="button"
-            variant={wrapLines ? 'secondary' : 'ghost'}
-            size="icon"
-            aria-pressed={wrapLines}
-            aria-label={t('inbox.code.wrap_lines')}
-            title={t('inbox.code.wrap_lines')}
-            className="size-7"
-            onClick={() => setWrapLines((v) => !v)}>
-            <WrapText className="size-3.5" />
-          </Button>
-
-          {visibleFiles.length > 0 && (
+          <Tooltip content={t('inbox.code.wrap_lines')}>
             <Button
               type="button"
-              variant="ghost"
+              variant={wrapLines ? 'secondary' : 'ghost'}
               size="icon"
-              aria-label={allFilesCollapsed ? t('inbox.code.expand_all_files') : t('inbox.code.collapse_all_files')}
-              title={allFilesCollapsed ? t('inbox.code.expand_all_files') : t('inbox.code.collapse_all_files')}
+              aria-pressed={wrapLines}
+              aria-label={t('inbox.code.wrap_lines')}
               className="size-7"
-              onClick={toggleAllFiles}>
-              {allFilesCollapsed ? <ChevronsUpDown className="size-3.5" /> : <ChevronsDownUp className="size-3.5" />}
+              onClick={() => setWrapLines((v) => !v)}>
+              <WrapText className="size-3.5" />
             </Button>
+          </Tooltip>
+
+          {visibleFiles.length > 0 && (
+            <Tooltip
+              content={allFilesCollapsed ? t('inbox.code.expand_all_files') : t('inbox.code.collapse_all_files')}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={allFilesCollapsed ? t('inbox.code.expand_all_files') : t('inbox.code.collapse_all_files')}
+                className="size-7"
+                onClick={toggleAllFiles}>
+                {allFilesCollapsed ? <ChevronsUpDown className="size-3.5" /> : <ChevronsDownUp className="size-3.5" />}
+              </Button>
+            </Tooltip>
           )}
 
           {testFileCount > 0 && (
-            <Button
-              type="button"
-              variant={hideTestFiles ? 'secondary' : 'ghost'}
-              size="icon"
-              aria-pressed={hideTestFiles}
-              aria-label={hideTestFiles ? t('inbox.code.show_test_files') : t('inbox.code.hide_test_files')}
-              title={hideTestFiles ? t('inbox.code.show_test_files') : t('inbox.code.hide_test_files')}
-              className="size-7"
-              onClick={() => setHideTestFiles((v) => !v)}>
-              <FlaskConicalOff className="size-3.5" />
-            </Button>
+            <Tooltip content={hideTestFiles ? t('inbox.code.show_test_files') : t('inbox.code.hide_test_files')}>
+              <Button
+                type="button"
+                variant={hideTestFiles ? 'secondary' : 'ghost'}
+                size="icon"
+                aria-pressed={hideTestFiles}
+                aria-label={hideTestFiles ? t('inbox.code.show_test_files') : t('inbox.code.hide_test_files')}
+                className="size-7"
+                onClick={() => setHideTestFiles((v) => !v)}>
+                <FlaskConicalOff className="size-3.5" />
+              </Button>
+            </Tooltip>
           )}
 
           {visibleFiles.length > 0 && (
-            <Button
-              type="button"
-              variant={fileTreeOpen ? 'secondary' : 'ghost'}
-              size="icon"
-              aria-pressed={fileTreeOpen}
-              aria-label={fileTreeOpen ? t('inbox.code.hide_file_tree') : t('inbox.code.show_file_tree')}
-              title={fileTreeOpen ? t('inbox.code.hide_file_tree') : t('inbox.code.show_file_tree')}
-              className="size-7"
-              onClick={() => setFileTreeOpen((v) => !v)}>
-              <FolderTree className="size-3.5" />
-            </Button>
+            <Tooltip content={fileTreeOpen ? t('inbox.code.hide_file_tree') : t('inbox.code.show_file_tree')}>
+              <Button
+                type="button"
+                variant={fileTreeOpen ? 'secondary' : 'ghost'}
+                size="icon"
+                aria-pressed={fileTreeOpen}
+                aria-label={fileTreeOpen ? t('inbox.code.hide_file_tree') : t('inbox.code.show_file_tree')}
+                className="size-7"
+                onClick={() => setFileTreeOpen((v) => !v)}>
+                <FolderTree className="size-3.5" />
+              </Button>
+            </Tooltip>
           )}
         </div>
       </div>
 
       {/* Collapsible Out-of-diff Conversations matching T3 */}
       {orphanThreads.length > 0 && (
-        <div className="shrink-0 border-b border-border-subtle bg-background-subtle/40 px-4 py-1.5">
+        <div className="shrink-0 border-b border-border-subtle bg-background-subtle px-4 py-1.5">
           <button
             type="button"
             onClick={() => setOrphansOpen((v) => !v)}
@@ -892,7 +910,7 @@ export function GitHubPrCodeTab({
                         else fileCardRefs.current.delete(file.path)
                       }}
                       className="overflow-hidden rounded-lg border border-border bg-card shadow-2xs">
-                      <div className="group sticky top-0 z-10 flex h-8.5 items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/95 px-2.5 text-xs backdrop-blur-xs">
+                      <div className="group sticky top-0 z-10 flex h-8.5 items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-2.5 text-xs">
                         <div className="flex min-w-0 flex-1 items-center gap-1.5">
                           <button
                             type="button"
@@ -910,17 +928,21 @@ export function GitHubPrCodeTab({
                             </span>
                           </button>
 
-                          <button
-                            type="button"
-                            aria-label={t('inbox.code.copy_path')}
-                            onClick={() => handleCopyFilePath(file.path)}
-                            className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100">
-                            {copiedPath === file.path ? (
-                              <Check className="size-3 text-success" />
-                            ) : (
-                              <Copy className="size-3" />
-                            )}
-                          </button>
+                          <Tooltip content={t('inbox.code.copy_path')} asChild>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={t('inbox.code.copy_path')}
+                              onClick={() => handleCopyFilePath(file.path)}
+                              className={`size-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 ${
+                                copiedPath === file.path
+                                  ? 'text-success'
+                                  : 'text-muted-foreground hover:text-foreground'
+                              }`}>
+                              {copiedPath === file.path ? <Check className="size-3" /> : <Copy className="size-3" />}
+                            </Button>
+                          </Tooltip>
 
                           <span className="ml-1 shrink-0 font-mono text-[11px] tabular-nums">
                             <span className="text-success">+{file.additions}</span>{' '}
@@ -967,24 +989,26 @@ export function GitHubPrCodeTab({
                   <div className="flex items-center gap-1 text-muted-foreground">
                     <span className="tabular-nums">{visibleFiles.length}</span>
                     {allDirPaths.length > 0 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={
+                      <Tooltip
+                        content={
                           allDirsCollapsed ? t('inbox.code.expand_all_folders') : t('inbox.code.collapse_all_folders')
-                        }
-                        title={
-                          allDirsCollapsed ? t('inbox.code.expand_all_folders') : t('inbox.code.collapse_all_folders')
-                        }
-                        className="size-6"
-                        onClick={toggleAllDirs}>
-                        {allDirsCollapsed ? (
-                          <ChevronsUpDown className="size-3.5" />
-                        ) : (
-                          <ChevronsDownUp className="size-3.5" />
-                        )}
-                      </Button>
+                        }>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={
+                            allDirsCollapsed ? t('inbox.code.expand_all_folders') : t('inbox.code.collapse_all_folders')
+                          }
+                          className="size-6"
+                          onClick={toggleAllDirs}>
+                          {allDirsCollapsed ? (
+                            <ChevronsUpDown className="size-3.5" />
+                          ) : (
+                            <ChevronsDownUp className="size-3.5" />
+                          )}
+                        </Button>
+                      </Tooltip>
                     )}
                   </div>
                 </div>
