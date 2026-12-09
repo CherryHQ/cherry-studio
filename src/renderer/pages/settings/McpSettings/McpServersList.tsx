@@ -273,7 +273,8 @@ const McpServersList: FC = () => {
       <SettingsPageHeader
         title={t('settings.mcp.shortTitle')}
         help={t('settings.mcp.subtitle')}
-        className="mb-0 items-center [&>div:last-child]:ml-auto [&>div:last-child]:max-w-full"
+        className="mb-0"
+        actionLayout="toolbar"
         action={
           <>
             <EnvironmentDependencies mini />
@@ -309,8 +310,7 @@ const McpServersList: FC = () => {
               value={searchText}
               placeholder={t('common.search')}
               tooltip={t('settings.mcp.search.tooltip')}
-              maxWidth={220}
-              style={{ borderRadius: 8 }}
+              variant="settings"
             />
             <DropdownMenu open={isAddMenuOpen} onOpenChange={setIsAddMenuOpen}>
               <DropdownMenuTrigger asChild>

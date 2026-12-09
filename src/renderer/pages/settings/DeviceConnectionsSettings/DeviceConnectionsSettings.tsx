@@ -699,7 +699,7 @@ const DeviceConnectionsSettings: FC = () => {
         title={t('deviceConnections.title')}
         description={isOnboardingComplete ? undefined : t('deviceConnections.description')}
         help={isOnboardingComplete ? t('deviceConnections.description') : undefined}
-        className={isOnboardingComplete ? 'items-center [&>div:last-child]:ml-auto' : undefined}
+        actionLayout={isOnboardingComplete ? 'toolbar' : undefined}
         action={isOnboardingComplete ? downloadDialog : undefined}
       />
 

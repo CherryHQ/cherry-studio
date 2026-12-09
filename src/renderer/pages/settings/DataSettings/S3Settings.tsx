@@ -4,7 +4,7 @@ import type { FC } from 'react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Input, RowFlex, Switch, WarnTooltip, HelpTooltip } from '@cherrystudio/ui'
+import { Button, Input, RowFlex, WarnTooltip, HelpTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import AppLogo from '@renderer/assets/images/logo.png'
 import { S3BackupManager } from '@renderer/components/S3BackupManager'
@@ -23,7 +23,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { cn } from '@renderer/utils/style'
 
-import { DataSettingsSelect } from './DataSettingsSelect'
+import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsActionsClassName,
   dataSettingsFirstGroupClassName,
@@ -239,63 +239,24 @@ const S3Settings: FC = () => {
           </RowFlex>
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow id="setting-data-s3-auto-sync" className="scroll-mt-6">
-          <SettingRowTitle className={cn(autoSyncDisabled && 'text-foreground-disabled')}>
-            {t('settings.data.s3.autoSync.label')}
-          </SettingRowTitle>
-          <DataSettingsSelect
-            label={t('settings.data.s3.autoSync.label')}
-            value={s3SyncInterval}
-            onChange={onSyncIntervalChange}
-            disabled={autoSyncDisabled}
-            options={[
-              { label: t('settings.data.s3.autoSync.off'), value: 0 },
-              { label: t('settings.data.s3.autoSync.minute', { count: 1 }), value: 1 },
-              { label: t('settings.data.s3.autoSync.minute', { count: 5 }), value: 5 },
-              { label: t('settings.data.s3.autoSync.minute', { count: 15 }), value: 15 },
-              { label: t('settings.data.s3.autoSync.minute', { count: 30 }), value: 30 },
-              { label: t('settings.data.s3.autoSync.hour', { count: 1 }), value: 60 },
-              { label: t('settings.data.s3.autoSync.hour', { count: 2 }), value: 120 },
-              { label: t('settings.data.s3.autoSync.hour', { count: 6 }), value: 360 },
-              { label: t('settings.data.s3.autoSync.hour', { count: 12 }), value: 720 },
-              { label: t('settings.data.s3.autoSync.hour', { count: 24 }), value: 1440 }
-            ].map((option) => ({ ...option, disabled: backupConfigMissing && option.value !== 0 }))}
-          />
-        </SettingRow>
+        <BackupIntervalRow
+          id="setting-data-s3-auto-sync"
+          backend="s3"
+          value={s3SyncInterval}
+          onChange={onSyncIntervalChange}
+          disabled={autoSyncDisabled}
+          canEnable={!backupConfigMissing}
+        />
         <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow id="setting-data-s3-max-backups" className="scroll-mt-6">
-          <SettingRowTitle className={cn(retentionSettingsDisabled && 'text-foreground-disabled')}>
-            {t('settings.data.s3.maxBackups.label')}
-          </SettingRowTitle>
-          <DataSettingsSelect
-            label={t('settings.data.s3.maxBackups.label')}
-            value={s3MaxBackups}
-            onChange={onMaxBackupsChange}
-            disabled={retentionSettingsDisabled}
-            options={[
-              { label: t('settings.data.s3.maxBackups.unlimited'), value: 0 },
-              { label: '1', value: 1 },
-              { label: '3', value: 3 },
-              { label: '5', value: 5 },
-              { label: '10', value: 10 },
-              { label: '20', value: 20 },
-              { label: '50', value: 50 }
-            ]}
-          />
-        </SettingRow>
+        <BackupRetentionRow
+          id="setting-data-s3-max-backups"
+          backend="s3"
+          value={s3MaxBackups}
+          onChange={onMaxBackupsChange}
+          disabled={retentionSettingsDisabled}
+        />
         <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow>
-          <SettingRowTitle className="flex items-center gap-1.5">
-            {t('settings.data.backup.skip_file_data_title')}{' '}
-            <HelpTooltip content={t('settings.data.backup.skip_file_data_help')} />
-          </SettingRowTitle>
-          <Switch
-            className="ml-auto"
-            aria-label={t('settings.data.backup.skip_file_data_title')}
-            checked={s3SkipBackupFile}
-            onCheckedChange={(value) => void setS3SkipBackupFile(value)}
-          />
-        </SettingRow>
+        <CompactBackupRow checked={s3SkipBackupFile} onChange={(value) => void setS3SkipBackupFile(value)} />
         {s3Endpoint && s3SyncInterval > 0 && (
           <>
             <SettingDivider className={settingsFlatDividerClassName} />

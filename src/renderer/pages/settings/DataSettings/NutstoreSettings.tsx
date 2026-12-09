@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { type FileStat } from 'webdav'
 
-import { Button, Input, RowFlex, Switch, WarnTooltip, HelpTooltip } from '@cherrystudio/ui'
+import { Button, Input, RowFlex, WarnTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import {
   SettingDivider,
@@ -34,7 +34,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import { NUTSTORE_HOST } from '@shared/utils/nutstore'
 
-import { DataSettingsSelect } from './DataSettingsSelect'
+import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsFirstGroupClassName,
   dataSettingsActionsClassName,
@@ -317,29 +317,12 @@ const NutstoreSettings: FC = () => {
           </RowFlex>
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow>
-          <SettingRowTitle className={disabledTitleClassName}>
-            {t('settings.data.webdav.autoSync.label')}
-          </SettingRowTitle>
-          <DataSettingsSelect
-            label={t('settings.data.webdav.autoSync.label')}
-            value={nutstoreSyncInterval}
-            onChange={onSyncIntervalChange}
-            disabled={!isLogin}
-            options={[
-              { label: t('settings.data.webdav.autoSync.off'), value: 0 },
-              { label: t('settings.data.webdav.minute_interval', { count: 1 }), value: 1 },
-              { label: t('settings.data.webdav.minute_interval', { count: 5 }), value: 5 },
-              { label: t('settings.data.webdav.minute_interval', { count: 15 }), value: 15 },
-              { label: t('settings.data.webdav.minute_interval', { count: 30 }), value: 30 },
-              { label: t('settings.data.webdav.hour_interval', { count: 1 }), value: 60 },
-              { label: t('settings.data.webdav.hour_interval', { count: 2 }), value: 120 },
-              { label: t('settings.data.webdav.hour_interval', { count: 6 }), value: 360 },
-              { label: t('settings.data.webdav.hour_interval', { count: 12 }), value: 720 },
-              { label: t('settings.data.webdav.hour_interval', { count: 24 }), value: 1440 }
-            ]}
-          />
-        </SettingRow>
+        <BackupIntervalRow
+          backend="webdav"
+          value={nutstoreSyncInterval}
+          onChange={onSyncIntervalChange}
+          disabled={!isLogin}
+        />
         {isLogin && nutstoreAutoSync && nutstoreSyncInterval > 0 && (
           <>
             <SettingDivider className={settingsFlatDividerClassName} />
@@ -350,38 +333,18 @@ const NutstoreSettings: FC = () => {
           </>
         )}
         <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow>
-          <SettingRowTitle className={disabledTitleClassName}>{t('settings.data.webdav.maxBackups')}</SettingRowTitle>
-          <DataSettingsSelect
-            label={t('settings.data.webdav.maxBackups')}
-            value={nutstoreMaxBackups}
-            onChange={onMaxBackupsChange}
-            disabled={!isLogin}
-            options={[
-              { label: t('settings.data.local.maxBackups.unlimited'), value: 0 },
-              { label: '1', value: 1 },
-              { label: '3', value: 3 },
-              { label: '5', value: 5 },
-              { label: '10', value: 10 },
-              { label: '20', value: 20 },
-              { label: '50', value: 50 }
-            ]}
-          />
-        </SettingRow>
+        <BackupRetentionRow
+          backend="webdav"
+          value={nutstoreMaxBackups}
+          onChange={onMaxBackupsChange}
+          disabled={!isLogin}
+        />
         <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow>
-          <SettingRowTitle className={disabledTitleClassName}>
-            {t('settings.data.backup.skip_file_data_title')}{' '}
-            <HelpTooltip content={t('settings.data.backup.skip_file_data_help')} />
-          </SettingRowTitle>
-          <Switch
-            className="ml-auto"
-            aria-label={t('settings.data.backup.skip_file_data_title')}
-            disabled={!isLogin}
-            checked={nutstoreSkipBackupFile}
-            onCheckedChange={(value) => void setNutstoreSkipBackupFile(value)}
-          />
-        </SettingRow>
+        <CompactBackupRow
+          checked={nutstoreSkipBackupFile}
+          onChange={(value) => void setNutstoreSkipBackupFile(value)}
+          disabled={!isLogin}
+        />
         <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
       <WebdavBackupModal

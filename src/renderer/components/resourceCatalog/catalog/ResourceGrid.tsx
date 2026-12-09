@@ -396,8 +396,7 @@ export const ResourceGrid: FC<Props> = ({
       value={search}
       placeholder={t('common.search')}
       tooltip={t('common.search')}
-      maxWidth={220}
-      style={{ borderRadius: 8 }}
+      variant="settings"
     />
   )
 
@@ -413,10 +412,8 @@ export const ResourceGrid: FC<Props> = ({
             <SettingsPageHeader
               title={title}
               help={description}
-              className={cn(
-                'mb-0 items-center [&>div:last-child]:ml-auto [&>div:last-child]:max-w-full',
-                Boolean(toolbarFooter) && 'mb-3'
-              )}
+              className={toolbarFooter ? 'mb-3' : 'mb-0'}
+              actionLayout="toolbar"
               action={
                 <>
                   {headerActions}

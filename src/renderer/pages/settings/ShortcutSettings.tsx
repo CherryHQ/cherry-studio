@@ -643,7 +643,7 @@ const ShortcutSettings: FC = () => {
     <SettingsContentColumn theme={theme}>
       <SettingsPageHeader
         title={t('settings.shortcuts.title')}
-        className="items-center [&>div:last-child]:ml-auto"
+        actionLayout="toolbar"
         action={
           <>
             <CollapsibleSearchBar
@@ -652,8 +652,7 @@ const ShortcutSettings: FC = () => {
               clearLabel={t('common.clear')}
               placeholder={t('settings.shortcuts.search_placeholder')}
               tooltip={t('common.search')}
-              maxWidth="min(13.75rem, 28cqw)"
-              style={{ borderRadius: 8 }}
+              variant="settings"
             />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

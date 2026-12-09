@@ -3,7 +3,7 @@ import { FolderOpen, RefreshCw, Save } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Input, RowFlex, Switch, WarnTooltip, HelpTooltip } from '@cherrystudio/ui'
+import { Button, Input, RowFlex, WarnTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { LocalBackupManager } from '@renderer/components/LocalBackupManager'
@@ -23,7 +23,7 @@ import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
 import { cn } from '@renderer/utils/style'
 
-import { DataSettingsSelect } from './DataSettingsSelect'
+import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsFirstGroupClassName,
   dataSettingsActionsClassName,
@@ -235,62 +235,24 @@ const LocalBackupSettings: React.FC = () => {
           </RowFlex>
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow>
-          <SettingRowTitle className={cn(!localBackupDir && 'text-foreground-disabled')}>
-            {t('settings.data.local.autoSync.label')}
-          </SettingRowTitle>
-          <DataSettingsSelect
-            label={t('settings.data.local.autoSync.label')}
-            value={localBackupSyncInterval}
-            onChange={onSyncIntervalChange}
-            disabled={!localBackupDir}
-            options={[
-              { label: t('settings.data.local.autoSync.off'), value: 0 },
-              { label: t('settings.data.local.minute_interval', { count: 1 }), value: 1 },
-              { label: t('settings.data.local.minute_interval', { count: 5 }), value: 5 },
-              { label: t('settings.data.local.minute_interval', { count: 15 }), value: 15 },
-              { label: t('settings.data.local.minute_interval', { count: 30 }), value: 30 },
-              { label: t('settings.data.local.hour_interval', { count: 1 }), value: 60 },
-              { label: t('settings.data.local.hour_interval', { count: 2 }), value: 120 },
-              { label: t('settings.data.local.hour_interval', { count: 6 }), value: 360 },
-              { label: t('settings.data.local.hour_interval', { count: 12 }), value: 720 },
-              { label: t('settings.data.local.hour_interval', { count: 24 }), value: 1440 }
-            ]}
-          />
-        </SettingRow>
+        <BackupIntervalRow
+          backend="local"
+          value={localBackupSyncInterval}
+          onChange={onSyncIntervalChange}
+          disabled={!localBackupDir}
+        />
         <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow>
-          <SettingRowTitle className={cn(!localBackupDir && 'text-foreground-disabled')}>
-            {t('settings.data.local.maxBackups.label')}
-          </SettingRowTitle>
-          <DataSettingsSelect
-            label={t('settings.data.local.maxBackups.label')}
-            value={localBackupMaxBackups}
-            onChange={onMaxBackupsChange}
-            disabled={!localBackupDir}
-            options={[
-              { label: t('settings.data.local.maxBackups.unlimited'), value: 0 },
-              { label: '1', value: 1 },
-              { label: '3', value: 3 },
-              { label: '5', value: 5 },
-              { label: '10', value: 10 },
-              { label: '20', value: 20 },
-              { label: '50', value: 50 }
-            ]}
-          />
-        </SettingRow>
+        <BackupRetentionRow
+          backend="local"
+          value={localBackupMaxBackups}
+          onChange={onMaxBackupsChange}
+          disabled={!localBackupDir}
+        />
         <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow>
-          <SettingRowTitle className="flex items-center gap-1.5">
-            {t('settings.data.backup.skip_file_data_title')}{' '}
-            <HelpTooltip content={t('settings.data.backup.skip_file_data_help')} />
-          </SettingRowTitle>
-          <Switch
-            className="ml-auto"
-            checked={localBackupSkipBackupFile}
-            onCheckedChange={(value) => void setLocalBackupSkipBackupFile(value)}
-          />
-        </SettingRow>
+        <CompactBackupRow
+          checked={localBackupSkipBackupFile}
+          onChange={(value) => void setLocalBackupSkipBackupFile(value)}
+        />
         {localBackupDir && localBackupSync && localBackupSyncInterval > 0 && (
           <>
             <SettingDivider className={settingsFlatDividerClassName} />

@@ -114,7 +114,7 @@ const SelectionAssistantSettings: FC = () => {
       <SettingsPageHeader
         title={t('selection.name')}
         help={t('selection.description')}
-        className="items-center [&>div:last-child]:ml-auto"
+        actionLayout="toolbar"
         action={
           <Button
             type="button"

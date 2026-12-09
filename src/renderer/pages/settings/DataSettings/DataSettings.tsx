@@ -4,19 +4,16 @@ import type { ReactNode } from 'react'
 import { type FC, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { MenuDivider, MenuItem, MenuList, RowFlex, ScrollArea } from '@cherrystudio/ui'
+import { MenuDivider, RowFlex } from '@cherrystudio/ui'
 import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import {
   settingsSubmenuDividerClassName,
-  settingsSubmenuItemClassName,
-  settingsSubmenuItemLabelClassName,
-  settingsSubmenuListClassName,
-  settingsSubmenuScrollClassName,
   settingsSubmenuSectionTitleClassName
 } from '@renderer/pages/settings/settingsStyles'
 import type { AppRouter } from '@renderer/types/router'
 
+import { SettingsSubmenu, SettingsSubmenuItem } from '../SettingsSubmenu'
 import BasicDataSettings from './BasicDataSettings'
 import { JoplinIcon, NotionIcon, NutstoreIcon, ObsidianIcon, SiyuanIcon } from './DataIntegrationIcons'
 import { DATA_PANEL_KEYS, type DataPanelKey, DEFAULT_DATA_PANEL } from './dataPanels'
@@ -86,30 +83,24 @@ const DataSettings: FC = () => {
 
   return (
     <RowFlex className="flex-1">
-      <nav aria-label={t('settings.data.title')} className={`flex flex-col ${settingsSubmenuScrollClassName}`}>
-        <ScrollArea className="min-h-0 flex-1">
-          <MenuList className={settingsSubmenuListClassName}>
-            {menuItems.map((item, index) =>
-              item.isDivider ? (
-                <div key={item.key}>
-                  {index > 0 && <MenuDivider className={settingsSubmenuDividerClassName} />}
-                  <div className={settingsSubmenuSectionTitleClassName}>{item.text || ''}</div>
-                </div>
-              ) : (
-                <MenuItem
-                  key={item.key}
-                  label={item.title || ''}
-                  active={menu === item.key}
-                  onClick={() => void navigate({ to: '/settings/data', search: { panel: item.key }, replace: true })}
-                  icon={item.icon}
-                  className={settingsSubmenuItemClassName}
-                  labelClassName={settingsSubmenuItemLabelClassName}
-                />
-              )
-            )}
-          </MenuList>
-        </ScrollArea>
-      </nav>
+      <SettingsSubmenu label={t('settings.data.title')}>
+        {menuItems.map((item, index) =>
+          item.isDivider ? (
+            <div key={item.key}>
+              {index > 0 && <MenuDivider className={settingsSubmenuDividerClassName} />}
+              <div className={settingsSubmenuSectionTitleClassName}>{item.text}</div>
+            </div>
+          ) : (
+            <SettingsSubmenuItem
+              key={item.key}
+              label={item.title}
+              active={menu === item.key}
+              onClick={() => void navigate({ to: '/settings/data', search: { panel: item.key }, replace: true })}
+              icon={item.icon}
+            />
+          )
+        )}
+      </SettingsSubmenu>
       <SettingsContentColumn theme={theme}>
         {menu === 'data' ? (
           <BasicDataSettings />

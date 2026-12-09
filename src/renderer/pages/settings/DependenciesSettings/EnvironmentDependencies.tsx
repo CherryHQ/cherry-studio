@@ -434,7 +434,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
         title={t('settings.dependencies.title')}
         description={listLayout ? undefined : t('settings.dependencies.description')}
         help={listLayout ? t('settings.dependencies.description') : undefined}
-        className={listLayout ? 'items-center [&>div:last-child]:ml-auto' : undefined}
+        actionLayout={listLayout ? 'toolbar' : undefined}
         action={
           <>
             <DependencyIconAction

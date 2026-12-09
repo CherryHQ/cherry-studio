@@ -254,7 +254,8 @@ export function PromptSettings() {
       <SettingsPageHeader
         title={t('settings.prompts.title')}
         help={t('settings.prompts.description')}
-        className="mb-2 items-center"
+        className="mb-2"
+        actionLayout="toolbar"
         action={
           <>
             <CollapsibleSearchBar
@@ -263,8 +264,7 @@ export function PromptSettings() {
               placeholder={t('settings.prompts.searchPlaceholder')}
               tooltip={t('common.search')}
               clearLabel={t('common.clear')}
-              maxWidth="min(13.75rem, 28cqw)"
-              style={{ borderRadius: 8 }}
+              variant="settings"
             />
             <Button
               size="sm"
