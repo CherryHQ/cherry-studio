@@ -33,7 +33,7 @@ import {
 const SYNC_STATUS_COLOR = 'var(--muted-foreground)'
 
 const S3Settings: FC = () => {
-  const [, setS3AutoSync] = usePreference('data.backup.s3.auto_sync')
+  const [s3AutoSync, setS3AutoSync] = usePreference('data.backup.s3.auto_sync')
   const [s3Endpoint, setS3Endpoint] = usePreference('data.backup.s3.endpoint')
   const [s3Region, setS3Region] = usePreference('data.backup.s3.region')
   const [s3Bucket, setS3Bucket] = usePreference('data.backup.s3.bucket')
@@ -54,6 +54,7 @@ const S3Settings: FC = () => {
   const s3Sync = useBackupSyncState('s3')
   const retentionSettingsDisabled = !s3Endpoint || !s3AccessKeyId || !s3SecretAccessKey
   const backupConfigMissing = retentionSettingsDisabled || !s3Region || !s3Bucket
+  const autoSyncDisabled = backupConfigMissing && !s3AutoSync
 
   const onSyncIntervalChange = async (value: number) => {
     await setS3SyncInterval(value)
@@ -239,14 +240,14 @@ const S3Settings: FC = () => {
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-s3-auto-sync" className="scroll-mt-6">
-          <SettingRowTitle className={cn(backupConfigMissing && 'text-foreground-disabled')}>
+          <SettingRowTitle className={cn(autoSyncDisabled && 'text-foreground-disabled')}>
             {t('settings.data.s3.autoSync.label')}
           </SettingRowTitle>
           <DataSettingsSelect
             label={t('settings.data.s3.autoSync.label')}
             value={s3SyncInterval}
             onChange={onSyncIntervalChange}
-            disabled={backupConfigMissing}
+            disabled={autoSyncDisabled}
             options={[
               { label: t('settings.data.s3.autoSync.off'), value: 0 },
               { label: t('settings.data.s3.autoSync.minute', { count: 1 }), value: 1 },
@@ -258,7 +259,7 @@ const S3Settings: FC = () => {
               { label: t('settings.data.s3.autoSync.hour', { count: 6 }), value: 360 },
               { label: t('settings.data.s3.autoSync.hour', { count: 12 }), value: 720 },
               { label: t('settings.data.s3.autoSync.hour', { count: 24 }), value: 1440 }
-            ]}
+            ].map((option) => ({ ...option, disabled: backupConfigMissing && option.value !== 0 }))}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />

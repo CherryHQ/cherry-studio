@@ -20,7 +20,7 @@ Neither is needed for plain text PDFs or text paragraphs in `.md`/`.txt`/`.docx`
 
 Open **Settings** → **Tools** → **Doc Parsing**. Use **Default engine** to choose the parsing engine.
 
-<figure><img src="../../../../assets/f369124bf489bb38cfaad4ba.webp" alt=""><figcaption><p>Doc Parsing settings: ① Select the parsing engine from the top-right dropdown (default is MinerU); enter the API key and API address for the selected engine below</p></figcaption></figure>
+Then enter the API key or API address required by the selected engine.
 
 ### Built-in Parsing Engines
 

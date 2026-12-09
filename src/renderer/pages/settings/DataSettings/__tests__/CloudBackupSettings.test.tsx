@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom/vitest'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { t } from 'i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import S3Settings from '../S3Settings'
 import WebDavSettings from '../WebDavSettings'
@@ -10,6 +11,7 @@ import WebDavSettings from '../WebDavSettings'
 vi.mock('@renderer/components/S3BackupManager', () => ({ S3BackupManager: () => null }))
 vi.mock('@renderer/components/WebdavBackupManager', () => ({ WebdavBackupManager: () => null }))
 vi.mock('@renderer/hooks/useBackupSyncState', () => ({ useBackupSyncState: () => undefined }))
+vi.mock('@cherrystudio/ui', (importOriginal) => importOriginal())
 
 const backupTarget = {
   region: 'us-east-1',
@@ -20,6 +22,15 @@ beforeEach(() => MockUsePreferenceUtils.resetMocks())
 afterEach(cleanup)
 
 describe('S3Settings', () => {
+  const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  beforeAll(() => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+  })
+  afterAll(() => {
+    if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  })
+
   beforeEach(() => {
     MockUsePreferenceUtils.setMultiplePreferenceValues({
       'data.backup.s3.endpoint': 'https://s3.example.test',
@@ -50,6 +61,29 @@ describe('S3Settings', () => {
 
     for (const control of backupControls) expect(control).toBeEnabled()
     expect(MockUsePreferenceUtils.getPreferenceValue('data.backup.s3.sync_interval')).toBe(15)
+  })
+
+  it.each(['region', 'bucket'] as const)('lets users turn off active backups with no %s', async (field) => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      [`data.backup.s3.${field}`]: '',
+      'data.backup.s3.auto_sync': true
+    })
+    const { rerender } = render(<S3Settings />)
+
+    const interval = screen.getByRole('combobox', { name: t('settings.data.s3.autoSync.label') })
+    expect(interval).toBeEnabled()
+    interval.focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('option', { name: t('settings.data.s3.autoSync.minute', { count: 5 }) })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
+    await user.click(screen.getByRole('option', { name: t('settings.data.s3.autoSync.off') }))
+    await waitFor(() => expect(MockUsePreferenceUtils.getPreferenceValue('data.backup.s3.auto_sync')).toBe(false))
+    expect(MockUsePreferenceUtils.getPreferenceValue('data.backup.s3.sync_interval')).toBe(0)
+    rerender(<S3Settings />)
+    expect(interval).toBeDisabled()
   })
 })
 

@@ -72,6 +72,7 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
 }) => {
   const { channel, onConfigChange, settingsLayout } = props
   const { t } = useTranslation()
+  const fieldIdPrefix = useId()
   const chatIdsInputId = useId()
   const cfg = channel.config
   const idsKey = chatIdsConfig.configKey ?? 'allowed_chat_ids'
@@ -112,25 +113,18 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
       <div className="grid grid-cols-2 gap-3">
         {fields.map((field) => (
           <div key={field.key} className={field.span === 2 ? 'col-span-2' : ''}>
-            <Label className="mb-1 block font-normal text-xs">{field.label}</Label>
-            {field.secret ? (
-              <Input
-                type="password"
-                value={fieldValues[field.key] ?? ''}
-                onChange={(e) => setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                onBlur={() => saveField(field.key, fieldValues[field.key] ?? '')}
-                placeholder={field.placeholder}
-                className="h-8 text-sm"
-              />
-            ) : (
-              <Input
-                value={fieldValues[field.key] ?? ''}
-                onChange={(e) => setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                onBlur={() => saveField(field.key, fieldValues[field.key] ?? '')}
-                placeholder={field.placeholder}
-                className="h-8 text-sm"
-              />
-            )}
+            <Label htmlFor={`${fieldIdPrefix}-${field.key}`} className="mb-1 block font-normal text-xs">
+              {field.label}
+            </Label>
+            <Input
+              id={`${fieldIdPrefix}-${field.key}`}
+              type={field.secret ? 'password' : 'text'}
+              value={fieldValues[field.key] ?? ''}
+              onChange={(e) => setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+              onBlur={() => saveField(field.key, fieldValues[field.key] ?? '')}
+              placeholder={field.placeholder}
+              className="h-8 text-sm"
+            />
           </div>
         ))}
         {extraContent}

@@ -486,6 +486,16 @@ describe('ChannelsSettings', () => {
     }
   })
 
+  it('associates the QQ credentials with their labels', async () => {
+    const user = userEvent.setup()
+    channelMocks.channels = [{ ...channelMocks.channels[0], type: 'qq' }]
+    render(<ChannelsSettings />)
+    await selectChannelAction(user, 'Telegram channel', enUS['common.edit'])
+
+    expect(screen.getByRole('textbox', { name: enUS['agent.channels.qq.appId'] })).toBeInTheDocument()
+    expect(screen.getByLabelText(enUS['agent.channels.qq.clientSecret'])).toHaveAttribute('type', 'password')
+  })
+
   it('preserves a QQ allowlist saved just before changing mention-only in the same stale dialog', async () => {
     const user = userEvent.setup()
     let saved = { app_id: 'app-id', client_secret: 'secret', allowed_chat_ids: [] as string[], mention_only: true }

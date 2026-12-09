@@ -21,7 +21,7 @@ icon: file-code
 
 打开【设置】→【工具】→【文档解析】，在「默认引擎」下拉框选择解析引擎。
 
-<figure><img src="../../assets/dbc7765b46b45fec4b345e04.webp" alt=""><figcaption><p>文档解析设置：① 右上角下拉选择解析引擎（默认 MinerU）；下方填入所选引擎的 API 密钥与 API 地址</p></figcaption></figure>
+选择后，在下方填写所选引擎需要的 API 密钥或 API 地址。
 
 ### 内置解析引擎
 

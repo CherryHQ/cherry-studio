@@ -1195,7 +1195,10 @@ test(...caseDefinition('MP-114'), async ({ app, mainWindow: page }, testInfo) =>
     const info = result.data
     const packageInfo = JSON.parse(await readFile(join(app.record.targetRoot, 'package.json'), 'utf8'))
     expect(info.version).toBe(packageInfo.version)
-    await expect(content.getByRole('button', { name: 'Release Notes', exact: true })).toHaveText(`v${info.version}`)
+    const versionBadge = content
+      .getByRole('button', { name: /^Release Notes(?: · v.+)?$/ })
+      .filter({ hasText: /^v\d+\./ })
+    await expect(versionBadge).toHaveText(`v${info.version}`)
     await screenshot('MP-114 about version')
   })
   await test.step('Checking updates returns a current or available version', async () => {
@@ -1217,14 +1220,23 @@ test(...caseDefinition('MP-114'), async ({ app, mainWindow: page }, testInfo) =>
     try {
       await content.getByRole('button', { name: 'Check Update', exact: true }).click()
       const updateError = page.getByRole('dialog', { name: 'Update error', exact: true })
-      const updateResult = page
+      const availableVersion = content
+        .getByRole('heading', { name: 'Release Notes', exact: true, level: 3 })
+        .locator('..')
+        .getByText(/^v\d+\./)
+        .first()
+      const updateSuccess = page
         .getByText('You are using the latest version', { exact: true })
         .or(page.getByText(/^Found new version \d+\./))
-        .or(updateError)
-      await expect(updateResult).toBeVisible({ timeout: 60_000 })
+        .or(page.getByText(/^New version \d+\..+ is ready,/))
+        .or(availableVersion)
+      await expect(updateSuccess.or(updateError).filter({ visible: true }).first()).toBeVisible({ timeout: 60_000 })
       await expect
-        .soft(updateResult, 'A real update check must report the latest status or an available version')
-        .toContainText(/You are using the latest version|Found new version \d+\./, { timeout: 1_000 })
+        .soft(
+          updateSuccess.filter({ visible: true }).first(),
+          'A real update check must report the latest status or an available version'
+        )
+        .toBeVisible({ timeout: 1_000 })
       await screenshot('MP-114 update result')
       if (await updateError.isVisible()) await updateError.getByRole('button', { name: 'Confirm', exact: true }).click()
       if (feed) {

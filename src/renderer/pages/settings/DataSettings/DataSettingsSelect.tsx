@@ -8,7 +8,7 @@ interface DataSettingsSelectProps {
   label: string
   value: number
   onChange: (value: number) => void
-  options: { label: string; value: number }[]
+  options: { label: string; value: number; disabled?: boolean }[]
   disabled?: boolean
 }
 
@@ -23,8 +23,8 @@ export function DataSettingsSelect({ label, value, onChange, options, disabled }
         <SelectValue />
       </SelectTrigger>
       <SelectContent className={dataSettingsSelectContentClassName}>
-        {options.map(({ label, value }) => (
-          <SelectItem key={value} value={String(value)}>
+        {options.map(({ label, value, disabled }) => (
+          <SelectItem key={value} value={String(value)} disabled={disabled}>
             {label}
           </SelectItem>
         ))}
