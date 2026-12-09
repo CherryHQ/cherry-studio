@@ -1086,6 +1086,21 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
     setIsMouseOver((prev) => (prev ? prev : true))
   }, [ctx.readOnly])
 
+  const handleSectionHeaderAction = useCallback(
+    (item: QuickPanelListItem) => {
+      item.sectionHeader?.onAction?.({
+        context: ctx,
+        action: 'click',
+        item,
+        parentPanel: getCurrentPanelOptions(activeIndex),
+        queryAnchor: queryAnchorRef.current ?? ctx.queryAnchor,
+        searchText: activeSearchQuery,
+        inputAdapter
+      })
+    },
+    [activeIndex, activeSearchQuery, ctx, getCurrentPanelOptions, inputAdapter]
+  )
+
   const rowRenderer = useCallback(
     (item: QuickPanelListItem, itemIndex: number) => {
       if (!item) return null
@@ -1105,11 +1120,12 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
           readOnly={ctx.readOnly}
           reserveIconSlot
           selected={!ctx.readOnly && item.isSelected}
+          onSectionHeaderAction={item.sectionHeader?.onAction ? () => handleSectionHeaderAction(item) : undefined}
           onSelect={() => handleItemAction(item, 'click')}
         />
       )
     },
-    [activeIndex, ctx.readOnly, handleItemAction, isKeyboardNavigating, isMouseOver]
+    [activeIndex, ctx.readOnly, handleItemAction, handleSectionHeaderAction, isKeyboardNavigating, isMouseOver]
   )
 
   return (

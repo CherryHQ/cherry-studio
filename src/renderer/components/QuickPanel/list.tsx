@@ -1,12 +1,12 @@
 import { t } from 'i18next'
 import { Check, ChevronRight } from 'lucide-react'
-import { type ReactElement, type ReactNode, type Ref, useState } from 'react'
+import { type ReactElement, type ReactNode, type Ref, useId, useState } from 'react'
 
 import { Button, Kbd, NormalTooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { QUICK_PANEL_ROW_HEIGHT } from './heights'
-import type { QuickPanelFooterAction } from './types'
+import type { QuickPanelFooterAction, QuickPanelSectionHeader } from './types'
 
 const QUICK_PANEL_KBD_CLASS =
   'min-w-0 rounded-sm bg-muted! px-1 py-0.5 font-normal text-[11px] text-muted-foreground! leading-none'
@@ -22,6 +22,7 @@ export interface QuickPanelRowData {
   icon?: ReactNode | string
   suffix?: ReactNode | string
   disabled?: boolean
+  sectionHeader?: QuickPanelSectionHeader
   isSelected?: boolean
   isMenu?: boolean
 }
@@ -62,6 +63,7 @@ interface QuickPanelRowProps<T extends QuickPanelRowData> {
   keyboardActive?: boolean
   hoverEnabled?: boolean
   item: T
+  onSectionHeaderAction?: () => void
   onSelect: () => void
   reserveIconSlot?: boolean
   readOnly?: boolean
@@ -248,6 +250,7 @@ export function QuickPanelRow<T extends QuickPanelRowData>({
   keyboardActive = false,
   hoverEnabled = true,
   item,
+  onSectionHeaderAction,
   onSelect,
   reserveIconSlot = false,
   readOnly = false,
@@ -256,6 +259,39 @@ export function QuickPanelRow<T extends QuickPanelRowData>({
 }: QuickPanelRowProps<T>) {
   const isReadOnlyLocked = readOnly
   const [tooltipOpen, setTooltipOpen] = useState(false)
+  const headerId = useId()
+  if (item.sectionHeader) {
+    return (
+      <div
+        ref={rowRef}
+        data-id={dataId}
+        style={{ height: QUICK_PANEL_ROW_HEIGHT }}
+        className="mx-[5px] mb-px flex items-center justify-between gap-3 px-2">
+        <span id={`${headerId}-heading`} className="min-w-0 truncate font-medium text-muted-foreground text-xs">
+          {item.label}
+        </span>
+        {!readOnly && item.sectionHeader.onAction && item.sectionHeader.actionLabel ? (
+          <Button
+            id={`${headerId}-action`}
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-pressed={item.sectionHeader.actionPressed}
+            aria-labelledby={`${headerId}-heading ${headerId}-action`}
+            className="h-6 shrink-0 px-1.5 text-muted-foreground text-xs hover:text-foreground"
+            onClick={(event) => {
+              event.stopPropagation()
+              onSectionHeaderAction?.()
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+            }}>
+            {item.sectionHeader.actionLabel}
+          </Button>
+        ) : null}
+      </div>
+    )
+  }
   const suffixContent = item.suffix ? (
     item.suffix
   ) : selected ? (

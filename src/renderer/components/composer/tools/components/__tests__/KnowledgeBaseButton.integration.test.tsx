@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import React, { useEffect, useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -17,7 +18,8 @@ import { KnowledgeBaseToolRuntime } from '../KnowledgeBaseButton'
 
 const mocks = vi.hoisted(() => ({
   language: 'en',
-  knowledgeBases: [] as KnowledgeBase[]
+  knowledgeBases: [] as KnowledgeBase[],
+  groups: [] as { id: string; name: string }[]
 }))
 
 vi.mock('i18next', () => ({
@@ -61,6 +63,8 @@ vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
   useKnowledgeBases: () => ({ bases: mocks.knowledgeBases })
 }))
 
+vi.mock('@renderer/hooks/useGroups', () => ({ useGroups: () => ({ groups: mocks.groups }) }))
+
 vi.mock('react-i18next', () => ({
   initReactI18next: {
     init: vi.fn(),
@@ -77,8 +81,11 @@ vi.mock('react-i18next', () => ({
         'chat.input.knowledge_base_retrieval_label': 'Retrieval',
         'chat.input.knowledge_base_retrieve': 'Retrieve from Knowledge Base',
         'chat.save.knowledge.empty.no_knowledge_base': 'No knowledge base',
+        'chat.topics.manage.deselect_all': 'Deselect All',
+        'common.select_all': 'Select All',
         'common.selectedItems': `${options?.count ?? 0} selected`,
         'library.config.knowledge.doc_count': `${options?.count ?? 0} docs`,
+        'models.group.ungrouped': 'Ungrouped',
         'settings.quickPanel.multiple': 'Select multiple'
       }
 
@@ -150,17 +157,21 @@ function QuickPanelBridge({
 
 function ControlledKnowledgeBaseRuntime({
   launcher,
-  onSelect
+  onSelect,
+  configuredIds = ['kb-1', 'kb-2'],
+  initialSelection = []
 }: {
   launcher: ToolLauncherApi
   onSelect: (bases: KnowledgeBase[]) => void
+  configuredIds?: string[]
+  initialSelection?: KnowledgeBase[]
 }) {
-  const [selectedBases, setSelectedBases] = useState<KnowledgeBase[]>([])
+  const [selectedBases, setSelectedBases] = useState(initialSelection)
 
   return (
     <KnowledgeBaseToolRuntime
       launcher={launcher}
-      configuredKnowledgeBaseIds={['kb-1', 'kb-2']}
+      configuredKnowledgeBaseIds={configuredIds}
       selectedBases={selectedBases}
       onSelect={(bases) => {
         onSelect(bases)
@@ -170,14 +181,202 @@ function ControlledKnowledgeBaseRuntime({
   )
 }
 
+function renderKnowledgePanel(configuredIds: string[], initialSelection: KnowledgeBase[] = []) {
+  const input = createInputAdapter()
+  const onSelect = vi.fn()
+  let quickPanel: QuickPanelContextType | undefined
+  let registeredLauncher: Parameters<ToolLauncherApi['registerLaunchers']>[0][number] | undefined
+  const launcher: ToolLauncherApi = {
+    registerLaunchers: vi.fn((entries) => {
+      registeredLauncher = entries[0]
+      return vi.fn()
+    })
+  }
+  const view = () => (
+    <QuickPanelProvider>
+      <ControlledKnowledgeBaseRuntime
+        launcher={launcher}
+        onSelect={onSelect}
+        configuredIds={configuredIds}
+        initialSelection={initialSelection}
+      />
+      <QuickPanelBridge inputAdapter={input.adapter} onContext={(context) => (quickPanel = context)} />
+    </QuickPanelProvider>
+  )
+  const { rerender } = render(view())
+  act(() => {
+    registeredLauncher!.action!({
+      inputAdapter: input.adapter,
+      quickPanel: quickPanel!,
+      queryAnchor: 0,
+      source: 'popover'
+    })
+  })
+  return { input, onSelect, refresh: () => rerender(view()) }
+}
+
 describe('KnowledgeBaseToolRuntime QuickPanel integration', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.language = 'en'
+    mocks.groups = []
     mocks.knowledgeBases = [
       createKnowledgeBase({ id: 'kb-1', name: 'Knowledge One', itemCount: 2 }),
       createKnowledgeBase({ id: 'kb-2', name: 'Knowledge Two', itemCount: 5 })
     ]
+  })
+
+  it('shows Ungrouped while groups are unavailable and refreshes the open panel when they arrive', async () => {
+    mocks.knowledgeBases = [
+      createKnowledgeBase({ id: 'a1', name: 'Architecture', groupId: 'engineering' }),
+      createKnowledgeBase({ id: 'a2', name: 'API', groupId: 'engineering' }),
+      createKnowledgeBase({ id: 'b1', name: 'Runbook', groupId: 'support' }),
+      createKnowledgeBase({ id: 'scratch', name: 'Scratchpad', groupId: null })
+    ]
+    const { input, refresh } = renderKnowledgePanel(['a1', 'a2', 'b1', 'scratch'])
+    expect(await screen.findByRole('button', { name: 'Ungrouped Select All' })).toBeInTheDocument()
+    expect(screen.getByText('Scratchpad')).toBeInTheDocument()
+
+    mocks.groups = [
+      { id: 'support', name: 'Support' },
+      { id: 'engineering', name: 'Engineering' }
+    ]
+    refresh()
+    expect(await screen.findByRole('button', { name: 'Engineering Select All' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /Select All$/ })).toEqual([
+      screen.getByRole('button', { name: 'Support Select All' }),
+      screen.getByRole('button', { name: 'Engineering Select All' }),
+      screen.getByRole('button', { name: 'Ungrouped Select All' })
+    ])
+
+    act(() => input.adapter.insertText('Engineering'))
+    expect(screen.queryByText('Runbook')).not.toBeInTheDocument()
+    expect(screen.queryByText('Scratchpad')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /^(Architecture|API)\b/ })).toEqual([
+      screen.getByRole('button', { name: /^Architecture\b/ }),
+      screen.getByRole('button', { name: /^API\b/ })
+    ])
+
+    act(() => input.adapter.insertText(' no such knowledge base'))
+    expect(screen.getByText('No results')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Select All$/ })).not.toBeInTheDocument()
+  })
+
+  it('skips group headers with the arrows and selects only the matched member with Enter', async () => {
+    mocks.groups = [
+      { id: 'api-docs', name: 'API Documentation' },
+      { id: 'onboarding', name: 'Runtime Onboarding Book' },
+      { id: 'support', name: 'Support' }
+    ]
+    const authentication = createKnowledgeBase({ id: 'a1', name: 'Authentication', groupId: 'api-docs' })
+    const api = createKnowledgeBase({ id: 'a2', name: 'API', groupId: 'api-docs' })
+    const architecture = createKnowledgeBase({ id: 'a3', name: 'Architecture', groupId: 'onboarding' })
+    const runbook = createKnowledgeBase({ id: 'b1', name: 'Runbook', groupId: 'support' })
+    mocks.knowledgeBases = [authentication, api, architecture, runbook]
+
+    const input = createInputAdapter()
+    const onSelect = vi.fn()
+    let quickPanel: QuickPanelContextType | undefined
+    let registeredLauncher: Parameters<ToolLauncherApi['registerLaunchers']>[0][number] | undefined
+    const launcher: ToolLauncherApi = {
+      registerLaunchers: vi.fn((entries) => {
+        registeredLauncher = entries[0]
+        return vi.fn()
+      })
+    }
+    render(
+      <QuickPanelProvider>
+        <ControlledKnowledgeBaseRuntime
+          launcher={launcher}
+          onSelect={onSelect}
+          configuredIds={['a1', 'a2', 'a3', 'b1']}
+        />
+        <QuickPanelBridge inputAdapter={input.adapter} onContext={(context) => (quickPanel = context)} />
+      </QuickPanelProvider>
+    )
+    const openPanel = () =>
+      act(() => {
+        registeredLauncher!.action!({
+          inputAdapter: input.adapter,
+          quickPanel: quickPanel!,
+          queryAnchor: 0,
+          source: 'popover'
+        })
+      })
+
+    openPanel()
+    const body = screen.getByTestId('quick-panel-body')
+    const authenticationRow = await screen.findByRole('button', { name: /^Authentication\b/ })
+    const apiRow = screen.getByRole('button', { name: /^API\s+0 docs/ })
+    const architectureRow = screen.getByRole('button', { name: /^Architecture\b/ })
+    const runbookRow = screen.getByRole('button', { name: /^Runbook\b/ })
+    expect(authenticationRow).toHaveAttribute('aria-current', 'true')
+    fireEvent.keyDown(body, { key: 'ArrowDown' })
+    expect(apiRow).toHaveAttribute('aria-current', 'true')
+    fireEvent.keyDown(body, { key: 'ArrowDown' })
+    expect(architectureRow).toHaveAttribute('aria-current', 'true')
+    fireEvent.keyDown(body, { key: 'ArrowDown' })
+    expect(runbookRow).toHaveAttribute('aria-current', 'true')
+    fireEvent.keyDown(body, { key: 'ArrowUp' })
+    expect(architectureRow).toHaveAttribute('aria-current', 'true')
+
+    act(() => input.adapter.insertText('API'))
+    expect(apiRow).toBeVisible()
+    expect(authenticationRow).toBeVisible()
+    expect.soft(apiRow).toAppearBefore(authenticationRow)
+    expect.soft(apiRow).toHaveAttribute('aria-current', 'true')
+    expect.soft(authenticationRow).not.toHaveAttribute('aria-current', 'true')
+    fireEvent.keyDown(body, { key: 'Enter' })
+    expect.soft(onSelect).toHaveBeenCalledExactlyOnceWith([api])
+
+    // Editing the query after a selection closes the picker, so reopen it for the next search.
+    act(() => input.adapter.deleteTriggerRange({ from: 0, to: 3 }))
+    openPanel()
+
+    act(() => input.adapter.insertText('Runbook'))
+    expect(screen.queryByRole('button', { name: /^Architecture\b/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Runbook\b/ })).toHaveAttribute('aria-current', 'true')
+    fireEvent.keyDown(screen.getByTestId('quick-panel-body'), { key: 'Enter' })
+    expect(onSelect).toHaveBeenCalledTimes(2)
+    expect(onSelect).toHaveBeenLastCalledWith([api, runbook])
+  })
+
+  it('toggles the whole eligible group while filtered, including through Enter and Space', async () => {
+    const user = userEvent.setup()
+    mocks.groups = [
+      { id: 'engineering', name: 'Engineering' },
+      { id: 'support', name: 'Support' }
+    ]
+    const architecture = createKnowledgeBase({ id: 'a1', name: 'Architecture', groupId: 'engineering' })
+    const api = createKnowledgeBase({ id: 'a2', name: 'API', groupId: 'engineering' })
+    const excluded = createKnowledgeBase({ id: 'a3', name: 'Internal', groupId: 'engineering' })
+    const runbook = createKnowledgeBase({ id: 'b1', name: 'Runbook', groupId: 'support' })
+    mocks.knowledgeBases = [architecture, api, excluded, runbook]
+    const { input, onSelect } = renderKnowledgePanel(['a1', 'a2', 'b1'], [runbook])
+
+    act(() => input.adapter.insertText('Architecture'))
+    expect(await screen.findByText('Architecture')).toBeInTheDocument()
+    expect(screen.queryByText('API')).not.toBeInTheDocument()
+    expect(screen.queryByText('Internal')).not.toBeInTheDocument()
+    const selectAll = screen.getByRole('button', { name: 'Engineering Select All' })
+    await user.click(selectAll)
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith([architecture, api, runbook])
+
+    const deselectAll = screen.getByRole('button', { name: 'Engineering Deselect All' })
+    expect(deselectAll).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('quick-panel')).toHaveClass('visible')
+    deselectAll.focus()
+    await user.keyboard('{Enter}')
+    expect(onSelect).toHaveBeenCalledTimes(2)
+    expect(onSelect).toHaveBeenLastCalledWith([runbook])
+
+    screen.getByRole('button', { name: 'Engineering Select All' }).focus()
+    await user.keyboard(' ')
+    expect(onSelect).toHaveBeenCalledTimes(3)
+    expect(onSelect).toHaveBeenLastCalledWith([architecture, api, runbook])
+    expect(screen.getByTestId('quick-panel')).toHaveClass('visible')
+    act(() => input.adapter.insertText(' '))
+    await waitFor(() => expect(screen.getByTestId('quick-panel')).not.toHaveClass('visible'))
   })
 
   it('keeps the multi-select panel open while selecting, then closes it when typing resumes', async () => {
