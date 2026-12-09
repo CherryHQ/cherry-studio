@@ -19,7 +19,7 @@ import {
   COMPACTION_MIN_INPUT_BUDGET,
   CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER
 } from '@main/ai/constants'
-import { collectFileAttachments } from '@main/ai/messages/attachmentRouting'
+import { collectFileAttachments, collectWindowedFileAttachments } from '@main/ai/messages/attachmentRouting'
 import { collectPersistedOutputPaths } from '@main/ai/messages/persistedOutputRendering'
 import { collectRetainedContext, type RetainedContext } from '@main/ai/messages/retainedContext'
 import { providerService } from '@main/data/services/ProviderService'
@@ -902,8 +902,10 @@ export class PersistentChatContextProvider implements ChatContextProvider {
    * completion headroom) and LLM summarization cannot run or cannot find a
    * keep boundary, drop oldest turns until it fits. Snaps to a `user` row via
    * `planKeepBoundary` so the kept suffix never starts mid-exchange; returns
-   * null when even the newest turn alone exceeds the ceiling (single-message
-   * overflow — served as-is so the failure classifies with a recovery action).
+   * null when even the newest turn plus the preserved prefix exceeds the
+   * ceiling (single-message overflow — served as-is so the failure classifies
+   * with a recovery action). Leading `system` rows are always preserved, so
+   * their cost comes out of the budget first.
    */
   private windowRowsToHardCeiling(
     rows: CompactionRow[],
@@ -911,15 +913,22 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     dialect: TokenDialect
   ): CompactionRow[] | null {
     if (this.estimateContext(rows, dialect) <= hardCeiling) return rows
-    const keepIdx = planKeepBoundary(rows, hardCeiling, dialect)
-    if (keepIdx === null) return null
-    const windowed = rows.slice(keepIdx)
+    let sysEnd = 0
+    while (sysEnd < rows.length && rows[sysEnd].role === 'system') sysEnd++
+    const sysTokens = rows.slice(0, sysEnd).reduce((s, r) => s + estimateRowTokens(r, dialect), 0)
+    const suffixBudget = hardCeiling - sysTokens
+    if (suffixBudget < 0) return null
+    const keepIdx = planKeepBoundary(rows.slice(sysEnd), suffixBudget, dialect)
+    // `planKeepBoundary` is relative to the sliced suffix; rebase to `rows`.
+    const rebased = keepIdx === null ? null : keepIdx + sysEnd
+    if (rebased === null) return null
+    const windowed = [...rows.slice(0, sysEnd), ...rows.slice(rebased)]
     // `planKeepBoundary` keeps the newest user turn even when it alone
     // exceeds the budget (its compaction floor). For the emergency ceiling
     // that floor would still send an over-window prompt to the provider, so
-    // verify the full candidate and resolve to no-window instead — the
-    // caller then serves as-is so the failure classifies with a recovery
-    // action (single-message overflow).
+    // verify the full candidate (prefix + suffix) and resolve to no-window
+    // instead — the caller then serves as-is so the failure classifies with a
+    // recovery action (single-message overflow).
     if (this.estimateContext(windowed, dialect) > hardCeiling) return null
     return windowed
   }
@@ -975,10 +984,33 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     )
 
     // A user-drawn window, unlike a space-saving fold, must also revoke
-    // read_file / fs_read access to whatever slid out of it.
+    // read_file / fs_read access to whatever slid out of it. Handles stay
+    // stable: recomputing from the trimmed suffix alone would reassign
+    // `(2)` → base when the oldest same-named attachment drops out, so the
+    // windowed allow-list walks the FULL path (dropped rows still reserve
+    // their handles) and only emits surviving rows. A synthetic summary row
+    // (`compaction:<boundaryId>`) represents its folded prefix, so its
+    // prefix stays allow-listed while the summary survives.
     const retainedForWindow = (windowed: CompactionRow[]): RetainedContext => {
-      const servedIds = new Set(windowed.map((r) => r.id))
-      return collectRetainedContext(rawUI.filter((_, i) => servedIds.has(rawMsgs[i].id)))
+      const idToRawIndex = new Map(rawMsgs.map((m, i) => [m.id, i] as const))
+      const survivingRawIndices = new Set<number>()
+      for (const row of windowed) {
+        if (row.id.startsWith('compaction:')) {
+          const boundaryId = row.id.slice('compaction:'.length)
+          const boundaryIdx = idToRawIndex.get(boundaryId)
+          if (boundaryIdx !== undefined) {
+            for (let i = 0; i <= boundaryIdx; i++) survivingRawIndices.add(i)
+          }
+          continue
+        }
+        const idx = idToRawIndex.get(row.id)
+        if (idx !== undefined) survivingRawIndices.add(idx)
+      }
+      const survivingUI = rawUI.filter((_, i) => survivingRawIndices.has(i))
+      return {
+        fileAttachments: collectWindowedFileAttachments(rawUI, (i) => survivingRawIndices.has(i)),
+        persistedOutputPaths: collectPersistedOutputPaths(survivingUI)
+      }
     }
 
     const { contextSettings, compressionModel } = await resolveRequestContextSettings(

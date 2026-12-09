@@ -175,6 +175,7 @@ With a valid model `contextWindow`, `resolveInputRoom.ts` and
 inputRoom = max(contextWindow - outputReservation, floor(contextWindow * 0.2))
 trigger = floor(inputRoom * thresholdPercent / 100)
 keptRecentBudget = floor(trigger * 0.375)
+hardCeiling = max(trigger, floor(inputRoom * 0.9))
 ```
 
 An unset `outputReservation` subtracts nothing, so `inputRoom = contextWindow`.
