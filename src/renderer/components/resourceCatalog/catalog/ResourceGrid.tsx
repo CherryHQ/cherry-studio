@@ -7,11 +7,9 @@ import {
   Download,
   FolderSearch,
   Import,
-  LayoutGrid,
   Library,
   Pencil,
   Plus,
-  Rows2,
   Search,
   Tag,
   Trash2
@@ -45,7 +43,7 @@ import {
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { CreateGroupDialog } from '@renderer/components/CreateGroupDialog'
-import { SettingDescription, SettingTitle } from '@renderer/components/SettingsPrimitives'
+import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useGroupMutations } from '@renderer/hooks/useGroups'
 import { toast } from '@renderer/services/toast'
 import type { GroupItem, ResourceItem, ResourceType } from '@renderer/types/resourceCatalog'
@@ -93,8 +91,8 @@ interface Props {
   /** Settings variant only: page heading rendered above the search row. */
   title?: ReactNode
   description?: ReactNode
+  headerActions?: ReactNode
   toolbarFooter?: ReactNode
-  allowColumnToggle?: boolean
 }
 
 function getGridColumnCount(width: number) {
@@ -247,8 +245,8 @@ export const ResourceGrid: FC<Props> = ({
   variant = 'library',
   title,
   description,
-  toolbarFooter,
-  allowColumnToggle = false
+  headerActions,
+  toolbarFooter
 }) => {
   const { t } = useTranslation()
   const hasNoMatches = Boolean(search) || hasHiddenResources
@@ -259,11 +257,7 @@ export const ResourceGrid: FC<Props> = ({
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const responsiveColumnCount = useGridColumnCount(contentRef)
-  const [preferredColumns, setPreferredColumns] = useState<1 | 2>(1)
-  const columnCount = isSettings
-    ? Math.min(allowColumnToggle ? preferredColumns : 1, responsiveColumnCount)
-    : responsiveColumnCount
-  const layoutLabel = t(columnCount === 1 ? 'common.layout.two_columns' : 'common.layout.single_column')
+  const columnCount = isSettings ? 1 : responsiveColumnCount
   const [showAllGroups, setShowAllGroups] = useState(false)
   const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false)
   const [renamingGroup, setRenamingGroup] = useState<GroupItem | null>(null)
@@ -387,7 +381,20 @@ export const ResourceGrid: FC<Props> = ({
       value={search}
       onValueChange={onSearchChange}
       placeholder={t('library.toolbar.search_placeholder')}
-      className="max-w-64 flex-1"
+      className="max-w-64 min-w-0 flex-1"
+    />
+  )
+
+  const settingsSearchInput = (
+    <CollapsibleSearchBar
+      onSearch={onSearchChange}
+      value={search}
+      placeholder={t('library.toolbar.search_placeholder')}
+      tooltip={t('common.search')}
+      maxWidth={220}
+      collapsedSize={28}
+      icon={<Search size={16} aria-hidden className="text-muted-foreground" />}
+      style={{ borderRadius: 8 }}
     />
   )
 
@@ -396,65 +403,47 @@ export const ResourceGrid: FC<Props> = ({
       <div
         className={cn(
           'flex shrink-0 flex-col',
-          isSettings ? 'mx-auto w-[calc(100%-3rem)] max-w-3xl' : 'border-b border-border-subtle'
+          isSettings ? 'mx-auto w-[calc(100%-3rem)] max-w-5xl' : 'border-b border-border-subtle'
         )}>
         {isSettings ? (
-          <div className="flex min-w-0 items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <SettingTitle className="shrink-0">
-                  <span>{title}</span>
-                </SettingTitle>
-                <CollapsibleSearchBar
-                  onSearch={onSearchChange}
-                  value={search}
-                  placeholder={t('library.toolbar.search_placeholder')}
-                  tooltip={t('common.search')}
-                  maxWidth={220}
-                  collapsedSize={30}
-                  style={{ borderRadius: 8 }}
-                />
-              </div>
-              {description ? (
-                <SettingDescription className="mt-1 text-sm leading-5">{description}</SettingDescription>
-              ) : null}
-            </div>
-            <div className="shrink-0">{addActions}</div>
-          </div>
-        ) : (
-          <div className="flex h-12 shrink-0 items-center gap-2 px-5">
-            {toolbarLeading && <div className="flex shrink-0 items-center">{toolbarLeading}</div>}
-            {searchInput}
-
-            <div className="flex-1" />
-
-            <div className="flex shrink-0 items-center gap-2">{addActions}</div>
-          </div>
-        )}
-
-        {toolbarFooter || (isSettings && (toolbarLeading || allowColumnToggle)) ? (
-          <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle">
-            {toolbarFooter}
-            {isSettings && (toolbarLeading || allowColumnToggle) && (
-              <div className="ml-auto flex shrink-0 items-center gap-3">
+          <>
+            <SettingsPageHeader title={title} description={description} action={addActions} className="mb-4" />
+            <div
+              className={cn(
+                'mb-2 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-4',
+                toolbarFooter ? 'pb-0' : 'pb-2'
+              )}>
+              <div className="flex min-w-0 items-center gap-3">{toolbarFooter}</div>
+              <div className={cn('ml-auto flex shrink-0 items-center gap-1.5', Boolean(toolbarFooter) && 'pb-1.5')}>
+                {headerActions}
                 {toolbarLeading}
-                {allowColumnToggle && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={layoutLabel}
-                    title={layoutLabel}
-                    disabled={responsiveColumnCount < 2}
-                    onClick={() => setPreferredColumns(columnCount === 1 ? 2 : 1)}>
-                    {columnCount === 1 ? <Rows2 size={20} aria-hidden /> : <LayoutGrid size={20} aria-hidden />}
-                  </Button>
-                )}
+                {settingsSearchInput}
               </div>
-            )}
-          </div>
-        ) : null}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex h-12 shrink-0 items-center gap-2 px-5">
+              {toolbarLeading && <div className="flex shrink-0 items-center">{toolbarLeading}</div>}
+              {searchInput}
+
+              <div className="flex-1" />
+
+              <div className="flex shrink-0 items-center gap-2">{addActions}</div>
+            </div>
+            {toolbarFooter ? (
+              <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle">
+                {toolbarFooter}
+              </div>
+            ) : null}
+          </>
+        )}
         {showGroupToolbar && (
-          <div className="flex items-center overflow-x-auto px-2 pt-1 pb-2 [&::-webkit-scrollbar]:h-0">
+          <div
+            className={cn(
+              'flex items-center overflow-x-auto pt-1 pb-2 [&::-webkit-scrollbar]:h-0',
+              !isSettings && toolbarLeading ? 'px-5' : 'px-2'
+            )}>
             <div
               className={
                 toolbarLeading
@@ -473,10 +462,10 @@ export const ResourceGrid: FC<Props> = ({
                       className={`flex h-6 min-h-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs shadow-none ${
                         activeGroupId === group.id
                           ? 'border-border-selected bg-secondary text-secondary-foreground hover:text-secondary-foreground'
-                          : 'text-muted-foreground hover:border-border-strong border-border-subtle hover:bg-accent hover:text-foreground'
+                          : 'border-border-subtle text-muted-foreground hover:border-border-strong hover:bg-accent hover:text-foreground'
                       }`}>
                       <span>{group.name}</span>
-                      <span className="text-foreground-tertiary text-xs tabular-nums">{group.count}</span>
+                      <span className="text-xs text-foreground-tertiary tabular-nums">{group.count}</span>
                     </Button>
                   </ContextMenuTrigger>
                   <ContextMenuContent className="min-w-32">
@@ -499,7 +488,7 @@ export const ResourceGrid: FC<Props> = ({
                   aria-label={t('library.toolbar.all_groups')}
                   title={t('library.toolbar.all_groups')}
                   onClick={() => setShowAllGroups((value) => !value)}
-                  className="text-muted-foreground size-6 shrink-0 rounded-full hover:bg-accent hover:text-foreground">
+                  className="size-6 shrink-0 rounded-full text-muted-foreground hover:bg-accent hover:text-foreground">
                   {showAllGroups ? <ChevronLeft size={13} /> : <ChevronRight size={13} />}
                 </Button>
               )}
@@ -507,7 +496,7 @@ export const ResourceGrid: FC<Props> = ({
               <Button
                 variant="ghost"
                 onClick={() => setCreateGroupDialogOpen(true)}
-                className="text-muted-foreground hover:border-border-strong flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-full border border-dashed border-border-subtle px-2 text-xs shadow-none hover:bg-accent hover:text-foreground">
+                className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-full border border-dashed border-border-subtle px-2 text-xs text-muted-foreground shadow-none hover:border-border-strong hover:bg-accent hover:text-foreground">
                 <Plus size={11} /> {t('library.toolbar.group_button')}
               </Button>
             </div>
@@ -574,12 +563,11 @@ export const ResourceGrid: FC<Props> = ({
         viewportProps={{ ref: scrollRef }}
         className="min-h-0 flex-1"
         contentProps={{ className: isSettings ? 'px-6 pt-4 pb-6' : 'px-5 py-4' }}>
-        <div ref={contentRef} className={cn(isSettings && 'mx-auto w-full max-w-3xl')}>
+        <div ref={contentRef} className={cn(isSettings && 'mx-auto w-full max-w-5xl')}>
           {isLoading ? (
             <ResourceGridLoadingState columnCount={columnCount} resourceType={activeResourceType} />
           ) : resources.length === 0 ? (
             <EmptyState
-              preset={hasNoMatches ? 'no-result' : 'no-resource'}
               title={hasNoMatches ? t('library.empty_state.no_match_title') : t('library.empty_state.title')}
               description={
                 hasNoMatches ? t('library.empty_state.no_match_description') : t('library.empty_state.description')
@@ -659,6 +647,7 @@ function VirtualizedResourceGrid({
   onExport,
   onLaunchSkill
 }: VirtualizedResourceGridProps) {
+  const isSkillList = variant === 'settings' && columnCount === 1 && resources[0]?.type === 'skill'
   const rows = useMemo(() => {
     const nextRows: ResourceItem[][] = []
     for (let i = 0; i < resources.length; i += columnCount) {
@@ -670,12 +659,14 @@ function VirtualizedResourceGrid({
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => RESOURCE_CARD_ROW_ESTIMATE_PX + GRID_GAP_PX,
+    estimateSize: () => (isSkillList ? 80 : RESOURCE_CARD_ROW_ESTIMATE_PX + GRID_GAP_PX),
     overscan: 4
   })
 
   return (
-    <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
+    <div
+      className={cn(isSkillList && 'overflow-hidden rounded-lg border border-border')}
+      style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
       {rowVirtualizer.getVirtualItems().map((virtualRow) => {
         const row = rows[virtualRow.index] ?? []
         return (
@@ -683,7 +674,11 @@ function VirtualizedResourceGrid({
             key={virtualRow.key}
             ref={rowVirtualizer.measureElement}
             data-index={virtualRow.index}
-            className="grid gap-3 pb-3"
+            className={cn(
+              'grid gap-3 pb-3',
+              isSkillList && 'gap-0 border-b border-border-subtle pb-0',
+              isSkillList && virtualRow.index === rows.length - 1 && 'border-b-0'
+            )}
             style={{
               position: 'absolute',
               top: 0,
@@ -697,7 +692,6 @@ function VirtualizedResourceGrid({
                 key={resource.id}
                 resource={resource}
                 variant={variant}
-                columnCount={columnCount}
                 allGroups={allGroups}
                 onDelete={onDelete}
                 onDuplicate={onDuplicate}

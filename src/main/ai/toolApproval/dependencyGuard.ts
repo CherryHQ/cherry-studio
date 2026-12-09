@@ -1,6 +1,7 @@
 /**
- * Detects shell commands that install dependencies into a GLOBAL / shared
- * location and would therefore leak across agent sessions.
+ * Detects user-environment global/shared package installs separately from direct
+ * mutations of Cherry-managed tool state. Installs require approval outside Full
+ * Access; direct mise mutations remain blocked in every mode.
  *
  * The agent runtime keeps the user's real HOME (so the launched CLIs read their
  * config/creds — see binaryEnv.ts `getBinaryExecutionEnv`), which means a global
@@ -10,85 +11,126 @@
  * safe and intentionally NOT flagged.
  *
  * Best-effort and non-adversarial: agents default to the conventional global
- * forms below; this catches those, not deliberate obfuscation.
+ * forms below; this catches those, not deliberate obfuscation. Commands are
+ * matched on the shared command parser's executed commands, so quoted text such
+ * as a commit message or a heredoc written to a file never counts.
  */
 
-// A `-g` / `--global` flag as a standalone token (not a substring of a package
-// name like `some-g-pkg`).
-const GLOBAL_FLAG = /(?:^|\s)(?:-g|--global)(?:\s|$)/
+import { type CommandDialect, type CommandSemantics, resolveInvocationCommands } from './commandPolicy'
 
-const RULES: Array<{ test: (seg: string) => boolean; reason: string }> = [
+const JS_PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun'])
+const PIP = /^pip(?:\d+(?:\.\d+)*)?$/
+const PYTHON = /^python(?:\d+(?:\.\d+)*)?$|^py$/
+const SYSTEM_PACKAGE_MANAGERS = new Set(['brew', 'apt', 'apt-get', 'dnf', 'yum'])
+const MISE_MUTATIONS = new Set([
+  'use',
+  'install',
+  'uninstall',
+  'remove',
+  'rm',
+  'prune',
+  'upgrade',
+  'update',
+  'reshim',
+  'trust',
+  'untrust'
+])
+const MISE_NESTED_MUTATIONS: Readonly<Record<string, readonly string[]>> = {
+  plugin: ['install', 'uninstall', 'update'],
+  plugins: ['install', 'uninstall', 'update'],
+  setting: ['set', 'unset'],
+  settings: ['set', 'unset']
+}
+
+const hasOption = (command: CommandSemantics, ...options: string[]) =>
+  options.some((option) => command.options.has(option))
+const isGlobal = (command: CommandSemantics) =>
+  hasOption(command, '-g', '--global') || command.options.get('--location') === 'global'
+const startsWith = (command: CommandSemantics, ...words: string[]) =>
+  words.every((word, index) => command.subcommands[index] === word)
+
+const RULES: Array<{ test: (command: CommandSemantics) => boolean; reason: string }> = [
   {
-    // npm / pnpm / yarn / bun  <install|i|add>  -g|--global
-    test: (s) => /\b(?:npm|pnpm|yarn|bun)\b/.test(s) && /\b(?:install|i|add)\b/.test(s) && GLOBAL_FLAG.test(s),
+    test: (c) =>
+      JS_PACKAGE_MANAGERS.has(c.executable) && ['install', 'i', 'add'].includes(c.subcommands[0]) && isGlobal(c),
     reason: 'global JS package install (-g/--global)'
   },
   {
-    // yarn global add <pkg>
-    test: (s) => /\byarn\s+global\s+add\b/.test(s),
+    test: (c) => c.executable === 'yarn' && startsWith(c, 'global', 'add'),
     reason: 'yarn global add'
   },
   {
     // Persistent global Python tools — `uvx` (ephemeral) is the allowed form.
-    test: (s) => /\buv\s+tool\s+install\b/.test(s),
+    test: (c) => c.executable === 'uv' && startsWith(c, 'tool', 'install'),
     reason: 'uv tool install (persistent global tool — use `uvx` for one-off runs)'
   },
   {
-    test: (s) => /\bpipx\s+install\b/.test(s),
+    test: (c) => c.executable === 'pipx' && startsWith(c, 'install'),
     reason: 'pipx install (global)'
   },
   {
     // pip installing outside a project venv (--user / --system / system override).
-    test: (s) => /\bpip3?\s+install\b/.test(s) && /(?:^|\s)(?:--user|--system|--break-system-packages)(?:\s|$)/.test(s),
+    test: (c) =>
+      (PIP.test(c.executable)
+        ? startsWith(c, 'install')
+        : PYTHON.test(c.executable) && startsWith(c, 'pip', 'install')) &&
+      hasOption(c, '--user', '--system', '--break-system-packages'),
     reason: 'global pip install (--user/--system/--break-system-packages)'
   },
   {
-    test: (s) => /\buv\s+pip\s+install\b/.test(s) && /(?:^|\s)--system(?:\s|$)/.test(s),
+    test: (c) => c.executable === 'uv' && startsWith(c, 'pip', 'install') && hasOption(c, '--system'),
     reason: 'uv pip install --system'
   },
   {
-    // BinaryManager is the sole owner of Cherry's isolated mise state.
-    test: (s) =>
-      /\bmise\s+(?:(?:use|install|uninstall|remove|rm|prune|upgrade|update|reshim|trust|untrust)\b|plugins?\s+(?:install|uninstall|update)\b|settings?\s+(?:set|unset)\b)/.test(
-        s
-      ),
-    reason: 'direct mise mutation (use cli_search / cli_install)'
-  },
-  {
-    test: (s) => /\bcargo\s+install\b/.test(s),
+    test: (c) => c.executable === 'cargo' && c.subcommands.find((word) => !word.startsWith('+')) === 'install',
     reason: 'cargo install (persistent user tool)'
   },
   {
-    test: (s) => /\bgo\s+install\b/.test(s),
+    test: (c) => c.executable === 'go' && startsWith(c, 'install'),
     reason: 'go install (persistent user tool)'
   },
   {
-    test: (s) => /\bgem\s+install\b/.test(s),
+    test: (c) => c.executable === 'gem' && startsWith(c, 'install'),
     reason: 'gem install (persistent user tool)'
   },
   {
-    test: (s) => /\b(?:brew|apt(?:-get)?|dnf|yum)\s+install\b/.test(s),
+    test: (c) => SYSTEM_PACKAGE_MANAGERS.has(c.executable) && startsWith(c, 'install'),
     reason: 'system package-manager install'
   },
   {
-    test: (s) => /\bdotnet\s+tool\s+install\b/.test(s) && GLOBAL_FLAG.test(s),
+    test: (c) => c.executable === 'dotnet' && startsWith(c, 'tool', 'install') && isGlobal(c),
     reason: 'dotnet tool install --global'
   }
 ]
 
+// Command policy already denies every call when the parser cannot load, so no detection is lost here.
+async function executedCommands(command: string, dialect: CommandDialect): Promise<CommandSemantics[]> {
+  try {
+    return (await resolveInvocationCommands(command, dialect)).commands
+  } catch {
+    return []
+  }
+}
+
 /**
  * Returns a short human reason when `command` performs a global/shared install,
- * or `null` when it is safe (project-local, ephemeral, or unrelated).
+ * or `null` when it contains no detected ordinary install.
  */
-export function detectGlobalInstall(command: string): string | null {
-  // Test each chained segment independently so a flag in one command can't be
-  // mis-attributed to a manager keyword in another (`ls && npm i -g x`).
-  const segments = command.split(/&&|\|\||[;\n|]/)
-  for (const raw of segments) {
-    const seg = raw.trim()
-    if (!seg) continue
-    for (const rule of RULES) {
-      if (rule.test(seg)) return rule.reason
+export async function detectGlobalInstall(command: string, dialect: CommandDialect): Promise<string | null> {
+  for (const executed of await executedCommands(command, dialect)) {
+    const rule = RULES.find(({ test }) => test(executed))
+    if (rule) return rule.reason
+  }
+  return null
+}
+
+/** Detect direct mutations of Cherry's isolated mise state, which BinaryManager owns. */
+export async function detectMiseMutation(command: string, dialect: CommandDialect): Promise<string | null> {
+  for (const executed of await executedCommands(command, dialect)) {
+    if (executed.executable !== 'mise') continue
+    const [first, second] = executed.subcommands
+    if (MISE_MUTATIONS.has(first) || MISE_NESTED_MUTATIONS[first]?.includes(second)) {
+      return 'direct mise mutation (use cli_search / cli_install)'
     }
   }
   return null

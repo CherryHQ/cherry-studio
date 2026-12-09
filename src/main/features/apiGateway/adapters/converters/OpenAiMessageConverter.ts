@@ -5,9 +5,12 @@
  * Handles messages, tools, and extended features like reasoning_content.
  */
 
+import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
+import type { JSONValue } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { DynamicToolUIPart, FileUIPart, ReasoningUIPart, TextUIPart, ToolSet } from 'ai'
 import { jsonSchema, tool } from 'ai'
+import mime from 'mime'
 
 import type {
   ChatCompletionAssistantMessageParam,
@@ -15,13 +18,18 @@ import type {
   ChatCompletionUserMessageParam
 } from '@cherrystudio/openai/resources'
 import type { ChatCompletionCreateParamsBase } from '@cherrystudio/openai/resources/chat/completions'
+import { loggerService } from '@logger'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
+import { openAiOutput } from './openAiOutput'
 import { mapReasoningEffortToProviderOptions } from './providerOptionsMapper'
+import { isBlankToolName } from './toolName'
+
+const logger = loggerService.withContext('OpenAiMessageConverter')
 
 let uiMessageSeq = 0
 function nextUIMessageId(): string {
@@ -44,6 +52,8 @@ export interface ExtendedChatCompletionCreateParams extends ChatCompletionCreate
  */
 interface ExtendedAssistantMessage extends ChatCompletionAssistantMessageParam {
   reasoning_content?: string | null
+  encrypted_content?: string | null
+  reasoning_details?: JSONValue[]
 }
 
 /**
@@ -142,6 +152,31 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
           const mediaType = parseDataUrl(url)?.mediaType ?? 'image/*'
           const p: FileUIPart = { type: 'file', mediaType, url }
           parts.push(p)
+        } else if (part.type === 'input_audio') {
+          const mediaType = part.input_audio.format === 'wav' ? 'audio/wav' : 'audio/mpeg'
+          parts.push({ type: 'file', mediaType, url: `data:${mediaType};base64,${part.input_audio.data}` })
+        } else if (part.type === 'file') {
+          if (part.file.file_id || !part.file.file_data) {
+            throw new UnsupportedFunctionalityError({ functionality: 'Provider-bound Chat file_id; supply file_data' })
+          }
+          const fileData = part.file.file_data
+          const parsed = parseDataUrl(fileData)
+          const mediaType = parsed?.mediaType ?? mime.getType(part.file.filename ?? '') ?? 'application/octet-stream'
+          let url = fileData
+          if (parsed === null) {
+            url = `data:${mediaType};base64,${fileData}`
+          } else if (parsed.mediaType === 'application/pdf') {
+            const mediaTypeEnd = fileData.search(/[;,]/)
+            if (fileData.slice(0, mediaTypeEnd) !== 'data:application/pdf') {
+              url = `data:application/pdf${fileData.slice(mediaTypeEnd)}`
+            }
+          }
+          parts.push({
+            type: 'file',
+            mediaType,
+            filename: part.file.filename,
+            url
+          })
         }
       }
       if (parts.length > 0) return { id: nextUIMessageId(), role: 'user', parts }
@@ -156,9 +191,18 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
   ): CherryUIMessage | null {
     const parts: CherryUIMessage['parts'] = []
 
-    // reasoning_content (DeepSeek-style thinking)
-    if (msg.reasoning_content) {
-      const p: ReasoningUIPart = { type: 'reasoning', text: msg.reasoning_content }
+    const encryptedContent = typeof msg.encrypted_content === 'string' ? msg.encrypted_content : undefined
+    if (msg.reasoning_content || msg.reasoning_details?.length || encryptedContent) {
+      const p: ReasoningUIPart = {
+        type: 'reasoning',
+        text: msg.reasoning_content ?? '',
+        ...((msg.reasoning_details || encryptedContent) && {
+          providerMetadata: {
+            ...(msg.reasoning_details && { openrouter: { reasoning_details: msg.reasoning_details } }),
+            ...(encryptedContent && { openaiCompatible: { reasoningEncryptedContent: encryptedContent } })
+          }
+        })
+      }
       parts.push(p)
     }
 
@@ -200,9 +244,19 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
     if (!tools || tools.length === 0) return undefined
 
     const aiSdkTools: ToolSet = {}
+    const droppedTools: Array<{ index: number; path: string; name: string; description?: string | null }> = []
 
-    for (const toolDef of tools) {
+    for (const [index, toolDef] of tools.entries()) {
       if (toolDef.type !== 'function') continue
+      if (isBlankToolName(toolDef.function.name)) {
+        droppedTools.push({
+          index,
+          path: `tools[${index}].function.name`,
+          name: toolDef.function.name,
+          description: toolDef.function.description
+        })
+        continue
+      }
 
       const rawSchema = toolDef.function.parameters
       const schema = rawSchema ?? { type: 'object' as const }
@@ -216,6 +270,14 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
       aiSdkTools[toolDef.function.name] = aiTool
     }
 
+    if (droppedTools.length > 0) {
+      logger.warn('Dropped tools with empty or whitespace-only names before provider request', {
+        inputFormat: 'openai',
+        model: params.model,
+        droppedTools
+      })
+    }
+
     return Object.keys(aiSdkTools).length > 0 ? aiSdkTools : undefined
   }
 
@@ -227,6 +289,7 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
     // so a single-string stop isn't passed through as a bogus array downstream.
     const stop = params.stop
     const stopSequences = typeof stop === 'string' ? [stop] : Array.isArray(stop) ? stop : undefined
+    const choice = params.tool_choice
 
     return {
       // Prefer max_completion_tokens (current param for newer/o-series models); fall back to legacy
@@ -235,7 +298,19 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
       maxOutputTokens: params.max_completion_tokens ?? params.max_tokens ?? undefined,
       temperature: params.temperature ?? undefined,
       topP: params.top_p ?? undefined,
-      stopSequences
+      stopSequences,
+      ...(params.response_format && {
+        output: openAiOutput(
+          params.response_format.type === 'json_schema'
+            ? { type: 'json_schema', ...params.response_format.json_schema }
+            : params.response_format
+        )
+      }),
+      ...(choice === 'auto' || choice === 'none' || choice === 'required'
+        ? { toolChoice: choice }
+        : typeof choice === 'object' && choice?.type === 'function' && typeof choice.function?.name === 'string'
+          ? { toolChoice: { type: 'tool', toolName: choice.function.name } }
+          : {})
     }
   }
 

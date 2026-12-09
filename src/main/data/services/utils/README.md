@@ -180,8 +180,13 @@ regex revalidation, bounded offset scanning, and next-cursor assembly.
 - The caller's SQL must join its FTS5 virtual table aliased as `fts`.
 - The FTS table must be created with `tokenize='trigram'` and expose a
   `searchable_text` column.
-- The utility builds `fts.searchable_text LIKE ...` conditions and the caller
-  inserts those conditions into its own SQL shape.
+- The utility uses a quoted trigram `MATCH` for a contiguous fragment of at
+  least three code points whose case SQLite can match. For other terms, or
+  when the fragment covers only part of a term, it checks the full literal
+  against the Markdown-stripped text with the same Unicode-aware regex used
+  for snippets. Terms containing `%` or `_` use that character to select
+  candidates before checking the visible text. Callers combine the
+  conditions with `AND`.
 
 **Design boundaries:**
 
@@ -194,7 +199,7 @@ regex revalidation, bounded offset scanning, and next-cursor assembly.
   snippets from matched text and terms.
 - **Cursor sort keys are caller-owned**: `mapRow` returns the public item plus
   the `(createdAt, id)` boundary used to assemble `nextCursor`.
-- **Candidate scans are bounded**: LIKE candidates that fail regex
+- **Candidate scans are bounded**: candidates that fail regex
   revalidation stop at the configured ceiling and log a warning instead of
   scanning an entire FTS table for one page.
 - **Role coercion is caller-owned**: role subsets live with the message domain

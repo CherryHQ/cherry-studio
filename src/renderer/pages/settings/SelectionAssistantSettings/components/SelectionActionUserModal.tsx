@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Alert,
   Button,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -220,18 +221,15 @@ const SelectionActionUserModal: FC<SelectionActionUserModalProps> = ({
                   }
                 }}
                 className="flex flex-row gap-4">
-                <label className="flex items-center gap-2 text-sm">
-                  <RadioGroupItem value={SELECTION_ACTION_RUNNER.DEFAULT} />
+                <ControlRow control={<RadioGroupItem value={SELECTION_ACTION_RUNNER.DEFAULT} />}>
                   {t('selection.settings.user_modal.model.default')}
-                </label>
-                <label className="flex items-center gap-2 text-sm">
-                  <RadioGroupItem value={SELECTION_ACTION_RUNNER.ASSISTANT} />
+                </ControlRow>
+                <ControlRow control={<RadioGroupItem value={SELECTION_ACTION_RUNNER.ASSISTANT} />}>
                   {t('selection.settings.user_modal.model.assistant')}
-                </label>
-                <label className="flex items-center gap-2 text-sm">
-                  <RadioGroupItem value={SELECTION_ACTION_RUNNER.AGENT} />
+                </ControlRow>
+                <ControlRow control={<RadioGroupItem value={SELECTION_ACTION_RUNNER.AGENT} />}>
                   {t('selection.settings.user_modal.model.agent')}
-                </label>
+                </ControlRow>
               </RadioGroup>
             </div>
           </ModalSection>

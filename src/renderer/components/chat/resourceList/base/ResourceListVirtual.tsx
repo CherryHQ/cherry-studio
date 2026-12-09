@@ -19,6 +19,7 @@ import {
   type ResourceListGroup,
   type ResourceListItemBase,
   type ResourceListSection,
+  useResourceList,
   useResourceListActions,
   useResourceListControlsState,
   useResourceListMeta,
@@ -112,14 +113,13 @@ function isSectionVirtualGroup(group: ResourceListVirtualGroupData) {
   return group.__resourceListKind === 'section'
 }
 
-function getListViewportClassName(className?: string) {
+function getListViewportClassName() {
   return cn(
-    'py-1.5 pt-0.5! pr-2 [contain:layout_paint]',
+    '[contain:layout_paint]',
     '[&>div>div>[data-index]]:transition-transform [&>div>div>[data-index]]:duration-200 [&>div>div>[data-index]]:ease-out',
     'motion-reduce:[&>div>div>[data-index]]:transition-none [&[data-virtual-scrolling=true]>div>div>[data-index]]:transition-none',
     '[&:has([data-dragging=true])>div>div>[data-index]]:transition-none',
-    '[&[data-virtual-scrolling=true]_[data-index]]:pointer-events-none!',
-    className
+    '[&[data-virtual-scrolling=true]_[data-index]]:pointer-events-none!'
   )
 }
 
@@ -525,7 +525,8 @@ export function VirtualItems<T extends ResourceListItemBase>({
         scrollElementRef={setScrollElementRef}
         role="listbox"
         groups={groups}
-        className={getListViewportClassName(className)}
+        className={getListViewportClassName()}
+        contentProps={{ className: cn('pt-0.5 pr-2 pb-1.5', className) }}
         scrollerProps={{
           'aria-label': ariaLabel,
           onKeyDown: handleListboxKeyDown,
@@ -565,6 +566,11 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
 }: VirtualDraggableItemsProps<T>) {
   const actions = useResourceListActions()
   const meta = useResourceListMeta<T>()
+  const { state } = useResourceList<T>()
+  // While any row is being renamed, its input owns Space/Enter (including IME
+  // composition keys). Disable drags list-wide so a bubbled key can never start
+  // a keyboard drag and leave a stuck DragOverlay (#18700).
+  const isRenaming = state.renamingId !== null
   const {
     canDragGroup: canDragGroupMeta,
     canDragItem: canDragItemMeta,
@@ -634,13 +640,14 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   )
   const canDragGroup = useCallback(
     (group: ResourceListVirtualGroupData, groupIndex: number) => {
+      if (isRenaming) return false
       if (isSectionVirtualGroup(group)) {
         return canDragGroupMeta?.(group, groupIndex) ?? false
       }
 
       return canDragGroupMeta?.(group, groupIndex) ?? true
     },
-    [canDragGroupMeta]
+    [canDragGroupMeta, isRenaming]
   )
   const canDragVirtualItem = useCallback(
     (
@@ -649,15 +656,19 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
       group: ResourceListVirtualGroupData,
       groupIndex: number,
       itemIndexInGroup: number
-    ) =>
-      canDragItemMeta?.({
-        item: virtualItem.item,
-        itemIndex: virtualItem.itemIndex,
-        group,
-        groupIndex,
-        itemIndexInGroup
-      }) ?? true,
-    [canDragItemMeta]
+    ) => {
+      if (isRenaming) return false
+      return (
+        canDragItemMeta?.({
+          item: virtualItem.item,
+          itemIndex: virtualItem.itemIndex,
+          group,
+          groupIndex,
+          itemIndexInGroup
+        }) ?? true
+      )
+    },
+    [canDragItemMeta, isRenaming]
   )
   const canDropGroup = useCallback(
     (payload: {
@@ -766,7 +777,8 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
         scrollElementRef={setScrollElementRef}
         role="listbox"
         groups={groups}
-        className={getListViewportClassName(className)}
+        className={getListViewportClassName()}
+        contentProps={{ className: cn('pt-0.5 pr-2 pb-1.5', className) }}
         scrollerProps={{
           'aria-label': ariaLabel,
           onKeyDown: handleListboxKeyDown,

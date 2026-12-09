@@ -1,13 +1,20 @@
 import { v4 as uuid } from 'uuid'
 
 import { application } from '@application'
+import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import {
+  asProductMessageId,
+  resolveBranchOwnershipTx,
+  resolveExecutionTransition,
+  resolvePreTurnBranchHeadTx
+} from '@main/ai/agentSession/threadOwnership'
 
 export function allocateDurableBackendTx(tx: DbOrTx) {
-  return contexts.ensureBackendTx(tx, { version: 1, kind: 'pi-durable', fileName: `${uuid()}.sqlite` }, 'creating')
+  return contexts.createDurableStoreTx(tx, `${uuid()}.sqlite`, 'creating')
 }
 
 export function reserveDurableBranchTx(
@@ -17,36 +24,65 @@ export function reserveDurableBranchTx(
   nativeId: string,
   contextId?: string
 ) {
-  if (!contextId)
+  if (!contextId) {
     return contexts.reserveBranchTx(tx, {
       id: nativeId,
       sessionId,
-      backendId: allocateDurableBackendTx(tx).id,
-      anchorMessageId
+      runtimeKind: 'pi-durable',
+      durableStoreId: allocateDurableBackendTx(tx).id
     })
-  const parent = contexts.branchTx(tx, sessionId, anchorMessageId)
-  if (!parent || contexts.backendTx(tx, parent.backendId).locator.kind !== 'pi-durable')
+  }
+  const parent = resolveBranchOwnershipTx(tx, sessionId, anchorMessageId, 'pi-durable').branchContext?.row
+  if (parent?.runtimeKind !== 'pi-durable' || !parent.durableStoreId) {
     throw new Error('Durable edit requires an existing native backend')
+  }
   return contexts.reserveBranchTx(tx, {
     id: contextId,
     sessionId,
-    backendId: parent.backendId,
-    anchorMessageId,
+    runtimeKind: 'pi-durable',
+    durableStoreId: parent.durableStoreId,
     nativeThreadId: nativeId
   })
 }
 
-export function prepareDurableBranch(sessionId: string, messageId?: string) {
+export function prepareDurableBranch(sessionId: string, messageId?: string, missingContextId?: string) {
   agentSessionService.assertIndependentSession(sessionId)
-  return application.get('DbService').withWriteTx((tx) => {
+  let detached: AgentSessionContextRow | undefined
+  const reserved = application.get('DbService').withWriteTx((tx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
-    const existing = contexts.branchTx(tx, sessionId, messageId ?? root)
+    const branchHead = resolvePreTurnBranchHeadTx(tx, sessionId, messageId ?? root)
+    const resolution = resolveBranchOwnershipTx(tx, sessionId, branchHead, 'pi-durable')
+    const existing = resolution.branchContext?.row
     if (existing) {
-      if (contexts.backendTx(tx, existing.backendId).locator.kind !== 'pi-durable')
-        throw new Error('The selected branch belongs to another runtime')
-      return existing
+      if (existing.id === missingContextId) {
+        detached = contexts.detachBranchTx(tx, existing.id)
+      } else if (existing.runtimeKind === 'pi-durable' && existing.status !== 'reclaimable') {
+        return existing
+      }
     }
-    const backend = allocateDurableBackendTx(tx)
-    return contexts.reserveBranchTx(tx, { sessionId, backendId: backend.id, anchorMessageId: root })
+    const plan = resolveExecutionTransition({
+      target: { kind: 'pi-durable', agentId: '', agentUpdatedAt: '' },
+      branchContext: existing?.id === missingContextId ? undefined : resolution.branchContext,
+      branchHead: asProductMessageId(branchHead),
+      hasVisibleHistory: resolution.hasVisibleHistory
+    })
+    const cutoff =
+      plan.kind === 'create_fresh' && plan.handoffCutoffMessageId
+        ? plan.handoffCutoffMessageId
+        : resolution.hasVisibleHistory
+          ? branchHead
+          : null
+    const store = allocateDurableBackendTx(tx)
+    return contexts.reserveBranchTx(tx, {
+      sessionId,
+      runtimeKind: 'pi-durable',
+      durableStoreId: store.id,
+      status: 'pending',
+      handoffCutoffMessageId: cutoff,
+      handoffStatus: cutoff ? 'pending' : 'none',
+      projectionState: { referenceHistory: true }
+    })
   })
+  if (detached) contexts.notifyReclaimable([detached])
+  return reserved
 }

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { mcpServerService } from '@data/services/McpServerService'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
+import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 describe('McpServerService', () => {
   const dbh = setupTestDatabase()
@@ -24,6 +25,29 @@ describe('McpServerService', () => {
     await dbh.db.insert(mcpServerTable).values(values)
     return values
   }
+
+  describe('installPreset', () => {
+    it('reuses the preset across marketplace and featured install without adopting a same-name custom server', async () => {
+      const name = BuiltinMcpServerNames.python
+      await seedServer({ name })
+
+      const installed = mcpServerService.installPreset({ name, activate: false })
+      expect(installed).toMatchObject({ name, isActive: false, installSource: 'builtin', type: 'inMemory' })
+      expect(installed.id).not.toBe('srv-1')
+
+      const active = mcpServerService.installPreset({ name, activate: true })
+      expect(active).toMatchObject({ id: installed.id, isActive: true })
+      expect(mcpServerService.installPreset({ name, activate: false })).toEqual(active)
+      expect(dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.name, name)).all()).toHaveLength(2)
+      expect(mcpServerService.getById('srv-1')).toMatchObject({ isActive: false, installSource: 'manual' })
+    })
+
+    it('rejects featured install for a preset that needs an external setup', () => {
+      const name = BuiltinMcpServerNames.nowledgeMem
+      expect(() => mcpServerService.installPreset({ name, activate: true })).toThrow(DataApiError)
+      expect(dbh.db.select().from(mcpServerTable).all()).toEqual([])
+    })
+  })
 
   describe('findByConfig', () => {
     const config = {
@@ -284,17 +308,14 @@ describe('McpServerService', () => {
       expect(() => mcpServerService.create({ name: '   ' })).toThrow(DataApiError)
     })
 
-    it('rejects an enabled QVeris server without an API key', () => {
-      expect(() =>
-        mcpServerService.create({
-          name: '@cherry/qveris',
-          type: 'inMemory',
-          env: { QVERIS_API_KEY: '' },
-          isActive: true
-        })
-      ).toThrow(DataApiError)
-
-      expect(dbh.db.select().from(mcpServerTable).all()).toEqual([])
+    it('accepts an enabled QVeris server without an API key (OAuth sign-in by default)', () => {
+      const created = mcpServerService.create({
+        name: '@cherry/qveris',
+        type: 'inMemory',
+        env: { QVERIS_API_KEY: '' },
+        isActive: true
+      })
+      expect(created.isActive).toBe(true)
     })
   })
 
@@ -309,24 +330,24 @@ describe('McpServerService', () => {
       expect(dbh.db.select().from(mcpServerTable).all()).toHaveLength(2)
     })
 
-    it('rejects a name that already exists without inserting any batch rows', async () => {
+    it('accepts a name that already exists, like create and update do', async () => {
       await seedServer({ name: 'existing' })
 
-      expect(() =>
-        mcpServerService.createMany([
-          { name: 'new-server', command: 'uvx' },
-          { name: 'existing', command: 'npx' }
-        ])
-      ).toThrow(DataApiError)
+      const created = mcpServerService.createMany([
+        { name: 'new-server', command: 'uvx' },
+        { name: 'existing', command: 'npx' }
+      ])
 
+      expect(created.map((server) => server.name)).toEqual(['new-server', 'existing'])
       const rows = dbh.db.select().from(mcpServerTable).all()
-      expect(rows.map((row) => row.name)).toEqual(['existing'])
+      expect(rows.map((row) => row.name).sort()).toEqual(['existing', 'existing', 'new-server'])
     })
 
-    it('rejects duplicate names within the request without inserting any rows', () => {
-      expect(() => mcpServerService.createMany([{ name: 'duplicate' }, { name: 'duplicate' }])).toThrow(DataApiError)
+    it('accepts duplicate names within the request', () => {
+      const created = mcpServerService.createMany([{ name: 'duplicate' }, { name: 'duplicate' }])
 
-      expect(dbh.db.select().from(mcpServerTable).all()).toEqual([])
+      expect(created).toHaveLength(2)
+      expect(dbh.db.select().from(mcpServerTable).all()).toHaveLength(2)
     })
   })
 
@@ -363,13 +384,9 @@ describe('McpServerService', () => {
       expect(err).toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
     })
 
-    it('requires an API key before enabling QVeris', async () => {
+    it('enables QVeris without an API key since OAuth sign-in is a valid configuration', async () => {
       await seedServer({ name: '@cherry/qveris', type: 'inMemory', env: { QVERIS_API_KEY: '' }, isActive: false })
 
-      expect(() => mcpServerService.update('srv-1', { isActive: true })).toThrow(DataApiError)
-      expect(mcpServerService.getById('srv-1').isActive).toBe(false)
-
-      mcpServerService.update('srv-1', { env: { QVERIS_API_KEY: 'qveris-test-key' } })
       expect(mcpServerService.update('srv-1', { isActive: true }).isActive).toBe(true)
     })
   })
@@ -415,6 +432,14 @@ describe('McpServerService', () => {
     it('should return undefined when not found by id or name', async () => {
       const result = mcpServerService.findByIdOrName('non-existent')
       expect(result).toBeUndefined()
+    })
+
+    it('does not guess when several servers share the name', async () => {
+      await seedServer({ id: 'srv-a', name: 'github' })
+      await seedServer({ id: 'srv-b', name: 'github' })
+
+      expect(mcpServerService.findByIdOrName('github')).toBeUndefined()
+      expect(mcpServerService.findByIdOrName('srv-b')!.id).toBe('srv-b')
     })
   })
 

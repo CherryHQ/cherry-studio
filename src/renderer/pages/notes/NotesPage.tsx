@@ -19,7 +19,9 @@ import type { SearchMatch } from '@renderer/services/NotesSearchService'
 import {
   addDir,
   addNote,
+  addNoteInDirectory,
   delNode,
+  HiddenNoteNameError,
   projectNotesTree,
   renameNode as renameEntry,
   resolveNotesPath,
@@ -79,18 +81,18 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const noteByPathRef = useRef(noteByPath)
   const { activeNode } = useActiveNode(notesTree, activeFilePath)
 
+  const noteFilePath = activeFilePath || activeNode?.externalPath
+  const imageBaseDir = noteFilePath?.slice(
+    0,
+    Math.max(noteFilePath.lastIndexOf('/'), noteFilePath.lastIndexOf('\\')) + 1
+  )
+
   const activeFileHandle = useMemo(
     () => (activeFilePath ? createFilePathHandle(activeFilePath) : undefined),
     [activeFilePath]
   )
   const fileSession = useFileEditSession(activeFileHandle, 'notes')
-  const {
-    flush: flushFileDraft,
-    prepareMutation,
-    notifyExternalChange,
-    reload: reloadFileDraft,
-    setDraft: setFileDraft
-  } = fileSession
+  const { flush: flushFileDraft, prepareMutation, reload: reloadFileDraft, setDraft: setFileDraft } = fileSession
   // Render from the in-memory draft so a failed save survives normal
   // re-renders and editor-mode changes until retry or explicit discard.
   const currentContent = fileSession.draft
@@ -109,6 +111,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const [showConflict, setShowConflict] = useState(false)
   const [isComposing, setIsComposing] = useState(false)
   const isRenamingRef = useRef(false)
+  const pendingMovedPathRef = useRef<string | undefined>(undefined)
   const isCreatingNoteRef = useRef(false)
   const pendingScrollRef = useRef<{ lineNumber: number; lineContent?: string } | null>(null)
 
@@ -122,7 +125,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     treeId,
     isLoading: isTreeLoading,
     error: treeError
-  } = useDirectoryTree(notesPath || undefined, NOTES_TREE_OPTIONS, notifyExternalChange)
+  } = useDirectoryTree(notesPath || undefined, NOTES_TREE_OPTIONS)
 
   // Surface tree-create failures (missing ripgrep, EACCES on the notes
   // folder, deleted root). Without this, the user sees a silently-empty
@@ -160,23 +163,21 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     })
   }, [])
 
-  // Project the FS tree (from `useDirectoryTree`) into the legacy
-  // `NotesTreeNode[]` shape every time the FS changes — watcher events
-  // bump `treeVersion`, the user toggling sort changes `sortType`, and
-  // the initial mount triggers when `treeRoot` first becomes non-null.
+  const directoryNotes = useMemo(() => {
+    return treeRoot && notesPath ? projectNotesTree(treeRoot, notesPath) : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Directory mutations retain root identity and increment version.
+  }, [treeRoot, treeVersion, notesPath])
+
   useEffect(() => {
-    if (!treeRoot || !notesPath) {
+    if (!directoryNotes) {
       setNotesTree([])
       setHasProjectedTree(false)
       return
     }
-    const projected = projectNotesTree(treeRoot, notesPath)
-    const sorted = sortTree(projected, sortType)
+    const sorted = sortTree(directoryNotes, sortType)
     setNotesTree(mergeTreeState(sorted))
     setHasProjectedTree(true)
-    // `treeVersion` participates so that watcher-driven mutations re-derive
-    // the projection even though `treeRoot` is the same object identity.
-  }, [treeRoot, treeVersion, notesPath, sortType, mergeTreeState])
+  }, [directoryNotes, sortType, mergeTreeState])
 
   // Re-merge tree state when note metadata changes
   useEffect(() => {
@@ -318,6 +319,9 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
 
   // 处理树同步时的状态管理
   useEffect(() => {
+    if (pendingMovedPathRef.current === activeFilePath && (activeNode || fileSession.status === 'error')) {
+      pendingMovedPathRef.current = undefined
+    }
     // 如果有activeFilePath但找不到对应节点，清空选择
     // 但要排除正在同步树结构、重命名或创建笔记的情况，避免在这些操作中误清空
     const shouldClearPath =
@@ -326,6 +330,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
       activeFilePath &&
       !activeNode &&
       !shouldRetainMissingDraft &&
+      pendingMovedPathRef.current !== activeFilePath &&
       !isRenamingRef.current &&
       !isCreatingNoteRef.current
 
@@ -342,6 +347,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     isTreeLoading,
     activeFilePath,
     activeNode,
+    fileSession.status,
     shouldRetainMissingDraft,
     requestFileTransition,
     setActiveFilePath
@@ -511,11 +517,25 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
       try {
         isCreatingNoteRef.current = true
 
-        const targetPath = getTargetFolderPath(targetFolderId)
-        if (!targetPath) {
-          throw new Error('No folder path selected')
+        const folderId = targetFolderId || selectedFolderId
+        let targetPath: string
+        let notePath: string
+
+        if (folderId) {
+          const selectedNode = findNode(notesTree, folderId)
+          if (!selectedNode || selectedNode.type !== 'folder' || !selectedNode.externalPath) {
+            throw new Error(`Selected folder is no longer available: ${folderId}`)
+          }
+          targetPath = selectedNode.externalPath
+          ;({ path: notePath } = await addNoteInDirectory(name, '', targetPath))
+        } else {
+          if (!notesPath) {
+            throw new Error('No folder path selected')
+          }
+          targetPath = notesPath
+          ;({ path: notePath } = await addNote(name, '', targetPath))
         }
-        const { path: notePath } = await addNote(name, '', targetPath)
+
         setFolderExpandedByPath(targetPath, true)
         setActiveFilePath(AbsoluteFilePathSchema.parse(notePath))
         setSelectedFolderId(null)
@@ -531,7 +551,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         toast.error(t('notes.create_note_failed'))
       }
     },
-    [getTargetFolderPath, refreshTree, setActiveFilePath, setFolderExpandedByPath, t]
+    [notesPath, notesTree, refreshTree, selectedFolderId, setActiveFilePath, setFolderExpandedByPath, t]
   )
 
   // The previous session retains its draft and saves after detachment.
@@ -641,7 +661,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           throw fileError
         }
 
-        await prepared.finish()
+        await prepared.finish({ displacedPaths: [nodeToDelete.externalPath] })
 
         const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
         const normalizedDeletePath = normalizePathValue(nodeToDelete.externalPath)
@@ -742,7 +762,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           return result
         }
 
-        await prepared.finish()
+        await prepared.finish({ displacedPaths: [oldPath] })
 
         if (nextActivePath) {
           setActiveFilePath(AbsoluteFilePathSchema.parse(nextActivePath))
@@ -755,7 +775,8 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         logger.error('Failed to rename node:', error as Error)
         const exists = error instanceof Error && error.message.startsWith('Target name already exists')
         result = { ok: false, reason: exists ? 'exists' : 'failed' }
-        toast.error(exists ? t('notes.target_name_exists') : t('notes.rename_failed'))
+        if (error instanceof HiddenNoteNameError) toast.error(t('notes.rename_hidden_name'))
+        else toast.error(exists ? t('notes.target_name_exists') : t('notes.rename_failed'))
         failureReported = true
       } finally {
         try {
@@ -880,13 +901,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         const normalizedSourceParent = normalizePathValue(sourceParentPath)
         const normalizedTargetParent = normalizePathValue(targetParentPath)
 
-        const isManualReorder = position !== 'inside' && normalizedSourceParent === normalizedTargetParent
-
-        if (isManualReorder) {
-          // For manual reordering within the same parent, we can optimize by only updating the affected parent
-          setNotesTree((prev) =>
-            reorderTreeNodes(prev, sourceNodeId, targetNodeId, position === 'before' ? 'before' : 'after')
-          )
+        if (normalizedSourceParent === normalizedTargetParent) {
+          if (position !== 'inside') {
+            setNotesTree((prev) => reorderTreeNodes(prev, sourceNodeId, targetNodeId, position))
+          }
           return
         }
 
@@ -935,9 +953,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           }
         }
 
-        await prepared.finish()
+        await prepared.finish({ displacedPaths: [sourceNode.externalPath] })
 
         if (nextActivePath) {
+          pendingMovedPathRef.current = nextActivePath
           setActiveFilePath(AbsoluteFilePathSchema.parse(nextActivePath))
         }
 
@@ -1076,6 +1095,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
               style={{ height: '100%', overflow: 'hidden', flexShrink: 0 }}>
               <NotesSidebar
                 notesTree={notesTree}
+                searchTree={directoryNotes}
                 activeFilePath={activeFilePath}
                 sortType={sortType}
                 selectedFolderId={selectedFolderId}
@@ -1119,7 +1139,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={fileSession.isSaving}
+                  disabled={fileSession.isSaving || fileSession.readOnly}
                   onClick={() => void handleRetrySave()}>
                   {t('common.retry')}
                 </Button>
@@ -1140,6 +1160,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
               key={`${fileSession.sessionId}:${fileSession.documentEpoch}`}
               readOnly={fileSession.readOnly}
               activeNodeId={editorNodeId}
+              imageBaseDir={imageBaseDir}
               voiceNoteId={activeNode?.type === 'file' ? voiceNoteId : undefined}
               currentContent={currentContent}
               contentLoadError={contentLoadError}

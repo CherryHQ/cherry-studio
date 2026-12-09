@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { callTool, reply, toolResults } from '../../src/contract/fixtures'
+import { callTool, holds, reply, toolResults } from '../../src/contract/fixtures'
+import type { ScriptedReply } from '../../src/contract/harness'
 import { currentGoal } from '../../src/core/goal/goalHistory'
 import { COMPLETE_INSTRUCTION } from '../../src/core/goal/goalState'
 import { unverifiedText } from '../../src/core/goal/goalTools'
-import { world, wrapTool } from './world'
+import { type WorldOptions, world, wrapTool } from './world'
 
 const QUESTION = {
   questions: [
@@ -21,30 +22,39 @@ const QUESTION = {
 // `/goal` with request key cmd-1 names goal:cmd:cmd-1; admitting round 1 bumps it to revision 2.
 const COMPLETE = { goal_id: 'goal:cmd:cmd-1', revision: 2, action: 'complete', evidence: 'the tests pass' }
 
+async function startGoalCompletion(options: WorldOptions, replies: readonly ScriptedReply[]) {
+  const hold = holds()
+  const w = world({ ...options, extra: (ports) => ports.tools.register(hold.tool) })
+  const t = await w.fake.createThread()
+  w.fake.script(t, [callTool('hold', { id: 'admission' }), callTool('update_goal', COMPLETE), ...replies])
+  await w.enter(t, (entries, ports) => entries.goalCommand(ports, t, 'ship it', 'cmd-1'))
+  // The model can start before the driver commits the round's admission.
+  await expect.poll(async () => currentGoal((await w.read(t)).history)?.revision).toBe(COMPLETE.revision)
+  hold.release('admission')
+  return { w, t }
+}
+
 describe('goal tools', () => {
   // Catches a completion the host verifier never judged, or a verifier asked again for the same call (D6, DP G6).
   it('update_goal completes a goal once the verifier says it is met', async () => {
-    const w = world()
-    const t = await w.fake.createThread()
-    w.fake.script(t, [callTool('update_goal', COMPLETE), reply('summary for the person')])
+    const { w, t } = await startGoalCompletion({}, [reply('summary for the person')])
     w.host.giveVerdict({ verdict: 'met', reason: 'all deliverables checked' })
-    await w.enter(t, (entries, ports) => entries.goalCommand(ports, t, 'ship it', 'cmd-1'))
     await w.fake.settle()
     const facts = await w.read(t)
     expect(currentGoal(facts.history)?.phase).toBe('complete')
-    expect(toolResults(await w.read(t))[0].text).toContain(COMPLETE_INSTRUCTION)
+    expect(toolResults(facts).find(({ tool }) => tool === 'update_goal')?.text).toContain(COMPLETE_INSTRUCTION)
     expect(w.host.asked.verdicts).toBe(1)
   })
 
   // Catches a completion stamped with the time read before the verifier wait instead of when it was decided.
   it('update_goal stamps the completion with the time after the verifier answered', async () => {
     let now = 1_000
-    const w = world({
-      wrap: wrapTool('update_goal', (run) => (call, ports) => run(call, { ...ports, clock: { now: () => now } }))
-    })
-    const t = await w.fake.createThread()
-    w.fake.script(t, [callTool('update_goal', COMPLETE), reply('summary for the person')])
-    await w.enter(t, (entries, ports) => entries.goalCommand(ports, t, 'ship it', 'cmd-1'))
+    const { w, t } = await startGoalCompletion(
+      {
+        wrap: wrapTool('update_goal', (run) => (call, ports) => run(call, { ...ports, clock: { now: () => now } }))
+      },
+      [reply('summary for the person')]
+    )
     await vi.waitFor(() => expect(w.host.asked.verdicts).toBe(1))
     now = 9_000
     w.host.giveVerdict({ verdict: 'met', reason: 'all deliverables checked' })
@@ -54,14 +64,14 @@ describe('goal tools', () => {
 
   // Catches a verifier failure that completes the goal anyway or surfaces as a thrown tool error (Stage B plan choice 12).
   it('update_goal writes nothing when the verifier fails', async () => {
-    const w = world({
-      patchHost: (host) => ({ ...host, verifier: { verify: () => Promise.reject(new Error('verifier offline')) } })
-    })
-    const t = await w.fake.createThread()
-    w.fake.script(t, [callTool('update_goal', COMPLETE), reply('keep going'), reply('round 2')])
-    await w.enter(t, (entries, ports) => entries.goalCommand(ports, t, 'ship it', 'cmd-1'))
+    const { w, t } = await startGoalCompletion(
+      {
+        patchHost: (host) => ({ ...host, verifier: { verify: () => Promise.reject(new Error('verifier offline')) } })
+      },
+      [reply('keep going'), reply('round 2')]
+    )
     await w.fake.settle()
-    const [result] = toolResults(await w.read(t))
+    const result = toolResults(await w.read(t)).find(({ tool }) => tool === 'update_goal')
     expect(result).toMatchObject({ text: unverifiedText('verifier offline'), isError: true })
     expect(currentGoal((await w.read(t)).history)?.lastStop?.code).not.toBe('complete')
   })
@@ -103,7 +113,7 @@ describe('interaction and recall tools', () => {
     w.fake.script(t, [reply('noted'), callTool('vcc_recall', { query: 'redis' }), reply('found it')])
     await w.fake.sendUser(t, 'we picked redis for the cache')
     await w.fake.settle()
-    w.host.giveSummary('the person chose a cache')
+    w.fake.scriptSummary(t, reply('the person chose a cache'))
     await w.fake.compact(t)
     await w.fake.sendUser(t, 'what did we pick?')
     await w.fake.settle()

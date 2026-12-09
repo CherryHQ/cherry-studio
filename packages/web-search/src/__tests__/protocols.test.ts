@@ -15,11 +15,18 @@ import { parallel } from '../providers/parallel'
 import { querit } from '../providers/querit'
 import { searchapi } from '../providers/searchapi'
 import { discoverSearxngEngines, searxng } from '../providers/searxng'
+import { serpkite } from '../providers/serpkite'
 import { serply } from '../providers/serply'
 import { tavily } from '../providers/tavily'
 import { yuanbao } from '../providers/yuanbao'
 import { zhipu } from '../providers/zhipu'
-import type { WebSearchCall, WebSearchHttpRequest, WebSearchProviderModule, WebSearchTransport } from '../types'
+import type {
+  WebSearchCall,
+  WebSearchHttpRequest,
+  WebSearchKeywordsCall,
+  WebSearchProviderModule,
+  WebSearchTransport
+} from '../types'
 import { WebSearchTransportError } from '../WebSearchError'
 
 function fixture(name: string): string {
@@ -44,7 +51,7 @@ function setup(provider: WebSearchProviderModule, body: string, status = 200) {
   }
 }
 
-function search(providerId: WebSearchCall['providerId']): WebSearchCall {
+function search(providerId: WebSearchCall['providerId']): WebSearchKeywordsCall {
   return {
     providerId,
     capability: 'searchKeywords',
@@ -99,10 +106,12 @@ describe('portable provider contracts', () => {
     expect(result.results[0]).toMatchObject({ url: 'https://zhipu.example/result', content: 'Zhipu Content' })
   })
 
-  it('encodes Serply search terms in the path exactly once', async () => {
+  it.each(['C# tutorial', 'why 50%?', 'a&b/c + 中文'])('sends %j as a Serply query parameter', async (input) => {
     const { client, requests } = setup(serply, fixture('serply-response.json'))
-    const result = await client.execute({ ...search('serply'), input: 'a&b/c' })
-    expect(requests[0].url).toBe('https://service.example/proxy/v1/search/q=a%26b%2Fc&num=4')
+    const result = await client.execute({ ...search('serply'), input })
+    const url = new URL(requests[0].url)
+    expect(url.pathname).toBe('/proxy/v1/search/')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ q: input, num: '4' })
     expect(requests[0].body).toBeUndefined()
     expect(new Headers(requests[0].headers).get('x-api-key')).toBe('test-key')
     expect(result.results[0].content).toBe('Serply Description')
@@ -124,6 +133,23 @@ describe('portable provider contracts', () => {
         content: 'SearchApi Snippet',
         url: 'https://searchapi.example/result',
         sourceInput: 'a&b'
+      }
+    ])
+  })
+
+  it('sends SerpKite searches as a Bearer GET and trims results', async () => {
+    const { client, requests } = setup(serpkite, fixture('serpkite-response.json'))
+    const result = await client.execute({ ...search('serpkite'), input: 'a&b/c' })
+    expect(requests[0].url).toBe('https://service.example/proxy/v1/search?q=a%26b%2Fc&num=4')
+    expect(requests[0].method).toBe('GET')
+    expect(requests[0].body).toBeUndefined()
+    expect(new Headers(requests[0].headers).get('authorization')).toBe('Bearer test-key')
+    expect(result.results).toEqual([
+      {
+        title: 'SerpKite Title',
+        content: 'SerpKite Snippet',
+        url: 'https://serpkite.example/result',
+        sourceInput: 'a&b/c'
       }
     ])
   })

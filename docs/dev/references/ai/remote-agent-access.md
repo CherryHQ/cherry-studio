@@ -400,7 +400,7 @@ including concurrency preconditions, is part of its idempotency identity.
 |---|---|---|
 | `agent.agents.list` | `PageParams` | `Page<AgentSummary>` |
 | `agent.workspaces.list` | `{ agentId, ...PageParams }` | `Page<WorkspaceSummary>` |
-| `agent.sessions.list` | `{ agentId?, workspaceId?, ...PageParams }` | `Page<SessionSummary>` |
+| `agent.sessions.list` | `{ agentId?, workspaceId?, taskId?, ...PageParams }` | `Page<SessionSummary>` |
 | `agent.sessions.get` | `{ sessionId }` | `{ session: SessionSummary }` |
 | `agent.sessions.create` | `{ commandId, agentId, workspace, title? }`; legacy `workspaceId` also accepted | `CommandReceipt` |
 | `agent.messages.list` | `{ sessionId, historyRevision, partsMode?: 'paged', ...PageParams }` | `Page<Message \| MessageSummary>` |
@@ -413,6 +413,11 @@ including concurrency preconditions, is part of its idempotency identity.
 | `agent.interactions.respond` | `{ commandId, sessionId, interactionId, expectedRevision, expectedExecutionId, inputDigest, response }`; legacy `decision` also accepted | `CommandReceipt` |
 | `agent.commands.get` | `{ commandId }` | `CommandReceipt` |
 
+The optional session-list `taskId` filter reads task-owned conversations independently
+of retained run history. It intersects with Agent/workspace filters and preserves
+visibility and pinned-first pagination. See [Task queries](../../../../packages/remote-protocol/README.md#task-queries)
+for task visibility, empty-page and older-host semantics.
+
 The optional `agentMessageSummariesVersion: 1` hello capability permits
 `partsMode: 'paged'`. This mode returns metadata-only messages marked
 `partsMode: 'paged'` without `partIds`; fetch all parts with `agent.parts.list`
@@ -423,9 +428,12 @@ for compatibility and terminal item-size error details. The 64 KiB record ceilin
 still applies; the mode avoids embedding a potentially oversized part-ID index.
 
 `workspace` is `{ kind: 'system' }` or `{ kind: 'registered', id }`. `response` is
-`{ kind: 'approve' }`, `{ kind: 'deny', reason? }`, or `{ kind: 'answer', answers }`,
-where `answers` maps each question text to its answer. A request chooses exactly one
-modern or legacy form, never both.
+`{ kind: 'approve' }`, `{ kind: 'deny', reason? }`, `{ kind: 'answer', answers }`, or
+`{ kind: 'submit', actionId, values? }`. Legacy `answers` maps each question text to its
+answer. Desktop advertises declarative submissions via `agentInteractionFormsVersion: 1`
+and provides the available actions and typed fields through the
+[interaction form contract](../../../../packages/remote-protocol/README.md#declarative-interaction-forms).
+Each command uses either the explicit `response` or the legacy `decision` property.
 
 `agent.commands.get` only returns receipts for the authenticated device and current
 authorization generation, even though the device can view all exposed sessions.
@@ -750,6 +758,7 @@ not promise strict control latency over a blocked socket.
 | `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `GRANT_REVOKED` | Authenticate/refresh or require new desktop approval |
 | `FORBIDDEN`, `NOT_FOUND` | Operation outside the remote API boundary, or resource/handle unavailable; no per-action permission tiers |
 | `CONFLICT`, `IDEMPOTENCY_CONFLICT` | Refresh authoritative state; do not alter an existing command's body |
+| `MODEL_UNAVAILABLE` | The Session model chosen for creation is no longer selectable; choose again under a new command ID |
 | `RESET_REQUIRED`, `CHECKPOINT_EXPIRED`, `REVISION_EXPIRED` | Restart the corresponding subscription/checkpoint/read traversal |
 | `RATE_LIMITED`, `RESOURCE_EXHAUSTED` | Respect `retryAfterMs`; retain the original command ID |
 

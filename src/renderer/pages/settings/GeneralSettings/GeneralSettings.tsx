@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Flex,
-  InfoTooltip,
+  HelpTooltip,
   Input,
   InputNumber,
   Select,
@@ -27,7 +27,6 @@ import {
   type ModelSelectorFilter
 } from '@renderer/components/ModelSelector'
 import { AgentLanguageField } from '@renderer/components/resourceCatalog/dialogs/components/AgentLanguageField'
-import Selector from '@renderer/components/Selector'
 import {
   SettingDescription,
   SettingDivider,
@@ -35,6 +34,7 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -42,6 +42,7 @@ import { useTimer } from '@renderer/hooks/useTimer'
 import { appLanguageOptions, isAppLanguage } from '@renderer/i18n/languages'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessage } from '@renderer/utils/error'
@@ -376,36 +377,38 @@ const GeneralSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={theme}>
+      <SettingsPageHeader
+        title={t('settings.general.common.title')}
+        description={t('settings.general.common.description')}
+      />
       <SettingGroup theme={theme}>
         <SettingTitle>{t('common.language')}</SettingTitle>
         <SettingDivider />
         <SettingRow id="setting-general-display-language" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.general.interface_language')}</SettingRowTitle>
-          <div className="w-full max-w-55 min-w-0">
-            <Select value={displayLanguage} onValueChange={onSelectLanguage}>
-              <SelectTrigger
-                size="sm"
-                className="w-full text-sm"
-                aria-label={appLanguageOptions.find((lang) => lang.value === displayLanguage)?.label}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="text-sm">
-                {appLanguageOptions.map((lang) => (
-                  <SelectItem className="text-sm" key={lang.value} value={lang.value}>
-                    <Flex className="items-center gap-2">
-                      <span role="img" aria-label={lang.flag}>
-                        {lang.flag}
-                      </span>
-                      {lang.label}
-                    </Flex>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          <Select value={displayLanguage} onValueChange={onSelectLanguage}>
+            <SelectTrigger
+              variant="ghost"
+              size="sm"
+              className={settingsControlClasses.select}
+              aria-label={appLanguageOptions.find((lang) => lang.value === displayLanguage)?.label}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="text-sm">
+              {appLanguageOptions.map((lang) => (
+                <SelectItem className="text-sm" key={lang.value} value={lang.value}>
+                  <Flex className="items-center gap-2">
+                    <span role="img" aria-label={lang.flag}>
+                      {lang.flag}
+                    </span>
+                    {lang.label}
+                  </Flex>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </SettingRow>
       </SettingGroup>
-
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.general.sections.startup')}</SettingTitle>
         <SettingDivider />
@@ -429,7 +432,6 @@ const GeneralSettings: FC = () => {
           <Switch checked={trayOnClose} onCheckedChange={(checked) => updateTrayOnClose(checked)} />
         </SettingRow>
       </SettingGroup>
-
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.general.sections.network')}</SettingTitle>
         <SettingDivider />
@@ -440,6 +442,7 @@ const GeneralSettings: FC = () => {
               ref={proxyTestButtonRef}
               type="button"
               variant="outline"
+              size="sm"
               loading={proxyTestLoading}
               aria-busy={proxyTestLoading}
               onBlur={() => {
@@ -450,14 +453,28 @@ const GeneralSettings: FC = () => {
               onClick={() => void handleProxyTest()}>
               {t('settings.proxy.test.action')}
             </Button>
-            <Selector
+            <Select
               value={storeProxyMode}
-              onChange={(mode) => {
+              onValueChange={(mode) => {
+                if (mode !== 'system' && mode !== 'custom' && mode !== 'none') return
                 updateProxyTestInput({ ...proxyTestInput.current, mode })
                 void setProxyMode(mode)
-              }}
-              options={proxyModeOptions}
-            />
+              }}>
+              <SelectTrigger
+                variant="ghost"
+                size="sm"
+                className={settingsControlClasses.select}
+                aria-label={t('settings.proxy.mode.title')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {proxyModeOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </SettingRow>
         {proxyTestResult && (
@@ -485,13 +502,9 @@ const GeneralSettings: FC = () => {
             </SettingRow>
             <SettingDivider />
             <SettingRow>
-              <SettingRowTitle style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <SettingRowTitle>
                 <span>{t('settings.proxy.bypass')}</span>
-                <InfoTooltip
-                  content={t('settings.proxy.tip')}
-                  placement="right"
-                  iconProps={{ className: 'cursor-pointer' }}
-                />
+                <HelpTooltip content={t('settings.proxy.tip')} placement="right" />
               </SettingRowTitle>
               <Input
                 spellCheck={false}
@@ -509,13 +522,9 @@ const GeneralSettings: FC = () => {
         )}
         <SettingDivider />
         <SettingRow id="setting-general-allow-private-network" className="scroll-mt-6">
-          <SettingRowTitle style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <SettingRowTitle>
             <span>{t('settings.fetch.allow_private_network')}</span>
-            <InfoTooltip
-              content={t('settings.fetch.allow_private_network_tip')}
-              placement="right"
-              iconProps={{ className: 'cursor-pointer' }}
-            />
+            <HelpTooltip content={t('settings.fetch.allow_private_network_tip')} placement="right" />
           </SettingRowTitle>
           <Switch
             checked={allowPrivateNetworkFetch}
@@ -523,7 +532,6 @@ const GeneralSettings: FC = () => {
           />
         </SettingRow>
       </SettingGroup>
-
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.general.sections.runtime')}</SettingTitle>
         <SettingDivider />
@@ -537,17 +545,16 @@ const GeneralSettings: FC = () => {
           <Switch checked={preventSleepWhenBusy} onCheckedChange={(checked) => void setPreventSleepWhenBusy(checked)} />
         </SettingRow>
       </SettingGroup>
-
       <ContextManagementSettings />
-
       <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.general.sections.retry')}</SettingTitle>
-        <SettingDescription>{t('settings.models.retry.description')}</SettingDescription>
+        <SettingTitle className="justify-start gap-1.5">
+          {t('settings.general.sections.retry')} <HelpTooltip content={t('settings.models.retry.description')} />
+        </SettingTitle>
         <SettingDivider />
         <SettingRow id="setting-general-retry-enabled" className="scroll-mt-6">
-          <SettingRowTitle className="gap-1">
+          <SettingRowTitle>
             {t('settings.general.retry.enabled')}
-            <InfoTooltip content={t('settings.models.retry.tooltip')} />
+            <HelpTooltip content={t('settings.models.retry.tooltip')} />
           </SettingRowTitle>
           <Switch
             checked={retryEnabled}
@@ -560,7 +567,7 @@ const GeneralSettings: FC = () => {
             <SettingDivider />
             <SettingRow>
               <SettingRowTitle>{t('settings.models.retry.max_attempts')}</SettingRowTitle>
-              <div className="w-[220px] shrink-0">
+              <div className={settingsControlClasses.field}>
                 <InputNumber
                   min={1}
                   max={10}
@@ -582,14 +589,14 @@ const GeneralSettings: FC = () => {
               />
             </SettingRow>
             <SettingDivider />
-            <SettingRow className="items-start gap-6">
+            <SettingRow className="gap-6">
               <div className="min-w-0 flex-1">
-                <SettingRowTitle>{t('settings.models.retry.fallback_models')}</SettingRowTitle>
-                <SettingDescription className="mt-1.5 leading-5">
-                  {t('settings.models.retry.fallback_models_description')}
-                </SettingDescription>
+                <SettingRowTitle className="flex items-center gap-1.5">
+                  {t('settings.models.retry.fallback_models')}{' '}
+                  <HelpTooltip content={t('settings.models.retry.fallback_models_description')} />
+                </SettingRowTitle>
               </div>
-              <div className="flex w-[220px] min-w-0 shrink-0 items-center">
+              <div className={`flex min-w-0 items-center ${settingsControlClasses.model}`}>
                 <ModelSelector
                   multiple={true}
                   selectionType="id"
@@ -604,7 +611,7 @@ const GeneralSettings: FC = () => {
                       className={cn(
                         'h-7.5 min-w-0 flex-1 justify-between px-2.5 text-left font-normal',
                         hasInvalidRetryFallbackModels &&
-                          'aria-expanded:border-error-border aria-expanded:ring-error/20 aria-invalid:border-error-border aria-invalid:ring-error/20 dark:aria-invalid:ring-error/40 dark:aria-expanded:ring-error/40'
+                          'aria-expanded:border-error-border aria-expanded:ring-error/20 aria-invalid:border-error-border aria-invalid:ring-error/20 dark:aria-expanded:ring-error/40 dark:aria-invalid:ring-error/40'
                       )}>
                       <span className="min-w-0 flex-1 truncate">{retryFallbackModelsTriggerLabel}</span>
                       <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
@@ -616,14 +623,13 @@ const GeneralSettings: FC = () => {
           </>
         )}
       </SettingGroup>
-
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.general.sections.agent')}</SettingTitle>
         <SettingDivider />
         <SettingRow id="setting-general-agent-language" className="scroll-mt-6 gap-x-6">
-          <SettingRowTitle className="gap-1">
+          <SettingRowTitle>
             {t('settings.agent.language.label')}
-            <InfoTooltip content={t('settings.agent.language.description')} />
+            <HelpTooltip content={t('settings.agent.language.description')} />
           </SettingRowTitle>
           <div className="w-[448px] max-w-full min-w-0">
             <AgentLanguageField
@@ -640,10 +646,10 @@ const GeneralSettings: FC = () => {
         <SettingDivider />
         <SettingRow id="setting-general-commit-attribution" className="scroll-mt-6 flex-nowrap">
           <div className="min-w-0 flex-1">
-            <SettingRowTitle id="commit-attribution-title">
-              {t('settings.general.commit_attribution.title')}
+            <SettingRowTitle className="flex items-center gap-1.5">
+              <span id="commit-attribution-title">{t('settings.general.commit_attribution.title')}</span>
+              <HelpTooltip content={t('settings.general.commit_attribution.description')} />
             </SettingRowTitle>
-            <SettingDescription>{t('settings.general.commit_attribution.description')}</SettingDescription>
           </div>
           <Switch
             checked={commitAttribution}
@@ -652,15 +658,14 @@ const GeneralSettings: FC = () => {
           />
         </SettingRow>
       </SettingGroup>
-
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.general.sections.developer')}</SettingTitle>
         <SettingDivider />
         <SettingRow id="setting-general-enable-developer-mode" className="scroll-mt-6">
-          <Flex className="items-center gap-1">
-            <SettingRowTitle>{t('settings.developer.enable_developer_mode')}</SettingRowTitle>
-            <InfoTooltip content={t('settings.developer.help')} />
-          </Flex>
+          <SettingRowTitle>
+            <span>{t('settings.developer.enable_developer_mode')}</span>
+            <HelpTooltip content={t('settings.developer.help')} />
+          </SettingRowTitle>
           <Switch
             checked={enableDeveloperMode}
             disabled={isSavingDeveloperSettings}
@@ -688,7 +693,7 @@ const GeneralSettings: FC = () => {
             <SettingDivider />
             <SettingRow id="setting-general-remote-debugging-port" className="scroll-mt-6">
               <SettingRowTitle>{t('settings.developer.cdp.port')}</SettingRowTitle>
-              <div className="w-28 shrink-0">
+              <div className={settingsControlClasses.compact}>
                 <InputNumber
                   value={remoteDebuggingPort}
                   disabled={!remoteDebuggingEnabled || isSavingDeveloperSettings}
@@ -705,7 +710,7 @@ const GeneralSettings: FC = () => {
             <SettingRow className="gap-3">
               <SettingRowTitle>{t('settings.developer.client_id')}</SettingRowTitle>
               <div className="flex min-w-0 items-center gap-2">
-                <span className="select-text break-all text-right font-mono text-foreground-tertiary text-xs">
+                <span className="text-right font-mono text-xs break-all text-foreground-tertiary select-text">
                   {clientId}
                 </span>
                 <CopyButton textToCopy={clientId} successFeedback="icon" />

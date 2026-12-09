@@ -438,3 +438,109 @@ describe('response processing diagnostics', () => {
     expect(serialized).toMatchObject({ message: generic, cause: null })
   })
 })
+
+describe('interrupted response transport', () => {
+  it.each(['INCOMPLETE_CHUNKED_ENCODING', 'CONNECTION_CLOSED', 'CONNECTION_RESET', 'EMPTY_RESPONSE'])(
+    'preserves net::ERR_%s as a network failure without exposing provider payloads',
+    (code) => {
+      const error = new APICallError({
+        message: 'Failed to process successful response',
+        statusCode: 200,
+        url: 'https://provider.invalid/private',
+        requestBodyValues: { prompt: 'PRIVATE_PAYLOAD' },
+        cause: new Error(`net::ERR_${code}`)
+      })
+      const result = serializeNestedProviderError(error)
+      expect(result).toMatchObject({
+        providerErrorCategory: 'network',
+        message: 'Connection interrupted while receiving the response. Retry the turn.',
+        cause: null
+      })
+      expect(JSON.stringify(result)).not.toContain('PRIVATE_PAYLOAD')
+    }
+  )
+
+  it('recognizes an Undici socket closure inside a terminated body reader', () => {
+    const cause = new TypeError('terminated', {
+      cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' })
+    })
+    const result = serializeNestedProviderError(
+      new APICallError({
+        message: 'Failed to process successful response',
+        statusCode: 200,
+        url: 'https://provider.invalid',
+        requestBodyValues: {},
+        cause
+      })
+    )
+    expect(result).toMatchObject({ providerErrorCategory: 'network' })
+  })
+})
+
+describe('status-prefixed provider JSON messages (#25526)', () => {
+  it.each([
+    'API Error: 400 {"code":"11-128","message":"Illegal API invocation from an unapproved channel"}',
+    'API Error: 400 {"code":"11-128","message":"Illegal API invocation from an unapproved channel","type":"error","error":{"code":"11-128","type":"invalid_request_error","message":"Illegal API invocation from an unapproved channel"}}',
+    '400: {"code":"11-128","message":"Illegal API invocation from an unapproved channel"}'
+  ])('extracts the upstream message from %s', (message) => {
+    expect(getSafeProviderErrorMessage({ message })).toBe('Illegal API invocation from an unapproved channel')
+  })
+
+  it('keeps plain status-prefixed text intact and drops container-only payloads without leaking fields', () => {
+    expect(getSafeProviderErrorMessage({ message: 'API Error: 400 Provider returned error' })).toBe(
+      'API Error: 400 Provider returned error'
+    )
+    expect(
+      getSafeProviderErrorMessage({
+        message: 'API Error: 400 {"prompt":"private user prompt","trace":"internal trace"}'
+      })
+    ).toBe('')
+    expect(
+      getSafeProviderErrorMessage({
+        message: 'API Error: 400 {"error":{"message":"{\\"prompt\\":\\"private\\"}"}}'
+      })
+    ).toBe('')
+  })
+})
+
+describe('compaction summarization 400 issues diagnostics (#26256)', () => {
+  const issues = [{ code: 'custom', message: 'String must not contain null bytes', path: ['messages', 1, 'content'] }]
+  const error = { type: 'invalid_request_error' }
+
+  it.each([
+    ['Compaction failed: Summarization failed: 400', { error: { ...error, issues } }],
+    [
+      'Compaction failed: Summarization failed: 400:',
+      { error: { ...error, message: 'Bad Request', code: 'bad_request', issues } }
+    ],
+    ['Summarization failed: 400:', { error: { ...error, message: 'Bad Request', issues } }],
+    ['Compaction failed: Summarization failed: 400', { error, issues }]
+  ])('extracts the field and reason from %s %j', (prefix, payload) => {
+    const message = prefix + ' ' + JSON.stringify(payload)
+    expect(getSafeProviderErrorMessage({ message })).toBe('messages.1.content: String must not contain null bytes')
+  })
+
+  it('redacts secrets in issue messages and across the joined path and message', () => {
+    const message = (path: string[], issueMessage: string) =>
+      'Compaction failed: Summarization failed: 400: ' +
+      JSON.stringify({
+        error: { ...error, message: 'Bad Request', issues: [{ code: 'custom', path, message: issueMessage }] }
+      })
+    const joined = getSafeProviderErrorMessage({ message: message(['api_key'], 'PRIVATE_SENTINEL') })
+    expect(joined).toBe('api_key: "<redacted>"')
+    expect(joined).not.toContain('PRIVATE_SENTINEL')
+    const bearer = getSafeProviderErrorMessage({ message: message(['messages'], 'Invalid Bearer secret-token') })
+    expect(bearer).toContain('<redacted>')
+    expect(bearer).not.toContain('secret-token')
+
+    const container = getSafeProviderErrorMessage({
+      message:
+        'Compaction failed: Summarization failed: 400: ' +
+        JSON.stringify({ error: { ...error, issues: [{ message: '{"prompt":"private"}' }] } })
+    })
+    expect(container).toBe('')
+    expect(container).not.toContain('private')
+    const plainText = 'Compaction failed: Summarization failed: 400 Bad Request'
+    expect(getSafeProviderErrorMessage({ message: plainText })).toBe(plainText)
+  })
+})

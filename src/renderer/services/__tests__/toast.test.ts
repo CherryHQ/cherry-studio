@@ -48,7 +48,7 @@ required service tier.`
     )
 
     expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
-      title: enUS['models.detail.quota_exhausted'],
+      title: enUS['models.detail.quota_insufficient_for_request'],
       details: planText,
       action: undefined
     })
@@ -66,4 +66,26 @@ it('keeps Cloud rate limits retryable even when their text mentions quota', asyn
   expect(shown.action?.label).toBe(enUS['toast.error.retry'])
   await shown.action!.onClick()
   expect(retry).toHaveBeenCalledOnce()
+})
+
+describe('DSH runtime startup toasts', () => {
+  it('renders the runtime-startup guidance and a retry action when the caller supplies one', () => {
+    const bareKey = toast.errorFromException({
+      name: 'Error',
+      message: 'DeepSeek Harness Web UI is unavailable'
+    })
+    const withRetryKey = toast.errorFromException(
+      { name: 'Error', message: 'DeepSeek Harness startup timed out' },
+      { actions: { retry: () => undefined } }
+    )
+    const { toasts } = toast.getToastQueue()
+    expect(toasts.find((item) => item.key === bareKey)).toMatchObject({
+      title: enUS['error.diagnosis.dsh'],
+      action: undefined
+    })
+    expect(toasts.find((item) => item.key === withRetryKey)).toMatchObject({
+      title: enUS['error.diagnosis.dsh'],
+      action: { label: enUS['toast.error.retry'], onClick: expect.any(Function) }
+    })
+  })
 })

@@ -27,10 +27,18 @@ import type { ImageContent } from '@modelcontextprotocol/server'
 import { McpServer } from '@modelcontextprotocol/server'
 
 import { application } from '@application'
+import { genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 import { loggerService } from '@logger'
+import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import { type CherryDocumentContext, registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
 import { buildGenerateImageToolSchema, type GenerateImageToolInput } from '@main/ai/tools/generateImageTool'
+import {
+  describeGenUiIssues,
+  GEN_UI_RENDERED_NOTE,
+  GEN_UI_TOOL_DESCRIPTION,
+  GEN_UI_TOOL_NAME
+} from '@main/ai/tools/genUi'
 import {
   GENERATE_IMAGE_DESCRIPTION,
   generateImageFromPrompt,
@@ -59,8 +67,14 @@ import {
 import { type AutonomyToolsContext, registerAutonomyTools } from './cherryAutonomyTools'
 import { registerCliTools } from './cherryCliTools'
 import { type KnowledgeToolsContext, registerKnowledgeTools } from './cherryKnowledgeTools'
+import { recordReportedArtifacts, type ReportArtifactsContext } from './cherryReportArtifacts'
 
-export type CherryToolsOptions = AutonomyToolsContext & KnowledgeToolsContext & CherryDocumentContext
+export type CherryToolsOptions = AutonomyToolsContext &
+  KnowledgeToolsContext &
+  CherryDocumentContext & {
+    /** Offer `render_ui`; see `resolveAgentMcpToolExposure`. */
+    genUiEnabled?: boolean
+  }
 
 const logger = loggerService.withContext('McpServer:CherryBuiltinTools')
 
@@ -86,7 +100,7 @@ async function readGeneratedImages(files: { id: string }[], signal: AbortSignal)
   return blocks
 }
 
-function registerBuiltinTools(server: McpServer): void {
+function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext): void {
   server.registerTool(
     WEB_SEARCH_TOOL_NAME,
     { description: WEB_SEARCH_DESCRIPTION, inputSchema: webSearchInputSchema },
@@ -97,12 +111,15 @@ function registerBuiltinTools(server: McpServer): void {
     { description: WEB_FETCH_DESCRIPTION, inputSchema: webFetchInputSchema },
     async ({ urls }, ctx) => modelOutputToMcpResult(webLookupModelOutput(await fetchWeb(urls, ctx.mcpReq.signal)))
   )
-  // Pure declaration tool: the model reports its final deliverable file(s). The value lives in the
-  // tool *input* — a data contract for a renderer artifacts card; the handler only confirms.
+  // The model reports its final deliverable file(s). The tool *input* feeds the renderer artifacts
+  // card; the handler indexes them for the Agent's Outputs and confirms.
   server.registerTool(
     REPORT_ARTIFACTS_TOOL_NAME,
     { description: REPORT_ARTIFACTS_DESCRIPTION, inputSchema: reportArtifactsInputSchema },
-    async ({ artifacts }) => ({ content: [{ type: 'text', text: `Recorded ${artifacts.length} artifact(s).` }] })
+    ({ artifacts }) => {
+      recordReportedArtifacts(context, { artifacts })
+      return { content: [{ type: 'text', text: `Recorded ${artifacts.length} artifact(s).` }] }
+    }
   )
 
   const configuredModel = resolveConfiguredPaintingModel()
@@ -120,9 +137,26 @@ function registerBuiltinTools(server: McpServer): void {
   )
 }
 
+function registerGenUiTool(server: McpServer): void {
+  server.registerTool(
+    GEN_UI_TOOL_NAME,
+    {
+      description: GEN_UI_TOOL_DESCRIPTION,
+      inputSchema: genUiInputSchema,
+      // A model seldom calls a tool unasked when it must search for it first, so this one stays out of tool search.
+      _meta: { [MCP_ALWAYS_LOAD_META_KEY]: true }
+    },
+    (input) => {
+      const issues = describeGenUiIssues(input)
+      return { content: [{ type: 'text', text: issues ?? GEN_UI_RENDERED_NOTE }], isError: issues !== undefined }
+    }
+  )
+}
+
 export function createCherryToolsServer(options: CherryToolsOptions): McpServer {
   const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-  registerBuiltinTools(server)
+  registerBuiltinTools(server, options)
+  if (options.genUiEnabled) registerGenUiTool(server)
   registerKnowledgeTools(server, options)
   registerAutonomyTools(server, options)
   registerCliTools(server)

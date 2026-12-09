@@ -1,4 +1,5 @@
 // Primitive Components
+export { Progress } from './primitives/progress'
 export { KeyboardLayerProvider, type KeyboardLayerProps } from './primitives/keyboard-layer'
 export { BarVisualizer, type BarVisualizerProps, type BarVisualizerState } from './primitives/bar-visualizer'
 export { Avatar, AvatarBadge, AvatarFallback, AvatarGroup, AvatarGroupCount, AvatarImage } from './primitives/avatar'
@@ -8,8 +9,13 @@ export { default as CustomTag, type CustomTagProps } from './primitives/custom-t
 export { Divider, type DividerProps } from './primitives/divider'
 export { default as DividerWithText } from './primitives/divider-with-text'
 export { default as EmojiIcon } from './primitives/emoji-icon'
-export type { CustomFallbackProps, ErrorBoundaryCustomizedProps } from './primitives/error-boundary'
-export { ErrorBoundary } from './primitives/error-boundary'
+export type {
+  ErrorBoundaryProps,
+  ErrorDetailsProps,
+  ErrorFallbackProps,
+  FallbackProps
+} from './primitives/error-boundary'
+export { ErrorBoundary, ErrorDetails, ErrorFallback } from './primitives/error-boundary'
 export { default as IndicatorLight } from './primitives/indicator-light'
 export {
   DialogPortalContainerProvider,
@@ -47,12 +53,7 @@ export {
 } from './composites/date-time-picker'
 export { default as Ellipsis } from './composites/ellipsis'
 export { default as EmojiAvatar } from './composites/emoji-avatar'
-export {
-  EmptyState,
-  type EmptyStateIllustration,
-  type EmptyStatePreset,
-  type EmptyStateProps
-} from './composites/empty-state'
+export { EmptyState, type EmptyStateIllustration, type EmptyStateProps } from './composites/empty-state'
 export {
   type EntityItemBase,
   EntitySelector,
@@ -148,7 +149,9 @@ export {
   type SelectItem as CompositeInputSelectItem
 } from './composites/composite-input'
 export {
-  BlurCancelPointerSensor,
+  BUTTON_HANDLE_DRAG_SENSORS,
+  DragDropRoot,
+  type DragDropRootProps,
   Sortable,
   type SortableAccessibility,
   type SortableDragHandleProps,
@@ -183,10 +186,12 @@ export * from './primitives/checkbox'
 export * from './primitives/combobox'
 export * from './primitives/command'
 export * from './primitives/context-menu'
+export * from './primitives/control-row'
 export * from './primitives/dialog'
 export * from './primitives/drawer'
 export * from './primitives/dropdown-menu'
 export * from './primitives/field'
+export * from './primitives/floating-surface'
 export * from './primitives/hover-card'
 export * from './primitives/input'
 export * from './primitives/input-group'
@@ -209,4 +214,5 @@ export * from './primitives/table'
 export * from './primitives/tabs'
 export * as Textarea from './primitives/textarea'
 export * from './primitives/toast'
+export * from './primitives/toggle-group'
 export * from './primitives/tree-select'
