@@ -271,7 +271,7 @@ describe('useAgentMessageListProviderValue', () => {
         topic,
         messages: [run, steer],
         partsByMessageId: { run: run.parts, steer: steer.parts },
-        historyActions: { run: { fork: null, edit: 'busy' } },
+        historyActions: { run: { fork: null, edit: 'busy', delete: null } },
         isLoading: false,
         messageNavigation: 'none'
       })
@@ -468,7 +468,7 @@ describe('useAgentMessageListProviderValue', () => {
             messages: []
           } as unknown as Topic,
           messages: [],
-          historyActions: { 'selected-message': { fork: null, edit: 'invalid_target' } },
+          historyActions: { 'selected-message': { fork: null, edit: 'invalid_target', delete: null } },
           partsByMessageId: {},
           isLoading: false,
           messageNavigation: 'anchor'
@@ -1152,6 +1152,57 @@ describe('useAgentMessageListProviderValue', () => {
       const assistant = result.current.state.messages.find((message) => message.role === 'assistant')!
       expect(result.current.actions.canDeleteMessage?.(assistant)).toBe(true)
       expect(result.current.actions.deleteMessage).toBeDefined()
+    })
+
+    it('hides Delete for a natively bound reply in single and bulk flows while keeping fork available', () => {
+      cacheHookMocks.setSelectedMessageIds.mockImplementation((value) => {
+        cacheHookMocks.selectedMessageIds =
+          typeof value === 'function' ? value(cacheHookMocks.selectedMessageIds) : value
+      })
+      const lockedActions = {
+        'user-1': { fork: 'not_turn_boundary' as const, edit: null, delete: 'native_input_binding' as const },
+        'assistant-1': { fork: null, edit: 'invalid_target' as const, delete: 'native_input_binding' as const }
+      }
+      const { result, rerender } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages,
+          partsByMessageId: Object.fromEntries(messages.map((message) => [message.id, message.parts ?? []])),
+          historyActions: lockedActions,
+          isLoading: false,
+          messageNavigation: 'anchor',
+          deleteMessage: vi.fn()
+        })
+      )
+      const assistant = result.current.state.messages.find((message) => message.role === 'assistant')!
+      const user = result.current.state.messages.find((message) => message.role === 'user')!
+      expect(result.current.actions.canDeleteMessage?.(assistant)).toBe(false)
+      expect(result.current.actions.canDeleteMessage?.(user)).toBe(false)
+      act(() => result.current.actions.selectMessage?.('assistant-1', true))
+      rerender()
+      expect(result.current.actions.deleteSelectedMessages).toBeUndefined()
+      // Fork remains offered as the verified clean recovery path for natively bound runs.
+      expect(result.current.actions.forkSession).toBeDefined()
+    })
+
+    it('restores Delete when Main reports the bound reply as deletable', () => {
+      const deletableActions = {
+        'user-1': { fork: 'not_turn_boundary' as const, edit: null, delete: null },
+        'assistant-1': { fork: null, edit: 'invalid_target' as const, delete: null }
+      }
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages,
+          partsByMessageId: Object.fromEntries(messages.map((message) => [message.id, message.parts ?? []])),
+          historyActions: deletableActions,
+          isLoading: false,
+          messageNavigation: 'anchor',
+          deleteMessage: vi.fn()
+        })
+      )
+      const assistant = result.current.state.messages.find((message) => message.role === 'assistant')!
+      expect(result.current.actions.canDeleteMessage?.(assistant)).toBe(true)
     })
 
     it('offers selected delete for an assistant through the real capabilities and controller chain', () => {

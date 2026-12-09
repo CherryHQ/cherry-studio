@@ -66,6 +66,7 @@ import {
   toFtsMatchQuery
 } from '@main/utils/trigramFtsQuery'
 import { AgentSessionCostSnapshotSchema, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
+import { type AgentSessionDeleteFailureReason } from '@shared/ai/agentSessionDelete'
 import {
   AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES,
   type AgentSessionDeliveryEnvelope,
@@ -784,6 +785,164 @@ export class AgentSessionMessageService {
         .limit(1)
         .get()
     )
+  }
+
+  /**
+   * A native binding only blocks deletion while its context is still live. After a
+   * detached archive is marked reclaimable the native thread is gone, so the product
+   * row can be removed and stays out of the replacement's next reference prompt.
+   */
+  private isContextBoundTx(tx: DbOrTx, contextId: string): boolean {
+    const row = tx
+      .select({ status: agentSessionContextTable.status })
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.id, contextId))
+      .get()
+    if (!row) return false
+    return row.status !== 'reclaimable'
+  }
+
+  private boundContextStatusesTx(tx: DbOrTx, contextIds: readonly string[]): Map<string, string | undefined> {
+    const statuses = new Map<string, string | undefined>()
+    if (!contextIds.length) return statuses
+    const unique = [...new Set(contextIds)]
+    for (let index = 0; index < unique.length; index += SQLITE_INARRAY_CHUNK) {
+      const rows = tx
+        .select({ id: agentSessionContextTable.id, status: agentSessionContextTable.status })
+        .from(agentSessionContextTable)
+        .where(inArray(agentSessionContextTable.id, unique.slice(index, index + SQLITE_INARRAY_CHUNK)))
+        .all()
+      for (const row of rows) statuses.set(row.id, row.status)
+    }
+    for (const id of unique) if (!statuses.has(id)) statuses.set(id, undefined)
+    return statuses
+  }
+
+  /**
+   * Main's deletion eligibility for a batch of history rows. Mirrors
+   * `deleteSessionMessageTx` so the renderer never offers Delete for a row Main
+   * would reject with a native-input lock. Returns null when deletion is allowed.
+   */
+  readDeleteFailures(
+    sessionId: string,
+    messageIds: readonly string[]
+  ): Map<string, AgentSessionDeleteFailureReason | null> {
+    const result = new Map<string, AgentSessionDeleteFailureReason | null>()
+    if (!messageIds.length) return result
+    const db = application.get('DbService').getDb()
+    const uniqueIds = [...new Set(messageIds)]
+    const rows = new Map<
+      string,
+      { role: string; parentId: string | null; inputContextId: string | null; deliveryStatus: string | null }
+    >()
+    for (let index = 0; index < uniqueIds.length; index += SQLITE_INARRAY_CHUNK) {
+      const batch = db
+        .select({
+          id: sessionMessagesTable.id,
+          role: sessionMessagesTable.role,
+          parentId: sessionMessagesTable.parentId,
+          inputContextId: sessionMessagesTable.inputContextId,
+          deliveryStatus: sessionMessagesTable.deliveryStatus
+        })
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, sessionId),
+            inArray(sessionMessagesTable.id, uniqueIds.slice(index, index + SQLITE_INARRAY_CHUNK))
+          )
+        )
+        .all()
+      for (const row of batch) rows.set(row.id, row)
+    }
+    const parentIds = [
+      ...new Set(
+        [...rows.values()]
+          .filter((row) => row.role === 'assistant' && row.parentId)
+          .map((row) => row.parentId as string)
+      )
+    ]
+    const parents = new Map<string, { inputContextId: string | null; nativeSessionId: string | null }>()
+    for (let index = 0; index < parentIds.length; index += SQLITE_INARRAY_CHUNK) {
+      const batch = db
+        .select({
+          id: sessionMessagesTable.id,
+          inputContextId: sessionMessagesTable.inputContextId,
+          nativeSessionId: sql<string | null>`json_extract(${sessionMessagesTable.data}, '$.nativeSessionId')`
+        })
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, sessionId),
+            inArray(sessionMessagesTable.id, parentIds.slice(index, index + SQLITE_INARRAY_CHUNK))
+          )
+        )
+        .all()
+      for (const row of batch) parents.set(row.id, row)
+    }
+    const contextIds = [
+      ...[...rows.values()].map((row) => row.inputContextId),
+      ...[...parents.values()].map((row) => row.inputContextId)
+    ].filter((id): id is string => Boolean(id))
+    const statuses = this.boundContextStatusesTx(db, contextIds)
+    const pendingAnchors = new Set<string>()
+    const pending = db
+      .select({ anchor: sql<string | null>`json_extract(${sessionMessagesTable.data}, '$.deliveryReplyAnchor')` })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          inArray(sessionMessagesTable.deliveryStatus, [...AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES])
+        )
+      )
+      .all()
+    for (const row of pending) if (row.anchor) pendingAnchors.add(row.anchor)
+    for (const id of uniqueIds) {
+      const row = rows.get(id)
+      if (!row) {
+        result.set(id, null)
+        continue
+      }
+      if (row.role === 'root') {
+        result.set(id, 'conversation_root')
+        continue
+      }
+      if (
+        row.deliveryStatus &&
+        (AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES as readonly string[]).includes(row.deliveryStatus)
+      ) {
+        result.set(id, 'delivery_in_flight')
+        continue
+      }
+      if (
+        row.inputContextId &&
+        statuses.get(row.inputContextId) !== undefined &&
+        statuses.get(row.inputContextId) !== 'reclaimable'
+      ) {
+        result.set(id, 'native_input_binding')
+        continue
+      }
+      if (pendingAnchors.has(id)) {
+        result.set(id, 'native_input_binding')
+        continue
+      }
+      if (row.role === 'assistant' && row.parentId) {
+        const parent = parents.get(row.parentId)
+        if (parent?.nativeSessionId) {
+          result.set(id, 'native_input_binding')
+          continue
+        }
+        if (
+          parent?.inputContextId &&
+          statuses.get(parent.inputContextId) !== undefined &&
+          statuses.get(parent.inputContextId) !== 'reclaimable'
+        ) {
+          result.set(id, 'native_input_binding')
+          continue
+        }
+      }
+      result.set(id, null)
+    }
+    return result
   }
 
   /** Records the reply Main opened for each input; a regenerated reply replaces the previous one. */
@@ -2811,7 +2970,7 @@ export class AgentSessionMessageService {
       )
       .limit(1)
       .get()
-    if (existing?.inputContextId || ownsPendingReply) {
+    if ((existing?.inputContextId && this.isContextBoundTx(tx, existing.inputContextId)) || ownsPendingReply) {
       throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
     }
     // Agent recovery (#20174): deleting a settled assistant reply while its
@@ -2830,7 +2989,8 @@ export class AgentSessionMessageService {
         .from(sessionMessagesTable)
         .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, existing.parentId)))
         .get()
-      if (parent?.inputContextId || parent?.nativeSessionId) {
+      const parentBound = parent?.inputContextId ? this.isContextBoundTx(tx, parent.inputContextId) : false
+      if (parentBound || parent?.nativeSessionId) {
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
       }
     }

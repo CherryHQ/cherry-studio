@@ -75,8 +75,11 @@ const workBuddyReminder =
 // Agent recovery (#20174): user AND assistant rows are deletable so a single
 // poisoned tool result can be removed and the session retried. System/setup
 // rows stay protected, as do timeline marker/interrupted placeholders which
-// have no durable message of their own.
-const canDeleteMessage = (message: MessageListItem): boolean => {
+// have no durable message of their own. Main owns the final eligibility: a
+// natively bound row (Pi Durable/Claude Code input binding) must stay until
+// fork-from-before provides a verified clean checkpoint, so the renderer hides
+// Delete unless historyActions.delete is explicitly null.
+const canDeleteMessageByRole = (message: MessageListItem): boolean => {
   if (message.presentation === 'marker' || message.presentation === 'interrupted') return false
   return message.role === 'user' || message.role === 'assistant'
 }
@@ -319,6 +322,19 @@ export function useAgentMessageListProviderValue({
     if (!deleteMessage) return undefined
     return (id, options) => deleteMessage(sourceIds.get(id) ?? id, options)
   }, [deleteMessage, sourceIds])
+  // Gate the role check with Main's deletion eligibility so a natively bound
+  // Pi Durable/Claude Code reply never offers Delete in single or bulk flows.
+  // When historyActions is absent (tests without Main data) fall back to the
+  // role check; when present, require an explicit null.
+  const canDeleteAgentMessage = useCallback<MessageListActions['canDeleteMessage']>(
+    (message) => {
+      if (!canDeleteMessageByRole(message)) return false
+      if (!historyActions) return true
+      const sourceId = message.sourceMessageId ?? message.id
+      return historyActions[sourceId]?.delete === null
+    },
+    [historyActions]
+  )
   const partialSegments = useMemo(
     () => new Set(timeline.rows.filter((row) => row.isRunBoundary === false).map((row) => row.id)),
     [timeline.rows]
@@ -411,7 +427,7 @@ export function useAgentMessageListProviderValue({
     partsByMessageId: timeline.parts,
     streamingLayers: displayStreamingLayers,
     deleteMessage: deleteAgentMessage,
-    canDeleteMessage,
+    canDeleteMessage: canDeleteAgentMessage,
     diagnosticReport,
     getDoctorSubject,
     selectAllPagination
@@ -681,7 +697,7 @@ export function useAgentMessageListProviderValue({
       loadOlder,
       bindRuntime,
       deleteMessage: normalInteractionsEnabled ? deleteAgentMessage : undefined,
-      canDeleteMessage,
+      canDeleteMessage: canDeleteAgentMessage,
       ...exportActions,
       ...errorActions,
       renderLocalAgentUpgrade:
@@ -734,6 +750,7 @@ export function useAgentMessageListProviderValue({
       bindMessageGroupRuntime,
       bindMessageRuntime,
       deleteAgentMessage,
+      canDeleteAgentMessage,
       errorActions,
       navigateErrorTarget,
       providerErrorSettingsPath,

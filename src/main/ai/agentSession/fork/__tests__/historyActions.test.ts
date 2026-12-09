@@ -104,7 +104,7 @@ it('offers native-backed boundaries and lets edit preparation use a predecessor 
       sessionId,
       page.items.map((row) => row.id)
     ).get(next.id)
-  ).toEqual({ fork: 'not_turn_boundary', edit: null })
+  ).toEqual({ fork: 'not_turn_boundary', edit: null, delete: null })
   const rows = messages.listSessionMessages(sessionId).items
   const actions = readHistoryActions(
     sessionId,
