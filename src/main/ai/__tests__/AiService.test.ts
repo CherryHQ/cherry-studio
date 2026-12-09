@@ -4183,4 +4183,40 @@ describe('AiService.listModels', () => {
     mockListModelsFromProvider.mockRejectedValue(new Error('Unauthorized'))
     await expect(service.listModels({ providerId: 'ppio', throwOnError: true })).rejects.toThrow('Unauthorized')
   })
+
+  it('aborts all in-flight one-shot requests when the service stops', async () => {
+    const service = createService()
+    const observedSignals: AbortSignal[] = []
+    const generateSpy = vi.spyOn(service, 'generateText').mockImplementation(
+      (req) =>
+        new Promise((_resolve, reject) => {
+          const signal = req.requestOptions?.signal
+          if (signal) {
+            observedSignals.push(signal)
+            signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+          }
+        })
+    )
+
+    const p1 = service.runTextRequest('req-1', {
+      uniqueModelId: 'openai::gpt-4o',
+      conversation: { id: 'shutdown-test' },
+      prompt: 'hi'
+    })
+    const p2 = service.runTextRequest('req-2', {
+      uniqueModelId: 'openai::gpt-4o',
+      conversation: { id: 'shutdown-test' },
+      prompt: 'hi'
+    })
+
+    expect(generateSpy).toHaveBeenCalledTimes(2)
+    expect(observedSignals).toHaveLength(2)
+    expect(observedSignals.every((s) => !s.aborted)).toBe(true)
+
+    await service._doStop()
+
+    expect(observedSignals.every((s) => s.aborted)).toBe(true)
+    await expect(p1).rejects.toThrow('aborted')
+    await expect(p2).rejects.toThrow('aborted')
+  })
 })
