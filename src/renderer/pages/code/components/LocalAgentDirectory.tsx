@@ -1,11 +1,10 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import {
+  ArrowUpRight,
   CheckCircle2,
   CircleAlert,
   Download,
-  ExternalLink,
   GripVertical,
-  Info,
   Loader2,
   MessageSquare,
   MoreVertical,
@@ -437,7 +436,9 @@ export function LocalAgentDirectory({
                         : sdk
                           ? t('settings.dependencies.source.bundled')
                           : detection?.path
-                            ? t('local_agents.detected')
+                            ? detection.source === 'bundled'
+                              ? t('settings.dependencies.source.bundled')
+                              : t('local_agents.detected')
                             : confirmed.has(e.id)
                               ? t('local_agents.not_installed')
                               : t('settings.provider.not_checked')
@@ -666,7 +667,12 @@ export function LocalAgentDetails({
     refreshError: modelsRefreshError,
     refresh: refreshModels,
     clearFresh: clearFreshCatalog
-  } = useLocalAgentModelCatalog(preset?.id ?? agent?.id ?? 'custom-new', initial, !modelList && available, agent)
+  } = useLocalAgentModelCatalog(
+    preset?.id ?? agent?.id ?? 'custom-new',
+    initial,
+    !modelList && available && initial.enabled,
+    agent
+  )
   const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [])
   const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath)
   const currentVersion = valid(version?.current)
@@ -1158,7 +1164,7 @@ export function LocalAgentDetails({
                   />
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex max-w-full flex-wrap items-center gap-1.5">
                 {cliConfigEntry}
                 <Tooltip content={t('common.advanced_settings')} asChild>
                   <Button
@@ -1171,6 +1177,16 @@ export function LocalAgentDetails({
                     <Settings2 className="lucide-custom size-3.5 text-muted-foreground" />
                   </Button>
                 </Tooltip>
+                <Button
+                  asChild
+                  variant="link"
+                  size="sm"
+                  className="px-1 text-muted-foreground hover:text-foreground focus-visible:text-foreground">
+                  <a href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL} target="_blank" rel="noreferrer">
+                    {t('settings.about.feedback.button')}
+                    <ArrowUpRight className="size-3" aria-hidden />
+                  </a>
+                </Button>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -1266,7 +1282,9 @@ export function LocalAgentDetails({
                                 : sdk
                                   ? t('settings.dependencies.source.bundled')
                                   : detection?.path
-                                    ? t('local_agents.detected')
+                                    ? detection.source === 'bundled'
+                                      ? t('settings.dependencies.source.bundled')
+                                      : t('local_agents.detected')
                                     : incompatiblePath
                                       ? t('local_agents.incompatible')
                                       : installationUnknown
@@ -1315,6 +1333,7 @@ export function LocalAgentDetails({
                           authenticationError={modelsRefreshError ?? (freshCatalog ? undefined : result.message)}
                           onRefresh={refreshModels}
                           available={available}
+                          autoProbe={initial.enabled}
                           disabled={busy || archived}
                           helpUrl={preset?.helpUrl}
                           onConfigureCredentials={preset?.credentialEnvironment?.length ? openEditor : undefined}
@@ -1416,22 +1435,6 @@ export function LocalAgentDetails({
                   </Button>
                 ) : null}
               </div>
-            </div>
-            <div
-              role="note"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-              <div className="flex min-w-0 items-center gap-2">
-                <Info className="lucide-custom size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="min-w-0">{t('local_agents.beta_banner')}</span>
-              </div>
-              <a
-                href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline">
-                {t('local_agents.beta_banner_link')}
-                <ExternalLink className="lucide-custom size-3" aria-hidden />
-              </a>
             </div>
             {!editing && feedback}
             {modelList ? (

@@ -447,7 +447,7 @@ describe('local protocol processes', () => {
     }
   })
 
-  it.each(['normal', 'embedded-files'])('sends image bytes and native file content in order (%s)', async (scenario) => {
+  it.each(['normal', 'embedded-files'])('sends image bytes and local file paths in order (%s)', async (scenario) => {
     const { connection } = create('acp', scenario)
     await connection.start(cwd)
     const file = path.join(cwd, '说明 #1.txt')
@@ -462,21 +462,12 @@ describe('local protocol processes', () => {
     const wire = await readWire()
     const prompt = wire.find((message) => message.method === 'session/prompt').params.prompt
     expect(prompt).toEqual([
-      { type: 'text', text: 'Read both attachments' },
+      {
+        type: 'text',
+        text: `Read both attachments\n\nAttached files (read them with your tools using these absolute paths):\n- "说明 #1.txt": ${file}`
+      },
       // Main pads images below the minimum edge, so the wire carries a re-encoded PNG.
-      expect.objectContaining({ type: 'image', mimeType: 'image/png' }),
-      scenario === 'embedded-files'
-        ? {
-            type: 'resource',
-            resource: { uri: pathToFileURL(file).href, mimeType: 'text/plain', text: '附件内容：测试' }
-          }
-        : {
-            type: 'resource_link',
-            uri: pathToFileURL(file).href,
-            mimeType: 'text/plain',
-            name: '说明 #1.txt',
-            size: Buffer.byteLength('附件内容：测试')
-          }
+      expect.objectContaining({ type: 'image', mimeType: 'image/png' })
     ])
   })
 
@@ -485,6 +476,7 @@ describe('local protocol processes', () => {
     await connection.start(cwd)
     expect(connection.localSessionInfo).toMatchObject({ audio: true })
     managedFiles.read.mockResolvedValue({ content: 'YXVkaW8=', mime: 'audio/wav' })
+    managedFiles.getPhysicalPath.mockReturnValue(undefined)
     const part = {
       type: 'file',
       mediaType: 'audio/wav',
@@ -503,22 +495,24 @@ describe('local protocol processes', () => {
   })
 
   it.each(['normal', 'audio'])(
-    'rejects unsupported or unreadable audio before sending a prompt (%s)',
+    'rejects unsupported inline audio or unreadable audio before sending a prompt (%s)',
     async (scenario) => {
       const { connection } = create('acp', scenario)
       await connection.start(cwd)
+      const part =
+        scenario === 'normal'
+          ? { type: 'file', mediaType: 'audio/wav', filename: 'inline.wav', url: 'data:audio/wav;base64,YXVkaW8=' }
+          : {
+              type: 'file',
+              mediaType: 'audio/wav',
+              filename: 'missing.wav',
+              url: pathToFileURL(path.join(cwd, 'missing-acp-audio.wav')).href
+            }
       await expect(
         connection.send({
           message: {
             data: {
-              parts: [
-                {
-                  type: 'file',
-                  mediaType: 'audio/wav',
-                  filename: 'missing.wav',
-                  url: pathToFileURL(path.join(cwd, 'missing-acp-audio.wav')).href
-                }
-              ]
+              parts: [part]
             }
           }
         } as AgentRuntimeUserInput)
@@ -526,6 +520,31 @@ describe('local protocol processes', () => {
       expect(await readFile(path.join(cwd, 'wire.jsonl'), 'utf8')).not.toContain('session/prompt')
     }
   )
+
+  it('degrades existing local audio to a path when audio input is unsupported', async () => {
+    const { connection } = create('acp', 'normal')
+    await connection.start(cwd)
+    const audioFile = path.join(cwd, 'clip.wav')
+    await writeFile(audioFile, 'audio')
+    await connection.send({
+      message: {
+        ...input.message,
+        data: {
+          parts: [
+            { type: 'text', text: 'Inspect clip' },
+            { type: 'file', mediaType: 'audio/wav', filename: 'clip.wav', url: pathToFileURL(audioFile).href }
+          ]
+        }
+      }
+    })
+    const wire = await readWire()
+    expect(wire.find(({ method }) => method === 'session/prompt').params.prompt).toEqual([
+      {
+        type: 'text',
+        text: `Inspect clip\n\nAttached files (read them with your tools using these absolute paths):\n- "clip.wav": ${audioFile}`
+      }
+    ])
+  })
 
   it.each([undefined, 'native-session'])(
     'keeps notices out of message content and isolates sessions (%s)',
@@ -547,11 +566,8 @@ describe('local protocol processes', () => {
     const { connection } = create('acp', 'embedded-files')
     await connection.start(cwd)
     const file = path.join(cwd, 'managed.json')
+    await writeFile(file, 'managed attachment content')
     managedFiles.getPhysicalPath.mockReturnValue(file)
-    managedFiles.read.mockResolvedValue({
-      content: Buffer.from('managed attachment content').toString('base64'),
-      mime: 'application/json'
-    })
     await connection.send({
       ...input,
       message: {
@@ -572,30 +588,29 @@ describe('local protocol processes', () => {
     const wire = await readWire()
     expect(wire.find((message) => message.method === 'session/prompt').params.prompt).toEqual([
       {
-        type: 'resource',
-        resource: { uri: pathToFileURL(file).href, mimeType: 'application/json', text: 'managed attachment content' }
+        type: 'text',
+        text: `Attached files (read them with your tools using these absolute paths):\n- "note": ${file}`
       }
     ])
   })
 
-  it('embeds binary documents and GBK text without corrupting their bytes, and keeps empty text', async () => {
+  it('delivers binary documents and non-UTF-8 files by local path even when embeddedContext is enabled', async () => {
     const { connection } = create('acp', 'embedded-files')
     await connection.start(cwd)
-    const bytes = Buffer.from([0, 255, 128, 37, 80, 68, 70])
-    const gbk = Buffer.from('c4e3bac3', 'hex').toString('base64')
+    const pdf = path.join(cwd, 'report.pdf')
+    const empty = path.join(cwd, 'empty.txt')
+    const gbk = path.join(cwd, 'gbk.txt')
+    await writeFile(pdf, Buffer.from([0, 255, 128, 37, 80, 68, 70]))
+    await writeFile(empty, '')
+    await writeFile(gbk, Buffer.from('c4e3bac3', 'hex'))
     await connection.send({
       message: {
         ...input.message,
         data: {
           parts: [
-            {
-              type: 'file',
-              mediaType: 'application/pdf',
-              url: `data:application/pdf;base64,${bytes.toString('base64')}`,
-              filename: 'report.pdf'
-            },
-            { type: 'file', mediaType: 'text/plain', url: 'data:text/plain;base64,', filename: 'empty.txt' },
-            { type: 'file', mediaType: 'text/plain', url: `data:text/plain;base64,${gbk}`, filename: 'gbk.txt' }
+            { type: 'file', mediaType: 'application/pdf', url: pathToFileURL(pdf).href, filename: 'report.pdf' },
+            { type: 'file', mediaType: 'text/plain', url: pathToFileURL(empty).href, filename: 'empty.txt' },
+            { type: 'file', mediaType: 'text/plain', url: pathToFileURL(gbk).href, filename: 'gbk.txt' }
           ]
         }
       }
@@ -603,11 +618,13 @@ describe('local protocol processes', () => {
     const wire = await readWire()
     expect(wire.find((message) => message.method === 'session/prompt').params.prompt).toEqual([
       {
-        type: 'resource',
-        resource: { uri: 'urn:cherry:attachment:0', mimeType: 'application/pdf', blob: bytes.toString('base64') }
-      },
-      { type: 'resource', resource: { uri: 'urn:cherry:attachment:1', mimeType: 'text/plain', text: '' } },
-      { type: 'resource', resource: { uri: 'urn:cherry:attachment:2', mimeType: 'text/plain', blob: gbk } }
+        type: 'text',
+        text:
+          `Attached files (read them with your tools using these absolute paths):\n` +
+          `- "report.pdf": ${pdf}\n` +
+          `- "empty.txt": ${empty}\n` +
+          `- "gbk.txt": ${gbk}`
+      }
     ])
   })
 
@@ -1880,7 +1897,10 @@ describe('local protocol processes', () => {
   })
 
   it.each(['acp', 'codex'] as const)('%s denies outstanding approvals on close', async (protocol) => {
-    const { connection, events, drained } = create(protocol, 'permission')
+    const { connection, events, drained } = create(
+      protocol,
+      protocol === 'acp' ? 'slow-permission-close' : 'permission'
+    )
     await connection.start(cwd)
     const sending = connection.send(input)
     await vi.waitFor(() => expect(events.some((event) => event.type === 'tool-approval-request')).toBe(true))

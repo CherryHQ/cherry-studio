@@ -2809,15 +2809,20 @@ export default function ComposerSurfaceRuntime({
       <div
         data-composer-compact-row={isCompact ? '' : undefined}
         className={cn(
-          isCompact ? 'flex items-center gap-1 px-2 py-1' : leadingContent ? 'flex items-start' : 'contents',
+          isCompact
+            ? 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 px-2 py-1'
+            : leadingContent
+              ? 'flex items-start'
+              : 'contents',
+          isCompact && (unifiedPanelControl.available || leadingContent) && 'grid-cols-[auto_minmax(0,1fr)_auto]',
           isCompact && minimalHome && 'gap-1.5 py-1.5'
         )}>
-        {isCompact && quickPanelEnabled && (
-          <div className="w-7.5 shrink-0">
-            <ComposerToolMenu inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} />
+        {((isCompact && unifiedPanelControl.available) || leadingContent) && (
+          <div className="flex shrink-0 items-center gap-1">
+            {isCompact && <ComposerToolMenu inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} />}
+            {leadingContent && <div className="flex items-center gap-1 pt-1.5 pl-3.5">{leadingContent}</div>}
           </div>
         )}
-        {leadingContent ? <div className="shrink-0 pt-1.5 pl-3.5">{leadingContent}</div> : null}
         <div
           ref={frameRef}
           data-ui="part:composer-input"

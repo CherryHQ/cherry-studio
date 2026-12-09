@@ -488,7 +488,7 @@ function UsageSettings() {
       <UsageResponsiveShell>
         <div id="setting-usage-overview" className="scroll-mt-6">
           <SettingsPageHeader
-            className="mb-0"
+            className="mb-0 pl-0"
             title={t('settings.usage.overview.title')}
             description={t('settings.usage.summary', {
               window: t(WINDOW_LABEL_KEYS[windowKey]),

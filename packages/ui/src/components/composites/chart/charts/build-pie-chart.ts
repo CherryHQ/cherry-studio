@@ -9,13 +9,16 @@ import { toOptionObject } from './build-cartesian-option'
 
 registerEchartsModules([EchartsPieChart, LegendComponent, TimelineComponent, TooltipComponent])
 
-function buildSeries(data: PieChartDatum[], hasLegend: boolean, hasTimeline: boolean, theme: ChartTheme) {
+function buildSeries(data: PieChartDatum[], hasTimeline: boolean, theme: ChartTheme) {
   return {
     id: 'distribution',
     type: 'pie' as const,
-    radius: hasLegend ? (hasTimeline ? ['32%', '56%'] : ['38%', '64%']) : ['48%', '72%'],
-    center: hasTimeline ? ['50%', '37%'] : hasLegend ? ['50%', '43%'] : ['50%', '50%'],
+    radius: hasTimeline ? ['32%', '56%'] : ['38%', '64%'],
+    center: hasTimeline ? ['50%', '37%'] : ['50%', '43%'],
     stillShowZeroSum: false,
+    // ECharts draws a placeholder gray ring when the legend filters out every
+    // category; the Chart component renders an explicit empty state instead.
+    showEmptyCircle: false,
     avoidLabelOverlap: true,
     label: { show: false },
     emphasis: { scale: true, scaleSize: 6 },
@@ -93,24 +96,25 @@ export function buildPieChart(
         ...toOptionObject(tooltip.textStyle)
       }
     },
-    legend: legend
-      ? {
-          type: 'scroll',
-          left: 'center',
-          bottom: hasTimeline ? 46 : 0,
-          icon: 'circle',
-          itemWidth: 8,
-          itemHeight: 8,
-          itemGap: 16,
-          formatter: legend.formatter,
-          textStyle: { color: theme.mutedForeground },
-          pageIconColor: theme.mutedForeground,
-          pageIconInactiveColor: theme.border,
-          pageTextStyle: { color: theme.foregroundTertiary }
-        }
-      : undefined,
+    // Pie charts hide sector labels and lack axes, so they always render a category legend.
+    legend: {
+      type: 'scroll',
+      left: 'center',
+      bottom: hasTimeline ? 46 : 0,
+      icon: 'circle',
+      itemWidth: 8,
+      itemHeight: 8,
+      itemGap: 16,
+      formatter: legend?.formatter,
+      // Long category names wrap instead of being clipped when the scroll
+      // legend paginates (#26923, #26900).
+      textStyle: { color: theme.mutedForeground, width: 240, overflow: 'break' },
+      pageIconColor: theme.mutedForeground,
+      pageIconInactiveColor: theme.border,
+      pageTextStyle: { color: theme.foregroundTertiary }
+    },
     timeline,
-    series: [buildSeries(props.data, Boolean(legend), hasTimeline, theme)]
+    series: [buildSeries(props.data, hasTimeline, theme)]
   }
 
   if (!hasTimeline) return baseOption

@@ -1,7 +1,7 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, QrCode, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, QrCode, RefreshCw, Unlink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { FC } from 'react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -9,12 +9,10 @@ import { directEndpointUrl } from '@cherrystudio/remote-protocol'
 import type { PairingQr, RemoteCapability } from '@cherrystudio/remote-protocol'
 import {
   Alert,
-  Accordion,
-  AccordionItem,
-  AccordionTrigger,
-  AccordionContent,
   Button,
   Checkbox,
+  ConfirmDialog,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -23,6 +21,7 @@ import {
   DialogTrigger,
   Field,
   FieldLabel,
+  SegmentedControl,
   Select,
   SelectContent,
   SelectGroup,
@@ -37,6 +36,7 @@ import { usePreference } from '@data/hooks/usePreference'
 import {
   SettingDivider,
   SettingGroup,
+  SettingRow,
   SettingsContentColumn,
   SettingsPageHeader,
   SettingTitle
@@ -44,6 +44,12 @@ import {
 import { useApiGateway } from '@renderer/hooks/useApiGateway'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatGroupClassName,
+  settingsSelectContentClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
@@ -51,6 +57,7 @@ import { isOfficialRelayOrigin } from '@shared/utils/officialRelay'
 
 import { MobileAppDownload } from './MobileAppDownload'
 import { MobileAppShowcase } from './MobileAppShowcase'
+import { RemoteConnectionSettings } from './RemoteConnectionSettings'
 import { RemoteEndpointSettings } from './RemoteEndpointSettings'
 import { RemoteRelaySettings } from './RemoteRelaySettings'
 import { type PairingPath, useRelayPreferences } from './useRelayPreferences'
@@ -68,6 +75,7 @@ type PairingClaim = OutputFor<'api_gateway.remote.list_claims'>[number]
 const DeviceConnectionsSettings: FC = () => {
   const { theme } = useTheme()
   const { t } = useTranslation()
+  const lanDescriptionId = useId()
   const [step, setStep] = usePersistCache('settings.device_connections.step')
   const { apiGatewayConfig, apiGatewayRunning, apiGatewayLoading, startApiGateway } = useApiGateway()
   const [advertisedEndpoint, setAdvertisedEndpoint] = usePreference(
@@ -129,11 +137,8 @@ const DeviceConnectionsSettings: FC = () => {
           (path === 'official' ? isOfficialRelayOrigin(readyRelay.origin) : readyRelay.origin === origin)
         )
   const isRelayAddressSaved = !!origin && (relayDraft ?? origin).trim() === origin
-  const pathKey = path === 'lan' ? path + endpointKey : JSON.stringify([path, readyRelay?.origin, readyRelay?.targetId])
   const [scanKey, setScanKey] = useState<string>()
-  const isScanning = isPairingActive && isPathReady && scanKey === pathKey
-  if (scanKey !== undefined && !isScanning) setScanKey(undefined)
-  const beginScan = () => setScanKey(pathKey)
+  const [preferredQrChannel, setPreferredQrChannel] = useState<'relay' | 'lan'>('relay')
   const {
     data: addresses = [],
     isLoading: isLoadingAddresses,
@@ -141,7 +146,7 @@ const DeviceConnectionsSettings: FC = () => {
     mutate: refreshAddresses,
     error: addressError
   } = useSWR(
-    isPairingActive && path === 'lan' && isDirectReady && !isScanning
+    isPairingActive && (isOnboardingComplete || path === 'lan') && isDirectReady && !scanKey
       ? 'api_gateway.remote.list_address_options'
       : null,
     () => ipcApi.request('api_gateway.remote.list_address_options'),
@@ -149,13 +154,49 @@ const DeviceConnectionsSettings: FC = () => {
   )
   const [invitation, setInvitation] = useState<Invitation>()
   const [selectedAddress, setSelectedAddress] = useState('auto')
+  const hasSelectedAddress =
+    selectedAddress === 'auto' || !!advertisedEndpoint || addresses.some(({ address }) => address === selectedAddress)
+  const isPersistedCustomRelay = mode === 'custom' || (mode === 'auto' && !!origin)
+  const persistedRelayPath: 'official' | 'relay' = isPersistedCustomRelay ? 'relay' : 'official'
+  const isRelayReady = !!(
+    isRelayEnabled &&
+    relay?.status === 'connected' &&
+    readyRelay &&
+    (persistedRelayPath === 'official' ? isOfficialRelayOrigin(readyRelay.origin) : readyRelay.origin === origin)
+  )
+  const isLanReady = isDirectReady && !isEditingEndpoint && hasSelectedAddress
+  const managedQrChannel: 'relay' | 'lan' =
+    isRelayReady && isLanReady ? preferredQrChannel : isRelayReady ? 'relay' : 'lan'
+  const activePath: PairingPath = isOnboardingComplete
+    ? managedQrChannel === 'lan'
+      ? 'lan'
+      : persistedRelayPath
+    : path
+  const isActivePathReady = isOnboardingComplete
+    ? managedQrChannel === 'lan'
+      ? isDirectReady
+      : isRelayReady
+    : isPathReady
+  const lanPathKey = 'lan' + endpointKey
+  const relayPathKey = JSON.stringify([
+    activePath === 'lan' ? persistedRelayPath : activePath,
+    readyRelay?.origin,
+    readyRelay?.targetId
+  ])
+  const activePathKey = activePath === 'lan' ? lanPathKey : relayPathKey
+  const isScanning = isPairingActive && isActivePathReady && scanKey === activePathKey
+  if (scanKey !== undefined && !isScanning) setScanKey(undefined)
+  const beginScan = () => {
+    if (isOnboardingComplete) setPreferredQrChannel(managedQrChannel)
+    setScanKey(activePathKey)
+  }
   const [isInvitationExpired, setIsInvitationExpired] = useState(false)
   const [claims, setClaims] = useState<PairingClaim[]>([])
   const [selectedCapabilities, setSelectedCapabilities] = useState<Record<string, RemoteCapability[]>>({})
   const [decidingClaimId, setDecidingClaimId] = useState<string>()
   const [isCreatingInvitation, setIsCreatingInvitation] = useState(false)
   const [isUpdatingLan, setIsUpdatingLan] = useState(false)
-  const [revokingId, setRevokingId] = useState<string>()
+  const [revokeTarget, setRevokeTarget] = useState<{ id: string; name: string }>()
   const invitationRequestId = useRef(0)
   const claimRequestId = useRef(0)
 
@@ -218,7 +259,7 @@ const DeviceConnectionsSettings: FC = () => {
     return () => {
       invitationRequestId.current += 1
     }
-  }, [isScanning, clearInvitation, showPairingQr, pathKey])
+  }, [isScanning, clearInvitation, showPairingQr, activePathKey])
   useEffect(() => {
     if (!invitation) return
     const timer = setTimeout(
@@ -252,15 +293,14 @@ const DeviceConnectionsSettings: FC = () => {
 
   const revokeDevice = useCallback(
     async (id: string) => {
-      if (isRevoking) return
-      setRevokingId(id)
+      if (isRevoking) return false
       try {
         await deleteDevice({ params: { id } })
         toast.success(t('deviceConnections.devices.revoked'))
+        return true
       } catch {
         toast.error(t('common.delete_failed'))
-      } finally {
-        setRevokingId(undefined)
+        return false
       }
     },
     [deleteDevice, isRevoking, t]
@@ -280,21 +320,20 @@ const DeviceConnectionsSettings: FC = () => {
     }
   }
 
-  const hasSelectedAddress =
-    selectedAddress === 'auto' || !!advertisedEndpoint || addresses.some(({ address }) => address === selectedAddress)
-  const canBeginScan =
-    isPathReady &&
-    (path === 'lan' ? !isEditingEndpoint && hasSelectedAddress : path === 'official' || isRelayAddressSaved)
+  const canBeginScan = isOnboardingComplete
+    ? isRelayReady || isLanReady
+    : isPathReady &&
+      (path === 'lan' ? !isEditingEndpoint && hasSelectedAddress : path === 'official' || isRelayAddressSaved)
   const isSelectedAddressAvailable =
-    path !== 'lan' ||
+    activePath !== 'lan' ||
     !!invitation?.advertisedEndpoint ||
     selectedAddress === 'auto' ||
     invitation?.addressOptions.some(({ address }) => address === selectedAddress)
-  const invitationRelay = path !== 'lan' && invitation?.relay
+  const invitationRelay = activePath !== 'lan' && invitation?.relay
   const qrPayload =
     isScanning &&
     invitation &&
-    (path === 'lan'
+    (activePath === 'lan'
       ? invitation.addresses.length + invitation.endpoints.length > 0 &&
         JSON.stringify(invitation.advertisedEndpoint ?? null) === endpointKey
       : invitationRelay &&
@@ -320,87 +359,89 @@ const DeviceConnectionsSettings: FC = () => {
           protocolVersions: invitation.protocolVersions
         } satisfies PairingQr)
       : null
-  const directSettings = (
-    <section aria-label={t('deviceConnections.lan.title')} className="flex flex-col items-start gap-3">
-      {!isDirectReady && (
-        <p className="text-sm text-muted-foreground">
-          {t(
-            isGatewayAvailable && isLanEnabled
-              ? 'deviceConnections.pairing.requiresRunning'
-              : 'deviceConnections.toggle.description'
-          )}
-        </p>
-      )}
-      {isDirectReady && discoveryStatus === 'unavailable' && (
-        <p className="text-xs text-warning">{t('deviceConnections.discovery.unavailable')}</p>
-      )}
-      {isDirectReady && (
-        <Field className="w-full gap-1.5">
-          <FieldLabel htmlFor="pairing-address-options">{t('deviceConnections.pairing.address')}</FieldLabel>
-          <div className="flex w-full items-start gap-2">
-            <Select
-              value={isEditingEndpoint ? 'manual' : advertisedEndpoint ? 'configured' : selectedAddress}
-              onValueChange={(value) => {
-                if (value === 'manual') {
-                  setIsEditingEndpoint(true)
-                  return
+  const lanStatusAddress = advertisedEndpoint
+    ? (advertisedEndpoint.inputUrl ?? directEndpointUrl(advertisedEndpoint))
+    : selectedAddress !== 'auto'
+      ? selectedAddress
+      : null
+  const AddressRow = isOnboardingComplete ? SettingRow : Field
+  const addressControlClassName = isOnboardingComplete ? cn('ml-auto', settingsControlClasses.field) : 'w-full'
+  const addressControls = (
+    <>
+      <AddressRow className={isOnboardingComplete ? undefined : 'gap-1.5'}>
+        <FieldLabel htmlFor="pairing-address-options">{t('deviceConnections.pairing.address')}</FieldLabel>
+        <div className={cn('flex items-center gap-2', addressControlClassName)}>
+          <Select
+            value={isEditingEndpoint ? 'manual' : advertisedEndpoint ? 'configured' : selectedAddress}
+            onValueChange={(value) => {
+              if (value === 'manual') {
+                setIsEditingEndpoint(true)
+                return
+              }
+              setIsEditingEndpoint(false)
+              if (value === 'configured') return
+              void (async () => {
+                try {
+                  if (advertisedEndpoint) await setAdvertisedEndpoint(null)
+                  setSelectedAddress(value)
+                } catch {
+                  toast.error(t('common.save_failed'))
                 }
-                setIsEditingEndpoint(false)
-                if (value === 'configured') return
-                void (async () => {
-                  try {
-                    if (advertisedEndpoint) await setAdvertisedEndpoint(null)
-                    setSelectedAddress(value)
-                  } catch {
-                    toast.error(t('common.save_failed'))
-                  }
-                })()
-              }}
-              disabled={isRefreshingAddresses}>
-              <SelectTrigger
-                ref={addressSelector}
-                id="pairing-address-options"
-                className="h-auto min-h-9 w-full min-w-0 [&_[data-slot=select-value]]:line-clamp-none [&_[data-slot=select-value]]:whitespace-normal [&_[data-slot=select-value]]:break-all">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="max-h-80 max-w-[calc(100vw-2rem)]">
-                <SelectGroup>
-                  <SelectItem value="auto">{t('deviceConnections.pairing.automatic')}</SelectItem>
-                  {advertisedEndpoint && (
-                    <SelectItem value="configured" className="whitespace-normal break-all">
-                      {advertisedEndpoint.inputUrl ?? directEndpointUrl(advertisedEndpoint)}
-                    </SelectItem>
-                  )}
-                  {!hasSelectedAddress && (
-                    <SelectItem value={selectedAddress} disabled>
-                      {selectedAddress}
-                    </SelectItem>
-                  )}
-                  {addresses.map(({ address, interfaceName }) => (
-                    <SelectItem key={address} value={address} className="whitespace-normal break-all">
-                      {address} ({interfaceName})
-                    </SelectItem>
-                  ))}
-                  <SelectItem value="manual">{t('deviceConnections.endpoint.title')}</SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            <Tooltip content={t('deviceConnections.pairing.refreshAddresses')}>
-              <Button
-                variant="outline"
-                size="icon"
-                loading={isRefreshingAddresses}
-                loadingIcon={<RefreshCw className="motion-safe:animate-spin" />}
-                aria-label={t('deviceConnections.pairing.refreshAddresses')}
-                onClick={() => void refreshAddresses().catch(() => {})}>
-                {!isRefreshingAddresses && <RefreshCw />}
-              </Button>
-            </Tooltip>
-          </div>
-        </Field>
-      )}
-      {isDirectReady && isEditingEndpoint && (
+              })()
+            }}
+            disabled={isRefreshingAddresses}>
+            <SelectTrigger
+              ref={addressSelector}
+              id="pairing-address-options"
+              size={isOnboardingComplete ? 'sm' : 'default'}
+              className="min-w-0 flex-1"
+              title={
+                advertisedEndpoint ? (advertisedEndpoint.inputUrl ?? directEndpointUrl(advertisedEndpoint)) : undefined
+              }>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent
+              align="start"
+              position="popper"
+              className={cn('max-h-80 max-w-[calc(100vw-2rem)]', settingsSelectContentClassName)}>
+              <SelectGroup>
+                <SelectItem value="auto">{t('deviceConnections.pairing.automatic')}</SelectItem>
+                {advertisedEndpoint && (
+                  <SelectItem value="configured" className="whitespace-normal break-all">
+                    {advertisedEndpoint.inputUrl ?? directEndpointUrl(advertisedEndpoint)}
+                  </SelectItem>
+                )}
+                {!hasSelectedAddress && (
+                  <SelectItem value={selectedAddress} disabled>
+                    {selectedAddress}
+                  </SelectItem>
+                )}
+                {addresses.map(({ address, interfaceName }) => (
+                  <SelectItem key={address} value={address} className="whitespace-normal break-all">
+                    {address} ({interfaceName})
+                  </SelectItem>
+                ))}
+                <SelectItem value="manual">{t('deviceConnections.endpoint.title')}</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <Tooltip content={t('deviceConnections.pairing.refreshAddresses')} asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className={cn('shrink-0 text-muted-foreground hover:text-foreground', isOnboardingComplete && 'size-8')}
+              loading={isRefreshingAddresses}
+              loadingIcon={<RefreshCw className="motion-safe:animate-spin" />}
+              aria-label={t('deviceConnections.pairing.refreshAddresses')}
+              onClick={() => void refreshAddresses().catch(() => {})}>
+              {!isRefreshingAddresses && <RefreshCw />}
+            </Button>
+          </Tooltip>
+        </div>
+      </AddressRow>
+      {isEditingEndpoint && (
         <RemoteEndpointSettings
+          className={addressControlClassName}
           onClose={() => {
             setIsEditingEndpoint(false)
             addressSelector.current?.focus()
@@ -412,52 +453,78 @@ const DeviceConnectionsSettings: FC = () => {
           }}
         />
       )}
-      {isDirectReady && (addressError || (!isLoadingAddresses && !hasSelectedAddress)) && (
+      {(addressError || (!isLoadingAddresses && !hasSelectedAddress)) && (
         <p role="alert" className="text-sm text-error">
           {t('deviceConnections.pairing.addressUnavailable')}
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        {isDirectReady ? (
-          !isOnboardingComplete && (
-            <Button size="lg" disabled={isEditingEndpoint || !hasSelectedAddress} onClick={beginScan}>
-              {t('deviceConnections.setup.scan_action')}
-              <ArrowRight />
+    </>
+  )
+  const lanDescription = t(
+    isGatewayAvailable && isLanEnabled
+      ? 'deviceConnections.pairing.requiresRunning'
+      : 'deviceConnections.toggle.description'
+  )
+  const directSettings = (
+    <section aria-label={t('deviceConnections.lan.title')} className="flex min-w-0 flex-col gap-2">
+      <SettingRow>
+        {!isDirectReady && (
+          <p
+            id={lanDescriptionId}
+            className="min-w-0 flex-auto basis-48 text-xs leading-5 text-pretty text-muted-foreground">
+            {lanDescription}
+          </p>
+        )}
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+          {!isDirectReady && (
+            <Button
+              aria-describedby={lanDescriptionId}
+              size="lg"
+              loading={apiGatewayLoading || isUpdatingLan}
+              onClick={() => void setLanAccess(true)}>
+              {t(isGatewayAvailable && isLanEnabled ? 'common.retry' : 'deviceConnections.lan.enable')}
             </Button>
-          )
-        ) : (
-          <Button
-            size={isOnboardingComplete ? 'sm' : 'lg'}
-            loading={apiGatewayLoading || isUpdatingLan}
-            onClick={() => void setLanAccess(true)}>
-            {t(isGatewayAvailable && isLanEnabled ? 'common.retry' : 'deviceConnections.lan.enable')}
-          </Button>
-        )}
-        {isLanEnabled && isGatewayAvailable && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={apiGatewayLoading || isUpdatingLan}
-            onClick={() => void setLanAccess(false)}>
-            {t('deviceConnections.lan.disable')}
-          </Button>
-        )}
-      </div>
+          )}
+          {isLanEnabled && isGatewayAvailable && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={apiGatewayLoading || isUpdatingLan}
+              onClick={() => void setLanAccess(false)}>
+              {t('deviceConnections.lan.disable')}
+            </Button>
+          )}
+        </div>
+      </SettingRow>
+      {isDirectReady && discoveryStatus === 'unavailable' && (
+        <p className="text-xs text-warning">{t('deviceConnections.discovery.unavailable')}</p>
+      )}
+      {isDirectReady && addressControls}
+      {isDirectReady && (
+        <Button
+          size="lg"
+          className="self-start"
+          disabled={isEditingEndpoint || !hasSelectedAddress}
+          onClick={beginScan}>
+          {t('deviceConnections.setup.scan_action')}
+          <ArrowRight />
+        </Button>
+      )}
     </section>
   )
 
   const isShowingScan = isScanning || (isPairingActive && isConnectionReady && claims.length > 0)
   const pathLabel =
-    path === 'official'
+    activePath === 'official'
       ? 'deviceConnections.relay.title'
-      : path === 'lan'
+      : activePath === 'lan'
         ? 'deviceConnections.lan.title'
         : 'deviceConnections.setup.self_hosted'
   const downloadLink = (
     <Button
       size="sm"
-      variant="link"
-      className="gap-1 px-0 font-normal text-muted-foreground"
+      variant="ghost"
+      className="min-h-8 gap-1 font-normal text-muted-foreground hover:text-foreground"
       onClick={isOnboardingComplete ? undefined : () => setStep('download')}>
       {t('deviceConnections.downloadMobile')}
       <ArrowUpRight className="size-3.5 rtl:-rotate-90" />
@@ -494,23 +561,25 @@ const DeviceConnectionsSettings: FC = () => {
             <div className="flex flex-col gap-2">
               {claim.capabilities.map((capability) => (
                 <div key={capability}>
-                  <label className="flex items-center gap-2 text-sm">
-                    <Checkbox
-                      aria-describedby={
-                        capability === 'configuration' ? `configuration-hint-${claim.claimId}` : undefined
-                      }
-                      checked={selected.includes(capability)}
-                      onCheckedChange={(checked) =>
-                        setSelectedCapabilities((current) => ({
-                          ...current,
-                          [claim.claimId]: claim.capabilities.filter((value) =>
-                            value === capability ? checked === true : selected.includes(value)
-                          )
-                        }))
-                      }
-                    />
+                  <ControlRow
+                    control={
+                      <Checkbox
+                        aria-describedby={
+                          capability === 'configuration' ? `configuration-hint-${claim.claimId}` : undefined
+                        }
+                        checked={selected.includes(capability)}
+                        onCheckedChange={(checked) =>
+                          setSelectedCapabilities((current) => ({
+                            ...current,
+                            [claim.claimId]: claim.capabilities.filter((value) =>
+                              value === capability ? checked === true : selected.includes(value)
+                            )
+                          }))
+                        }
+                      />
+                    }>
                     {t(CAPABILITY_LABEL[capability])}
-                  </label>
+                  </ControlRow>
                   {capability === 'configuration' && (
                     <p id={`configuration-hint-${claim.claimId}`} className="mt-1 ps-6 text-xs text-muted-foreground">
                       {t('deviceConnections.capabilities.configuration_hint')}
@@ -586,44 +655,37 @@ const DeviceConnectionsSettings: FC = () => {
       {t('common.loading')}
     </div>
   ) : (
-    <Accordion type="single" collapsible>
-      {devices.map((device) => (
-        <AccordionItem key={device.id} value={device.id} className="border-0 first:border-0">
-          <AccordionTrigger className="py-2">
-            <span className="min-w-0">
-              <span className="block truncate font-medium text-sm">{device.name}</span>
-              <span className="block text-muted-foreground font-normal text-xs">
-                {device.platform} ·{' '}
-                {t('deviceConnections.devices.paired_on', {
-                  date: new Date(device.createdAt).toLocaleDateString()
-                })}
-              </span>
-            </span>
-          </AccordionTrigger>
-          <AccordionContent className="flex items-center justify-between gap-2">
-            {device.remoteAccess && (
-              <div className="mt-1 flex flex-wrap gap-1">
-                {device.remoteAccess.capabilities.map((capability) => (
-                  <span key={capability} className="text-xs font-normal text-muted-foreground">
-                    {t(CAPABILITY_LABEL[capability])}
-                  </span>
-                ))}
-              </div>
-            )}
-            <Tooltip content={t('deviceConnections.devices.revoke')}>
+    <div role="list">
+      {devices.map((device) => {
+        const details = [
+          device.platform,
+          t('deviceConnections.devices.paired_on', { date: new Date(device.createdAt).toLocaleDateString() }),
+          ...(device.remoteAccess?.capabilities.map((capability) => t(CAPABILITY_LABEL[capability])) ?? [])
+        ].join(' · ')
+        return (
+          <SettingRow
+            key={device.id}
+            role="listitem"
+            className="flex-nowrap gap-3 border-b border-border/70 py-2 last:border-b-0">
+            <div className="min-w-0">
+              <div className="truncate text-sm font-medium">{device.name}</div>
+              <div className="text-xs leading-4 text-muted-foreground">{details}</div>
+            </div>
+            <Tooltip content={t('deviceConnections.devices.revoke')} asChild>
               <Button
                 variant="ghost"
-                size="icon"
-                loading={revokingId === device.id}
+                size="icon-sm"
+                className="ml-auto size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                disabled={isRevoking}
                 aria-label={t('deviceConnections.devices.revoke')}
-                onClick={() => void revokeDevice(device.id)}>
-                {revokingId !== device.id && <Trash2 size={14} />}
+                onClick={() => setRevokeTarget({ id: device.id, name: device.name })}>
+                <Unlink />
               </Button>
             </Tooltip>
-          </AccordionContent>
-        </AccordionItem>
-      ))}
-    </Accordion>
+          </SettingRow>
+        )
+      })}
+    </div>
   )
 
   return (
@@ -635,30 +697,36 @@ const DeviceConnectionsSettings: FC = () => {
       innerClassName="flex min-h-full flex-col">
       <SettingsPageHeader
         title={t('deviceConnections.title')}
-        description={t('deviceConnections.description')}
+        description={isOnboardingComplete ? undefined : t('deviceConnections.description')}
+        help={isOnboardingComplete ? t('deviceConnections.description') : undefined}
+        actionLayout={isOnboardingComplete ? 'toolbar' : undefined}
         action={isOnboardingComplete ? downloadDialog : undefined}
       />
 
       {isOnboardingComplete ? (
         <>
-          <SettingGroup>
+          <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
             <SettingTitle role="heading" aria-level={2}>
               {t('deviceConnections.setup.connection')}
             </SettingTitle>
-            <RemoteRelaySettings
-              layout="settings"
-              directSettings={directSettings}
+            <SettingDivider className={settingsFlatDividerClassName} />
+            <RemoteConnectionSettings
               preferences={relayPreferences}
-              path={path}
-              onCustomPath={setCustomPath}
-              isReady={isPathReady}
-              onScan={beginScan}
               draft={relayDraft}
               onDraftChange={setRelayDraft}
+              isDirectReady={isDirectReady}
+              isLanEnabled={isLanEnabled}
+              isGatewayAvailable={isGatewayAvailable}
+              isLanBusy={apiGatewayLoading || isUpdatingLan}
+              onToggleLan={(enabled) => void setLanAccess(enabled)}
+              lanStatusAddress={lanStatusAddress}
+              discoveryUnavailable={discoveryStatus === 'unavailable'}
+              addressControls={addressControls}
             />
+            <SettingDivider className={settingsFlatDividerClassName} />
           </SettingGroup>
-          <SettingGroup>
-            <SettingTitle>
+          <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+            <SettingTitle className="flex-wrap gap-2">
               <span role="heading" aria-level={2}>
                 {t('deviceConnections.devices.title')}
               </span>
@@ -666,6 +734,7 @@ const DeviceConnectionsSettings: FC = () => {
                 <Button
                   size="sm"
                   variant={devices.length === 0 ? 'default' : 'outline'}
+                  className="ml-auto min-h-8"
                   disabled={!canBeginScan}
                   onClick={beginScan}>
                   <QrCode className="size-3.5" />
@@ -673,30 +742,53 @@ const DeviceConnectionsSettings: FC = () => {
                 </Button>
               )}
             </SettingTitle>
+            <SettingDivider className={settingsFlatDividerClassName} />
+            {!canBeginScan && !isShowingScan && (
+              <p className="mb-2 text-xs text-muted-foreground">{t('deviceConnections.pairing.enableChannelHint')}</p>
+            )}
             {isShowingScan && (
               <div className="flex flex-col gap-4">
                 {isScanning && claims.length === 0 && (
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-sm font-medium">{t('deviceConnections.setup.scan')}</div>
                       <p className="mt-0.5 text-xs text-muted-foreground">
                         {t('deviceConnections.pairing.hint')} · {t(pathLabel)}
                       </p>
                     </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="shrink-0 font-normal text-muted-foreground"
-                      onClick={() => {
-                        clearInvitation()
-                        setScanKey(undefined)
-                      }}>
-                      {t('common.close')}
-                    </Button>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {isRelayReady && isLanReady && (
+                        <SegmentedControl<'relay' | 'lan'>
+                          size="sm"
+                          value={managedQrChannel}
+                          aria-label={t('deviceConnections.setup.path')}
+                          options={[
+                            { value: 'relay', label: t('deviceConnections.pairing.channel.relay') },
+                            { value: 'lan', label: t('deviceConnections.pairing.channel.lan') }
+                          ]}
+                          onValueChange={(next) => {
+                            setPreferredQrChannel(next)
+                            setScanKey(next === 'lan' ? lanPathKey : relayPathKey)
+                          }}
+                        />
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="shrink-0 font-normal text-muted-foreground"
+                        onClick={() => {
+                          clearInvitation()
+                          setScanKey(undefined)
+                        }}>
+                        {t('common.close')}
+                      </Button>
+                    </div>
                   </div>
                 )}
                 {pairingContent}
-                {(devicesError || isLoadingDevices || devices.length > 0) && <SettingDivider />}
+                {(devicesError || isLoadingDevices || devices.length > 0) && (
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                )}
               </div>
             )}
             {devicesError || isLoadingDevices || devices.length > 0 ? (
@@ -704,7 +796,18 @@ const DeviceConnectionsSettings: FC = () => {
             ) : !isShowingScan ? (
               <p className="py-2 text-sm text-muted-foreground">{t('deviceConnections.devices.empty')}</p>
             ) : null}
+            <SettingDivider className={settingsFlatDividerClassName} />
           </SettingGroup>
+          <ConfirmDialog
+            open={!!revokeTarget}
+            onOpenChange={(open) => !open && setRevokeTarget(undefined)}
+            title={t('deviceConnections.devices.revoke')}
+            description={revokeTarget?.name}
+            cancelText={t('common.cancel')}
+            confirmText={t('deviceConnections.devices.revoke')}
+            destructive
+            onConfirm={() => revokeTarget && revokeDevice(revokeTarget.id)}
+          />
         </>
       ) : (
         <div className="grid w-full min-w-0 grid-cols-1 items-start gap-6 @lg:grid-cols-[minmax(0,1fr)_minmax(8rem,30%)] @lg:gap-8">
@@ -733,6 +836,7 @@ const DeviceConnectionsSettings: FC = () => {
                     </SettingTitle>
                     {downloadLink}
                   </div>
+                  <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
                   <ol aria-label={t('deviceConnections.pairing.title')} className="mb-2 flex items-center gap-3">
                     {(['deviceConnections.setup.connection', 'deviceConnections.setup.scan'] as const).map(
                       (label, i) => {
@@ -762,7 +866,6 @@ const DeviceConnectionsSettings: FC = () => {
                   </ol>
                   {!isShowingScan && (
                     <RemoteRelaySettings
-                      layout="onboarding"
                       directSettings={directSettings}
                       preferences={relayPreferences}
                       path={path}
@@ -793,13 +896,16 @@ const DeviceConnectionsSettings: FC = () => {
                       </Button>
                     </>
                   )}
+                  <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
                 </section>
                 {(devicesError || isLoadingDevices) && (
-                  <SettingGroup>
+                  <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
                     <SettingTitle role="heading" aria-level={2}>
                       {t('deviceConnections.devices.title')}
                     </SettingTitle>
+                    <SettingDivider className={settingsFlatDividerClassName} />
                     {pairedDevicesBody}
+                    <SettingDivider className={settingsFlatDividerClassName} />
                   </SettingGroup>
                 )}
               </div>

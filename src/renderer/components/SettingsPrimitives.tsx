@@ -26,15 +26,22 @@ export const SettingsPageHeader = ({
   description,
   help,
   action,
+  actionLayout,
   className
 }: {
   title: React.ReactNode
   description?: React.ReactNode
   help?: React.ReactNode
   action?: React.ReactNode
+  actionLayout?: 'toolbar'
   className?: string
 }) => (
-  <div className={cn('mb-7 flex min-h-8 flex-wrap items-start justify-between gap-x-6 gap-y-3 px-4', className)}>
+  <div
+    className={cn(
+      'mb-7 flex min-h-8 flex-wrap items-start justify-between gap-x-6 gap-y-3 px-4',
+      actionLayout === 'toolbar' && 'items-center',
+      className
+    )}>
     <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-1.5">
         <PageHeader
@@ -46,7 +53,11 @@ export const SettingsPageHeader = ({
       </div>
       {description && <p className="mt-1.5 text-[13px] leading-5 text-muted-foreground">{description}</p>}
     </div>
-    {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+    {action && (
+      <div className={cn('flex shrink-0 items-center gap-2', actionLayout === 'toolbar' && 'ml-auto max-w-full')}>
+        {action}
+      </div>
+    )}
   </div>
 )
 

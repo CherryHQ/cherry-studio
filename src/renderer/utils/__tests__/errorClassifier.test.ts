@@ -72,12 +72,12 @@ describe('classifyError', () => {
   })
 
   it.each(['', 'Provider unavailable', '   ', null, 'undefined'])(
-    'uses response-stream guidance only for a marked unknown failure (%j)',
+    'keeps an unclassified response-stream failure unknown (%j)',
     (message) => {
       const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
       expect(classifyError(error)).toEqual({
-        category: 'stream',
-        i18nKey: 'error.diagnosis.stream',
+        category: 'unknown',
+        i18nKey: 'error.diagnosis.unknown',
         navTarget: null
       })
       expect(error.message).toBe(message)
@@ -134,7 +134,7 @@ describe('classifyError', () => {
     [401, 'auth'],
     [429, 'rate_limit'],
     [503, 'server']
-  ] as const)('keeps HTTP %i recovery ahead of the stream fallback', (statusCode, category) => {
+  ] as const)('classifies HTTP %i failures during response streaming', (statusCode, category) => {
     expect(classifyError(makeError({ message: '', statusCode, streamStage: 'response-stream' })).category).toBe(
       category
     )
