@@ -20,6 +20,7 @@ import { GATEWAY_STREAM_IDLE_TIMEOUT_MS } from './streamLifecycle'
 import { appendInternalAgentContinuation } from './utils/agentContinuation'
 import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
 import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
+import { pruneHistoryImages } from './utils/imageHistoryBudget'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
 import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
@@ -144,9 +145,19 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     claudeCodeSession !== undefined,
     adapter
   )
-  const messages = isInternalAnthropicAgentRequest
+  const continuedMessages = isInternalAnthropicAgentRequest
     ? appendInternalAgentContinuation(positionedMessages)
     : positionedMessages
+  // Agent runtimes replay every earlier tool image; bound them so the session cannot outgrow the upstream body limit.
+  const imageBudget = internal ? pruneHistoryImages(continuedMessages) : undefined
+  if (imageBudget?.omittedCount) {
+    logger.info('Omitted history images over the request image budget', {
+      ...logContext,
+      omittedCount: imageBudget.omittedCount,
+      omittedBytes: imageBudget.omittedBytes
+    })
+  }
+  const messages = imageBudget?.messages ?? continuedMessages
   const tools = converter.toAiSdkTools?.(effectiveParams, endpoint.endpointType)
   const streamOptions = converter.extractStreamOptions(effectiveParams)
   if (endpoint.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && streamOptions.stopSequences?.length) {

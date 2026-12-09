@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 
 import { normalizeContext } from '@earendil-works/pi-ai'
 import type { Message } from '@earendil-works/pi-ai'
+import { imageLimits } from '@earendil-works/pi-durable/tools'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 
@@ -16,7 +17,7 @@ import { getRawModelId } from '@shared/utils/model'
 
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
 import { resolveReplayRouteId } from '../../provider/sdkConfig'
-import { createPiGatewayModelBinding } from './gatewayModelBinding'
+import { createPiGatewayModelBinding, PI_TOOL_IMAGE_RESIZE } from './gatewayModelBinding'
 import type { ReplayAssistantMessage } from './replayHistory'
 
 const dbh = setupTestDatabase()
@@ -293,6 +294,8 @@ it.each([{ capabilities: ['image-recognition'] }, { capabilities: [], inputModal
     })
     const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
     expect(binding.model).toMatchObject({ input: ['text', 'image'], contextWindow: 200_000, maxTokens: 32_768 })
+    // The read tool and fit-images hook size transcript images from these limits, not pi's 2000 px / 4.5 MiB default.
+    expect(imageLimits(binding.model)).toEqual(PI_TOOL_IMAGE_RESIZE)
   }
 )
 

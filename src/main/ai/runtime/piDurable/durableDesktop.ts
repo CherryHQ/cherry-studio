@@ -73,6 +73,7 @@ export async function prepareDurableDesktop(
     { createToolSearchExtension },
     { CodemodeSandbox },
     images,
+    { createFitImagesExtension },
     pi,
     env
   ] = await Promise.all([
@@ -84,6 +85,7 @@ export async function prepareDurableDesktop(
     import('@earendil-works/pi-durable/tool-search'),
     import('@earendil-works/pi-codemode'),
     import('@earendil-works/pi-durable/images/node'),
+    import('@earendil-works/pi-durable/images/fit'),
     loadPiSdk(),
     getShellEnv()
   ])
@@ -143,7 +145,8 @@ export async function prepareDurableDesktop(
       })
     }
     const registry = native.createRegistry()
-    const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
+    const imageProcessor = await images.createNodePhotonImages()
+    const coding = tools.createCodingTools({ images: imageProcessor })
     const loginPath = getPathFromEnvironment(env)
     // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
     const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
@@ -161,6 +164,8 @@ export async function prepareDurableDesktop(
     registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
     registry.install(createToolSearchExtension())
     registry.install(mcp.extension)
+    // MCP and code-mode images otherwise enter the transcript unresized; `read` already fits its own.
+    registry.install(createFitImagesExtension(imageProcessor))
     const desktopExtensionName = 'cherry.desktop'
     const childDesktopExtensionName = 'cherry.desktop-child'
     registry.install(native.defineExtension({ name: desktopExtensionName, sections: prompt.sections }))

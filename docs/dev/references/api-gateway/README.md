@@ -358,6 +358,13 @@ The OpenAI, Anthropic, and Gemini generation routes call
      `topK`, `maxOutputTokens`, `stopSequences`).
    - `extractProviderOptions(provider, params)` → reasoning/thinking options
      (the `Provider` is loaded best-effort from `ProviderService`).
+
+   For authenticated internal requests, `pruneHistoryImages`
+   (`utils/imageHistoryBudget.ts`) then bounds the replayed inline images. Once they
+   exceed 20 MiB, the oldest images outside the last user message become a text
+   placeholder until at most 12 MiB remain. The amount removed is rounded up to
+   4 MiB steps, so the cached prefix rarely moves. Only this request changes; the
+   caller's stored history and external callers' requests are unchanged.
 4. **Assemble overrides.** Sampling + tools + provider options are merged into a
    single `CallOverrides` object — the gateway is **assistant-agnostic**, so
    everything is passed per-request (merged at highest precedence inside
