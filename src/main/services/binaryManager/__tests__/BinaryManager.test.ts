@@ -2237,6 +2237,58 @@ describe('BinaryManager', () => {
       expect(latestCalls()).toContainEqual(['latest', 'npm:mytool'])
     })
 
+    it('skips a version-less provider-backed npm alias in the latest-version refresh (#26505)', async () => {
+      const service = makeService()
+      manifestRef.value = [{ name: 'npm', tool: 'npm' }]
+      const nodeInstall = '/mock/mise/installs/node/22.23.5'
+      ;(mockFs.existsSync as any).mockImplementation(
+        (candidate: string) => candidate === path.join('/mock/feature.binary.data', 'shims', 'npm')
+      )
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({ node: [{ version: '22.23.5', active: true, install_path: nodeInstall }] }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which') return { stdout: `${nodeInstall}/bin/npm\n`, stderr: '' }
+        if (args[0] === 'latest') return { stdout: '10.9.0\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      // The provider-backed snapshot is `applied` by the node target but carries
+      // no independent version, so there is nothing to compare against upstream.
+      const result = await service.getLatestVersions(true)
+
+      expect(result).toEqual({})
+      expect(latestCalls()).toHaveLength(0)
+    })
+
+    it('retains the latest-version lookup for a directly installed npm entry (#26505)', async () => {
+      const service = makeService()
+      manifestRef.value = [{ name: 'npm', tool: 'npm' }]
+      const npmInstall = '/mock/mise/installs/npm/10.8.2'
+      ;(mockFs.existsSync as any).mockImplementation(
+        (candidate: string) => candidate === path.join('/mock/feature.binary.data', 'shims', 'npm')
+      )
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({ npm: [{ version: '10.8.2', active: true, install_path: npmInstall }] }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which') return { stdout: `${npmInstall}/bin/npm\n`, stderr: '' }
+        if (args[0] === 'latest') return { stdout: '10.9.0\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      const result = await service.getLatestVersions(true)
+
+      expect(result).toEqual({ npm: '10.9.0' })
+      expect(latestCalls()).toContainEqual(['latest', 'npm'])
+    })
+
     it('excludes tools that are not exactly applied', async () => {
       const service = makeService()
       // Only fd is applied; rg is absent from the backend, so it is never queried.
