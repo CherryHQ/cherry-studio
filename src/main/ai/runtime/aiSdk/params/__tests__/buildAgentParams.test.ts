@@ -2138,7 +2138,7 @@ describe('buildAgentParams web-tool routing', () => {
         false,
         [],
         { webSearch: 'none', webFetch: 'none' },
-        { mcpToolIds: new Set(), mcpResourceServerIds: new Set(), hasAnyKnowledgeBase: false },
+        { mcpToolIds: new Set(), mcpResourceServerIds: new Set(), hasAnyKnowledgeBase: false, genUiEnabled: false },
         false,
         false,
         true
@@ -2168,7 +2168,7 @@ describe('buildAgentParams web-tool routing', () => {
         false,
         [],
         { webSearch: 'none', webFetch: 'none' },
-        { mcpToolIds: new Set(), mcpResourceServerIds: new Set(), hasAnyKnowledgeBase: false },
+        { mcpToolIds: new Set(), mcpResourceServerIds: new Set(), hasAnyKnowledgeBase: false, genUiEnabled: false },
         false,
         false,
         true
