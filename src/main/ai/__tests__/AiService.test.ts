@@ -1241,7 +1241,7 @@ describe('AiService', () => {
     )
     const pngBase64 =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNQckkDAAFYAM0g3NOsAAAAAElFTkSuQmCC'
-    const requests: Array<{ url: string; body: any }> = []
+    const requests: Array<{ url: string; method: string | undefined; body: any }> = []
     const fileEntry = FileEntrySchema.parse({
       id: '019b0000-0000-7000-8000-000000000001',
       origin: 'internal',
@@ -1256,6 +1256,9 @@ describe('AiService', () => {
     const createInternalEntry = vi
       .fn<(params: { data: string }) => Promise<typeof fileEntry>>()
       .mockResolvedValue(fileEntry)
+
+    const dataUrl = `data:image/png;base64,${pngBase64}`
+    const maskedEdit = { mode: 'edit' as const, inputImages: [dataUrl], mask: dataUrl }
 
     function transparentPng(width: number, height: number) {
       return sharp({ create: { width, height, channels: 4, background: '#22446600' } })
@@ -1278,7 +1281,7 @@ describe('AiService', () => {
             model: createGoogleGenerativeAI({
               apiKey: 'test-key',
               fetch: async (input, init) => {
-                requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+                requests.push({ url: String(input), method: init?.method, body: JSON.parse(String(init?.body)) })
                 return Response.json({ candidates: [{ content: { parts } }] })
               }
             }).image(options.model)
@@ -1286,14 +1289,14 @@ describe('AiService', () => {
       )
     }
 
-    function setupImageModel(modelId: string, providerId = 'google') {
+    function setupImageModel(modelId: string, providerId = 'google', providerOptionsKey = providerId) {
       const uniqueModelId = createUniqueModelId(providerId, modelId)
       mockModelGetByKey.mockReturnValue(makeModel({ id: uniqueModelId, providerId, apiModelId: modelId }))
       const service = createService()
       const resolveTransport = vi
         .spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor')
         .mockResolvedValue({
-          sdkConfig: { providerId, providerSettings: {}, modelId }
+          sdkConfig: { providerId, providerOptionsKey, providerSettings: {}, modelId }
         })
       return {
         resolveTransport,
@@ -1406,6 +1409,102 @@ describe('AiService', () => {
 
       expect(resolveTransport).not.toHaveBeenCalled()
       expect(mockGenerateImage).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { imageResolution: '4K' },
+      { imageResolution: '8K' },
+      { imageResolution: ' 8k ' },
+      { imageResolution: '2K', size: '4K' }
+    ])('rejects a masked Google request with %j before sending a POST', async (paramValues) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await expect(
+        setupImageModel('gemini-nano-banana-3').generate({ ...maskedEdit, mode: undefined, paramValues })
+      ).rejects.toMatchObject({ code: 'REMOTE_ERROR', message: t('paintings.mask.resolution_unsupported') })
+      expect(requests).toHaveLength(0)
+    })
+
+    it.each([
+      [{ imageResolution: '1K' }, '1K'],
+      [{ imageResolution: '2K' }, '2K'],
+      [{ imageResolution: '4K', size: '2K' }, '2K'],
+      [{ imageResolution: '2K', resolution: '4K' }, '2K'],
+      [{ resolution: '4K' }, undefined]
+    ] as const)('sends a masked Google request with %j as imageSize %s', async (paramValues, imageSize) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await setupImageModel('gemini-nano-banana-3').generate({ ...maskedEdit, paramValues })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].method).toBe('POST')
+      expect(requests[0].body.generationConfig.imageConfig?.imageSize).toBe(imageSize)
+      expect(requests[0].body.contents[0].parts).toEqual([
+        { text: 'a banana' },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 }, imageMetadata: { referenceType: 'BASE_IMAGE' } },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 }, imageMetadata: { referenceType: 'MASK' } }
+      ])
+    })
+
+    it.each([
+      ['4K', undefined],
+      ['4K', [dataUrl]],
+      ['8K', undefined],
+      ['8K', [dataUrl]]
+    ] as const)('sends an unmasked Google request at %s with input images %j', async (imageResolution, inputImages) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await setupImageModel('gemini-nano-banana-3').generate({
+        inputImages: inputImages && [...inputImages],
+        paramValues: { imageResolution }
+      })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].method).toBe('POST')
+      expect(requests[0].body.generationConfig.imageConfig.imageSize).toBe(imageResolution)
+      for (const part of requests[0].body.contents[0].parts) {
+        expect(part).not.toHaveProperty('imageMetadata')
+      }
+    })
+
+    it.each([
+      ['cherryin', { resolution: '4K' }],
+      ['cherryin-chat', { resolution: '4K' }],
+      ['aihubmix', { resolution: '4K' }],
+      ['gateway', { imageResolution: '4K' }],
+      ['dmxapi', { imageResolution: '4K', size: '2K' }],
+      ['newapi', { imageResolution: '2K', size: '4K' }]
+    ] as const)('rejects masked edits on %s for %j before calling the provider', async (providerId, paramValues) => {
+      mockGenerateImage.mockResolvedValue({ images: [] })
+
+      await expect(
+        setupImageModel('gemini-nano-banana-3', providerId, providerId === 'newapi' ? 'google' : providerId).generate({
+          ...maskedEdit,
+          paramValues
+        })
+      ).rejects.toMatchObject({ code: 'REMOTE_ERROR', message: t('paintings.mask.resolution_unsupported') })
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['cherryin', { imageResolution: '2K', resolution: '4K' }],
+      ['cherryin', { imageResolution: 'auto', resolution: '4K' }],
+      ['cherryin-chat', { imageResolution: '2K', resolution: '4K' }],
+      ['cherryin-chat', { imageResolution: 'auto', resolution: '4K' }],
+      ['aihubmix', { imageResolution: '2K', resolution: '4K' }],
+      ['aihubmix', { imageResolution: 'auto', resolution: '4K' }],
+      ['gateway', { resolution: '4K' }],
+      ['google-vertex', { imageResolution: '4K' }]
+    ] as const)('passes masked edits on %s through for %j', async (providerId, paramValues) => {
+      mockGenerateImage.mockResolvedValue({ images: [] })
+
+      await setupImageModel('gemini-nano-banana-3', providerId).generate({ ...maskedEdit, paramValues })
+
+      expect(mockGenerateImage).toHaveBeenCalledExactlyOnceWith(
+        providerId,
+        {},
+        expect.objectContaining({ prompt: { text: 'a banana', images: [dataUrl], mask: dataUrl } })
+      )
     })
 
     it('sends upscale as an UPSCALE task with only the source image and no aspectRatio', async () => {

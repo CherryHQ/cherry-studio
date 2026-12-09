@@ -331,6 +331,7 @@
   "paintings.generate_failed": "이미지 생성에 실패했습니다",
   "paintings.image_download_failed": "이미지가 생성되었지만 다운로드할 수 없습니다.",
   "paintings.image_mix_failed": "이미지 혼합에 실패했습니다",
+  "paintings.mask.resolution_unsupported": "마스크 편집은 4K 및 8K 해상도를 지원하지 않습니다. 1K 또는 2K를 선택하거나 마스크를 제거하세요.",
   "paintings.upscale.requires_2k_for_8k": "8K로 업스케일하려면 입력 이미지가 2K 이상이거나 긴 변이 4096px 이상이어야 합니다. 먼저 2K로 업스케일하세요.",
   "paintings.upscale.unverifiable_size_for_8k": "8K 업스케일에 사용할 입력 이미지의 크기를 확인할 수 없습니다. 2K 이상이거나 긴 변이 4096px 이상인 로컬 이미지를 사용하거나, 먼저 2K로 업스케일하세요.",
   "remote.interaction.accept": "수락",
