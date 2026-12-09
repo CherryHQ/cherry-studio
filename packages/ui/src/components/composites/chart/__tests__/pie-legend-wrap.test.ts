@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildPieChart } from '../charts/build-pie-chart'
+import { buildPieChart, wrapLegendLines } from '../charts/build-pie-chart'
 import type { ChartTheme } from '../use-chart-theme'
 
 const theme: ChartTheme = {
@@ -95,12 +95,25 @@ describe('buildPieChart legend overlap guard (#27054)', () => {
   })
 
   it('caps a full-width CJK name that would otherwise wrap to three lines', () => {
-    // 41 full-width glyphs render 492px, past the 480px two-line budget; a
-    // fixed 41-character cap still let them wrap onto a third line.
+    // 20 full-width glyphs fill a 240px line, so 41 of them need three
+    // lines; a fixed 41-character cap still let them wrap onto a third line.
     const longName = '\u56fd'.repeat(41)
     const option = buildPieChart({ data: [{ name: longName, value: 1 }] }, false, theme)
     const legend = option.legend as { formatter?: (name: string) => string }
     expect(legend.formatter?.(longName)).toBe(`${'\u56fd'.repeat(39)}…`)
+  })
+
+  it('caps a slash-separated name that wraps at the slashes onto three lines', () => {
+    // ECharts breaks words after '/', so this slash-separated model ID wraps
+    // onto three 240px lines even though its total rendered width is below
+    // two full lines.
+    const name = 'MultimodalTransformation/MultimodalTransformation/MultimodalTransformation'
+    expect(wrapLegendLines(name)).toHaveLength(3)
+    const option = buildPieChart({ data: [{ name, value: 1 }] }, false, theme)
+    const legend = option.legend as { formatter?: (name: string) => string }
+    const formatted = legend.formatter?.(name) ?? ''
+    expect(formatted).toBe('MultimodalTransformation/MultimodalTransformation/MultimodalTran\u2026')
+    expect(wrapLegendLines(formatted).length).toBeLessThanOrEqual(2)
   })
 
   it('keeps names that fit within two lines intact instead of cutting by character count', () => {

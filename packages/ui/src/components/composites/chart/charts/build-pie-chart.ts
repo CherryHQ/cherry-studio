@@ -11,18 +11,20 @@ registerEchartsModules([EchartsPieChart, LegendComponent, TimelineComponent, Too
 
 // A long category name wraps within the legend item width; without a cap the
 // wrapped block grows tall enough to cover pie sectors (#27054). Names are
-// capped by rendered width, not character count: a name that fits the two
-// wrapped lines stays intact, and only a longer one is cut with an explicit
-// ellipsis (the ECharts legend ignores lineOverflow). The legend tooltip
-// carries the full name on hover.
+// capped by wrapping them exactly the way ECharts does (zrender's wrapText
+// for overflow 'break', ported below), not by character count or total
+// width: a name that wraps onto the two lines stays intact, and only one
+// that needs a third is cut with an explicit ellipsis (the ECharts legend
+// ignores lineOverflow). The legend tooltip carries the full name on hover.
 const LEGEND_FONT_SIZE = 12
 const LEGEND_FONT = `${LEGEND_FONT_SIZE}px sans-serif`
 const LEGEND_LINE_WIDTH = 240
-const LEGEND_NAME_MAX_WIDTH = LEGEND_LINE_WIDTH * 2
+const LEGEND_MAX_LINES = 2
 
-// Widths come from a shared canvas, the same measureText ECharts uses for
-// layout. Environments without canvas (unit tests) fall back to zrender's
-// per-glyph table, encoded one char per glyph from code 32 with the width in
+// Widths come from a shared canvas, measuring per character the way zrender
+// does (a per-glyph ASCII width map plus one wide-char width for the rest).
+// Environments without canvas (unit tests) fall back to zrender's own glyph
+// table, encoded one char per glyph from code 32 with the width in
 // hundredths of the font size biased by 20; unlisted glyphs count full-width.
 let legendMeasureContext: CanvasRenderingContext2D | null | undefined
 
@@ -35,25 +37,116 @@ const GLYPH_WIDTH_MAP: Record<string, number> = {}
   }
 }
 
-function legendTextWidth(text: string): number {
+let wideCharWidth: number | undefined
+
+function legendCharWidth(ch: string): number {
   if (legendMeasureContext === undefined) {
     legendMeasureContext = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
     if (legendMeasureContext) legendMeasureContext.font = LEGEND_FONT
   }
-  if (legendMeasureContext) return legendMeasureContext.measureText(text).width
-  let width = 0
-  for (const glyph of text) width += (GLYPH_WIDTH_MAP[glyph] ?? 1) * LEGEND_FONT_SIZE
-  return width
+  const code = ch.charCodeAt(0)
+  if (legendMeasureContext) {
+    if (code <= 127) return legendMeasureContext.measureText(ch).width
+    wideCharWidth ??= legendMeasureContext.measureText('\u56fd').width
+    return wideCharWidth
+  }
+  if (code <= 127) return (GLYPH_WIDTH_MAP[ch] ?? GLYPH_WIDTH_MAP.a) * LEGEND_FONT_SIZE
+  return LEGEND_FONT_SIZE
+}
+
+// zrender breaks words after these alphabetic characters; characters outside
+// its alphabetic ranges (CJK and friends) break anywhere.
+const LEGEND_WORD_BREAK_CHARS = new Set(',&?/;] ')
+
+function isWordChar(ch: string): boolean {
+  const code = ch.charCodeAt(0)
+  const alphabetic =
+    (code >= 0x20 && code <= 0x24f) ||
+    (code >= 0x370 && code <= 0x10ff) ||
+    (code >= 0x1200 && code <= 0x13ff) ||
+    (code >= 0x1e00 && code <= 0x206f)
+  return alphabetic && !LEGEND_WORD_BREAK_CHARS.has(ch)
+}
+
+/**
+ * Wraps a legend name the way zrender's wrapText does for the legend's
+ * overflow: 'break' (isBreakAll false, lastAccumWidth 0). Exported so tests
+ * can assert the line count a formatted name lands on.
+ */
+export function wrapLegendLines(name: string): string[] {
+  const lines: string[] = []
+  let line = ''
+  let word = ''
+  let wordWidth = 0
+  let accumWidth = 0
+  for (let i = 0; i < name.length; i++) {
+    const ch = name.charAt(i)
+    if (ch === '\n') {
+      lines.push(line + word)
+      line = ''
+      word = ''
+      wordWidth = 0
+      accumWidth = 0
+      continue
+    }
+    const chWidth = legendCharWidth(ch)
+    const inWord = isWordChar(ch)
+    if (accumWidth + chWidth > LEGEND_LINE_WIDTH) {
+      if (accumWidth === 0) {
+        if (inWord) {
+          lines.push(word)
+          word = ch
+          wordWidth = chWidth
+        } else {
+          lines.push(ch)
+        }
+      } else if (line || word) {
+        if (inWord) {
+          if (!line) {
+            line = word
+            word = ''
+            wordWidth = 0
+          }
+          lines.push(line)
+          word += ch
+          wordWidth += chWidth
+          line = ''
+          accumWidth = wordWidth
+        } else {
+          line += word
+          word = ''
+          wordWidth = 0
+          lines.push(line)
+          line = ch
+          accumWidth = chWidth
+        }
+      }
+      continue
+    }
+    accumWidth += chWidth
+    if (inWord) {
+      word += ch
+      wordWidth += chWidth
+    } else {
+      line += word
+      word = ''
+      wordWidth = 0
+      line += ch
+    }
+  }
+  line += word
+  if (line) lines.push(line)
+  return lines
 }
 
 function formatLegendName(name: string): string {
-  if (legendTextWidth(name) <= LEGEND_NAME_MAX_WIDTH) return name
-  // Longest prefix that still fits the two lines once the ellipsis is added.
+  if (wrapLegendLines(name).length <= LEGEND_MAX_LINES) return name
+  // Longest prefix that still wraps onto the two lines once the ellipsis is added.
   let low = 0
   let high = name.length - 1
   while (low < high) {
     const mid = Math.ceil((low + high) / 2)
-    if (legendTextWidth(`${name.slice(0, mid)}…`) <= LEGEND_NAME_MAX_WIDTH) {
+    if (wrapLegendLines(`${name.slice(0, mid)}…`).length <= LEGEND_MAX_LINES) {
       low = mid
     } else {
       high = mid - 1
