@@ -10,12 +10,14 @@ Image tool results in Agent sessions (pi-durable `read`, Codex `view_image`, MCP
 
 ## Decision
 
-- `src/main/features/apiGateway/utils/imageHistoryBudget.ts` measures inline `data:` image parts by their wire length. When they exceed 20 MiB, it replaces the oldest ones with a text placeholder until at most 12 MiB remain. The anchor text in front of each tool-result image stays, so the model can still tell which call the omitted image came from. Images in the last user message (the newest tool result or the current attachments) are never omitted.
+- `src/main/features/apiGateway/utils/imageHistoryBudget.ts` measures inline `data:` image parts by their wire length. When they exceed 20 MiB, it replaces the oldest ones with a text placeholder until at most 12 MiB remain. The anchor text in front of each tool-result image stays, so the model can still tell which call the omitted image came from. Images in the last real user message (the newest tool result or the current attachments) are never omitted. The budget runs before the gateway appends its synthetic continuation message, so that message cannot take this protection.
 - The bytes to omit are rounded up to 4 MiB steps. As history grows, the cut point moves only when the total crosses a step, so the cached prompt prefix survives most turns.
 - `prepareGatewayMessage` applies the budget only to internal requests (`isInternalRequest`). It changes only the request copy; the stored transcript and the UI keep every image. Requests from external API clients pass through unchanged.
-- pi registers its gateway models with `inputLimits.images.resize` = 1.5 MiB of base64 per image (`PI_TOOL_IMAGE_RESIZE`). Edges stay at 2000 px, the same as the MCP clamp: computer-use clicks are in screenshot pixels, so a smaller edge would shift them. `durableDesktop.ts` installs the native `fit-images` extension so MCP and codemode images are fitted to the same limits as `read`. The same budget then holds about three times as many images before omission starts.
+- pi registers its gateway models with `inputLimits.images.resize` = 1.5 MiB of base64 per image (`PI_TOOL_IMAGE_RESIZE`). Only `read` applies it, so file images take about a third of the old 4.5 MiB cap. The native `fit-images` extension is not installed: computer-use clicks are in the captured screenshot's pixels, and fitting a capture to the byte cap shrinks it (a 1600×1600 PNG came back 1200×1200) while the observation and click forwarding still use the original frame. MCP and computer-use screenshots therefore keep their geometry, and only the gateway budget bounds them.
 
 ## Alternatives considered
+
+- **Fit every tool image with `fit-images`.** This would also bound MCP and codemode images at entry, but it changes the pixel frame of computer-use screenshots that clicks refer to. Mapping actions back per observation would be needed first.
 
 - **Keep images from the last N turns.** Turn count does not track bytes. A turn can carry one image or ten, so a fixed N either omits too much or still overflows.
 - **Recompute the cut every request without rounding.** This moves the omitted prefix on almost every image-bearing turn and invalidates the provider's prompt cache each time.
@@ -30,6 +32,7 @@ Once the budget is exceeded, the model sees a placeholder instead of the oldest 
 
 - Regression — `pnpm test:main src/main/features/apiGateway/utils/__tests__/imageHistoryBudget.test.ts`: 5 tests pass. Fault injection: making the function a no-op (the pre-fix behavior) fails the overflow and step tests; removing current-turn protection fails the current-turn test; removing step rounding fails the cache-prefix test.
 - Regression — `pnpm test:main src/main/ai/runtime/piDurable/gatewayModelBinding.test.ts`: the registered model resolves to `PI_TOOL_IMAGE_RESIZE` through pi's `imageLimits`. This fails when `inputLimits` is removed.
-- Regression — `durableDesktop.test.ts` passes a 2400 px PNG from an MCP-named tool through the installed `afterTool` hooks. The image comes out at most 2000 px and 1.5 MiB. The test fails with 2400 px when `fit-images` is not installed.
+- Regression — `durableDesktop.test.ts` passes a 1600×1600 PNG above the 1.5 MiB cap from an automation tool through the installed `afterTool` hooks. It comes out unchanged. Installing `fit-images` makes the test fail because the image is rewritten.
+- Regression — `anthropicAgent.integration.test.ts` sends five current ~5 MiB attachments followed by a text-only assistant tail. All five reach the upstream along with the synthetic continuation. Pruning after the continuation (the earlier order) keeps only 2.
 - Regression — `anthropicAgent.integration.test.ts` sends five decodable ~4.6 MiB tool images through `processMessage` to a captured Anthropic upstream. An internal request keeps 2 images and 3 placeholders; an external request keeps all 5.
 - Consumers — `gatewayModelBinding`, `durableDesktop`, `durableMcp`, the internal Anthropic Agent gateway integration, `objectStream.startup`, and `agentContinuation.serialization` tests pass.

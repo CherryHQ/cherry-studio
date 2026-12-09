@@ -145,11 +145,9 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     claudeCodeSession !== undefined,
     adapter
   )
-  const continuedMessages = isInternalAnthropicAgentRequest
-    ? appendInternalAgentContinuation(positionedMessages)
-    : positionedMessages
   // Agent runtimes replay every earlier tool image; bound them so the session cannot outgrow the upstream body limit.
-  const imageBudget = internal ? pruneHistoryImages(continuedMessages) : undefined
+  // Runs before the synthetic continuation so the real latest user message keeps its images.
+  const imageBudget = internal ? pruneHistoryImages(positionedMessages) : undefined
   if (imageBudget?.omittedCount) {
     logger.info('Omitted history images over the request image budget', {
       ...logContext,
@@ -157,7 +155,10 @@ export async function prepareGatewayMessage(config: MessageConfig) {
       omittedBytes: imageBudget.omittedBytes
     })
   }
-  const messages = imageBudget?.messages ?? continuedMessages
+  const budgetedMessages = imageBudget?.messages ?? positionedMessages
+  const messages = isInternalAnthropicAgentRequest
+    ? appendInternalAgentContinuation(budgetedMessages)
+    : budgetedMessages
   const tools = converter.toAiSdkTools?.(effectiveParams, endpoint.endpointType)
   const streamOptions = converter.extractStreamOptions(effectiveParams)
   if (endpoint.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && streamOptions.stopSequences?.length) {
@@ -232,7 +233,7 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     callOverrides,
     adapterOptions,
     internal,
-    continuationAppended: continuedMessages !== positionedMessages,
+    continuationAppended: messages !== budgetedMessages,
     modelString: request.modelString
   }
 }

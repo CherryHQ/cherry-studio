@@ -463,7 +463,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     }
   })
 
-  it('fits oversized images from any tool result to the model image limits before they enter the transcript', async () => {
+  it('keeps the pixel geometry of tool screenshots that click coordinates refer to', async () => {
     const agent = agentService.createAgentWithId('image-agent', {
       type: 'pi-durable',
       name: 'Image agent',
@@ -477,11 +477,11 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     })
     const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
     try {
-      // A noisy 2400 px PNG, the kind of screenshot an MCP tool returns: above 2000 px and 1.5 MiB.
+      // A window capture inside the 2000 px edge but above `read`'s 1.5 MiB cap; a byte fitter would shrink it.
       const png = await sharp({
         create: {
-          width: 2400,
-          height: 2400,
+          width: 1600,
+          height: 1600,
           channels: 3,
           background: '#000',
           noise: { type: 'gaussian', mean: 128, sigma: 60 }
@@ -489,6 +489,8 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       })
         .png()
         .toBuffer()
+      const data = png.toString('base64')
+      expect(data.length).toBeGreaterThan(PI_TOOL_IMAGE_RESIZE.maxBytes)
       type AfterTool = (
         call: object,
         result: ToolExecutionResult,
@@ -510,18 +512,12 @@ describe('Pi Durable desktop tools of a user Agent', () => {
           getModel: () => ({ input: ['text', 'image'], inputLimits: { images: { resize: PI_TOOL_IMAGE_RESIZE } } })
         }
       }
-      let result: ToolExecutionResult = {
-        output: [{ type: 'image', data: png.toString('base64'), mimeType: 'image/png' }]
-      }
+      let result: ToolExecutionResult = { output: [{ type: 'image', data, mimeType: 'image/png' }] }
       for (const afterTool of afterTools) {
-        result = (await afterTool({ name: 'mcp__screenshots__capture' }, result, api, BACKGROUND_CONTEXT)) ?? result
+        result = (await afterTool({ name: 'mcp__automation__execute' }, result, api, BACKGROUND_CONTEXT)) ?? result
       }
 
-      const image = result.output?.find((item) => item.type === 'image')
-      if (image?.type !== 'image') throw new Error('The tool result lost its image')
-      const fitted = await sharp(Buffer.from(image.data, 'base64')).metadata()
-      expect(Math.max(fitted.width, fitted.height)).toBeLessThanOrEqual(PI_TOOL_IMAGE_RESIZE.maxWidth)
-      expect(image.data.length).toBeLessThanOrEqual(PI_TOOL_IMAGE_RESIZE.maxBytes)
+      expect(result.output).toEqual([{ type: 'image', data, mimeType: 'image/png' }])
     } finally {
       await desktop.close()
     }
