@@ -175,7 +175,7 @@ export function GitDiffPanel({
                   <button
                     type="button"
                     title={file.path}
-                    className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                    className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs transition-colors hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover focus-visible:outline-none"
                     onClick={() => setSelectedDiff({ workspacePath, path: file.path })}>
                     <span className={`w-3 shrink-0 text-center font-mono text-[11px] font-medium ${kind.className}`}>
                       {kind.letter}
