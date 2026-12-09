@@ -1,5 +1,4 @@
 import {
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ExternalLink,
@@ -9,12 +8,10 @@ import {
   GitPullRequest,
   Loader2,
   MessageSquare,
-  MinusCircle,
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  Terminal,
-  XCircle
+  Terminal
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
@@ -45,7 +42,8 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  Textarea
+  Textarea,
+  Tooltip
 } from '@cherrystudio/ui'
 
 import type {
@@ -69,22 +67,39 @@ import {
 } from './events'
 import { buildAutofixPrompt, buildReviewAddressPrompt } from './gitActionsLogic'
 import { invalidatePrCaches, prDetailCacheKey } from './githubDataCache'
+import { ReviewStateBadge } from './GitHubPrConversation'
+import { CheckStateIcon, MERGED_BADGE_CLASS, PrStateIcon } from './githubVisuals'
+import { IssueMarkdownBody } from './IssueMarkdownBody'
 
-function CheckStateIcon({ state }: { readonly state: PullRequestCheck['normalizedState'] }) {
-  if (state === 'SUCCESS') return <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
-  if (state === 'FAILURE' || state === 'CANCELLED') return <XCircle className="size-3.5 shrink-0 text-destructive" />
-  if (state === 'PENDING') return <Loader2 className="size-3.5 shrink-0 animate-spin text-amber-500" />
-  return <MinusCircle className="size-3.5 shrink-0 text-muted-foreground" />
-}
-
-function getPrBadgeVariant(
-  state: PullRequestDetail['state'],
-  isDraft: boolean
-): 'default' | 'secondary' | 'destructive' | 'outline' {
-  if (isDraft) return 'outline'
-  if (state === 'MERGED') return 'secondary'
-  if (state === 'CLOSED') return 'destructive'
-  return 'default'
+function PrStateBadge({
+  state,
+  isDraft,
+  t
+}: {
+  readonly state: PullRequestDetail['state']
+  readonly isDraft: boolean
+  readonly t: (key: string) => string
+}) {
+  const cls = isDraft
+    ? 'border-border bg-muted text-muted-foreground'
+    : state === 'MERGED'
+      ? MERGED_BADGE_CLASS
+      : state === 'CLOSED'
+        ? 'border-error-border bg-error-subtle text-error-subtle-foreground'
+        : 'border-success-border bg-success-subtle text-success-subtle-foreground'
+  const label = isDraft
+    ? t('pr.state.draft')
+    : state === 'MERGED'
+      ? t('pr.state.merged')
+      : state === 'CLOSED'
+        ? t('pr.state.closed')
+        : t('inbox.state_filter.OPEN')
+  return (
+    <Badge variant="outline" className={`gap-1 ${cls}`}>
+      <PrStateIcon state={state} isDraft={isDraft} className="size-3 shrink-0" />
+      {label}
+    </Badge>
+  )
 }
 
 export function GitHubPrRightPanel({
@@ -450,7 +465,7 @@ export function GitHubPrRightPanel({
       <div
         data-testid="github-pr-panel"
         className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <GitPullRequest className="size-8 text-muted-foreground/60" />
+        <GitPullRequest className="size-8 text-foreground-tertiary" />
         <div className="space-y-1">
           <p className="text-sm font-medium text-foreground">{t('panel.no_github_repo.title')}</p>
           <p className="max-w-xs text-xs text-muted-foreground">{t('panel.no_github_repo.description')}</p>
@@ -467,9 +482,9 @@ export function GitHubPrRightPanel({
   if (!detail && !repoScope && status && (!status.ghInstalled || !status.ghAuthenticated)) {
     return (
       <div data-testid="github-pr-panel" className="flex h-full flex-col gap-4 p-4">
-        <div className="rounded-xl border border-border/80 bg-card/60 p-4">
+        <div className="rounded-xl border border-border bg-card p-4">
           <div className="flex items-start gap-2.5">
-            <Terminal className="mt-0.5 size-4 shrink-0 text-amber-500" />
+            <Terminal className="mt-0.5 size-4 shrink-0 text-warning" />
             <div className="space-y-1.5">
               <h3 className="text-sm font-medium text-foreground">
                 {status.ghInstalled ? t('setup.login_title') : t('setup.install_title')}
@@ -477,7 +492,7 @@ export function GitHubPrRightPanel({
               <p className="text-xs text-muted-foreground">
                 {status.ghInstalled ? t('setup.login_hint') : t('setup.install_hint')}
               </p>
-              <pre className="mt-2 overflow-x-auto rounded-md bg-muted/60 px-2.5 py-2 font-mono text-[11px] text-foreground">
+              <pre className="mt-2 overflow-x-auto rounded-md bg-muted px-2.5 py-2 font-mono text-[11px] text-foreground">
                 {status.ghInstalled ? 'gh auth login' : 'brew install gh\ngh auth login'}
               </pre>
             </div>
@@ -523,15 +538,26 @@ export function GitHubPrRightPanel({
           <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <GitBranch className="size-3.5 shrink-0" />
             <span className="truncate font-mono text-foreground">{status.branch ?? 'HEAD'}</span>
-            {status.dirtyCount > 0 && <Badge variant="secondary">{status.dirtyCount} dirty</Badge>}
+            {status.dirtyCount > 0 && (
+              <Badge variant="secondary">{t('header.status.dirty_count', { count: status.dirtyCount })}</Badge>
+            )}
             {status.ahead > 0 && <Badge variant="outline">+{status.ahead}</Badge>}
           </div>
-          <Button type="button" variant="ghost" size="sm" disabled={loading} onClick={() => void loadData()}>
-            <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
-          </Button>
+          <Tooltip content={t('common.refresh')}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('common.refresh')}
+              className="text-muted-foreground"
+              disabled={loading}
+              onClick={() => void loadData()}>
+              <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+            </Button>
+          </Tooltip>
         </div>
 
-        <div className="rounded-xl border border-border/80 bg-card/50 p-4">
+        <div className="rounded-xl border border-border bg-card p-4">
           <h3 className="text-sm font-medium text-foreground">{t('panel.no_pr.title')}</h3>
           <p className="mt-1 text-xs text-muted-foreground">
             {status.isDefaultBranch
@@ -574,7 +600,7 @@ export function GitHubPrRightPanel({
             </Button>
           </div>
         </div>
-        {errorMsg && <p className="text-xs text-destructive">{errorMsg}</p>}
+        {errorMsg && <p className="text-xs text-error">{errorMsg}</p>}
       </div>
     )
   }
@@ -587,13 +613,11 @@ export function GitHubPrRightPanel({
   return (
     <div data-testid="github-pr-panel" className="flex h-full flex-col overflow-hidden">
       {/* PR Header */}
-      <div className="space-y-2.5 border-b border-border/70 px-4 py-3">
+      <div className="space-y-2.5 border-b border-border-subtle px-4 py-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant={getPrBadgeVariant(detail.state, detail.isDraft)}>
-                {detail.isDraft ? t('pr.state.draft') : detail.state}
-              </Badge>
+              <PrStateBadge state={detail.state} isDraft={detail.isDraft} t={t} />
               <span className="font-mono text-xs text-muted-foreground">#{detail.number}</span>
               <span className="text-xs text-muted-foreground">@{detail.author}</span>
               {isSelectedPrDifferentFromWorkspacePr(selectedPr, status) && (
@@ -611,32 +635,38 @@ export function GitHubPrRightPanel({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={loading}
-              onClick={() => void loadData()}
-              title={t('common.refresh')}>
-              <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => openExternalUrl(detail.url)}
-              title={t('pr.open_in_browser')}>
-              <ExternalLink className="size-3.5" />
-            </Button>
+            <Tooltip content={t('common.refresh')}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t('common.refresh')}
+                className="text-muted-foreground"
+                disabled={loading}
+                onClick={() => void loadData()}>
+                <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+              </Button>
+            </Tooltip>
+            <Tooltip content={t('pr.open_in_browser')} asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t('pr.open_in_browser')}
+                className="text-muted-foreground"
+                onClick={() => openExternalUrl(detail.url)}>
+                <ExternalLink className="size-3.5" />
+              </Button>
+            </Tooltip>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 font-mono text-foreground">
+          <span className="inline-flex min-w-0 items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">
             {detail.headRefName} → {detail.baseRefName}
           </span>
-          <span className="font-mono text-emerald-600 dark:text-emerald-400">+{detail.additions}</span>
-          <span className="font-mono text-destructive">-{detail.deletions}</span>
+          <span className="font-mono text-success">+{detail.additions}</span>
+          <span className="font-mono text-error">−{detail.deletions}</span>
           <span>{t('pr.changed_files', { count: detail.changedFiles })}</span>
         </div>
 
@@ -692,7 +722,6 @@ export function GitHubPrRightPanel({
                   type="button"
                   size="sm"
                   disabled={submitting || Boolean(mergeBlockReason)}
-                  title={mergeBlockReason ?? undefined}
                   className="h-7 gap-1.5 text-xs">
                   <GitMerge className="size-3.5" />
                   <span>{t('pr.merge.button')}</span>
@@ -722,9 +751,7 @@ export function GitHubPrRightPanel({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            {mergeBlockReason && (
-              <span className="text-[11px] text-amber-600 dark:text-amber-400">{mergeBlockReason}</span>
-            )}
+            {mergeBlockReason && <span className="text-[11px] text-warning">{mergeBlockReason}</span>}
           </div>
         ) : (
           <div className="space-y-2.5 pt-0.5">
@@ -741,7 +768,7 @@ export function GitHubPrRightPanel({
               </Button>
             </div>
             {showCreatePrForm && (
-              <div className="space-y-2.5 rounded-lg border border-border/70 bg-card/50 p-3">
+              <div className="space-y-2.5 rounded-lg border border-border bg-card p-3">
                 <div className="space-y-1">
                   <Label htmlFor="closed-pr-inline-title">{t('dialog.pr_title_label')}</Label>
                   <Input
@@ -809,25 +836,25 @@ export function GitHubPrRightPanel({
 
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
           <TabsContent value="overview" className="min-w-0 space-y-4 p-4">
-            <div className="rounded-lg border border-border/70 bg-muted/20 p-3 text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
-              {detail.body.trim() || t('pr.overview.empty_body')}
-            </div>
+            {detail.body.trim() ? (
+              <IssueMarkdownBody content={detail.body} onOpenUrl={openExternalUrl} />
+            ) : (
+              <p className="text-xs text-muted-foreground">{t('pr.overview.empty_body')}</p>
+            )}
 
             {detail.reviews.length > 0 && (
               <div className="space-y-2">
                 <h4 className="text-xs font-medium text-muted-foreground">{t('pr.overview.reviews_heading')}</h4>
                 <div className="space-y-1.5">
                   {detail.reviews.map((review) => (
-                    <div key={review.id} className="rounded-lg border border-border/60 bg-card/40 px-3 py-2 text-xs">
+                    <div
+                      key={review.id}
+                      className="space-y-1 rounded-lg border border-border-subtle bg-card px-3 py-2 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-foreground">@{review.author}</span>
-                        <Badge variant="outline" className="text-[10px]">
-                          {review.state}
-                        </Badge>
+                        <ReviewStateBadge state={review.state} t={t} />
                       </div>
-                      {review.body.trim() && (
-                        <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{review.body}</p>
-                      )}
+                      {review.body.trim() && <IssueMarkdownBody content={review.body} onOpenUrl={openExternalUrl} />}
                     </div>
                   ))}
                 </div>
@@ -841,9 +868,11 @@ export function GitHubPrRightPanel({
               ) : (
                 <div className="space-y-2">
                   {detail.comments.map((comment) => (
-                    <div key={comment.id} className="rounded-lg border border-border/60 bg-card/40 p-2.5 text-xs">
+                    <div
+                      key={comment.id}
+                      className="space-y-1 rounded-lg border border-border-subtle bg-card p-2.5 text-xs">
                       <div className="font-medium text-foreground">@{comment.author}</div>
-                      <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{comment.body}</p>
+                      <IssueMarkdownBody content={comment.body} onOpenUrl={openExternalUrl} />
                     </div>
                   ))}
                 </div>
@@ -879,7 +908,7 @@ export function GitHubPrRightPanel({
                 const failed = check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED'
                 const logEntry = expandedLogs[check.id]
                 return (
-                  <div key={check.id} className="rounded-lg border border-border/70 bg-card/40 p-2.5 text-xs">
+                  <div key={check.id} className="rounded-lg border border-border-subtle bg-card p-2.5 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <CheckStateIcon state={check.normalizedState} />
@@ -909,27 +938,30 @@ export function GitHubPrRightPanel({
                           </Button>
                         )}
                         {check.detailsUrl && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-6 w-6 px-0"
-                            onClick={() => openExternalUrl(check.detailsUrl!)}>
-                            <ExternalLink className="size-3" />
-                          </Button>
+                          <Tooltip content={t('pr.open_in_browser')} asChild>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={t('pr.open_in_browser')}
+                              className="size-6 text-muted-foreground"
+                              onClick={() => openExternalUrl(check.detailsUrl!)}>
+                              <ExternalLink className="size-3" />
+                            </Button>
+                          </Tooltip>
                         )}
                       </div>
                     </div>
 
                     {logEntry && (
-                      <div className="mt-2 rounded bg-muted/60 p-2 font-mono text-[11px] text-foreground">
+                      <div className="mt-2 rounded bg-muted p-2 font-mono text-[11px] text-foreground">
                         {logEntry.loading ? (
                           <div className="flex items-center gap-1.5 text-muted-foreground">
                             <Loader2 className="size-3 animate-spin" />
                             <span>{t('common.loading')}</span>
                           </div>
                         ) : logEntry.error ? (
-                          <p className="text-destructive">{logEntry.error}</p>
+                          <p className="text-error">{logEntry.error}</p>
                         ) : (
                           <>
                             {logEntry.scope === 'run' && (
@@ -973,12 +1005,11 @@ export function GitHubPrRightPanel({
               <p className="text-xs text-muted-foreground">{t('pr.reviews.empty')}</p>
             ) : (
               visibleThreads.map((thread) => (
-                <div key={thread.id} className="space-y-2 rounded-lg border border-border/70 bg-card/40 p-3 text-xs">
+                <div key={thread.id} className="space-y-2 rounded-lg border border-border-subtle bg-card p-3 text-xs">
                   <div className="space-y-1.5">
                     <button
                       type="button"
-                      title={thread.line ? `${thread.path}:${thread.line}` : thread.path}
-                      className="flex w-full min-w-0 items-center gap-1.5 text-left font-mono text-[11px] text-primary hover:underline"
+                      className="flex w-full min-w-0 items-center gap-1.5 text-left font-mono text-[11px] text-link hover:underline"
                       onClick={() => sessionActions.openFileInEditor(thread.path, thread.line ?? undefined)}>
                       <FileCode2 className="size-3.5 shrink-0" />
                       <span className="truncate">{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
@@ -1006,11 +1037,9 @@ export function GitHubPrRightPanel({
                   </div>
 
                   {thread.comments.map((comment) => (
-                    <div key={comment.id} className="rounded bg-muted/40 px-2.5 py-2">
+                    <div key={comment.id} className="space-y-0.5 rounded bg-background-subtle px-2.5 py-2">
                       <div className="font-medium text-foreground">@{comment.author}</div>
-                      <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">
-                        {comment.body}
-                      </p>
+                      <IssueMarkdownBody content={comment.body} onOpenUrl={openExternalUrl} />
                     </div>
                   ))}
 

@@ -16,6 +16,7 @@ import {
   sessionPrListCacheKey,
   workspaceStatusCache
 } from './githubDataCache'
+import { MERGED_TEXT_CLASS } from './githubVisuals'
 
 export const GITHUB_PR_PANEL_ID = 'github-pr'
 const PREVIEW_ROW_LIMIT = 4
@@ -28,7 +29,7 @@ function parsePrKey(prKey: string): { readonly owner: string; readonly repo: str
 }
 
 function getPrIconColor(entry: SessionOverviewPrEntry): string {
-  if (entry.state === 'MERGED') return 'text-primary'
+  if (entry.state === 'MERGED') return MERGED_TEXT_CLASS
   if (entry.state === 'CLOSED') return 'text-error'
   if (entry.checksFailed > 0) return 'text-error'
   if (entry.isDraft) return 'text-muted-foreground'
@@ -187,14 +188,14 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
             title={`#${entry.number} ${entry.title}`}
             onClick={() => {
               setSelectedGitHubPr({
-                workspacePath,
+                workspacePath: workspacePath ?? undefined,
                 owner: entry.owner,
                 repo: entry.repo,
                 number: entry.number
               })
               openRightPanel(GITHUB_PR_PANEL_ID)
             }}
-            className="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none">
+            className="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover focus-visible:outline-none">
             <GitPullRequest className={`size-3.5 shrink-0 ${getPrIconColor(entry)}`} strokeWidth={1.75} />
             <span className="shrink-0 font-medium text-foreground tabular-nums">#{entry.number}</span>
             <span className="min-w-0 flex-1 truncate text-foreground">{entry.title}</span>
