@@ -68,9 +68,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18nextModule>()),
   useTranslation: () => ({
     t: (key: string) =>
-      key === 'settings.about.repository.button' ||
-      key === 'settings.about.repository.title' ||
-      key === 'settings.about.contact.title'
+      key === 'settings.about.repository.title' || key === 'settings.about.contact.title'
         ? enUS[key as keyof typeof enUS]
         : key === 'settings.doctor.entry.title'
           ? 'System diagnostics'
@@ -109,25 +107,17 @@ describe('AboutSettings diagnostics entry', () => {
     })
   })
 
-  it('does not index the removed system diagnostics row', async () => {
+  it('keeps diagnostics and developer actions out of the About search index', async () => {
     const { entries } = await import('../about.search')
-
-    const diagnosticsEntry = entries.find((entry) => entry.anchorId === 'diagnostics')
-    expect(diagnosticsEntry).toBeUndefined()
-    expect(entries).toContainEqual({
-      anchorId: 'debug-tools',
-      titleKey: 'settings.about.debug.title',
-      groupKey: 'settings.about.label'
-    })
+    expect(entries.filter((entry) => ['diagnostics', 'debug-tools', 'sandbox'].includes(entry.anchorId))).toEqual([])
   })
 
-  it('keeps system diagnostics out of About and opens the existing debug panel action', async () => {
-    const user = userEvent.setup()
+  it('keeps diagnostics and developer actions out of the About page', async () => {
     await renderAboutSettings()
 
     expect(screen.queryByText('System diagnostics')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'settings.about.debug.open' }))
-    expect(mocks.request).toHaveBeenCalledWith('system.toggle_dev_tools')
+    expect(screen.queryByText('settings.about.debug.title')).not.toBeInTheDocument()
+    expect(screen.queryByText('settings.about.sandbox.title')).not.toBeInTheDocument()
   })
 
   it('opens an externally requested Doctor panel and consumes only that query', async () => {
@@ -197,20 +187,29 @@ describe('AboutSettings update settings', () => {
 
   afterEach(() => MockUsePreferenceUtils.resetMocks())
 
-  it('keeps the saved update channel visible and disabled until the test plan is enabled', async () => {
+  it('hides the update channel while the test plan is off and restores the saved selection', async () => {
     MockUsePreferenceUtils.setPreferenceValue('app.dist.test_plan.enabled', false)
     MockUsePreferenceUtils.setPreferenceValue('app.dist.test_plan.channel', UpgradeChannel.BETA)
     const user = userEvent.setup()
     const { rerender } = render(<AboutSettings />)
     await screen.findByText('v2.0.0')
 
+    const plan = screen.getByRole('switch', { name: 'settings.general.test_plan.title' })
+    const channel = () => screen.queryByRole('radiogroup', { name: 'settings.doctor.copy.channel' })
     const beta = () => screen.getByRole('radio', { name: 'settings.general.test_plan.beta_version' })
-    expect(beta()).toBeChecked()
-    expect(beta()).toBeDisabled()
+    expect(channel()).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('switch', { name: 'settings.general.test_plan.title' }))
+    await user.click(plan)
     rerender(<AboutSettings />)
+    expect(beta()).toBeChecked()
 
+    await user.click(plan)
+    rerender(<AboutSettings />)
+    expect(channel()).not.toBeInTheDocument()
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.dist.test_plan.channel')).toBe(UpgradeChannel.BETA)
+
+    await user.click(plan)
+    rerender(<AboutSettings />)
     expect(beta()).toBeEnabled()
     expect(beta()).toBeChecked()
   })
@@ -231,7 +230,7 @@ describe('AboutSettings repository entry', () => {
     await renderAboutSettings()
 
     expect(screen.getByText('Open-source project')).toBeVisible()
-    await user.click(screen.getByRole('button', { name: 'Support' }))
+    await user.click(screen.getByRole('button', { name: 'Open-source project' }))
 
     expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', REPOSITORY_URL)
   })
@@ -250,10 +249,8 @@ describe('AboutSettings repository entry', () => {
         const user = userEvent.setup()
         await renderAboutSettings()
 
-        for (const button of screen.getAllByRole('button', { name: 'settings.about.website.button' })) {
-          await user.click(button)
-        }
-
+        await user.click(screen.getByRole('button', { name: 'settings.about.website.title' }))
+        await user.click(screen.getByRole('button', { name: 'settings.about.enterprise.title' }))
         expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', officialUrl)
         expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', enterpriseUrl)
       } finally {

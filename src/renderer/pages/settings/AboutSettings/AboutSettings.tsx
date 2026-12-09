@@ -1,26 +1,26 @@
 import { useLocation, useNavigate, useSearch } from '@tanstack/react-router'
 import { debounce } from 'es-toolkit/compat'
-import { BookOpen, Box, Bug, Building2, Github, Globe, type LucideIcon, MessageSquareText, Rss } from 'lucide-react'
+import {
+  ArrowUpRight,
+  BookOpen,
+  Building2,
+  ChevronRight,
+  Github,
+  Globe,
+  type LucideIcon,
+  MessageSquareText,
+  Rss
+} from 'lucide-react'
 import type { FC } from 'react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  Badge,
-  Button,
-  CircularProgress,
-  HelpTooltip,
-  IndicatorLight,
-  SegmentedControl,
-  Switch,
-  Tooltip
-} from '@cherrystudio/ui'
+import { Badge, Button, CircularProgress, HelpTooltip, SegmentedControl, Switch, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import AppLogo from '@renderer/assets/images/logo.png'
 import { DoctorPopup } from '@renderer/components/doctor'
 import FeedbackDialog from '@renderer/components/feedback/FeedbackDialog'
 import LogoAvatar from '@renderer/components/icons/LogoAvatar'
-import SandboxDialog from '@renderer/components/sandbox/SandboxDialog'
 import {
   SettingDivider,
   SettingGroup,
@@ -54,7 +54,6 @@ const AboutSettings: FC = () => {
   const [version, setVersion] = useState('')
   const [isPortable, setIsPortable] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
-  const [sandboxOpen, setSandboxOpen] = useState(false)
   const { t } = useTranslation()
   const { theme } = useTheme()
   const showReleases = useOpenReleaseNotes()
@@ -93,10 +92,6 @@ const AboutSettings: FC = () => {
 
   const onOpenWebsite = (url: string) => {
     void openExternalWebsite(url)
-  }
-
-  const debug = async () => {
-    await ipcApi.request('system.toggle_dev_tools')
   }
 
   const showEnterprise = async () => {
@@ -216,10 +211,10 @@ const AboutSettings: FC = () => {
                   <Button
                     variant="ghost"
                     size="sm"
-                    aria-label={t('settings.about.releases.title')}
+                    aria-label={`${t('settings.about.releases.title')} · v${version}`}
                     onClick={() => onOpenWebsite('https://github.com/CherryHQ/cherry-studio/releases')}
                     className="min-h-8 px-1">
-                    <Badge className="rounded-md border-primary/20 bg-primary/10 px-1.5 text-[11px] font-medium text-primary tabular-nums">
+                    <Badge className="rounded-md bg-muted px-1.5 text-[11px] font-medium text-muted-foreground tabular-nums">
                       v{version}
                     </Badge>
                   </Button>
@@ -228,92 +223,97 @@ const AboutSettings: FC = () => {
               <p className="text-sm text-muted-foreground">{t('settings.about.description')}</p>
             </div>
           </div>
-
-          {!isPortable && (
-            <Button
-              size="sm"
-              variant={isUpdateReady ? 'default' : 'outline'}
-              loading={appUpdateState.checking}
-              onClick={onCheckUpdate}
-              disabled={appUpdateState.downloading}
-              className={cn(
-                'ml-auto min-h-8 shrink-0',
-                isUpdateReady &&
-                  'bg-success text-primary-foreground hover:bg-success/90 dark:bg-success dark:text-primary-foreground dark:hover:bg-success/90'
-              )}>
-              {appUpdateState.downloading
-                ? t('settings.about.downloading')
-                : appUpdateState.available
-                  ? t('settings.about.checkUpdate.available')
-                  : t('settings.about.checkUpdate.label')}
-            </Button>
-          )}
         </SettingRow>
       </SettingGroup>
 
-      {appUpdateState.info && appUpdateState.available && (
+      {(!isPortable || (appUpdateState.info && appUpdateState.available)) && (
         <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
-          <SettingTitle role="heading" aria-level={2} className="justify-start gap-2.5">
-            {t('settings.about.updateAvailable', { version: appUpdateState.info.version })}
-            <IndicatorLight color="var(--success)" />
-          </SettingTitle>
-          <SettingDivider className={settingsFlatDividerClassName} />
-          <UpgradeReleaseNotes releaseInfo={appUpdateState.info} />
-          <SettingDivider className={settingsFlatDividerClassName} />
-        </SettingGroup>
-      )}
-
-      {!isPortable && (
-        <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
-          <SettingTitle role="heading" aria-level={2}>
-            {t('settings.about.updateSettings')}
-          </SettingTitle>
-          <SettingDivider className={settingsFlatDividerClassName} />
-          <SettingRow id="setting-about-auto-check-update" className="scroll-mt-6">
-            <SettingRowTitle>{t('settings.general.auto_check_update.title')}</SettingRowTitle>
-            <Switch
-              className="ml-auto shrink-0"
-              aria-label={t('settings.general.auto_check_update.title')}
-              checked={autoCheckUpdate}
-              onCheckedChange={setAutoCheckUpdate}
-            />
-          </SettingRow>
-          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow>
-            <SettingRowTitle>
-              {t('settings.general.test_plan.title')}
-              <HelpTooltip content={t('settings.general.test_plan.tooltip')} placement="right" />
-            </SettingRowTitle>
-            <Switch
-              className="ml-auto shrink-0"
-              aria-label={t('settings.general.test_plan.title')}
-              checked={testPlan}
-              onCheckedChange={handleSetTestPlan}
-            />
+            <SettingTitle role="heading" aria-level={2}>
+              {t('settings.about.updateSettings')}
+            </SettingTitle>
+            {!isPortable && (
+              <Button
+                size="sm"
+                variant={isUpdateReady ? 'default' : 'outline'}
+                loading={appUpdateState.checking}
+                onClick={onCheckUpdate}
+                disabled={appUpdateState.downloading}
+                className={cn(
+                  'ml-auto min-h-8 shrink-0',
+                  isUpdateReady &&
+                    'bg-success text-primary-foreground hover:bg-success/90 dark:bg-success dark:text-primary-foreground dark:hover:bg-success/90'
+                )}>
+                {appUpdateState.downloading
+                  ? t('settings.about.downloading')
+                  : appUpdateState.available
+                    ? t('settings.about.checkUpdate.available')
+                    : t('settings.about.checkUpdate.label')}
+              </Button>
+            )}
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />
-          <SettingRow>
-            <SettingRowTitle className={testPlan ? undefined : 'text-foreground-disabled'}>
-              {updateChannelLabel}
-            </SettingRowTitle>
-            <SegmentedControl<UpgradeChannel>
-              aria-label={updateChannelLabel}
-              className="ml-auto"
-              value={testPlan ? getTestChannel() : testChannel}
-              disabled={!testPlan}
-              onValueChange={handleTestChannelChange}
-              options={testChannels.map((option) => ({
-                value: option.value,
-                label: (
-                  <Tooltip content={option.tooltip}>
-                    <span>{option.label}</span>
-                  </Tooltip>
-                )
-              }))}
-              size="sm"
-            />
-          </SettingRow>
-          <SettingDivider className={settingsFlatDividerClassName} />
+          {appUpdateState.info && appUpdateState.available && (
+            <>
+              <div className="mt-3 space-y-2">
+                <SettingTitle role="heading" aria-level={3}>
+                  {t('settings.about.updateNotes')}
+                </SettingTitle>
+                <UpgradeReleaseNotes releaseInfo={appUpdateState.info} showVersion />
+              </div>
+              <SettingDivider className={settingsFlatDividerClassName} />
+            </>
+          )}
+          {!isPortable && (
+            <>
+              <SettingRow id="setting-about-auto-check-update" className="scroll-mt-6">
+                <SettingRowTitle>{t('settings.general.auto_check_update.title')}</SettingRowTitle>
+                <Switch
+                  className="ml-auto shrink-0"
+                  aria-label={t('settings.general.auto_check_update.title')}
+                  checked={autoCheckUpdate}
+                  onCheckedChange={setAutoCheckUpdate}
+                />
+              </SettingRow>
+              <SettingDivider className={settingsFlatDividerClassName} />
+              <SettingRow>
+                <SettingRowTitle>
+                  {t('settings.general.test_plan.title')}
+                  <HelpTooltip content={t('settings.general.test_plan.tooltip')} placement="right" />
+                </SettingRowTitle>
+                <Switch
+                  className="ml-auto shrink-0"
+                  aria-label={t('settings.general.test_plan.title')}
+                  checked={testPlan}
+                  onCheckedChange={handleSetTestPlan}
+                />
+              </SettingRow>
+              <SettingDivider className={settingsFlatDividerClassName} />
+              {testPlan && (
+                <>
+                  <SettingRow>
+                    <SettingRowTitle>{updateChannelLabel}</SettingRowTitle>
+                    <SegmentedControl<UpgradeChannel>
+                      aria-label={updateChannelLabel}
+                      className="ml-auto"
+                      value={getTestChannel()}
+                      onValueChange={handleTestChannelChange}
+                      options={testChannels.map((option) => ({
+                        value: option.value,
+                        label: (
+                          <Tooltip content={option.tooltip}>
+                            <span>{option.label}</span>
+                          </Tooltip>
+                        )
+                      }))}
+                      size="sm"
+                    />
+                  </SettingRow>
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                </>
+              )}
+            </>
+          )}
         </SettingGroup>
       )}
 
@@ -322,89 +322,78 @@ const AboutSettings: FC = () => {
           {t('common.help')}
         </SettingTitle>
         <SettingDivider className={settingsFlatDividerClassName} />
-        <AboutActionRow
-          icon={BookOpen}
-          title={t('docs.title')}
-          actionLabel={t('settings.about.website.button')}
-          onAction={onOpenDocs}
-        />
-        <AboutActionRow
-          icon={Rss}
-          title={t('settings.about.releases.title')}
-          actionLabel={t('settings.about.releases.button')}
-          onAction={showReleases}
-        />
-        <AboutActionRow
+        <AboutLinkRow icon={Rss} title={t('settings.about.releases.title')} onAction={showReleases} internal />
+        <AboutLinkRow icon={BookOpen} title={t('docs.title')} onAction={onOpenDocs} />
+        <AboutLinkRow
           icon={Globe}
           title={t('settings.about.website.title')}
-          actionLabel={t('settings.about.website.button')}
           onAction={() =>
             onOpenWebsite(i18n.language.startsWith('zh') ? 'https://cherryai.com.cn' : 'https://cherryai.com')
           }
         />
-        <AboutActionRow
+        <AboutLinkRow
           icon={Github}
           title={t('settings.about.repository.title')}
-          actionLabel={t('settings.about.repository.button')}
           onAction={() => onOpenWebsite('https://github.com/CherryHQ/cherry-studio')}
         />
+        <AboutLinkRow icon={Building2} title={t('settings.about.enterprise.title')} onAction={showEnterprise} />
         <AboutActionRow
           icon={MessageSquareText}
           title={t('settings.about.feedback.title')}
           actionLabel={t('settings.about.feedback.button')}
           onAction={() => setFeedbackOpen(true)}
         />
-        <AboutActionRow
-          icon={Building2}
-          title={t('settings.about.enterprise.title')}
-          actionLabel={t('settings.about.website.button')}
-          onAction={showEnterprise}
-        />
       </SettingGroup>
 
-      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
-        <SettingTitle role="heading" aria-level={2}>
-          {t('settings.general.sections.developer')}
-        </SettingTitle>
-        <SettingDivider className={settingsFlatDividerClassName} />
-        <AboutActionRow
-          id="setting-about-debug-tools"
-          icon={Bug}
-          title={t('settings.about.debug.title')}
-          actionLabel={t('settings.about.debug.open')}
-          onAction={debug}
-        />
-        <AboutActionRow
-          id="setting-about-sandbox"
-          icon={Box}
-          title={t('settings.about.sandbox.title')}
-          actionLabel={t('common.open')}
-          onAction={() => setSandboxOpen(true)}
-        />
-      </SettingGroup>
-      <SandboxDialog open={sandboxOpen} onOpenChange={setSandboxOpen} />
       <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} settingsLayout />
     </SettingsContentColumn>
+  )
+}
+
+function AboutLinkRow({
+  icon: Icon,
+  internal,
+  onAction,
+  title
+}: {
+  icon: LucideIcon
+  internal?: boolean
+  onAction: () => void | Promise<void>
+  title: string
+}) {
+  const EndIcon = internal ? ChevronRight : ArrowUpRight
+  return (
+    <>
+      <Button
+        variant="ghost"
+        className="min-h-8 w-full cursor-pointer justify-between gap-3 px-0 text-start whitespace-normal hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset"
+        onClick={() => void onAction()}>
+        <span className="flex min-w-0 items-center gap-2.5 text-[13.5px] leading-5">
+          <Icon aria-hidden="true" className="lucide-custom size-4 text-muted-foreground" />
+          {title}
+        </span>
+        <EndIcon aria-hidden="true" className="lucide-custom size-4 text-muted-foreground" />
+      </Button>
+      <SettingDivider className={settingsFlatDividerClassName} />
+    </>
   )
 }
 
 function AboutActionRow({
   actionLabel,
   icon: Icon,
-  id,
   onAction,
   title
 }: {
   actionLabel: string
   icon: LucideIcon
-  id?: string
   onAction: () => void | Promise<void>
   title: string
 }) {
   const titleId = useId()
   return (
     <>
-      <SettingRow id={id} className={id ? 'scroll-mt-6' : undefined}>
+      <SettingRow>
         <SettingRowTitle id={titleId} className="gap-2.5">
           <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
           {title}

@@ -69,6 +69,16 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: 'settings.general.sections.developer'
   },
   {
+    anchorId: 'debug-tools',
+    titleKey: 'settings.about.debug.title',
+    groupKey: 'settings.general.sections.developer'
+  },
+  {
+    anchorId: 'sandbox',
+    titleKey: 'settings.about.sandbox.title',
+    groupKey: 'settings.general.sections.developer'
+  },
+  {
     anchorId: 'context-max-messages',
     titleKey: 'settings.models.context_management.max_messages',
     groupKey: 'settings.models.context_management.title',
