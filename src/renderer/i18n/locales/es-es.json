@@ -3865,6 +3865,7 @@
   "paintings.mask.description": "Pinta las zonas que quieres cambiar. Las zonas sin pintar se mantienen igual.",
   "paintings.mask.edit": "Editar máscara",
   "paintings.mask.eraser": "Borrador",
+  "paintings.mask.svg_conflict": "SVG por capas sin máscaras. Usa Automático.",
   "paintings.mask.title": "Editor de máscara",
   "paintings.mask.tool": "Herramienta de máscara",
   "paintings.mode.edit": "Editar",

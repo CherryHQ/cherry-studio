@@ -3865,6 +3865,7 @@
   "paintings.mask.description": "変更したい部分を塗りつぶしてください。塗っていない部分はそのまま残ります。",
   "paintings.mask.edit": "マスクを編集",
   "paintings.mask.eraser": "消しゴム",
+  "paintings.mask.svg_conflict": "レイヤー化 SVG はマスク非対応。自動に変更。",
   "paintings.mask.title": "マスクエディター",
   "paintings.mask.tool": "マスクツール",
   "paintings.mode.edit": "部分編集",

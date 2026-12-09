@@ -3865,6 +3865,7 @@
   "paintings.mask.description": "ระบายบริเวณที่ต้องการเปลี่ยน บริเวณที่ไม่ได้ระบายจะคงเดิม",
   "paintings.mask.edit": "แก้ไขมาสก์",
   "paintings.mask.eraser": "ยางลบ",
+  "paintings.mask.svg_conflict": "SVG แบบเลเยอร์ใช้มาสก์ไม่ได้ เลือกอัตโนมัติ",
   "paintings.mask.title": "ตัวแก้ไขมาสก์",
   "paintings.mask.tool": "เครื่องมือมาสก์",
   "paintings.mode.edit": "แก้ไข",

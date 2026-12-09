@@ -3865,6 +3865,7 @@
   "paintings.mask.description": "Paint over the areas you want to change. Unpainted areas stay as they are.",
   "paintings.mask.edit": "Edit mask",
   "paintings.mask.eraser": "Eraser",
+  "paintings.mask.svg_conflict": "Layered SVG can't use a mask. Use Auto.",
   "paintings.mask.title": "Mask editor",
   "paintings.mask.tool": "Mask tool",
   "paintings.mode.edit": "Edit",
