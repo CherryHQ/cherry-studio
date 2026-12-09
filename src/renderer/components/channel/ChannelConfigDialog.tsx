@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -8,13 +8,15 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  HelpTooltip,
   Input,
   Label,
   ScrollArea
 } from '@cherrystudio/ui'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
+import { cn } from '@renderer/utils/style'
 
-import { getFormForType } from './ChannelForms'
+import { getFormForType, WeChatForm } from './ChannelForms'
 import { AVAILABLE_CHANNELS, type ChannelData, type ChannelFormProps } from './channelTypes'
 
 type ChannelConfigDialogProps = Omit<ChannelFormProps, 'channel'> & {
@@ -33,6 +35,7 @@ export function ChannelConfigDialog({
   open,
   channel,
   onClose,
+  settingsLayout = false,
   children,
   footer,
   onRemove,
@@ -40,6 +43,8 @@ export function ChannelConfigDialog({
 }: ChannelConfigDialogProps) {
   const { t } = useTranslation()
   const [name, setName] = useState('')
+  const nameId = useId()
+  const [loginStatusContainer, setLoginStatusContainer] = useState<HTMLDivElement | null>(null)
   // Keeps the last channel on screen while the dialog animates closed.
   const lastChannelRef = useRef<ChannelData | null>(channel)
   if (channel) lastChannelRef.current = channel
@@ -58,37 +63,82 @@ export function ChannelConfigDialog({
   const platform = AVAILABLE_CHANNELS.find((item) => item.type === renderedChannel?.type)
   const icon = getChannelTypeIcon(renderedChannel?.type)
   const FormComponent = renderedChannel ? getFormForType(renderedChannel.type) : null
+  const compactWeChat = settingsLayout && renderedChannel?.type === 'wechat'
+  const description = platform ? t(platform.description) : undefined
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
       <DialogContent
         guardDismiss
-        className="flex max-h-[calc(100dvh-2rem)] max-w-125 flex-col gap-4 overflow-hidden"
+        className={cn(
+          'flex max-h-[calc(100dvh-2rem)] max-w-125 flex-col gap-4',
+          settingsLayout ? 'overflow-visible' : 'overflow-hidden'
+        )}
         closeLabel={t('common.close')}>
         {renderedChannel && (
           <>
-            <DialogHeader className="shrink-0 flex-row items-center gap-2.5 space-y-0 text-left">
+            <DialogHeader
+              className={cn('shrink-0 flex-row items-center gap-2.5 space-y-0 text-left', settingsLayout && 'pr-8')}>
               {icon && <img src={icon} alt="" className="size-6 shrink-0 rounded object-contain" />}
               <div className="min-w-0">
-                <DialogTitle className="text-base">
-                  {platform ? t(platform.titleKey) : renderedChannel.name}
-                </DialogTitle>
-                {platform && <DialogDescription className="text-xs">{t(platform.description)}</DialogDescription>}
+                <div className={cn(settingsLayout && 'flex flex-wrap items-center gap-x-2 gap-y-1')}>
+                  <DialogTitle className="text-base">
+                    {platform ? t(platform.titleKey) : renderedChannel.name}
+                  </DialogTitle>
+                  {settingsLayout && description && <HelpTooltip content={description} placement="right" />}
+                  {compactWeChat && <div ref={setLoginStatusContainer} className="flex items-center" />}
+                </div>
+                {description && (
+                  <DialogDescription className={settingsLayout ? 'sr-only' : 'text-xs'}>
+                    {description}
+                  </DialogDescription>
+                )}
               </div>
             </DialogHeader>
             <ScrollArea contentProps={{ className: 'flex flex-col gap-4' }} className="min-h-0">
-              <div>
-                <Label className="mb-1 block font-normal text-xs">{t('common.name')}</Label>
-                <Input
-                  autoFocus
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onBlur={saveName}
-                  className="h-8 text-sm"
-                />
+              <div
+                className={
+                  settingsLayout
+                    ? 'grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-x-4 gap-y-2 border-b border-border-subtle pb-4'
+                    : 'contents'
+                }>
+                <div className={settingsLayout ? 'contents' : undefined}>
+                  <Label
+                    htmlFor={nameId}
+                    className={settingsLayout ? 'font-normal text-sm' : 'mb-1 block font-normal text-xs'}>
+                    {t('common.name')}
+                  </Label>
+                  <Input
+                    id={nameId}
+                    autoFocus
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    onBlur={saveName}
+                    className="h-8 min-w-0 text-sm"
+                  />
+                </div>
+                {children}
               </div>
-              {children}
-              {FormComponent && <FormComponent {...formProps} channel={renderedChannel} onRemove={onRemove} />}
+              {compactWeChat ? (
+                <div className="min-w-0">
+                  <WeChatForm
+                    {...formProps}
+                    channel={renderedChannel}
+                    settingsLayout
+                    loginStatusContainer={loginStatusContainer}
+                    onRemove={onRemove}
+                  />
+                </div>
+              ) : (
+                FormComponent && (
+                  <FormComponent
+                    {...formProps}
+                    channel={renderedChannel}
+                    settingsLayout={settingsLayout}
+                    onRemove={onRemove}
+                  />
+                )
+              )}
             </ScrollArea>
             {footer}
           </>
