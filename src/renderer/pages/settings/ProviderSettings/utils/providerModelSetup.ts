@@ -1,6 +1,6 @@
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
-import { providerErrorText, serializeHealthCheckError } from '@renderer/utils/error'
-import { classifyError, getErrorHttpStatus } from '@renderer/utils/errorClassifier'
+import { serializeHealthCheckError } from '@renderer/utils/error'
+import { classifyError } from '@renderer/utils/errorClassifier'
 import type { BulkUpdateModelsDto, CreateModelsDto } from '@shared/data/api/schemas/models'
 import { MODELS_BATCH_MAX_ITEMS, MODELS_BULK_UPDATE_MAX_ITEMS } from '@shared/data/api/schemas/models'
 import type { Model } from '@shared/data/types/model'
@@ -70,21 +70,13 @@ export async function persistProviderModels({
 export function getProviderSetupErrorDetails(error: unknown, secrets: Iterable<string>) {
   const serializedError = serializeHealthCheckError(error)
   const classification = classifyError(serializedError)
-  const statusCode = getErrorHttpStatus(serializedError)
-  let summary =
-    statusCode === undefined
-      ? healthCheckErrorToDisplayString(serializedError)
-      : providerErrorText(serializedError).trim()
-  if (statusCode !== undefined && /^HTTP (\d{3})\b/i.exec(summary)?.[1] !== String(statusCode)) {
-    summary = summary ? `HTTP ${statusCode}: ${summary}` : `HTTP ${statusCode}`
-  }
+  let summary = healthCheckErrorToDisplayString(serializedError)
   for (const secret of secrets) {
     const normalizedSecret = secret.trim()
     if (normalizedSecret) summary = summary.replaceAll(normalizedSecret, '••••')
   }
   return {
     i18nKey: classification.category === 'unknown' ? null : classification.i18nKey,
-    summary,
-    statusCode
+    summary
   }
 }

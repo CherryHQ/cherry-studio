@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import { bundledCatalog } from '@cherrystudio/provider-registry/data'
 import { appProviderIds } from '@main/ai/types'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -672,96 +671,6 @@ describe('Poe effective routes', () => {
       expect(resolvedEndpoint.baseUrl).toBe(expectedBaseUrl)
     }
   )
-})
-
-describe('Perplexity model routing', () => {
-  const preset = bundledCatalog.providers.providers.find(({ id }) => id === 'perplexity')!
-  const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
-  const responses = ENDPOINT_TYPE.OPENAI_RESPONSES
-  const sonar = makeModel({ id: 'perplexity::perplexity/sonar', providerId: preset.id, apiModelId: 'perplexity/sonar' })
-
-  it.each([
-    ['discovered Sonar', { apiModelId: 'perplexity/sonar' }, undefined, responses],
-    ['another namespaced model', { id: 'perplexity::openai/gpt-5-mini' }, undefined, responses],
-    ['legacy Sonar', { apiModelId: 'sonar-pro' }, undefined, chat],
-    ['explicit chat pin', { apiModelId: 'perplexity/sonar', endpointTypes: [chat] }, undefined, chat],
-    ['custom chat host', { apiModelId: 'perplexity/sonar' }, 'https://api.perplexity.ai.proxy.test', chat]
-  ] as const)('resolves %s to the selected protocol and host', (_name, modelFields, customHost, expected) => {
-    const provider = makeProvider({
-      id: preset.id,
-      defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined,
-      endpointConfigs: customHost
-        ? { ...preset.endpointConfigs, [chat]: { ...preset.endpointConfigs?.[chat], baseUrl: customHost } }
-        : preset.endpointConfigs
-    })
-    const model = makeModel({
-      id: 'perplexity::local-name',
-      providerId: 'perplexity',
-      ...modelFields,
-      endpointTypes: 'endpointTypes' in modelFields ? [...modelFields.endpointTypes] : undefined
-    })
-    const route = resolveEffectiveEndpoint(provider, model)
-
-    expect(route).toMatchObject({
-      endpointType: expected,
-      baseUrl: expected === responses ? 'https://api.perplexity.ai/v1' : (customHost ?? 'https://api.perplexity.ai/')
-    })
-    expect(resolveAiSdkProviderId(provider, route.endpointType)).toBe(expected === responses ? 'openai' : 'perplexity')
-  })
-
-  it('uses a custom Responses proxy configured as the default', () => {
-    const baseUrl = 'https://proxy.example/v1'
-    const provider = makeProvider({
-      id: preset.id,
-      defaultChatEndpoint: responses,
-      endpointConfigs: {
-        ...preset.endpointConfigs,
-        [responses]: { ...preset.endpointConfigs?.[responses], baseUrl }
-      }
-    })
-    const route = resolveEffectiveEndpoint(provider, sonar)
-
-    expect(route).toMatchObject({ endpointType: responses, baseUrl })
-    expect(resolveAiSdkProviderId(provider, route.endpointType)).toBe('openai')
-  })
-
-  it('uses an Anthropic proxy configured as the default', () => {
-    const endpointType = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
-    const baseUrl = 'https://proxy.example/anthropic'
-    const provider = makeProvider({
-      id: preset.id,
-      defaultChatEndpoint: endpointType,
-      endpointConfigs: { ...preset.endpointConfigs, [endpointType]: { baseUrl } }
-    })
-
-    expect(resolveEffectiveEndpoint(provider, sonar)).toMatchObject({ endpointType, baseUrl })
-  })
-
-  it('routes Sonar to Responses when the official Chat base URL ends with #', () => {
-    for (const baseUrl of ['https://api.perplexity.ai#', 'https://api.perplexity.ai/#']) {
-      const provider = makeProvider({
-        id: preset.id,
-        defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined,
-        endpointConfigs: { ...preset.endpointConfigs, [chat]: { ...preset.endpointConfigs?.[chat], baseUrl } }
-      })
-
-      expect.soft(resolveEffectiveEndpoint(provider, sonar), baseUrl).toMatchObject({
-        endpointType: responses,
-        baseUrl: 'https://api.perplexity.ai/v1'
-      })
-    }
-  })
-
-  it('preserves an explicit full Chat Completions endpoint ending with #', () => {
-    const baseUrl = 'https://api.perplexity.ai/chat/completions#'
-    const provider = makeProvider({
-      id: preset.id,
-      defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined,
-      endpointConfigs: { ...preset.endpointConfigs, [chat]: { ...preset.endpointConfigs?.[chat], baseUrl } }
-    })
-
-    expect(resolveEffectiveEndpoint(provider, sonar)).toMatchObject({ endpointType: chat, baseUrl })
-  })
 })
 
 describe('resolveEmbeddingEndpoint', () => {

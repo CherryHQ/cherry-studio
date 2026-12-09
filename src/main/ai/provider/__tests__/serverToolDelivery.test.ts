@@ -58,7 +58,7 @@ const DELIVERY: Record<string, Partial<Record<string, Delivery>>> = {
   openai: { 'web-search': factories('openai', 'openai-chat') },
   grok: { 'web-search': factories('xai-responses') },
   openrouter: { 'web-search': factories('openrouter'), 'url-context': factories('openrouter') },
-  perplexity: { 'web-search': factories('openai') },
+  perplexity: { 'web-search': { kind: 'provider-options' } },
   // Responses-endpoint models only; the openai extension's factory emits the bare tool shape.
   doubao: { 'web-search': factories('openai') },
   deepseek: { 'web-search': factories('openai') },

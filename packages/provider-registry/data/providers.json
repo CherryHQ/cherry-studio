@@ -2318,10 +2318,6 @@
         "openai-chat-completions": {
           "adapterFamily": "perplexity",
           "baseUrl": "https://api.perplexity.ai/"
-        },
-        "openai-responses": {
-          "adapterFamily": "openai",
-          "baseUrl": "https://api.perplexity.ai/v1"
         }
       },
       "id": "perplexity",
@@ -3005,5 +3001,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "1bf30b6c3b38b14a"
+  "version": "30518558c1636167"
 }

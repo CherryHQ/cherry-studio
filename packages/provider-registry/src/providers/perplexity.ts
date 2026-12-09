@@ -9,10 +9,6 @@ export default defineProvider({
     'openai-chat-completions': {
       adapterFamily: 'perplexity',
       baseUrl: 'https://api.perplexity.ai/'
-    },
-    'openai-responses': {
-      adapterFamily: 'openai',
-      baseUrl: 'https://api.perplexity.ai/v1'
     }
   },
   serverTools: [{ id: 'web-search', modelScope: 'model-dependent', modelIdPrefixes: ['sonar'] }],

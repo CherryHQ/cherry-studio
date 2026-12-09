@@ -96,6 +96,10 @@ export function getWebSearchParams(model: Model, provider: Provider | undefined)
     }
   }
 
+  if (provider && matchesPreset(provider, 'perplexity')) {
+    return { tools: [{ type: 'web_search' }] }
+  }
+
   // https://creator.poe.com/docs/external-applications/openai-compatible-api#using-custom-parameters-with-extra_body
   if (provider && matchesPreset(provider, 'poe')) {
     return {
@@ -167,11 +171,6 @@ export function buildProviderBuiltinWebSearchConfig(
       // DeepSeek implements the bare Responses web_search tool and ignores OpenAI-only options such
       // as search_context_size and user_location (api-docs.deepseek.com/guides/responses_api).
       if (provider && matchesPreset(provider, 'deepseek')) {
-        return { openai: {} }
-      }
-      // Perplexity's Agent API (OpenAI-compatible /v1/responses) takes the bare web_search tool
-      // and rejects OpenAI-only options such as search_context_size.
-      if (provider && matchesPreset(provider, 'perplexity')) {
         return { openai: {} }
       }
       if (model && provider && matchesPreset(provider, 'dashscope')) {
