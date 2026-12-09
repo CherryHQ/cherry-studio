@@ -9,6 +9,7 @@ import {
   ConfirmDialog,
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   EmptyState,
@@ -203,6 +204,7 @@ const ChannelLogModal: FC<{
 
 type EditModalProps = {
   open: boolean
+  isNew: boolean
   channel: ChannelData | null
   agents: ChannelAgentOption[]
   onClose: () => void
@@ -213,7 +215,7 @@ type EditModalProps = {
 /** An Agent a channel can bind to, with what decides which permission overrides the channel may pick. */
 type ChannelAgentOption = { id: string; name: string; type: AgentType; permissionMode: AgentPermissionMode }
 
-const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, onSave, onDelete }) => {
+const ChannelEditModal: FC<EditModalProps> = ({ open, isNew, channel, agents, onClose, onSave, onDelete }) => {
   const { t } = useTranslation()
   const [agentId, setAgentId] = useState<string | null>(null)
   // `null` = "No work directory" (system workspace); a string binds the channel to that user workspace.
@@ -272,11 +274,21 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
       open={open}
       channel={channel}
       onClose={onClose}
+      onNameSubmit={isNew ? onClose : undefined}
       onConfigChange={handleUpdate}
       // Only modes the bound Agent's runtime can run, so Pi never offers Plan.
       agentPermissionMode={boundAgent?.permissionMode}
       permissionModes={boundAgent ? AGENT_RUNTIME_CAPABILITIES[boundAgent.type].permissionModes : undefined}
-      onRemove={() => channel && onDelete(channel.id)}>
+      onRemove={() => channel && onDelete(channel.id)}
+      footer={
+        isNew ? (
+          <DialogFooter className="shrink-0">
+            <Button type="button" variant="emphasis" onClick={onClose}>
+              {t('library.config.dialogs.create.channels.done')}
+            </Button>
+          </DialogFooter>
+        ) : undefined
+      }>
       <div>
         <Label className="mb-1 block text-xs">{t('agent.channels.bindAgent')}</Label>
         <Select value={agentId ?? NO_AGENT_VALUE} onValueChange={handleAgentChange}>
@@ -455,10 +467,13 @@ const ChannelDetail: FC<ChannelDetailProps> = ({ channelDef }) => {
 
   const [editingChannelId, setEditingChannelId] = useState<string | null>(null)
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
+  const [isNewChannelModal, setIsNewChannelModal] = useState(false)
+  const [creating, setCreating] = useState(false)
   const editingChannel = channelList.find((ch) => ch.id === editingChannelId) ?? null
 
-  const openEditModal = useCallback((channelId: string) => {
+  const openEditModal = useCallback((channelId: string, isNew = false) => {
     setEditingChannelId(channelId)
+    setIsNewChannelModal(isNew)
     setIsEditModalOpen(true)
   }, [])
   const closeEditModal = useCallback(() => {
@@ -494,20 +509,26 @@ const ChannelDetail: FC<ChannelDetailProps> = ({ channelDef }) => {
   })
 
   const handleAdd = useCallback(async () => {
-    const existingCount = channels?.length ?? 0
-    const newChannel = await createChannel({
-      type: channelDef.type,
-      name: existingCount > 0 ? `${channelDef.name} ${existingCount + 1}` : channelDef.name,
-      workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM },
-      config: channelDef.defaultConfig,
-      // Feishu and WeChat register by QR, so binding an active channel to an agent
-      // starts the adapter flow. Credential-gated channels start inactive.
-      isActive: channelDef.type === 'feishu' || channelDef.type === 'wechat'
-    } as never)
-    if (newChannel) {
-      openEditModal(newChannel.id)
+    if (creating) return
+    setCreating(true)
+    try {
+      const existingCount = channels?.length ?? 0
+      const newChannel = await createChannel({
+        type: channelDef.type,
+        name: existingCount > 0 ? `${channelDef.name} ${existingCount + 1}` : channelDef.name,
+        workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM },
+        config: channelDef.defaultConfig,
+        // Feishu and WeChat register by QR, so binding an active channel to an agent
+        // starts the adapter flow. Credential-gated channels start inactive.
+        isActive: channelDef.type === 'feishu' || channelDef.type === 'wechat'
+      } as never)
+      if (newChannel) {
+        openEditModal(newChannel.id, true)
+      }
+    } finally {
+      setCreating(false)
     }
-  }, [channels?.length, createChannel, channelDef, openEditModal])
+  }, [channels?.length, channelDef, createChannel, creating, openEditModal])
 
   const handleSave = useCallback(
     async (channelId: string, updates: ChannelUpdates) => {
@@ -566,7 +587,12 @@ const ChannelDetail: FC<ChannelDetailProps> = ({ channelDef }) => {
           }
           description={channelDef.available ? t(channelDef.description) : t('agent.channels.comingSoon')}
           action={
-            <Button size="sm" disabled={!channelDef.available} variant="outline" onClick={handleAdd}>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!channelDef.available || creating}
+              variant="outline"
+              onClick={handleAdd}>
               <Plus className="size-4" />
               {t('agent.channels.add')}
             </Button>
@@ -599,6 +625,7 @@ const ChannelDetail: FC<ChannelDetailProps> = ({ channelDef }) => {
 
       <ChannelEditModal
         open={isEditModalOpen}
+        isNew={isNewChannelModal}
         channel={editingChannel}
         agents={agents}
         onClose={closeEditModal}
