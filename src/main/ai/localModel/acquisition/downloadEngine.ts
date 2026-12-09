@@ -167,22 +167,29 @@ async function fetchWithHeaderTimeout(
   url: string,
   init: RequestInit,
   parentSignal: AbortSignal,
-  timeoutMs: number
+  timeoutMs: number,
+  requestController = new AbortController()
 ): Promise<Response> {
-  if (timeoutMs <= 0) return net.fetch(url, { ...init, signal: parentSignal })
+  const signal = AbortSignal.any([parentSignal, requestController.signal])
+  if (timeoutMs <= 0) return net.fetch(url, { ...init, signal })
   const headerController = new AbortController()
+  const onParentOrRequestAbort = () => headerController.abort(signal.reason)
+  signal.addEventListener('abort', onParentOrRequestAbort, { once: true })
   const timer = setTimeout(() => {
-    headerController.abort(new Error(`request headers stalled for ${timeoutMs}ms for ${url}`))
+    const err = new Error(`request headers stalled for ${timeoutMs}ms for ${url}`)
+    headerController.abort(err)
+    requestController.abort(err)
   }, timeoutMs)
   try {
-    return await net.fetch(url, { ...init, signal: AbortSignal.any([parentSignal, headerController.signal]) })
+    return await net.fetch(url, { ...init, signal: AbortSignal.any([signal, headerController.signal]) })
   } catch (error) {
-    if (headerController.signal.aborted && !parentSignal.aborted) {
-      throw headerController.signal.reason
+    if (requestController.signal.aborted && !parentSignal.aborted) {
+      throw requestController.signal.reason
     }
     throw error
   } finally {
     clearTimeout(timer)
+    signal.removeEventListener('abort', onParentOrRequestAbort)
   }
 }
 
@@ -198,9 +205,23 @@ export async function streamToFileVerified(url: string, dest: string, options: S
   const stallTimeoutMs = options.stallTimeoutMs ?? rangeOptions?.stallTimeoutMs ?? RANGE_STALL_TIMEOUT_MS
 
   if (sizeBytes === undefined || sizeBytes < minBytes) {
-    const response = await fetchWithHeaderTimeout(url, {}, signal, stallTimeoutMs)
-    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} for ${url}`)
-    await streamResponseToFileVerified(response, url, target, sha256, signal, onProgress, stallTimeoutMs, onBytes)
+    const requestController = new AbortController()
+    const response = await fetchWithHeaderTimeout(url, {}, signal, stallTimeoutMs, requestController)
+    if (!response.ok || !response.body) {
+      requestController.abort()
+      throw new Error(`HTTP ${response.status} for ${url}`)
+    }
+    await streamResponseToFileVerified(
+      response,
+      url,
+      target,
+      sha256,
+      signal,
+      onProgress,
+      stallTimeoutMs,
+      onBytes,
+      requestController
+    )
     return
   }
 
@@ -238,13 +259,16 @@ export async function streamToFileVerified(url: string, dest: string, options: S
 
     const probeStart = probeChunkIndex * chunkBytes
     const probeEnd = Math.min(probeStart + chunkBytes, totalForProbe) - 1
+    const initialRequestController = new AbortController()
     const initialResponse = await fetchWithHeaderTimeout(
       url,
       { headers: { Range: `bytes=${probeStart}-${probeEnd}` } },
       signal,
-      stallTimeoutMs
+      stallTimeoutMs,
+      initialRequestController
     )
     if (!initialResponse.ok || !initialResponse.body) {
+      initialRequestController.abort()
       throw new Error(`HTTP ${initialResponse.status} for ${url}`)
     }
 
@@ -258,6 +282,7 @@ export async function streamToFileVerified(url: string, dest: string, options: S
           try {
             await onDiscardPartial()
           } catch (error) {
+            initialRequestController.abort(error)
             await initialResponse.body.cancel().catch(() => {})
             throw error
           }
@@ -270,16 +295,19 @@ export async function streamToFileVerified(url: string, dest: string, options: S
           signal,
           onProgress,
           stallTimeoutMs,
-          onBytes
+          onBytes,
+          initialRequestController
         )
         return
       }
+      initialRequestController.abort()
       await initialResponse.body.cancel().catch(() => {})
       if (hadResumeBytes) await onDiscardPartial?.()
       throw new Error(`HTTP ${initialResponse.status} for resumed chunk ${probeChunkIndex} of ${url}`)
     }
 
     if (parsedRange.start !== probeStart) {
+      initialRequestController.abort()
       await initialResponse.body.cancel().catch(() => {})
       const hadResumeBytes = Boolean(resumeState && resumeState.completed.size > 0)
       await cleanupResumeFiles(partPath, metaPath)
@@ -296,16 +324,19 @@ export async function streamToFileVerified(url: string, dest: string, options: S
         signal,
         onProgress,
         stallTimeoutMs,
-        onBytes
+        onBytes,
+        initialRequestController
       )
       return
     }
 
-    let initialChunk: { index: number; body: ReadableStream<Uint8Array> } | null = {
+    let initialChunk: { index: number; body: ReadableStream<Uint8Array>; requestController: AbortController } | null = {
       index: probeChunkIndex,
-      body: initialResponse.body
+      body: initialResponse.body,
+      requestController: initialRequestController
     }
     if (resumeState && parsedRange.total !== resumeState.total) {
+      initialRequestController.abort()
       await initialResponse.body.cancel().catch(() => {})
       const hadResumeBytes = resumeState.completed.size > 0
       await cleanupResumeFiles(partPath, metaPath)
@@ -322,6 +353,7 @@ export async function streamToFileVerified(url: string, dest: string, options: S
         concurrency,
         maxChunkRetries,
         stallTimeoutMs,
+        resolvedUrl: initialResponse.url || undefined,
         initialChunk,
         completedChunks: resumeState?.completed,
         onProgress,
@@ -350,7 +382,8 @@ async function streamResponseToFileVerified(
   signal: AbortSignal,
   onProgress?: (fraction: number) => void,
   stallTimeoutMs = RANGE_STALL_TIMEOUT_MS,
-  onBytes?: (deltaBytes: number) => void
+  onBytes?: (deltaBytes: number) => void,
+  requestController?: AbortController
 ): Promise<void> {
   const total = Number(response.headers.get('content-length')) || 0
   const hash = crypto.createHash('sha256')
@@ -359,6 +392,7 @@ async function streamResponseToFileVerified(
   const streamController = new AbortController()
   const onCallerAbort = () => streamController.abort(signal.reason)
   if (signal.aborted) {
+    requestController?.abort(signal.reason)
     await response.body?.cancel().catch(() => {})
     throw signal.reason
   }
@@ -369,7 +403,9 @@ async function streamResponseToFileVerified(
     if (stallTimer) clearTimeout(stallTimer)
     if (stallTimeoutMs <= 0) return
     stallTimer = setTimeout(() => {
-      streamController.abort(new Error(`download stalled for ${stallTimeoutMs}ms for ${url}`))
+      const stallError = new Error(`download stalled for ${stallTimeoutMs}ms for ${url}`)
+      requestController?.abort(stallError)
+      streamController.abort(stallError)
     }, stallTimeoutMs)
   }
 
@@ -527,7 +563,8 @@ async function parallelRangeDownload(
     concurrency: number
     maxChunkRetries: number
     stallTimeoutMs: number
-    initialChunk: { index: number; body: ReadableStream<Uint8Array> } | null
+    resolvedUrl?: string
+    initialChunk: { index: number; body: ReadableStream<Uint8Array>; requestController: AbortController } | null
     completedChunks?: ReadonlySet<number>
     onProgress?: (fraction: number) => void
     onBytes?: (deltaBytes: number) => void
@@ -541,6 +578,7 @@ async function parallelRangeDownload(
     concurrency,
     maxChunkRetries,
     stallTimeoutMs,
+    resolvedUrl,
     initialChunk,
     completedChunks,
     onProgress,
@@ -560,9 +598,11 @@ async function parallelRangeDownload(
   let renamed = false
   let shouldCleanupPart = false
   let unusedInitialChunk = initialChunk
+  let activeUrl = resolvedUrl || url
   const attemptController = new AbortController()
   const onCallerAbort = () => attemptController.abort(signal.reason)
   if (signal.aborted) {
+    unusedInitialChunk?.requestController.abort(signal.reason)
     await unusedInitialChunk?.body.cancel().catch(() => {})
     throw signal.reason
   }
@@ -620,29 +660,46 @@ async function parallelRangeDownload(
     handle: fs.promises.FileHandle,
     body: ReadableStream<Uint8Array>,
     chunk: { index: number; start: number; end: number },
-    chunkSignal: AbortSignal
+    attemptSignal: AbortSignal,
+    chunkController: AbortController
   ) => {
     const expectedLen = chunk.end - chunk.start + 1
     let pos = chunk.start
     let writtenForChunk = 0
     const reader = body.getReader()
+    const combinedSignal = AbortSignal.any([attemptSignal, chunkController.signal])
     let stallTimer: ReturnType<typeof setTimeout> | undefined
+
+    let onAbortReject: (() => void) | undefined
+    const abortPromise = combinedSignal.aborted
+      ? Promise.reject(combinedSignal.reason)
+      : new Promise<never>((_resolve, reject) => {
+          onAbortReject = () => reject(combinedSignal.reason)
+          combinedSignal.addEventListener('abort', onAbortReject, { once: true })
+        })
+    abortPromise.catch(() => {})
+
     const armStall = () => {
       if (stallTimer) clearTimeout(stallTimer)
+      if (stallTimeoutMs <= 0) return
       stallTimer = setTimeout(() => {
-        void reader.cancel(new Error(`chunk ${chunk.index} stalled for ${stallTimeoutMs}ms`)).catch(() => {})
+        const stallError = new Error(`chunk ${chunk.index} stalled for ${stallTimeoutMs}ms`)
+        chunkController.abort(stallError)
+        void reader.cancel(stallError).catch(() => {})
       }, stallTimeoutMs)
     }
-    const onChunkAbort = () => {
-      void reader.cancel(chunkSignal.reason).catch(() => {})
+    const onCombinedAbort = () => {
+      void reader.cancel(combinedSignal.reason).catch(() => {})
     }
-    chunkSignal.addEventListener('abort', onChunkAbort, { once: true })
+    combinedSignal.addEventListener('abort', onCombinedAbort, { once: true })
 
     try {
       armStall()
       for (;;) {
-        chunkSignal.throwIfAborted()
-        const { done, value } = await reader.read()
+        combinedSignal.throwIfAborted()
+        const readPromise = reader.read()
+        readPromise.catch(() => {})
+        const { done, value } = await Promise.race([readPromise, abortPromise])
         if (done) break
         if (!value || value.byteLength === 0) continue
         armStall()
@@ -658,10 +715,16 @@ async function parallelRangeDownload(
       }
     } finally {
       if (stallTimer) clearTimeout(stallTimer)
-      chunkSignal.removeEventListener('abort', onChunkAbort)
-      await reader.cancel().catch(() => {})
+      combinedSignal.removeEventListener('abort', onCombinedAbort)
+      if (onAbortReject) combinedSignal.removeEventListener('abort', onAbortReject)
+      if (combinedSignal.aborted) {
+        void reader.cancel().catch(() => {})
+      } else {
+        await reader.cancel().catch(() => {})
+      }
     }
 
+    combinedSignal.throwIfAborted()
     if (writtenForChunk !== expectedLen) {
       throw new Error(`chunk ${chunk.index} truncated: expected ${expectedLen} bytes, got ${writtenForChunk}`)
     }
@@ -684,22 +747,29 @@ async function parallelRangeDownload(
     const runChunkWithRetries = async (chunk: { index: number; start: number; end: number }) => {
       let lastError: unknown
       for (let retry = 0; retry <= maxChunkRetries; retry += 1) {
+        const chunkController = new AbortController()
+        let fetchUrl = activeUrl
         try {
           if (unusedInitialChunk && unusedInitialChunk.index === chunk.index && retry === 0) {
-            const { body } = unusedInitialChunk
+            const { body, requestController } = unusedInitialChunk
             unusedInitialChunk = null
-            await writeBodyToFile(activeHandle, body, chunk, attemptController.signal)
+            await writeBodyToFile(activeHandle, body, chunk, attemptController.signal, requestController)
             completed.add(chunk.index)
             void persistMeta()
             return
           }
+          fetchUrl = activeUrl
           const res = await fetchWithHeaderTimeout(
-            url,
+            fetchUrl,
             { headers: { Range: `bytes=${chunk.start}-${chunk.end}` } },
             attemptController.signal,
-            stallTimeoutMs
+            stallTimeoutMs,
+            chunkController
           )
           if (res.status !== 206 || !res.body) {
+            chunkController.abort()
+            void res.body?.cancel().catch(() => {})
+            if (fetchUrl !== url) activeUrl = url
             throw new Error(`HTTP ${res.status} for chunk ${chunk.index} of ${url}`)
           }
           const rangeInfo = parseContentRange(res.headers.get('content-range'))
@@ -709,14 +779,19 @@ async function parallelRangeDownload(
             rangeInfo.end !== chunk.end ||
             rangeInfo.total !== total
           ) {
-            await res.body.cancel().catch(() => {})
+            chunkController.abort()
+            void res.body.cancel().catch(() => {})
+            if (fetchUrl !== url) activeUrl = url
             throw new Error(`unexpected Content-Range "${res.headers.get('content-range')}" for chunk ${chunk.index}`)
           }
-          await writeBodyToFile(activeHandle, res.body, chunk, attemptController.signal)
+          if (res.url) activeUrl = res.url
+          await writeBodyToFile(activeHandle, res.body, chunk, attemptController.signal, chunkController)
           completed.add(chunk.index)
           void persistMeta()
           return
         } catch (error) {
+          chunkController.abort(error)
+          if (fetchUrl !== url) activeUrl = url
           lastError = error
           resetChunkProgress(chunk.index)
           if ((error as NodeJS.ErrnoException)?.code === 'ENOSPC') {
@@ -755,6 +830,7 @@ async function parallelRangeDownload(
     const workerCount = Math.min(concurrency, pendingChunks.length)
     const workerResults = await Promise.allSettled(Array.from({ length: workerCount }, () => workerLoop()))
     if (unusedInitialChunk) {
+      unusedInitialChunk.requestController.abort()
       await unusedInitialChunk.body.cancel().catch(() => {})
       unusedInitialChunk = null
     }
@@ -829,11 +905,33 @@ async function hashFileSha256(filePath: string, signal: AbortSignal): Promise<st
  */
 export async function fetchTextVerified(
   url: string,
-  options: { sha256: string; signal: AbortSignal }
+  options: { sha256: string; signal: AbortSignal; stallTimeoutMs?: number }
 ): Promise<string> {
-  const response = await net.fetch(url, { signal: options.signal })
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`)
-  const body = Buffer.from(await response.arrayBuffer())
+  const timeoutMs = options.stallTimeoutMs ?? RANGE_STALL_TIMEOUT_MS
+  const requestController = new AbortController()
+  const response = await fetchWithHeaderTimeout(url, {}, options.signal, timeoutMs, requestController)
+  if (!response.ok) {
+    requestController.abort()
+    throw new Error(`HTTP ${response.status} for ${url}`)
+  }
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          requestController.abort(new Error(`download stalled for ${timeoutMs}ms for ${url}`))
+        }, timeoutMs)
+      : undefined
+  let arrayBuffer: ArrayBuffer
+  try {
+    arrayBuffer = await response.arrayBuffer()
+  } catch (error) {
+    if (requestController.signal.aborted && !options.signal.aborted) {
+      throw requestController.signal.reason
+    }
+    throw error
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+  const body = Buffer.from(arrayBuffer)
   const digest = crypto.createHash('sha256').update(body).digest('hex')
   if (digest !== options.sha256) {
     throw new Error(`sha256 mismatch for ${url}: expected ${options.sha256}, got ${digest}`)

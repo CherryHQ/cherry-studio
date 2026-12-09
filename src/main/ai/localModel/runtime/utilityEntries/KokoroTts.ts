@@ -32,7 +32,6 @@ export class KokoroTts {
               model: join(input.modelDir, 'model.onnx'),
               voices: join(input.modelDir, 'voices.bin'),
               tokens: join(input.modelDir, 'tokens.txt'),
-              dataDir,
               lexicon: ['lexicon-us-en.txt', 'lexicon-zh.txt'].map((file) => join(input.modelDir, file)).join(',')
             },
             numThreads: 2,

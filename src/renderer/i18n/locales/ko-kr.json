@@ -5205,6 +5205,7 @@
   "settings.dependencies.localModels.ocr.name": "로컬 OCR",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · 약 140 MB",
   "settings.dependencies.localModels.parameters.contextSize": "채팅 기록, 입력 내용, 모델 응답에 사용할 수 있는 토큰 수입니다.",
+  "settings.dependencies.localModels.parameters.effectiveContextNotice": "사용 가능한 메모리에 맞추기 위해 현재 활성 컨텍스트가 {{effective}} 토큰(설정값 {{configured}})으로 제한되었습니다.",
   "settings.dependencies.localModels.parameters.idleUnloadMinutes": "마지막 요청이 끝난 뒤 지정한 시간이 지나면 모델을 메모리에서 해제합니다. 0이면 계속 유지합니다.",
   "settings.dependencies.localModels.parameters.maxInputTokens": "채팅 기록과 도구를 포함한 입력이 이 길이를 넘으면 거부합니다. 0이면 추가 제한이 없습니다.",
   "settings.dependencies.localModels.parameters.maxOutputTokens": "추론을 포함해 응답마다 생성하는 토큰 수를 제한합니다. 0이면 추가 제한이 없습니다.",

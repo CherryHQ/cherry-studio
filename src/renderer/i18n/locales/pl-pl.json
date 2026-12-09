@@ -5277,6 +5277,7 @@
   "settings.dependencies.localModels.ocr.name": "Lokalny OCR",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · ~140 MB",
   "settings.dependencies.localModels.parameters.contextSize": "Liczba tokenów dostępnych na historię rozmowy, dane wejściowe i odpowiedź modelu.",
+  "settings.dependencies.localModels.parameters.effectiveContextNotice": "Aktywny kontekst jest ograniczony do {{effective}} tokenów (skonfigurowano {{configured}}), aby zmieścić się w dostępnej pamięci.",
   "settings.dependencies.localModels.parameters.idleUnloadMinutes": "Po tym czasie od zakończenia ostatniego żądania model zostanie zwolniony z pamięci. Wartość 0 pozostawia go w pamięci.",
   "settings.dependencies.localModels.parameters.maxInputTokens": "Odrzuca dłuższe wejścia, wliczając historię rozmowy i narzędzia. 0 oznacza brak dodatkowego limitu.",
   "settings.dependencies.localModels.parameters.maxOutputTokens": "Ogranicza liczbę tokenów odpowiedzi, w tym rozumowania. 0 oznacza brak dodatkowego limitu.",

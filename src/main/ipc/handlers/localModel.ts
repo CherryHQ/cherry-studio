@@ -6,7 +6,13 @@ import type { IpcHandlersFor } from '@shared/ipc/types'
 
 /** Thin IPC adapters; bundle lifecycle and shared-artifact cleanup stay in the domain service. */
 export const localModelHandlers: IpcHandlersFor<typeof localModelRequestSchemas> = {
-  'local_model.get_chat_settings': async ({ id }) => getLocalChatSettings(id),
+  'local_model.get_chat_settings': async ({ id }) => {
+    const result = getLocalChatSettings(id)
+    const effectiveContextSize = application
+      .get('LlmInferenceService')
+      .getEffectiveContextSize(id, result.settings.contextSize)
+    return effectiveContextSize !== undefined ? { ...result, effectiveContextSize } : result
+  },
   'local_model.set_chat_settings': async ({ id, settings }) => setLocalChatSettings(id, settings),
   'local_model.get_acceleration_capability': async () => ({
     supported: application.get('LocalModelService').isHardwareAccelerationSupported()

@@ -113,10 +113,31 @@ describe('local model catalog', () => {
       expect(file.sizeBytes).toBeGreaterThan(0)
       expect(file.minBytes).toBeGreaterThan(0)
       expect(file.sources.length).toBeGreaterThan(0)
+      expect(file.sources.some((source) => source.source === 'modelscope')).toBe(true)
       for (const source of file.sources) {
         expect(source.revision).toMatch(/^[0-9a-f]{40}$/)
         expect(source.repo).toBeTruthy()
         expect(source.remoteFile).toBeTruthy()
+      }
+    }
+  })
+
+  it('includes pinned ModelScope mirrors for Kokoro v1.1 and sizeBytes for embedding and OCR files', () => {
+    const kokoroFiles = LOCAL_MODEL_BUNDLES['kokoro-multi-lang-v1.1'].files
+    for (const file of kokoroFiles) {
+      expect(file.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            source: 'modelscope',
+            revision: expect.stringMatching(/^[0-9a-f]{40}$/)
+          })
+        ])
+      )
+    }
+
+    for (const bundleId of ['qwen3-embedding-0.6b', 'pp-ocrv6-medium'] as const) {
+      for (const file of LOCAL_MODEL_BUNDLES[bundleId].files) {
+        expect('sizeBytes' in file ? file.sizeBytes : undefined).toBeGreaterThan(0)
       }
     }
   })
