@@ -119,6 +119,14 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
     return formatApiHost(baseURL, appendApiVersion, 'v1beta')
   }
 
+  // Google serves OpenAI-compatible chat under a separate prefix from native Gemini.
+  if (
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    withoutTrailingSlash(baseURL.trim()) === 'https://generativelanguage.googleapis.com/v1beta'
+  ) {
+    return 'https://generativelanguage.googleapis.com/v1beta/openai'
+  }
+
   // Provider-driven formatting (for providers without endpoint type info)
   if (isOllamaProvider(provider)) return formatOllamaApiHost(baseURL)
   if (isGeminiProvider(provider)) return formatApiHost(baseURL, appendApiVersion, 'v1beta')

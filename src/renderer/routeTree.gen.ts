@@ -38,6 +38,7 @@ import { Route as SettingsDataRouteImport } from './routes/settings/data'
 import { Route as SettingsDependenciesRouteImport } from './routes/settings/dependencies'
 import { Route as SettingsDeviceConnectionsRouteImport } from './routes/settings/device-connections'
 import { Route as SettingsFileProcessingRouteImport } from './routes/settings/file-processing'
+import { Route as SettingsGenUiRouteImport } from './routes/settings/gen-ui'
 import { Route as SettingsGeneralRouteImport } from './routes/settings/general'
 import { Route as SettingsLocalAgentsRouteImport } from './routes/settings/local-agents'
 import { Route as SettingsLocalModelsRouteImport } from './routes/settings/local-models'
@@ -221,6 +222,11 @@ const SettingsDeviceConnectionsRoute =
 const SettingsFileProcessingRoute = SettingsFileProcessingRouteImport.update({
   id: '/file-processing',
   path: '/file-processing',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsGenUiRoute = SettingsGenUiRouteImport.update({
+  id: '/gen-ui',
+  path: '/gen-ui',
   getParentRoute: () => SettingsRoute,
 } as any)
 const SettingsGeneralRoute = SettingsGeneralRouteImport.update({
@@ -447,6 +453,7 @@ export interface FileRoutesByFullPath {
   '/settings/dependencies': typeof SettingsDependenciesRoute
   '/settings/device-connections': typeof SettingsDeviceConnectionsRoute
   '/settings/file-processing': typeof SettingsFileProcessingRoute
+  '/settings/gen-ui': typeof SettingsGenUiRoute
   '/settings/general': typeof SettingsGeneralRoute
   '/settings/local-agents': typeof SettingsLocalAgentsRoute
   '/settings/local-models': typeof SettingsLocalModelsRoute
@@ -515,6 +522,7 @@ export interface FileRoutesByTo {
   '/settings/dependencies': typeof SettingsDependenciesRoute
   '/settings/device-connections': typeof SettingsDeviceConnectionsRoute
   '/settings/file-processing': typeof SettingsFileProcessingRoute
+  '/settings/gen-ui': typeof SettingsGenUiRoute
   '/settings/general': typeof SettingsGeneralRoute
   '/settings/local-agents': typeof SettingsLocalAgentsRoute
   '/settings/local-models': typeof SettingsLocalModelsRoute
@@ -582,6 +590,7 @@ export interface FileRoutesById {
   '/settings/dependencies': typeof SettingsDependenciesRoute
   '/settings/device-connections': typeof SettingsDeviceConnectionsRoute
   '/settings/file-processing': typeof SettingsFileProcessingRoute
+  '/settings/gen-ui': typeof SettingsGenUiRoute
   '/settings/general': typeof SettingsGeneralRoute
   '/settings/local-agents': typeof SettingsLocalAgentsRoute
   '/settings/local-models': typeof SettingsLocalModelsRoute
@@ -653,6 +662,7 @@ export interface FileRouteTypes {
     | '/settings/dependencies'
     | '/settings/device-connections'
     | '/settings/file-processing'
+    | '/settings/gen-ui'
     | '/settings/general'
     | '/settings/local-agents'
     | '/settings/local-models'
@@ -721,6 +731,7 @@ export interface FileRouteTypes {
     | '/settings/dependencies'
     | '/settings/device-connections'
     | '/settings/file-processing'
+    | '/settings/gen-ui'
     | '/settings/general'
     | '/settings/local-agents'
     | '/settings/local-models'
@@ -787,6 +798,7 @@ export interface FileRouteTypes {
     | '/settings/dependencies'
     | '/settings/device-connections'
     | '/settings/file-processing'
+    | '/settings/gen-ui'
     | '/settings/general'
     | '/settings/local-agents'
     | '/settings/local-models'
@@ -1036,6 +1048,13 @@ declare module '@tanstack/react-router' {
       path: '/file-processing'
       fullPath: '/settings/file-processing'
       preLoaderRoute: typeof SettingsFileProcessingRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/gen-ui': {
+      id: '/settings/gen-ui'
+      path: '/gen-ui'
+      fullPath: '/settings/gen-ui'
+      preLoaderRoute: typeof SettingsGenUiRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/general': {
@@ -1420,6 +1439,7 @@ interface SettingsRouteChildren {
   SettingsDependenciesRoute: typeof SettingsDependenciesRoute
   SettingsDeviceConnectionsRoute: typeof SettingsDeviceConnectionsRoute
   SettingsFileProcessingRoute: typeof SettingsFileProcessingRoute
+  SettingsGenUiRoute: typeof SettingsGenUiRoute
   SettingsGeneralRoute: typeof SettingsGeneralRoute
   SettingsLocalAgentsRoute: typeof SettingsLocalAgentsRoute
   SettingsLocalModelsRoute: typeof SettingsLocalModelsRoute
@@ -1458,6 +1478,7 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsDependenciesRoute: SettingsDependenciesRoute,
   SettingsDeviceConnectionsRoute: SettingsDeviceConnectionsRoute,
   SettingsFileProcessingRoute: SettingsFileProcessingRoute,
+  SettingsGenUiRoute: SettingsGenUiRoute,
   SettingsGeneralRoute: SettingsGeneralRoute,
   SettingsLocalAgentsRoute: SettingsLocalAgentsRoute,
   SettingsLocalModelsRoute: SettingsLocalModelsRoute,

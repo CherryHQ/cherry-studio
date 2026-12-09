@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Checkbox,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -587,15 +588,19 @@ export default function OnboardingPage({
 
           {step === 'welcome' && (
             <div className="nodrag flex shrink-0 justify-center px-6 py-3">
-              <div className="flex max-w-full items-center gap-2 text-center text-xs leading-relaxed text-muted-foreground">
-                <Checkbox
-                  id="onboarding-privacy-policy"
-                  size="sm"
-                  checked={privacyAccepted}
-                  disabled={isUpdatingPrivacy}
-                  aria-label={t('onboarding.privacy.accept_policy')}
-                  onCheckedChange={(checked) => void updatePrivacyAcceptance(checked === true)}
-                />
+              <ControlRow
+                as="div"
+                className="max-w-full text-center text-xs leading-relaxed text-muted-foreground"
+                control={
+                  <Checkbox
+                    id="onboarding-privacy-policy"
+                    size="sm"
+                    checked={privacyAccepted}
+                    disabled={isUpdatingPrivacy}
+                    aria-label={t('onboarding.privacy.accept_policy')}
+                    onCheckedChange={(checked) => void updatePrivacyAcceptance(checked === true)}
+                  />
+                }>
                 <div>
                   <span>{t('onboarding.privacy.notice')}</span>
                   <button
@@ -606,7 +611,7 @@ export default function OnboardingPage({
                   </button>
                   <span>{t('onboarding.privacy.period')}</span>
                 </div>
-              </div>
+              </ControlRow>
             </div>
           )}
         </section>

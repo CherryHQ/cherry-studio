@@ -534,6 +534,10 @@ it('observes the native goal and controls it during a Plan turn without losing s
     })
     expect(events).toContainEqual({ type: 'goal-status', goal: savedGoal })
     expect(commands.find(({ name }) => name === 'plan')?.subcommands).toEqual(['off'])
+    expect(commands.find(({ name }) => name === 'init')).toMatchObject({ name: 'init', submitAsMessage: true })
+    for (const control of ['clear', 'compact', 'review']) {
+      expect(commands.find(({ name }) => name === control)?.submitAsMessage).toBeUndefined()
+    }
     const setting = session.send([{ type: 'text', text: '/goal ship' }])
     const setGoal = await peer.read()
     expect(setGoal).toMatchObject({
@@ -680,6 +684,214 @@ it('confirms standalone compaction from its own item and turn without opening a 
     })
     await expect(compaction).resolves.toEqual({ status: 'confirmed', value: undefined })
     expect(events.filter(({ type }) => type === 'native-start' || type === 'finished')).toEqual([])
+  } finally {
+    peer.close()
+  }
+})
+
+it('links subAgentActivity-only subagents using started item id, extracts path title, and hydrates child turns', async () => {
+  const { peer, events, start, complete } = await openSession()
+  try {
+    await start('turn-sub')
+
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-sub',
+        item: {
+          type: 'subAgentActivity',
+          id: 'call_spawn_arch',
+          kind: 'started',
+          agentThreadId: 'child-arch-1',
+          agentPath: '/root/architecture',
+          model: 'gpt-6.2-sol'
+        }
+      }
+    })
+    // Self-thread activity must not create a synthetic subagent entry.
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-sub',
+        item: {
+          type: 'subAgentActivity',
+          id: 'call_self',
+          kind: 'interacted',
+          agentThreadId: 'thread',
+          agentPath: '/root'
+        }
+      }
+    })
+
+    const readReq = await peer.read()
+    expect(readReq).toMatchObject({ method: 'thread/read', params: { threadId: 'child-arch-1', includeTurns: true } })
+    peer.send({
+      id: readReq.id,
+      result: {
+        thread: {
+          id: 'child-arch-1',
+          turns: [
+            {
+              id: 'child-turn-1',
+              status: 'completed',
+              items: [
+                {
+                  type: 'commandExecution',
+                  id: 'child-exec-1',
+                  command: ['/bin/zsh', '-lc', 'ls src'],
+                  status: 'completed'
+                }
+              ]
+            }
+          ]
+        }
+      }
+    })
+
+    await vi.waitFor(() => {
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'subagent-item',
+          threadId: 'child-arch-1',
+          complete: true
+        })
+      )
+    })
+
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-sub',
+        item: {
+          type: 'subAgentActivity',
+          id: 'subagent-completed-1',
+          kind: 'completed',
+          agentThreadId: 'child-arch-1',
+          agentPath: '/root/architecture'
+        }
+      }
+    })
+    const finalRead = await peer.read()
+    expect(finalRead).toMatchObject({ method: 'thread/read', params: { threadId: 'child-arch-1', includeTurns: true } })
+    peer.send({ id: finalRead.id, result: { thread: { id: 'child-arch-1', turns: [] } } })
+
+    const subagentUpdates = events.filter(
+      (event): event is Extract<CodexSessionEvent, { type: 'subagent-update' }> => event.type === 'subagent-update'
+    )
+    expect(subagentUpdates.some((event) => event.threadId === 'thread')).toBe(false)
+    const ownerToolIndex = events.findIndex(
+      (event) => event.type === 'tool' && event.itemId === 'call_spawn_arch' && event.name === 'subAgentActivity'
+    )
+    const firstSubagentUpdateIndex = events.findIndex(
+      (event) => event.type === 'subagent-update' && event.threadId === 'child-arch-1'
+    )
+    expect(ownerToolIndex).toBeGreaterThanOrEqual(0)
+    expect(ownerToolIndex).toBeLessThan(firstSubagentUpdateIndex)
+    expect(events.filter((event) => event.type === 'tool' && event.itemId === 'call_spawn_arch')).toHaveLength(1)
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-result',
+        itemId: 'call_spawn_arch',
+        failed: false
+      })
+    )
+    expect(subagentUpdates[0]).toEqual({
+      type: 'subagent-update',
+      threadId: 'child-arch-1',
+      parentToolCallId: 'call_spawn_arch',
+      title: 'architecture',
+      model: 'gpt-6.2-sol',
+      status: 'running'
+    })
+    expect(subagentUpdates.at(-1)).toMatchObject({
+      threadId: 'child-arch-1',
+      parentToolCallId: 'call_spawn_arch',
+      title: 'architecture',
+      status: 'completed'
+    })
+
+    // Collab call after an activity-owned thread must keep the activity owner stable.
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-sub',
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'collab_later_1',
+          tool: 'wait',
+          status: 'completed',
+          receiverThreadIds: ['child-arch-1']
+        }
+      }
+    })
+    await vi.waitFor(() => {
+      expect(events.some((event) => event.type === 'tool' && event.itemId === 'collab_later_1')).toBe(true)
+    })
+    expect(
+      events
+        .filter(
+          (event): event is Extract<CodexSessionEvent, { type: 'subagent-update' }> =>
+            event.type === 'subagent-update' && event.threadId === 'child-arch-1'
+        )
+        .every((event) => event.parentToolCallId === 'call_spawn_arch')
+    ).toBe(true)
+
+    complete('turn-sub')
+  } finally {
+    peer.close()
+  }
+})
+
+it('routes output deltas and completion for detached commandExecution items after turn/completed', async () => {
+  const { peer, events, start, complete } = await openSession()
+  try {
+    await start('turn-1')
+    peer.send({
+      method: 'item/started',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-1',
+        item: {
+          id: 'cmd-bg-1',
+          type: 'commandExecution',
+          command: ['/bin/zsh', '-lc', 'sleep 2'],
+          status: 'inProgress'
+        }
+      }
+    })
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'tool' && e.itemId === 'cmd-bg-1')).toBe(true))
+    complete('turn-1')
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'finished')).toBe(true))
+
+    events.length = 0
+    peer.send({
+      method: 'item/commandExecution/outputDelta',
+      params: { threadId: 'thread', turnId: 'turn-1', itemId: 'cmd-bg-1', delta: 'BG_OUT\n' }
+    })
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-1',
+        item: {
+          id: 'cmd-bg-1',
+          type: 'commandExecution',
+          command: ['/bin/zsh', '-lc', 'sleep 2'],
+          status: 'completed',
+          exitCode: 0,
+          aggregatedOutput: 'BG_OUT\n'
+        }
+      }
+    })
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'tool-result' && e.itemId === 'cmd-bg-1')).toBe(true))
+    expect(events).toEqual([
+      { type: 'tool-output-delta', itemId: 'cmd-bg-1', delta: 'BG_OUT\n' },
+      expect.objectContaining({ type: 'tool-result', itemId: 'cmd-bg-1', failed: false })
+    ])
   } finally {
     peer.close()
   }

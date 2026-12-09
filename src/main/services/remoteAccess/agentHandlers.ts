@@ -15,7 +15,7 @@ import {
   encodeAgentCommand
 } from '@cherrystudio/remote-protocol/agent'
 import { RemoteRpcError, type RemoteRpcServer } from '@cherrystudio/remote-transport'
-import { AgentSessionDeliveryRoutingError } from '@data/services/AgentSessionMessageService'
+import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { remoteCommandService, type RemoteCommandOutcome } from '@data/services/RemoteCommandService'
 import { loggerService } from '@logger'
@@ -36,6 +36,7 @@ import {
   listPersistedInteractions,
   listSessions,
   listWorkspaces,
+  readManagedFileContent,
   readPersistedContent,
   readPersistedFileContent,
   sha256,
@@ -49,6 +50,7 @@ import {
   resolveInteractionSubmission,
   resolveLegacyInteractionResponse
 } from './interactionProjection'
+import { isLocalNativeProviderId, verifyLocalNativeModel, type VerifiedLocalNativeModel } from './localAgentModels'
 import type { UploadOwner } from './RemoteUploads'
 
 const logger = loggerService.withContext('RemoteAgentHandlers')
@@ -159,7 +161,9 @@ export function registerAgentMethods(
         .catch(() => undefined)
       access.requireAgent()
     }
-    return listModels(params)
+    const result = await listModels(params)
+    access.requireAgent()
+    return result
   })
   on('agent.workspaces.list', ({ agentId, cursor, limit }) => listWorkspaces(agentId, cursor, limit))
   on('agent.sessions.list', (params) =>
@@ -176,13 +180,19 @@ export function registerAgentMethods(
     const method = 'agent.sessions.create'
     const key = { ...auth, commandId: params.commandId }
     let cloudRefreshFailed = false
-    if (params.model && isManagedCherryCloudModel(params.model.providerId) && !remoteCommandService.get(key)) {
-      try {
-        await application.get('CherryCloudService').syncEntitledModelsIfStale()
-      } catch {
-        cloudRefreshFailed = true
+    let verifiedLocalNative: VerifiedLocalNativeModel | undefined
+    if (params.model && !remoteCommandService.get(key)) {
+      if (isLocalNativeProviderId(params.model.providerId)) {
+        verifiedLocalNative = await verifyLocalNativeModel(params.agentId, params.model)
+        access.requireAgent()
+      } else if (isManagedCherryCloudModel(params.model.providerId)) {
+        try {
+          await application.get('CherryCloudService').syncEntitledModelsIfStale()
+        } catch {
+          cloudRefreshFailed = true
+        }
+        access.requireAgent()
       }
-      access.requireAgent()
     }
     let admission
     try {
@@ -194,7 +204,7 @@ export function registerAgentMethods(
         },
         (tx) => {
           const sessionId = randomUUID()
-          createSessionTx(tx, sessionId, params, { cloudRefreshFailed })
+          createSessionTx(tx, sessionId, params, { cloudRefreshFailed, verifiedLocalNative })
           return { status: 'applied', sessionId, result: { sessionId } }
         }
       )
@@ -219,8 +229,21 @@ export function registerAgentMethods(
   )
   on('agent.content.read', async ({ sessionId, contentId, revision, offset, maxBytes }) => {
     getSession(sessionId)
+    const journal = hub.journal(sessionId)
+    const liveFile = journal.liveFile(contentId, revision)
+    if (liveFile) {
+      const file = await readManagedFileContent(liveFile.fileEntryId, liveFile.remoteAttachment, {
+        sessionId,
+        contentId,
+        revision,
+        offset,
+        maxBytes
+      })
+      access.requireAgent()
+      return file
+    }
     const bytes =
-      hub.journal(sessionId).pins.get(`${contentId}:${revision}`) ??
+      journal.readPin(contentId, revision) ??
       subscriptions.readContent(sessionId, contentId, revision) ??
       readPersistedContent(sessionId, contentId, revision)
     const file = !bytes?.length
@@ -343,13 +366,28 @@ export function registerAgentMethods(
               response
             )
           : resolveLegacyInteractionResponse(interaction.kind, rawInput, response)
-      const settled = application
-        .get('AgentSessionRuntimeService')
-        .respondToolApproval(params.interactionId, decision, anchorId)
-      if (!settled.ok) {
+      const runtime = application.get('AgentSessionRuntimeService')
+      const settled =
+        interaction.kind === 'question' && decision.approved
+          ? runtime.respondToolApproval(params.interactionId, decision, anchorId)
+          : runtime.respondToolApproval(
+              params.interactionId,
+              decision,
+              anchorId,
+              buildAgentSessionTopicId(params.sessionId)
+            )
+      if (!settled.ok && interaction.kind === 'question' && decision.approved) {
+        const message = 'The session stopped before receiving your answer'
+        agentSessionMessageService.retireAbandonedApproval(params.sessionId, params.interactionId, message)
+        return {
+          status: 'rejected',
+          error: { reason: 'NOT_FOUND', message }
+        }
+      }
+      if (!settled.ok && settled.reason !== 'undelivered') {
         return { status: 'rejected', error: { reason: 'NOT_FOUND', message: 'Interaction is no longer pending' } }
       }
-      const appliedApproval = decision.approved && settled.approved !== false
+      const appliedApproval = decision.approved && (!settled.ok || settled.approved !== false)
       journal.markInteraction(params.interactionId, appliedApproval ? 'approved' : 'denied')
       return {
         status: 'applied',

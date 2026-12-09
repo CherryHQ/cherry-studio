@@ -131,10 +131,12 @@ const ErrorMessage: React.FC<{
     return t('error.diagnosis.invalid_inline_image')
   }
 
+  // Skip generic HTTP advice that conflicts with the diagnosis (429 quota, 400 content filter).
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
-    !(errorStatus === 429 && category === 'quota')
+    !(errorStatus === 429 && category === 'quota') &&
+    !(errorStatus === 400 && category === 'content')
   ) {
     return (
       <span>
