@@ -2,7 +2,7 @@ import { BookOpen, Settings2 } from 'lucide-react'
 import { type FC, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
+import { Button, Popover, PopoverContent, PopoverTrigger, SegmentedControl, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
 import ComposerSurface, {
@@ -34,7 +34,7 @@ import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useModels } from '@renderer/hooks/useModel'
 import type { Model } from '@shared/data/types/model'
 import { FILE_TYPE } from '@shared/types/file'
-import { imageExts } from '@shared/utils/file'
+import { imageExts, toSafeFileUrl } from '@shared/utils/file'
 import { isEditImageModel } from '@shared/utils/model'
 
 import { type BaseConfigItem, isOptionsConfigItem } from '../form/baseConfigItem'
@@ -46,9 +46,12 @@ import { useImageGenerationSupport } from '../hooks/useImageGenerationSupport'
 import { type InputCapability, usePaintingComposerInputFiles } from '../hooks/usePaintingComposerInputFiles'
 import type { MaterializeInputs } from '../hooks/usePaintingGenerationSubmit'
 import type { PaintingData } from '../model/types/paintingData'
+import { computeModeSwitchPatch } from '../utils/computeModelFieldReset'
 import { supportsImageRequestTimeout } from '../utils/imageGenerationTimeout'
+import { supportsMaskedEditing } from '../utils/paintingMask'
 import { tabToImageGenerationMode } from '../utils/paintingProviderMode'
 import { PaintingImageAddButton, PaintingImageGallery } from './PaintingImageGallery'
+import { PaintingMaskEditorDialog } from './PaintingMaskEditorDialog'
 import PaintingModelSelector from './PaintingModelSelector'
 import { PaintingPromptPresetsDialog } from './PaintingPromptPresetsDialog'
 import PaintingSettings from './PaintingSettings'
@@ -60,6 +63,9 @@ const PAINTING_NO_MANAGED_TOKEN_KINDS: readonly ComposerDraftToken['kind'][] = [
 const EMPTY_TOKENS: readonly ComposerDraftToken[] = []
 const PAINTING_IMAGE_EXTS = imageExts.map((ext) => (ext.startsWith('.') ? ext : `.${ext}`))
 const PAINTING_SCOPE = 'painting' as const
+
+/** The composer's own mode switch: text/reference generation vs direct upscaling. */
+type ComposerMode = 'generate' | 'upscale'
 
 /** Field types worth surfacing in the compact button summary. */
 const SUMMARY_TYPES = new Set<BaseConfigItem['type']>([
@@ -194,7 +200,7 @@ const PaintingParamsButton: FC<{
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" side="top" className="w-[min(300px,calc(100vw-2rem))] rounded-[8px] p-3">
+      <PopoverContent align="start" side="top" className="w-[min(300px,calc(100vw-2rem))] p-3">
         <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto pr-1">
           <PaintingSettings
             painting={painting}
@@ -264,6 +270,10 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const support = useImageGenerationSupport(painting.providerId, painting.model)
   const imageRequired =
     couldAddImageFile && !!support?.modes && !support.modes.generate && Object.keys(support.modes).length > 0
+  // Models declaring both modes get a Generate / Upscale switch. Upscaling enlarges the
+  // input image directly, so it needs an image but no prompt.
+  const canToggleUpscale = !!support?.modes?.generate && !!support.modes.upscale
+  const upscaleActive = painting.mode === 'upscale' && !!support?.modes?.upscale
   // Gate on the composer's own `files` — the chips the user sees in the image tray.
   // `painting.inputFiles` is NOT usable here: inputs are materialized at generate time
   // (usePaintingComposerInputFiles), so during the draft it still holds the *previous*
@@ -271,14 +281,54 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   // (edit-only send stuck disabled forever) and would keep the gate open after the last
   // chip is removed. `canonicalGenerate` re-checks `EDIT_IMAGE_REQUIRED` on the
   // materialized entries, so this gate only has to match what the user can see.
-  const draftImageCount = files.filter((file) => file.type === FILE_TYPE.IMAGE).length
-  const missingRequiredImage = imageRequired && draftImageCount === 0
+  const draftImages = useMemo(() => files.filter((file) => file.type === FILE_TYPE.IMAGE), [files])
+  const draftImageCount = draftImages.length
+  const missingRequiredImage = (imageRequired || upscaleActive) && draftImageCount === 0
 
-  const placeholder = !couldAddImageFile
-    ? t('paintings.prompt_placeholder')
-    : imageRequired
-      ? t('paintings.prompt_placeholder_upload_required')
-      : t('paintings.prompt_placeholder_upload')
+  const placeholder = upscaleActive
+    ? t('paintings.upscale.prompt_placeholder')
+    : !couldAddImageFile
+      ? t('paintings.prompt_placeholder')
+      : imageRequired
+        ? t('paintings.prompt_placeholder_upload_required')
+        : t('paintings.prompt_placeholder_upload')
+
+  const handleModeChange = useCallback(
+    (next: ComposerMode) => {
+      if (next === (upscaleActive ? 'upscale' : 'generate')) return
+      const targetMode =
+        next === 'upscale' ? 'upscale' : (tabToImageGenerationMode('generate', draftImageCount) ?? 'generate')
+      const paramsPatch = computeModeSwitchPatch(support, targetMode, painting.params ?? {})
+      onConfigChange({
+        mode: next,
+        ...(Object.keys(paramsPatch).length > 0 && { params: { ...painting.params, ...paramsPatch } }),
+        // Upscaling never takes a mask; drop it rather than send it silently later.
+        ...(next === 'upscale' && painting.maskDataUrl && { maskDataUrl: undefined })
+      })
+    },
+    [draftImageCount, onConfigChange, painting.maskDataUrl, painting.params, support, upscaleActive]
+  )
+
+  // The mask is drawn over the first reference image, so it is only valid for that image.
+  const firstImage = draftImages[0]
+  const firstImageId = firstImage?.fileTokenSourceId
+  const maskBaseUrl = firstImage?.path
+    ? toSafeFileUrl(firstImage.path, firstImage.ext.replace(/^\./, '').toLowerCase() || null)
+    : undefined
+  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model)
+  const hasMask = !!painting.maskDataUrl
+  const [maskEditorOpen, setMaskEditorOpen] = useState(false)
+  const previousFirstImageIdRef = useRef(firstImageId)
+  useEffect(() => {
+    const previous = previousFirstImageIdRef.current
+    previousFirstImageIdRef.current = firstImageId
+    // Removing or replacing the base image orphans its mask. An initial seed
+    // (undefined → id) after a remount keeps it: that is the same image.
+    if (hasMask && previous !== undefined && previous !== firstImageId) onConfigChange({ maskDataUrl: undefined })
+  }, [firstImageId, hasMask, onConfigChange])
+  useEffect(() => {
+    if (!maskEditable) setMaskEditorOpen(false)
+  }, [maskEditable])
 
   // `unknown` while the model is still resolving from the async catalog; `accept`
   // once it resolves to an edit-capable model, `reject` otherwise. Drives the
@@ -325,13 +375,26 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         tokens={tokens}
         managedTokenKinds={couldAddImageFile ? PAINTING_NO_MANAGED_TOKEN_KINDS : PAINTING_MANAGED_TOKEN_KINDS}
         onTokensChange={handleTokensChange}
-        topContent={couldAddImageFile ? <PaintingImageGallery /> : undefined}
+        topContent={
+          couldAddImageFile ? (
+            <PaintingImageGallery
+              maskEditable={maskEditable}
+              hasMask={hasMask}
+              onEditMask={() => setMaskEditorOpen(true)}
+              onClearMask={() => onConfigChange({ maskDataUrl: undefined })}
+            />
+          ) : undefined
+        }
         leadingContent={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
         placeholder={placeholder}
         sendDisabled={
           generating || submitting || !model || (text.trim().length === 0 && files.length === 0) || missingRequiredImage
         }
-        sendBlockedReason={missingRequiredImage ? t('paintings.edit.image_required') : undefined}
+        sendBlockedReason={
+          missingRequiredImage
+            ? t(upscaleActive ? 'paintings.upscale.image_required' : 'paintings.edit.image_required')
+            : undefined
+        }
         isLoading={generating}
         onSendDraft={handleSendDraft}
         onPause={onCancel}
@@ -361,6 +424,18 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
                   onSelect={onModelSelect}
                   className={cn(COMPOSER_SELECTOR_BUTTON_CLASS, 'w-auto max-w-[200px] border border-border-subtle')}
                 />
+                {canToggleUpscale && (
+                  <SegmentedControl<ComposerMode>
+                    size="sm"
+                    aria-label={t('paintings.mode.label')}
+                    value={upscaleActive ? 'upscale' : 'generate'}
+                    onValueChange={handleModeChange}
+                    options={[
+                      { value: 'generate', label: t('paintings.mode.generate') },
+                      { value: 'upscale', label: t('paintings.mode.upscale') }
+                    ]}
+                  />
+                )}
                 <PaintingParamsButton
                   painting={painting}
                   onConfigChange={onConfigChange}
@@ -410,6 +485,15 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
           }
         }}
       />
+      {maskEditable && maskBaseUrl && (
+        <PaintingMaskEditorDialog
+          open={maskEditorOpen}
+          onOpenChange={setMaskEditorOpen}
+          imageUrl={maskBaseUrl}
+          initialMaskDataUrl={painting.maskDataUrl}
+          onApply={(maskDataUrl) => onConfigChange({ maskDataUrl })}
+        />
+      )}
     </ComposerToolDerivedStateProvider>
   )
 }

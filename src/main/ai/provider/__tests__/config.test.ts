@@ -1,3 +1,4 @@
+import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -1548,6 +1549,77 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
   })
 
   describe('generic / openai-compatible fallback', () => {
+    it.each([
+      [
+        'https://generativelanguage.googleapis.com/v1beta/',
+        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
+      ],
+      [
+        'https://generativelanguage.googleapis.com/v1beta/openai/',
+        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
+      ],
+      [
+        'https://generativelanguage.googleapis.com/v1beta#',
+        'https://generativelanguage.googleapis.com/v1beta/chat/completions'
+      ],
+      [
+        'https://generativelanguage.googleapis.com/v1beta# ',
+        'https://generativelanguage.googleapis.com/v1beta/chat/completions'
+      ],
+      ['https://relay.example/v1beta/', 'https://relay.example/v1beta/chat/completions']
+    ])('sends chat configured at %s to the corresponding OpenAI-compatible endpoint', async (baseUrl, expectedUrl) => {
+      vi.mocked(net.fetch).mockImplementation(async (input) =>
+        String(input) === expectedUrl
+          ? Response.json({
+              id: 'chatcmpl-fixture',
+              created: 0,
+              model: 'gemini-flash',
+              choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+            })
+          : Response.json(
+              { error: { message: `Invalid URL (POST ${new URL(String(input)).pathname})` } },
+              { status: 404 }
+            )
+      )
+      const provider = makeProvider({
+        id: 'custom-gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-gemini',
+        apiModelId: 'gemini-flash',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+      const config = await providerToAiSdkConfig(provider, model)
+      expect(config.providerId).toBe('openai-compatible')
+      const result = await createOpenAICompatible(config.providerSettings as OpenAICompatibleProviderSettings)
+        .chatModel('gemini-flash')
+        .doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'Say OK' }] }] })
+
+      expect(result.content).toContainEqual({ type: 'text', text: 'OK' })
+      expect(vi.mocked(net.fetch).mock.calls.map(([url]) => String(url))).toEqual([expectedUrl])
+    })
+
+    it('keeps the native Gemini endpoint at v1beta', async () => {
+      const baseUrl = 'https://generativelanguage.googleapis.com/v1beta'
+      const provider = makeProvider({
+        id: 'custom-gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl, adapterFamily: 'google' }
+        }
+      })
+      const model = makeModel({ providerId: provider.id, endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT] })
+
+      const config = await providerToAiSdkConfig(provider, model)
+
+      expect(config.providerId).toBe('google')
+      expect(config.providerSettings).toMatchObject({ baseURL: baseUrl })
+    })
+
     it('adds X-App-URL to TokenDance chat request headers', async () => {
       const provider = makeProvider({
         id: 'tokendance',
@@ -1819,6 +1891,30 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         id: 'test-key',
         masked: 'sk-t****-key'
       })
+    })
+
+    it('leaves MiniMax-H3-Image on the OpenAI-compatible image path', async () => {
+      const provider = makeProvider({
+        id: 'minimax-global',
+        presetProviderId: 'minimax',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://api.minimax.io/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const model = makeModel({
+        providerId: 'minimax-global',
+        apiModelId: 'MiniMax-H3-Image',
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+
+      expect(config.providerId).toBe('openai-compatible')
     })
 
     it('leaves MiniMax CHAT models on openai-compatible', async () => {

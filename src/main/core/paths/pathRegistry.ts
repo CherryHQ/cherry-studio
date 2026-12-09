@@ -267,6 +267,7 @@ export function buildPathRegistry() {
     'feature.agents.skills.builtin': path.join(appRootResources, 'skills'), // bundled skill templates (read-only)
     'feature.agents.skills': path.join(appUserDataData, 'Skills'), // installed skills storage
     'feature.agents.skills.install.temp': path.join(appTemp, 'skill-install'),
+    'feature.agents.claude.sandbox_status.temp': path.join(appTemp, 'claude-sandbox-status'),
     'feature.agents.claude.root': path.join(appUserDataData, 'Agents', '.claude'), // v1 userData/.claude is copied here during v2 migration
     'feature.agents.claude.skills': path.join(appUserDataData, 'Agents', '.claude', 'skills'), // symlinks → feature.agents.skills
     // Claude Code's own session transcripts under Cherry's config dir. A registry key
@@ -412,6 +413,7 @@ export function buildPathRegistry() {
       ? path.join(process.env.LOCALAPPDATA || path.join(sysHome, 'AppData', 'Local'), 'agy', 'bin', 'agy.exe')
       : path.join(sysHome, '.local', 'bin', 'agy'),
     'external.antigravity.conversations': path.join(sysHome, '.gemini', 'antigravity-cli', 'conversations'),
+    'external.antigravity.brain': path.join(sysHome, '.gemini', 'antigravity-cli', 'brain'),
     'external.xdg.config': path.join(sysHome, '.config'),
     'external.windows.roaming': path.join(sysHome, 'AppData', 'Roaming'),
     'external.omp.config': path.join(sysHome, '.omp'),
@@ -484,6 +486,8 @@ export function buildPathRegistry() {
         ? path.join(process.env.APPDATA || path.join(sysHome, 'AppData/Roaming'), 'Mozilla/Firefox/Profiles')
         : path.join(sysHome, '.mozilla/firefox'),
     'external.openclaw.config': path.join(sysHome, '.openclaw'),
+    'external.kimi.home': path.join(sysHome, '.kimi-code'),
+    'external.qwen.projects': path.join(sysHome, '.qwen', 'projects'),
     'external.deepseek_harness.config': path.join(sysHome, '.dsh'),
     'external.pi.settings_file': path.join(sysHome, '.pi', 'agent', 'settings.json'),
     'external.grok.version_file': path.join(sysHome, '.grok', 'version.json'),

@@ -6,8 +6,9 @@ import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { getAccountEdition } from '@main/services/cherryCloud/cloudOrigin'
 import type { CherryCloudStatus } from '@shared/ipc/schemas/cherryCloud'
+import { OFFICIAL_RELAY_ORIGINS } from '@shared/utils/officialRelay'
 
-import { type OfficialRelayRoute, RelayAdmissionError, officialRelayOrigins } from './relayAdmission'
+import { type OfficialRelayRoute, RelayAdmissionError } from './relayAdmission'
 
 const logger = loggerService.withContext('OfficialRelayAccessService')
 const grantResponse = z.object({
@@ -43,7 +44,7 @@ export class OfficialRelayAccessService extends BaseService {
         return
       }
       scope = new AbortController()
-      remote.setOfficialRelayRoute(this.createRoute(cloudOrigin, officialRelayOrigins[edition], scope.signal))
+      remote.setOfficialRelayRoute(this.createRoute(cloudOrigin, OFFICIAL_RELAY_ORIGINS[edition], scope.signal))
     }
 
     this.registerDisposable(cloud.onStatusChanged(updateRoute))

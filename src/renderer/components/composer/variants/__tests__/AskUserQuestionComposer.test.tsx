@@ -132,6 +132,40 @@ describe('AskUserQuestionComposer', () => {
     )
   })
 
+  it('hides the custom answer input and submits exact option ids when allowCustomAnswer is false', async () => {
+    const onRespond = vi.fn()
+    const request = makeRequest([
+      {
+        id: 'interaction_1',
+        question: 'Choose target',
+        header: 'Question',
+        allowCustomAnswer: false,
+        options: [
+          { id: 'opt-a', label: 'Same' },
+          { id: 'opt-b', label: 'Same' }
+        ],
+        multiSelect: false
+      }
+    ])
+    request.input.responseMode = 'native-request'
+    render(<AskUserQuestionComposer request={request} onRespond={onRespond} />)
+    expect(screen.queryByPlaceholderText('Enter your answer...')).not.toBeInTheDocument()
+    const optionButtons = screen.getAllByRole('button', { name: /Same/ })
+    expect(optionButtons).toHaveLength(2)
+    fireEvent.click(optionButtons[1])
+    await waitFor(() =>
+      expect(onRespond).toHaveBeenCalledWith(
+        expect.objectContaining({
+          approved: true,
+          updatedInput: expect.objectContaining({
+            answers: { interaction_1: 'Same' },
+            selections: [{ selected: ['opt-b'], notes: undefined }]
+          })
+        })
+      )
+    )
+  })
+
   it('reviews ACP defaults without auto-submitting, then sends typed edited values', async () => {
     const user = userEvent.setup()
     const onRespond = vi.fn()

@@ -10,8 +10,11 @@ shell configuration and tool rendering. Each native provider call passes protoco
 gateway in process, which owns upstream credentials and billing without an internal HTTP/JSON/SSE round trip. Root and child bindings share
 the backend model registry and are restored before native execution resumes. Each binding uses its own native provider registration, preserving other models' routes,
 request options and usage callbacks even when their Cherry Provider is the same.
-For roots and children, the [gateway binding](../pi/README.md#model-requests) relays typed
-transport failures from Cherry's AI execution layer. That layer sets the retry budget and delay for
+For roots and children, the gateway binding (`gatewayModelBinding.ts`) relays typed
+transport failures from Cherry's AI execution layer (using `ProviderConfig`-compatible protocols:
+`anthropic-messages`, `openai-completions`, `openai-responses`, and `google-generative-ai` over in-process
+object transports, while recording the serving route so signed thinking blocks survive reopening and
+foreign history strips stale replay state). That layer sets the retry budget and delay for
 resets and interruptions, and keeps planning attempts while the network is explicitly offline or
 suspended. Other eligible upstream failures use `ai-retry` before content. The Harness persists each
 retry plan, handles cancellation, and resumes the original run with its committed tool results. Partial
@@ -19,7 +22,13 @@ output stays in history as an aborted attempt and is excluded from subsequent mo
 failure retains its upstream error. Reopening also resumes generation interrupted by host exit.
 
 `durableDesktop.ts` installs native coding tools, codemode and tool search, Cherry's
-prompt and selected skills. `durableMcp.ts` connects Cherry-selected MCP servers through
+prompt (`cherry.desktop` for roots and `cherry.desktop-child` with only workspace `project_context` and
+`cwd` for isolated subagents) and selected skills. Non-forked subagents use `childAgentConfig` by default
+(clearing `instructions` with `null`), while `fork: true` children and Agents with
+`configuration.subagent_context: 'inherit'` keep the parent's `agentConfig`. For an Agent with a sandbox
+overlay, `durableSandbox.ts` runs `bash` calls through the MXC shell sandbox when it is available; see the
+[Shell sandbox](../../../../../docs/dev/references/ai/tool-approval.md#shell-sandbox) reference.
+`durableMcp.ts` connects Cherry-selected MCP servers through
 linked transports. Ordinary MCP tools start deferred; `tool_search` can find and load them
 for direct model calls. Scripts can discover and call them through native codemode before
 and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. Replay safety follows the server's explicit
@@ -48,11 +57,16 @@ corresponding database binding.
 `agent_durable_store` and `agent_session_context` bind product sessions to native
 SQLite storage and conversations. Native backend and conversation markers repair an
 interrupted association write without guessing by history or replacing a missing store.
-Creation initializes and closes a private staging store before exclusively publishing
-its final path. An initialization failure before publication leaves the same reservation
-retryable. Reopening checks identity and never creates or replaces a SQLite file.
-When a new turn encounters a missing bound file or conversation, the driver detaches
-the lost branch binding and opens a fresh store through the normal creation path.
+Creation refuses if the reserved target path or `-wal`/`-shm`/`-journal` sidecars
+already exist, initializes SQLite directly at that final UUID path, and binds the
+store after commit (cleaning up files created by a failed attempt so the reservation
+stays retryable). Reopening checks required schema tables (`sqlite_master`), metadata,
+and backend identity without creating or replacing a SQLite file, reconciling valid
+`creating` residue into `bound`. When a new turn encounters a missing, corrupted,
+schema-incomplete, or identity-mismatched store, a non-file occupant, stale sidecars,
+or unusable `creating` residue, the driver detaches the lost branch binding, releases
+any detached staged follow-ups as retryable `paused` user messages, and opens a fresh
+store on a new UUID path.
 The [Session history reader](../../../../../docs/dev/references/ai/agent-session-runtime.md#first-submission-without-native-history)
 supplies the selected branch's reference context.
 

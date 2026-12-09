@@ -37,15 +37,17 @@ const logger = loggerService.withContext('ArchiveSettings')
 
 type ArchiveCategory = 'all' | 'topics' | 'agents' | 'sessions' | 'assistants' | 'paintings' | 'files'
 
-const CATEGORIES: { id: ArchiveCategory; labelKey: string }[] = [
-  { id: 'all', labelKey: 'common.all' },
-  { id: 'assistants', labelKey: 'settings.data.trash.domain.assistants' },
-  { id: 'agents', labelKey: 'settings.data.trash.domain.agents' },
-  { id: 'topics', labelKey: 'settings.data.trash.domain.topics' },
-  { id: 'sessions', labelKey: 'settings.data.trash.domain.sessions' },
-  { id: 'paintings', labelKey: 'settings.data.trash.domain.paintings' },
-  { id: 'files', labelKey: 'settings.data.trash.domain.files' }
-]
+const categoryLabelKeys: Record<ArchiveCategory, string> = {
+  all: 'common.all',
+  assistants: 'settings.data.trash.domain.assistants',
+  agents: 'settings.data.trash.domain.agents',
+  topics: 'settings.data.trash.domain.topics',
+  sessions: 'settings.data.trash.domain.sessions',
+  paintings: 'settings.data.trash.domain.paintings',
+  files: 'settings.data.trash.domain.files'
+}
+
+const CATEGORIES: ArchiveCategory[] = ['all', 'assistants', 'agents', 'topics', 'sessions', 'paintings', 'files']
 
 const DELETE_SCOPE_KEYS: Record<ArchiveDomain, string> = {
   topics: 'settings.data.trash.permanent_delete.scope.topics',
@@ -63,7 +65,7 @@ const DeleteScope: FC<{ domains: readonly ArchiveDomain[] }> = ({ domains }) => 
     <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
       {domains.map((domain) => (
         <li key={domain}>
-          <span className="font-medium text-foreground">{t(`settings.data.trash.domain.${domain}`)}</span>{' '}
+          <span className="font-medium text-foreground">{t(categoryLabelKeys[domain])}</span>{' '}
           {t(DELETE_SCOPE_KEYS[domain])}
         </li>
       ))}
@@ -143,7 +145,7 @@ const ArchiveSettings: FC = () => {
   const [batchToolbarContainer, setBatchToolbarContainer] = useState<HTMLDivElement | null>(null)
   const [canBatchManage, setCanBatchManage] = useState(false)
   const ActiveSection = SECTION_BY_CATEGORY[category]
-  const activeCategoryItem = CATEGORIES.find((item) => item.id === category) ?? CATEGORIES[0]
+  const activeCategoryItem = categoryLabelKeys[category]
 
   const [pendingDelete, setPendingDelete] = useState<PendingPermanentDelete | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -403,9 +405,9 @@ const ArchiveSettings: FC = () => {
                 setCanBatchManage(false)
                 setCategory(value as ArchiveCategory)
               }}>
-              {CATEGORIES.map(({ id, labelKey }) => (
+              {CATEGORIES.map((id) => (
                 <ToggleGroupItem key={id} value={id}>
-                  {t(labelKey)}
+                  {t(categoryLabelKeys[id])}
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
@@ -422,7 +424,7 @@ const ArchiveSettings: FC = () => {
             {t(isBatchMode ? 'settings.data.trash.selection.done' : 'settings.data.trash.selection.manage')}
           </Button>
         </div>
-        <div className="pt-1" role="region" aria-label={t(activeCategoryItem.labelKey)}>
+        <div className="pt-1" role="region" aria-label={t(activeCategoryItem)}>
           <ActiveSection key={category} {...sectionProps} />
         </div>
       </SettingGroup>

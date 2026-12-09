@@ -24,6 +24,7 @@ export class ClaudeCodeResultError extends Error {
 export function toAgentRuntimeEvent(control: ClaudeControl): AgentRuntimeEvent | undefined {
   switch (control.type) {
     case 'result':
+      if (!control.usage) return undefined
       return {
         type: 'message-metadata',
         messageMetadata: { stats: claudeMessageStats(control.usage, control.reasoningTokens) }

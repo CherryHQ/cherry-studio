@@ -203,10 +203,14 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
 
       case 'finish':
         if (this.captureReplay) {
-          const blocks = this.buildNonStreamingResponse().content
-          this.captureReplay(
-            blocks.map((block, index) => ({ block, metadata: this.state.blocks.get(index)?.providerMetadata }))
-          )
+          try {
+            const blocks = this.buildNonStreamingResponse().content
+            this.captureReplay(
+              blocks.map((block, index) => ({ block, metadata: this.state.blocks.get(index)?.providerMetadata }))
+            )
+          } catch {
+            // Malformed tool arguments cannot be replayed as a JSON object.
+          }
         }
         this.handleFinish(chunk)
         break
@@ -531,6 +535,15 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
     for (const reasoningId of this.state.thinkingBlocks.keys()) {
       this.stopThinkingBlock(reasoningId)
     }
+    // Close any open tool_use blocks (e.g. truncated mid-arguments by max_tokens)
+    // without populating `toolInput`, so `buildNonStreamingResponse()` skips truncated JSON.
+    for (const index of this.state.toolBlocks.values()) {
+      const block = this.state.blocks.get(index)
+      if (block?.type === 'tool_use' && block.toolInput === undefined) {
+        this.emit({ type: 'content_block_stop', index })
+      }
+    }
+    this.state.toolBlocks.clear()
 
     // Emit message_delta with final stop reason and usage
     const inputUsage = this.splitAnthropicInputUsage()
@@ -596,15 +609,25 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
             signature: block.signature ?? ''
           })
           break
-        case 'tool_use':
+        case 'tool_use': {
           if (block.toolInput === undefined) break
+          let parsedInput: unknown
+          try {
+            parsedInput = JSON.parse(block.toolInput || '{}')
+          } catch {
+            throw new Error(`Invalid tool arguments for ${block.toolName}: expected an object`)
+          }
+          if (parsedInput === null || typeof parsedInput !== 'object' || Array.isArray(parsedInput)) {
+            throw new Error(`Invalid tool arguments for ${block.toolName}: expected an object`)
+          }
           content.push({
             type: 'tool_use',
             id: block.toolId!,
             name: block.toolName!,
-            input: JSON.parse(block.toolInput || '{}')
+            input: parsedInput
           } as ToolUseBlock)
           break
+        }
       }
     }
 

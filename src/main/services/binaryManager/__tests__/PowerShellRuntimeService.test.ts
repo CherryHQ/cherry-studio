@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { createPiPowerShellOperations, mergePiShellExecutionEnv } from '@main/ai/runtime/pi/piShell'
+import { createPiPowerShellOperations, mergePiShellExecutionEnv } from '@main/ai/runtime/piDurable/piShell'
 import { BaseService } from '@main/core/lifecycle'
 import type * as Platform from '@main/core/platform'
 import { regionService } from '@main/services/RegionService'

@@ -7,6 +7,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -2239,6 +2240,33 @@ export class AgentSessionMessageService {
     }
   }
 
+  /** Active-path message IDs and revisions updated strictly after `updatedAfterMs`, regardless of depth. */
+  listUpdatedMessageRevisions(
+    sessionId: string,
+    updatedAfterMs: number,
+    limit = 50
+  ): Array<{ id: string; updatedAt: string }> {
+    const database = application.get('DbService').getDb()
+    this.assertActiveSession(database, sessionId)
+    const head = getAgentSessionHead(database, sessionId)
+    if (!head) return []
+    const rows = database
+      .select({ id: sessionMessagesTable.id, updatedAt: sessionMessagesTable.updatedAt })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          ne(sessionMessagesTable.role, 'root'),
+          inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)),
+          gt(sessionMessagesTable.updatedAt, updatedAfterMs)
+        )
+      )
+      .orderBy(desc(sessionMessagesTable.updatedAt))
+      .limit(limit)
+      .all()
+    return rows.map((row) => ({ id: row.id, updatedAt: timestampToISO(row.updatedAt) }))
+  }
+
   /**
    * Cursor-paginated message read. Walks newest-first; an absent cursor
    * returns the most recent page, each `nextCursor` walks one page older.
@@ -2741,6 +2769,7 @@ export class AgentSessionMessageService {
     notifyDataApiDataChange([
       { endpoint: '/agent-sessions/:sessionId/messages', kind: 'projection', routeParams: { sessionId } }
     ])
+    agentSessionService.notifySessionUpdated(sessionId)
     return message
   }
 
@@ -2905,14 +2934,11 @@ export class AgentSessionMessageService {
               and(
                 inArray(agentSessionContextTable.sessionId, idChunk),
                 ne(agentSessionContextTable.status, 'reclaimable'),
-                or(
-                  eq(agentSessionContextTable.runtimeKind, 'pi'),
-                  sql`NOT EXISTS (
-                    SELECT 1 FROM agent_session_message AS m
-                    WHERE m.session_id = ${agentSessionContextTable.sessionId}
-                      AND m.input_context_id = ${agentSessionContextTable.id}
-                  )`
-                )
+                sql`NOT EXISTS (
+                  SELECT 1 FROM agent_session_message AS m
+                  WHERE m.session_id = ${agentSessionContextTable.sessionId}
+                    AND m.input_context_id = ${agentSessionContextTable.id}
+                )`
               )
             )
             .returning()
@@ -3458,40 +3484,7 @@ export class AgentSessionMessageService {
         { endpoint: '/agent-sessions/:sessionId/messages/:messageId', entityIds: [result.entity.id] }
       ])
     }
-  }
-
-  readImportedHistory(sessionId: string, db: DbOrTx = application.get('DbService').getDb()) {
-    const session = db
-      .select({ session: sessionTable, workspace: agentWorkspaceTable, agent: agentTable })
-      .from(sessionTable)
-      .innerJoin(agentWorkspaceTable, eq(agentWorkspaceTable.id, sessionTable.workspaceId))
-      .innerJoin(agentTable, eq(agentTable.id, sessionTable.agentId))
-      .where(and(eq(sessionTable.id, sessionId), isNull(sessionTable.deletedAt), isNull(agentTable.deletedAt)))
-      .get()
-    if (!session || session.agent.type !== 'pi') throw new Error('target_changed')
-    const messages = readAgentSessionPath(db, sessionId)
-    return { ...session, messages }
-  }
-
-  setImportedAnchorsTx(tx: DbOrTx, sessionId: string, anchors: ReadonlyMap<string, unknown>): void {
-    for (const [id, anchor] of anchors) {
-      const row = tx
-        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-        .from(sessionMessagesTable)
-        .where(and(eq(sessionMessagesTable.id, id), eq(sessionMessagesTable.sessionId, sessionId)))
-        .get()
-      if (!row) throw new Error('source_changed')
-      const contextId =
-        row.contextId ?? agentSessionContextService.resolveBranchContextTx(tx, sessionId, id).branchContext?.row.id
-      if (!contextId) throw new Error('source_changed')
-      agentSessionContextService.saveCheckpointTx(tx, contextId, id, anchor)
-      if (!row.contextId) {
-        tx.update(sessionMessagesTable)
-          .set({ contextId, updatedAt: row.updatedAt })
-          .where(eq(sessionMessagesTable.id, id))
-          .run()
-      }
-    }
+    agentSessionService.notifySessionUpdated(sessionId)
   }
 
   importMessagesTx(
@@ -4360,6 +4353,9 @@ export class AgentSessionMessageService {
         entityIds: [messageId]
       }))
     ])
+    for (const sessionId of new Set([...activitySessionIds, ...changes.map(({ sessionId }) => sessionId)])) {
+      agentSessionService.notifySessionUpdated(sessionId)
+    }
   }
 
   /** Reject ownership changes before any message row is written in this transaction. */
@@ -4461,6 +4457,7 @@ export class AgentSessionMessageService {
         entityIds: [messageId]
       }
     ])
+    agentSessionService.notifySessionUpdated(sessionId)
     return saved
   }
 
@@ -4554,59 +4551,27 @@ export class AgentSessionMessageService {
     const applied = application.get('DbService').withWriteTx((tx) => {
       const existingRow = this.findExistingMessageRow(tx, sessionId, messageId)
       if (!existingRow) return false
-
-      const existing = this.rowToEntity(existingRow)
-      const parts = (existing.data.parts ?? []).map((part): CherryMessagePart => {
-        if (
-          !isToolUIPart(part) ||
-          part.state !== 'output-error' ||
-          part.approval?.id !== decision.approvalId ||
-          part.approval.approved !== undefined
-        )
-          return part
-        return { ...part, errorText: undefined, state: 'approval-requested', approval: { id: decision.approvalId } }
-      })
-      const hasPendingApproval = parts.some(
-        (part) =>
-          isToolUIPart(part) &&
-          part.state === 'approval-requested' &&
-          part.approval.id === decision.approvalId &&
-          (delivery === 'live' || !NativeInteractionInputSchema.safeParse(part.input).success)
-      )
-      if (!hasPendingApproval) return false
-
-      const updatedAt = Date.now()
-      const nextParts = applyApprovalDecisions(parts, [decision])
-      tx.update(sessionMessagesTable)
-        .set({ updatedAt })
-        .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
-        .run()
-      replaceAgentSessionMessagePartsTx(tx, {
-        sessionId,
-        messageId,
-        body: MessagePartBody.fromParallel(nextParts, readAgentSessionMessagePartIdsTx(tx, messageId), undefined, {
-          sessionId,
-          messageId
-        }),
-        timestampMs: updatedAt
-      })
-      agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
-      agentSessionService.advanceLastActivityAtTx(tx, sessionId, updatedAt)
-      return true
+      return this.applyToolApprovalDecisionOnRowTx(tx, sessionId, existingRow, decision, delivery)
     })
 
-    if (applied) {
-      agentSessionService.notifyReadModelChange([sessionId], 'projection')
-      notifyDataApiDataChange([
-        {
-          endpoint: '/agent-sessions/:sessionId/messages',
-          kind: 'projection',
-          routeParams: { sessionId },
-          entityIds: [messageId]
-        }
-      ])
-    }
+    if (applied) this.notifyToolApprovalChange(sessionId, messageId)
     return applied
+  }
+
+  /**
+   * Settle a persisted `approval-requested` card identified only by `(sessionId, approvalId)`
+   * (for example, when a permission-mode switch resolves a parked approval without a UI click).
+   */
+  applyPendingToolApprovalDecision(sessionId: string, decision: ApprovalDecision): boolean {
+    const appliedMessageId = application.get('DbService').withWriteTx((tx) => {
+      const parkedRow = this.findPendingApprovalMessageRowTx(tx, sessionId, decision.approvalId)
+      if (!parkedRow) return null
+      return this.applyToolApprovalDecisionOnRowTx(tx, sessionId, parkedRow, decision, 'live') ? parkedRow.id : null
+    })
+
+    if (!appliedMessageId) return false
+    this.notifyToolApprovalChange(sessionId, appliedMessageId)
+    return true
   }
 
   /**
@@ -4618,24 +4583,10 @@ export class AgentSessionMessageService {
    */
   retireAbandonedApproval(sessionId: string, approvalId: string, errorText: string): boolean {
     const retired = application.get('DbService').withWriteTx((tx) => {
-      const [parkedRow] = tx
-        .select()
-        .from(sessionMessagesTable)
-        .where(
-          and(
-            eq(sessionMessagesTable.sessionId, sessionId),
-            sql<boolean>`exists (
-              select 1 from agent_session_message_part as part
-              where part.message_id = ${sessionMessagesTable.id} and json_extract(part.payload, '$.state') = 'approval-requested'
-                and json_extract(part.payload, '$.approval.id') = ${approvalId}
-            )`
-          )
-        )
-        .limit(1)
-        .all()
+      const parkedRow = this.findPendingApprovalMessageRowTx(tx, sessionId, approvalId)
       if (!parkedRow) return null
 
-      const parked = this.rowToEntity(this.withParts(tx, parkedRow))
+      const parked = this.rowToEntity(parkedRow)
       const updatedAt = Date.now()
       // The part keeps every field it was parked with; only its state leaves the approval machine.
       const parts = (parked.data.parts ?? []).map((part): CherryMessagePart => {
@@ -4660,16 +4611,87 @@ export class AgentSessionMessageService {
     })
 
     if (!retired) return false
+    this.notifyToolApprovalChange(sessionId, retired)
+    return true
+  }
+
+  private findPendingApprovalMessageRowTx(tx: DbOrTx, sessionId: string, approvalId: string) {
+    const [parkedRow] = tx
+      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          sql<boolean>`exists (
+            select 1 from agent_session_message_part as part
+            where part.message_id = ${sessionMessagesTable.id} and json_extract(part.payload, '$.state') = 'approval-requested'
+              and json_extract(part.payload, '$.approval.id') = ${approvalId}
+          )`
+        )
+      )
+      .limit(1)
+      .all()
+    return parkedRow ? this.withParts(tx, parkedRow) : null
+  }
+
+  private applyToolApprovalDecisionOnRowTx(
+    tx: DbOrTx,
+    sessionId: string,
+    existingRow: ReturnType<AgentSessionMessageService['withParts']>,
+    decision: ApprovalDecision,
+    delivery: 'live' | 'undelivered'
+  ): boolean {
+    const existing = this.rowToEntity(existingRow)
+    const parts = (existing.data.parts ?? []).map((part): CherryMessagePart => {
+      if (
+        !isToolUIPart(part) ||
+        part.state !== 'output-error' ||
+        part.approval?.id !== decision.approvalId ||
+        part.approval.approved !== undefined
+      )
+        return part
+      return { ...part, errorText: undefined, state: 'approval-requested', approval: { id: decision.approvalId } }
+    })
+    const hasPendingApproval = parts.some(
+      (part) =>
+        isToolUIPart(part) &&
+        part.state === 'approval-requested' &&
+        part.approval.id === decision.approvalId &&
+        (delivery === 'live' || !NativeInteractionInputSchema.safeParse(part.input).success)
+    )
+    if (!hasPendingApproval) return false
+
+    const updatedAt = Date.now()
+    const nextParts = applyApprovalDecisions(parts, [decision])
+    tx.update(sessionMessagesTable)
+      .set({ updatedAt })
+      .where(and(eq(sessionMessagesTable.id, existing.id), eq(sessionMessagesTable.sessionId, sessionId)))
+      .run()
+    replaceAgentSessionMessagePartsTx(tx, {
+      sessionId,
+      messageId: existing.id,
+      body: MessagePartBody.fromParallel(nextParts, readAgentSessionMessagePartIdsTx(tx, existing.id), undefined, {
+        sessionId,
+        messageId: existing.id
+      }),
+      timestampMs: updatedAt
+    })
+    agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
+    agentSessionService.advanceLastActivityAtTx(tx, sessionId, updatedAt)
+    return true
+  }
+
+  private notifyToolApprovalChange(sessionId: string, messageId: string): void {
     agentSessionService.notifyReadModelChange([sessionId], 'projection')
     notifyDataApiDataChange([
       {
         endpoint: '/agent-sessions/:sessionId/messages',
         kind: 'projection',
         routeParams: { sessionId },
-        entityIds: [retired]
+        entityIds: [messageId]
       }
     ])
-    return true
+    agentSessionService.notifySessionUpdated(sessionId)
   }
 }
 

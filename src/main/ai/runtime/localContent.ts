@@ -1,52 +1,150 @@
-import { fileURLToPath } from 'node:url'
+import { stat } from 'node:fs/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { application } from '@application'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { t } from '@main/i18n'
-import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
+import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 
-import { withAgentContext } from './agentUserContent'
+import { appendAgentAttachmentPaths, withAgentContext } from './agentUserContent'
 import type { AgentRuntimeUserInput } from './types'
 
-type LocalContent = { type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string }
+export type LocalContent = { type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string }
+
+export type LocalPromptBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mimeType: string; data: string; uri?: string }
+  | { type: 'audio'; mimeType: string; data: string }
+
+export type LocalPromptCapabilities = {
+  images: boolean
+  audio: boolean
+}
 
 export async function localContent(input: AgentRuntimeUserInput, images: boolean): Promise<LocalContent[]> {
+  const blocks = await buildLocalPromptContent(input, { images, audio: false })
   const content: LocalContent[] = []
-  const message = withAgentContext(input.message, input.context)
-  for (const part of message.data.parts ?? []) {
-    if (part.type === 'data-knowledge-scope') continue
-    content.push(await localPartContent(part, images))
+  for (const block of blocks) {
+    if (block.type === 'text') {
+      content.push(block)
+    } else if (block.type === 'image') {
+      content.push({ type: 'image', mimeType: block.mimeType, data: block.data })
+    }
   }
   return content
 }
 
-export async function localPartContent(part: CherryMessagePart, images: boolean): Promise<LocalContent> {
-  if (part.type === 'text') return { type: 'text', text: part.text }
-  if (part.type !== 'file') throw new Error(`Unsupported local agent input: ${part.type}`)
-  if (part.mediaType.startsWith('image/')) {
-    if (!images) throw new Error(t('agent.session.attachment.image_unsupported'))
-    return { type: 'image', ...(await inlineFileContent(part)) }
+export async function buildLocalPromptContent(
+  input: AgentRuntimeUserInput,
+  capabilities: LocalPromptCapabilities
+): Promise<LocalPromptBlock[]> {
+  const message = withAgentContext(input.message, input.context)
+  const textParts: string[] = []
+  const mediaBlocks: Array<Exclude<LocalPromptBlock, { type: 'text' }>> = []
+  const attachments: Array<{ filename?: string; path: string }> = []
+
+  for (const part of message.data.parts ?? []) {
+    if (part.type === 'data-knowledge-scope') continue
+    if (part.type === 'text') {
+      textParts.push(part.text)
+      continue
+    }
+    if (part.type !== 'file') {
+      throw new Error(`Unsupported local agent input: ${part.type}`)
+    }
+
+    const rawPath = localFilePath(part)
+    const readablePath = rawPath ? await verifyLocalFile(rawPath) : undefined
+    const unavailable = () =>
+      new Error(t('agent.session.attachment.unavailable', { name: part.filename ?? part.mediaType }))
+    const kind = part.mediaType.startsWith('image/')
+      ? 'image'
+      : part.mediaType.startsWith('audio/')
+        ? 'audio'
+        : undefined
+
+    if (kind) {
+      const supported = kind === 'image' ? capabilities.images : capabilities.audio
+      if (supported) {
+        const inlined = await tryInlineFileContent(part)
+        if (inlined) {
+          if (kind === 'image') {
+            mediaBlocks.push({
+              type: 'image',
+              ...inlined,
+              ...(readablePath ? { uri: pathToFileURL(readablePath).href } : {})
+            })
+          } else {
+            mediaBlocks.push({ type: 'audio', ...inlined })
+          }
+          if (readablePath) {
+            attachments.push({ filename: part.filename, path: readablePath })
+          }
+          continue
+        }
+        // Un-inlinable local media (e.g. HEIC/TIFF/SVG) falls back to its local path when available.
+        if (readablePath) {
+          attachments.push({ filename: part.filename, path: readablePath })
+          continue
+        }
+        throw unavailable()
+      }
+
+      if (readablePath) {
+        attachments.push({ filename: part.filename, path: readablePath })
+        continue
+      }
+      if (rawPath) {
+        throw unavailable()
+      }
+      throw new Error(
+        kind === 'image'
+          ? t('agent.session.attachment.image_unsupported')
+          : t('agent.session.attachment.audio_unsupported')
+      )
+    }
+
+    if (!readablePath) {
+      throw unavailable()
+    }
+    attachments.push({ filename: part.filename, path: readablePath })
   }
-  const path = localFilePath(part)
-  if (!path) throw new Error('The attached file has no local path')
-  return { type: 'text', text: `Attached file: ${JSON.stringify(path)}` }
+
+  const combinedText = appendAgentAttachmentPaths(textParts.join('\n'), attachments)
+  const content: LocalPromptBlock[] = []
+  if (combinedText.length > 0 || (textParts.length > 0 && mediaBlocks.length === 0)) {
+    content.push({ type: 'text', text: combinedText })
+  }
+  content.push(...mediaBlocks)
+  return content
 }
 
-export async function inlineFileContent(part: FileUIPart) {
+async function verifyLocalFile(filePath: string): Promise<string | undefined> {
+  const metadata = await stat(filePath).catch(() => undefined)
+  return metadata?.isFile() ? filePath : undefined
+}
+
+async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType: string; data: string } | null> {
   const materialized = await materializeNativeFilePart(part)
   const parsed = materialized?.url ? parseDataUrl(materialized.url) : null
-  if (!parsed?.isBase64 || !parsed.data)
-    throw new Error(t('agent.session.attachment.unavailable', { name: part.filename ?? part.mediaType }))
+  if (!parsed?.isBase64 || !parsed.data) return null
   return { mimeType: parsed.mediaType ?? part.mediaType, data: parsed.data }
 }
 
 export function localFilePath(part: FileUIPart): string | undefined {
-  const fileEntryId = readCherryMeta(part)?.fileEntryId
-  return fileEntryId
-    ? application.get('FileManager').getPhysicalPath(fileEntryId)
-    : part.url.startsWith('file://')
-      ? fileURLToPath(part.url)
-      : undefined
+  const meta = readCherryMeta(part)
+  if (meta?.remoteAttachment && part.url.startsWith('file://')) {
+    return fileURLToPath(part.url)
+  }
+  if (meta?.fileEntryId) {
+    try {
+      const physicalPath = application.get('FileManager').getPhysicalPath(meta.fileEntryId)
+      return typeof physicalPath === 'string' && physicalPath.length > 0 ? physicalPath : undefined
+    } catch {
+      return undefined
+    }
+  }
+  return part.url.startsWith('file://') ? fileURLToPath(part.url) : undefined
 }

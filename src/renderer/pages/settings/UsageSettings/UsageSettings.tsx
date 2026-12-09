@@ -218,6 +218,7 @@ function UsageSettings() {
     exploreTotals,
     timelineLoading,
     overviewLoading,
+    exploreTimelineError,
     exploreTimelineLoading
   } = useUsageData({
     windowRange,
@@ -722,6 +723,7 @@ function UsageSettings() {
                 </UsageControlRow>
               </UsagePanelHeader>
               <UsageDistributionChart
+                sortLegendOnHover={groupBy === 'model' && rollup === 'daily'}
                 range={windowRange}
                 timelineBuckets={timelineBuckets}
                 exploreTimelineRows={exploreTimelineRows}
@@ -735,6 +737,7 @@ function UsageSettings() {
                 chartType={chartType}
                 topCount={topCount}
                 costCurrency={costCurrency}
+                exploreTimelineError={exploreTimelineError}
                 exploreTimelineLoading={exploreTimelineLoading}
                 dateFormatter={dateFormatter}
                 monthFormatter={monthFormatter}
