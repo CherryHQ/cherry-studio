@@ -1,5 +1,8 @@
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { withoutTrailingSlash } from '@shared/utils/api'
+import { getRawModelId } from '@shared/utils/model'
+import { matchesPreset } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 export type AihubmixChatFamily = 'anthropic' | 'gemini' | 'openai-responses' | 'openai-chat' | 'compat'
@@ -107,6 +110,20 @@ const GATEWAY_MODEL_ROUTERS: Partial<Record<string, (modelId: string) => Gateway
 
 /** Resolve a gateway's per-model wire route from data available in both main and renderer. */
 export function resolveGatewayChatRoute(provider: Provider, model: Model): GatewayModelRoute | undefined {
+  if (matchesPreset(provider, SystemProviderIds.perplexity)) {
+    const chat = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl
+    const responses = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]?.baseUrl
+    const officialHost = 'https://api.perplexity.ai'
+    if (
+      withoutTrailingSlash(chat?.trim() ?? '') === officialHost &&
+      withoutTrailingSlash(responses?.trim() ?? '') === `${officialHost}/v1` &&
+      /^[^/]+\/[^/]+$/.test(getRawModelId(model))
+    ) {
+      return { endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES, providerOptionsKey: 'openai' }
+    }
+    return chat ? { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, providerOptionsKey: 'perplexity' } : undefined
+  }
+
   const router =
     GATEWAY_MODEL_ROUTERS[provider.id] ??
     (provider.presetProviderId ? GATEWAY_MODEL_ROUTERS[provider.presetProviderId] : undefined)

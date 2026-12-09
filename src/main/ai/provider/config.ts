@@ -61,6 +61,7 @@ import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
 import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
 import { transformLmStudioRequestBody } from './lmstudio'
+import { normalizePerplexityResponsesResponse } from './perplexityResponses'
 import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
 import { transformZhipuRequestBody } from './zhipuWebSearch'
 
@@ -346,6 +347,18 @@ export async function resolveProviderAiSdkConfig(
           const response = await customFetch(input, { ...init, body: stripArkUnsupportedIncludes(init?.body) })
           return normalizeArkResponsesResponse(input, response)
         }
+        return config
+      })
+    },
+    {
+      match: (p, id) =>
+        id === 'openai' &&
+        endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES &&
+        matchesPreset(p, SystemProviderIds.perplexity),
+      build: withSelectedApiKey((ctx) => {
+        const config = buildGenericProviderConfig(ctx)
+        config.providerSettings.fetch = async (input: RequestInfo | URL, init?: RequestInit) =>
+          normalizePerplexityResponsesResponse(await customFetch(input, init))
         return config
       })
     },

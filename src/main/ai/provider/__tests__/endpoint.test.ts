@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { bundledCatalog } from '@cherrystudio/provider-registry/data'
 import { appProviderIds } from '@main/ai/types'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -671,6 +672,41 @@ describe('Poe effective routes', () => {
       expect(resolvedEndpoint.baseUrl).toBe(expectedBaseUrl)
     }
   )
+})
+
+describe('Perplexity model routing', () => {
+  const preset = bundledCatalog.providers.providers.find(({ id }) => id === 'perplexity')!
+  const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const responses = ENDPOINT_TYPE.OPENAI_RESPONSES
+
+  it.each([
+    ['discovered Sonar', { apiModelId: 'perplexity/sonar' }, undefined, responses],
+    ['another namespaced model', { id: 'perplexity::openai/gpt-5-mini' }, undefined, responses],
+    ['legacy Sonar', { apiModelId: 'sonar-pro' }, undefined, chat],
+    ['explicit chat pin', { apiModelId: 'perplexity/sonar', endpointTypes: [chat] }, undefined, chat],
+    ['custom chat host', { apiModelId: 'perplexity/sonar' }, 'https://api.perplexity.ai.proxy.test', chat]
+  ] as const)('resolves %s to the selected protocol and host', (_name, modelFields, customHost, expected) => {
+    const provider = makeProvider({
+      id: preset.id,
+      defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined,
+      endpointConfigs: customHost
+        ? { ...preset.endpointConfigs, [chat]: { ...preset.endpointConfigs?.[chat], baseUrl: customHost } }
+        : preset.endpointConfigs
+    })
+    const model = makeModel({
+      id: 'perplexity::local-name',
+      providerId: 'perplexity',
+      ...modelFields,
+      endpointTypes: 'endpointTypes' in modelFields ? [...modelFields.endpointTypes] : undefined
+    })
+    const route = resolveEffectiveEndpoint(provider, model)
+
+    expect(route).toMatchObject({
+      endpointType: expected,
+      baseUrl: expected === responses ? 'https://api.perplexity.ai/v1' : (customHost ?? 'https://api.perplexity.ai/')
+    })
+    expect(resolveAiSdkProviderId(provider, route.endpointType)).toBe(expected === responses ? 'openai' : 'perplexity')
+  })
 })
 
 describe('resolveEmbeddingEndpoint', () => {

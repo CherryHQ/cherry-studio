@@ -34,8 +34,6 @@ type Delivery =
   | { kind: 'factories'; names: string[] }
   /** Delivered as plain provider options (`getWebSearchParams`), no factory involved. */
   | { kind: 'provider-options' }
-  /** The model searches unconditionally; no request mutation needed. */
-  | { kind: 'implicit' }
   /** Gateway resolves to another row's factories via model/endpoint mapping. */
   | { kind: 'gateway-mapped' }
   /** Appended to the serialized request body by a custom `fetch` (openai adapter drops unknown tools). */
@@ -60,7 +58,7 @@ const DELIVERY: Record<string, Partial<Record<string, Delivery>>> = {
   openai: { 'web-search': factories('openai', 'openai-chat') },
   grok: { 'web-search': factories('xai-responses') },
   openrouter: { 'web-search': factories('openrouter'), 'url-context': factories('openrouter') },
-  perplexity: { 'web-search': { kind: 'implicit' } },
+  perplexity: { 'web-search': factories('openai') },
   // Responses-endpoint models only; the openai extension's factory emits the bare tool shape.
   doubao: { 'web-search': factories('openai') },
   deepseek: { 'web-search': factories('openai') },
