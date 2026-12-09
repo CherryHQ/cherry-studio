@@ -326,7 +326,7 @@ export function useAgentMessageListProviderValue({
   // Pi Durable/Claude Code reply never offers Delete in single or bulk flows.
   // When historyActions is absent (tests without Main data) fall back to the
   // role check; when present, require an explicit null.
-  const canDeleteAgentMessage = useCallback<MessageListActions['canDeleteMessage']>(
+  const canDeleteAgentMessage = useCallback<NonNullable<MessageListActions['canDeleteMessage']>>(
     (message) => {
       if (!canDeleteMessageByRole(message)) return false
       if (!historyActions) return true

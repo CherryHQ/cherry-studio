@@ -791,6 +791,11 @@ export class AgentSessionMessageService {
    * A native binding only blocks deletion while its context is still live. After a
    * detached archive is marked reclaimable the native thread is gone, so the product
    * row can be removed and stays out of the replacement's next reference prompt.
+   *
+   * Once a replacement has delivered its reference handoff the admitted history is
+   * already inside the live native thread, so removing the product row no longer
+   * repairs the native context. Keep the lock in that case and route recovery
+   * through fork-from-before.
    */
   private isContextBoundTx(tx: DbOrTx, contextId: string): boolean {
     const row = tx
@@ -800,6 +805,22 @@ export class AgentSessionMessageService {
       .get()
     if (!row) return false
     return row.status !== 'reclaimable'
+  }
+
+  private hasDeliveredReferenceTx(tx: DbOrTx, sessionId: string): boolean {
+    const row = tx
+      .select({ id: agentSessionContextTable.id })
+      .from(agentSessionContextTable)
+      .where(
+        and(
+          eq(agentSessionContextTable.sessionId, sessionId),
+          ne(agentSessionContextTable.status, 'reclaimable'),
+          eq(agentSessionContextTable.handoffStatus, 'delivered')
+        )
+      )
+      .limit(1)
+      .get()
+    return Boolean(row)
   }
 
   private boundContextStatusesTx(tx: DbOrTx, contextIds: readonly string[]): Map<string, string | undefined> {
@@ -884,18 +905,18 @@ export class AgentSessionMessageService {
       ...[...parents.values()].map((row) => row.inputContextId)
     ].filter((id): id is string => Boolean(id))
     const statuses = this.boundContextStatusesTx(db, contextIds)
+    // The write guard checks delivery anchors across sessions (the request row
+    // lives under the receiver session). Mirror it here so the history read
+    // never advertises Delete for a sender row Main would reject while the
+    // cross-session delivery is pending.
     const pendingAnchors = new Set<string>()
     const pending = db
       .select({ anchor: sql<string | null>`json_extract(${sessionMessagesTable.data}, '$.deliveryReplyAnchor')` })
       .from(sessionMessagesTable)
-      .where(
-        and(
-          eq(sessionMessagesTable.sessionId, sessionId),
-          inArray(sessionMessagesTable.deliveryStatus, [...AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES])
-        )
-      )
+      .where(inArray(sessionMessagesTable.deliveryStatus, [...AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES]))
       .all()
     for (const row of pending) if (row.anchor) pendingAnchors.add(row.anchor)
+    const replacementAdmitted = this.hasDeliveredReferenceTx(db, sessionId)
     for (const id of uniqueIds) {
       const row = rows.get(id)
       if (!row) {
@@ -921,6 +942,10 @@ export class AgentSessionMessageService {
         result.set(id, 'native_input_binding')
         continue
       }
+      if (row.inputContextId && statuses.get(row.inputContextId) === 'reclaimable' && replacementAdmitted) {
+        result.set(id, 'native_input_binding')
+        continue
+      }
       if (pendingAnchors.has(id)) {
         result.set(id, 'native_input_binding')
         continue
@@ -936,6 +961,10 @@ export class AgentSessionMessageService {
           statuses.get(parent.inputContextId) !== undefined &&
           statuses.get(parent.inputContextId) !== 'reclaimable'
         ) {
+          result.set(id, 'native_input_binding')
+          continue
+        }
+        if (parent?.inputContextId && statuses.get(parent.inputContextId) === 'reclaimable' && replacementAdmitted) {
           result.set(id, 'native_input_binding')
           continue
         }
@@ -2973,6 +3002,20 @@ export class AgentSessionMessageService {
     if ((existing?.inputContextId && this.isContextBoundTx(tx, existing.inputContextId)) || ownsPendingReply) {
       throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
     }
+    // A reclaimable binding no longer blocks deletion unless a replacement has
+    // already delivered its reference handoff: the admitted history is inside
+    // the live native thread, so deleting the product row would leave the
+    // flagged content in place for the next native turn.
+    if (existing?.inputContextId && !this.isContextBoundTx(tx, existing.inputContextId)) {
+      const statusRow = tx
+        .select({ status: agentSessionContextTable.status })
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.id, existing.inputContextId))
+        .get()
+      if (statusRow?.status === 'reclaimable' && this.hasDeliveredReferenceTx(tx, sessionId)) {
+        throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      }
+    }
     // Agent recovery (#20174): deleting a settled assistant reply while its
     // preceding input is still natively bound leaves the native thread intact.
     // A warm send reuses the native follow-up handle and a cold send resumes
@@ -2992,6 +3035,16 @@ export class AgentSessionMessageService {
       const parentBound = parent?.inputContextId ? this.isContextBoundTx(tx, parent.inputContextId) : false
       if (parentBound || parent?.nativeSessionId) {
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      }
+      if (parent?.inputContextId && !parentBound) {
+        const parentStatus = tx
+          .select({ status: agentSessionContextTable.status })
+          .from(agentSessionContextTable)
+          .where(eq(agentSessionContextTable.id, parent.inputContextId))
+          .get()
+        if (parentStatus?.status === 'reclaimable' && this.hasDeliveredReferenceTx(tx, sessionId)) {
+          throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+        }
       }
     }
     this.invalidateForkPrefixTx(tx, sessionId, messageId)
