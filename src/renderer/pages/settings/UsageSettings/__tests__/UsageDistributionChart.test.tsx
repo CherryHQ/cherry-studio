@@ -11,10 +11,11 @@ import { EMPTY_STATS_METRICS } from '../usageAnalytics'
 import { UsageDistributionChart, type UsageChartPointSelection } from '../UsageDistributionChart'
 
 const chartSpy = vi.hoisted(() => vi.fn())
+const translatedEmptyLabel = 'Localized pie empty label'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string) => (key === 'common.chart.no_categories_selected' ? translatedEmptyLabel : key),
     i18n: { resolvedLanguage: 'en-US' }
   })
 }))
@@ -105,6 +106,35 @@ const dateFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'n
 const monthFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' })
 
 describe('UsageDistributionChart', () => {
+  it.each(['total', 'daily'] as const)('passes the current empty label to the %s pie chart', async (rollup) => {
+    const rows = [timelineRow('2026-03-01', 'provider-a', 10)]
+
+    render(
+      <UsageDistributionChart
+        range={range}
+        timelineBuckets={rows}
+        exploreTimelineRows={rows}
+        exploreBuckets={[]}
+        exploreOther={{ ...EMPTY_STATS_METRICS, totalTokens: 10 }}
+        exploreTotals={EMPTY_STATS_METRICS}
+        exploreStatsLoading={false}
+        exploreTimelineLoading={false}
+        rollup={rollup}
+        chartMetric="tokens"
+        chartType="pie"
+        topCount={10}
+        dateFormatter={dateFormatter}
+        monthFormatter={monthFormatter}
+        getBucketLabel={(bucket) => bucket.providerId ?? 'unknown'}
+      />
+    )
+
+    await screen.findByTestId('timeline-index')
+    expect(chartSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'pie', emptyLabel: translatedEmptyLabel })
+    )
+  })
+
   it('keeps legend names distinct when a suffixed name already exists', async () => {
     const rows = [
       timelineRow('2026-03-01', 'provider-a', 300),

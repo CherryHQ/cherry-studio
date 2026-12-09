@@ -1481,6 +1481,7 @@
   "common.back": "뒤로",
   "common.browse": "찾아보기",
   "common.cancel": "취소",
+  "common.chart.no_categories_selected": "선택된 카테고리 없음",
   "common.chat": "채팅",
   "common.clear": "지우기",
   "common.close": "닫기",

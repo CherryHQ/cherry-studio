@@ -53,6 +53,7 @@ type Cell = string | number | null
  * so no model-written object reaches json-render's `$`-expression resolution.
  */
 type RenderProps = { [K in GenUiComponentName]: GenUiProps<K> } & {
+  Chart: { emptyLabel?: string }
   Tabs: { labels: string[] }
   Table: Omit<GenUiProps<'Table'>, 'rows'> & { cells: Cell[][] }
 }
@@ -66,7 +67,7 @@ const catalog = defineCatalog(schema, {
 })
 
 /** Converts a protocol view into the json-render spec the desktop registry renders. */
-export function toRenderSpec(view: GenUiView): Spec {
+export function toRenderSpec(view: GenUiView, chartEmptyLabel?: string): Spec {
   const elements: Spec['elements'] = {}
   for (const element of Object.values(view.elements)) {
     let props: Record<string, unknown> = element.props
@@ -79,6 +80,8 @@ export function toRenderSpec(view: GenUiView): Spec {
     } else if (element.type === 'Table') {
       const { rows, ...rest } = element.props
       props = { ...rest, cells: rows.map((row) => rest.columns.map((column) => row[column.key] ?? null)) }
+    } else if (element.type === 'Chart') {
+      props = { ...element.props, emptyLabel: chartEmptyLabel }
     }
     elements[element.id] = { type: element.type, props, children: element.children }
   }
@@ -330,6 +333,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
               ariaLabel={ariaLabel}
               className={className}
               data={props.categories.map((name, index) => ({ name, value: props.series[0]?.values[index] ?? 0 }))}
+              emptyLabel={props.emptyLabel}
             />
           )
       } else {

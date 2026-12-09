@@ -20,6 +20,8 @@ export interface GenUiRendererProps {
   onValuesChange?: (values: Record<string, unknown>) => void
   /** Shown until some element can render. */
   fallback?: ReactNode
+  /** Replaces the default English label when all pie chart legend categories are deselected. */
+  chartEmptyLabel?: string
   className?: string
 }
 
@@ -31,10 +33,11 @@ export function GenUiRenderer({
   initialValues,
   onValuesChange,
   fallback = null,
+  chartEmptyLabel,
   className
 }: GenUiRendererProps) {
   const view = useMemo(() => buildGenUiView(input), [input])
-  const spec = useMemo(() => view && toRenderSpec(view), [view])
+  const spec = useMemo(() => view && toRenderSpec(view, chartEmptyLabel), [view, chartEmptyLabel])
 
   // A Map keeps model-chosen field names such as "constructor" from reading inherited properties.
   const [values, setValues] = useState(() => new Map(Object.entries(initialValues ?? {})))

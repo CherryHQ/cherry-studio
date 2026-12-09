@@ -1,14 +1,18 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessagePartsScopeProvider } from '../../../blocks/MessagePartsContext'
 import MessageTools from '../../MessageTools'
 import { buildToolResponseFromPart } from '../../toolResponse'
+
+const chartSpy = vi.hoisted(() => vi.fn<(props: { type: string; emptyLabel?: string }) => null>().mockReturnValue(null))
+vi.mock('@cherrystudio/ui/components/composites/chart', () => ({ Chart: chartSpy }))
 
 const list = vi.hoisted(() => ({
   sendMessage: undefined as ((text: string) => Promise<boolean>) | undefined,
@@ -53,6 +57,29 @@ beforeEach(async () => {
 })
 
 describe('render_ui in a message', () => {
+  it('passes the current language to the inline pie and leaves the default available to standalone renderers', async () => {
+    const input = {
+      elements: [
+        {
+          id: 'pie',
+          type: 'Chart',
+          props: { type: 'pie', categories: ['Food'], series: [{ name: 'Spending', values: [3] }] }
+        }
+      ]
+    }
+    const view = render(<GenUiRenderer input={input} interactive={false} onSend={vi.fn()} />)
+    expect(chartSpy.mock.lastCall?.[0]).toMatchObject({ type: 'pie' })
+    expect(chartSpy.mock.lastCall?.[0].emptyLabel).toBeUndefined()
+
+    view.rerender(<MessageTools toolResponse={genUiCall({ arguments: input })} />)
+    expect(chartSpy.mock.lastCall?.[0]).toMatchObject({ type: 'pie', emptyLabel: 'No categories selected' })
+
+    await act(async () => {
+      await i18n.changeLanguage('zh-CN')
+    })
+    expect(chartSpy.mock.lastCall?.[0]).toMatchObject({ type: 'pie', emptyLabel: '未选择任何分类' })
+  })
+
   // Catches a Button that never reaches the conversation, or sends the template unfilled.
   it('sends the filled Button message as the next user message', async () => {
     const user = userEvent.setup()

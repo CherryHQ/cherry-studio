@@ -1481,6 +1481,7 @@
   "common.back": "返回",
   "common.browse": "浏览",
   "common.cancel": "取消",
+  "common.chart.no_categories_selected": "未选择任何分类",
   "common.chat": "聊天",
   "common.clear": "清除",
   "common.close": "关闭",
