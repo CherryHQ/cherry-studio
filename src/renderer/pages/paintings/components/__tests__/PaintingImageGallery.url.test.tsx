@@ -45,11 +45,22 @@ it('imports a result URL, resolves its local path and materializes a real refere
     return <PaintingImageAddButton />
   }
   render(<Harness />)
+  fireEvent.click(screen.getByRole('button', { name: 'Add image' }))
   fireEvent.click(screen.getByRole('button', { name: 'Add from URL' }))
-  fireEvent.change(screen.getByRole('textbox', { name: 'Add from URL' }), {
+  const urlInput = screen.getByRole('textbox', { name: 'Add from URL' })
+  const add = screen.getByRole('button', { name: 'Add' })
+  fireEvent.change(urlInput, { target: { value: 'https://' } })
+  fireEvent.click(add)
+  expect(screen.getByRole('alert')).toHaveTextContent('Invalid image URL')
+  expect(urlInput).toHaveAccessibleDescription('Invalid image URL')
+  expect(urlInput).toHaveFocus()
+  expect(createInternalEntry).not.toHaveBeenCalled()
+
+  fireEvent.change(urlInput, {
     target: { value: 'https://example.com/result.png' }
   })
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+  expect(screen.getByRole('alert')).toBeEmptyDOMElement()
+  fireEvent.click(add)
   await waitFor(() => expect(runtime.files).toHaveLength(1))
   expect(createInternalEntry).toHaveBeenNthCalledWith(1, {
     source: 'url',
