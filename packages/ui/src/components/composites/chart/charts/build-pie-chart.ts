@@ -9,6 +9,17 @@ import { toOptionObject } from './build-cartesian-option'
 
 registerEchartsModules([EchartsPieChart, LegendComponent, TimelineComponent, TooltipComponent])
 
+// A long category name wraps within the legend item width; without a line cap the
+// wrapped block grows tall enough to cover pie sectors (#27054). Two lines at the
+// 12px legend font hold roughly 42 worst-case glyphs in the 240px item width, so
+// longer names are cut with an explicit ellipsis (the ECharts legend ignores
+// lineOverflow) and the legend tooltip carries the full name on hover.
+const LEGEND_NAME_MAX_CHARS = 41
+
+function formatLegendName(name: string): string {
+  return name.length > LEGEND_NAME_MAX_CHARS ? `${name.slice(0, LEGEND_NAME_MAX_CHARS)}…` : name
+}
+
 function buildSeries(data: PieChartDatum[], hasTimeline: boolean, theme: ChartTheme) {
   return {
     id: 'distribution',
@@ -107,10 +118,11 @@ export function buildPieChart(
       itemGap: 16,
       // Keep the scrolled legend in lockstep with the synchronous page indicator update (#27055).
       animationDurationUpdate: 0,
-      formatter: legend?.formatter,
+      formatter: legend?.formatter ?? formatLegendName,
       // Long category names wrap instead of being clipped when the scroll
       // legend paginates (#26923, #26900).
-      textStyle: { color: theme.mutedForeground, width: 240, overflow: 'break' },
+      textStyle: { color: theme.mutedForeground, width: 240, height: 32, overflow: 'break' },
+      tooltip: { show: true },
       pageIconColor: theme.mutedForeground,
       pageIconInactiveColor: theme.border,
       pageTextStyle: { color: theme.foregroundTertiary }
