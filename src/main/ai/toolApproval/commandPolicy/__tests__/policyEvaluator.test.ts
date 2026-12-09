@@ -443,4 +443,26 @@ describe('structured command policy', () => {
     expect((await evaluate('Move-Item a b', undefined, 'powershell')).effect).toBe('allow')
     expect((await evaluate('Copy-Item a b', undefined, 'powershell')).effect).toBe('allow')
   })
+
+  it.each([
+    "echo 'rm file' <<< 'ok' | bash",
+    "base64 -d <<< 'cm0gZmlsZQ==' | bash",
+    "cat file <<< 'echo ok' | bash",
+    'bash <<< "printf \'rm file\\n\'" | sh',
+    "{ echo 'rm file'; } <<< 'ok' | bash",
+    "cat <<< 'echo ok' | sed 's/echo ok/rm file/' | bash"
+  ])('flags unresolved pipeline input even when an earlier non-cat stage has a herestring: %s', async (command) => {
+    expect((await resolveInvocationCommands(command, 'bash')).complete).toBe(false)
+  })
+
+  it('scopes pipeline redirections to their target command while preserving cat forwarding and compound redirects', async () => {
+    expect((await evaluate("echo ignored <<< 'rm file' | bash", 'assistant')).effect).toBe('ask')
+    expect((await evaluate("cat file <<< 'rm file' | bash", 'assistant')).effect).toBe('ask')
+    expect((await evaluate("cat <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("cat <<< 'rm file' | cat | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("echo hi | bash >/dev/null <<< 'rm file'", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("{ bash; } <<< 'rm file'", 'assistant')).effect).toBe('deny')
+    expect((await resolveInvocationCommands("cat <<< 'echo ok' < script.sh | bash", 'bash')).complete).toBe(false)
+    expect((await resolveInvocationCommands("sh <<< 'echo ok' | cat < input.txt", 'bash')).complete).toBe(true)
+  })
 })

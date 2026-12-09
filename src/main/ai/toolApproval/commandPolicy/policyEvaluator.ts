@@ -22,7 +22,8 @@ import {
   discardsGitWorktree,
   executedCommandWords,
   findHeredocConsumer,
-  interpretCommand
+  interpretCommand,
+  redirectionTargetsCommand
 } from './commandSemantics'
 import { commandPolicySchema, type CommandPolicyRule, type CommandSelector } from './policySchema'
 
@@ -184,7 +185,9 @@ function appendSource(
       commands.push(...appendSource(analysis, heredoc.body, consumer.inline.language, depth + 1, heredoc.range))
   }
   for (const command of shells) {
-    const pipelineRedirects = parsed.redirections.filter(({ pipeline }) => pipeline === command.node.pipeline)
+    const pipelineRedirects = parsed.redirections.filter((redirect) =>
+      redirectionTargetsCommand(parsed, redirect, command.node)
+    )
     let hasUnresolvedInput = false
     for (const redirect of pipelineRedirects) {
       if (redirect.operator === '<<<') {

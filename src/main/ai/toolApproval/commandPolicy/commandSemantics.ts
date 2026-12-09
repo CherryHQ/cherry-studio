@@ -1,4 +1,10 @@
-import type { CommandAnalysis, CommandHeredoc, CommandWord, ExecutableCommand } from './commandParser'
+import type {
+  CommandAnalysis,
+  CommandHeredoc,
+  CommandRedirection,
+  CommandWord,
+  ExecutableCommand
+} from './commandParser'
 
 export interface CommandSemantics {
   node: ExecutableCommand
@@ -637,7 +643,10 @@ export function discardsGitWorktree(command: CommandSemantics): boolean {
 }
 
 /** Follow only a known byte-preserving cat stage; other programs do not prove where the body goes. */
-export function findHeredocConsumer(analysis: CommandAnalysis, heredoc: CommandHeredoc): CommandSemantics | undefined {
+export function findHeredocConsumer(
+  analysis: CommandAnalysis,
+  heredoc: Pick<CommandHeredoc, 'owner' | 'pipeline' | 'range'>
+): CommandSemantics | undefined {
   const pipeline = analysis.commands.filter((node) => node.pipeline === heredoc.pipeline)
   let index = pipeline.findIndex(
     (node) => node.range.start === heredoc.owner && node.range.source === heredoc.range.source
@@ -651,4 +660,18 @@ export function findHeredocConsumer(analysis: CommandAnalysis, heredoc: CommandH
     if (index === pipeline.length) return command
   }
   return undefined
+}
+
+/** Whether `redirect` applies to `target` directly, via an enclosing compound node, or through byte-preserving `cat` stages. */
+export function redirectionTargetsCommand(
+  analysis: CommandAnalysis,
+  redirect: CommandRedirection,
+  target: ExecutableCommand
+): boolean {
+  if (redirect.pipeline !== target.pipeline || redirect.range.source !== target.range.source) return false
+  if (redirect.owner !== undefined) return findHeredocConsumer(analysis, redirect)?.node === target
+  if (redirect.ownerRange) {
+    return target.range.start >= redirect.ownerRange.start && target.range.end <= redirect.ownerRange.end
+  }
+  return true
 }

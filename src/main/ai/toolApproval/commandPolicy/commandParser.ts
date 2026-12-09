@@ -34,6 +34,8 @@ export interface CommandRedirection {
   target?: CommandWord
   operator: string
   pipeline: string
+  owner?: number
+  ownerRange?: CommandRange
 }
 export interface CommandHeredoc {
   owner?: number
@@ -297,6 +299,18 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
       if (node.type === 'file_redirect' || node.type === 'redirection' || node.type === 'herestring_redirect') {
         const owner = node.parent?.childForFieldName('body')
         const redirectPipeline = owner?.type === 'pipeline' ? `${source}:${owner.startIndex}` : pipeline
+        let ownerNode =
+          node.parent?.type === 'redirected_statement'
+            ? owner
+            : node.parent?.type === 'command'
+              ? node.parent
+              : node.parent?.type === 'command_elements' && node.parent.parent?.type === 'command'
+                ? node.parent.parent
+                : null
+        while (ownerNode?.type === 'pipeline' || ownerNode?.type === 'redirected_statement') {
+          ownerNode =
+            ownerNode.type === 'pipeline' ? (children(ownerNode).at(-1) ?? null) : ownerNode.childForFieldName('body')
+        }
         const destination = node.childForFieldName('destination') ?? children(node).at(-1)
         const rawOperator =
           node.children.filter((child): child is Node => child !== null).find((child) => !child.isNamed)?.text ??
@@ -316,6 +330,8 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
           range: splitPrefix ? { start: splitPrefix.startIndex, end: node.endIndex, source } : range(node),
           operator,
           pipeline: redirectPipeline,
+          ...(ownerNode?.type === 'command' ? { owner: ownerNode.startIndex } : {}),
+          ...(ownerNode ? { ownerRange: range(ownerNode) } : {}),
           ...(destination ? { target: decodeWord(destination, dialect, source) } : {})
         })
       }
