@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/process/2026-12-09-minor-release-line-backport-workflow.md
+2026-12-09-minor-release-line-backport-workflow.md: 0eefce9975e1b779dc8b3f3c7bd594d6a376a41e
+2026-12-09-minor-release-line-backport-workflow.zh.md: b9209a625fca41eeb7b5dc4b2870d9cef4d024be
