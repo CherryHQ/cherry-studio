@@ -106,7 +106,8 @@ import {
   createRetryableWrap,
   readRetryPolicy,
   recoverableModelTransportFailure,
-  resolveModelRetryPolicy
+  resolveModelRetryPolicy,
+  runSingleStepText
 } from './runtime/aiSdk'
 import { skillService } from './skills/SkillService'
 import type { AiStreamSource } from './streamManager'
@@ -1090,7 +1091,6 @@ export class AiService extends BaseService {
     // Model messages go directly to generation, not the UI-message context scanner.
     const { messages, ...parameterRequest } = request
 
-    const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const {
       sdkConfig,
       endpointType,
@@ -1105,7 +1105,7 @@ export class AiService extends BaseService {
       assistant,
       hookParts,
       nativeFileSupport
-    } = await this.buildAgentParamsFor(parameterRequest, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
+    } = await this.buildAgentParamsFor(parameterRequest, signal, extraFeatures)
     const usageContext = createCaptureContext({
       provider,
       model,
@@ -1115,12 +1115,6 @@ export class AiService extends BaseService {
       messageRef: null
     })
     const usagePlugin = createAiUsagePlugin(usageContext)
-    repairUsagePlugins.current = [usagePlugin]
-    let activeRepairToolCall = options.repairToolCall
-    const repairToolCall = options.repairToolCall
-      ? (repairOptions: Parameters<NonNullable<typeof options.repairToolCall>>[0]) =>
-          activeRepairToolCall!(repairOptions)
-      : undefined
 
     // An explicit per-request `maxRetries: 0` disables retry for this request.
     let wrapModel = request.contextOwner === 'caller' ? createCallerRetryWrap(request) : undefined
@@ -1172,13 +1166,7 @@ export class AiService extends BaseService {
                 messageRef: usageContext().messageRef
               })
             )
-        }),
-        onFallbackActivated: (fallback) => {
-          activeRepairToolCall = fallback.repairToolCall ?? options.repairToolCall
-        },
-        onPrimaryActivated: () => {
-          activeRepairToolCall = options.repairToolCall
-        }
+        })
       })
     }
 
@@ -1190,31 +1178,30 @@ export class AiService extends BaseService {
       })
     }
 
-    // Same media gating as the streaming path — `agent.generate` hands `ModelMessage[]` to the
+    // Same media gating as the streaming path — `runSingleStepText` hands `ModelMessage[]` to the
     // SDK as-is, so without these the structured tool-result media the converter produces would
     // be JSON/base64-encoded or rejected on OpenAI/Ollama, diverging from `stream`.
     const mediaCapabilities = resolveMediaCapabilities(model)
-    const agent = new Agent({
-      contextOwner: request.contextOwner,
-      providerId: sdkConfig.providerId,
-      providerSettings: sdkConfig.providerSettings,
-      modelId: sdkConfig.modelId,
-      plugins: [...plugins, usagePlugin],
-      wrapModel,
-      tools,
-      system,
-      options: wrapModel ? { ...options, maxRetries: sdkMaxRetries, repairToolCall } : options,
-      hookParts: [this.analyticsHookPart(model, request.tokenUsageSource ?? 'chat'), ...hookParts],
-      mediaCapabilities,
-      toolResultMediaCapabilities: resolveToolResultMediaCapabilities(
-        mediaCapabilities,
-        resolveModelTokenDialect(provider, model)
-      )
-    })
 
     // prompt and messages are mutually exclusive in AI SDK; preserve that.
     return this.withRuntimeActivity('ai:generate-text', () =>
-      agent.generate(
+      runSingleStepText(
+        {
+          providerId: sdkConfig.providerId,
+          providerSettings: sdkConfig.providerSettings,
+          modelId: sdkConfig.modelId,
+          plugins: [...plugins, usagePlugin],
+          wrapModel,
+          tools,
+          system,
+          options: wrapModel ? { ...options, maxRetries: sdkMaxRetries } : options,
+          hookParts: [this.analyticsHookPart(model, request.tokenUsageSource ?? 'chat'), ...hookParts],
+          mediaCapabilities,
+          toolResultMediaCapabilities: resolveToolResultMediaCapabilities(
+            mediaCapabilities,
+            resolveModelTokenDialect(provider, model)
+          )
+        },
         request.prompt ? { prompt: request.prompt } : { messages: messages ?? [] },
         signal,
         mode === 'stream' && model.supportsStreaming === false ? 'generate' : mode,

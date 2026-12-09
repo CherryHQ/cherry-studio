@@ -11,13 +11,6 @@ import { createToolCallLimitStopCondition } from '../toolLoopTermination'
 import type { AgentLoopParams } from '../types'
 
 const mockCreateAgent = vi.fn()
-const TEST_USAGE = {
-  inputTokens: 1,
-  outputTokens: 2,
-  totalTokens: 3,
-  inputTokenDetails: {},
-  outputTokenDetails: {}
-}
 
 vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
   ...(await importOriginal<typeof AiCore>()),
@@ -85,163 +78,29 @@ describe('Agent', () => {
     await expect(reader.read()).resolves.toEqual({ value: undefined, done: true })
   })
 
-  it.each(['generate', 'stream'] as const)(
-    'classifies provider rejections and internal defects at the %s boundary',
-    async (mode) => {
-      for (const [error, reportable] of [
-        [
-          new APICallError({
-            message: 'Unauthorized',
-            url: 'https://provider.invalid',
-            requestBodyValues: { prompt: 'private prompt' },
-            statusCode: 401
-          }),
-          false
-        ],
-        [new TypeError('Cannot read network state'), true]
-      ] as const) {
-        mockMainLoggerService.error.mockClear()
-        mockCreateAgent.mockResolvedValue({ [mode]: vi.fn().mockRejectedValue(error) })
-        const agent = await makeAgent()
-        const result =
-          mode === 'generate'
-            ? agent.generate({ prompt: 'hello' })
-            : agent.stream([], new AbortController().signal).getReader().read()
-        await expect(result).rejects.toBe(error)
-        const entries = mockMainLoggerService.error.mock.calls.map(([, entry]) => entry)
-        const reports = entries.map((entry) => getSentryLogContext({ ...entry, level: 'error' })).filter(Boolean)
-        expect(reports).toHaveLength(reportable ? 1 : 0)
-        expect(error).toHaveProperty('reportingHandled', true)
-        expect(JSON.stringify(entries)).not.toContain('private prompt')
-      }
+  it('classifies provider rejections and internal defects at the stream boundary', async () => {
+    for (const [error, reportable] of [
+      [
+        new APICallError({
+          message: 'Unauthorized',
+          url: 'https://provider.invalid',
+          requestBodyValues: { prompt: 'private prompt' },
+          statusCode: 401
+        }),
+        false
+      ],
+      [new TypeError('Cannot read network state'), true]
+    ] as const) {
+      mockMainLoggerService.error.mockClear()
+      mockCreateAgent.mockResolvedValue({ stream: vi.fn().mockRejectedValue(error) })
+      const agent = await makeAgent()
+      await expect(agent.stream([], new AbortController().signal).getReader().read()).rejects.toBe(error)
+      const entries = mockMainLoggerService.error.mock.calls.map(([, entry]) => entry)
+      const reports = entries.map((entry) => getSentryLogContext({ ...entry, level: 'error' })).filter(Boolean)
+      expect(reports).toHaveLength(reportable ? 1 : 0)
+      expect(error).toHaveProperty('reportingHandled', true)
+      expect(JSON.stringify(entries)).not.toContain('private prompt')
     }
-  )
-
-  describe('generate', () => {
-    it('routes a trusted terminal tool failure through onError without calling onFinish', async () => {
-      const output = markTrustedLocalToolTerminalFailure({
-        error: 'terminal failure',
-        retryable: false,
-        terminal: true,
-        userMessage: 'Fix the configuration.',
-        i18nKey: 'web_search_provider_unavailable'
-      })
-      mockCreateAgent.mockResolvedValue({
-        generate: vi.fn().mockResolvedValue({
-          text: '',
-          usage: TEST_USAGE,
-          steps: [
-            {
-              toolResults: [{ type: 'tool-result', toolCallId: 'tool-1', toolName: 'local_lookup', output }]
-            }
-          ]
-        })
-      })
-
-      const calls: string[] = []
-      const onFinish = vi.fn(() => void calls.push('finish'))
-      const onError = vi.fn(() => {
-        calls.push('error')
-        return 'abort' as const
-      })
-      const agent = await makeAgent({ hookParts: [{ onFinish, onError }] })
-
-      await expect(agent.generate({ prompt: 'hello' })).rejects.toMatchObject({
-        name: 'ToolLoopTerminalError',
-        message: 'Fix the configuration.',
-        i18nKey: 'web_search_provider_unavailable'
-      })
-      expect(onFinish).not.toHaveBeenCalled()
-      expect(onError).toHaveBeenCalledOnce()
-      expect(calls).toEqual(['error'])
-    })
-
-    it('routes an actually-triggered cap through onError without calling onFinish', async () => {
-      const steps = [
-        { toolResults: [] },
-        { toolResults: [{ type: 'tool-result', toolCallId: 'tool-2', toolName: 'local_lookup', output: [] }] }
-      ]
-      const stopWhen = createToolCallLimitStopCondition(2)
-      await stopWhen({ steps: steps as never })
-      mockCreateAgent.mockResolvedValue({
-        generate: vi.fn().mockResolvedValue({ text: '', usage: TEST_USAGE, steps })
-      })
-
-      const calls: string[] = []
-      const onFinish = vi.fn(() => void calls.push('finish'))
-      const onError = vi.fn(() => {
-        calls.push('error')
-        return 'abort' as const
-      })
-      const agent = await makeAgent({ options: { stopWhen }, hookParts: [{ onFinish, onError }] })
-
-      await expect(agent.generate({ prompt: 'hello' })).rejects.toMatchObject({
-        name: 'ToolLoopTerminalError',
-        i18nKey: 'tool_call_limit_reached'
-      })
-      expect(onFinish).not.toHaveBeenCalled()
-      expect(onError).toHaveBeenCalledOnce()
-      expect(calls).toEqual(['error'])
-    })
-
-    it('calls only onFinish when generation completes without a terminal outcome', async () => {
-      const stopWhen = createToolCallLimitStopCondition(2)
-      const steps = [{ toolResults: [] }]
-      await expect(stopWhen({ steps: steps as never })).resolves.toBe(false)
-      mockCreateAgent.mockResolvedValue({
-        generate: vi.fn().mockResolvedValue({
-          text: 'done',
-          usage: TEST_USAGE,
-          steps,
-          finishReason: 'stop',
-          rawFinishReason: 'end_turn'
-        })
-      })
-
-      const calls: string[] = []
-      const onFinish = vi.fn(() => void calls.push('finish'))
-      const onError = vi.fn(() => {
-        calls.push('error')
-        return 'abort' as const
-      })
-      const agent = await makeAgent({ options: { stopWhen }, hookParts: [{ onFinish, onError }] })
-
-      await expect(agent.generate({ prompt: 'hello' })).resolves.toEqual({
-        text: 'done',
-        usage: TEST_USAGE,
-        finishReason: 'stop',
-        rawFinishReason: 'end_turn'
-      })
-      expect(onFinish).toHaveBeenCalledOnce()
-      expect(onError).not.toHaveBeenCalled()
-      expect(calls).toEqual(['finish'])
-    })
-
-    it('routes a clean cancellation through onAbort even when generation resolves during the abort', async () => {
-      const abortError = Object.assign(new Error('cancelled'), { name: 'AbortError' })
-      const controller = new AbortController()
-      mockCreateAgent.mockResolvedValue({
-        generate: vi.fn().mockImplementation(async () => {
-          controller.abort(abortError)
-          return { text: 'ignored', usage: TEST_USAGE, steps: [] }
-        })
-      })
-
-      const calls: string[] = []
-      const onAbort = vi.fn(() => void calls.push('abort'))
-      const onFinish = vi.fn(() => void calls.push('finish'))
-      const onError = vi.fn(() => {
-        calls.push('error')
-        return 'abort' as const
-      })
-      const agent = await makeAgent({ hookParts: [{ onAbort, onFinish, onError }] })
-
-      await expect(agent.generate({ prompt: 'hello' }, controller.signal)).rejects.toBe(abortError)
-      expect(onAbort).toHaveBeenCalledOnce()
-      expect(onFinish).not.toHaveBeenCalled()
-      expect(onError).not.toHaveBeenCalled()
-      expect(calls).toEqual(['abort'])
-    })
   })
 
   it('pairs a terminal API error with its original after an earlier tool error', async () => {

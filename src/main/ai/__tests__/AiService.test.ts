@@ -43,6 +43,7 @@ type AiServicePrivate = {
 
 const mockGenerateImage = vi.fn()
 const mockAgentGenerate = vi.fn()
+const mockCreateExecutor = vi.fn()
 const mockCreateAgent = vi.fn()
 const mockRerank = vi.fn()
 const mockEmbedMany = vi.fn()
@@ -185,6 +186,7 @@ vi.mock('@main/data/services/MessageService', () => ({
 
 vi.mock('@cherrystudio/ai-core', () => ({
   createAgent: (...args: unknown[]) => mockCreateAgent(...args),
+  createExecutor: (...args: unknown[]) => mockCreateExecutor(...args),
   definePlugin: (plugin: unknown) => plugin,
   embedMany: async (...args: unknown[]) => {
     const params = args[2] as { onProviderCallStart?: () => (event: unknown) => void }
@@ -279,6 +281,7 @@ describe('AiService', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockCreateAgent.mockReset()
+    mockCreateExecutor.mockReset()
     mockAssistantGetById.mockReturnValue(undefined)
     mockReadRetryPolicy.mockReturnValue({
       enabled: true,
@@ -294,6 +297,7 @@ describe('AiService', () => {
       steps: []
     })
     mockCreateAgent.mockResolvedValue({ generate: mockAgentGenerate })
+    mockCreateExecutor.mockResolvedValue({ generateText: mockAgentGenerate, streamText: vi.fn() })
     mockProviderGetRotatedApiKey.mockReturnValue('test-key')
     mockIsRegistryProvider.mockReturnValue(false)
     mockProviderResolveApiKey.mockImplementation((_id: string, override?: string) => ({
@@ -3195,7 +3199,7 @@ describe('AiService tool approval', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, inputTokenDetails: {}, outputTokenDetails: {} },
       steps: []
     })
-    mockCreateAgent.mockResolvedValue({ generate: mockAgentGenerate })
+    mockCreateExecutor.mockResolvedValue({ generateText: mockAgentGenerate, streamText: vi.fn() })
     mockBuildApiKeyFallbackModels.mockReturnValueOnce([keyFallback]).mockReturnValueOnce([keyFallback])
     mockCreateRetryableWrap.mockReturnValue((model) => model)
     mockReadRetryPolicy.mockReturnValue({
@@ -3271,10 +3275,16 @@ describe('AiService tool approval', () => {
       options: { repairToolCall: primaryRepair },
       hookParts: [],
       assistant: undefined,
-      nativeFileSupport: { image: false, pdf: false, audio: false, video: false }
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+      fileAttachments: []
     })
 
-    await service.generateText({ uniqueModelId: 'test-provider::test-model', prompt: 'hello' } as never)
+    await service.streamText({
+      conversation: { id: 'conversation-1', topicId: 'topic-1' },
+      trigger: 'submit-message',
+      messages: [],
+      requestOptions: { signal: new AbortController().signal }
+    })
 
     const retryOptions = mockCreateRetryableWrap.mock.calls[0][0]
     const agentOptions = mockCreateAgent.mock.calls[0][0] as {
@@ -3472,9 +3482,9 @@ describe('AiService tool approval', () => {
       hookParts: [],
       nativeFileSupport: { image: false, pdf: false, audio: false, video: false }
     })
-    mockCreateAgent.mockResolvedValue({
-      generate: (options: Parameters<typeof generateText>[0]) => generateText({ ...options, model: sdkModel }),
-      stream: (options: Parameters<typeof streamText>[0]) =>
+    mockCreateExecutor.mockResolvedValue({
+      generateText: (options: Parameters<typeof generateText>[0]) => generateText({ ...options, model: sdkModel }),
+      streamText: (options: Parameters<typeof streamText>[0]) =>
         streamText({ ...options, model: sdkModel, onError: () => {} })
     })
     await expect(service.checkModel({ uniqueModelId: model.id, requestOptions: { maxRetries: 0 } })).resolves.toEqual({

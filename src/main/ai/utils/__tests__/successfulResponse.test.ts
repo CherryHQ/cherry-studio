@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type * as AiCore from '@cherrystudio/ai-core'
 import { Agent } from '@main/ai/runtime/aiSdk/Agent'
+import { runSingleStepText } from '@main/ai/runtime/aiSdk/runSingleStepText'
 import { PersistenceListener } from '@main/ai/streamManager/listeners/PersistenceListener'
 import type { PersistAssistantInput } from '@main/ai/streamManager/persistence/PersistenceBackend'
 import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
@@ -25,9 +26,11 @@ import type { SerializedError } from '@shared/types/error'
 import { serializeError } from '../serializeError'
 
 const createAgentMock = vi.hoisted(() => vi.fn())
+const createExecutorMock = vi.hoisted(() => vi.fn())
 vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
   ...(await importOriginal<typeof AiCore>()),
-  createAgent: createAgentMock
+  createAgent: createAgentMock,
+  createExecutor: createExecutorMock
 }))
 
 const SENTINEL = 'SENTINEL_PAYLOAD_9f3'
@@ -47,16 +50,21 @@ describe('streaming model check', () => {
       apiKey: 'selected-key',
       fetch
     }).chatModel('selected-model')
-    createAgentMock.mockResolvedValue({
-      stream: async (options: Parameters<typeof streamText>[0]) =>
+    createExecutorMock.mockResolvedValue({
+      generateText: vi.fn(),
+      streamText: async (options: Parameters<typeof streamText>[0]) =>
         streamText({ ...options, model, maxRetries: 0, onError: () => {} })
     })
-    const agent = new Agent({
-      providerId: 'openai-compatible',
-      providerSettings: { name: 'probe', baseURL: 'https://probe.invalid/v1' },
-      modelId: 'selected-model'
-    })
-    const result = await agent.generate({ prompt: 'hi' }, signal, 'stream')
+    const result = await runSingleStepText(
+      {
+        providerId: 'openai-compatible',
+        providerSettings: { name: 'probe', baseURL: 'https://probe.invalid/v1' },
+        modelId: 'selected-model'
+      },
+      { prompt: 'hi' },
+      signal,
+      'stream'
+    )
     const request = fetch.mock.calls[0] as unknown as [string, RequestInit]
     expect(request[0]).toBe('https://probe.invalid/v1/chat/completions')
     expect(JSON.parse(request[1].body as string)).toMatchObject({ model: 'selected-model', stream: true })
@@ -77,12 +85,19 @@ describe('streaming model check', () => {
   it('consumes the Anthropic adapter stream to completion', async () => {
     const { first, end } = fixture('anthropic')
     const { model } = modelFor('anthropic', first + end, 'text/event-stream')
-    createAgentMock.mockResolvedValue({
-      stream: async (options: Parameters<typeof streamText>[0]) =>
+    createExecutorMock.mockResolvedValue({
+      generateText: vi.fn(),
+      streamText: async (options: Parameters<typeof streamText>[0]) =>
         streamText({ ...options, model, maxRetries: 0, onError: () => {} })
     })
-    const agent = new Agent({ providerId: 'anthropic', providerSettings: {}, modelId: 'fixture-model' })
-    await expect(agent.generate({ prompt: 'hi' }, undefined, 'stream')).resolves.toMatchObject({
+    await expect(
+      runSingleStepText(
+        { providerId: 'anthropic', providerSettings: {}, modelId: 'fixture-model' },
+        { prompt: 'hi' },
+        undefined,
+        'stream'
+      )
+    ).resolves.toMatchObject({
       text: 'OK',
       finishReason: 'stop'
     })
