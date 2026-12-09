@@ -1214,6 +1214,27 @@ it.each(['managed', 'external', 'failure', 'history'])(
     request.reply.block({ type: 'text', text: 'Image received' })
     request.reply.finish()
     await test.wait('turn-complete')
+
+    if (kind === 'external') {
+      const followUp = 'What color was the image?'
+      await connection.send(test.input(followUp))
+      const replay = await test.request()
+      const users = replay.body.messages.filter((message) => message.role === 'user')
+      const imagePrompt = users.findIndex(
+        ({ content }) =>
+          Array.isArray(content) && content.some((part) => part.type === 'text' && part.text === 'Describe this image')
+      )
+      expect(users[imagePrompt]?.content).toContainEqual({ type: 'image', source: image.source })
+      const followUpPrompt = users.findIndex(
+        ({ content }) =>
+          content === followUp ||
+          (Array.isArray(content) && content.some((part) => part.type === 'text' && part.text === followUp))
+      )
+      expect(followUpPrompt).toBeGreaterThan(imagePrompt)
+      replay.reply.block({ type: 'text', text: 'The image is blue' })
+      replay.reply.finish()
+      await expect.poll(() => test.events.filter((event) => event.type === 'turn-complete').length).toBe(2)
+    }
   },
   30000
 )
