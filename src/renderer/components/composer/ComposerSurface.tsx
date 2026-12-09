@@ -298,7 +298,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const insertFallbackNewline = (input: HTMLTextAreaElement) => {
     input.setRangeText('\n', input.selectionStart, input.selectionEnd, 'end')
     selectionRef.current = { start: input.selectionStart, end: input.selectionEnd }
-    props.onTextChange(input.value)
+    props.onTextChange(input.value, props.draftTokens ? [...props.draftTokens] : undefined)
   }
 
   const captureTransfer = (kind: 'paste' | 'drop', data: DataTransfer | null) => {

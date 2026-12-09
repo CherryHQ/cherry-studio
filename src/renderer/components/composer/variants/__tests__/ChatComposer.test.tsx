@@ -3222,7 +3222,7 @@ describe('ChatComposer', () => {
     })
   })
 
-  it.each(['input', 'compositionend'] as const)(
+  it.each(['input', 'compositionend', 'Shift+Enter'] as const)(
     'keeps restored quote and reference chips when text is appended before the rich editor loads (%s)',
     async (event) => {
       const createRange = document.createRange.bind(document)
@@ -3265,8 +3265,12 @@ describe('ChatComposer', () => {
       )
 
       // Dispatch before the runtime import resolves to reproduce typing into the loading fallback.
-      const input = screen.getByRole('textbox')
-      if (event === 'compositionend') {
+      const input = screen.getByRole<HTMLTextAreaElement>('textbox')
+      if (event === 'Shift+Enter') {
+        input.setSelectionRange(text.length, text.length)
+        fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', shiftKey: true })
+        expect(input).toHaveValue(`${text}\n`)
+      } else if (event === 'compositionend') {
         fireEvent.compositionStart(input)
         fireEvent.compositionEnd(input, { target: { value: `${text}\nFollow up` } })
       } else {
@@ -3280,7 +3284,7 @@ describe('ChatComposer', () => {
       expect(onSend.mock.calls[0][1].userMessageParts).toContainEqual(
         expect.objectContaining({
           type: 'text',
-          text: `${text}\nFollow up`,
+          text: event === 'Shift+Enter' ? expect.stringContaining(text) : `${text}\nFollow up`,
           providerMetadata: {
             cherry: {
               composer: { version: 1, tokens: tokens.map((token) => expect.objectContaining(token)) }
