@@ -11,6 +11,7 @@ function getCommandText(args: unknown): string {
 // Git global options (`-C <repo>`, `-c k=v`, …) precede the subcommand, so strip them to let the
 // per-subcommand checks below anchor on `git <sub>`.
 const GIT_GLOBAL_OPTIONS = /\bgit\s+(?:(?:-[Cc]\s+\S+|-\S+)\s*)+/g
+const SHELL_TOOL_NAMES = new Set(['Bash', 'bash', 'pwsh', 'powershell', 'PowerShell'])
 
 // Mirrors ToolHeader's getCommandActivity patterns; this assigns risk severity,
 // that assigns display labels. Check both when covering a new tool.
@@ -32,7 +33,7 @@ export function getPermissionRiskEffects(toolName: string, args: unknown): Permi
   }
 
   // BashOutput only reads output from an already-running command, so it never carries risk.
-  if (toolName !== 'Bash') return []
+  if (!SHELL_TOOL_NAMES.has(toolName)) return []
 
   // The `(`, backtick, and `/` separators also catch commands inside $(...),
   // backticks, and invocations by absolute path such as /usr/bin/rm.
@@ -61,7 +62,7 @@ export function getPermissionRiskEffects(toolName: string, args: unknown): Permi
   if (/\bcp\s+\S+\s+\S+/.test(text)) {
     effects.add('destructive')
   }
-  // `pwsh` normalizes to Bash before this runs, so cover PowerShell verbs here too.
+  // Cover PowerShell cmdlets for both normalized Bash and raw PowerShell/pwsh tool names.
   // `-WhatIf` / `-WhatIf:$true` previews change nothing, scoped to one simple command (newlines included);
   // `-WhatIf:$false` or an unresolved value disables preview, so it must not suppress the warning.
   if (/\b(Remove-Item|Clear-Content|Clear-Item)\b(?![^;&|\n]*\s-WhatIf(?::\$true)?(?=[\s;&|]|$))/i.test(text)) {

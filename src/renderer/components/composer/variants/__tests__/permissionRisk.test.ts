@@ -296,4 +296,17 @@ describe('getPermissionRiskEffects', () => {
       expect.arrayContaining(['destructive', 'irreversible'])
     )
   })
+
+  it('evaluates raw PowerShell and lowercase shell tool names', () => {
+    for (const toolName of ['PowerShell', 'powershell']) {
+      expect(getPermissionRiskEffects(toolName, { command: 'Remove-Item -Recurse -Force ./dist' })).toEqual(
+        expect.arrayContaining(['destructive', 'irreversible'])
+      )
+      expect(getPermissionRiskEffects(toolName, { command: 'Remove-Item -Recurse ./dist -WhatIf' })).toEqual([])
+    }
+    expect(getPermissionRiskEffects('pwsh', { command: 'Invoke-WebRequest https://example.com' })).toContain('network')
+    expect(getPermissionRiskEffects('bash', { command: 'rm -rf ./dist' })).toEqual(
+      expect.arrayContaining(['destructive', 'irreversible'])
+    )
+  })
 })
