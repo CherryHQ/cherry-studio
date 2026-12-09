@@ -18,7 +18,7 @@ import type { DbType } from './types'
  * and the backup restore pipeline (detached work.sqlite migrate-forward).
  */
 export function runMigrations(db: DbType, migrationsFolder: string) {
-  repairAgentSessionTaskOwnership(db, migrationsFolder)
+  const taskOwnershipRepair = repairAgentSessionTaskOwnership(db, migrationsFolder)
   const repairedEdges = repairLegacyAgentSessionTrees(db, migrationsFolder)
   const appliedBefore = getAppliedMigrationCount(db)
 
@@ -44,7 +44,7 @@ export function runMigrations(db: DbType, migrationsFolder: string) {
       tx.run(sql.raw(statement))
     }
   })
-  return { repairedEdges, violations }
+  return { repairedEdges, taskOwnershipRepair, violations }
 }
 
 function getAppliedMigrationCount(db: DbType): number {

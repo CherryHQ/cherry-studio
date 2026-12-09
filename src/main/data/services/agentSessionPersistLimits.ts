@@ -1,5 +1,6 @@
 import { isToolUIPart } from 'ai'
 
+import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 /**
@@ -458,24 +459,9 @@ export function enforceAgentMessagePersistBudget(
   // Enough rounds for dozens of parts: each round halves one item. 20×512 KiB
   // needs ~20 halvings to reach 5 MiB; allow proportional headroom.
   const maxRounds = Math.max(100, (nextParts.length + nextOffloaded.length) * 6)
-  let lastTotal = Number.MAX_SAFE_INTEGER
   for (let round = 0; round < maxRounds; round += 1) {
     const total = totalOf(nextParts, nextOffloaded)
     if (total <= maxBytes) break
-    // A round that shrinks nothing (allowances already at floor) makes no
-    // progress — hand over to the fallback instead of spinning.
-    if (total >= lastTotal) break
-    lastTotal = total
-    // Find the single largest contributor and halve its allowance.
-    let largestPart = -1
-    let largestPartBytes = -1
-    for (let index = 0; index < nextParts.length; index += 1) {
-      const bytes = partPersistedBytes(nextParts[index])
-      if (bytes > largestPartBytes) {
-        largestPartBytes = bytes
-        largestPart = index
-      }
-    }
     let largestOffloaded = -1
     let largestOffloadedBytes = -1
     for (let index = 0; index < nextOffloaded.length; index += 1) {
@@ -485,19 +471,66 @@ export function enforceAgentMessagePersistBudget(
         largestOffloaded = index
       }
     }
-    if (largestPartBytes <= 0 && largestOffloadedBytes <= 0) break
+    if (nextParts.length === 0 && largestOffloadedBytes <= 0) break
     // All items already at/below minimum — hand over to the fallback.
-    if (largestPartBytes <= minItemBytes && largestOffloadedBytes <= minItemBytes) break
-    if (largestOffloadedBytes >= largestPartBytes && largestOffloaded >= 0) {
+    // (Part-side minimum is checked per-candidate below; offloaded minimum here.)
+    if (nextParts.length === 0 && largestOffloadedBytes <= minItemBytes) break
+    // Find the largest *reducible* part: a deferred tool-result ref wins the
+    // size ranking but cannot shrink (it is the only link to its sidecar).
+    // Squeezing it would strip the ref while keeping the tool part, so skip
+    // irreducible candidates and try the next largest part before falling back
+    // to the minimal envelope (which would over-truncate text that fits).
+    const partBytesCache = nextParts.map((part) => partPersistedBytes(part))
+    const tried = new Set<number>()
+    let reduciblePart = -1
+    let reduciblePartBytes = -1
+    let reducibleTruncated: CherryMessagePart | null = null
+    while (true) {
+      let candidate = -1
+      let candidateBytes = -1
+      for (let index = 0; index < nextParts.length; index += 1) {
+        if (tried.has(index)) continue
+        const bytes = partBytesCache[index]
+        if (bytes > candidateBytes) {
+          candidateBytes = bytes
+          candidate = index
+        }
+      }
+      if (candidate < 0 || candidateBytes <= minItemBytes) break
+      const allowance = Math.max(minItemBytes, Math.floor(candidateBytes / 2))
+      const truncated = truncatePartToBudget(nextParts[candidate], allowance, minItemBytes)
+      let truncatedBytes: number
+      try {
+        truncatedBytes = partPersistedBytes(truncated)
+      } catch {
+        truncatedBytes = candidateBytes
+      }
+      if (truncatedBytes < candidateBytes) {
+        reduciblePart = candidate
+        reduciblePartBytes = candidateBytes
+        reducibleTruncated = truncated
+        break
+      }
+      // Irreducible (e.g. a deferred ref that fits its allowance): skip it and
+      // try the next largest part instead of entering the fallback.
+      tried.add(candidate)
+    }
+    const hasReducibleOffloaded =
+      largestOffloaded >= 0 && largestOffloadedBytes > minItemBytes && nextOffloaded.length > 0
+    if (!hasReducibleOffloaded && reduciblePart < 0) break
+    if (
+      hasReducibleOffloaded &&
+      (reduciblePart < 0 || largestOffloadedBytes >= reduciblePartBytes) &&
+      largestOffloaded >= 0
+    ) {
       const current = utf8ByteLength(nextOffloaded[largestOffloaded].serialized)
       const allowance = Math.max(minItemBytes, Math.floor(current / 2))
       nextOffloaded[largestOffloaded] = {
         ...nextOffloaded[largestOffloaded],
         serialized: truncateSerializedForPersist(nextOffloaded[largestOffloaded].serialized, allowance)
       }
-    } else if (largestPart >= 0) {
-      const allowance = Math.max(minItemBytes, Math.floor(largestPartBytes / 2))
-      nextParts[largestPart] = truncatePartToBudget(nextParts[largestPart], allowance, minItemBytes)
+    } else if (reduciblePart >= 0 && reducibleTruncated) {
+      nextParts[reduciblePart] = reducibleTruncated
     } else break
   }
   if (totalOf(nextParts, nextOffloaded) <= maxBytes) {
@@ -640,21 +673,30 @@ function truncatePartToBudget(
         errorText: truncateTextForPersist(tool.errorText, allowance)
       } as CherryMessagePart
     }
-    if (typeof tool.output === 'string') {
-      return { ...(part as object), output: truncateTextForPersist(tool.output, allowance) } as CherryMessagePart
-    }
-    // Structured inline output over budget: replace with a bounded preview
-    // envelope rather than dropping the tool call from history.
-    try {
-      const serialized = JSON.stringify(tool.output) ?? 'null'
-      if (utf8ByteLength(serialized) > allowance) {
-        return {
-          ...(part as object),
-          output: JSON.parse(truncateSerializedForPersist(serialized, allowance))
-        } as CherryMessagePart
+    // Never squeeze deferred/persisted refs: they are the only link between
+    // part rows and offloaded sidecars (#24453). Replacing `$deferredToolResult`
+    // with a truncation envelope while keeping the tool part leaves history
+    // unable to hydrate the result, and incremental cleanup then deletes the
+    // unreferenced sidecar. Output truncation is skipped for refs; input caps
+    // below still apply.
+    const outputIsRef = isDeferredToolOutput(tool.output) || isPersistedToolOutput(tool.output)
+    if (!outputIsRef) {
+      if (typeof tool.output === 'string') {
+        return { ...(part as object), output: truncateTextForPersist(tool.output, allowance) } as CherryMessagePart
       }
-    } catch {
-      return { ...(part as object), output: { _cherryTruncated: 'tool-output' } } as CherryMessagePart
+      // Structured inline output over budget: replace with a bounded preview
+      // envelope rather than dropping the tool call from history.
+      try {
+        const serialized = JSON.stringify(tool.output) ?? 'null'
+        if (utf8ByteLength(serialized) > allowance) {
+          return {
+            ...(part as object),
+            output: JSON.parse(truncateSerializedForPersist(serialized, allowance))
+          } as CherryMessagePart
+        }
+      } catch {
+        return { ...(part as object), output: { _cherryTruncated: 'tool-output' } } as CherryMessagePart
+      }
     }
     // Cap oversized tool inputs that survived the per-part pass (defensive).
     if ('input' in tool && tool.input !== undefined) {

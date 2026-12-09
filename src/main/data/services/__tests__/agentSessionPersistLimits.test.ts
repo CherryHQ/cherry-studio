@@ -536,6 +536,16 @@ describe('agentSessionPersistLimits integration (#24453)', () => {
         return sum + Buffer.byteLength(serialized, 'utf8')
       }, 0)
     expect(total).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+    // #24453: near-cap settlement must preserve deferred refs on retained
+    // tool parts — stripping `$deferredToolResult` while keeping the part
+    // leaves history unable to hydrate and lets incremental cleanup delete the
+    // unreferenced sidecar.
+    const hydratedSettled = agentSessionMessageService.getSessionMessage(SESSION_ID, messageId)
+    expect(hydratedSettled.data.parts?.length).toBeGreaterThanOrEqual(6)
+    for (let index = 0; index < 5; index += 1) {
+      const toolOutput = agentSessionMessageService.getSessionToolOutput(SESSION_ID, messageId, `call-settle-${index}`)
+      expect(toolOutput.found).toBe(true)
+    }
   })
 
   it('saves a message that crosses the fallback threshold with retained part identities', async () => {
