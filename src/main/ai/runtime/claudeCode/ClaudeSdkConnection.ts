@@ -57,7 +57,6 @@ import { imageExts } from '@shared/utils/file'
 import { isVisionModel } from '@shared/utils/model'
 
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
-import { withRuntimeSkillPrompt } from '../skillCommands'
 import type {
   AgentRuntimeConnectInput,
   AgentRuntimeConnection,
@@ -82,6 +81,7 @@ import {
   type ClaudeCodeProcessDiagnostics
 } from './processExitDiagnostics'
 import { resolveClaudeConfigDirectory } from './queryOptions'
+import { expandClaudeSkillChips } from './skillChips'
 import type { McpToolDisplayMetadata, ToolApprovalEmitterHolder } from './types'
 
 const logger = loggerService.withContext('ClaudeCodeRuntimeDriver')
@@ -286,7 +286,7 @@ export abstract class ClaudeSdkConnection<
   }: AgentRuntimeCommand): Promise<SDKUserMessage> {
     const promptMessage = this.localAgentProtocol
       ? message
-      : await withRuntimeSkillPrompt(this.input.sessionId, message, { allowedSkillNames: this.spawnOptions?.skills })
+      : await expandClaudeSkillChips(this.input.sessionId, message, this.spawnOptions?.skills)
     return toSdkUserMessage(withAgentContext(promptMessage, context), this.resumeToken, systemReminder, {
       supportsAttachmentReads: this.assistantFileToolsEnabled,
       supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)

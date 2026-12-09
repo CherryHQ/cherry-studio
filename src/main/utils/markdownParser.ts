@@ -387,6 +387,10 @@ export async function parseSkillMetadata(
   const context = toString(data.context)
   const agent = toString(data.agent)
   const disableModelInvocation = data['disable-model-invocation']
+  // FAILSAFE_SCHEMA leaves scalars as strings; match YAML 1.2 Core Schema true spellings.
+  const isDisableModelInvocation =
+    disableModelInvocation === true ||
+    (typeof disableModelInvocation === 'string' && /^(?:true|True|TRUE)$/.test(disableModelInvocation.trim()))
 
   // Parse tags
   const tags = toStringArray(data.tags)
@@ -424,7 +428,7 @@ export async function parseSkillMetadata(
     tools,
     context,
     agent,
-    ...(disableModelInvocation === 'true' || disableModelInvocation === true ? { disableModelInvocation: true } : {}),
+    ...(isDisableModelInvocation ? { disableModelInvocation: true } : {}),
     category, // "skills" for flat structure
     type: 'skill',
     tags,

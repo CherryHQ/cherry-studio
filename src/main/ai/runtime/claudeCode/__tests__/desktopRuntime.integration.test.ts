@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -13,12 +14,15 @@ import { eq } from 'drizzle-orm'
 import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { runtimeId, type InputState } from '@cherrystudio/agent-runtime'
 import type { ClaudeThreadHandle } from '@cherrystudio/agent-runtime-claude-code'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable as sessionMessagesTable } from '@data/db/schemas/agentSessionMessage'
+import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -416,7 +420,7 @@ it('expands explicit skill chips through Claude send and steer while model invoc
       allowedTools: ['Skill'],
       skills: [target, ordinary]
     })
-    const workspace = await realpath(test.options.cwd)
+    const workspace = test.options.cwd
     for (const name of [target, ordinary]) {
       const directory = path.join(workspace, '.claude', 'skills', name)
       await mkdir(directory, { recursive: true })
@@ -553,6 +557,117 @@ Instructions for ${name}.
     .toBe(3)
   expect(test.events.filter((event) => event.type === 'error')).toEqual([])
 }, 90000)
+
+it('expands an installed managed skill chip outside cwd while model invocation stays restricted', async () => {
+  const target = 'managed-ask-matt'
+  const managedRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'cherry-managed-skills-')))
+  cleanups.push(() => rm(managedRoot, { recursive: true, force: true }))
+  const getPathSpy = vi.spyOn(application, 'getPath')
+  const defaultGetPath = getPathSpy.getMockImplementation()
+  getPathSpy.mockImplementation((key, file) => {
+    if (key === 'feature.agents.skills') return file ? path.join(managedRoot, file) : managedRoot
+    return defaultGetPath ? defaultGetPath(key, file) : path.resolve('/mock', key, file ?? '')
+  })
+  cleanups.push(async () => {
+    if (defaultGetPath) getPathSpy.mockImplementation(defaultGetPath)
+    else getPathSpy.mockRestore()
+  })
+
+  const test = await desktop({
+    settingSources: ['user'],
+    tools: ['Skill'],
+    allowedTools: ['Skill'],
+    skills: [target]
+  })
+  const skillContent = `---
+name: ${target}
+description: A managed user-only skill.
+disable-model-invocation: true
+---
+Managed instructions.
+`
+  const managedSkillDir = path.join(managedRoot, target)
+  const managedSkillPath = path.join(managedSkillDir, 'SKILL.md')
+  await mkdir(managedSkillDir, { recursive: true })
+  await writeFile(managedSkillPath, skillContent)
+  // Mirror into CLAUDE_CONFIG_DIR/skills so the real Claude SDK enforces disable-model-invocation from user settings.
+  const mirrorDir = path.join(test.configDir, 'skills', target)
+  await mkdir(mirrorDir, { recursive: true })
+  await writeFile(path.join(mirrorDir, 'SKILL.md'), skillContent)
+
+  const agentId = randomUUID()
+  dbh.db
+    .insert(agentTable)
+    .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentGlobalSkillTable)
+    .values({ id: target, folderName: target, name: target, source: 'local', isEnabled: true, contentHash: 'test' })
+    .run()
+  dbh.db.insert(agentSkillTable).values({ agentId, skillId: target, isEnabled: true }).run()
+  dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, test.sessionId)).run()
+
+  const connection = await test.connect(undefined, undefined, true, {
+    sessionId: test.sessionId,
+    agentId,
+    modelId: 'native-test::claude-sonnet-4-6'
+  })
+  const promptText = `Use the ${target} skill.`
+  const prompt = `${promptText} Help with this type.`
+  const selected = messages.saveMessage({
+    sessionId: test.sessionId,
+    message: {
+      role: 'user',
+      status: 'success',
+      data: {
+        parts: [
+          {
+            type: 'text',
+            text: prompt,
+            providerMetadata: {
+              cherry: {
+                composer: {
+                  version: 1,
+                  tokens: [{ kind: 'skill', id: `skill:${target}`, label: target, promptText, index: 0, textOffset: 0 }]
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  })
+
+  await connection.send({ message: selected })
+  const sent = await test.request()
+  const sentContent = sent.body.messages.findLast((message) => message.role === 'user')?.content
+  const sentText =
+    typeof sentContent === 'string'
+      ? sentContent
+      : sentContent?.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
+  expect(sentText).toContain(JSON.stringify(managedSkillPath))
+  expect(sentText).toContain('Help with this type.')
+  sent.reply.block({ type: 'text', text: 'Managed skill response' })
+  sent.reply.finish()
+  await test.wait('turn-complete')
+
+  await connection.send(test.input(prompt))
+  const plain = await test.request()
+  const toolCallId = `toolu_skill_${target}`
+  plain.reply.block({ type: 'tool_use', name: 'Skill', id: toolCallId, input: { skill: target } })
+  plain.reply.finish('tool_use')
+  const toolResponse = await test.request()
+  const toolResult = toolResponse.body.messages
+    .flatMap(({ content }) => (typeof content === 'string' ? [] : content))
+    .find((block) => block.type === 'tool_result' && block.tool_use_id === toolCallId)
+  expect(toolResult).toMatchObject({ is_error: true })
+  toolResponse.reply.block({ type: 'text', text: 'Tool rejected' })
+  toolResponse.reply.finish()
+  await expect
+    .poll(() => test.events.filter((event) => event.type === 'turn-complete').length, { timeout: 15000 })
+    .toBe(2)
+  expect(test.events.filter((event) => event.type === 'error')).toEqual([])
+}, 60000)
 
 it.runIf(hostCanSandbox)('re-checks sandbox settings before each turn on a live connection', async () => {
   const test = await desktop()

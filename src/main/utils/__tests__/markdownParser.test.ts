@@ -117,7 +117,10 @@ Body`
 
   it.each([
     { frontmatter: 'disable-model-invocation: true\n', expected: true },
+    { frontmatter: 'disable-model-invocation: True\n', expected: true },
+    { frontmatter: 'disable-model-invocation: TRUE\n', expected: true },
     { frontmatter: 'disable-model-invocation: false\n', expected: undefined },
+    { frontmatter: 'disable-model-invocation: False\n', expected: undefined },
     { frontmatter: '', expected: undefined }
   ])('parses skill model invocation from frontmatter "$frontmatter"', async ({ frontmatter, expected }) => {
     vi.mocked(fs.promises.readFile).mockResolvedValue(`---
