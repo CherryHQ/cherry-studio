@@ -80,7 +80,6 @@
       "libggml-cpu-sse42.so",
       "libggml-cpu-x64.so",
       "libggml-cpu-zen4.so",
-      "libggml-rpc.so",
       "libggml-vulkan.so",
       "libggml.so.1",
       "libllama-common.so.1",

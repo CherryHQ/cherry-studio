@@ -69,8 +69,17 @@ vi.mock('../../catalog/catalog', async (importOriginal) => {
 })
 
 const { localModelStorageService } = await import('../../installation/LocalModelStorageService')
-const { artifactEntryPath, artifactRegistryOrder, installArtifact, isArtifactSupported, removeArtifact } =
-  await import('../tarballArtifact')
+const {
+  artifactEntryPath,
+  artifactRegistryOrder,
+  installArtifact,
+  isArtifactSupported,
+  platformFilesInstalled,
+  removeArtifact
+} = await import('../tarballArtifact')
+const { default: llamaServerRelease } = await import('../../catalog/llamaServerRelease.json', {
+  with: { type: 'json' }
+})
 
 /** A `net.fetch` Response shell streaming `content`. */
 function tarballResponse(content: Buffer) {
@@ -604,5 +613,18 @@ describe('shared artifact acquisition', () => {
     await installArtifact(largeArtifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
     const fullFetch = fetched.find((f) => f.range === undefined)
     expect(fullFetch?.url).toContain('registry.npmmirror.com')
+  })
+
+  it('keeps a Linux b12892 install from #26802 ready without requiring libggml-rpc.so', async () => {
+    const linuxPlatform = llamaServerRelease['linux-x64']
+    const installDir = path.join(toolchainDir, linuxPlatform.installSubdir)
+    const fsPromises = await import('node:fs/promises')
+    await fsPromises.mkdir(installDir, { recursive: true })
+    // Populate exactly what #26802 extracted on Linux (no libggml-rpc.so).
+    for (const file of [linuxPlatform.entryFile, ...linuxPlatform.supportFiles]) {
+      await fsPromises.writeFile(path.join(installDir, file), 'ok')
+    }
+
+    expect(platformFilesInstalled(FIXTURE_ARTIFACT, linuxPlatform)).toBe(true)
   })
 })

@@ -150,7 +150,9 @@ One path is then used by model files and runtime tarballs alike:
    so hung connections trigger mirror fallback, and write `${dest}.tmp-<uuid>` atomically after the
    digest matches; large files (`>= 16 MiB`) use concurrent HTTP `Range` downloads into deterministic
    `${dest}.part` + `${dest}.part.json` files so cancellations, mirror switches, and restarts resume
-   already-completed chunks, while `sha256` mismatch or `ENOSPC` deletes the partial files.
+   already-completed chunks (and disk preflight credits validated `.part` chunks, re-checking space if
+   a fallback discards them), while `sha256` mismatch or `ENOSPC` deletes the partial files (and a
+   resumed composite digest mismatch retries the active mirror once with an empty partial).
    `LocalModelService` cancels in-flight downloads and waits for in-flight removals in `onStop()`,
    and sweeps leftover `.tmp-` files (plus `.part*` only for already-installed files) in `onInit()`.
 

@@ -15,7 +15,7 @@ import { downloadBundleFiles } from '../acquisition/bundleDownload'
 import { detectLlamaAcceleration } from '../acquisition/llamaAcceleration'
 import { type DownloadSourcePreference, type ModelSourceId, modelSourceOrder } from '../acquisition/modelSource'
 import { type ArtifactRegistryId, artifactRegistryOrder } from '../acquisition/tarballArtifact'
-import type { ModelBundle } from '../catalog/types'
+import type { BundleFile, ModelBundle } from '../catalog/types'
 import { assertChatDownloadSpace } from './chatDownloadSpace'
 import { localModelStorageService } from './LocalModelStorageService'
 
@@ -233,6 +233,17 @@ export class BundleInstaller {
    * may predate this attempt entirely. Wiping them would turn a failed ~40MB runtime fetch
    * into the loss of a complete ~614MB model.
    */
+  private async checkChatDownloadSpace(pending: BundleFile[]): Promise<void> {
+    const size = localModelStorageService.chatDownloadSize(this.bundle, pending)
+    if (size && (size.weights || size.archives)) {
+      await assertChatDownloadSpace(
+        size,
+        localModelStorageService.bundleInstallDir(this.bundle),
+        path.dirname(localModelStorageService.artifactPath(this.bundle.requires[0]))
+      )
+    }
+  }
+
   private async performDownload(
     signal: AbortSignal,
     sourceOrder: readonly [ModelSourceId, ...ModelSourceId[]],
@@ -241,14 +252,7 @@ export class BundleInstaller {
     const pending = localModelStorageService.pendingBundleFiles(this.bundle)
     if (this.bundle.runtime?.chat) {
       await detectLlamaAcceleration()
-      const size = localModelStorageService.chatDownloadSize(this.bundle, pending)
-      if (size && (size.weights || size.archives)) {
-        await assertChatDownloadSpace(
-          size,
-          localModelStorageService.bundleInstallDir(this.bundle),
-          path.dirname(localModelStorageService.artifactPath(this.bundle.requires[0]))
-        )
-      }
+      await this.checkChatDownloadSpace(pending)
       signal.throwIfAborted()
     }
     const artifactWeight = this.bundle.requires.reduce(
@@ -296,7 +300,10 @@ export class BundleInstaller {
         installDir: localModelStorageService.bundleInstallDir(this.bundle),
         sourceOrder,
         onProgress: (fraction) => advance(base + filesWeight * fraction),
-        onSource: (source) => report({ source })
+        onSource: (source) => report({ source }),
+        onDiscardPartial: this.bundle.runtime?.chat
+          ? () => this.checkChatDownloadSpace(localModelStorageService.pendingBundleFiles(this.bundle))
+          : undefined
       })
     }
   }
