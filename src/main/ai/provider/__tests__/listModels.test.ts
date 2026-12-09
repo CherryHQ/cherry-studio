@@ -400,18 +400,23 @@ describe('listModels — ModelRush chat-completions filtering (#20010)', () => {
   })
 
   it('imports live chat-completions rows with a null display name under their model id (REGRESSION)', async () => {
+    // Parse through the production schema so the regression also covers
+    // `name: null` surviving validation (public catalog returns null names).
+    const parsed = ModelRushModelsResponseSchema.parse({
+      data: [
+        {
+          id: 'modelrush/deepseek-v4.1-flash',
+          name: null,
+          owned_by: 'modelrush',
+          api_types: ['chat-completions'],
+          gateway_status: 'live'
+        }
+      ]
+    })
+    expect(parsed.skippedModelCount).toBe(0)
+    expect(parsed.data).toHaveLength(1)
     aiSdkGetFromApiMock.mockResolvedValue({
-      value: {
-        data: [
-          {
-            id: 'modelrush/deepseek-v4.1-flash',
-            name: null,
-            owned_by: 'modelrush',
-            api_types: ['chat-completions'],
-            gateway_status: 'live'
-          }
-        ]
-      }
+      value: parsed
     })
 
     const { models } = await listModels(makeModelRushProvider())
