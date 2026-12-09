@@ -415,7 +415,6 @@ export class AgentService {
         req.planModel ||
         req.smallModel ||
         req.configuration?.heartbeat_enabled ||
-        req.configuration?.scheduler_enabled ||
         req.model !== null ||
         req.mcps?.length ||
         req.knowledgeBaseIds?.length ||
@@ -977,7 +976,6 @@ export class AgentService {
               updates.planModel ||
               updates.smallModel ||
               updates.configuration?.heartbeat_enabled ||
-              updates.configuration?.scheduler_enabled ||
               updates.model ||
               updates.mcps?.length ||
               updates.knowledgeBaseIds?.length ||
