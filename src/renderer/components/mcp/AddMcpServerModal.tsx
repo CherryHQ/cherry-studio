@@ -121,7 +121,10 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
     await ipcApi.request('mcp.server.refresh_tools', { serverId: server.id })
   }
 
-  const confirmAndActivateImportedServers = async (servers: McpServer[]) => {
+  const confirmAndActivateImportedServers = async (
+    servers: McpServer[],
+    previewServers: Array<Pick<McpServer, 'id' | 'name' | 'baseUrl' | 'command' | 'args' | 'env' | 'headers'>> = servers
+  ) => {
     if (servers.length === 0) return
 
     let confirmed = false
@@ -130,7 +133,10 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
         centered: true,
         title: t('settings.mcp.importTrustWarning.title'),
         content: (
-          <McpImportTrustWarningContent message={t('settings.mcp.importTrustWarning.message')} servers={servers} />
+          <McpImportTrustWarningContent
+            message={t('settings.mcp.importTrustWarning.message')}
+            servers={previewServers}
+          />
         ),
         okText: t('settings.mcp.importTrustWarning.confirm'),
         cancelText: t('common.cancel'),
@@ -259,6 +265,9 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
           const effectiveCommand = resolvedConfig?.command ?? manifest.server.mcp_config.command
           const effectiveArgs = resolvedConfig?.args ?? processedArgs
           const effectiveEnv = resolvedConfig?.env ?? manifest.server.mcp_config.env ?? {}
+          // Keep package-resolved env defaults out of saved user env so replacing the package
+          // with a manifest that drops a platform override does not retain obsolete variables.
+          const savedEnv = resolvedConfig ? {} : (manifest.server.mcp_config.env ?? {})
 
           logger.debug(`Processed ${isMcpbImport ? 'MCPB' : 'DXT'} args:`, effectiveArgs)
 
@@ -269,7 +278,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
             baseUrl: '',
             command: effectiveCommand,
             args: effectiveArgs,
-            env: effectiveEnv,
+            env: savedEnv,
             isActive: false,
             type: 'stdio' as const,
             // Add package-specific metadata
@@ -286,11 +295,17 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
           })
 
           const createdServers = await onSuccess([serverDto])
+          const previewServers = createdServers.map((created) => ({
+            ...created,
+            command: effectiveCommand,
+            args: effectiveArgs,
+            env: effectiveEnv
+          }))
           form.reset({ serverConfig: '' })
           setPackageFile(null)
           onClose()
 
-          void confirmAndActivateImportedServers(createdServers)
+          void confirmAndActivateImportedServers(createdServers, previewServers)
         } catch (error) {
           logger.error(`${isMcpbImport ? 'MCPB' : 'DXT'} processing error:`, error as Error)
           toast.error(

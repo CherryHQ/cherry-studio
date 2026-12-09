@@ -313,7 +313,7 @@ export class McpRuntimeService extends BaseService {
     } catch {
       return null
     }
-    if (!server.dxtPath || server.type !== 'stdio') return null
+    if (!server.dxtPath || mcpTransportKind(server) !== 'stdio') return null
     const mcpDir = path.resolve(application.getPath('feature.mcp'))
     const resolvedDxtPath = path.resolve(server.dxtPath)
     const relative = path.relative(mcpDir, resolvedDxtPath)

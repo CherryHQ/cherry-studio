@@ -39,9 +39,9 @@ export const McpServerConfigPreview = ({ server }: { server: PreviewServer }) =>
 
 export const ProtocolInstallWarningContent = ({ message, server }: { message: string; server: PreviewServer }) => {
   return (
-    <div className="space-y-3 text-left">
-      <p>{message}</p>
-      <div className="max-h-[min(18rem,40vh)] overflow-y-auto">
+    <div className="flex max-h-[min(24rem,calc(100dvh-13rem))] flex-col gap-3 overflow-y-auto text-left">
+      <p className="shrink-0">{message}</p>
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <McpServerConfigPreview server={server} />
       </div>
     </div>
@@ -60,9 +60,9 @@ export const McpImportTrustWarningContent = ({
   }
 
   return (
-    <div className="space-y-3 text-left">
-      <p>{message}</p>
-      <div className="max-h-[min(18rem,40vh)] space-y-3 overflow-y-auto">
+    <div className="flex max-h-[min(24rem,calc(100dvh-13rem))] flex-col gap-3 overflow-y-auto text-left">
+      <p className="shrink-0">{message}</p>
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
         {servers.map((server) => (
           <div key={server.id} className="space-y-2 rounded-md border border-border p-3">
             <div className="font-medium">{server.name}</div>

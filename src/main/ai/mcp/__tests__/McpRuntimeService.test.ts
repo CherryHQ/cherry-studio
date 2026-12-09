@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import path from 'node:path'
 
 import { SdkError, SdkErrorCode, SseError, UnauthorizedError } from '@modelcontextprotocol/client'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
@@ -9,6 +10,10 @@ import { BaseService } from '@main/core/lifecycle'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
+const mcpPackageMock = vi.hoisted(() => ({
+  isReady: true,
+  getResolvedMcpConfig: vi.fn()
+}))
 const mcpCatalogMock = vi.hoisted(() => ({
   clearSharedToolsCache: vi.fn(),
   refreshTools: vi.fn().mockResolvedValue(undefined)
@@ -26,6 +31,7 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
     McpCatalogService: mcpCatalogMock,
+    McpPackageService: mcpPackageMock,
     WindowManager: { getWindow: interactionMocks.getWindow },
     IpcApiService: { send: interactionMocks.send, broadcastToType: interactionMocks.broadcastToType }
   } as Record<string, unknown>)
@@ -902,5 +908,63 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
 
     expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith('server-1')
     expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
+  })
+})
+
+describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
+  beforeEach(() => {
+    BaseService.resetInstances()
+    getByIdMock.mockReset()
+    mcpPackageMock.isReady = true
+    mcpPackageMock.getResolvedMcpConfig.mockReset()
+  })
+
+  it('resolves package preview config for stdio rows with no stored type, matching launch dispatch', async () => {
+    const { application } = await import('@application')
+    const mcpRoot = application.getPath('feature.mcp')
+    const pkgDir = path.join(mcpRoot, 'demo-pkg')
+    getByIdMock.mockReturnValue({
+      id: 'pkg-1',
+      name: 'demo-pkg',
+      command: 'node',
+      args: ['index.js'],
+      env: { USER_ONLY: '1' },
+      dxtPath: pkgDir
+    } as unknown as McpServer)
+    mcpPackageMock.getResolvedMcpConfig.mockReturnValue({
+      command: 'bun',
+      args: [path.join(pkgDir, 'win.js')],
+      env: { PLATFORM: 'win' }
+    })
+
+    const service = new McpRuntimeService()
+    expect(service.getEffectivePackageLaunchConfig('pkg-1')).toEqual({
+      command: 'bun',
+      args: [path.join(pkgDir, 'win.js')],
+      env: { USER_ONLY: '1', PLATFORM: 'win' }
+    })
+  })
+
+  it('returns null for URL rows or out-of-root dxtPath values', async () => {
+    const { application } = await import('@application')
+    const mcpRoot = application.getPath('feature.mcp')
+    const service = new McpRuntimeService()
+
+    getByIdMock.mockReturnValue({
+      id: 'url-1',
+      name: 'remote',
+      baseUrl: 'https://example.com/mcp',
+      command: 'node',
+      dxtPath: path.join(mcpRoot, 'demo-pkg')
+    } as unknown as McpServer)
+    expect(service.getEffectivePackageLaunchConfig('url-1')).toBeNull()
+
+    getByIdMock.mockReturnValue({
+      id: 'escape-1',
+      name: 'escape',
+      command: 'node',
+      dxtPath: path.resolve(mcpRoot, '..', 'outside-pkg')
+    } as unknown as McpServer)
+    expect(service.getEffectivePackageLaunchConfig('escape-1')).toBeNull()
   })
 })

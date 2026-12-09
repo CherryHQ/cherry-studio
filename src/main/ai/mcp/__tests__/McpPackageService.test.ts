@@ -438,4 +438,56 @@ describe('McpPackageService package upload collision guard', () => {
       env: { BASE: '1', SHARED: 'platform', EXTRA: '2' }
     })
   })
+
+  it('drops removed platform-only env variables after replacing a same-name package', async () => {
+    const firstManifest = {
+      ...MANIFEST,
+      server: {
+        mcp_config: {
+          command: 'node',
+          args: ['${__dirname}/scripts/base.js'],
+          env: { BASE: '1' },
+          platform_overrides: {
+            [process.platform]: {
+              env: { OBSOLETE_PLATFORM_VAR: 'old' }
+            }
+          }
+        }
+      }
+    }
+    const replacementManifest = {
+      ...MANIFEST,
+      server: {
+        mcp_config: {
+          command: 'node',
+          args: ['${__dirname}/scripts/base.js'],
+          env: { BASE: '2' }
+        }
+      }
+    }
+
+    await withServiceRoot(async () => {
+      const first = await sharedService.uploadDxt(
+        await buildDxt({
+          'manifest.json': JSON.stringify(firstManifest),
+          'scripts/base.js': '// v1'
+        }),
+        'demo.dxt'
+      )
+      expect(first.success).toBe(true)
+      expect(first.data?.resolvedConfig?.env).toEqual({ BASE: '1', OBSOLETE_PLATFORM_VAR: 'old' })
+
+      const replaced = await sharedService.uploadDxt(
+        await buildDxt({
+          'manifest.json': JSON.stringify(replacementManifest),
+          'scripts/base.js': '// v2'
+        }),
+        'demo.dxt'
+      )
+      expect(replaced.success).toBe(true)
+      const resolvedAfterReplacement = sharedService.getResolvedMcpConfig(first.data!.extractDir)
+      expect(resolvedAfterReplacement?.env).toEqual({ BASE: '2' })
+      expect(resolvedAfterReplacement?.env).not.toHaveProperty('OBSOLETE_PLATFORM_VAR')
+    })
+  })
 })

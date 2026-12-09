@@ -386,7 +386,7 @@ describe('AddMcpServerModal', () => {
     expect(screen.getByText(/API_KEY=secret-1/)).toBeInTheDocument()
   })
 
-  it('uses platform-resolved MCPB launch configuration for both saved record and trust preview', async () => {
+  it('shows platform-resolved MCPB env in trust preview without persisting package env defaults into user env', async () => {
     mocks.confirm.mockResolvedValue(false)
     mocks.ipcRequest.mockImplementation(async (channel: string) => {
       if (channel === 'mcp.package.upload_mcpb') {
@@ -436,7 +436,7 @@ describe('AddMcpServerModal', () => {
       expect.objectContaining({
         command: 'bun',
         args: ['/tmp/mcpb-override/win.js'],
-        env: { BASE: '1', OVERRIDE: 'yes' }
+        env: {}
       })
     ])
 
