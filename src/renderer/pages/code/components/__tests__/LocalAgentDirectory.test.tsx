@@ -1189,7 +1189,7 @@ describe('local agent settings navigation', () => {
     await waitFor(() => expect(mockPreferenceState.get('feature.code_cli.selected_agent')).toBe('codex'))
     first.unmount()
 
-    navigation.search = {}
+    navigation.search = {} as { id: string }
     render(<LocalAgentDirectory />)
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Codex')
   })
