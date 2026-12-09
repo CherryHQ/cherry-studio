@@ -57,6 +57,40 @@ function compareOrderKey(a: MiniApp, b: MiniApp): number {
   return a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0
 }
 
+function computePartitionMoves(currentPartition: MiniApp[], orderedPartition: MiniApp[]) {
+  const minimalMoves = computeMinimalMoves(currentPartition, orderedPartition, 'appId')
+  if (minimalMoves.length === 0) return minimalMoves
+
+  const moveById = new Map(minimalMoves.map((move) => [move.id, move]))
+  const orderKeyById = new Map(currentPartition.map((app) => [app.appId, app.orderKey]))
+  const moves: typeof minimalMoves = []
+  let lastKeptKey: string | undefined
+  let movedSinceLastKept = false
+
+  for (let i = 0; i < orderedPartition.length; i++) {
+    const app = orderedPartition[i]
+    const existingMove = moveById.get(app.appId)
+    if (existingMove) {
+      moves.push(existingMove)
+      movedSinceLastKept = true
+      continue
+    }
+
+    const orderKey = orderKeyById.get(app.appId)
+    // Strict `orderKey > anchor` lookup cannot insert between equal stationary keys,
+    // so also move trailing tied rows once a move lands ahead of them.
+    if (lastKeptKey !== undefined && orderKey === lastKeptKey && movedSinceLastKept) {
+      moves.push({ id: app.appId, anchor: { after: orderedPartition[i - 1].appId } })
+      movedSinceLastKept = true
+    } else {
+      lastKeptKey = orderKey
+      movedSinceLastKept = false
+    }
+  }
+
+  return moves
+}
+
 // Filter apps by region
 const filterByRegion = (apps: MiniApp[], region: MiniAppRegion): MiniApp[] => {
   return apps.filter((app) => isVisibleForRegion(app, region))
@@ -417,7 +451,7 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
       const scopeApps = status === 'visible' ? [...enabled, ...pinned] : { enabled, pinned, disabled }[status]
       const orderedIds = new Set(orderedPartition.map((app) => app.appId))
       const currentPartition = scopeApps.filter((app) => orderedIds.has(app.appId)).sort(compareOrderKey)
-      const moves = computeMinimalMoves(currentPartition, orderedPartition, 'appId')
+      const moves = computePartitionMoves(currentPartition, orderedPartition)
       if (moves.length === 0) return
 
       try {

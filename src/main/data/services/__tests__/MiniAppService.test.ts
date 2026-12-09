@@ -447,6 +447,56 @@ describe('MiniAppService', () => {
       }
     )
 
+    it('persists a batch that splits an equal-key tie between enabled and pinned rows through a fresh read', async () => {
+      function readVisibleOrder() {
+        const apps = miniAppService.list()
+        const enabled = apps.filter((app) => app.status === 'enabled')
+        const pinned = apps.filter((app) => app.status === 'pinned')
+        return [...enabled, ...pinned].sort((a, b) => (a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0))
+      }
+
+      await seedCustom({ appId: 'enabled-1', status: 'enabled', orderKey: 'a3' })
+      await seedCustom({ appId: 'pinned-1', status: 'pinned', orderKey: 'a3' })
+      await seedCustom({ appId: 'extra-1', status: 'enabled', orderKey: 'a4' })
+
+      miniAppService.reorder([
+        { id: 'extra-1', anchor: { after: 'enabled-1' } },
+        { id: 'pinned-1', anchor: { after: 'extra-1' } }
+      ])
+
+      const firstRead = readVisibleOrder()
+      const firstEnabled = firstRead.find((app) => app.appId === 'enabled-1')!
+      const firstExtra = firstRead.find((app) => app.appId === 'extra-1')!
+      const firstPinned = firstRead.find((app) => app.appId === 'pinned-1')!
+      expect(firstEnabled.orderKey < firstExtra.orderKey).toBe(true)
+      expect(firstExtra.orderKey < firstPinned.orderKey).toBe(true)
+      expect(firstRead.map((app) => app.appId)).toEqual(['enabled-1', 'extra-1', 'pinned-1'])
+
+      await dbh.db.delete(miniAppTable)
+      await seedCustom({ appId: 'a-1', status: 'enabled', orderKey: 'a1' })
+      await seedCustom({ appId: 'extra-2', status: 'enabled', orderKey: 'a2' })
+      await seedCustom({ appId: 'y-1', status: 'enabled', orderKey: 'a2V' })
+      await seedCustom({ appId: 'enabled-2', status: 'enabled', orderKey: 'a3' })
+      await seedCustom({ appId: 'pinned-2', status: 'pinned', orderKey: 'a3' })
+
+      miniAppService.reorder([
+        { id: 'extra-2', anchor: { after: 'enabled-2' } },
+        { id: 'pinned-2', anchor: { after: 'extra-2' } }
+      ])
+
+      const secondRead = readVisibleOrder()
+      const aRow = secondRead.find((app) => app.appId === 'a-1')!
+      const yRow = secondRead.find((app) => app.appId === 'y-1')!
+      const enabledRow = secondRead.find((app) => app.appId === 'enabled-2')!
+      const extraRow = secondRead.find((app) => app.appId === 'extra-2')!
+      const pinnedRow = secondRead.find((app) => app.appId === 'pinned-2')!
+      expect(aRow.orderKey < yRow.orderKey).toBe(true)
+      expect(yRow.orderKey < enabledRow.orderKey).toBe(true)
+      expect(enabledRow.orderKey < extraRow.orderKey).toBe(true)
+      expect(extraRow.orderKey < pinnedRow.orderKey).toBe(true)
+      expect(secondRead.map((app) => app.appId)).toEqual(['a-1', 'y-1', 'enabled-2', 'extra-2', 'pinned-2'])
+    })
+
     it('should throw NOT_FOUND for non-existent app IDs', async () => {
       let err: unknown
       try {

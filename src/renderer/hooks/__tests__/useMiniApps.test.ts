@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import i18n from '@renderer/i18n/resolver'
+import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import type { MiniApp } from '@shared/data/types/miniApp'
 
@@ -578,6 +579,97 @@ describe('useMiniApps', () => {
         expect(patchBatchTrigger).not.toHaveBeenCalled()
       }
     )
+
+    function getEmittedMoves(): Array<{ id: string; anchor: OrderRequest }> {
+      expect(patchOrderTrigger.mock.calls.length + patchBatchTrigger.mock.calls.length).toBe(1)
+      const [single] = patchOrderTrigger.mock.calls
+      return single
+        ? [{ id: single[0].params.id, anchor: single[0].body }]
+        : patchBatchTrigger.mock.calls[0][0].body.moves
+    }
+
+    it('persists a drop splitting adjacent tied enabled and pinned rows', async () => {
+      const enabled = createGlobalApp('enabled', { status: 'enabled', orderKey: 'a3' })
+      const pinned = createGlobalApp('pinned', { status: 'pinned', orderKey: 'a3' })
+      const extra = createGlobalApp('extra', { status: 'enabled', orderKey: 'a4' })
+      MockUseDataApiUtils.mockQueryData('/mini-apps', paginated([pinned, enabled, extra]))
+      MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'Global')
+
+      const { result } = renderHook(() => useMiniApps())
+
+      expect(result.current.miniApps.map((app) => app.appId)).toEqual(['enabled', 'pinned', 'extra'])
+      await act(() => result.current.reorderMiniAppsByStatus('visible', [enabled, extra, pinned]))
+
+      expect(getEmittedMoves()).toContainEqual({ id: 'pinned', anchor: { after: 'extra' } })
+    })
+
+    it('emits a two-move batch when a drop from before a tie splits tied enabled and pinned rows', async () => {
+      const first = createGlobalApp('a', { status: 'enabled', orderKey: 'a1' })
+      const extra = createGlobalApp('extra', { status: 'enabled', orderKey: 'a2' })
+      const middle = createGlobalApp('y', { status: 'enabled', orderKey: 'a2V' })
+      const enabled = createGlobalApp('enabled', { status: 'enabled', orderKey: 'a3' })
+      const pinned = createGlobalApp('pinned', { status: 'pinned', orderKey: 'a3' })
+      MockUseDataApiUtils.mockQueryData('/mini-apps', paginated([pinned, first, extra, middle, enabled]))
+      MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'Global')
+
+      const { result } = renderHook(() => useMiniApps())
+
+      expect(result.current.miniApps.map((app) => app.appId)).toEqual(['a', 'extra', 'y', 'enabled', 'pinned'])
+      await act(() => result.current.reorderMiniAppsByStatus('visible', [first, middle, enabled, extra, pinned]))
+
+      expect(patchOrderTrigger).not.toHaveBeenCalled()
+      expect(patchBatchTrigger).toHaveBeenCalledExactlyOnceWith({
+        body: {
+          moves: [
+            { id: 'extra', anchor: { after: 'enabled' } },
+            { id: 'pinned', anchor: { after: 'extra' } }
+          ]
+        }
+      })
+    })
+
+    it('moves every trailing tied row when a drop splits a three-way equal-key tie', async () => {
+      const firstEnabled = createGlobalApp('enabled-1', { status: 'enabled', orderKey: 'a3' })
+      const secondEnabled = createGlobalApp('enabled-2', { status: 'enabled', orderKey: 'a3' })
+      const pinned = createGlobalApp('pinned-1', { status: 'pinned', orderKey: 'a3' })
+      const extra = createGlobalApp('extra', { status: 'enabled', orderKey: 'a4' })
+      MockUseDataApiUtils.mockQueryData('/mini-apps', paginated([pinned, firstEnabled, secondEnabled, extra]))
+      MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'Global')
+
+      const { result } = renderHook(() => useMiniApps())
+
+      expect(result.current.miniApps.map((app) => app.appId)).toEqual(['enabled-1', 'enabled-2', 'pinned-1', 'extra'])
+      await act(() => result.current.reorderMiniAppsByStatus('visible', [firstEnabled, extra, secondEnabled, pinned]))
+
+      const emittedMoves = getEmittedMoves()
+      const secondEnabledMove = { id: 'enabled-2', anchor: { after: 'extra' } }
+      expect(emittedMoves).toContainEqual(secondEnabledMove)
+      const secondEnabledMoveIndex = emittedMoves.findIndex((move) => move.id === 'enabled-2')
+      expect(emittedMoves.slice(secondEnabledMoveIndex + 1)).toContainEqual({
+        id: 'pinned-1',
+        anchor: { after: 'enabled-2' }
+      })
+    })
+
+    it('detects equal-key ties from the live query cache even when caller items carry stale orderKeys', async () => {
+      const enabled = createGlobalApp('enabled', { status: 'enabled', orderKey: 'a3' })
+      const pinned = createGlobalApp('pinned', { status: 'pinned', orderKey: 'a3' })
+      const extra = createGlobalApp('extra', { status: 'enabled', orderKey: 'a4' })
+      MockUseDataApiUtils.mockQueryData('/mini-apps', paginated([pinned, enabled, extra]))
+      MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'Global')
+
+      const { result } = renderHook(() => useMiniApps())
+
+      await act(() =>
+        result.current.reorderMiniAppsByStatus('visible', [
+          { ...enabled, orderKey: 'a0' },
+          { ...extra, orderKey: 'a5' },
+          { ...pinned, orderKey: 'a9' }
+        ])
+      )
+
+      expect(getEmittedMoves()).toContainEqual({ id: 'pinned', anchor: { after: 'extra' } })
+    })
   })
 
   // === Edge Cases ===
