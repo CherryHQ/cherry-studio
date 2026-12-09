@@ -211,15 +211,15 @@ describe('QqAdapter discarded attachment notices', () => {
           userName: 'u',
           text,
           messageId: 'mixed-1',
-          images: attachments.includes(imageAttachment)
+          images: attachments.some((attachment) => attachment === imageAttachment)
             ? [{ data: PNG_BYTES.toString('base64'), media_type: 'image/png' }]
             : undefined,
-          files: attachments.includes(fileAttachment)
+          files: attachments.some((attachment) => attachment === fileAttachment)
             ? [{ filename: 'ok.txt', data: 'ZmlsZSBjb250ZW50cw==', media_type: 'text/plain', size: 13 }]
             : undefined
         }
       ])
-      if (attachments.includes(failedAttachment)) {
+      if (attachments.some((attachment) => attachment === failedAttachment)) {
         expect(failedRequests).toHaveLength(attachments.filter((att) => att === failedAttachment).length * 2)
         expect(failedRequests.filter((init) => init?.headers)).toHaveLength(failedRequests.length / 2)
       } else {
