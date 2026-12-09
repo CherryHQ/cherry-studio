@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import os from 'node:os'
 import { pathToFileURL } from 'node:url'
 
 import type * as NodeLlamaCpp from 'node-llama-cpp'
@@ -68,8 +69,26 @@ interface LlmLoaderContext {
 
 interface LlmLoaderModel<TContext extends LlmLoaderContext = LlmLoaderContext> {
   readonly gpuLayers: number
-  createContext(options: { contextSize: { max: number }; createSignal: AbortSignal }): Promise<TContext>
+  createContext(options: {
+    contextSize: { max: number }
+    threads?: number
+    createSignal: AbortSignal
+  }): Promise<TContext>
   dispose(): Promise<void>
+}
+
+const MAX_AUTO_CPU_THREADS = 8
+
+/**
+ * Cap automatic CPU threads to avoid ggml spin-wait contention on virtualized or
+ * hybrid-core hosts (e.g. WSL / Linux arm64) when running purely on CPU.
+ */
+export function resolveCpuThreads(cpuMathCores?: number): number {
+  const cores =
+    typeof cpuMathCores === 'number' && Number.isFinite(cpuMathCores) && cpuMathCores > 0
+      ? Math.floor(cpuMathCores)
+      : Math.max(1, Math.floor(os.cpus().length / 2))
+  return Math.max(1, Math.min(cores, MAX_AUTO_CPU_THREADS))
 }
 
 export function isMemoryExhaustionError(error: unknown): boolean {
@@ -83,6 +102,7 @@ export function isMemoryExhaustionError(error: unknown): boolean {
 export async function loadModelWithContext<TContext extends LlmLoaderContext, TModel extends LlmLoaderModel<TContext>>(
   llamaInstance: {
     readonly gpu: Llama['gpu']
+    readonly cpuMathCores?: number
     loadModel(options: {
       modelPath: string
       gpuLayers?: NodeLlamaCpp.LlamaModelOptions['gpuLayers']
@@ -106,10 +126,12 @@ export async function loadModelWithContext<TContext extends LlmLoaderContext, TM
       useMmap: process.platform === 'win32' && llamaInstance.gpu === 'vulkan' ? false : undefined
     })
     usedGpu = model.gpuLayers > 0
+    const threads = model.gpuLayers === 0 ? resolveCpuThreads(llamaInstance.cpuMathCores) : undefined
     try {
       signal.throwIfAborted()
       const llamaContext = await model.createContext({
         contextSize: { max: maxContextSize },
+        ...(threads !== undefined && { threads }),
         createSignal: signal
       })
       return { model, llamaContext }
@@ -173,13 +195,16 @@ async function loadSequence(
       loaded.context = undefined
     }
     try {
+      const threads = loaded.model.gpuLayers === 0 ? resolveCpuThreads(llama.cpuMathCores) : undefined
       const llamaContext = await loaded.model.createContext({
         contextSize: { max: maxContextSize },
+        ...(threads !== undefined && { threads }),
         createSignal: signal
       })
       logger.info('local chat model loaded', {
         gpu: llama.gpu,
         gpuLayers: loaded.model.gpuLayers,
+        threads,
         contextSize: llamaContext.contextSize
       })
       loaded.context = { maxContextSize, sequence: llamaContext.getSequence() }
@@ -201,6 +226,7 @@ async function loadSequence(
   logger.info('local chat model loaded', {
     gpu: llama.gpu,
     gpuLayers: model.gpuLayers,
+    threads: model.gpuLayers === 0 ? resolveCpuThreads(llama.cpuMathCores) : undefined,
     contextSize: llamaContext.contextSize
   })
   return sequence
@@ -312,7 +338,8 @@ export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
               call.params
             )
           })),
-          usage: { inputTokens: sequence.contextTokens.length - outputTokens, outputTokens }
+          usage: { inputTokens: sequence.contextTokens.length - outputTokens, outputTokens },
+          effectiveContextSize: sequence.contextSize
         }
       } catch (error) {
         throw isContextOverflow(error)

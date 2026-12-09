@@ -857,4 +857,47 @@ describe('LocalModelsSection', () => {
       })
     ).toBeDisabled()
   })
+
+  it('shows the active capped context notice in settings when effectiveContextSize is smaller than configured and clears it on edit', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    getModelOrProvider.mockResolvedValueOnce({ name: 'Qwen3.5 4B', group: 'Qwen', supportsStreaming: true })
+    const defaults = {
+      contextSize: 131072,
+      maxInputTokens: 0,
+      maxOutputTokens: 0,
+      temperature: 1,
+      topK: 20,
+      topP: 0.95,
+      idleUnloadMinutes: 10
+    }
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { models: [{ id, capability: 'llm' }] }
+      if (route === 'local_model.get_chat_settings') {
+        return { defaults, settings: defaults, maxContextSize: 262_144, effectiveContextSize: 69376 }
+      }
+      return undefined
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    const user = userEvent.setup()
+    render(<LocalModelsSection />)
+
+    await user.click(await screen.findByRole('button', { name: /common\.more/ }))
+    await user.click(await screen.findByRole('menuitem', { name: 'common.settings' }))
+    const dialog = within(await screen.findByRole('dialog'))
+
+    expect(
+      await dialog.findByText('settings.dependencies.localModels.parameters.effectiveContextNotice')
+    ).toBeInTheDocument()
+
+    const context = dialog.getByRole('spinbutton', { name: 'models.detail.context_window' })
+    await user.clear(context)
+    await user.type(context, '65536')
+    await user.tab()
+
+    await waitFor(() =>
+      expect(
+        dialog.queryByText('settings.dependencies.localModels.parameters.effectiveContextNotice')
+      ).not.toBeInTheDocument()
+    )
+  })
 })

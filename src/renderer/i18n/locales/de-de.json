@@ -5205,6 +5205,7 @@
   "settings.dependencies.localModels.ocr.name": "Lokale OCR",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · ~140 MB",
   "settings.dependencies.localModels.parameters.contextSize": "So viele Tokens stehen für Verlauf, Eingabe und Antwort zusammen bereit.",
+  "settings.dependencies.localModels.parameters.effectiveContextNotice": "Der aktive Kontext ist auf {{effective}} Tokens begrenzt (konfiguriert: {{configured}}), um in den verfügbaren Speicher zu passen.",
   "settings.dependencies.localModels.parameters.idleUnloadMinutes": "Nach der letzten Anfrage wird das Modell nach dieser Wartezeit aus dem Speicher entladen. Bei 0 bleibt es geladen.",
   "settings.dependencies.localModels.parameters.maxInputTokens": "Tokenlimit für Eingaben samt Verlauf und Tools. 0 setzt kein Zusatzlimit.",
   "settings.dependencies.localModels.parameters.maxOutputTokens": "Tokenlimit pro Antwort samt Denkschritten. 0 setzt kein Zusatzlimit.",

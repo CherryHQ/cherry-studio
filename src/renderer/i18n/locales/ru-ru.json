@@ -5277,6 +5277,7 @@
   "settings.dependencies.localModels.ocr.name": "Локальное распознавание текста",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · ~140 МБ",
   "settings.dependencies.localModels.parameters.contextSize": "Сколько токенов вмещают вместе история чата, ваш запрос и ответ модели.",
+  "settings.dependencies.localModels.parameters.effectiveContextNotice": "Активный контекст ограничен {{effective}} токенами (настроено {{configured}}) в соответствии с доступной памятью.",
   "settings.dependencies.localModels.parameters.idleUnloadMinutes": "После завершения последнего запроса модель выгружается из памяти через указанное время. При значении 0 она остаётся в памяти.",
   "settings.dependencies.localModels.parameters.maxInputTokens": "Лимит токенов запроса с историей и описанием инструментов. 0 снимает лимит.",
   "settings.dependencies.localModels.parameters.maxOutputTokens": "Лимит токенов ответа, включая рассуждения. 0 снимает этот лимит.",

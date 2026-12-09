@@ -44,8 +44,15 @@ export const llmInferenceProcess = defineUtilityProcess<LlmInferenceContract, Ll
 @Injectable('LlmInferenceService')
 @ServicePhase(Phase.WhenReady)
 export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContract> {
+  private readonly effectiveContexts = new Map<LocalModelBundleId, { configured: number; effective: number }>()
+
   constructor() {
     super(llmInferenceProcess, 'llm')
+  }
+
+  getEffectiveContextSize(modelId: LocalModelBundleId, configuredContextSize: number): number | undefined {
+    const entry = this.effectiveContexts.get(modelId)
+    return entry?.configured === configuredContextSize ? entry.effective : undefined
   }
 
   protected onReady(): void {
@@ -66,7 +73,8 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     input: LlmGenerateInput,
     options: { signal?: AbortSignal; onEvent: (event: LlmGenerateEvent) => void }
   ): Promise<LlmGenerateResult> {
-    return this.run(
+    let configuredContextSize = 0
+    const result = await this.run(
       modelId,
       'generate',
       () => {
@@ -84,6 +92,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         if (!modelDir) throw new Error(t('local_model.errors.chat_not_downloaded'))
         const { idleUnloadMinutes, contextSize, maxInputTokens, maxOutputTokens, ...sampling } =
           getLocalChatSettings(modelId).settings
+        configuredContextSize = contextSize
         this.applyIdleTimeout(idleUnloadMinutes)
         const projector = installedDir && bundle.files.find((file) => file.key === 'projector')
         return {
@@ -106,5 +115,9 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
       },
       options
     )
+    if (result.effectiveContextSize !== undefined) {
+      this.effectiveContexts.set(modelId, { configured: configuredContextSize, effective: result.effectiveContextSize })
+    }
+    return result
   }
 }

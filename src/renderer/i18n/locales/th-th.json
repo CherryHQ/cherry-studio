@@ -5205,6 +5205,7 @@
   "settings.dependencies.localModels.ocr.name": "OCR ในเครื่อง",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · ~140 MB",
   "settings.dependencies.localModels.parameters.contextSize": "จำนวนโทเคนที่ใช้ได้รวมกันสำหรับประวัติแชต ข้อความที่ส่ง และคำตอบ",
+  "settings.dependencies.localModels.parameters.effectiveContextNotice": "บริบทที่ใช้งานอยู่ถูกจำกัดไว้ที่ {{effective}} โทเค็น (ค่าที่ตั้งไว้ {{configured}}) เพื่อให้พอดีกับหน่วยความจำที่มีอยู่",
   "settings.dependencies.localModels.parameters.idleUnloadMinutes": "เมื่อคำขอล่าสุดสิ้นสุด โมเดลจะถูกนำออกจากหน่วยความจำหลังจากว่างตามเวลาที่กำหนด ตั้งเป็น 0 เพื่อให้โมเดลอยู่ในหน่วยความจำต่อไป",
   "settings.dependencies.localModels.parameters.maxInputTokens": "จำกัดโทเคนขาเข้า รวมประวัติแชตและคำอธิบายเครื่องมือ ตั้งเป็น 0 หากไม่จำกัดเพิ่ม",
   "settings.dependencies.localModels.parameters.maxOutputTokens": "จำกัดโทเคนต่อคำตอบ รวมการให้เหตุผล ตั้งเป็น 0 หากไม่จำกัดเพิ่ม",
