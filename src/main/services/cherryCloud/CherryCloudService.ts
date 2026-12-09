@@ -65,6 +65,7 @@ import { getMachineCode } from './machineCode'
 const logger = loggerService.withContext('CherryCloudService')
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000
 const CLOUD_CONTROL_REQUEST_TIMEOUT_MS = 30_000
+const BROWSER_AUTHORIZATION_TIMEOUT_MS = 10 * 60 * 1000
 const CLOUD_MODEL_SYNC_CACHE_TTL_MS = 60_000
 // `catalog=full` asks for every published model; servers keep the legacy entitled-only list for older clients.
 const CLOUD_MODEL_CATALOG_PATH = '/v1/models?limit=1000&catalog=full'
@@ -433,13 +434,16 @@ export class CherryCloudService extends BaseService {
       )
       this.assertLifecycleGeneration(lifecycleGeneration)
       this.assertAuthorizationOperation(operation)
-      loopbackCallback.setExpiresAt(created.expires_at)
+      const expiresAt = new Date(
+        Math.min(Date.parse(created.expires_at), Date.now() + BROWSER_AUTHORIZATION_TIMEOUT_MS)
+      ).toISOString()
+      loopbackCallback.setExpiresAt(expiresAt)
       pending = {
         apiOrigin,
         authorizationId: created.authorization_id,
         state: secrets.state,
         codeVerifier: secrets.codeVerifier,
-        expiresAt: created.expires_at,
+        expiresAt,
         operation
       }
       this.cloudState = { ...this.cloudState, device, pending }

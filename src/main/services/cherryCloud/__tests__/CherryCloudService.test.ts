@@ -908,6 +908,31 @@ describe('CherryCloudService', () => {
     })
   })
 
+  it('ends a long browser authorization after ten minutes and lets the user retry', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
+      mocks.appIsPackaged = true
+      mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse('2030-01-02T04:00:00Z'), 201))
+      const service = await createService()
+      const login = service.startLogin()
+      await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
+
+      await vi.advanceTimersByTimeAsync(9 * 60_000)
+      expect((await service.getStatus()).phase).toBe('authorizing')
+      await vi.advanceTimersByTimeAsync(60_000)
+      await expect(login).resolves.toMatchObject({ outcome: 'expired', status: { phase: 'signed-out' } })
+
+      mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse('2030-01-02T04:00:00Z'), 201))
+      const retry = service.startLogin()
+      await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
+      await service.cancelLogin()
+      await expect(retry).resolves.toMatchObject({ outcome: 'cancelled', status: { phase: 'signed-out' } })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not install a Session when login persistence fails', async () => {
     mockAuthorizationFlow()
     mocks.sessionReplace
