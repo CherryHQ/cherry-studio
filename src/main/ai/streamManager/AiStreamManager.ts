@@ -26,7 +26,6 @@ import {
   ServicePhase
 } from '@main/core/lifecycle'
 import { agentSessionMessageService } from '@main/data/services/AgentSessionMessageService'
-import type { SourceSnapshot } from '@main/data/services/AiUsageRecordService'
 import { messageService } from '@main/data/services/MessageService'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { isAbortError } from '@main/utils/error'
@@ -42,25 +41,18 @@ import { aiStreamAdmissionReasons, isDeferredToolOutput, toolResultValue } from 
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { MessageRuntimeSpan, MessageRuntimeTiming } from '@shared/data/types/message'
-import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
+import type { ServiceTierSelection } from '@shared/data/types/model'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { SerializedError } from '@shared/types/error'
 import { KeyedMutex } from '@shared/utils/async'
 
-import type { AiRequestOptions, AsInProcess } from '../AiService'
+import type { AsInProcess } from '../AiService'
 import { applyTurnOutputAttributes } from '../observability'
-import type {
-  AiStreamRequest,
-  ApprovalRequestedEvent,
-  CallOverrides,
-  ContextOwner,
-  InProcessUsageContext
-} from '../types'
+import type { AiStreamRequest, ApprovalRequestedEvent, InProcessUsageContext } from '../types'
 import { AiStreamAdmissionError, type LiveExecutionChangeAdmission, type LiveExecutionChangeIntent } from './admission'
 import { mergeDeltaPayload, splitDeltaPayload } from './buildCompactReplay'
 import { dispatchStreamRequest, type MainDispatchRequest } from './context/dispatch'
 import { createChatStreamLifecycle } from './lifecycle/ChatStreamLifecycle'
-import { promptStreamLifecycle } from './lifecycle/PromptStreamLifecycle'
 import type { StreamLifecycle } from './lifecycle/StreamLifecycle'
 import { TerminalPersistenceError } from './listeners/PersistenceListener'
 import { isRendererListener } from './listeners/WebContentsListener'
@@ -190,7 +182,7 @@ export interface SendInput {
   siblingsGroupId?: number
   /** Replace or append one execution in the current live reply group. */
   liveExecutionChange?: LiveExecutionChange
-  /** Defaults to chat lifecycle. `streamPrompt` passes `promptStreamLifecycle`. */
+  /** Defaults to chat lifecycle. */
   lifecycle?: StreamLifecycle
   /** Admission-time snapshot; temporary/internal streams omit it. */
   isPersistentConversation?: boolean
@@ -1033,12 +1025,10 @@ export class AiStreamManager extends BaseService {
       hasTaskResultOwner: input.listeners.some((listener) => listener.ownsTaskResult)
     }
     this.activeStreams.set(input.topicId, stream)
-    if (stream.lifecycle !== promptStreamLifecycle) {
-      const projection = this.topicProjection(input.topicId)
-      projection.begin([...executions.values()].map(toActiveExecution), true)
-      stream.listeners.set(projection.id, projection)
-    }
-    // Chat broadcasts to SharedCache so `useChatWithHistory.resumeActiveStream` can attach; prompt is silent.
+    const projection = this.topicProjection(input.topicId)
+    projection.begin([...executions.values()].map(toActiveExecution), true)
+    stream.listeners.set(projection.id, projection)
+    // Broadcast to SharedCache so `useChatWithHistory.resumeActiveStream` can attach.
     stream.lifecycle.onCreated(stream)
 
     if ([...executions.values()].every((exec) => exec.abortController.signal.aborted)) {
@@ -1049,87 +1039,6 @@ export class AiStreamManager extends BaseService {
       mode: 'started',
       activeExecutions: [...executions.values()].map(toActiveExecution)
     }
-  }
-
-  /**
-   * One-shot prompt stream for main-internal callers (translate, topic-
-   * naming, summarisation, model probes). `streamId` doubles as the
-   * synthetic topicId for renderer chunk filtering. Uses
-   * `promptStreamLifecycle` — no status broadcast, no grace period, no
-   * attach — so the stream evicts immediately at terminal.
-   */
-  streamPrompt(input: {
-    streamId: string
-    uniqueModelId: UniqueModelId
-    /** Trusted caller's admitted model snapshot, including its selected wire endpoint. */
-    resolvedModel?: AsInProcess<AiStreamRequest>['resolvedModel']
-    prompt?: string
-    messages?: CherryUIMessage[]
-    listener: StreamListener | StreamListener[]
-    /** Per-request overrides (sampling/tools/providerOptions) for assistant-less callers (API gateway). */
-    callOverrides?: CallOverrides
-    /** Which layer owns history shaping; omitted means Cherry-managed. */
-    contextOwner?: ContextOwner
-    replayProviderState?: boolean
-    repairRejectedRequest?: boolean
-    /** Explicit reasoning selection; 'none' disables thinking when the model's wire profile supports off. */
-    reasoningEffort?: ReasoningEffortOption
-    serviceTier?: ServiceTierSelection
-    fastMode?: boolean
-    /** Idle-chunk timeout (ms); resets per chunk. Inherits `CHAT_STREAM_IDLE_TIMEOUT_MS` (120 min) when omitted. */
-    idleTimeoutMs?: number
-    /** In-process agent correlation for gateway-owned provider-request records. */
-    usageContext?: InProcessUsageContext
-    /** Trusted in-process classification for remote token analytics. */
-    tokenUsageSource?: TokenUsageSource
-    source?: SourceSnapshot | null
-    /** Per-request retry limit; `0` also disables model fallback. */
-    maxRetries?: number
-    utilityTask?: boolean
-    onModelTransportFailure?: AiRequestOptions['onModelTransportFailure']
-  }): SendResult {
-    const messages: CherryUIMessage[] =
-      input.messages && input.messages.length > 0
-        ? input.messages
-        : [{ id: 'prompt-user', role: 'user', parts: [{ type: 'text', text: input.prompt ?? '' }] }]
-
-    const request: ManagedAiStreamRequest = {
-      // A trusted Agent SDK call belongs to its agent session; anything else is its own conversation.
-      conversation: {
-        id: input.usageContext ? input.usageContext.agentSessionId : input.streamId,
-        topicId: input.streamId
-      },
-      trigger: 'submit-message',
-      uniqueModelId: input.uniqueModelId,
-      ...(input.resolvedModel ? { resolvedModel: input.resolvedModel } : {}),
-      ...(input.utilityTask ? { utilityTask: true } : {}),
-      messages,
-      callOverrides: input.callOverrides,
-      contextOwner: input.contextOwner,
-      replayProviderState: input.replayProviderState,
-      repairRejectedRequest: input.repairRejectedRequest,
-      reasoningEffort: input.reasoningEffort,
-      serviceTier: input.serviceTier,
-      fastMode: input.fastMode,
-      ...(input.usageContext ? { usageContext: input.usageContext } : {}),
-      ...(input.tokenUsageSource ? { tokenUsageSource: input.tokenUsageSource } : {}),
-      source: input.source,
-      ...(input.idleTimeoutMs !== undefined || input.maxRetries !== undefined || input.onModelTransportFailure
-        ? {
-            requestOptions: {
-              ...(input.idleTimeoutMs !== undefined ? { timeout: input.idleTimeoutMs } : {}),
-              ...(input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {}),
-              onModelTransportFailure: input.onModelTransportFailure
-            }
-          }
-        : {})
-    }
-    return this.send({
-      topicId: input.streamId,
-      models: [{ modelId: input.uniqueModelId, request }],
-      listeners: Array.isArray(input.listener) ? input.listener : [input.listener],
-      lifecycle: promptStreamLifecycle
-    })
   }
 
   startRuntimeTurn(input: StartRuntimeTurnInput): SendResult {
@@ -1785,8 +1694,7 @@ export class AiStreamManager extends BaseService {
     topicId: string,
     modelId: ExecutionId,
     error: SerializedError,
-    expectedExecution?: StreamExecution,
-    originalError?: unknown
+    expectedExecution?: StreamExecution
   ): Promise<void> {
     const stream = this.activeStreams.get(topicId)
     if (!stream) return
@@ -1829,7 +1737,7 @@ export class AiStreamManager extends BaseService {
 
     const settleTerminalDispatch = this.beginTerminalDispatch(topicId)
     try {
-      await this.dispatchToListeners(stream, exec, result, originalError)
+      await this.dispatchToListeners(stream, exec, result)
       this.emitUnsuccessfulExecution(stream, exec, result)
 
       // See onExecutionDone: awaited terminal dispatch may outlive this stream's registry slot.
@@ -2208,7 +2116,7 @@ export class AiStreamManager extends BaseService {
     exec.loopPromise = launchLoop()
       .catch((err) => {
         // Defensive funnel for sync throws (e.g. `streamText` rejects before returning a stream).
-        return this.onExecutionError(topicId, modelId, serializeError(err), exec, err)
+        return this.onExecutionError(topicId, modelId, serializeError(err), exec)
       })
       .finally(() => activity.dispose())
 
@@ -2294,7 +2202,7 @@ export class AiStreamManager extends BaseService {
           { topicId, modelId, err: chatErrorContext(err) }
         )
       }
-      await this.onExecutionError(topicId, modelId, serializeError(err), exec, err)
+      await this.onExecutionError(topicId, modelId, serializeError(err), exec)
       return
     }
 
@@ -2419,7 +2327,7 @@ export class AiStreamManager extends BaseService {
           : fromThrow
       if (fromThrow.reportingHandled === true) serialized.reportingHandled = true
       if (!abortShaped) serialized.streamStage = 'response-stream'
-      await this.onExecutionError(topicId, modelId, serialized, exec, result.threw.error)
+      await this.onExecutionError(topicId, modelId, serialized, exec)
       return
     }
 
@@ -2542,8 +2450,7 @@ export class AiStreamManager extends BaseService {
   private async dispatchToListeners(
     stream: ActiveStream,
     exec: StreamExecution,
-    result: StreamDoneResult | StreamPausedResult | StreamErrorResult,
-    originalError?: unknown
+    result: StreamDoneResult | StreamPausedResult | StreamErrorResult
   ): Promise<void> {
     const dead: string[] = []
     const listeners = [...stream.listeners]
@@ -2573,7 +2480,7 @@ export class AiStreamManager extends BaseService {
             ? listener.onDone(result)
             : result.status === 'paused'
               ? listener.onPaused(result)
-              : listener.onError(result, stream.lifecycle === promptStreamLifecycle ? originalError : undefined)
+              : listener.onError(result)
         exec.finalMessage = result.finalMessage
         await dispatch
       } catch (err) {

@@ -7,20 +7,22 @@ import { Semaphore } from 'async-mutex'
 import { status } from 'elysia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { StreamListener } from '@main/ai/streamManager/types'
+import type { StreamErrorResult, StreamListener } from '@main/ai/streamManager/types'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { StreamIdleTimeoutError } from '@main/utils/withIdleTimeout'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
+import type { SerializedError } from '@shared/types/error'
 
 /**
  * Exercises the streaming path of `processMessage`: the `ReadableStream` wiring,
  * the `SseListener` push → adapter/formatter → SSE-frame flow, terminal close,
- * startup commitment, and `signal`-driven abort. The AiStreamManager, provider
+ * startup commitment, and `signal`-driven abort. `AiService.streamText`, provider
  * lookup, and adapter factories are stubbed; the real listener/stream glue runs.
  */
 
 const {
-  mockStreamPrompt,
+  mockStreamText,
   mockAbort,
   mockGetProvider,
   mockListModels,
@@ -33,7 +35,7 @@ const {
   mockLoggerWarn,
   captured
 } = vi.hoisted(() => ({
-  mockStreamPrompt: vi.fn(),
+  mockStreamText: vi.fn(),
   mockAbort: vi.fn(),
   mockGetProvider: vi.fn(),
   mockListModels: vi.fn(),
@@ -54,8 +56,8 @@ const {
 vi.mock('@application', () => ({
   application: {
     get: vi.fn((name: string) =>
-      name === 'AiStreamManager'
-        ? { streamPrompt: mockStreamPrompt, abort: mockAbort }
+      name === 'AiService'
+        ? { streamText: mockStreamText }
         : name === 'ApiGatewayService'
           ? {
               resolveAgentSessionUsage: mockResolveAgentSessionUsage,
@@ -159,6 +161,126 @@ function convertMockAnthropicMessages(params: MessageCreateParams): CherryUIMess
   return messages
 }
 
+function rehydrateSerializedError(serialized: SerializedError): Error {
+  const error = new Error(serialized.message ?? '')
+  Object.assign(error, serialized)
+  return error
+}
+
+function createControlledStreamDriver(signal: AbortSignal): {
+  stream: ReadableStream<UIMessageChunk>
+  listener: StreamListener
+} {
+  type QueueItem =
+    | { kind: 'chunk'; chunk: UIMessageChunk }
+    | { kind: 'done'; resolve: () => void }
+    | { kind: 'paused'; resolve: () => void }
+    | { kind: 'error'; error: unknown; resolve: () => void }
+
+  const queue: QueueItem[] = []
+  let notify: (() => void) | null = null
+  let finished = false
+  const pendingResolvers: Array<() => void> = []
+
+  const wake = () => {
+    const fn = notify
+    notify = null
+    fn?.()
+  }
+
+  const resolveAllPending = () => {
+    for (const resolve of pendingResolvers.splice(0)) resolve()
+    for (const item of queue) {
+      if (item.kind !== 'chunk') item.resolve()
+    }
+  }
+
+  if (signal.aborted) {
+    finished = true
+    mockAbort(signal.reason)
+  } else {
+    signal.addEventListener(
+      'abort',
+      () => {
+        finished = true
+        mockAbort(signal.reason)
+        wake()
+        resolveAllPending()
+      },
+      { once: true }
+    )
+  }
+
+  const stream = new ReadableStream<UIMessageChunk>(
+    {
+      async pull(controller) {
+        while (queue.length === 0 && !finished) {
+          await new Promise<void>((resolve) => {
+            notify = resolve
+          })
+        }
+        const next = queue.shift()
+        if (!next) {
+          if (finished) controller.close()
+          return
+        }
+        if (next.kind === 'chunk') {
+          controller.enqueue(next.chunk)
+          return
+        }
+        finished = true
+        if (next.kind === 'done') {
+          controller.close()
+        } else if (next.kind === 'paused') {
+          if (signal.aborted) controller.close()
+          else controller.error(new StreamIdleTimeoutError())
+        } else {
+          controller.error(next.error)
+        }
+        next.resolve()
+        resolveAllPending()
+      },
+      cancel() {
+        finished = true
+        wake()
+        resolveAllPending()
+      }
+    },
+    { highWaterMark: 0 }
+  )
+
+  const enqueueTerminal = (makeItem: (resolve: () => void) => QueueItem): Promise<void> => {
+    if (finished) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      pendingResolvers.push(resolve)
+      queue.push(makeItem(resolve))
+      wake()
+    })
+      .then(() => new Promise<void>((resolve) => queueMicrotask(resolve)))
+      .then(() => new Promise<void>((resolve) => queueMicrotask(resolve)))
+  }
+
+  const listener: StreamListener = {
+    id: 'test-stream-driver',
+    onChunk: (chunk) => {
+      if (finished) return
+      queue.push({ kind: 'chunk', chunk })
+      wake()
+    },
+    onDone: () => enqueueTerminal((resolve) => ({ kind: 'done', resolve })),
+    onPaused: () => enqueueTerminal((resolve) => ({ kind: 'paused', resolve })),
+    onError: (result: StreamErrorResult, originalError?: unknown) =>
+      enqueueTerminal((resolve) => ({
+        kind: 'error',
+        error: originalError !== undefined ? originalError : rehydrateSerializedError(result.error),
+        resolve
+      })),
+    isAlive: () => !finished
+  }
+
+  return { stream, listener }
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   captured.listener = undefined
@@ -171,8 +293,10 @@ beforeEach(() => {
       capabilities: []
     }
   ])
-  mockStreamPrompt.mockImplementation((opts: { listener: StreamListener }) => {
-    captured.listener = opts.listener
+  mockStreamText.mockImplementation(async (opts: { requestOptions?: { signal?: AbortSignal } }) => {
+    const driver = createControlledStreamDriver(opts.requestOptions?.signal ?? new AbortController().signal)
+    captured.listener = driver.listener
+    return { kind: 'chunks' as const, stream: driver.stream }
   })
   mockResolveAgentSessionUsage.mockReturnValue(undefined)
   mockIsInternalAgentRequest.mockReturnValue(false)
@@ -260,7 +384,7 @@ async function processAndCaptureStreamMessages(
   await captured.listener!.onDone({} as any)
   await response
 
-  return mockStreamPrompt.mock.calls[0][0].messages as CherryUIMessage[]
+  return mockStreamText.mock.calls[0][0].messages as CherryUIMessage[]
 }
 
 describe('processMessage (Anthropic client tools)', () => {
@@ -283,7 +407,7 @@ describe('processMessage (Anthropic client tools)', () => {
 
       await processAndCaptureStreamMessages(params)
 
-      const tools: ToolSet = mockStreamPrompt.mock.calls[0][0].callOverrides.tools
+      const tools: ToolSet = mockStreamText.mock.calls[0][0].callOverrides.tools
       expect(tools).toBeDefined()
       expect(Object.keys(tools)).toEqual(['get_weather'])
       if (endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) expect(tools.get_weather.strict).toBe(false)
@@ -443,7 +567,7 @@ describe('processMessage (internal Agent continuation normalization)', () => {
     expect(mockToAiSdkTools).not.toHaveBeenCalled()
     expect(mockExtractStreamOptions).not.toHaveBeenCalled()
     expect(mockExtractProviderOptions).not.toHaveBeenCalled()
-    expect(mockStreamPrompt).not.toHaveBeenCalled()
+    expect(mockStreamText).not.toHaveBeenCalled()
     expect(JSON.stringify(mockLoggerWarn.mock.calls)).not.toContain('/tmp/secret-input')
     expect(JSON.stringify(mockLoggerWarn.mock.calls)).not.toContain('SECRET_WRITE')
   })
@@ -729,7 +853,7 @@ describe('processMessage (streaming)', () => {
     await vi.waitFor(() => expect(captured.listener).toBeDefined())
 
     expect(mockResolveAgentSessionUsage).toHaveBeenCalledWith(requestHeaders, 'gateway-response')
-    expect(mockStreamPrompt).toHaveBeenCalledWith(expect.objectContaining({ tokenUsageSource: 'agent', usageContext }))
+    expect(mockStreamText).toHaveBeenCalledWith(expect.objectContaining({ tokenUsageSource: 'agent', usageContext }))
 
     commit(captured.listener!)
     await captured.listener!.onDone({} as any)
@@ -746,7 +870,9 @@ describe('processMessage (streaming)', () => {
       })
       await vi.waitFor(() => expect(captured.listener).toBeDefined())
 
-      expect(mockStreamPrompt).toHaveBeenCalledWith(expect.objectContaining({ maxRetries: 0 }))
+      expect(mockStreamText).toHaveBeenCalledWith(
+        expect.objectContaining({ requestOptions: expect.objectContaining({ maxRetries: 0 }) })
+      )
 
       if (stream) commit(captured.listener!)
       await captured.listener!.onDone({} as any)
@@ -764,7 +890,7 @@ describe('processMessage (streaming)', () => {
     })
     await vi.waitFor(() => expect(captured.listener).toBeDefined())
 
-    const streamPromptInput = mockStreamPrompt.mock.calls[0][0]
+    const streamPromptInput = mockStreamText.mock.calls[0][0]
     expect(streamPromptInput).toEqual(expect.objectContaining({ tokenUsageSource: 'agent' }))
     expect(streamPromptInput).not.toHaveProperty('usageContext')
 
@@ -782,7 +908,7 @@ describe('processMessage (streaming)', () => {
 
     const res = await response
     expect(res.headers.get('Content-Type')).toBe('text/event-stream')
-    expect(mockStreamPrompt).toHaveBeenCalledOnce()
+    expect(mockStreamText).toHaveBeenCalledOnce()
 
     const text = await readAll(res.body)
     expect(text).toContain('"type":"start"')
@@ -831,7 +957,7 @@ describe('processMessage (streaming)', () => {
       signal: controller.signal
     })
 
-    expect(mockStreamPrompt).not.toHaveBeenCalled()
+    expect(mockStreamText).not.toHaveBeenCalled()
     await expect(readAll(res.body)).resolves.toBe('')
   })
 
@@ -870,7 +996,7 @@ describe('processMessage (streaming)', () => {
     commit(listener)
     await response
 
-    expect(mockStreamPrompt).toHaveBeenCalledWith(expect.objectContaining({ contextOwner: 'caller' }))
+    expect(mockStreamText).toHaveBeenCalledWith(expect.objectContaining({ contextOwner: 'caller' }))
   })
 
   it('returns JSON (not a stream) for non-streaming requests', async () => {
@@ -898,7 +1024,7 @@ describe('processMessage (streaming)', () => {
     })
 
     await vi.waitFor(() => expect(captured.listener).toBeDefined())
-    expect(mockStreamPrompt).toHaveBeenCalledWith(expect.objectContaining({ tokenUsageSource: 'agent' }))
+    expect(mockStreamText).toHaveBeenCalledWith(expect.objectContaining({ tokenUsageSource: 'agent' }))
     await captured.listener!.onDone({} as any)
     await resPromise
   })
@@ -950,7 +1076,7 @@ describe('processMessage (error & pause)', () => {
     listener.onChunk({ type: 'start' } as any)
     void listener.onError({ status: 'error', error } as any)
 
-    await expect(response).rejects.toBe(error)
+    await expect(response).rejects.toMatchObject(error)
   })
 
   it('streaming: an error after commitment emits a dialect error frame, not the raw SerializedError', async () => {
@@ -1167,7 +1293,7 @@ describe('processMessage (statusless interruption delivery)', () => {
               })
           } else {
             if (!('error' in result)) throw new Error('Pending failure returned a successful response')
-            expect(result.error).toBe(payload.error)
+            expect(result.error).toMatchObject(payload.error)
             const mapped = gatewayErrorHandler({
               request: new Request(`http://fixture${path}`),
               code: 'UNKNOWN',
@@ -1218,7 +1344,7 @@ describe('caller-owned Responses instructions', () => {
         requestHeaders: new Headers({ 'x-cherry-reasoning-effort': 'low' })
       })
       await vi.waitFor(() => expect(captured.listener).toBeDefined())
-      const request = mockStreamPrompt.mock.calls[0][0]
+      const request = mockStreamText.mock.calls[0][0]
       expect(request.callOverrides.providerOptions?.openai?.instructions).toBe(instructions)
       expect(
         request.messages.map((message: CherryUIMessage) => ({ role: message.role, parts: message.parts }))
@@ -1817,7 +1943,7 @@ describe('processMessage (release and terminal callback invariants)', () => {
         expect(body).toContain('"error"')
       } else {
         await listener.onError({ status: 'error', error } as any)
-        await expect(pending).rejects.toBe(error)
+        await expect(pending).rejects.toMatchObject(error)
       }
 
       expect(onError).toHaveBeenCalledTimes(1)

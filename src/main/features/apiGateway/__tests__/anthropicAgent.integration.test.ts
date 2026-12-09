@@ -27,7 +27,6 @@ import { AiService } from '@main/ai/AiService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { createPiGatewayModelBinding } from '@main/ai/runtime/piDurable/gatewayModelBinding'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
-import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import type * as CustomFetch from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
@@ -38,17 +37,12 @@ const mocks = vi.hoisted(() => ({
   internal: true,
   sessionId: 'agent-session',
   transport: vi.fn<typeof fetch>(),
-  manager: undefined as AiStreamManager | undefined,
   ai: undefined as AiService | undefined
 }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory, defaultServiceInstances } = await import('@test-mocks/main/application')
   const overrides = {
     ...defaultServiceInstances,
-    AiStreamManager: {
-      streamPrompt: (input: Parameters<AiStreamManager['streamPrompt']>[0]) => mocks.manager!.streamPrompt(input),
-      abort: (id: string) => mocks.manager!.abort(id, 'client disconnected')
-    },
     AiService: {
       streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input),
       streamSingleStep: (input: Parameters<AiService['streamSingleStep']>[0]) => mocks.ai!.streamSingleStep(input)
@@ -155,7 +149,6 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     BaseService.resetInstances()
     mocks.internal = true
     mocks.sessionId = 'agent-session'
-    mocks.manager = new AiStreamManager()
     mocks.ai = new AiService()
     mocks.transport.mockReset()
     dbh.db
@@ -638,7 +631,6 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     ]
 
     BaseService.resetInstances()
-    mocks.manager = new AiStreamManager()
     mocks.ai = new AiService()
     dbh.db
       .update(userModelTable)

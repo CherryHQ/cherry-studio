@@ -2,9 +2,8 @@ import type { ActiveStream } from '../types'
 
 /**
  * Strategy hooks called at fixed points by `AiStreamManager`; the
- * manager itself has no `if (ephemeral)` branches. Implementations:
- * `chatStreamLifecycle` (cross-window broadcast + 30 s grace period)
- * and `promptStreamLifecycle` (silent, no attach, immediate evict).
+ * manager itself has no `if (ephemeral)` branches. Default implementation:
+ * `chatStreamLifecycle` (cross-window broadcast + 30 s grace period).
  * Hooks are synchronous — async work is the implementation's problem.
  */
 export interface StreamLifecycle {
