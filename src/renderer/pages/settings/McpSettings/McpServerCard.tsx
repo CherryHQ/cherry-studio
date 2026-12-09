@@ -1,4 +1,4 @@
-import { CircleXIcon, ExternalLink } from 'lucide-react'
+import { CircleXIcon, ArrowUpRight } from 'lucide-react'
 import type React from 'react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useState } from 'react'
@@ -240,7 +240,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
                 size="icon-sm"
                 className="size-7 rounded-md text-muted-foreground shadow-none hover:text-foreground"
                 onClick={handleOpenUrl}>
-                <ExternalLink size={13} />
+                <ArrowUpRight size={13} />
               </Button>
             )}
           </SourceCell>

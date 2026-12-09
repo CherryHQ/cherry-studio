@@ -2779,7 +2779,6 @@
   "local_agents.auth_zcode_zai_setup_hint": "Guarda una clave API de Z.AI Coding Plan en la terminal mediante zcode-acp setup.",
   "local_agents.badge": "Local",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_banner": "Servicios de agentes está en fase beta. Consulta las preguntas frecuentes o envía tus comentarios si encuentras algún problema.",
   "local_agents.beta_banner_link": "FAQ y comentarios",
   "local_agents.beta_tooltip": "Servicios de agentes está actualmente en fase beta. Sus funciones y la compatibilidad con CLI siguen mejorando continuamente.",
   "local_agents.browser_control": "Control del navegador integrado",

@@ -2779,7 +2779,6 @@
   "local_agents.auth_zcode_zai_setup_hint": "Lưu khóa API Z.AI Coding Plan trong terminal qua zcode-acp setup.",
   "local_agents.badge": "Cục bộ",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_banner": "Dịch vụ tác nhân đang ở giai đoạn Beta. Hãy xem FAQ hoặc gửi phản hồi nếu bạn gặp sự cố.",
   "local_agents.beta_banner_link": "FAQ & Phản hồi",
   "local_agents.beta_tooltip": "Dịch vụ tác nhân hiện đang ở giai đoạn beta. Tính năng và khả năng tương thích CLI đang được cải thiện liên tục.",
   "local_agents.browser_control": "Điều khiển trình duyệt tích hợp",

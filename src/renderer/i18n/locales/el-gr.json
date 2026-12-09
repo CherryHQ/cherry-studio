@@ -2779,7 +2779,6 @@
   "local_agents.auth_zcode_zai_setup_hint": "Αποθηκεύστε ένα κλειδί API Z.AI Coding Plan στο τερματικό μέσω zcode-acp setup.",
   "local_agents.badge": "Τοπικό",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_banner": "Οι Υπηρεσίες πρακτόρων βρίσκονται σε έκδοση Beta. Δείτε τις συχνές ερωτήσεις ή στείλτε σχόλια εάν αντιμετωπίσετε κάποιο πρόβλημα.",
   "local_agents.beta_banner_link": "FAQ & Σχόλια",
   "local_agents.beta_tooltip": "Οι Υπηρεσίες πρακτόρων βρίσκονται αυτήν τη στιγμή σε φάση beta. Οι λειτουργίες και η συμβατότητα CLI βελτιώνονται συνεχώς.",
   "local_agents.browser_control": "Έλεγχος ενσωματωμένου προγράμματος περιήγησης",

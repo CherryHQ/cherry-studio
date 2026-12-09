@@ -2782,7 +2782,6 @@
   "local_agents.auth_zcode_zai_setup_hint": "Salvați o cheie API Z.AI Coding Plan în terminal folosind zcode-acp setup.",
   "local_agents.badge": "Local",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_banner": "Servicii de agenți este în versiune Beta. Consultă secțiunea FAQ sau trimite feedback dacă întâmpini probleme.",
   "local_agents.beta_banner_link": "FAQ și feedback",
   "local_agents.beta_tooltip": "Servicii de agenți se află momentan în faza beta. Funcționalitățile și compatibilitatea CLI sunt îmbunătățite continuu.",
   "local_agents.browser_control": "Control browser încorporat",

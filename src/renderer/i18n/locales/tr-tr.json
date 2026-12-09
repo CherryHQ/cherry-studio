@@ -2779,7 +2779,6 @@
   "local_agents.auth_zcode_zai_setup_hint": "Terminalde zcode-acp setup ile bir Z.AI Coding Plan API anahtarı kaydedin.",
   "local_agents.badge": "Yerel",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_banner": "Ajan hizmetleri Beta aşamasındadır. Bir sorunla karşılaşırsanız SSS bölümüne göz atın veya geri bildirim paylaşın.",
   "local_agents.beta_banner_link": "SSS ve Geri Bildirim",
   "local_agents.beta_tooltip": "Ajan hizmetleri şu anda beta aşamasındadır. Özellikler ve CLI uyumluluğu sürekli geliştirilmektedir.",
   "local_agents.browser_control": "Yerleşik tarayıcı kontrolü",
