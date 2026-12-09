@@ -6,6 +6,9 @@
  * Download-time only. Inference never consults it: models load by absolute path, which is
  * what keeps them off the network entirely.
  */
+import { application } from '@application'
+import { BINARY_INSTALL_PREFERENCE_KEY } from '@shared/data/presets/binaryTools'
+
 import type { DownloadUrls, ModelSourceId } from '../catalog/types'
 
 export type { ModelSourceId } from '../catalog/types'
@@ -66,4 +69,83 @@ export function resolveModelFileUrl(id: ModelSourceId, repo: string, file: strin
   const source = SOURCES[id]
   const repoPath = source.remotePathTemplate.replace('{model}', repo).replace('{revision}', revision ?? source.revision)
   return `${source.remoteHost}/${repoPath}/${file}`
+}
+
+const CHINA_TIMEZONES = new Set([
+  'Asia/Shanghai',
+  'Asia/Chongqing',
+  'Asia/Harbin',
+  'Asia/Urumqi',
+  'Asia/Kashgar',
+  'PRC'
+])
+
+function sanitizePublicMirrorUrl(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  if (!trimmed) return undefined
+  try {
+    const parsed = new URL(trimmed)
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
+      return undefined
+    }
+    return parsed.toString().replace(/\/$/, '')
+  } catch {
+    return undefined
+  }
+}
+
+/** Read user-configured binary install mirrors cleanly, ignoring missing services or invalid URLs. */
+export function readInstallMirrorSettings(): { githubMirror?: string; npmRegistry?: string } {
+  try {
+    const settings = application.get('PreferenceService')?.get?.(BINARY_INSTALL_PREFERENCE_KEY) as
+      | { githubMirror?: string; npmRegistry?: string }
+      | undefined
+    return {
+      githubMirror: sanitizePublicMirrorUrl(settings?.githubMirror),
+      npmRegistry: sanitizePublicMirrorUrl(settings?.npmRegistry)
+    }
+  } catch {
+    return {}
+  }
+}
+
+/** Prepend `githubMirror/<url>` ahead of direct `github.com` URLs while preserving direct fallback. */
+export function applyGithubMirror(urls: readonly string[], githubMirror?: string): string[] {
+  if (!githubMirror) return [...urls]
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (url: string) => {
+    if (seen.has(url)) return
+    seen.add(url)
+    out.push(url)
+  }
+  for (const url of urls) {
+    if (url.startsWith('https://github.com/')) {
+      push(`${githubMirror}/${url}`)
+    }
+    push(url)
+  }
+  return out
+}
+
+export interface RegionDetector {
+  detectIsInChina?: () => Promise<boolean>
+  isInChina: () => Promise<boolean>
+}
+
+/** Resolve download region preference, falling back to local timezone when IP geolocation is blocked. */
+export async function resolveDownloadSourcePreference(
+  region?: RegionDetector,
+  timeZone?: string
+): Promise<DownloadSourcePreference> {
+  const target = region ?? (await import('@main/services/RegionService')).regionService
+  if (typeof target.detectIsInChina === 'function') {
+    try {
+      return (await target.detectIsInChina()) ? 'china-first' : 'global-first'
+    } catch {
+      const tz = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+      return CHINA_TIMEZONES.has(tz) ? 'china-first' : 'global-first'
+    }
+  }
+  return (await target.isInChina()) ? 'china-first' : 'global-first'
 }

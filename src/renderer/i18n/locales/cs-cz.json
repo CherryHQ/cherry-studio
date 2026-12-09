@@ -5224,6 +5224,7 @@
   "settings.dependencies.localModels.sources": "Zdroje modelu",
   "settings.dependencies.localModels.stage.preparing": "Příprava…",
   "settings.dependencies.localModels.stage.runtime": "Stahování běhového prostředí…",
+  "settings.dependencies.localModels.stage.verifying": "Ověřování souborů…",
   "settings.dependencies.localModels.stage.weights": "Stahování souborů modelu…",
   "settings.dependencies.localModels.status.downloading": "Stahování…",
   "settings.dependencies.localModels.status.ready": "Připraveno",

@@ -11,9 +11,14 @@ import { loggerService } from '@logger'
 
 import type { ArtifactPlatformFiles, SharedArtifact } from '../catalog/types'
 import { currentPlatformKey } from '../catalog/types'
-import { streamToFileVerified, withMirrorFallback } from './downloadEngine'
+import { MIRROR_PROBE_MIN_BYTES, rankMirrorsBySpeed, streamToFileVerified, withMirrorFallback } from './downloadEngine'
 import { detectLlamaAcceleration, selectedLlamaAcceleration, selectCpuFallback } from './llamaAcceleration'
-import { type DownloadSourcePreference, orderDownloadUrls } from './modelSource'
+import {
+  applyGithubMirror,
+  type DownloadSourcePreference,
+  orderDownloadUrls,
+  readInstallMirrorSettings
+} from './modelSource'
 
 const logger = loggerService.withContext('sharedArtifactAcquisition')
 
@@ -103,12 +108,18 @@ function tarballUrls(
   platform: ArtifactPlatformFiles,
   registryOrder: readonly ArtifactRegistryId[]
 ): string[] {
+  const { githubMirror, npmRegistry } = readInstallMirrorSettings()
   if (platform.tarballUrls) {
-    return orderDownloadUrls(platform.tarballUrls, registryOrder[0] === 'npmmirror' ? 'china-first' : 'global-first')
+    return applyGithubMirror(
+      orderDownloadUrls(platform.tarballUrls, registryOrder[0] === 'npmmirror' ? 'china-first' : 'global-first'),
+      githubMirror
+    )
   }
-  return registryOrder.map(
-    (id) => `${NPM_REGISTRIES[id]}/${platform.packageName}/-/${tarballFileName(platform, artifact.version)}`
-  )
+  const fileName = tarballFileName(platform, artifact.version)
+  const urls = registryOrder.map((id) => `${NPM_REGISTRIES[id]}/${platform.packageName}/-/${fileName}`)
+  if (!npmRegistry) return urls
+  const customUrl = `${npmRegistry}/${platform.packageName}/-/${fileName}`
+  return urls.includes(customUrl) ? [customUrl, ...urls.filter((u) => u !== customUrl)] : [customUrl, ...urls]
 }
 
 /** npm names a tarball after the unscoped package: `@scope/name` publishes `name-<version>.tgz`. */
@@ -141,7 +152,10 @@ export async function installArtifact(
     for (const item of archives) {
       signal.throwIfAborted()
       const size = item.downloadBytes ?? 1
-      const urls = tarballUrls(artifact, item, registryOrder)
+      let urls = tarballUrls(artifact, item, registryOrder)
+      if (urls.length > 1 && (item.downloadBytes ?? 0) >= MIRROR_PROBE_MIN_BYTES) {
+        urls = await rankMirrorsBySpeed(urls, signal)
+      }
       const tarballPath = path.join(tmpDir, path.posix.basename(new URL(urls[0]).pathname))
       const extractDir = path.join(tmpDir, 'extract', item.installSubdir)
       try {
@@ -149,6 +163,7 @@ export async function installArtifact(
           streamToFileVerified(url, tarballPath, {
             sha256: item.tarballSha256,
             signal,
+            sizeBytes: item.downloadBytes,
             onProgress: (fraction) => onProgress?.((completed + fraction * size) / total)
           })
         )

@@ -414,6 +414,31 @@ describe('LocalModelsSection', () => {
     )
     expect(within(embeddingCard()).getByText('settings.dependencies.localModels.stage.weights')).toBeInTheDocument()
     expect(within(embeddingCard()).getByText(/hf-mirror\.com/)).toBeInTheDocument()
+
+    act(() =>
+      publishLocalModelStatus(EMBEDDING, {
+        status: 'downloading',
+        percent: 64,
+        stage: 'weights',
+        source: 'modelscope.cn',
+        bytesPerSecond: 10 * 1024 * 1024,
+        etaSeconds: 75
+      })
+    )
+    expect(within(embeddingCard()).getByText(/10(\.0)? MB\/s/)).toBeInTheDocument()
+    expect(within(embeddingCard()).getByText(/1m 15s/)).toBeInTheDocument()
+    expect(within(embeddingCard()).getByText(/64%/)).toBeInTheDocument()
+
+    act(() =>
+      publishLocalModelStatus(EMBEDDING, {
+        status: 'downloading',
+        percent: 99,
+        stage: 'verifying',
+        source: 'modelscope.cn'
+      })
+    )
+    expect(within(embeddingCard()).getByText('settings.dependencies.localModels.stage.verifying')).toBeInTheDocument()
+    expect(within(embeddingCard()).queryByText(/MB\/s/)).not.toBeInTheDocument()
   })
 
   it.each([

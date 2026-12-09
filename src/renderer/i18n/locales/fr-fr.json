@@ -5220,6 +5220,7 @@
   "settings.dependencies.localModels.sources": "Sources du modèle",
   "settings.dependencies.localModels.stage.preparing": "Préparation…",
   "settings.dependencies.localModels.stage.runtime": "Téléchargement du runtime…",
+  "settings.dependencies.localModels.stage.verifying": "Vérification des fichiers…",
   "settings.dependencies.localModels.stage.weights": "Téléchargement des fichiers du modèle…",
   "settings.dependencies.localModels.status.downloading": "Téléchargement…",
   "settings.dependencies.localModels.status.ready": "Prêt",

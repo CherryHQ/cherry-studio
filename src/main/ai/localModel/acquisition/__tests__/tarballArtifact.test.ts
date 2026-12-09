@@ -24,8 +24,9 @@ const FAKE_TARBALL_CONTENT = Buffer.from('fake-onnxruntime-node-tarball-fixture'
 
 /** A fixture artifact pinned to the fake platform, so the suite is independent of the real
  * catalog's checksum and of the machine it runs on. */
-const { extractMock, FIXTURE_ARTIFACT } = vi.hoisted(() => ({
+const { extractMock, FIXTURE_ARTIFACT, installSettingsMock } = vi.hoisted(() => ({
   extractMock: vi.fn(),
+  installSettingsMock: { githubMirror: '', npmRegistry: '' },
   FIXTURE_ARTIFACT: {
     id: 'onnxruntime-node' as const,
     version: '1.25.1',
@@ -47,7 +48,9 @@ let toolchainDir: string
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  const result = mockApplicationFactory()
+  const result = mockApplicationFactory({
+    PreferenceService: { get: () => installSettingsMock }
+  })
   const originalGetPath = result.application.getPath.getMockImplementation()!
   result.application.getPath.mockImplementation((key: string, filename?: string) => {
     if (key === 'feature.onnxruntime.binary') return filename ? path.join(toolchainDir, filename) : toolchainDir
@@ -66,8 +69,17 @@ vi.mock('../../catalog/catalog', async (importOriginal) => {
 })
 
 const { localModelStorageService } = await import('../../installation/LocalModelStorageService')
-const { artifactEntryPath, artifactRegistryOrder, installArtifact, isArtifactSupported, removeArtifact } =
-  await import('../tarballArtifact')
+const {
+  artifactEntryPath,
+  artifactRegistryOrder,
+  installArtifact,
+  isArtifactSupported,
+  platformFilesInstalled,
+  removeArtifact
+} = await import('../tarballArtifact')
+const { default: llamaServerRelease } = await import('../../catalog/llamaServerRelease.json', {
+  with: { type: 'json' }
+})
 
 /** A `net.fetch` Response shell streaming `content`. */
 function tarballResponse(content: Buffer) {
@@ -95,6 +107,8 @@ describe('shared artifact acquisition', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    installSettingsMock.githubMirror = ''
+    installSettingsMock.npmRegistry = ''
     toolchainDir = mkdtempSync(path.join(tmpdir(), 'onnxruntime-binary-test-'))
     Object.defineProperty(process, 'platform', { value: FAKE_PLATFORM, writable: true })
     Object.defineProperty(process, 'arch', { value: FAKE_ARCH, writable: true })
@@ -512,5 +526,105 @@ describe('shared artifact acquisition', () => {
       await expect(removeArtifact(FIXTURE_ARTIFACT)).resolves.toBeUndefined()
       expect(removeMock).toHaveBeenCalledOnce()
     })
+  })
+
+  it('prepends user-configured npmRegistry and githubMirror with fallback to default mirrors', async () => {
+    installSettingsMock.npmRegistry = 'https://npm.internal.example/'
+    installSettingsMock.githubMirror = 'https://ghproxy.example/'
+
+    const npmRequested: string[] = []
+    vi.mocked(net.fetch).mockImplementation((async (url) => {
+      const target = String(url)
+      npmRequested.push(target)
+      if (target.startsWith('https://npm.internal.example/')) throw new Error('offline')
+      return tarballResponse(FAKE_TARBALL_CONTENT)
+    }) as unknown as typeof net.fetch)
+
+    await installArtifact(FIXTURE_ARTIFACT, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
+    expect(npmRequested).toEqual([
+      'https://npm.internal.example/onnxruntime-node/-/onnxruntime-node-1.25.1.tgz',
+      'https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.25.1.tgz'
+    ])
+
+    rmSync(toolchainDir, { recursive: true, force: true })
+    toolchainDir = mkdtempSync(path.join(tmpdir(), 'github-mirror-test-'))
+    const ghRequested: string[] = []
+    const ghArtifact = {
+      ...FIXTURE_ARTIFACT,
+      platforms: {
+        'linux-x64': {
+          ...FIXTURE_ARTIFACT.platforms['linux-x64'],
+          tarballUrls: ['https://github.com/org/repo/releases/download/v1/runtime.tgz']
+        }
+      }
+    }
+    vi.mocked(net.fetch).mockImplementation((async (url) => {
+      const target = String(url)
+      ghRequested.push(target)
+      if (target.startsWith('https://ghproxy.example/')) throw new Error('mirror down')
+      return tarballResponse(FAKE_TARBALL_CONTENT)
+    }) as unknown as typeof net.fetch)
+
+    await installArtifact(ghArtifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
+    expect(ghRequested).toEqual([
+      'https://ghproxy.example/https://github.com/org/repo/releases/download/v1/runtime.tgz',
+      'https://github.com/org/repo/releases/download/v1/runtime.tgz'
+    ])
+  })
+
+  it('probes mirror speed for large multi-source artifacts before downloading', async () => {
+    const bigPayload = Buffer.from('x'.repeat(256))
+    const { createHash } = await import('node:crypto')
+    const bigSha = createHash('sha256').update(bigPayload).digest('hex')
+    const largeArtifact = {
+      ...FIXTURE_ARTIFACT,
+      platforms: {
+        'linux-x64': {
+          ...FIXTURE_ARTIFACT.platforms['linux-x64'],
+          tarballSha256: bigSha,
+          downloadBytes: 4 * 1024 * 1024
+        }
+      }
+    }
+
+    const fetched: Array<{ url: string; range: string | undefined }> = []
+    vi.mocked(net.fetch).mockImplementation((async (url, init?: RequestInit) => {
+      const target = String(url)
+      const range = (init?.headers as Record<string, string>)?.Range
+      fetched.push({ url: target, range })
+      if (range === 'bytes=0-1048575') {
+        const delayMs = target.includes('registry.npmjs.org') ? 35 : 0
+        return {
+          ok: true,
+          status: 206,
+          headers: { get: () => null },
+          body: new ReadableStream<Uint8Array>({
+            async start(controller) {
+              if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs))
+              controller.enqueue(new Uint8Array(64))
+              controller.close()
+            }
+          })
+        }
+      }
+      return { ...tarballResponse(bigPayload), status: 200 }
+    }) as unknown as typeof net.fetch)
+
+    await installArtifact(largeArtifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
+    const fullFetch = fetched.find((f) => f.range === undefined)
+    expect(fullFetch?.url).toContain('registry.npmmirror.com')
+  })
+
+  it('keeps a Linux b12892 install from #26802 ready without requiring libggml-rpc.so', async () => {
+    const linuxPlatform = llamaServerRelease['linux-x64']
+    const installDir = path.join(toolchainDir, linuxPlatform.installSubdir)
+    const fsPromises = await import('node:fs/promises')
+    await fsPromises.mkdir(installDir, { recursive: true })
+    // Populate exactly what #26802 extracted on Linux (no libggml-rpc.so).
+    for (const file of [linuxPlatform.entryFile, ...linuxPlatform.supportFiles]) {
+      await fsPromises.writeFile(path.join(installDir, file), 'ok')
+    }
+
+    expect(platformFilesInstalled(FIXTURE_ARTIFACT, linuxPlatform)).toBe(true)
   })
 })

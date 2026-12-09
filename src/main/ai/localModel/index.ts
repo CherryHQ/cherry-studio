@@ -17,4 +17,5 @@ export { getLocalChatSettings, setLocalChatSettings } from './capabilities/llm/c
 export { OcrInferenceService } from './capabilities/ocr/OcrInferenceService'
 export type { OcrLine, OcrRecognizeSource } from './capabilities/ocr/protocol'
 export { TtsInferenceService } from './capabilities/tts/TtsInferenceService'
+export { resolveDownloadSourcePreference } from './acquisition/modelSource'
 export { LocalModelService } from './LocalModelService'

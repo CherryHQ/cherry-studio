@@ -5,6 +5,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { KeyedMutex } from '@shared/utils/async'
 
+import { resumablePartialBytesSync } from '../acquisition/downloadEngine'
 import {
   artifactEntryPath,
   artifactPlatformFiles,
@@ -85,9 +86,15 @@ export class LocalModelStorageService {
   }
 
   chatDownloadSize(bundle: ModelBundle, pending = this.pendingBundleFiles(bundle)) {
-    const files = pending.map((file) => ('sizeBytes' in file ? file.sizeBytes : undefined))
-    if (!files.every((size): size is number => size !== undefined)) return undefined
-    const weights = files.reduce((sum, size) => sum + size, 0)
+    const remaining: number[] = []
+    for (const file of pending) {
+      if (!('sizeBytes' in file) || file.sizeBytes === undefined) return undefined
+      const reusable = file.derivation
+        ? 0
+        : Math.min(file.sizeBytes, resumablePartialBytesSync(this.bundleFilePath(bundle, file), file.sha256))
+      remaining.push(Math.max(0, file.sizeBytes - reusable))
+    }
+    const weights = remaining.reduce((sum, size) => sum + size, 0)
     let archives = 0
     let extracted = 0
     for (const id of bundle.requires) {
@@ -102,6 +109,22 @@ export class LocalModelStorageService {
       }
     }
     return { weights, archives, extracted }
+  }
+
+  /** Total bytes already present on disk (complete files + validated `.part` chunks) for an uninstalled bundle. */
+  keptBundleBytes(bundle: ModelBundle): number {
+    const dir = this.bundleInstallDir(bundle)
+    let kept = 0
+    for (const file of bundle.files) {
+      const target = this.bundleFilePath(bundle, file, dir)
+      const stat = fs.statSync(target, { throwIfNoEntry: false })
+      if (stat?.isFile() && stat.size >= file.minBytes) {
+        kept += stat.size
+      } else if (!file.derivation) {
+        kept += resumablePartialBytesSync(target, file.sha256)
+      }
+    }
+    return kept
   }
 
   /** The files a download still has to fetch. Everything already on disk is left alone, so
@@ -214,7 +237,10 @@ export class LocalModelStorageService {
     for (const file of bundle.files) {
       const target = this.bundleFilePath(bundle, file, installDir)
       const dir = path.dirname(target)
-      const prefix = `${path.basename(target)}.tmp-`
+      const base = path.basename(target)
+      const prefix = `${base}.tmp-`
+      const stat = fs.statSync(target, { throwIfNoEntry: false })
+      const alreadyInstalled = Boolean(stat?.isFile() && stat.size >= file.minBytes)
       let entries: string[]
       try {
         entries = await fs.promises.readdir(dir)
@@ -224,6 +250,9 @@ export class LocalModelStorageService {
       }
       for (const entry of entries) {
         if (entry.startsWith(prefix)) await fs.promises.rm(path.join(dir, entry), { force: true })
+        if (alreadyInstalled && (entry === `${base}.part` || entry === `${base}.part.json`)) {
+          await fs.promises.rm(path.join(dir, entry), { force: true })
+        }
       }
     }
     await Promise.all([...new Set(bundle.requires)].map((id) => this.sweepStaleArtifactStaging(id)))

@@ -28,15 +28,21 @@ vi.mock('../acquisition/llamaAcceleration', () => ({
 
 vi.mock('../acquisition/npuDetection', () => ({ readNpuName: async () => 'Test NPU' }))
 
-const { scanBundleFiles, chatDownloadSize, isArtifactReady, removeArtifactIfUnused, sweepStaleDownloads } = vi.hoisted(
-  () => ({
-    scanBundleFiles: vi.fn(),
-    chatDownloadSize: vi.fn(),
-    isArtifactReady: vi.fn(),
-    removeArtifactIfUnused: vi.fn(),
-    sweepStaleDownloads: vi.fn()
-  })
-)
+const {
+  scanBundleFiles,
+  chatDownloadSize,
+  keptBundleBytes,
+  isArtifactReady,
+  removeArtifactIfUnused,
+  sweepStaleDownloads
+} = vi.hoisted(() => ({
+  scanBundleFiles: vi.fn(),
+  chatDownloadSize: vi.fn(),
+  keptBundleBytes: vi.fn(() => 0),
+  isArtifactReady: vi.fn(),
+  removeArtifactIfUnused: vi.fn(),
+  sweepStaleDownloads: vi.fn()
+}))
 
 const { terminateAsrRuntime, terminateOcrRuntime } = vi.hoisted(() => ({
   terminateAsrRuntime: vi.fn(async (after: () => Promise<unknown>) => after()),
@@ -65,6 +71,7 @@ vi.mock('../installation/LocalModelStorageService', () => ({
   localModelStorageService: {
     scanBundleFiles,
     chatDownloadSize,
+    keptBundleBytes,
     legacyChatDir: () => null,
     chatRuntimeDir: () => null,
     isArtifactReady,
@@ -238,6 +245,19 @@ describe('status snapshots', () => {
     expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[chat]).toMatchObject({
       remainingDownloadBytes: 1000,
       keptBytes: totalBytes - 1000
+    })
+  })
+
+  it('publishes keptBytes for non-chat bundles that have partial files on disk', () => {
+    onDisk({ [OCR]: { status: 'incomplete', missingFiles: ['det.onnx'] } })
+    keptBundleBytes.mockReturnValueOnce(52_000_000)
+
+    localModelService.refreshStatus(OCR)
+
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[OCR]).toMatchObject({
+      status: 'error',
+      errorCode: 'incomplete_cache',
+      keptBytes: 52_000_000
     })
   })
 

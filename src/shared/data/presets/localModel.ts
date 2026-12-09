@@ -27,8 +27,8 @@ export const LOCAL_MODEL_HARDWARE_VENDORS = ['amd', 'nvidia', 'intel', 'apple'] 
 export type LocalModelHardwareVendor = (typeof LOCAL_MODEL_HARDWARE_VENDORS)[number]
 
 /** What a `downloading` attempt is busy with: checking space and sources, fetching the
- * shared runtime, or fetching the model's own files. */
-export const LOCAL_MODEL_DOWNLOAD_STAGES = ['preparing', 'runtime', 'weights'] as const
+ * shared runtime, fetching the model's own files, or verifying checksums. */
+export const LOCAL_MODEL_DOWNLOAD_STAGES = ['preparing', 'runtime', 'weights', 'verifying'] as const
 export type LocalModelDownloadStage = (typeof LOCAL_MODEL_DOWNLOAD_STAGES)[number]
 
 /** Main-owned status projected to every renderer window through Shared Cache. */
@@ -42,6 +42,10 @@ export interface LocalModelStatusSnapshot {
   stage?: LocalModelDownloadStage
   /** Host of the mirror serving the model files, once the weights stage has picked one. */
   source?: string
+  /** Current download throughput in bytes/sec while transferring model weights. */
+  bytesPerSecond?: number
+  /** Estimated remaining seconds while transferring model weights. */
+  etaSeconds?: number
   errorCode?: LocalModelErrorCode
   hintCode?: LocalModelStatusHintCode
 }

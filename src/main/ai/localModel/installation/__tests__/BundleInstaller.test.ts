@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import type * as FsPromisesModule from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -11,11 +12,23 @@ import type { CapabilityHooks, PublishLocalModelStatus } from '../BundleInstalle
 
 let rootDir: string
 
-const { artifactInstalled, installArtifact, downloadBundleFiles } = vi.hoisted(() => ({
+const { artifactInstalled, installArtifact, downloadBundleFiles, statfsOverride } = vi.hoisted(() => ({
   artifactInstalled: vi.fn(),
   installArtifact: vi.fn(),
-  downloadBundleFiles: vi.fn()
+  downloadBundleFiles: vi.fn(),
+  statfsOverride: { freeBytes: undefined as number | undefined }
 }))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromisesModule>()
+  return {
+    ...actual,
+    statfs: async (...args: Parameters<typeof actual.statfs>) =>
+      statfsOverride.freeBytes === undefined
+        ? actual.statfs(...args)
+        : ({ bavail: statfsOverride.freeBytes, bsize: 1 } as Awaited<ReturnType<typeof actual.statfs>>)
+  }
+})
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -552,5 +565,102 @@ describe('install state sync', () => {
 
     await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('ready')
     expect(statusUpdates().at(-1)).toMatchObject({ status: 'ready' })
+  })
+})
+
+describe('chat download space preflight with resumable partials', () => {
+  it('credits retained .part bytes on retry and rejects with insufficient_disk if a fallback discards them', async () => {
+    const chunkBytes = 8 * 1024 * 1024
+    const total = 20 * 1024 * 1024
+    const sha = 'c'.repeat(64)
+    const chatBundle: CatalogTypesModule.ModelBundle = {
+      id: 'qwen3.5-4b-q4_k_m',
+      capability: 'llm',
+      installDirKey: 'feature.embedding.models',
+      installSubdir: 'chat-resume',
+      requires: ['onnxruntime-node'],
+      runtime: {
+        chat: {
+          maxContextSize: 4096,
+          sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5 }
+        }
+      },
+      files: [
+        {
+          key: 'weights',
+          relPath: 'model.gguf',
+          sha256: sha,
+          sizeBytes: total,
+          minBytes: 10,
+          weight: 1,
+          urls: ['https://example.com/model.gguf']
+        }
+      ]
+    }
+    const chatManager = new BundleInstaller(
+      chatBundle,
+      { terminateRuntimeThen: terminateRuntimeThen as CapabilityHooks['terminateRuntimeThen'] },
+      publishStatus,
+      finalizeSharedArtifacts
+    )
+    const target = path.join(rootDir, 'chat-resume', 'model.gguf')
+    mkdirSync(path.dirname(target), { recursive: true })
+    writeFileSync(`${target}.part`, Buffer.alloc(total))
+    writeFileSync(`${target}.part.json`, JSON.stringify({ sha256: sha, total, chunkBytes, completed: [0] }))
+
+    // Free space covers remaining 12 MiB but is less than the full 20 MiB file.
+    statfsOverride.freeBytes = total - chunkBytes + 1024
+    try {
+      downloadBundleFiles.mockImplementationOnce(
+        async (_bundle, _files, options: { onDiscardPartial?: () => Promise<void> }) => {
+          rmSync(`${target}.part`, { force: true })
+          rmSync(`${target}.part.json`, { force: true })
+          await options.onDiscardPartial?.()
+        }
+      )
+
+      await expect(chatManager.download(GLOBAL_FIRST)).rejects.toMatchObject({ code: 'ENOSPC' })
+      expect(downloadBundleFiles).toHaveBeenCalledOnce()
+      expect(statusUpdates().at(-1)).toMatchObject({ status: 'error', errorCode: 'insufficient_disk' })
+    } finally {
+      statfsOverride.freeBytes = undefined
+    }
+  })
+
+  it('keeps getStatusInfo as not_downloaded after cancelling a multi-file download mid-way, while fresh instances flag incomplete_cache', async () => {
+    downloadBundleFiles.mockImplementationOnce(async (_bundle, _files, options: { signal: AbortSignal }) => {
+      writeFiles('config.json')
+      void manager.cancel()
+      throw options.signal.reason ?? new Error('download cancelled')
+    })
+
+    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('cancelled')
+
+    expect(manager.getStatusInfo()).toEqual({ status: 'not_downloaded' })
+    expect(newManager().getStatusInfo()).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
+  })
+
+  it('transitions stage to verifying before hashing and clears speed/ETA', async () => {
+    downloadBundleFiles.mockImplementationOnce(
+      async (
+        _bundle,
+        _files,
+        options: { onSource?: (h: string) => void; onBytes?: (n: number) => void; onVerifying?: () => void }
+      ) => {
+        options.onSource?.('modelscope.cn')
+        options.onBytes?.(1024)
+        options.onVerifying?.()
+        expect(manager.getStatusSnapshot()).toMatchObject({
+          status: 'downloading',
+          stage: 'verifying'
+        })
+        expect(manager.getStatusSnapshot().bytesPerSecond).toBeUndefined()
+        expect(manager.getStatusSnapshot().etaSeconds).toBeUndefined()
+        installComplete()
+      }
+    )
+
+    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('ready')
+    expect(statusUpdates().some((s) => (s as { stage?: string }).stage === 'verifying')).toBe(true)
   })
 })

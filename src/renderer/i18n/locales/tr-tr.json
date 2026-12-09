@@ -5220,6 +5220,7 @@
   "settings.dependencies.localModels.sources": "Model kaynakları",
   "settings.dependencies.localModels.stage.preparing": "Hazırlanıyor…",
   "settings.dependencies.localModels.stage.runtime": "Çalışma zamanı indiriliyor…",
+  "settings.dependencies.localModels.stage.verifying": "Dosyalar doğrulanıyor…",
   "settings.dependencies.localModels.stage.weights": "Model dosyaları indiriliyor…",
   "settings.dependencies.localModels.status.downloading": "İndiriliyor…",
   "settings.dependencies.localModels.status.ready": "Hazır",

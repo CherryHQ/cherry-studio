@@ -1,55 +1,32 @@
 {
   "darwin-arm64": {
-    "packageName": "llama-server",
-    "tarballUrls": [
-      "https://github.com/ggml-org/llama.cpp/releases/download/b12892/llama-b12892-bin-macos-arm64.tar.gz"
-    ],
-    "tarballSha256": "63150deeaadf8f185c0d341cc461b4c87cab6093afdc17b4ee7963724cdd6f8a",
-    "downloadBytes": 16978743,
+    "packageName": "@cherrystudio/llama-server-darwin-arm64",
+    "tarballSha256": "feeb8c54f5b2c426af8f5331cab6f8aea164e61e39b8746fe8cf8db2afd15a11",
+    "downloadBytes": 12814739,
     "installedBytes": 32915246,
-    "tarballPrefix": "llama-b12892/",
+    "tarballPrefix": "package/",
     "installSubdir": "b12892/darwin-arm64",
     "entryFile": "llama-server",
     "supportFiles": [
       "LICENSE",
-      "libggml-base.1.1.1.dylib",
       "libggml-base.1.dylib",
-      "libggml-base.dylib",
-      "libggml-blas.1.1.1.dylib",
       "libggml-blas.1.dylib",
-      "libggml-blas.dylib",
-      "libggml-cpu.1.1.1.dylib",
       "libggml-cpu.1.dylib",
-      "libggml-cpu.dylib",
-      "libggml-metal.1.1.1.dylib",
       "libggml-metal.1.dylib",
-      "libggml-metal.dylib",
-      "libggml-rpc.1.1.1.dylib",
       "libggml-rpc.1.dylib",
-      "libggml.1.1.1.dylib",
       "libggml.1.dylib",
-      "libggml.dylib",
-      "libllama-common.1.1.0.dylib",
       "libllama-common.1.dylib",
-      "libllama-common.dylib",
       "libllama-server-impl.dylib",
-      "libllama.1.1.0.dylib",
       "libllama.1.dylib",
-      "libllama.dylib",
-      "libmtmd.1.1.0.dylib",
-      "libmtmd.1.dylib",
-      "libmtmd.dylib"
+      "libmtmd.1.dylib"
     ]
   },
   "win32-x64": {
-    "packageName": "llama-server",
-    "tarballUrls": [
-      "https://github.com/ggml-org/llama.cpp/releases/download/b12892/llama-b12892-bin-win-vulkan-x64.zip"
-    ],
-    "tarballSha256": "64fc8a7c45de7a3d87b3c8bea39f0961a3f1fdcb69ce66091d108d75a4da090e",
-    "downloadBytes": 40125731,
+    "packageName": "@cherrystudio/llama-server-win32-x64",
+    "tarballSha256": "69e7a68a7753cea336dc7de599930804332fcdf6386d0dacac5cc79911e2138f",
+    "downloadBytes": 34542497,
     "installedBytes": 97163549,
-    "tarballPrefix": "",
+    "tarballPrefix": "package/",
     "installSubdir": "b12892/win32-x64",
     "entryFile": "llama-server.exe",
     "supportFiles": [
@@ -79,21 +56,16 @@
     ]
   },
   "linux-x64": {
-    "packageName": "llama-server",
-    "tarballUrls": [
-      "https://github.com/ggml-org/llama.cpp/releases/download/b12892/llama-b12892-bin-ubuntu-vulkan-x64.tar.gz"
-    ],
-    "tarballSha256": "2809af4a58773f775eda4be8c7fdcfdcf4add51e05597cc5f381e87832a9db37",
-    "downloadBytes": 38169783,
-    "installedBytes": 93350134,
-    "tarballPrefix": "llama-b12892/",
+    "packageName": "@cherrystudio/llama-server-linux-x64",
+    "tarballSha256": "2466bb0f81b477828fbed22eb609f49d524b2c4db49e44e350a345b3983935d7",
+    "downloadBytes": 32686708,
+    "installedBytes": 93679918,
+    "tarballPrefix": "package/",
     "installSubdir": "b12892/linux-x64",
     "entryFile": "llama-server",
     "supportFiles": [
       "LICENSE",
-      "libggml-base.so",
       "libggml-base.so.1",
-      "libggml-base.so.1.1.1",
       "libggml-cpu-alderlake.so",
       "libggml-cpu-cannonlake.so",
       "libggml-cpu-cascadelake.so",
@@ -109,19 +81,11 @@
       "libggml-cpu-x64.so",
       "libggml-cpu-zen4.so",
       "libggml-vulkan.so",
-      "libggml.so",
       "libggml.so.1",
-      "libggml.so.1.1.1",
-      "libllama-common.so",
       "libllama-common.so.1",
-      "libllama-common.so.1.1.0",
       "libllama-server-impl.so",
-      "libllama.so",
       "libllama.so.1",
-      "libllama.so.1.1.0",
-      "libmtmd.so",
-      "libmtmd.so.1",
-      "libmtmd.so.1.1.0"
+      "libmtmd.so.1"
     ]
   }
 }
