@@ -724,9 +724,50 @@ describe('LocalModelsSection', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', {
-        name: 'settings.dependencies.localModels.vendor.recommended · settings.dependencies.localModels.filter.downloaded'
+        name: 'settings.dependencies.localModels.filter.downloaded'
       })
     ).toBeInTheDocument()
+  })
+
+  it('reveals ready models from other hardware vendors on Free up space and restores vendor filtering afterwards', async () => {
+    const user = userEvent.setup()
+    const recommendedId = 'qwen3.5-4b-q4_k_m'
+    const amdId = 'qwen3.5-4b-q4_0'
+    publishLocalModelStatus(recommendedId, { status: 'error', percent: 0, errorCode: 'insufficient_disk' })
+    publishLocalModelStatus(amdId, { status: 'ready', percent: 100 })
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? {
+            host: { ...HOST, gpuVendor: 'amd' },
+            models: [
+              { id: recommendedId, capability: 'llm', memory: { fit: 'recommended' } },
+              { id: amdId, capability: 'llm', tunedFor: 'amd', memory: { fit: 'recommended' } }
+            ]
+          }
+        : undefined
+    )
+    render(<LocalModelsSection />)
+
+    await screen.findAllByRole('listitem')
+    expect(screen.queryByText('Q4_0')).not.toBeInTheDocument()
+
+    await user.click(
+      within(screen.getByRole('listitem')).getByRole('button', {
+        name: 'settings.dependencies.localModels.freeSpace'
+      })
+    )
+
+    await waitFor(() => expect(screen.getByText('Q4_0')).toBeInTheDocument())
+    expect(
+      screen.getByRole('button', { name: 'settings.dependencies.localModels.filter.downloaded' })
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.filter.downloaded' }))
+    await user.click(
+      screen.getByRole('menuitemradio', { name: /settings\.dependencies\.localModels\.vendor\.recommended/ })
+    )
+
+    await waitFor(() => expect(screen.queryByText('Q4_0')).not.toBeInTheDocument())
   })
 
   it('holds a loading placeholder instead of an empty result until the model list arrives', async () => {
@@ -770,5 +811,25 @@ describe('LocalModelsSection', () => {
     render(<LocalModelsSection />)
     await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1))
     expect(screen.getByText('settings.voice.model.funasr')).toBeInTheDocument()
+  })
+
+  it('keeps the Resume action disabled for incompatible models with retained partial bytes', async () => {
+    const id = 'qwen3.8-flash-next-iq4_nl'
+    publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0, keptBytes: 1024 * 1024 })
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? { host: HOST, models: [{ id, capability: 'llm', memory: { fit: 'not_recommended' } }] }
+        : undefined
+    )
+
+    render(<LocalModelsSection />)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'settings.dependencies.localModels.showIncompatible' })
+    )
+    expect(
+      within(cardNamed('Qwen3.8-Flash-Next')).getByRole('button', {
+        name: 'settings.dependencies.localModels.resume'
+      })
+    ).toBeDisabled()
   })
 })

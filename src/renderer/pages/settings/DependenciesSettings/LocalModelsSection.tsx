@@ -499,6 +499,8 @@ const ModelCard: FC<ModelCardProps> = ({
     footerStatus = facts.length > 0 && <span className="truncate text-muted-foreground">{facts.join(' · ')}</span>
   }
 
+  const downloadBlocked = status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')
+
   let action: ReactNode = null
   if (notice) {
     const resolve = () => {
@@ -506,7 +508,11 @@ const ModelCard: FC<ModelCardProps> = ({
       else void (notice === 'modelUnavailable' ? enable() : download())
     }
     action = (
-      <Button variant="outline" size="sm" onClick={resolve}>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={downloadBlocked && notice !== 'insufficientDisk' && notice !== 'modelUnavailable'}
+        onClick={resolve}>
         {(notice === 'downloadFailed' || notice === 'incompleteCache') && <RefreshCw className="size-3.5" />}
         {(notice === 'missingRuntime' || notice === 'partial') && <Download className="size-3.5" />}
         {t(CARD_NOTICES[notice].actionKey)}
@@ -514,11 +520,7 @@ const ModelCard: FC<ModelCardProps> = ({
     )
   } else if (!ready || isChat) {
     action = (
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')}
-        onClick={() => void download()}>
+      <Button variant="outline" size="sm" disabled={downloadBlocked} onClick={() => void download()}>
         {ready ? (
           <MessageSquareText className="size-3.5" />
         ) : retrying ? (
@@ -777,6 +779,7 @@ const LocalModelsSection: FC = () => {
   const [tab, setTab] = useState<CategoryTab>('all')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [vendor, setVendor] = useState<VendorFilter>('recommended')
+  const [freeSpaceActive, setFreeSpaceActive] = useState(false)
   const [query, setQuery] = useState('')
   const [showIncompatible, setShowIncompatible] = useState(false)
   const snapshots = useSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)
@@ -819,15 +822,17 @@ const LocalModelsSection: FC = () => {
   )
   const activeTab = tab === 'all' || categories.includes(tab) ? tab : 'all'
   const normalizedQuery = query.trim().toLowerCase()
-  // The vendor groups only chat models, and a search looks across every vendor.
-  const scoped = normalizedQuery
-    ? available
-    : available.filter(
-        (model) =>
-          model.capability !== 'llm' || (vendor === 'recommended' ? !model.tunedFor : model.tunedFor === vendor)
-      )
+  // The vendor groups only chat models; search and Free up space look across every vendor.
+  const scoped =
+    normalizedQuery || (freeSpaceActive && statusFilter === 'downloaded')
+      ? available
+      : available.filter(
+          (model) =>
+            model.capability !== 'llm' || (vendor === 'recommended' ? !model.tunedFor : model.tunedFor === vendor)
+        )
   const inTab = scoped.filter((model) => activeTab === 'all' || categoryOf(model.capability) === activeTab)
   const emptyVendor =
+    !freeSpaceActive &&
     vendor !== 'recommended' &&
     (activeTab === 'all' || activeTab === 'llm') &&
     !scoped.some((model) => model.capability === 'llm')
@@ -882,7 +887,10 @@ const LocalModelsSection: FC = () => {
         variant="link"
         size="sm"
         className="h-auto p-0 text-link text-xs"
-        onClick={() => setVendor('recommended')}>
+        onClick={() => {
+          setVendor('recommended')
+          setFreeSpaceActive(false)
+        }}>
         {t('settings.dependencies.localModels.vendor.showRecommended')}
       </Button>
     </div>
@@ -906,6 +914,7 @@ const LocalModelsSection: FC = () => {
         onFreeSpace={() => {
           setTab('all')
           setStatusFilter('downloaded')
+          setFreeSpaceActive(true)
         }}
       />
     ))
@@ -1002,7 +1011,12 @@ const LocalModelsSection: FC = () => {
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="sm" className="gap-1.5 font-normal">
-                  {[vendorLabel(vendor), statusFilter !== 'all' && statusLabel].filter(Boolean).join(' · ')}
+                  {[
+                    !(freeSpaceActive && statusFilter === 'downloaded') && vendorLabel(vendor),
+                    statusFilter !== 'all' && statusLabel
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                   <ChevronDown className="size-3.5 text-muted-foreground" />
                 </Button>
               </DropdownMenuTrigger>
@@ -1010,7 +1024,12 @@ const LocalModelsSection: FC = () => {
                 <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
                   {t('settings.dependencies.localModels.filter.hardware')}
                 </DropdownMenuLabel>
-                <DropdownMenuRadioGroup value={vendor} onValueChange={(value) => setVendor(value as VendorFilter)}>
+                <DropdownMenuRadioGroup
+                  value={vendor}
+                  onValueChange={(value) => {
+                    setVendor(value as VendorFilter)
+                    setFreeSpaceActive(false)
+                  }}>
                   {(['recommended', ...LOCAL_MODEL_HARDWARE_VENDORS] as const).map((option) => (
                     <DropdownMenuRadioItem key={option} value={option}>
                       <span className="flex-1">{vendorLabel(option)}</span>
@@ -1028,7 +1047,10 @@ const LocalModelsSection: FC = () => {
                 </DropdownMenuLabel>
                 <DropdownMenuRadioGroup
                   value={statusFilter}
-                  onValueChange={(value) => setStatusFilter(value as StatusFilter)}>
+                  onValueChange={(value) => {
+                    setStatusFilter(value as StatusFilter)
+                    setFreeSpaceActive(false)
+                  }}>
                   {statusOptions.map((option) => (
                     <DropdownMenuRadioItem key={option.value} value={option.value}>
                       <span className="flex-1">{option.label}</span>
@@ -1043,6 +1065,7 @@ const LocalModelsSection: FC = () => {
                       onSelect={() => {
                         setStatusFilter('all')
                         setVendor('recommended')
+                        setFreeSpaceActive(false)
                       }}>
                       {t('settings.dependencies.localModels.filter.reset')}
                     </DropdownMenuItem>

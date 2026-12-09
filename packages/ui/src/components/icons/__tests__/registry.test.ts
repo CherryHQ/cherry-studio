@@ -104,6 +104,14 @@ describe('vendor-pattern parity with VENDOR_PATTERNS (icon routing drift)', () =
     // guard: not matched inside another word
     expect(resolveModelToProviderIconRef('mano3')?.key).not.toBe('openai')
   })
+
+  it('Liquid lfm-* and lfm2.5-* ids route to the Liquid provider icon', () => {
+    expect(resolveModelToProviderIconRef('lfm-40b')?.key).toBe('liquid')
+    expect(resolveModelToProviderIconRef('lfm2.5-1.2b-q4_k_m')?.key).toBe('liquid')
+    expect(resolveIconRef('LFM2.5-1.2B-Instruct', 'local-llm')).toEqual(
+      expect.objectContaining({ kind: 'provider', key: 'liquid' })
+    )
+  })
 })
 
 describe('resolveIconRef — full fallback chain', () => {

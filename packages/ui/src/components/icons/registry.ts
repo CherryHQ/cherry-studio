@@ -237,7 +237,7 @@ const MODEL_TO_PROVIDER_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   // Hugging Face
   [/huggingface/i, 'huggingface'],
   // Liquid
-  [/lfm-/i, 'liquid'],
+  [/lfm[\d.]*-/i, 'liquid'],
   // AI21
   [/jamba|j2-/i, 'ai21'],
   // Upstage
