@@ -3851,6 +3851,7 @@
   "paintings.inference_steps": "Paso de inferencia",
   "paintings.inference_steps_tip": "Número de pasos de inferencia ({{min}}-{{max}}). Más pasos producen mayor calidad, pero tardan más",
   "paintings.input_image_limit_exceeded": "Demasiadas imágenes de referencia para el modelo seleccionado. Elimina algunas imágenes e inténtalo de nuevo.",
+  "paintings.input_image_pixel_limit_exceeded": "La imagen de entrada supera el límite de 100.000.000 de píxeles. Reduce sus dimensiones y vuelve a intentarlo.",
   "paintings.magic_prompt_option": "Mejora de indicación",
   "paintings.mask.active": "Máscara aplicada",
   "paintings.mask.apply": "Aplicar máscara",
