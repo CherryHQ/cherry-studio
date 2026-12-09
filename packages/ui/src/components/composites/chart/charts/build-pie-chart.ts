@@ -16,6 +16,9 @@ function buildSeries(data: PieChartDatum[], hasTimeline: boolean, theme: ChartTh
     radius: hasTimeline ? ['32%', '56%'] : ['38%', '64%'],
     center: hasTimeline ? ['50%', '37%'] : ['50%', '43%'],
     stillShowZeroSum: false,
+    // ECharts draws a placeholder gray ring when the legend filters out every
+    // category; the Chart component renders an explicit empty state instead.
+    showEmptyCircle: false,
     avoidLabelOverlap: true,
     label: { show: false },
     emphasis: { scale: true, scaleSize: 6 },
