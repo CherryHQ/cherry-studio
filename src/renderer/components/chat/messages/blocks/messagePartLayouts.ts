@@ -2,14 +2,21 @@ import { getToolName, isToolUIPart } from 'ai'
 
 import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
 import { REPORT_ARTIFACTS_TOOL_NAME } from '@shared/ai/builtinTools'
+import {
+  isAgentSessionMessagePartType,
+  readAgentSessionMessagePart,
+  readExternalContentPart
+} from '@shared/ai/externalPart'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import { agentInlineResultPresentationRegistry } from '../tools/agent'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
+import { isGenUiResultPart } from '../tools/genUi/genUiToolParts'
 import { isGeneratedImageResultPart } from '../tools/painting/generateImageTool'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
-import { isHiddenPart } from './messagePartPresentation'
+import { getCanonicalToolName } from '../tools/toolResponse'
+import { isHiddenPart, isVisibleAgentPlan, isVisibleSessionMessage } from './messagePartPresentation'
 
 export { isHiddenPart, isTimelineMarkerPart } from './messagePartPresentation'
 
@@ -123,14 +130,15 @@ function isReportToolPart(part: CherryMessagePart): boolean {
 }
 
 function isAskUserQuestionPart(part: CherryMessagePart): boolean {
-  return isToolUIPart(part) && isAskUserQuestionToolName(getPartToolName(part))
+  return isToolUIPart(part) && isAskUserQuestionToolName(getCanonicalToolName(part))
 }
 
 function isInlineResultToolPart(part: CherryMessagePart): boolean {
   return (
     isChannelAuthQrPart(part) ||
     agentInlineResultPresentationRegistry.isResultPart(part) ||
-    isGeneratedImageResultPart(part)
+    isGeneratedImageResultPart(part) ||
+    isGenUiResultPart(part)
   )
 }
 
@@ -148,19 +156,38 @@ function isVisibleProcessPart(part: CherryMessagePart): boolean {
   return (
     isVisibleReasoningPart(part) ||
     isProcessToolPart(part) ||
-    (part.type === 'data-acp-content' && part.data.reasoning) ||
-    (part.type === 'data-agent-plan' && part.data.entries.length > 0)
+    readExternalContentPart(part)?.reasoning === true ||
+    (part.type === 'data-agent-plan' && isVisibleAgentPlan(part.data))
   )
 }
 
 export function isInlineLayoutPart(part: CherryMessagePart): boolean {
   if (isToolUIPart(part)) return !isProcessToolPart(part)
-  return part.type === 'data-agent-session-fork' || (part.type !== 'text' && isSubstantiveAnswerPart(part))
+  return (
+    part.type === 'data-agent-session-fork' ||
+    (isAgentSessionMessagePartType(part.type) && isVisibleSessionMessage(readAgentSessionMessagePart(part))) ||
+    (part.type !== 'text' && isSubstantiveAnswerPart(part))
+  )
+}
+
+function findInlineResultIntroductions(entries: readonly PartEntry[]): Set<PartEntry> {
+  const introductions = new Set<PartEntry>()
+  let precedesInlineResult = false
+  for (let position = entries.length - 1; position >= 0; position--) {
+    const entry = entries[position]
+    if (entry.part.type !== 'text') {
+      precedesInlineResult = isInlineResultToolPart(entry.part)
+    } else if (precedesInlineResult) {
+      introductions.add(entry)
+    }
+  }
+  return introductions
 }
 
 function projectOrderedMessageParts(
   entries: readonly PartEntry[],
   keepIntermediateAssistantText: boolean,
+  inlineResultIntroductions: ReadonlySet<PartEntry>,
   visibleAnswer?: { start: number; end: number }
 ): MessagePartLayoutItem[] {
   const lastProcessIndex = entries.findLastIndex(({ part }) => isVisibleProcessPart(part))
@@ -183,6 +210,7 @@ function projectOrderedMessageParts(
       (visibleAnswer && position >= visibleAnswer.start && position <= visibleAnswer.end) ||
       associated ||
       isInlineLayoutPart(part) ||
+      inlineResultIntroductions.has(entry) ||
       (keepIntermediateAssistantText && part.type === 'text')
     ) {
       flush()
@@ -206,7 +234,7 @@ export function projectLiveMessageParts(
       (addressedStream || (!isIgnorableEmptyContentPart(entry.part) && !isProcessFillerText(entries, position, true)))
     )
   })
-  return projectOrderedMessageParts(content, keepIntermediateAssistantText)
+  return projectOrderedMessageParts(content, keepIntermediateAssistantText, findInlineResultIntroductions(content))
 }
 
 /**
@@ -263,7 +291,8 @@ export function isSubstantiveAnswerPart(part: CherryMessagePart): boolean {
 }
 
 function isAssociatedResultPart(part: CherryMessagePart): boolean {
-  if (part.type === 'data-acp-content') return !part.data.reasoning
+  const externalContent = readExternalContentPart(part)
+  if (externalContent) return !externalContent.reasoning
   return ASSOCIATED_RESULT_PART_TYPES.has(part.type)
 }
 
@@ -279,15 +308,17 @@ export function projectCompletedMessageParts(
   entries: readonly PartEntry[],
   { keepIntermediateAssistantText = false }: MessagePartLayoutOptions = {}
 ): CompletedMessagePartLayout {
+  const visibleEntries = entries.filter(
+    ({ part }, position) =>
+      !isHiddenPart(part) && !isEmptyContentPart(part) && !isProcessFillerText(entries, position, false)
+  )
+  // Report tools still break adjacency even though completed layout renders them separately.
+  const inlineResultIntroductions = findInlineResultIntroductions(visibleEntries)
   const reportEntries: PartEntry[] = []
-  const content = entries.filter((entry, position) => {
-    if (isReportToolPart(entry.part)) {
-      reportEntries.push(entry)
-      return false
-    }
-    return (
-      !isHiddenPart(entry.part) && !isEmptyContentPart(entry.part) && !isProcessFillerText(entries, position, false)
-    )
+  const content = visibleEntries.filter((entry) => {
+    if (!isReportToolPart(entry.part)) return true
+    reportEntries.push(entry)
+    return false
   })
   const lastNonReasoningPosition = content.findLastIndex(
     ({ part }) => part.type !== 'reasoning' && part.type !== 'data-agent-session-fork'
@@ -300,7 +331,7 @@ export function projectCompletedMessageParts(
     visibleAnswer = { start, end: lastNonReasoningPosition }
   }
   return {
-    items: projectOrderedMessageParts(content, keepIntermediateAssistantText, visibleAnswer),
+    items: projectOrderedMessageParts(content, keepIntermediateAssistantText, inlineResultIntroductions, visibleAnswer),
     reportEntries
   }
 }

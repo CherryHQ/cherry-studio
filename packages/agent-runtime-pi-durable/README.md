@@ -180,7 +180,7 @@ of polling retained inputs or deriving completion from idle activity.
 ## Shared behavior
 
 The optional `behavior` factory option installs `agent-behavior` with Cherry's
-`HostPorts` and a `configureChild({ thread, parent, modelKey })` model-binding callback. Native tools, transactional
+`HostPorts` and a `configureChild({ thread, parent, modelKey, fork })` callback. Native tools, transactional
 records, hooks, memo, jobs and waits implement the harness ports. Product rules remain
 in `agent-behavior`; this adapter contains no second subagent or goal policy engine.
 

@@ -24,7 +24,6 @@ import {
   resolveUnifiedLocalPermissionModes
 } from '@renderer/utils/agent/localAgentLabels'
 import { isAgentFullAccessMode } from '@shared/ai/agentPermissionMode'
-import { ACP_HOST_PERMISSION_MODE_ID } from '@shared/ai/localAgent'
 
 type PermissionMenuCard = PermissionModeCard & { value: string; nativeName?: string; nativeDescription?: string }
 
@@ -37,7 +36,7 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
   const sessionId = sessionContext?.sessionId
   const isLocal = sessionContext?.agentType === 'local'
   const localPermission = sessionContext?.localPermission
-  const localHost = localPermission?.mode?.id === ACP_HOST_PERMISSION_MODE_ID
+  const localHost = localPermission?.mode?.hostManaged === true
   const { agent } = useAgent(agentId ?? '')
   const { updateAgent } = useUpdateAgent()
   const presetId = localPermission?.providerId ? localPermission.presetId : agent?.localRuntime?.presetId

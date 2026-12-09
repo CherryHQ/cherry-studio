@@ -546,10 +546,33 @@ describe('getLocalWrittenFilePaths', () => {
         toolName: 'ACP: Write',
         state: 'input-available',
         input: { path: 'out/in-progress.html' }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'external-write',
+        toolName: 'Write',
+        state: 'output-available',
+        input: {
+          path: 'out/external.html',
+          content: '<html />',
+          externalTool: {
+            title: 'Write',
+            name: 'Write',
+            kind: 'edit',
+            locations: [{ path: 'out/external.html' }]
+          }
+        },
+        output: {}
       }
     ] as any)
 
-    expect(paths).toEqual(['out/extra.css', 'out/pelican.html', 'src/created.ts', 'src/updated.ts'])
+    expect(paths).toEqual([
+      'out/extra.css',
+      'out/pelican.html',
+      'src/created.ts',
+      'src/updated.ts',
+      'out/external.html'
+    ])
   })
 
   it('extracts ACP rawInput fallback paths and local Claude Code writes while ignoring non-local or failed writes', () => {

@@ -35,7 +35,7 @@ Decided per file part in `prepareChatMessages`
 |---|---|---|
 | image | model is vision | native image part (inline) |
 | image | non-vision, current turn, OCR finds text | OCR text, inline (capped) |
-| image | non-vision, current turn, OCR empty/unconfigured/failed | short note that no readable text could be extracted |
+| image | non-vision, current turn, OCR empty/unconfigured/failed | short omission note that the model does not accept image input |
 | image | non-vision, earlier turn | short note that the model does not accept images |
 | pdf | provider+model native PDF | native PDF part (inline) |
 | pdf | otherwise | extracted text, inline (capped) |

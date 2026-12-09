@@ -3,7 +3,11 @@ import { setImmediate } from 'node:timers/promises'
 import * as z from 'zod'
 
 import { jsonModelField } from '@cherrystudio/agent-runtime-acp/profile'
-import { type AcpHarnessAdapter, updateAcpCompactionSummary } from '@cherrystudio/agent-runtime-acp/v1'
+import {
+  type AcpHarnessAdapter,
+  type AcpHarnessSession,
+  updateAcpCompactionSummary
+} from '@cherrystudio/agent-runtime-acp/v1'
 import { runUsageCommand, type LaunchSpec, type SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
 
 export const openCodeModelProfile = jsonModelField('opencode-config', 'model')
@@ -21,17 +25,38 @@ export async function readKiloSkills(launch: LaunchSpec, spawn: SpawnStdio, sign
   return result.ok ? kiloSkills.parse(JSON.parse(result.stdout)) : []
 }
 
+const openCodeMessageCommands = new Set(['automation', 'init', 'review'])
+
+const describeOpenCodeCommand: NonNullable<AcpHarnessSession['describeCommand']> = ({ name }) => {
+  if (name === 'compact') return { argsAsMessage: true }
+  if (openCodeMessageCommands.has(name)) return { submitAsMessage: true }
+  return undefined
+}
+
+const kiloMessageCommands = new Set(['handoff', 'init', 'review'])
+
+export const kiloAcpAdapter: AcpHarnessAdapter = {
+  bind: () => ({
+    describeCommand: ({ name }) => {
+      if (name === 'compact') return { argsAsMessage: true }
+      if (kiloMessageCommands.has(name)) return { submitAsMessage: true }
+      return undefined
+    }
+  })
+}
+
 export const openCodeAcpAdapter: AcpHarnessAdapter = {
   bind({ agent, sessionId, initializeMetadata }) {
     const steering = initializeMetadata?.steering
     if (!steering || typeof steering !== 'object' || !('supported' in steering) || steering.supported !== true)
-      return {}
+      return { describeCommand: describeOpenCodeCommand }
 
     const seenCompactionIds = new Set<string>()
     let pending:
       | { messageId?: string; outcome?: 'completed' | 'failed' | 'cancelled'; error?: string; summary?: string }
       | undefined
     return {
+      describeCommand: describeOpenCodeCommand,
       steer: {
         whenIdle: 'reject',
         async submit({ inputId, content }) {

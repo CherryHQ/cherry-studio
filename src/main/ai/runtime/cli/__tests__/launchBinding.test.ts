@@ -213,7 +213,7 @@ describe('launch model binding', () => {
   })
 
   it('signs in through the terminal without binding a Cherry model', async () => {
-    await openLocalAgentTerminal({ ...config('codex'), login: true })
+    await openLocalAgentTerminal({ ...config('codex'), login: { kind: 'default' } })
     expect(createScopedCredential).not.toHaveBeenCalled()
   })
 

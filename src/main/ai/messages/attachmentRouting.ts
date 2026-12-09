@@ -240,7 +240,10 @@ async function prepareChatMessage<T extends UIMessage>(
         if (text) {
           defer(kept, pending, handle, text)
         } else {
-          kept.push({ type: 'text', text: `Attached image "${handle}": [no readable text could be extracted].` })
+          kept.push({
+            type: 'text',
+            text: `[image attachment "${handle}" omitted: this model does not accept image input]`
+          })
         }
         continue
       }

@@ -169,12 +169,12 @@ describe('prepareChatMessages — routing', () => {
     expect(ocrMock).not.toHaveBeenCalled()
   })
 
-  it.each([null, new Error('OCR provider rejected the request')])(
-    'keeps the current prompt when OCR produces no text (%s)',
-    async (failure) => {
+  it.each(['', '   ', new Error('OCR provider rejected the request')])(
+    'keeps the current prompt when OCR produces no text or fails (%s)',
+    async (result) => {
       getByIdMock.mockResolvedValueOnce({ ext: 'png' })
-      if (failure) ocrMock.mockRejectedValueOnce(failure)
-      else ocrMock.mockResolvedValueOnce('   ')
+      if (result instanceof Error) ocrMock.mockRejectedValueOnce(result)
+      else ocrMock.mockResolvedValueOnce(result)
 
       const [out] = await run(
         [{ type: 'text', text: 'Describe this' }, fileWithEntry('e1', 'a.png', 'image/png')],
@@ -183,8 +183,9 @@ describe('prepareChatMessages — routing', () => {
 
       expect(out.parts).toEqual([
         { type: 'text', text: 'Describe this' },
-        { type: 'text', text: 'Attached image "a.png": [no readable text could be extracted].' }
+        { type: 'text', text: '[image attachment "a.png" omitted: this model does not accept image input]' }
       ])
+      expect(resolveMock).not.toHaveBeenCalled()
     }
   )
 
@@ -211,6 +212,23 @@ describe('prepareChatMessages — routing', () => {
       { type: 'text', text: 'Attached image "earlier.png": [this model does not accept image input].' }
     ])
     expect(out[1]).toEqual(prompt)
+    expect(ocrMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps earlier images inline when the model supports vision', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'png' })
+    resolveMock.mockImplementation(async (part) => part)
+    const image = fileWithEntry('e1', 'earlier.png', 'image/png')
+    const messages = [userMessage([image]), { ...userMessage([{ type: 'text', text: 'New question' }]), id: 'm2' }]
+
+    const out = await prepareChatMessages(messages, {
+      attachments: collectFileAttachments(messages),
+      nativeSupport: ALL,
+      isToolCapable: true
+    })
+
+    expect(out[0].parts).toEqual([image])
+    expect(out[1]).toEqual(messages[1])
     expect(ocrMock).not.toHaveBeenCalled()
   })
 
