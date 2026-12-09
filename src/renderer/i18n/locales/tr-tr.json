@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "QR kodunun taranması bekleniyor...",
   "agent.channels.feishu.qrScanHint": "Bir bot uygulaması oluşturmak için telefonda Feishu'yu açıp QR kodunu tarayın.",
   "agent.channels.feishu.qrTitle": "Feishu QR Kaydı",
+  "agent.channels.feishu.replyInThreadHint": "Etkinleştirildiğinde grup mesajlarına verilen yanıtlar ana sohbet yerine ilgili mesajın altındaki ileti dizisine gönderilir. Bu dizideki devam soruları aynı ileti dizisinde kalır.",
+  "agent.channels.feishu.replyInThreadLabel": "Gruplarda ileti dizisinde yanıtla",
   "agent.channels.feishu.setup": "Kurulum yöntemi",
   "agent.channels.feishu.setupManual": "Elle gir",
   "agent.channels.feishu.setupQr": "Tarayarak kaydol",

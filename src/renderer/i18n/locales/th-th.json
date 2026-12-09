@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "กำลังรอการสแกน QR...",
   "agent.channels.feishu.qrScanHint": "เปิด Feishu บนโทรศัพท์แล้วสแกน QR เพื่อสร้างแอปบอท",
   "agent.channels.feishu.qrTitle": "ลงทะเบียน Feishu QR",
+  "agent.channels.feishu.replyInThreadHint": "เมื่อเปิดใช้งาน การตอบกลับข้อความในกลุ่มจะถูกโพสต์ในเธรดใต้ข้อความต้นทางแทนแชตหลักของกลุ่ม และคำถามต่อเนื่องในเธรดนั้นจะยังคงตอบกลับในเธรดเดิม",
+  "agent.channels.feishu.replyInThreadLabel": "ตอบกลับในเธรดสำหรับกลุ่ม",
   "agent.channels.feishu.setup": "วิธีตั้งค่า",
   "agent.channels.feishu.setupManual": "กรอกด้วยตนเอง",
   "agent.channels.feishu.setupQr": "สแกนเพื่อลงทะเบียน",

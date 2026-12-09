@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "Oczekiwanie na zeskanowanie kodu QR...",
   "agent.channels.feishu.qrScanHint": "Otwórz Feishu na telefonie i zeskanuj kod QR, aby utworzyć aplikację bota.",
   "agent.channels.feishu.qrTitle": "Rejestracja Feishu za pomocą kodu QR",
+  "agent.channels.feishu.replyInThreadHint": "Po włączeniu odpowiedzi na wiadomości grupowe są publikowane w wątku pod oryginalną wiadomością zamiast na głównym czacie. Kolejne pytania w tym wątku pozostają w tym samym wątku.",
+  "agent.channels.feishu.replyInThreadLabel": "Odpowiadaj w wątku w grupach",
   "agent.channels.feishu.setup": "Sposób konfiguracji",
   "agent.channels.feishu.setupManual": "Wprowadź ręcznie",
   "agent.channels.feishu.setupQr": "Zarejestruj przez skanowanie",

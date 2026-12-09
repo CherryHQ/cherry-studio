@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "En attente de la numérisation du code QR...",
   "agent.channels.feishu.qrScanHint": "Ouvrez Feishu sur votre téléphone et scannez le code QR pour créer une application bot.",
   "agent.channels.feishu.qrTitle": "Inscription par QR code Feishu",
+  "agent.channels.feishu.replyInThreadHint": "Lorsque cette option est activée, les réponses aux messages de groupe sont publiées dans un fil sous le message déclencheur plutôt que dans la discussion principale. Les questions suivantes restent dans le même fil.",
+  "agent.channels.feishu.replyInThreadLabel": "Répondre dans un fil dans les groupes",
   "agent.channels.feishu.setup": "Méthode de configuration",
   "agent.channels.feishu.setupManual": "Saisir manuellement",
   "agent.channels.feishu.setupQr": "S’inscrire par scan",

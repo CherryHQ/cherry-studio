@@ -50,6 +50,7 @@ export type FeishuChannelConfig = {
   allowed_chat_ids: string[]
   domain: FeishuDomain
   mention_only?: boolean
+  reply_in_thread?: boolean
 }
 
 // ------------------ Form models (UI-only) --------------------------------

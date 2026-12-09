@@ -9,6 +9,7 @@ import type { ChannelQrStatus } from '@shared/ipc/schemas/channel'
 import {
   ChannelAdapter,
   type ChannelAdapterConfig,
+  type ChannelMessageEvent,
   type ChannelQrLoginEvent,
   type ChannelStreamErrorOptions,
   type SendMessageOptions
@@ -118,6 +119,7 @@ class FeishuAdapter extends ChannelAdapter {
   private readonly allowedChatIds: string[]
   private readonly domain: FeishuDomain
   private readonly mentionOnly: boolean
+  private readonly replyInThread: boolean
   private readonly streams = new Map<string, FeishuStreamSession>()
   private readonly chatReactions = new Map<string, ChatReaction>()
   private readonly lastDropNotificationAt = new Map<string, number>()
@@ -135,8 +137,16 @@ class FeishuAdapter extends ChannelAdapter {
 
   constructor(config: ChannelAdapterConfig<'feishu'>) {
     super(config)
-    const { app_id, app_secret, encrypt_key, verification_token, allowed_chat_ids, domain, mention_only } =
-      config.channelConfig
+    const {
+      app_id,
+      app_secret,
+      encrypt_key,
+      verification_token,
+      allowed_chat_ids,
+      domain,
+      mention_only,
+      reply_in_thread
+    } = config.channelConfig
     this.appId = app_id
     this.appSecret = app_secret
     this.encryptKey = encrypt_key
@@ -144,6 +154,7 @@ class FeishuAdapter extends ChannelAdapter {
     this.allowedChatIds = allowed_chat_ids ?? []
     this.domain = domain
     this.mentionOnly = mention_only ?? true
+    this.replyInThread = reply_in_thread ?? false
     this.notifyChatIds = [...this.allowedChatIds]
   }
 
@@ -489,6 +500,19 @@ class FeishuAdapter extends ChannelAdapter {
     return true
   }
 
+  private resolveConversation(
+    message: Lark.NormalizedMessage
+  ): Pick<ChannelMessageEvent, 'conversationId' | 'replyInThread'> {
+    if (this.replyInThread && message.chatType === 'group') {
+      const threadKey = message.rootId || message.messageId || message.threadId
+      return threadKey ? { conversationId: `thread:${threadKey}`, replyInThread: true } : {}
+    }
+    if (message.threadId) {
+      return { conversationId: `thread:${message.threadId}`, replyInThread: true }
+    }
+    return {}
+  }
+
   private async handleMessage(message: Lark.NormalizedMessage, isCurrent: () => boolean): Promise<void> {
     if (!isCurrent()) return
     if (this.allowedChatIds.length > 0 && !this.allowedChatIds.includes(message.chatId)) {
@@ -498,8 +522,7 @@ class FeishuAdapter extends ChannelAdapter {
     }
 
     const text = message.content.trim()
-    const conversationId = message.threadId
-    const conversation = conversationId ? { conversationId: `thread:${conversationId}`, replyInThread: true } : {}
+    const conversation = this.resolveConversation(message)
     if (isSlashCommand(text)) {
       const parts = text.split(/\s+/)
       this.emit('command', {
