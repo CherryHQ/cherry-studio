@@ -205,7 +205,8 @@ nodes before an input truncation can still establish a denial. Across all analyz
 `deny` wins over `ask`, and no constituent command starts before the final decision.
 
 The approval carries the full effective input, cwd, localized reasons and command evidence.
-Opening evidence with Enter does not grant consent. A grant permits this invocation only;
+The card names each matched rule by its localized label and shows the matched segment only when
+it differs from the full command. A grant permits this invocation only;
 mode, role, policy or input changes while waiting invalidate it. With a live background
 responder, child approvals remain answerable after the parent finishes. Without a responder,
 asks block rather than running or waiting indefinitely. Codemode itself remains automatic;
