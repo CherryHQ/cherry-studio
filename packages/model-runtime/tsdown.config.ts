@@ -7,7 +7,8 @@ export default defineConfig({
     errors: 'src/errors.ts',
     usage: 'src/usage.ts',
     tools: 'src/tools.ts',
-    wire: 'src/wire.ts'
+    wire: 'src/wire.ts',
+    middlewares: 'src/middlewares.ts'
   },
   outDir: 'dist',
   format: ['esm', 'cjs'],

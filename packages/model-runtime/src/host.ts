@@ -1,10 +1,14 @@
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 
 export interface RuntimeLogger {
-  debug(message: string, meta?: unknown): void
-  info(message: string, meta?: unknown): void
-  warn(message: string, meta?: unknown): void
-  error(message: string, meta?: unknown): void
+  debug(message: string): void
+  debug(message: string, meta: Record<string, unknown>): void
+  info(message: string): void
+  info(message: string, meta: Record<string, unknown>): void
+  warn(message: string): void
+  warn(message: string, meta: Record<string, unknown>): void
+  error(message: string): void
+  error(message: string, meta: Record<string, unknown>): void
 }
 
 export const noopLogger: RuntimeLogger = {

@@ -108,6 +108,21 @@
         "default": "./dist/wire.cjs"
       },
       "default": "./dist/wire.mjs"
+    },
+    "./middlewares": {
+      "react-native": {
+        "types": "./dist/middlewares.d.mts",
+        "default": "./dist/middlewares.mjs"
+      },
+      "import": {
+        "types": "./dist/middlewares.d.mts",
+        "default": "./dist/middlewares.mjs"
+      },
+      "require": {
+        "types": "./dist/middlewares.d.cts",
+        "default": "./dist/middlewares.cjs"
+      },
+      "default": "./dist/middlewares.mjs"
     }
   },
   "publishConfig": {
@@ -124,7 +139,8 @@
   },
   "dependencies": {
     "@ai-sdk/provider": "^3.0.15",
-    "@ai-sdk/provider-utils": "^4.0.48"
+    "@ai-sdk/provider-utils": "^4.0.48",
+    "tokenx": "^1.1.0"
   },
   "devDependencies": {
     "@types/node": "^24.10.4",

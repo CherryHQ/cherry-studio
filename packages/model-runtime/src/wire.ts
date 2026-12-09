@@ -1,3 +1,4 @@
+export { hasAnthropicThinkingCredential, omitCompactedAnthropicThinking } from './wire/anthropicThinking'
 export { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './wire/ark'
 export {
   buildCodexRequestHeaders,

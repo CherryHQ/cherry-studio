@@ -1,43 +1,9 @@
-import type { LanguageModelMiddleware } from 'ai'
-
 import { definePlugin } from '@cherrystudio/ai-core'
+import { createDeepseekResponsesReasoningReplayMiddleware } from '@cherrystudio/model-runtime/middlewares'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { isDeepSeekModel } from '@shared/utils/model'
 
 import type { RequestFeature } from '../feature'
-
-// Older callers can replay untyped thinking for DeepSeek (#18150).
-// A decoded Responses text kind or ciphertext takes precedence.
-function createDeepseekResponsesReasoningReplayMiddleware(): LanguageModelMiddleware {
-  return {
-    specificationVersion: 'v3',
-
-    transformParams: async ({ params }) => {
-      if (!Array.isArray(params.prompt)) return params
-      return {
-        ...params,
-        prompt: params.prompt.map((message) => {
-          if (message.role !== 'assistant') return message
-          return {
-            ...message,
-            content: message.content.map((part) => {
-              if (part.type !== 'reasoning') return part
-              const openai = part.providerOptions?.openai
-              if (openai?.rawReasoningContent != null || openai?.reasoningEncryptedContent != null) return part
-              return {
-                ...part,
-                providerOptions: {
-                  ...part.providerOptions,
-                  openai: { ...openai, rawReasoningContent: true }
-                }
-              }
-            })
-          }
-        })
-      }
-    }
-  }
-}
 
 export const createDeepseekResponsesReasoningReplayPlugin = () =>
   definePlugin({
