@@ -409,7 +409,13 @@ export const LOCAL_MODEL_BUNDLES = {
       weight: Math.max(0.01, file.sizeBytes / 1_000_000),
       sources: [
         { source: 'huggingface', repo: kokoroRelease.repo, revision: kokoroRelease.revision, remoteFile: file.relPath },
-        { source: 'hf-mirror', repo: kokoroRelease.repo, revision: kokoroRelease.revision, remoteFile: file.relPath }
+        { source: 'hf-mirror', repo: kokoroRelease.repo, revision: kokoroRelease.revision, remoteFile: file.relPath },
+        {
+          source: 'modelscope',
+          repo: kokoroRelease.modelscope.repo,
+          revision: kokoroRelease.modelscope.revision,
+          remoteFile: file.relPath
+        }
       ]
     }))
   },
@@ -494,6 +500,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'onnx-community/Qwen3-Embedding-0.6B-ONNX',
         remoteFile: 'config.json',
         sha256: '66a10929782f3c9a3cd5dec90e2a95c60e05736134a63cd54479eeae80bed175',
+        sizeBytes: 1_576,
         minBytes: 500,
         weight: 1
       },
@@ -503,6 +510,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'onnx-community/Qwen3-Embedding-0.6B-ONNX',
         remoteFile: 'tokenizer_config.json',
         sha256: '977648852447cb6587327ff3205b0a84cf2fc9f05621d6c8e88a497caafab2e1',
+        sizeBytes: 9_731,
         minBytes: 1_000,
         weight: 1
       },
@@ -512,6 +520,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'onnx-community/Qwen3-Embedding-0.6B-ONNX',
         remoteFile: 'tokenizer.json',
         sha256: 'def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a',
+        sizeBytes: 11_423_705,
         minBytes: 1_000_000,
         weight: 11
       },
@@ -566,6 +575,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'PaddlePaddle/PP-OCRv6_medium_rec_onnx',
         remoteFile: 'inference.yml',
         sha256: '991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129',
+        sizeBytes: 150_580,
         minBytes: 10_000,
         weight: 1,
         derivation: 'paddle_dict_from_inference_yml'
@@ -773,6 +783,12 @@ export const LOCAL_MODEL_BUNDLES = {
             source: 'hf-mirror',
             repo: 'csukuangfj/vad',
             revision: 'fba88cd2e921609e7675c3aaf51e0b9b295da4bc',
+            remoteFile: 'silero_vad.onnx'
+          },
+          {
+            source: 'modelscope',
+            repo: 'manyeyes/silero-vad-onnx',
+            revision: '2df0657b173bba4dc2ea97e51ef496aee5596cf2',
             remoteFile: 'silero_vad.onnx'
           }
         ]

@@ -1,6 +1,10 @@
 {
   "repo": "csukuangfj/kokoro-multi-lang-v1_1",
   "revision": "914313412b607d95400bcd12446233fbd1248801",
+  "modelscope": {
+    "repo": "finchxu/kokoro-multi-lang-v1_1",
+    "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7"
+  },
   "files": [
     {
       "relPath": "date-zh.fst",

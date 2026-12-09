@@ -139,8 +139,8 @@ export class LocalModelService extends BaseService {
     }
     const models = ALL_MODEL_BUNDLE_IDS.map((id) => {
       const { capability, runtime, files, requires, tunedFor } = getModelBundle(id)
-      const weightBytes = files.every((file) => 'sizeBytes' in file)
-        ? files.reduce((sum, file) => sum + file.sizeBytes, 0)
+      const weightBytes = files.every((file) => file.sizeBytes !== undefined)
+        ? files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
         : undefined
       const chat = runtime?.chat
       if (!chat) return { id, capability, weightBytes }
@@ -264,7 +264,7 @@ export class LocalModelService extends BaseService {
     if (bundle.runtime?.chat && snapshot.status !== 'downloading' && snapshot.status !== 'unsupported') {
       const size = localModelStorageService.chatDownloadSize(bundle)
       if (size) {
-        const totalWeights = bundle.files.reduce((sum, file) => sum + ('sizeBytes' in file ? file.sizeBytes : 0), 0)
+        const totalWeights = bundle.files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
         const keptBytes = snapshot.status === 'ready' ? 0 : totalWeights - size.weights
         snapshot = {
           ...snapshot,
