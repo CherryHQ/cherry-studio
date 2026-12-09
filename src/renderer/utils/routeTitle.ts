@@ -20,6 +20,7 @@ const routeTitleKeys: Record<string, string> = {
   '/app/code': 'title.code',
   '/app/notes': 'title.notes',
   '/app/api-gateway': 'code.api_gateway.title',
+  '/app/usage': 'settings.usage.title',
   '/app/release-notes': 'settings.about.releases.title',
   '/settings': 'title.settings'
 }
