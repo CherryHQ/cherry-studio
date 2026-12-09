@@ -12,12 +12,14 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { generateImage, generateText, modelMessageSchema, NoImageGeneratedError, streamText } from 'ai'
 import { net } from 'electron'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { t } from '@main/i18n'
 import type * as ImageDownloadModule from '@main/utils/downloadAsBase64'
 import { sanitizeSeedreamImageParams, validateSeedreamImageParams } from '@shared/ai/seedreamImageContract'
+import { FileEntrySchema } from '@shared/data/types/file'
 import { createUniqueModelId, ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 
@@ -1229,12 +1231,37 @@ describe('AiService', () => {
   })
 
   describe('Nano Banana 3 through the real @ai-sdk/google image model', () => {
+    type ImagePart = {
+      inlineData?: { mimeType: string; data: string }
+      imageMetadata?: { referenceType: string }
+    }
+
     const svgBase64 = Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString(
       'base64'
     )
-    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5ZkAAAAASUVORK5CYII='
+    const pngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNQckkDAAFYAM0g3NOsAAAAAElFTkSuQmCC'
     const requests: Array<{ url: string; body: any }> = []
-    const createInternalEntry = vi.fn(async ({ data }: { data: string }) => ({ id: data.slice(0, 30) }))
+    const fileEntry = FileEntrySchema.parse({
+      id: '019b0000-0000-7000-8000-000000000001',
+      origin: 'internal',
+      ext: 'png',
+      name: 'img',
+      size: 90,
+      cleanupPolicy: 'manual',
+      contentHash: null,
+      createdAt: 0,
+      updatedAt: 0
+    })
+    const createInternalEntry = vi
+      .fn<(params: { data: string }) => Promise<typeof fileEntry>>()
+      .mockResolvedValue(fileEntry)
+
+    function transparentPng(width: number, height: number) {
+      return sharp({ create: { width, height, channels: 4, background: '#22446600' } })
+        .png()
+        .toBuffer()
+    }
 
     function useGoogleResponse(parts: unknown[]) {
       mockGenerateImage.mockImplementation(
@@ -1252,21 +1279,26 @@ describe('AiService', () => {
       )
     }
 
-    function generateWithGoogle(
-      modelId: string,
-      request: Partial<Parameters<InstanceType<typeof AiService>['generateImage']>[0]>
-    ) {
+    function setupImageModel(modelId: string, providerId = 'google') {
+      const uniqueModelId = createUniqueModelId(providerId, modelId)
+      mockModelGetByKey.mockReturnValue(makeModel({ id: uniqueModelId, providerId, apiModelId: modelId }))
       const service = createService()
-      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
-        sdkConfig: { providerId: 'google', providerSettings: {}, modelId }
-      })
-      return service.generateImage({
-        uniqueModelId: `google::${modelId}`,
-        cleanupPolicy: 'manual',
-        prompt: 'a banana',
-        paramValues: {},
-        ...request
-      })
+      const resolveTransport = vi
+        .spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor')
+        .mockResolvedValue({
+          sdkConfig: { providerId, providerSettings: {}, modelId }
+        })
+      return {
+        resolveTransport,
+        generate: (request: Partial<Parameters<InstanceType<typeof AiService>['generateImage']>[0]>) =>
+          service.generateImage({
+            uniqueModelId,
+            cleanupPolicy: 'manual',
+            prompt: 'a banana',
+            paramValues: {},
+            ...request
+          })
+      }
     }
 
     beforeEach(() => {
@@ -1281,19 +1313,99 @@ describe('AiService', () => {
       mockGenerateImage.mockReset()
     })
 
-    it('sends upscale as an UPSCALE task with only the source image and no aspectRatio', async () => {
+    it('sends an opaque BASE_IMAGE for a masked NB3 edit and preserves the reference and MASK bytes', async () => {
+      const base = await transparentPng(512, 512)
+      const reference = (await transparentPng(32, 32)).toString('base64')
+      const maskPixels = Buffer.alloc(512 * 512, 255).fill(0, 0, (512 * 512) / 2)
+      const mask = (
+        await sharp(maskPixels, { raw: { width: 512, height: 512, channels: 1 } })
+          .png()
+          .toBuffer()
+      ).toString('base64')
       useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
 
-      await generateWithGoogle('gemini-nano-banana-3', {
+      const result = await setupImageModel('gemini-nano-banana-3').generate({
+        inputImages: [`data:image/png;base64,${base.toString('base64')}`, `data:image/png;base64,${reference}`],
+        mask: `data:image/png;base64,${mask}`
+      })
+
+      expect(requests).toHaveLength(1)
+      const parts: ImagePart[] = requests[0].body.contents[0].parts
+      const basePart = parts.find((part) => part.imageMetadata?.referenceType === 'BASE_IMAGE')
+      expect(basePart?.inlineData?.mimeType).toBe('image/png')
+      const output = sharp(Buffer.from(basePart?.inlineData?.data ?? '', 'base64'))
+      expect(await output.metadata()).toMatchObject({
+        format: 'png',
+        width: 512,
+        height: 512,
+        channels: 3,
+        hasAlpha: false
+      })
+      const pixels = await output.raw().toBuffer()
+      expect([...pixels.subarray(0, 3)]).toEqual([255, 255, 255])
+      const referencePart = parts.find((part) => part.inlineData && !part.imageMetadata)
+      expect(referencePart?.inlineData?.data).toBe(reference)
+      const maskPart = parts.find((part) => part.imageMetadata?.referenceType === 'MASK')
+      expect(maskPart?.inlineData).toEqual({ mimeType: 'image/png', data: mask })
+      expect(createInternalEntry).toHaveBeenCalledWith({
+        source: 'base64',
+        data: `data:image/png;base64,${pngBase64}`,
+        cleanupPolicy: 'manual'
+      })
+      expect(result.files).toEqual([fileEntry])
+    })
+
+    it('preserves the transparent NB3 input when no mask is supplied', async () => {
+      const base = (await transparentPng(32, 32)).toString('base64')
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await setupImageModel('gemini-nano-banana-3').generate({ inputImages: [`data:image/png;base64,${base}`] })
+
+      expect(requests).toHaveLength(1)
+      const parts: ImagePart[] = requests[0].body.contents[0].parts
+      expect(parts.find((part) => part.inlineData)?.inlineData?.data).toBe(base)
+    })
+
+    it('preserves the transparent base image for a masked non-NB3 edit', async () => {
+      const base = `data:image/png;base64,${(await transparentPng(32, 32)).toString('base64')}`
+      const mask = `data:image/png;base64,${pngBase64}`
+      mockGenerateImage.mockResolvedValue({ images: [] })
+
+      await setupImageModel('gpt-image-1', 'openai').generate({ inputImages: [base], mask })
+
+      expect(mockGenerateImage).toHaveBeenCalledWith(
+        'openai',
+        {},
+        expect.objectContaining({ prompt: { text: 'a banana', images: [base], mask } })
+      )
+    })
+
+    it('rejects an unreadable masked NB3 base image before resolving credentials or sending it', async () => {
+      const { generate, resolveTransport } = setupImageModel('gemini-nano-banana-3')
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await expect(
+        generate({ inputImages: ['data:image/png;base64,AAAA'], mask: `data:image/png;base64,${pngBase64}` })
+      ).rejects.toThrow()
+
+      expect(resolveTransport).not.toHaveBeenCalled()
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+    })
+
+    it('sends upscale as an UPSCALE task with only the source image and no aspectRatio', async () => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+      const source = (await transparentPng(32, 32)).toString('base64')
+
+      await setupImageModel('gemini-nano-banana-3').generate({
         mode: 'upscale',
         prompt: 'ignored for upscale',
-        inputImages: [`data:image/png;base64,${pngBase64}`],
+        inputImages: [`data:image/png;base64,${source}`],
         paramValues: { aspectRatio: '16:9', imageResolution: '8K' }
       })
 
       expect(requests).toHaveLength(1)
       expect(requests[0].body.contents).toEqual([
-        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }] }
+        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: source } }] }
       ])
       expect(requests[0].body.generationConfig.imageConfig).toEqual({ imageSize: '8K', task: 'UPSCALE' })
     })
@@ -1301,7 +1413,7 @@ describe('AiService', () => {
     it('keeps the prompt and aspectRatio for upscale on non-NB3 Gemini image models', async () => {
       useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
 
-      await generateWithGoogle('gemini-nano-banana-2.1', {
+      await setupImageModel('gemini-nano-banana-2.1').generate({
         mode: 'upscale',
         prompt: 'upscale this',
         inputImages: [`data:image/png;base64,${pngBase64}`],
@@ -1319,7 +1431,7 @@ describe('AiService', () => {
         { inlineData: { mimeType: 'image/png', data: pngBase64 } }
       ])
 
-      await generateWithGoogle('gemini-nano-banana-3', {
+      await setupImageModel('gemini-nano-banana-3').generate({
         paramValues: { outputFormat: 'svg', background: 'transparent' }
       })
 

@@ -60,6 +60,7 @@ import { type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data
 import type { Provider } from '@shared/data/types/provider'
 import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
 import {
+  getRawModelId,
   isEmbeddingModel,
   isFunctionCallingModel,
   isGenerateImageModel,
@@ -1247,7 +1248,6 @@ export class AiService extends BaseService {
     // WireProfile engine forwards.
     const params = this.#applySeedream5xGate(request.paramValues, model, provider)
     const { structured, vendorBag } = splitParamValues(params)
-    const inputImages = request.inputImages ? await normalizeImageEditInputs(request.inputImages, signal) : undefined
 
     // Async custom-provider transports (ppio / dashscope / modelscope /
     // dmxapi-bespoke) run the submit/poll loop on the job system so it survives
@@ -1263,7 +1263,16 @@ export class AiService extends BaseService {
     // `uniqueModelId` — fall back to the assistant's model so transport providers
     // keep their native routing instead of dropping to the generic image path.
     const effectiveUniqueModelId = request.uniqueModelId ?? assistant?.modelId
-    if (effectiveUniqueModelId && hasImageTransport(transportProviderId, model.apiModelId ?? model.id)) {
+    const useJobTransport = Boolean(
+      effectiveUniqueModelId && hasImageTransport(transportProviderId, model.apiModelId ?? model.id)
+    )
+    const flattenBaseImageAlpha =
+      !useJobTransport && Boolean(request.mask) && isNanoBanana3ModelId(getRawModelId(model))
+    const inputImages = request.inputImages
+      ? await normalizeImageEditInputs(request.inputImages, signal, flattenBaseImageAlpha)
+      : undefined
+
+    if (useJobTransport && effectiveUniqueModelId) {
       return await this.generateImageViaJob(
         { ...request, uniqueModelId: effectiveUniqueModelId, inputImages },
         structured,
