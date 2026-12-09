@@ -126,13 +126,14 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
           identity && latest.current.commands.hasHandler('chat.model.select')
             ? () => latest.current.commands.execute('chat.model.select', { providerId: identity.providerId })
             : undefined,
+        // Work retry resubmits the stored input and ignores model identity, so it
+        // must not require a provider model id: local executions report
+        // `runtime:<agentId>` and model-less sessions report none, and hiding Retry
+        // there leaves busy rejections without recovery. Assistant chat never passes
+        // a parented message, so its guard behavior is unchanged.
         retry:
-          message?.id &&
-          message.metadata?.parentId &&
-          modelId &&
-          isUniqueModelId(modelId) &&
-          latest.current.actions.retry
-            ? () => waitForFinish(() => latest.current.actions.retry!(message, modelId), modelId)
+          message?.id && message.metadata?.parentId && latest.current.actions.retry
+            ? () => waitForFinish(() => latest.current.actions.retry!(message, modelId as UniqueModelId), modelId)
             : undefined
       }
       toast.errorFromException(error, {
@@ -191,7 +192,17 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
         if (attempt.accepted) continue
         state.unmatched.delete(key)
         attempt.accepted = true
-        attempt.message = messages.find((message) => message.id === execution.anchorMessageId) ?? attempt.message
+        const anchored = messages.find((message) => message.id === execution.anchorMessageId)
+        if (anchored) {
+          // A terminal event can arrive before acknowledgement and already anchor
+          // recovery to the failed input (`parentId`). Preserve that anchor when the
+          // reserved message replaces the event payload so Retry stays available.
+          const parentId = attempt.message?.metadata?.parentId ?? anchored.metadata?.parentId
+          attempt.message = anchored
+          if (parentId && !attempt.message.metadata?.parentId) {
+            attempt.message = { ...anchored, metadata: { ...anchored.metadata, parentId } }
+          }
+        }
         state.attempts.set(key, attempt)
         const pending = state.pending
         if (pending && (!pending.modelId || pending.modelId === execution.executionId)) {
