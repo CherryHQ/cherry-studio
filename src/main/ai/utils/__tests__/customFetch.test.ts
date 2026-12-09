@@ -1,5 +1,5 @@
 import { net, session } from 'electron'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   beginProviderExchangeAttempt,
@@ -7,6 +7,7 @@ import {
   finishProviderExchangeAttempt,
   readFailedHttpTrace
 } from '../../observability'
+import { clearHttpTracePayloads } from '../../observability/httpTracePayloads'
 import {
   customFetch,
   HTTP_TRACE_FINAL_BODY_SLOT,
@@ -20,6 +21,8 @@ describe('customFetch', () => {
   beforeEach(() => {
     vi.mocked(net.fetch).mockReset()
   })
+
+  afterEach(clearHttpTracePayloads)
 
   it('delegates to net.fetch so the request uses the proxy-aware network stack', async () => {
     const response = new Response('ok')
@@ -69,7 +72,6 @@ describe('customFetch', () => {
     expect(readFailedHttpTrace(topicId, 'successful', successful.reference)).toBeUndefined()
     expect(readFailedHttpTrace('other-topic', 'failed', failed.reference)).toBeUndefined()
     expect(readFailedHttpTrace(topicId, 'failed', failed.reference)).toEqual({
-      omittedExchanges: 0,
       spans: [
         {
           traceId: expect.any(String),
@@ -113,31 +115,36 @@ describe('customFetch', () => {
     })
   })
 
-  it('bounds retained bodies without truncating the response delivered to the caller', async () => {
+  it('retains all exchanges in a failed turn and captures large request and response bodies in full', async () => {
     const full = 'x'.repeat(96 * 1024)
-    vi.mocked(net.fetch).mockResolvedValue(new Response(full))
-    const attempt = beginProviderExchangeAttempt('bounded-topic', 'failed', 1)
+    const topicId = 'long-turn'
+    const attempt = beginProviderExchangeAttempt(topicId, 'failed', 1)
     const settings = { fetch: customFetch }
-    applyHttpTrace(settings, { topicId: 'bounded-topic', attempt })
+    applyHttpTrace(settings, { topicId, attempt })
 
-    const response = await settings.fetch('https://api.test/v1/chat', {
-      method: 'POST',
-      body: JSON.stringify({ prompt: full })
-    })
-    expect(await response.text()).toBe(full)
+    for (let index = 0; index < 9; index++) {
+      const responseBody = index === 0 ? full : String(index)
+      vi.mocked(net.fetch).mockResolvedValueOnce(new Response(responseBody))
+      const response = await settings.fetch('https://api.test/v1/chat', {
+        method: 'POST',
+        body: JSON.stringify({ prompt: responseBody })
+      })
+      expect(await response.text()).toBe(responseBody)
+    }
     finishProviderExchangeAttempt(attempt, true)
 
-    const captured = readFailedHttpTrace('bounded-topic', 'failed', attempt.reference)?.spans[0]
-    expect(captured?.request).toEqual({ status: 'truncated', omittedBody: 'invalid_or_incomplete_json' })
-    expect(captured?.response).toEqual({ status: 'truncated', body: full.slice(0, 64 * 1024) })
+    const spans = readFailedHttpTrace(topicId, 'failed', attempt.reference)?.spans
+    expect(spans).toHaveLength(9)
+    expect(spans?.[0].request).toEqual({ status: 'complete', body: JSON.stringify({ prompt: full }) })
+    expect(spans?.[0].response).toEqual({ status: 'complete', body: full })
   })
 
-  it('keeps an older failed message until expiry and replaces capture when its execution retries', async () => {
+  it('retains earlier failures across later requests and time while discarding a retried execution', async () => {
     vi.useFakeTimers()
     try {
       const topicId = 'retention-topic'
       const references = new Map<string, string>()
-      for (const messageId of ['older', 'retried']) {
+      for (const messageId of ['older', 'retried', ...Array.from({ length: 17 }, (_, index) => `later-${index}`)]) {
         vi.mocked(net.fetch).mockResolvedValue(new Response('{"error":"fixture"}', { status: 400 }))
         const attempt = beginProviderExchangeAttempt(topicId, messageId, 1)
         references.set(messageId, attempt.reference)
@@ -151,7 +158,9 @@ describe('customFetch', () => {
       expect(readFailedHttpTrace(topicId, 'retried', references.get('retried')!)).toBeUndefined()
       finishProviderExchangeAttempt(retry, false)
       expect(readFailedHttpTrace(topicId, 'older', references.get('older')!)?.spans[0]?.statusCode).toBe(400)
-      vi.advanceTimersByTime(24 * 60 * 60 * 1000)
+      vi.advanceTimersByTime(48 * 60 * 60 * 1000)
+      expect(readFailedHttpTrace(topicId, 'older', references.get('older')!)?.spans[0]?.statusCode).toBe(400)
+      clearHttpTracePayloads()
       expect(readFailedHttpTrace(topicId, 'older', references.get('older')!)).toBeUndefined()
     } finally {
       vi.useRealTimers()

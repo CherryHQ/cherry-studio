@@ -5,15 +5,10 @@ import type { SpanContext } from '@opentelemetry/api'
 
 import { isSensitiveKey, REDACTED } from '@shared/utils/redaction'
 
-const MAX_BODY_BYTES = 64 * 1024
-const MAX_EXCHANGES = 8
-const MAX_ATTEMPTS = 16
-const RETENTION_MS = 24 * 60 * 60 * 1000
-
 interface BodyCapture {
-  bytes?: Buffer
+  chunks: Buffer[]
   length: number
-  status: 'unavailable' | 'partial' | 'complete' | 'truncated'
+  status: 'unavailable' | 'partial' | 'complete'
 }
 
 interface Exchange {
@@ -29,9 +24,7 @@ export interface ProviderExchangeAttempt {
   executionId: string | number
   reference: string
   exchanges: Exchange[]
-  omittedExchanges: number
   state: 'active' | 'parked' | 'failed' | 'released'
-  expiry?: ReturnType<typeof setTimeout>
 }
 
 const attempts = new Map<string, ProviderExchangeAttempt>()
@@ -41,11 +34,10 @@ const keyFor = (topicId: string, messageId: string) => JSON.stringify([topicId, 
 function release(attempt: ProviderExchangeAttempt) {
   const key = keyFor(attempt.topicId, attempt.messageId)
   if (attempts.get(key) === attempt) attempts.delete(key)
-  clearTimeout(attempt.expiry)
   attempt.state = 'released'
   for (const exchange of attempt.exchanges) {
-    exchange.request.bytes = undefined
-    exchange.response.bytes = undefined
+    exchange.request.chunks.length = 0
+    exchange.response.chunks.length = 0
   }
   attempt.exchanges.length = 0
 }
@@ -62,18 +54,15 @@ export function beginProviderExchangeAttempt(
   const parked = resumeApproval && existing?.state === 'parked' ? existing : undefined
   const exchanges = parked?.exchanges.splice(0) ?? []
   if (existing) release(existing)
-  if (attempts.size >= MAX_ATTEMPTS) release(attempts.values().next().value!)
   const attempt: ProviderExchangeAttempt = {
     topicId,
     messageId,
     executionId,
     reference: randomUUID(),
     exchanges,
-    omittedExchanges: parked?.omittedExchanges ?? 0,
     state: 'active'
   }
   attempts.set(key, attempt)
-  attempt.expiry = setTimeout(() => release(attempt), RETENTION_MS).unref()
   return attempt
 }
 
@@ -88,8 +77,6 @@ export function finishProviderExchangeAttempt(attempt: ProviderExchangeAttempt |
     return
   }
   attempt.state = 'failed'
-  clearTimeout(attempt.expiry)
-  attempt.expiry = setTimeout(() => release(attempt), RETENTION_MS).unref()
 }
 
 export function findProviderExchangeAttempt(topicId: string, messageId: string) {
@@ -113,7 +100,7 @@ export function resolveHttpTraceAttempt(
 }
 
 function beginBody(): BodyCapture {
-  return { length: 0, status: 'unavailable' }
+  return { chunks: [], length: 0, status: 'unavailable' }
 }
 
 export function beginHttpTracePayload(
@@ -122,25 +109,18 @@ export function beginHttpTracePayload(
   body: BodyInit | null | undefined
 ): Exchange | undefined {
   if (attempt.state !== 'active') return undefined
-  if (attempt.exchanges.length >= MAX_EXCHANGES) {
-    const oldest = attempt.exchanges.shift()!
-    oldest.request.bytes = undefined
-    oldest.response.bytes = undefined
-    attempt.omittedExchanges++
-  }
   const exchange: Exchange = { span, request: beginBody(), response: beginBody() }
   if (typeof body === 'string') {
-    const byteLength = Buffer.byteLength(body)
-    const bytes = Buffer.alloc(Math.min(byteLength, MAX_BODY_BYTES))
-    const length = bytes.write(body)
-    exchange.request = { bytes, length, status: length < byteLength ? 'truncated' : 'complete' }
+    const bytes = Buffer.from(body)
+    exchange.request = { chunks: [bytes], length: bytes.length, status: 'complete' }
   }
   attempt.exchanges.push(exchange)
   return exchange
 }
 
-export function getHttpTraceResponsePreview(exchange: Exchange) {
-  return exchange.response.bytes?.toString('utf8', 0, exchange.response.length)
+export function getHttpTraceResponsePreview(exchange: Exchange, maxBytes: number) {
+  const { chunks, length } = exchange.response
+  return Buffer.concat(chunks, Math.min(length, maxBytes)).toString('utf8')
 }
 
 export function captureHttpTraceResponse(
@@ -150,7 +130,7 @@ export function captureHttpTraceResponse(
   onEnd: (error?: unknown) => void
 ): Response {
   exchange.statusCode = response.status
-  if (attempt.state !== 'active' || !attempt.exchanges.includes(exchange) || !response.body || response.status === 0) {
+  if (attempt.state !== 'active' || !response.body || response.status === 0) {
     onEnd()
     return response
   }
@@ -174,12 +154,9 @@ export function captureHttpTraceResponse(
           controller.close()
           return
         }
-        if (attempt.state === 'active' && attempt.exchanges.includes(exchange) && capture.status !== 'truncated') {
-          capture.bytes ??= Buffer.alloc(MAX_BODY_BYTES)
-          const length = Math.min(chunk.byteLength, MAX_BODY_BYTES - capture.length)
-          capture.bytes.set(chunk.subarray(0, length), capture.length)
-          capture.length += length
-          if (length < chunk.byteLength) capture.status = 'truncated'
+        if (attempt.state === 'active') {
+          capture.chunks.push(Buffer.from(chunk))
+          capture.length += chunk.byteLength
         }
         controller.enqueue(chunk)
       },
@@ -209,9 +186,9 @@ function redactJson(text: string): string {
   })
 }
 
-function serializeBody({ bytes, length, status }: BodyCapture) {
-  if (!bytes) return { status }
-  const text = bytes.toString('utf8', 0, length)
+function serializeBody({ chunks, length, status }: BodyCapture) {
+  if (chunks.length === 0) return { status }
+  const text = Buffer.concat(chunks, length).toString('utf8')
   if (/^\s*[{[]/.test(text)) {
     try {
       return { status, body: redactJson(text) }
@@ -238,7 +215,6 @@ export function readFailedHttpTrace(topicId: string, messageId: string, referenc
   const attempt = findProviderExchangeAttempt(topicId, messageId)
   if (attempt?.state !== 'failed' || attempt.reference !== reference) return undefined
   return {
-    omittedExchanges: attempt.omittedExchanges,
     spans: attempt.exchanges.map(({ span, request, response, statusCode }) => ({
       traceId: span.traceId,
       id: span.spanId,

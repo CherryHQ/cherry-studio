@@ -130,7 +130,7 @@ export function createHttpTraceFetch(innerFetch: FetchFunction, opts: HttpTraceO
     if (attempt && exchange) {
       return captureHttpTraceResponse(attempt, exchange, response, (error) => {
         if (recordSpanBodies) {
-          const output = getHttpTraceResponsePreview(exchange)
+          const output = getHttpTraceResponsePreview(exchange, maxBodyBytes)
           if (output) span.setAttribute('outputs', output)
         }
         if (error !== undefined) span.setStatus({ code: SpanStatusCode.ERROR })

@@ -166,8 +166,9 @@ continues to require developer mode.
 
 ## Message error reports
 
-The provider HTTP Trace keeps bounded body previews in memory for failed
-executions. The previews expire after 24 hours or on restart. After the user
+The provider HTTP Trace keeps request and response bodies in memory for failed
+executions. They remain available until the same message is retried, local
+traces are cleared, or the app restarts. After the user
 opts in, `DiagnosticBundleService` reads the failed message's HTTP Trace spans
 through `TraceStorageService` using an execution reference recorded on the error.
 This preserves approval continuations and prevents an older report from reading
