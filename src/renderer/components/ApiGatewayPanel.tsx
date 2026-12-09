@@ -590,8 +590,7 @@ export default function ApiGatewayPanel({
         </SettingRow>
         {lanError && (
           <p role="alert" className="mt-2 text-sm text-destructive">
-            {t('deviceConnections.lan.error')}
-            {lanError}
+            {t('deviceConnections.lan.error', { message: lanError })}
           </p>
         )}
         {lanEnabled && (
