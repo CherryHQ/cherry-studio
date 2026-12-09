@@ -3958,6 +3958,7 @@
   "paintings.upscale.detail": "詳細度",
   "paintings.upscale.image_required": "先に拡大する画像をアップロードしてください",
   "paintings.upscale.prompt_placeholder": "拡大する画像をアップロードしてください。拡大時はテキストプロンプトが無視されます。",
+  "paintings.upscale.requires_2k_for_8k": "8K にアップスケールするには、2K 以上（または長辺が 4096 px 以上）の入力画像が必要です。先に 2K にアップスケールしてください。",
   "paintings.upscale.resemblance": "類似度",
   "paintings.watermark": "透かしを追加",
   "paintings.zhipu.custom_size_divisible": "カスタムサイズは16で割り切れる必要があります",
