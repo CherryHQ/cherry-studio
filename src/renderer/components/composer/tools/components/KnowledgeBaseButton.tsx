@@ -59,7 +59,7 @@ const useKnowledgeBaseToolController = ({
   const { bases: knowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesEnabled
   })
-  const { groups } = useGroups('knowledge', { enabled: knowledgeBasesEnabled })
+  const { groups, isLoading: isGroupsLoading } = useGroups('knowledge', { enabled: knowledgeBasesEnabled })
   const onSelectRef = useRef(onSelect)
   const selectedBasesRef = useRef<KnowledgeBase[]>(selectedBases ?? [])
   const configuredBasesRef = useRef<KnowledgeBase[]>([])
@@ -81,6 +81,8 @@ const useKnowledgeBaseToolController = ({
   )
   const pickerSectionsRef = useRef(pickerSections)
   pickerSectionsRef.current = pickerSections
+  const isGroupsLoadingRef = useRef(isGroupsLoading)
+  isGroupsLoadingRef.current = isGroupsLoading
   onSelectRef.current = onSelect
   selectedBasesRef.current = selectedBases ?? []
   configuredBasesRef.current = configuredBases
@@ -208,13 +210,15 @@ const useKnowledgeBaseToolController = ({
             label: section.label,
             icon: null,
             disabled: true,
-            sectionHeader: {
-              actionLabel: allSelected
-                ? tRef.current('chat.topics.manage.deselect_all')
-                : tRef.current('common.select_all'),
-              actionPressed: allSelected,
-              onAction: (options) => handleToggleGroup(sectionBaseIds, !allSelected, options)
-            }
+            sectionHeader: isGroupsLoadingRef.current
+              ? {}
+              : {
+                  actionLabel: allSelected
+                    ? tRef.current('chat.topics.manage.deselect_all')
+                    : tRef.current('common.select_all'),
+                  actionPressed: allSelected,
+                  onAction: (options) => handleToggleGroup(sectionBaseIds, !allSelected, options)
+                }
           },
           ...exactInSection,
           ...restInSection
@@ -259,10 +263,11 @@ const useKnowledgeBaseToolController = ({
   }, [t])
 
   useEffect(() => {
+    void isGroupsLoading
     if (isQuickPanelVisible && quickPanelSymbol === ComposerPanelSymbol.KnowledgeBase) {
       updateQuickPanelList(knowledgeBaseItems)
     }
-  }, [isQuickPanelVisible, knowledgeBaseItems, quickPanelSymbol, updateQuickPanelList])
+  }, [isGroupsLoading, isQuickPanelVisible, knowledgeBaseItems, quickPanelSymbol, updateQuickPanelList])
 
   const openKnowledgeBasePanel = useCallback(
     ({

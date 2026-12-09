@@ -19,7 +19,8 @@ import { KnowledgeBaseToolRuntime } from '../KnowledgeBaseButton'
 const mocks = vi.hoisted(() => ({
   language: 'en',
   knowledgeBases: [] as KnowledgeBase[],
-  groups: [] as { id: string; name: string }[]
+  groups: [] as { id: string; name: string }[],
+  isGroupsLoading: false
 }))
 
 vi.mock('i18next', () => ({
@@ -63,7 +64,9 @@ vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
   useKnowledgeBases: () => ({ bases: mocks.knowledgeBases })
 }))
 
-vi.mock('@renderer/hooks/useGroups', () => ({ useGroups: () => ({ groups: mocks.groups }) }))
+vi.mock('@renderer/hooks/useGroups', () => ({
+  useGroups: () => ({ groups: mocks.groups, isLoading: mocks.isGroupsLoading })
+}))
 
 vi.mock('react-i18next', () => ({
   initReactI18next: {
@@ -220,6 +223,7 @@ describe('KnowledgeBaseToolRuntime QuickPanel integration', () => {
     vi.clearAllMocks()
     mocks.language = 'en'
     mocks.groups = []
+    mocks.isGroupsLoading = false
     mocks.knowledgeBases = [
       createKnowledgeBase({ id: 'kb-1', name: 'Knowledge One', itemCount: 2 }),
       createKnowledgeBase({ id: 'kb-2', name: 'Knowledge Two', itemCount: 5 })
@@ -260,6 +264,49 @@ describe('KnowledgeBaseToolRuntime QuickPanel integration', () => {
     act(() => input.adapter.insertText(' no such knowledge base'))
     expect(screen.getByText('No results')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Select All$/ })).not.toBeInTheDocument()
+  })
+
+  it('hides bulk selection until named groups arrive, then selects only the ungrouped base', async () => {
+    const user = userEvent.setup()
+    const scratch = createKnowledgeBase({ id: 'scratch', name: 'Scratchpad', groupId: null })
+    mocks.isGroupsLoading = true
+    mocks.knowledgeBases = [
+      createKnowledgeBase({ id: 'a1', name: 'Architecture', groupId: 'engineering' }),
+      createKnowledgeBase({ id: 'a2', name: 'API', groupId: 'engineering' }),
+      createKnowledgeBase({ id: 'b1', name: 'Runbook', groupId: 'support' }),
+      scratch
+    ]
+    const { onSelect, refresh } = renderKnowledgePanel(['a1', 'a2', 'b1', 'scratch'])
+
+    expect(screen.getByText('Ungrouped')).toBeVisible()
+    expect(screen.getByText('Scratchpad')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Select All$/ })).not.toBeInTheDocument()
+    expect(onSelect).not.toHaveBeenCalled()
+
+    mocks.groups = [
+      { id: 'support', name: 'Support' },
+      { id: 'engineering', name: 'Engineering' }
+    ]
+    mocks.isGroupsLoading = false
+    refresh()
+
+    expect(screen.getByRole('button', { name: 'Support Select All' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Engineering Select All' })).toBeVisible()
+    const selectUngrouped = screen.getByRole('button', { name: 'Ungrouped Select All' })
+    expect(selectUngrouped).toBeVisible()
+    await user.click(selectUngrouped)
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith([scratch])
+  })
+
+  it('restores bulk selection in the open panel when loading completes with no named groups', () => {
+    mocks.isGroupsLoading = true
+    const { refresh } = renderKnowledgePanel(['kb-1', 'kb-2'])
+    expect(screen.queryByRole('button', { name: 'Ungrouped Select All' })).not.toBeInTheDocument()
+
+    mocks.isGroupsLoading = false
+    refresh()
+
+    expect(screen.getByRole('button', { name: 'Ungrouped Select All' })).toBeVisible()
   })
 
   it('skips group headers with the arrows and selects only the matched member with Enter', async () => {
