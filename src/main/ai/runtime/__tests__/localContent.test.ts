@@ -7,6 +7,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { serializeError } from '@main/ai/utils/serializeError'
 import { t } from '@main/i18n'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -152,6 +153,17 @@ describe('localContent and acpContent', () => {
           false
         )
       ).rejects.toThrow(t('agent.session.attachment.image_unsupported'))
+    })
+
+    it('serializes unreadable inline images as local attachment failures', async () => {
+      const result = localContent(
+        userInput([{ type: 'file', filename: 'image.png', mediaType: 'image/png', url: 'data:image/png;base64,AAA' }]),
+        true
+      )
+      await expect(result.catch(serializeError)).resolves.toMatchObject({
+        errorSource: 'local',
+        message: t('agent.session.attachment.unavailable', { name: 'image.png' })
+      })
     })
 
     it('rejects missing files and directories', async () => {

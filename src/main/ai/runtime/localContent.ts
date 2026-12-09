@@ -7,6 +7,7 @@ import { t } from '@main/i18n'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { parseDataUrl } from '@shared/utils/dataUrl'
+import { createLocalError } from '@shared/utils/localError'
 
 import { appendAgentAttachmentPaths, withAgentContext } from './agentUserContent'
 import type { AgentRuntimeUserInput } from './types'
@@ -58,7 +59,7 @@ export async function buildLocalPromptContent(
     const rawPath = localFilePath(part)
     const readablePath = rawPath ? await verifyLocalFile(rawPath) : undefined
     const unavailable = () =>
-      new Error(t('agent.session.attachment.unavailable', { name: part.filename ?? part.mediaType }))
+      createLocalError(t('agent.session.attachment.unavailable', { name: part.filename ?? part.mediaType }))
     const kind = part.mediaType.startsWith('image/')
       ? 'image'
       : part.mediaType.startsWith('audio/')
