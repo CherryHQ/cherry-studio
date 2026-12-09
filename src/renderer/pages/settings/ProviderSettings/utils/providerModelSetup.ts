@@ -67,13 +67,15 @@ export async function persistProviderModels({
   return uniqueSelectedModels.map((model) => persistedModels.get(model.id) as Model)
 }
 
+export const MIN_MASKABLE_SECRET_LENGTH = 4
+
 export function getProviderSetupErrorDetails(error: unknown, secrets: Iterable<string>) {
   const serializedError = serializeHealthCheckError(error)
   const classification = classifyError(serializedError)
   const statusCode = getErrorHttpStatus(serializedError)
   const maskValues = [...secrets]
     .map((secret) => secret.trim())
-    .filter((secret) => secret.length >= 4)
+    .filter((secret) => secret.length >= MIN_MASKABLE_SECRET_LENGTH)
     .sort((a, b) => b.length - a.length)
   let summary =
     statusCode === undefined

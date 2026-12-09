@@ -45,7 +45,11 @@ import {
 import { ProviderHelpLink, providerListClasses } from '../primitives/ProviderSettingsPrimitives'
 import DoubaoSetupGuide from '../ProviderSpecific/DoubaoSetupGuide'
 import { checkApi, getModelHealthCheckSkipReason } from '../utils/healthCheck'
-import { getProviderSetupErrorDetails, persistProviderModels } from '../utils/providerModelSetup'
+import {
+  getProviderSetupErrorDetails,
+  MIN_MASKABLE_SECRET_LENGTH,
+  persistProviderModels
+} from '../utils/providerModelSetup'
 
 const VERIFICATION_STEP_FEEDBACK_DURATION_MS = 400
 
@@ -196,7 +200,12 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
     (kind: SetupErrorKind, fallbackKey: string, cause: unknown): SetupError => {
       const fallback = t(fallbackKey)
       const storedKeys = apiKeysData?.keys
-      const canSafelyShowSummary = apiKey.trim().length > 0 || storedKeys !== undefined
+      const apiKeySecrets = [...parseProviderApiKeys(apiKey), ...storedApiKeyEntries.map((entry) => entry.key)]
+      const hasUnmaskableApiKey = apiKeySecrets.some((key) => {
+        const length = key.trim().length
+        return length > 0 && length < MIN_MASKABLE_SECRET_LENGTH
+      })
+      const canSafelyShowSummary = !hasUnmaskableApiKey && (apiKey.trim().length > 0 || storedKeys !== undefined)
       const headerSecrets = Object.entries(provider?.settings?.extraHeaders ?? {}).flatMap(
         ([headerName, headerValue]) => {
           let value: string
@@ -205,23 +214,24 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
           } catch {
             return []
           }
-          const segments = value.includes(';') ? value.split(';') : []
+          const segments = value.split(';')
           const segmentValues = segments.flatMap((segment) => {
-            const separator = segment.lastIndexOf('=')
+            const separator = segment.indexOf('=')
             return separator === -1 ? [] : [segment.slice(separator + 1).trim()]
           })
           const schemeRemainder =
             isSensitiveKey(headerName) || /^(?:Bearer|Basic|Token|Bot)\s/i.test(value)
               ? /^\S+\s+(.+)$/s.exec(value)?.[1]
               : undefined
-          return [value, ...segments, ...segmentValues, ...(schemeRemainder ? [schemeRemainder] : [])]
+          return [
+            value,
+            ...(segments.length > 1 ? segments : []),
+            ...segmentValues,
+            ...(schemeRemainder ? [schemeRemainder] : [])
+          ]
         }
       )
-      const details = getProviderSetupErrorDetails(cause, [
-        ...parseProviderApiKeys(apiKey),
-        ...storedApiKeyEntries.map((entry) => entry.key),
-        ...headerSecrets
-      ])
+      const details = getProviderSetupErrorDetails(cause, [...apiKeySecrets, ...headerSecrets])
       const diagnosis = details.i18nKey ? t(details.i18nKey) : ''
       let summary = details.statusCode === undefined ? '' : `HTTP ${details.statusCode}`
       if (canSafelyShowSummary && (details.statusCode !== undefined || !details.i18nKey)) {

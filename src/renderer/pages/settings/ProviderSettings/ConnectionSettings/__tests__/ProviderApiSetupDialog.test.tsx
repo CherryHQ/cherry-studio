@@ -640,13 +640,41 @@ describe('ProviderApiSetupDialog', () => {
       message: 'Invalid API key: sk-existing',
       diagnosis: 'error.diagnosis.auth',
       keysUnavailable: true,
-      visibleDetail: null
+      hiddenDetail: 'Invalid API key'
+    },
+    {
+      scenario: 'shows HTTP 401 without the upstream message when a saved key is too short to mask',
+      statusCode: 401,
+      message: 'Gateway rejected k12',
+      diagnosis: 'error.diagnosis.auth',
+      keysUnavailable: false,
+      savedKey: 'k12',
+      hiddenDetail: 'Gateway rejected'
+    },
+    {
+      scenario: 'preserves HTTP 502 prose containing a short descriptive header value',
+      statusCode: 502,
+      message: 'Gateway failed after 2 attempts',
+      diagnosis: 'error.diagnosis.server',
+      keysUnavailable: false,
+      extraHeaders: { 'X-Client-Version': '2' },
+      visibleDetail: 'HTTP 502: Gateway failed after 2 attempts'
     }
   ])(
     '$scenario in the failed verification row',
-    async ({ statusCode, message, diagnosis, keysUnavailable, visibleDetail }) => {
-      storedApiKeys = [{ id: 'saved-key', key: 'sk-existing', isEnabled: true }]
+    async ({
+      statusCode,
+      message,
+      diagnosis,
+      keysUnavailable,
+      savedKey = 'sk-existing',
+      extraHeaders,
+      visibleDetail,
+      hiddenDetail
+    }) => {
+      storedApiKeys = [{ id: 'saved-key', key: savedKey, isEnabled: true }]
       storedApiKeysUnavailable = keysUnavailable
+      if (extraHeaders) provider.settings = { extraHeaders }
       checkApiMock.mockRejectedValueOnce(
         new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, {
           name: 'AI_APICallError',
@@ -670,11 +698,12 @@ describe('ProviderApiSetupDialog', () => {
       expect(failedRow).toHaveTextContent('settings.provider.api_setup.check_failed')
       expect(failedRow).toHaveTextContent(diagnosis)
       expect(failedRow).toHaveTextContent(`HTTP ${statusCode}`)
-      expect(failedRow).not.toHaveTextContent('sk-existing')
+      expect(failedRow).not.toHaveTextContent(savedKey)
       if (visibleDetail) {
         expect(failedRow).toHaveTextContent(visibleDetail)
-      } else {
-        expect(failedRow).not.toHaveTextContent('Invalid API key')
+      }
+      if (hiddenDetail) {
+        expect(failedRow).not.toHaveTextContent(hiddenDetail)
       }
     }
   )
@@ -732,6 +761,21 @@ describe('ProviderApiSetupDialog', () => {
       echoedValue: 'private-id'
     },
     {
+      scenario: 'masks the echoed value of a single cookie pair',
+      extraHeaders: { Cookie: 'sid=private-session' },
+      echoedValue: 'private-session'
+    },
+    {
+      scenario: 'masks the complete padded value of a single cookie pair',
+      extraHeaders: { Cookie: 'sid=c2VjcmV0dG9rZW4==' },
+      echoedValue: 'c2VjcmV0dG9rZW4=='
+    },
+    {
+      scenario: 'masks the complete padded value in a multi-cookie header',
+      extraHeaders: { Cookie: 'sid=c2VjcmV0dG9rZW4=; theme=dark' },
+      echoedValue: 'c2VjcmV0dG9rZW4='
+    },
+    {
       scenario: 'preserves ordinary prose that shares a word with a descriptive header',
       extraHeaders: { 'X-Title': 'Cherry Studio' },
       echoedValue: 'Studio model is unavailable',
@@ -765,7 +809,7 @@ describe('ProviderApiSetupDialog', () => {
       expect(failedRow).toHaveTextContent(echoedValue)
     } else {
       expect(failedRow).not.toHaveTextContent(echoedValue)
-      expect(failedRow).toHaveTextContent('Gateway rejected ••••')
+      expect(failedRow).toHaveTextContent(/Gateway rejected ••••$/)
     }
   })
 
