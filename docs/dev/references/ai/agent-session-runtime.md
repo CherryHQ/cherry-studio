@@ -17,6 +17,8 @@ sources:
   - src/main/ai/runtime/claudeCode
   - src/main/ai/runtime/piDurable
   - src/main/ai/agentSession/durableNativeContext.ts
+  - src/shared/ai/agentSessionRuntimeControls.ts
+  - src/shared/ai/promptSuggestion.ts
   - src/shared/ai/piBuiltinTools.ts
   - packages/agent-behavior/src
   - packages/agent-runtime-pi-durable/src
@@ -51,9 +53,13 @@ post-cutover scoped autoGC, see [Agent Session Architecture](./agent-session-arc
 
 ## Next-prompt suggestions
 
-Main starts prediction at the end of an eligible successful interactive root turn.
-`ai.agent.session.predict_prompt` consumes that existing ephemeral result using the
-source reply and model IDs; opening a composer never starts another native prediction.
+Main starts prediction at the end of an eligible successful interactive root turn
+when the runtime's declared `promptSuggestion` capability is `sdk` or `acp` and the live
+connection exposes `predictPrompt`. Active sessions publish the effective declaration in
+`AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId)` so both Main and the composer gate
+predictions without guessing. `ai.agent.session.predict_prompt` consumes that existing
+ephemeral result using the source reply and model IDs; opening a composer never starts another
+native prediction.
 Main checks attached-window focus before starting prediction; losing focus while it
 is running does not invalidate the result. Main validates idle ownership, preference and Plan mode, and
 cancels on input, context invalidation, connection closure or preference changes.
@@ -65,12 +71,18 @@ The CLI chooses the configured `prompt_suggestion` model. The composer reads the
 result by reply ID and native model ID, so a local Agent can show a suggestion
 without a Cherry model record. An empty native result leaves the composer empty.
 
-Claude Code enables the SDK's `promptSuggestions` option for interactive cold and
-warm queries. Its native `prompt_suggestion` arrives after `result` through the existing
+Qwen Code pushes post-turn suggestions asynchronously over ACP extension notification
+`qwen/notify/session/prompt-suggestion` after `end_turn` completes (when follow-up
+suggestions are enabled in CLI settings and not in Plan mode). Its ACP harness buffers
+or awaits the notification per active session until `predictPrompt` resolves, the next
+prompt starts, or the session closes.
+
+Built-in and local Claude Code enable the SDK's `promptSuggestions` option for
+interactive cold and warm queries. Its native `prompt_suggestion` arrives after `result` through the existing
 reader. Native suppression yields no host fallback. A resident native snapshot can seed
 state until the next real user message; an observation gap clears it. This is not a
 promise to restore suggestions from archived transcripts. Disabling the preference
-updates the connection rebuild signature at the next safe idle boundary.
+updates the connection rebuild signature (and local Claude `reconcile`) at the next safe idle boundary.
 
 Pi and Pi Durable use patched native `createQueryFork` APIs on the compacted effective
 context. They append the Claude Code instruction from `src/main/ai/runtime/promptSuggestion.ts`
@@ -850,13 +862,16 @@ workspace is a strict descendant of `userData` and the target stays inside that 
 workspace equal to or above `userData` creates no exception, and the Agent data directory is not an
 exception by itself. Structured read tools are unaffected.
 
-Shell inspection is deliberately best-effort. It recognizes literal quoted or unquoted tokens,
-control separators, paths relative to the initial cwd, absolute and literal home paths, SQLite
-`file:` URIs, sidecars, and option values after `=`. For direct Python, Node.js, and Bun commands,
-it also checks path literals embedded in inline code; ordinary interpreter use in the workspace
-remains available. It does not model `cd`, expand arbitrary variables or globs, inspect
-substitutions, evaluate constructed interpreter paths, or read script contents. A literal match is
-denied even when the command appears read-only.
+Shell inspection is deliberately best-effort. It reuses the command-policy parser
+(`resolveInvocationCommands`) with the tool's own dialect, so Bash and PowerShell quoting decode the
+way the shell executes them, and nested `bash -c` or `powershell -Command` code is inspected too. It
+checks command words, environment assignments, redirection targets, and heredoc bodies; paths
+relative to the initial cwd; absolute and literal home paths; SQLite `file:` URIs; sidecars; and
+option values after `=`. For direct Python, Node.js, and Bun commands, it also checks path literals
+embedded in inline code; ordinary interpreter use in the workspace remains available. Input the
+parser could not analyze still receives a literal scan. It does not model `cd`, expand variables
+other than a literal `$HOME`, expand globs, evaluate constructed interpreter paths, or read script
+contents. A literal match is denied even when the command appears read-only.
 
 This hook is a tool-call policy boundary, not a sandbox or an operating-system security boundary.
 It does not inspect third-party MCP argument schemas, constrain child processes, or promise safety
@@ -1250,6 +1265,20 @@ native identity. A new turn can start a fresh context when the bound history is 
 For open Agents, Pi Durable renders the Pi SDK's global and workspace-ancestor context files before each
 model request, so changes and removals replace the previously shown project instructions.
 
+`DurableBackend` installs two desktop prompt extensions per root namespace: `cherry.desktop` (full root
+sections: `agent_identity`, `project_context`, `skills`, `mcp_instructions`, and `cwd`) and
+`cherry.desktop-child` (workspace-scoped sections only: `project_context` for open Agents and `cwd`).
+When `configureChild` configures a non-forked (`fork: false`) subagent, it uses `childAgentConfig` by
+default — selecting `cherry.desktop-child`, clearing `instructions` (`null`), and keeping coding,
+`codemode`, `tool-search`, MCP, disabled-tool filters, and model-scoped `tool_intent` from
+`cherry.behavior`. It also removes `render_ui`, because the parent reads only the child's final text. This excludes parent Agent System Prompt instructions, persona/memory files
+(`SOUL.md`, `USER.md`, `FACT.md`), the parent skill catalog, and MCP server instructions from isolated
+subagents. A forked subagent (`fork: true`) or an Agent with explicit opt-in
+`configuration.subagent_context: 'inherit'` (default `'clean'`) retains the parent's `agentConfig` so
+forked children keep their parent's prompt prefix intact. During live root replacement, retired extension
+reclamation remaps each retired extension by its un-namespaced base name so isolated children stay on
+`cherry.desktop-child` and do not receive `cherry.desktop`.
+
 Children use the same independent projection/archive and `ai.projection.*` transport.
 Background occupancy retains the native owner. Attributed background-result facts keep the owning
 Main reply open through child reports and parent summarization; notifications without a new input
@@ -1552,13 +1581,21 @@ through its stream-manager handoff. New-turn admission through `prepareDispatch`
 write and `startRuntimeTurn` handoff — plus runtime close barriers that may still flush external state
 after their entry is removed. Native projection refreshes replace saved bodies synchronously; root
 terminal writes belong to `AiStreamManager`'s drain. Child input is rejected while paused or shutting
-down and is registered before dispatch. The runtime drain waits for admitted child input, then asks
-the owning connection to settle native work, await queued observation delivery and in-flight callbacks,
-then read committed archives and perform the final flush, including work continuing after an
-input acknowledgement. No projection writer may run after that flush until resume. Closing
-also detaches observation and releases access last; `Observation.stop()` alone is not a drain. Timeouts and failed archive flushes report the root as a straggler;
-a later drain can retry. Retained root delivery failures and unsuccessful session closes also report
-the session as a straggler rather than a successful drain. This is distinct from the BaseService lifecycle pause and never touches service state.
+down. The runtime registers admitted child input and queue changes (Resume, Save, and cancel edit)
+before dispatch and waits for them before draining the owning connection. In write-quiesce mode,
+native queued follow-ups at a confirmed user-action boundary remain in the snapshot without counting
+as stragglers. Each submission ID must match a follow-up in its own conversation's inbox. That inbox
+must record either `followUpsPaused` or `followUpsDeferred` with an `editHold` on the first queued
+follow-up. Missing inboxes, mismatched IDs, and other modes still require settlement. The connection
+settles native work, awaits queued observation delivery and in-flight callbacks, then reads committed
+archives and performs the final flush. The barrier covers work continuing after an input
+acknowledgement and the final projection flush and native archive acknowledgement of child threads
+being released. No projection writer may run after that flush until resume. Closing also detaches
+observation and releases access last.
+`Observation.stop()` alone is insufficient for draining. Timeouts and failed archive flushes report
+the root as a straggler, and a later drain can retry. Retained root delivery failures and unsuccessful
+session closes also report the session as a straggler. The write-quiesce barrier operates independently
+of the BaseService lifecycle pause and leaves service state untouched.
 The repository's Claude Agent SDK 0.3.311 patch forwards the existing host-only native idle event
 after background work. The adapter needs that authoritative fact to release background occupancy;
 missing idle evidence remains a straggler instead of allowing backup. The patch changes only the

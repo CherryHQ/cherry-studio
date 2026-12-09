@@ -73,7 +73,7 @@ import { TopicType } from '@renderer/types/topic'
 import { findLocalPlanModeOption, isUnifiedLocalPermissionMode } from '@renderer/utils/agent/localAgentLabels'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
-import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
+import { anyFileExt, isSupportedExtension } from '@renderer/utils/file'
 import {
   getComposerShortcutLabel,
   resolveNewlineShortcut,
@@ -84,7 +84,10 @@ import type { ComposerAttachment } from '@renderer/utils/message/composerAttachm
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
-import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
+import {
+  AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY,
+  resolveAgentPromptSuggestionCapability
+} from '@shared/ai/agentSessionRuntimeControls'
 import {
   findAgentSlashCommand,
   isAgentSkillName,
@@ -93,7 +96,8 @@ import {
 } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, type ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
-import { getLocalAgentProtocol, getLocalSessionPermission } from '@shared/ai/localAgent'
+import { getLocalSessionPermission } from '@shared/ai/localAgent'
+import { supportsPromptSuggestion } from '@shared/ai/promptSuggestion'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
@@ -892,24 +896,13 @@ const AgentComposerInner = ({
   })
 
   const fileCapabilities = useComposerFileCapabilities(model)
-  const localProtocol = localRuntime && getLocalAgentProtocol(localPresetId)
-  const reportsLocalAudio = localProtocol === 'acp' || localProtocol === 'cursor'
-  const canAddImageFile = agent?.type === 'local' ? localInfo?.images !== false : fileCapabilities.canAddImageFile
-  const canAddAudioFile = !reportsLocalAudio || localInfo?.audio === true
+  const canAddImageFile = agent?.type === 'local' ? true : fileCapabilities.canAddImageFile
   const supportedExts = useMemo(
     () =>
       agent?.type === 'local'
-        ? [
-            ...textExts,
-            ...documentExts,
-            ...archiveExts,
-            ...videoExts,
-            ...(canAddImageFile ? imageExts : imageExts.map(excludeFileExt)),
-            ...(canAddAudioFile ? audioExts : audioExts.map(excludeFileExt)),
-            anyFileExt
-          ]
+        ? [...textExts, ...documentExts, ...archiveExts, ...videoExts, ...imageExts, ...audioExts, anyFileExt]
         : fileCapabilities.supportedExts,
-    [agent?.type, canAddAudioFile, canAddImageFile, fileCapabilities.supportedExts]
+    [agent?.type, fileCapabilities.supportedExts]
   )
   const supportedExtsRef = useLatest(supportedExts)
   const goalCommand = agentSlashCommands?.find(({ goalStatus, builtin }) => goalStatus && builtin)
@@ -1594,16 +1587,14 @@ const AgentComposerInner = ({
 
   const resolvedNewlineShortcut = resolveNewlineShortcut(newlineShortcut, sendMessageShortcut)
   const resolvedSteerShortcut = resolveSteerShortcut(steerShortcut, sendMessageShortcut, resolvedNewlineShortcut)
-  // The `resolve*` helpers hand back a fresh array each render, so the memo keys on the labels.
   const sendKeyLabel = getComposerShortcutLabel(sendMessageShortcut)
   const steerKeyLabel = getComposerShortcutLabel(resolvedSteerShortcut)
 
-  const placeholderText = useMemo(() => {
-    if (!isStreaming) return t('agent.input.placeholder')
-    return steerWhileBusy
+  const placeholderText = !isStreaming
+    ? t('agent.input.placeholder')
+    : steerWhileBusy
       ? t('agent.input.placeholder_steering')
       : t('agent.input.placeholder_streaming', { sendKey: sendKeyLabel, steerKey: steerKeyLabel })
-  }, [isStreaming, sendKeyLabel, steerKeyLabel, steerWhileBusy, t])
 
   const buildQueuedPayload = useCallback(
     (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
@@ -1872,11 +1863,18 @@ const AgentComposerInner = ({
     setLocalLaunchQueuedItemId(null)
     launchOnSent?.()
   }, [launchAcceptance, launchOnSent, launchQueuedItemId, launchQueuedItemPending])
+  const promptSuggestionCapability =
+    runtimeControls?.promptSuggestion ??
+    (agent?.type ? resolveAgentPromptSuggestionCapability(agent.type, localPresetId) : undefined)
+  const promptSuggestionSupported = promptSuggestionCapability
+    ? supportsPromptSuggestion(promptSuggestionCapability)
+    : true
   const promptSuggestion = useAgentPromptSuggestion({
     sessionId,
     messages,
     model,
     localModelId: localInfo?.activeModel?.id,
+    supported: promptSuggestionSupported,
     busy: isStreaming,
     blocked:
       !layerActive ||
@@ -2061,6 +2059,7 @@ const AgentComposerInner = ({
       }
     },
     [
+      actionsRef,
       agent,
       buildQueuedPayload,
       clearCurrentDraft,

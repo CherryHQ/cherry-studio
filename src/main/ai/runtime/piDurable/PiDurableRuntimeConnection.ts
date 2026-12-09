@@ -103,6 +103,14 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return this.context?.id
   }
 
+  get sessionId(): string {
+    return this.input.sessionId
+  }
+
+  get isClosing(): boolean {
+    return this.closing
+  }
+
   readonly retainWhileIdle = true
   readonly retainOnStop = true
   readonly usageCapture = { owner: 'provider-calls' as const }
@@ -1090,7 +1098,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       try {
         const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
         const next = await this.desktop!.reconcile(nextInput, this.active)
-        if (next.permissionChanged) await this.handle!.durable.permissionModeChanged()
+        if (next.permissionChanged) {
+          await this.handle!.durable.permissionModeChanged()
+          await toolApprovalRegistry.reevaluate(this.input.sessionId, this.context?.id)
+        }
         if (
           this.failure ||
           next.signature !== this.desktop!.snapshot.signature ||
@@ -1128,13 +1139,15 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   async drainChildWrites(): Promise<void> {
-    await this.runtime?.settled()
+    await this.runtime?.settled('writes')
     await this.observation?.drain()
     if (this.closing) {
       await this.closePromise
       return
     }
+    for (const child of this.children.values()) if (child.state === 'releasing') await child.pending
     for (const child of await this.childResources()) await child.projection.drain()
+    for (const child of this.children.values()) if (child.state === 'releasing') await child.pending
   }
 
   close(): Promise<void> {

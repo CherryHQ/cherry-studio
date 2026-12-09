@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
 import { CURSOR_AUTO_MODEL_ID, cursorPreset, resolveCursorModelId } from '@cherrystudio/agent-runtime-cursor/cli'
-import { dshModelAddress } from '@cherrystudio/agent-runtime-deepseek-harness-acp/cli'
 import { usePreference } from '@data/hooks/usePreference'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useApiGatewayProvider } from '@renderer/hooks/useApiGatewayProvider'
@@ -13,7 +12,11 @@ import { getGatewayProviderIds, isCliGatewayModel } from '@renderer/services/cod
 import { getModelDisplayCapabilityTags, getModelDisplayTags, type ModelDisplayTag } from '@renderer/utils/model'
 import { getProviderDisplayName, getProviderDisplayNameById } from '@renderer/utils/naming'
 import type { LocalAgentConfiguration, LocalAgentModelCatalog } from '@shared/ai/localAgent'
-import { getLocalAgentLaunchBinding, getLocalAgentModelStorage } from '@shared/ai/localAgentModel'
+import {
+  extractLocalAgentGatewayModelAddress,
+  getLocalAgentLaunchBinding,
+  getLocalAgentModelStorage
+} from '@shared/ai/localAgentModel'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
@@ -59,7 +62,7 @@ export function useLocalAgentModelSelection(
   const dshModelId = dshState?.current ? dshState.providers[dshState.current]?.modelId : undefined
   const dshSessionAddress =
     managedDeepSeekHarness && activeNativeModelId
-      ? dshModelAddress(activeNativeModelId, DEEPSEEK_HARNESS_GATEWAY_ROUTE)
+      ? extractLocalAgentGatewayModelAddress(config?.presetId, activeNativeModelId, DEEPSEEK_HARNESS_GATEWAY_ROUTE)
       : undefined
   const sourceRestrictions: LocalAgentModelSourceRestrictions | undefined = supportsGateway
     ? undefined
@@ -101,7 +104,11 @@ export function useLocalAgentModelSelection(
   const options: LocalAgentModelOption[] = [
     ...nativeModels
       .filter((model) => !isCursor || resolveCursorModelId(model.id) !== CURSOR_AUTO_MODEL_ID)
-      .filter((model) => !managedDeepSeekHarness || !dshModelAddress(model.id, DEEPSEEK_HARNESS_GATEWAY_ROUTE))
+      .filter(
+        (model) =>
+          !managedDeepSeekHarness ||
+          !extractLocalAgentGatewayModelAddress(config?.presetId, model.id, DEEPSEEK_HARNESS_GATEWAY_ROUTE)
+      )
       .filter((model) => !gatewayModelId || model.id !== nativeModel)
       .map((model) => {
         const tags: ModelDisplayTag[] = model.registryModel ? getModelDisplayCapabilityTags(model.registryModel) : []

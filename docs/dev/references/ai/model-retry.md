@@ -96,6 +96,8 @@ in `buildAgentParams`, closed over that model). So for each configured fallback
    `resolveLanguageModel(providerId, settings, modelId, plugins)` (the `plugins`
    arg applies the fallback's own middleware), and lifts its own
    sampling/`providerOptions`/`headers` as a per-fallback call-option override.
+   Fields omitted by the fallback are cleared before its adapter runs so it
+   cannot inherit the primary model’s custom sampling or provider options.
 4. A deleted provider/model (`NOT_FOUND`) is logged + skipped. Abort,
    configuration, authentication, plugin, and other unexpected errors propagate
    instead of being silently converted into "no fallback".

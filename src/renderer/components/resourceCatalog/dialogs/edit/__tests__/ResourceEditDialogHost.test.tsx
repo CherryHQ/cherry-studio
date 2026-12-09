@@ -97,9 +97,15 @@ describe('ResourceEditDialogHost', () => {
       }, [])
       return (
         <>
-          {settings && <button onClick={() => setSettings(false)}>Back to workspace</button>}
+          {settings && (
+            <button type="button" onClick={() => setSettings(false)}>
+              Back to workspace
+            </button>
+          )}
           <Activity mode={settings ? 'hidden' : 'visible'}>
-            <button onClick={() => setTarget({ kind: 'agent', id: 'local-1' })}>Edit local agent</button>
+            <button type="button" onClick={() => setTarget({ kind: 'agent', id: 'local-1' })}>
+              Edit local agent
+            </button>
             <span>{target ? 'Pending edit' : 'No pending edit'}</span>
             <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
           </Activity>

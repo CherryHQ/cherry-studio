@@ -1,0 +1,355 @@
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+// @vitest-environment jsdom
+import comparison from '@cherrystudio/gen-ui-protocol/fixtures/comparison.json'
+import dashboard from '@cherrystudio/gen-ui-protocol/fixtures/dashboard.json'
+import form from '@cherrystudio/gen-ui-protocol/fixtures/form.json'
+
+import { GenUiRenderer, type GenUiRendererProps } from '..'
+
+// ECharts needs a canvas jsdom lacks; the chart's own tests cover drawing.
+vi.mock('../../chart', () => ({
+  Chart: ({ ariaLabel }: { ariaLabel: string }) => <div role="img" aria-label={ariaLabel} />
+}))
+
+afterEach(cleanup)
+
+function renderUi(input: unknown, props: Partial<GenUiRendererProps> = {}) {
+  const onSend = vi.fn()
+  render(<GenUiRenderer input={input} interactive onSend={onSend} {...props} />)
+  return onSend
+}
+
+const askCity = {
+  elements: [
+    { id: 'card', type: 'Card', props: { title: 'Trip' }, children: ['city', 'picks', 'go'] },
+    { id: 'city', type: 'Input', props: { name: 'city', label: 'City', required: true } },
+    { id: 'picks', type: 'CheckboxGroup', props: { name: 'picks', label: 'Picks', options: ['Food', 'Art'] } },
+    { id: 'go', type: 'Button', props: { label: 'Plan', message: 'Plan {city} with {picks}.' } }
+  ]
+}
+
+function pieInput(values: number[]) {
+  return {
+    elements: [
+      { id: 'card', type: 'Card', props: {}, children: ['chart'] },
+      {
+        id: 'chart',
+        type: 'Chart',
+        props: {
+          type: 'pie',
+          title: 'Sales by region',
+          categories: ['East', 'West'],
+          series: [{ name: 'Sales', values }]
+        }
+      }
+    ]
+  }
+}
+
+function expectZeroValues() {
+  expect(screen.getAllByRole('term').map((term) => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
+    ['East', '0'],
+    ['West', '0']
+  ])
+}
+
+describe('GenUiRenderer', () => {
+  it('renders the stored fixtures with Cherry Studio components', () => {
+    renderUi(comparison)
+    expect(screen.getByText('Three thin-and-light laptops compared')).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Pros and cons' })).toBeTruthy()
+    expect(screen.getByRole('columnheader', { name: 'Model B' })).toBeTruthy()
+    expect(screen.getByText('Education pricing saves another $100.')).toBeTruthy()
+    cleanup()
+
+    renderUi(dashboard)
+    expect(screen.getByText('$184,000')).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'Revenue by channel ($k)' })).toBeTruthy()
+    expect(screen.getByRole('progressbar', { name: 'Quarterly target' })).toBeTruthy()
+    cleanup()
+
+    renderUi(form)
+    expect(screen.getByRole('textbox', { name: 'Destination' })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Moderate' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Plan my trip' })).toBeTruthy()
+  })
+
+  it('shows each zero value in a pie chart with complete all-zero data', () => {
+    renderUi(pieInput([0, 0]))
+
+    expect(screen.getByText('Sales by region').tagName).toBe('FIGCAPTION')
+    expectZeroValues()
+    expect(screen.queryByRole('img', { name: 'Sales by region' })).toBeNull()
+  })
+
+  it('renders the pie chart for mixed zero and positive values', () => {
+    renderUi(pieInput([2, 0]))
+
+    expect(screen.getByRole('img', { name: 'Sales by region' })).toBeTruthy()
+    expect(screen.queryByRole('term')).toBeNull()
+  })
+
+  it('updates the pie chart as streamed values become complete and then positive', () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<GenUiRenderer input={pieInput([0])} interactive={false} onSend={onSend} />)
+
+    expect(screen.getByRole('img', { name: 'Sales by region' })).toBeTruthy()
+    expect(screen.queryByRole('term')).toBeNull()
+
+    rerender(<GenUiRenderer input={pieInput([0, 0])} interactive={false} onSend={onSend} />)
+
+    expectZeroValues()
+    expect(screen.queryByRole('img', { name: 'Sales by region' })).toBeNull()
+
+    rerender(<GenUiRenderer input={pieInput([0, 0.5])} interactive={false} onSend={onSend} />)
+
+    expect(screen.getByRole('img', { name: 'Sales by region' })).toBeTruthy()
+    expect(screen.queryByRole('term')).toBeNull()
+  })
+
+  it('selects the last of 12 tabs by mouse and keyboard', async () => {
+    const user = userEvent.setup()
+    const tabNumbers = Array.from({ length: 12 }, (_, index) => index + 1)
+    renderUi({
+      elements: [
+        { id: 'tabs', type: 'Tabs', props: {}, children: tabNumbers.map((number) => `tab-${number}`) },
+        ...tabNumbers.flatMap((number) => [
+          { id: `tab-${number}`, type: 'Tab', props: { label: `Tab ${number}` }, children: [`panel-${number}`] },
+          { id: `panel-${number}`, type: 'Text', props: { text: `Panel ${number}` } }
+        ])
+      ]
+    })
+
+    const firstTab = screen.getByRole('tab', { name: 'Tab 1', selected: true })
+    const lastTab = screen.getByRole('tab', { name: 'Tab 12' })
+    expect(screen.getByRole('tabpanel', { name: 'Tab 1' }).textContent).toBe('Panel 1')
+
+    await user.click(lastTab)
+    expect(lastTab.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tabpanel', { name: 'Tab 12' }).textContent).toBe('Panel 12')
+
+    await user.click(firstTab)
+    expect(firstTab.getAttribute('aria-selected')).toBe('true')
+    for (let step = 0; step < 11; step++) {
+      await user.keyboard('{ArrowRight}')
+    }
+    expect(await screen.findByRole('tab', { name: 'Tab 12', selected: true })).toBe(lastTab)
+    expect(screen.getByRole('tabpanel', { name: 'Tab 12' }).textContent).toBe('Panel 12')
+  })
+
+  it('shows the fallback until an element can render', () => {
+    renderUi({ elements: [{ id: 'a', type: 'Te' }] }, { fallback: <p>Loading</p> })
+    expect(screen.getByText('Loading')).toBeTruthy()
+  })
+
+  it('degrades only the elements it cannot read', () => {
+    renderUi({
+      elements: [
+        { id: 'future', type: 'Carousel', props: {}, children: ['kept'] },
+        { id: 'kept', type: 'Text', props: { text: 'Inside an unknown container', glow: true } },
+        { id: 'video', type: 'Video', props: { src: 'clip.mp4' } },
+        { id: 'badge', type: 'Badge', props: { label: 'Odd tone', tone: 'purple' } },
+        { id: 'open', type: 'Button', props: { label: 'Open link', action: { url: 'x' } } }
+      ]
+    })
+    expect(screen.getByText('Inside an unknown container')).toBeTruthy()
+    expect(screen.getByText('Odd tone')).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Open link' }).disabled).toBe(true)
+  })
+
+  it('sends the filled message once required fields have values', async () => {
+    const user = userEvent.setup()
+    const onSend = renderUi(askCity)
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Plan' })
+    expect(button.disabled).toBe(true)
+
+    await user.type(screen.getByRole('textbox', { name: 'City' }), 'Kyoto')
+    await user.click(screen.getByRole('checkbox', { name: 'Art' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Food' }))
+    await user.click(button)
+    await user.click(button)
+    expect(onSend.mock.calls).toEqual([['Plan Kyoto with Food, Art.'], ['Plan Kyoto with Food, Art.']])
+  })
+
+  it('disables every control when not interactive', () => {
+    renderUi(askCity, { interactive: false, initialValues: { city: 'Kyoto' } })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'City' }).disabled).toBe(true)
+    expect(screen.getByRole('checkbox', { name: 'Food' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Plan' }).disabled).toBe(true)
+  })
+
+  it('restores a draft and reports every change', async () => {
+    const user = userEvent.setup()
+    const onValuesChange = vi.fn()
+    renderUi(askCity, { initialValues: { city: 'Kyo', picks: ['Art'] }, onValuesChange })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'City' }).value).toBe('Kyo')
+    await user.type(screen.getByRole('textbox', { name: 'City' }), 'to')
+    expect(onValuesChange).toHaveBeenLastCalledWith({ city: 'Kyoto', picks: ['Art'] })
+  })
+
+  it.each([
+    ['up', undefined, 'text-success'],
+    ['down', undefined, 'text-error'],
+    ['up', 'error', 'text-error']
+  ])('colors a Metric trending %s with tone %s as %s', (trend, tone, className) => {
+    renderUi({
+      elements: [{ id: 'm', type: 'Metric', props: { label: 'Cost', value: '$9', delta: '+3%', trend, tone } }]
+    })
+    expect(screen.getByText('+3%').className).toContain(className)
+  })
+
+  it('draws an Icon in its tone and hides it from assistive technology', () => {
+    renderUi({ elements: [{ id: 'pin', type: 'Icon', props: { name: 'location', tone: 'success' } }] })
+    expect(screen.queryByRole('img')).toBeNull()
+    expect(document.querySelector('[data-slot="gen-ui"] svg')?.getAttribute('class')).toContain('text-success')
+  })
+
+  // #26800: Long unbroken strings overflow GenUI cards unless they can wrap within the available width.
+  describe('long unbroken content', () => {
+    const longToken = '0123456789abcdef'.repeat(12)
+
+    function getExactText(text: string) {
+      const element = screen.getByText(text, { normalizer: (value) => value })
+      expect(element.textContent).toBe(text)
+      return element
+    }
+
+    it('preserves card and Text content, including explicit whitespace', () => {
+      const title = `CardTitle${longToken}`
+      const description = `CardDescription${longToken}`
+      const text = `Text  title\n${longToken}`
+      const code = `code_${longToken}`
+      renderUi({
+        elements: [
+          { id: 'card', type: 'Card', props: { title, description }, children: ['row'] },
+          { id: 'row', type: 'Stack', props: { direction: 'horizontal' }, children: ['title', 'code'] },
+          { id: 'title', type: 'Text', props: { variant: 'title', text } },
+          { id: 'code', type: 'Text', props: { variant: 'code', text: code } }
+        ]
+      })
+
+      const heading = screen.getByRole('heading', { name: title })
+      expect(heading.textContent).toBe(title)
+      const header = heading.closest('header')
+      expect(getExactText(description).closest('header')).toBe(header)
+      expect(header?.classList.contains('wrap-anywhere')).toBe(true)
+
+      const codeText = getExactText(code)
+      for (const paragraph of [getExactText(text), codeText]) {
+        expect(paragraph.tagName).toBe('P')
+        expect([...paragraph.classList]).toEqual(
+          expect.arrayContaining(['min-w-0', 'wrap-anywhere', 'whitespace-pre-wrap'])
+        )
+      }
+      expect(codeText.classList.contains('w-fit')).toBe(true)
+    })
+
+    it('keeps Metric text on its colored node and reserves space for the trend icon and percentage', () => {
+      const metricLabel = `Metric${longToken}`
+      const value = '123456789012'.repeat(4)
+      const delta = `+${longToken}%`
+      const progressLabel = `Progress${longToken}`
+      renderUi({
+        elements: [
+          { id: 'metric', type: 'Metric', props: { label: metricLabel, value, delta, trend: 'up' } },
+          { id: 'progress', type: 'Progress', props: { label: progressLabel, value: 73 } }
+        ]
+      })
+
+      const deltaText = screen.getByText(delta)
+      expect(deltaText.textContent).toBe(delta)
+      expect(deltaText.tagName).toBe('SPAN')
+      expect(deltaText.classList.contains('text-success')).toBe(true)
+      expect(deltaText.querySelector('svg')?.classList.contains('shrink-0')).toBe(true)
+      const metric = deltaText.parentElement
+      expect(getExactText(metricLabel).parentElement).toBe(metric)
+      expect(getExactText(value).parentElement).toBe(metric)
+      expect(metric?.classList.contains('min-w-0')).toBe(true)
+      expect(metric?.classList.contains('wrap-anywhere')).toBe(true)
+
+      const label = getExactText(progressLabel)
+      const percentage = getExactText('73%')
+      expect(label.tagName).toBe('SPAN')
+      expect(label.classList.contains('min-w-0')).toBe(true)
+      expect(label.classList.contains('wrap-anywhere')).toBe(true)
+      expect(percentage.classList.contains('shrink-0')).toBe(true)
+      expect(label.parentElement).toBe(percentage.parentElement)
+    })
+
+    it('preserves both Alert text mappings, list items and chart captions', () => {
+      const message = `AlertMessage${longToken}`
+      const title = `AlertTitle${longToken}`
+      const description = `AlertDescription${longToken}`
+      const item = `ListItem${longToken}`
+      const chartTitle = `ChartTitle${longToken}`
+      renderUi({
+        elements: [
+          { id: 'message', type: 'Alert', props: { text: message } },
+          { id: 'details', type: 'Alert', props: { title, text: description } },
+          { id: 'list', type: 'List', props: { items: [item] } },
+          {
+            id: 'chart',
+            type: 'Chart',
+            props: { type: 'bar', title: chartTitle, categories: ['A'], series: [{ name: 'Count', values: [1] }] }
+          }
+        ]
+      })
+
+      const messageNode = getExactText(message)
+      const titleNode = getExactText(title)
+      const descriptionNode = getExactText(description)
+      expect(messageNode.getAttribute('data-slot')).toBe('alert-message')
+      expect(titleNode.getAttribute('data-slot')).toBe('alert-message')
+      expect(descriptionNode.getAttribute('data-slot')).toBe('alert-description')
+      const detailsAlert = titleNode.closest('[data-slot="alert"]')
+      expect(descriptionNode.closest('[data-slot="alert"]')).toBe(detailsAlert)
+      for (const alert of [messageNode.closest('[data-slot="alert"]'), detailsAlert]) {
+        expect(alert?.classList.contains('min-w-0')).toBe(true)
+        expect(alert?.classList.contains('wrap-anywhere')).toBe(true)
+      }
+
+      expect(screen.getByRole('listitem').textContent).toBe(item)
+      expect(screen.getByRole('list').classList.contains('wrap-anywhere')).toBe(true)
+      const caption = getExactText(chartTitle)
+      expect(caption.tagName).toBe('FIGCAPTION')
+      expect(caption.classList.contains('wrap-anywhere')).toBe(true)
+    })
+
+    it('preserves field titles and horizontal radio and checkbox option labels', () => {
+      const inputLabel = `Input${longToken}`
+      const selectLabel = `Select${longToken}`
+      const radioLabel = `RadioGroup${longToken}`
+      const checkboxLabel = `CheckboxGroup${longToken}`
+      const radioOption = `RadioOption${longToken}`
+      const checkboxOption = `CheckboxOption${longToken}`
+      renderUi({
+        elements: [
+          { id: 'input', type: 'Input', props: { name: 'input', label: inputLabel } },
+          { id: 'select', type: 'Select', props: { name: 'select', label: selectLabel, options: ['A'] } },
+          {
+            id: 'radio',
+            type: 'RadioGroup',
+            props: { name: 'radio', label: radioLabel, direction: 'horizontal', options: [radioOption] }
+          },
+          {
+            id: 'checkbox',
+            type: 'CheckboxGroup',
+            props: { name: 'checkbox', label: checkboxLabel, options: [checkboxOption] }
+          }
+        ]
+      })
+
+      for (const text of [inputLabel, selectLabel, radioLabel, checkboxLabel, radioOption, checkboxOption]) {
+        const label = getExactText(text)
+        expect(label.tagName).toBe('LABEL')
+        expect(label.classList.contains('wrap-anywhere')).toBe(true)
+      }
+      for (const option of [radioOption, checkboxOption]) {
+        expect(screen.getByText(option).classList.contains('font-normal')).toBe(true)
+      }
+    })
+  })
+})

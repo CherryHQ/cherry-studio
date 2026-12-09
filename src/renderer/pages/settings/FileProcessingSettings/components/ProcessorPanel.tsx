@@ -1,11 +1,12 @@
 import { List, SquareCheckBig } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Button,
   Checkbox,
   type ComboboxOption,
+  ControlRow,
   Input,
   Select,
   SelectContent,
@@ -105,13 +106,15 @@ export function ProcessorPanel({
   const [apiKeysInput, setApiKeysInput] = useState(() => joinApiKeyString(processor.apiKeys ?? []))
   const [apiHostInput, setApiHostInput] = useState(entry.capability.apiHost ?? '')
   const [modelIdInput, setModelIdInput] = useState(entry.capability.modelId ?? '')
+  const [inputEntryKey, setInputEntryKey] = useState(entry.key)
   const pendingDefaultKeyRef = useRef<string | null>(null)
 
-  useEffect(() => {
+  if (inputEntryKey !== entry.key) {
+    setInputEntryKey(entry.key)
     setApiKeysInput(joinApiKeyString(processor.apiKeys ?? []))
     setApiHostInput(entry.capability.apiHost ?? '')
     setModelIdInput(entry.capability.modelId ?? '')
-  }, [entry.key])
+  }
 
   const languageOptions = useMemo(() => {
     if (!languages) {
@@ -376,15 +379,21 @@ export function ProcessorPanel({
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingRow className="items-center gap-4 py-0">
-            <Checkbox
-              checked={doc2xCapability.mergeCrossPageForms ?? false}
-              disabled={doc2xCapability.modelId !== 'v3-2026'}
-              onCheckedChange={(checked) => void setDoc2xOptionAndPersist('mergeCrossPageForms', checked === true)}
-            />
-            <SettingRowTitle>
-              {t('settings.tool.file_processing.processors.doc2x.fields.merge_cross_page_forms')}
-            </SettingRowTitle>
+          <SettingRow className="py-0">
+            <ControlRow
+              as="div"
+              className="gap-4 text-[13.5px] leading-5"
+              control={
+                <Checkbox
+                  checked={doc2xCapability.mergeCrossPageForms ?? false}
+                  disabled={doc2xCapability.modelId !== 'v3-2026'}
+                  onCheckedChange={(checked) => void setDoc2xOptionAndPersist('mergeCrossPageForms', checked === true)}
+                />
+              }>
+              <SettingRowTitle>
+                {t('settings.tool.file_processing.processors.doc2x.fields.merge_cross_page_forms')}
+              </SettingRowTitle>
+            </ControlRow>
           </SettingRow>
         </div>
       ) : null}

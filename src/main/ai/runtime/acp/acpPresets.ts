@@ -17,12 +17,13 @@ import {
   type AcpModelCatalogReader,
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
-import { ampSubscriptionUsage, readAmpSkills } from '@cherrystudio/agent-runtime-amp-acp'
+import { ampAcpAdapter, ampSubscriptionUsage, readAmpSkills } from '@cherrystudio/agent-runtime-amp-acp'
 import { ampCli } from '@cherrystudio/agent-runtime-amp-acp/cli'
 import { antigravityPreset, createAntigravityAdapter } from '@cherrystudio/agent-runtime-antigravity-acp'
 import { clinePreset } from '@cherrystudio/agent-runtime-cline-acp'
 import { codeBuddyPreset } from '@cherrystudio/agent-runtime-codebuddy-acp'
 import {
+  copilotAcpAdapter,
   copilotModelProfile,
   readCopilotAccount,
   readCopilotSkills,
@@ -51,7 +52,7 @@ import { grokCli } from '@cherrystudio/agent-runtime-grok-acp/cli'
 import { hermesPreset } from '@cherrystudio/agent-runtime-hermes-acp'
 import { applyJunieGatewayModel } from '@cherrystudio/agent-runtime-junie-acp'
 import { junieCli } from '@cherrystudio/agent-runtime-junie-acp/cli'
-import { kimiAcpAdapter, kimiModelProfile, readKimiAccount } from '@cherrystudio/agent-runtime-kimi-acp'
+import { createKimiAcpAdapter, kimiModelProfile, readKimiAccount } from '@cherrystudio/agent-runtime-kimi-acp'
 import { kimiCli } from '@cherrystudio/agent-runtime-kimi-acp/cli'
 import { kiroAcpAdapter, readKiroSubscriptionUsage } from '@cherrystudio/agent-runtime-kiro-acp'
 import { kiroCli } from '@cherrystudio/agent-runtime-kiro-acp/cli'
@@ -62,6 +63,7 @@ import { museCodeCli } from '@cherrystudio/agent-runtime-muse-code-acp/cli'
 import { ompAcpAdapter, ompModelProfile } from '@cherrystudio/agent-runtime-omp-acp'
 import { attachOpenClawGateway, openClawPreset, openClawEnvironment } from '@cherrystudio/agent-runtime-openclaw-acp'
 import {
+  kiloAcpAdapter,
   kiloModelProfile,
   readKiloSkills,
   openCodeAcpAdapter,
@@ -74,7 +76,7 @@ import { piAcpAdapter, piModelProfile, preparePiAcpLaunch } from '@cherrystudio/
 import { poolsidePreset } from '@cherrystudio/agent-runtime-poolside-acp'
 import { readQoderSkills, readQoderSubscriptionUsage } from '@cherrystudio/agent-runtime-qoder-acp'
 import { qoderCli, qoderGlobalCli } from '@cherrystudio/agent-runtime-qoder-acp/cli'
-import { qwenPreset } from '@cherrystudio/agent-runtime-qwen-acp'
+import { createQwenAcpAdapter, qwenPreset, readQwenAccount } from '@cherrystudio/agent-runtime-qwen-acp'
 import { snowPreset } from '@cherrystudio/agent-runtime-snow-acp'
 import { readVibeAccount, vibeAcpAdapter, vibeModelProfile } from '@cherrystudio/agent-runtime-vibe-acp'
 import { zcodePreset } from '@cherrystudio/agent-runtime-zcode-acp'
@@ -83,19 +85,24 @@ import { runUsageCommand, type LaunchSpec, type SpawnStdio } from '@cherrystudio
 import type { CliModelBinding } from '@main/ai/runtime/cli/cliModelProfile'
 import { requireLaunchRuntime, type PrepareCliCommand } from '@main/ai/runtime/cli/cliProgram'
 import type { DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { t } from '@main/i18n'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import {
   getLocalAgentLaunchMode,
   getLocalPermissionChoice,
   type LocalAgentConfiguration,
-  type LocalAgentSelection
+  type LocalAgentSelection,
+  usesPresetAcpLaunch
 } from '@shared/ai/localAgent'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { readAntigravityCheckpoint } from './antigravityCheckpoint'
+import { createAntigravityTranscriptWatcher } from './antigravitySubagent'
+import { createKimiSubagentWatcher, resolveKimiHome } from './kimiSubagent'
 import { readKiroQuotaIdentity } from './kiroQuotaIdentity'
+import { createQwenSubagentWatcher, resolveQwenProjectsDir } from './qwenSubagent'
 
 export type RequestDecision = <T>(
   target: { sessionId: string; toolCallId: string },
@@ -106,6 +113,7 @@ export type RequestDecision = <T>(
 ) => Promise<T>
 
 export interface AcpChatGateway {
+  contextWindow?: number
   dispose(): Promise<void>
   modelSwitch?: {
     contextWindow?: number
@@ -145,6 +153,9 @@ type DesktopAcpPreset = {
   prepareCommand?: PrepareCliCommand
   prepareLoginCommand?: (command: AcpLaunch & { executable: string }) => AcpLaunch & { executable: string }
   applyGatewayModel?(launch: AcpLaunch, gateway: AcpGatewayModel): void | Promise<{ dispose(): Promise<void> }>
+  supportsManagedGateway?(
+    config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args' | 'env'>
+  ): boolean
   sessionMcp?: 'unsupported'
   acquireGateway?(
     overrides: Record<string, string>,
@@ -155,12 +166,17 @@ type DesktopAcpPreset = {
     config: LocalAgentConfiguration,
     launch: AcpLaunch,
     sessionId: string,
-    permissionMode?: AgentPermissionMode
+    permissionMode?: AgentPermissionMode,
+    sessionModelOverride?: boolean
   ): Promise<{
     gateway?: AcpChatGateway
     mode: LocalAgentSelection & { application: 'reconnect' }
   }>
-  chatConfigSignature?(config: LocalAgentConfiguration, liveGatewayModel?: boolean): string | undefined
+  chatConfigSignature?(
+    config: LocalAgentConfiguration,
+    liveGatewayModel?: boolean,
+    sessionModelOverride?: boolean
+  ): string | undefined
 } & CliModelBinding
 
 const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAcpPreset>([
@@ -203,7 +219,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       subscriptionUsage: { transport: 'cli', executable: openCodeCli.executable, read: readOpenCodeGoSubscriptionUsage }
     }
   ],
-  ['kilo', { profile: kiloModelProfile, readSkills: readKiloSkills }],
+  ['kilo', { profile: kiloModelProfile, readSkills: readKiloSkills, protocol: kiloAcpAdapter }],
   [
     glmCli.id,
     {
@@ -214,7 +230,12 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     kimiCli.id,
     {
-      protocol: kimiAcpAdapter,
+      protocol: (_decide, launch) =>
+        createKimiAcpAdapter({
+          watchSubagents: createKimiSubagentWatcher(() =>
+            resolveKimiHome(launch.env, application.getPath('external.kimi.home'))
+          )
+        }),
       profile: kimiModelProfile,
       account: { transport: 'acp', read: readKimiAccount },
       subscriptionUsage: { transport: 'acp', read: readNegotiatedAcpUsage }
@@ -226,6 +247,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     {
       profile: copilotModelProfile,
       readSkills: readCopilotSkills,
+      protocol: copilotAcpAdapter,
       account: { transport: 'cli', read: readCopilotAccount },
       subscriptionUsage: { transport: 'cli', executable: copilotCli.executable, read: readCopilotSubscriptionUsage }
     }
@@ -241,6 +263,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     ampCli.id,
     {
+      protocol: ampAcpAdapter,
       async readSkills(launch, spawn, signal) {
         const executable = await findExecutableInEnv(ampCli.terminalCli.executable, { env: launch.env, signal })
         return executable ? readAmpSkills({ ...launch, executable }, spawn, signal) : []
@@ -299,13 +322,16 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
           launch.args.some((arg) => /^--?(?:gemini[-_]dir|app[-_]data[-_]dir|cli[-_]dir[-_]name)(?:=|$)/.test(arg))
         )
           return antigravityPreset.protocol
-        return createAntigravityAdapter((sessionId, after) => {
-          if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sessionId)) return
-          return readAntigravityCheckpoint(
-            application.getPath('external.antigravity.conversations', `${sessionId}.db`),
-            sessionId,
-            after
-          )
+        return createAntigravityAdapter({
+          readCheckpoint: (sessionId, after) => {
+            if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sessionId)) return
+            return readAntigravityCheckpoint(
+              application.getPath('external.antigravity.conversations', `${sessionId}.db`),
+              sessionId,
+              after
+            )
+          },
+          watchTranscript: createAntigravityTranscriptWatcher(() => application.getPath('external.antigravity.brain'))
         })
       },
       subscriptionUsage: 'unsupported'
@@ -315,19 +341,37 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     dshPreset.id,
     {
       ...dshPreset,
+      supportsManagedGateway: (config) => !config.env.DSH_HOME && usesPresetAcpLaunch(config),
       defaultEnv: () => dshEnvironment(application.getPath('external.deepseek_harness.config')),
-      prepareChat: (config, launch, sessionId, permissionMode) => {
+      prepareChat: (config, launch, sessionId, permissionMode, sessionModelOverride) => {
         const catalog = getLocalAgentLaunchMode(config)
         const choice = permissionMode && getLocalPermissionChoice(catalog, permissionMode)
+        const overrideSelection =
+          config.sourceModelViaGateway && config.sourceModelId
+            ? ({ kind: 'cherry', modelId: config.sourceModelId } as const)
+            : sessionModelOverride && config.nativeModel
+              ? ({ kind: 'native', modelId: config.nativeModel } as const)
+              : undefined
+        if (overrideSelection?.kind === 'cherry' && config.env.DSH_HOME) {
+          throw new Error(t('deepseek_harness.gateway_requires_default_profile'))
+        }
         return prepareDshChat(
           config.env,
           launch,
           catalog && choice ? { configId: catalog.id, value: choice.value } : undefined,
           (defaultProfile) =>
-            application.get('DeepSeekHarnessService').prepareAgent(defaultProfile ? sessionId : undefined)
+            application
+              .get('DeepSeekHarnessService')
+              .prepareAgent(defaultProfile ? sessionId : undefined, overrideSelection)
         )
       },
-      chatConfigSignature: (_config, liveGatewayModel) => {
+      chatConfigSignature: (config, liveGatewayModel, sessionModelOverride) => {
+        if (config.sourceModelViaGateway && config.sourceModelId) {
+          return JSON.stringify({ sessionGatewayModel: config.sourceModelId })
+        }
+        if (sessionModelOverride && config.nativeModel) {
+          return JSON.stringify({ sessionNativeModel: config.nativeModel })
+        }
         const state = application.getExisting?.('PreferenceService')?.get?.('feature.code_cli.configs')?.[
           CodeCli.DEEPSEEK_HARNESS
         ]
@@ -358,7 +402,19 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       }
     }
   ],
-  [qwenPreset.id, qwenPreset],
+  [
+    qwenPreset.id,
+    {
+      ...qwenPreset,
+      account: { transport: 'cli', read: readQwenAccount },
+      protocol: (_decide, launch) =>
+        createQwenAcpAdapter({
+          watchSubagents: createQwenSubagentWatcher(() =>
+            resolveQwenProjectsDir(launch.env, application.getPath('external.qwen.projects'))
+          )
+        })
+    }
+  ],
   [hermesPreset.id, hermesPreset],
   [
     kiroCli.id,
@@ -427,7 +483,13 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       protocol: {
         bind: () => ({
           // Command Code reserves this namespace for Skills that need a distinct name.
-          describeCommand: ({ name }) => (/^skill:\S+$/.test(name) ? { skill: true } : undefined)
+          describeCommand: ({ name, input }) => {
+            if (/^skill:\S+$/.test(name)) return { skill: true }
+            if (name === 'compact') return { argsAsMessage: true }
+            if (name !== 'herdr' && input?.hint === 'arguments') return { submitAsMessage: true }
+            return undefined
+          },
+          postSettleContinuation: true
         })
       }
     }
@@ -437,7 +499,36 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     {
       protocol: {
         bind: () => ({
-          describeCommand: ({ _meta }) => (_meta?.['cognition.ai/category'] === 'Skills' ? { skill: true } : undefined)
+          describeCommand: ({ name, _meta }) => {
+            if (_meta?.['cognition.ai/category'] === 'Skills') return { skill: true }
+            if (name === 'ask' || name === 'code' || name === 'smart' || name === 'bypass' || name === 'fast') {
+              return { argsAsMessage: true }
+            }
+            if (name === 'recap') return { submitAsMessage: true }
+            return undefined
+          }
+        })
+      }
+    }
+  ],
+  [
+    'atomcode',
+    {
+      protocol: {
+        bind: () => ({
+          describeCommand: ({ name, input }) => {
+            if (name === 'compact') return { argsAsMessage: true }
+            if (
+              name === 'init' ||
+              name === 'review' ||
+              name === 'worklog' ||
+              input?.hint === '[命令参数]' ||
+              input?.hint === '[给它的话]'
+            ) {
+              return { submitAsMessage: true }
+            }
+            return undefined
+          }
         })
       }
     }

@@ -1,6 +1,15 @@
+import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 import { runUsageCommand, type LaunchSpec, type SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
 
 import { readAmpSubscriptionUsage } from './accountUsage'
+
+const ampMessageCommands = new Set(['init', 'refactor-commits', 'review', 'ship', 'update-base'])
+
+export const ampAcpAdapter: AcpHarnessAdapter = {
+  bind: () => ({
+    describeCommand: ({ name }) => (ampMessageCommands.has(name) ? { submitAsMessage: true } : undefined)
+  })
+}
 
 export const ampSubscriptionUsage = { transport: 'terminal', read: readAmpSubscriptionUsage } as const
 

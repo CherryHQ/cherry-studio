@@ -179,3 +179,87 @@ describe('usePaintingModelSwitch cross-provider same model', () => {
     expect(prefetchMock).not.toHaveBeenCalled()
   })
 })
+
+describe('usePaintingModelSwitch upscale mode and mask', () => {
+  const upscaleSupport: ImageGenerationSupport = {
+    modes: {
+      generate: { supports: { aspectRatio: { type: 'enum', options: ['1:1', '16:9'], default: '1:1' } } },
+      upscale: {
+        requirePrompt: false,
+        supports: { imageResolution: { type: 'enum', options: ['2K', '4K'], default: '2K' } }
+      }
+    }
+  }
+
+  function supportFor(models: Record<string, ImageGenerationSupport>) {
+    prefetchMock.mockImplementation(async (_path: string, options?: unknown) => {
+      const { modelId } = (options as { params: { modelId: string } }).params
+      return models[modelId] ?? null
+    })
+  }
+
+  it('falls back to generate and drops the mask when the next model cannot upscale', async () => {
+    supportFor({
+      'gemini-nano-banana-3': upscaleSupport,
+      'gemini-2.5-flash-image': sizeSupport(['1024x1024'], '1024x1024')
+    })
+    mockUseModels.mockReturnValue({ models: [makeModel('gemini', 'gemini-2.5-flash-image', true)] })
+    const onPaintingChange = vi.fn()
+    const { result } = renderHook(() =>
+      usePaintingModelSwitch({
+        painting: basePainting({
+          mode: 'upscale',
+          model: 'gemini-nano-banana-3',
+          params: { imageResolution: '4K' },
+          maskDataUrl: 'data:image/png;base64,TUFTSw=='
+        }),
+        onPaintingChange,
+        ensureProviderCatalog: async () => []
+      })
+    )
+
+    await result.current({ providerId: 'gemini', modelId: 'gemini-2.5-flash-image' })
+
+    const patch = onPaintingChange.mock.calls[0][0] as Partial<PaintingData>
+    expect(patch.mode).toBe('generate')
+    expect(patch).toHaveProperty('maskDataUrl', undefined)
+    // Upscale-only values are cleared and fields reconcile against the generate mode.
+    expect(patch.params).toHaveProperty('imageResolution', undefined)
+    expect(patch.params).toEqual({ size: '1024x1024' })
+  })
+
+  it('keeps upscale when the next provider serves the same upscale-capable model', async () => {
+    supportFor({ 'gemini-nano-banana-3': upscaleSupport })
+    mockUseModels.mockReturnValue({ models: [] })
+    const onPaintingChange = vi.fn()
+    const { result } = renderHook(() =>
+      usePaintingModelSwitch({
+        painting: basePainting({ mode: 'upscale', model: 'gemini-nano-banana-3', params: { imageResolution: '4K' } }),
+        onPaintingChange,
+        ensureProviderCatalog: async () => [makeOption('aggregator', 'gemini-nano-banana-3', true)]
+      })
+    )
+
+    await result.current({ providerId: 'aggregator', modelId: 'gemini-nano-banana-3' })
+
+    const patch = onPaintingChange.mock.calls[0][0] as Partial<PaintingData>
+    expect(patch).not.toHaveProperty('mode')
+    expect(patch.params).toEqual({ imageResolution: '4K' })
+  })
+
+  it('drops the mask when moving to a different model on another provider', async () => {
+    mockUseModels.mockReturnValue({ models: [] })
+    const onPaintingChange = vi.fn()
+    const { result } = renderHook(() =>
+      usePaintingModelSwitch({
+        painting: basePainting({ model: 'gemini-nano-banana-3', maskDataUrl: 'data:image/png;base64,TUFTSw==' }),
+        onPaintingChange,
+        ensureProviderCatalog: async () => [makeOption('aggregator', 'other-model', true)]
+      })
+    )
+
+    await result.current({ providerId: 'aggregator', modelId: 'other-model' })
+
+    expect(onPaintingChange.mock.calls[0][0]).toHaveProperty('maskDataUrl', undefined)
+  })
+})
