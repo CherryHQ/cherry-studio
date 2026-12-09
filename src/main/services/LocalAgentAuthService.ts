@@ -9,15 +9,15 @@ import type {
   RuntimeLoginRequest,
   SubscriptionUsageResult
 } from '@cherrystudio/agent-runtime'
-import { minimaxCli } from '@cherrystudio/agent-runtime-minimax-acp/cli'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalSessionBinding } from '@main/ai/agentSession/localContext'
-import { resolveLocalRuntimeAccount } from '@main/ai/runtime/LocalRuntimeDriver'
+import { logoutLocalAgent, resolveLocalRuntimeAccount } from '@main/ai/runtime/LocalRuntimeDriver'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import {
   getLocalAgentPreset,
+  getLocalRuntimeCapabilities,
   type LocalAgentAccount,
   type LocalAgentConfiguration,
   type LocalAgentRuntime
@@ -28,6 +28,31 @@ import { isSensitiveKey, redactLiteral } from '@shared/utils/redaction'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from './localAgentCredentials'
 
 const AUTH_TIMEOUT_MS = 300_000
+const USAGE_DEADLINE_MS = 30_000
+const AVAILABLE_COOLDOWN_MS = 5 * 60_000
+// Memory-only negative TTL; never persisted so external config edits recover on restart.
+const NEGATIVE_CACHE_TTL_MS = 30 * 60_000
+const FAILURE_BACKOFF_BASE_MS = 30_000
+const FAILURE_BACKOFF_MAX_MS = 15 * 60_000
+const STARTUP_PREWARM_DELAY_MS = 2_000
+const STARTUP_PREWARM_CONCURRENCY = 2
+const PREWARM_CACHE_KEY = 'local_agent.subscription_usage.prewarm_agents' as const
+
+type AvailableSubscriptionUsage = Extract<SubscriptionUsageResult, { status: 'available' }>
+type CachedSubscriptionUsage = {
+  owner: string
+  agentId: string
+  result: SubscriptionUsageResult
+  lastAvailable?: AvailableSubscriptionUsage
+  updatedAt: number
+  expiresAt: number
+  failureStreak: number
+}
+type UsageProbeAttempt = {
+  owner: string
+  agentId: string
+  controller: AbortController
+}
 type BrowserDecision = Awaited<ReturnType<NonNullable<RuntimeLoginHost['confirmBrowser']>>>
 type AuthAttempt = {
   owner: string
@@ -68,10 +93,33 @@ function redactAuthMessage(message: string, config: LocalAgentConfiguration, sec
 @ServicePhase(Phase.Background)
 @DependsOn(['BinaryManager'])
 export class LocalAgentAuthService extends BaseService {
-  private readonly shutdown = new AbortController()
+  private shutdown = new AbortController()
   private readonly usageRequests = new Map<string, Promise<SubscriptionUsageResult>>()
+  private readonly usageAbortControllers = new Map<string, UsageProbeAttempt>()
+  private readonly usageCache = new Map<string, CachedSubscriptionUsage>()
   private readonly accountGenerations = new Map<string, number>()
+  private readonly agentGenerations = new Map<string, number>()
   private readonly pending = new Map<string, AuthAttempt>()
+
+  protected override onReady(): void {
+    const runtimeService = application.get('AgentSessionRuntimeService')
+    if (runtimeService?.onTurnTerminal) {
+      this.registerDisposable(
+        runtimeService.onTurnTerminal((event) => {
+          if (event.boundary !== 'turn') return
+          const session = agentSessionService.getById(event.sessionId)
+          if (!session?.agentId) return
+          this.prewarmSubscriptionUsage(session.agentId, event.sessionId)
+        })
+      )
+    }
+
+    const startupTimer = setTimeout(() => {
+      void this.runStartupPrewarm().catch(() => {})
+    }, STARTUP_PREWARM_DELAY_MS)
+    startupTimer.unref?.()
+    this.registerDisposable(() => clearTimeout(startupTimer))
+  }
 
   async authenticate(
     requestId: string,
@@ -164,8 +212,164 @@ export class LocalAgentAuthService extends BaseService {
     }
   }
 
+  async logout(draft: LocalAgentConfiguration, agentId?: string): Promise<void> {
+    this.shutdown.signal.throwIfAborted()
+    const resolved = agentId ? agentProviderService.getBinding(agentId) : undefined
+    const saved = resolved && resolveLocalAgentCredentials(resolved)
+    if (agentId && (!saved || !agentService.agentExists(agentId))) throw new Error('Local agent is unavailable')
+    const config = saved ?? draft
+    const owner = credentialOwner(config)
+    if ([...this.pending.values()].some((attempt) => attempt.owner === owner))
+      throw new Error('Authentication is already in progress')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new Error('Request timed out')), 30_000)
+    const key = JSON.stringify(['logout', randomUUID()])
+    this.bumpAccountGeneration(owner)
+    const attempt: AuthAttempt = {
+      owner,
+      async cancel() {
+        controller.abort(new Error('Authentication cancelled'))
+        await work.catch(() => {})
+      }
+    }
+    this.pending.set(key, attempt)
+    const work = (async () => {
+      await logoutLocalAgent(config, controller.signal)
+      controller.signal.throwIfAborted()
+      if (agentId && resolved) {
+        const updated = agentService.updateAgent(
+          agentId,
+          {},
+          {
+            localAccount: null,
+            expectedLocalProvider: { providerId: resolved.providerId, encryptedEnv: resolved.encryptedEnv }
+          }
+        )
+        if (!updated) throw new Error('Local agent is unavailable')
+      }
+    })()
+    try {
+      await work
+    } catch (error) {
+      const cause = controller.signal.aborted ? controller.signal.reason : error
+      throw new Error(redactAuthMessage(cause instanceof Error ? cause.message : String(cause), config))
+    } finally {
+      this.bumpAccountGeneration(owner)
+      clearTimeout(timer)
+      this.pending.delete(key)
+    }
+  }
+
   private bumpAccountGeneration(owner: string) {
     this.accountGenerations.set(owner, (this.accountGenerations.get(owner) ?? 0) + 1)
+    for (const [key, entry] of this.usageCache) {
+      if (entry.owner === owner) this.usageCache.delete(key)
+    }
+    for (const [key, attempt] of this.usageAbortControllers) {
+      if (attempt.owner !== owner) continue
+      attempt.controller.abort()
+      this.usageAbortControllers.delete(key)
+    }
+  }
+
+  invalidateAgentSubscriptionUsage(agentId: string) {
+    this.agentGenerations.set(agentId, (this.agentGenerations.get(agentId) ?? 0) + 1)
+    for (const [key, entry] of this.usageCache) {
+      if (entry.agentId === agentId) this.usageCache.delete(key)
+    }
+    for (const [key, attempt] of this.usageAbortControllers) {
+      if (attempt.agentId !== agentId) continue
+      attempt.controller.abort()
+      this.usageAbortControllers.delete(key)
+    }
+  }
+
+  prewarmSubscriptionUsage(agentId: string, sessionId?: string): void {
+    if (this.shutdown.signal.aborted) return
+    void this.readSubscriptionUsage(agentId, sessionId).catch(() => {})
+  }
+
+  onLocalAgentEnabled(agentId: string): void {
+    this.invalidateAgentSubscriptionUsage(agentId)
+    if (!agentService.agentExists(agentId)) return
+    const saved = agentProviderService.getBinding(agentId)
+    const config = saved && resolveLocalAgentCredentials(saved)
+    if (!config || !config.enabled || config.sourceModelViaGateway) return
+    this.prewarmSubscriptionUsage(agentId)
+  }
+
+  onLocalAgentDisabled(agentId: string): void {
+    this.invalidateAgentSubscriptionUsage(agentId)
+    this.unmarkPrewarmAgent(agentId)
+    this.broadcastSubscriptionUsage(agentId, { status: 'unsupported' })
+  }
+
+  private readPrewarmAgents(): Record<string, number> {
+    return application.get('CacheService')?.getPersist?.(PREWARM_CACHE_KEY) ?? {}
+  }
+
+  private writePrewarmAgents(entries: Record<string, number>): void {
+    application.get('CacheService')?.setPersist?.(PREWARM_CACHE_KEY, entries)
+  }
+
+  private markPrewarmAgent(agentId: string, observedAt: number): void {
+    const current = this.readPrewarmAgents()
+    this.writePrewarmAgents({ ...current, [agentId]: observedAt })
+  }
+
+  private unmarkPrewarmAgent(agentId: string): void {
+    const current = this.readPrewarmAgents()
+    if (!Object.hasOwn(current, agentId)) return
+    const next = { ...current }
+    delete next[agentId]
+    this.writePrewarmAgents(next)
+  }
+
+  private broadcastSubscriptionUsage(agentId: string, usage: SubscriptionUsageResult): void {
+    application.get('IpcApiService')?.broadcast?.('ai.local_agents.subscription_usage_updated', {
+      agentId,
+      usage
+    })
+  }
+
+  private async runStartupPrewarm(): Promise<void> {
+    if (this.shutdown.signal.aborted) return
+    const prewarmAgents = this.readPrewarmAgents()
+    const candidateIds = Object.keys(prewarmAgents)
+    if (!candidateIds.length) return
+
+    const eligibleIds: string[] = []
+    const staleIds: string[] = []
+    for (const agentId of candidateIds) {
+      if (!agentService.agentExists(agentId)) {
+        staleIds.push(agentId)
+        continue
+      }
+      const saved = agentProviderService.getBinding(agentId)
+      const config = saved && resolveLocalAgentCredentials(saved)
+      if (config && config.enabled && !config.sourceModelViaGateway) {
+        eligibleIds.push(agentId)
+      } else {
+        staleIds.push(agentId)
+      }
+    }
+
+    if (staleIds.length) {
+      const next = { ...prewarmAgents }
+      for (const staleId of staleIds) delete next[staleId]
+      this.writePrewarmAgents(next)
+    }
+
+    let nextIndex = 0
+    const workerCount = Math.min(STARTUP_PREWARM_CONCURRENCY, eligibleIds.length)
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (!this.shutdown.signal.aborted && nextIndex < eligibleIds.length) {
+          const id = eligibleIds[nextIndex++]
+          await this.readSubscriptionUsage(id).catch(() => {})
+        }
+      })
+    )
   }
 
   private async run(
@@ -251,7 +455,11 @@ export class LocalAgentAuthService extends BaseService {
     if (consent?.id === promptId) consent.resolve(decision)
   }
 
-  async readSubscriptionUsage(agentId: string, sessionId?: string): Promise<SubscriptionUsageResult> {
+  async readSubscriptionUsage(
+    agentId: string,
+    sessionId?: string,
+    options?: { force?: boolean }
+  ): Promise<SubscriptionUsageResult> {
     const resolveBinding = () => {
       if (!agentService.agentExists(agentId)) return undefined
       if (!sessionId) {
@@ -272,52 +480,150 @@ export class LocalAgentAuthService extends BaseService {
         ? application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId).info?.activeModel?.id
         : undefined
     const activeModel = sessionModel()
-    if (config.presetId === minimaxCli.id && !activeModel) return { status: 'unsupported' }
+    if (getLocalRuntimeCapabilities(config.presetId).requiresActiveModelForSubscriptionUsage && !activeModel)
+      return { status: 'unsupported' }
     const runtime = activeModel ? { ...config, nativeModel: activeModel } : config
     const owner = credentialOwner(runtime)
     if ([...this.pending.values()].some((attempt) => attempt.owner === owner) || this.shutdown.signal.aborted)
       return { status: 'unavailable' }
     const generation = this.accountGenerations.get(owner)
+    const agentGeneration = this.agentGenerations.get(agentId) ?? 0
     const routeKey = subscriptionRouteKey(config, activeModel)
-    const key = JSON.stringify([routeKey, generation, sessionId])
+    const key = JSON.stringify([routeKey, generation, agentGeneration])
     const existing = this.usageRequests.get(key)
     if (existing) return existing
 
-    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(30_000)])
-    const read = async (): Promise<SubscriptionUsageResult> => {
-      try {
-        const account = await resolveLocalRuntimeAccount(runtime)
-        if (!account.readSubscriptionUsage) return { status: 'unsupported' }
-        const expectedAccount = config.account?.accountId
-        const matchesAccount = async () =>
-          !expectedAccount || accountId(await account.readAccount?.(signal)) === expectedAccount
-        if (!(await matchesAccount())) return { status: 'unavailable' }
-        const result = await account.readSubscriptionUsage(signal)
-        if (!(await matchesAccount())) return { status: 'unavailable' }
-        const current = resolveBinding()
-        const currentModel = sessionModel()
-        if (
-          signal.aborted ||
-          generation !== this.accountGenerations.get(owner) ||
-          !current ||
-          current.sourceModelViaGateway ||
-          (current.presetId === minimaxCli.id && !currentModel) ||
-          subscriptionRouteKey(current, currentModel) !== routeKey
-        )
-          return { status: 'unavailable' }
-        return result
-      } catch {
-        return { status: 'unavailable' }
+    const force = options?.force === true
+    if (!force) {
+      const cached = this.usageCache.get(key)
+      if (cached && Date.now() < cached.expiresAt) {
+        return cached.result.status === 'unavailable' && cached.lastAvailable ? cached.lastAvailable : cached.result
       }
     }
 
-    const work = read().finally(() => this.usageRequests.delete(key))
+    const controller = new AbortController()
+    const deadline = new AbortController()
+    const deadlineTimer = setTimeout(() => deadline.abort(), USAGE_DEADLINE_MS)
+    // Shutdown and invalidation discard the probe; a deadline is a settled failure that must
+    // still feed backoff and the last available snapshot.
+    const cancellation = AbortSignal.any([this.shutdown.signal, controller.signal])
+    const signal = AbortSignal.any([cancellation, deadline.signal])
+    const cacheOutcome = (result: SubscriptionUsageResult): SubscriptionUsageResult => {
+      const settledAt = Date.now()
+      const previous = this.usageCache.get(key)
+      if (result.status === 'available') {
+        this.usageCache.set(key, {
+          owner,
+          agentId,
+          result,
+          lastAvailable: result,
+          updatedAt: settledAt,
+          expiresAt: settledAt + AVAILABLE_COOLDOWN_MS,
+          failureStreak: 0
+        })
+        this.markPrewarmAgent(agentId, settledAt)
+        this.broadcastSubscriptionUsage(agentId, result)
+        return result
+      }
+      if (result.status === 'unsupported' || result.status === 'signed-out') {
+        this.usageCache.set(key, {
+          owner,
+          agentId,
+          result,
+          updatedAt: settledAt,
+          expiresAt: settledAt + NEGATIVE_CACHE_TTL_MS,
+          failureStreak: 0
+        })
+        this.unmarkPrewarmAgent(agentId)
+        if (previous?.lastAvailable) this.broadcastSubscriptionUsage(agentId, result)
+        return result
+      }
+      const failureStreak = (previous?.failureStreak ?? 0) + 1
+      const backoffMs = Math.min(FAILURE_BACKOFF_BASE_MS * 2 ** (failureStreak - 1), FAILURE_BACKOFF_MAX_MS)
+      this.usageCache.set(key, {
+        owner,
+        agentId,
+        result,
+        lastAvailable: previous?.lastAvailable,
+        updatedAt: settledAt,
+        expiresAt: settledAt + backoffMs,
+        failureStreak
+      })
+      return !force && previous?.lastAvailable ? previous.lastAvailable : result
+    }
+
+    const read = async (): Promise<SubscriptionUsageResult> => {
+      let result: SubscriptionUsageResult
+      try {
+        const account = await resolveLocalRuntimeAccount(runtime)
+        if (!account.readSubscriptionUsage) {
+          result = { status: 'unsupported' }
+        } else {
+          const expectedAccount = config.account?.accountId
+          const verifyAccount = async (): Promise<'match' | 'mismatch' | 'deadline'> => {
+            if (!expectedAccount) return 'match'
+            if (!account.readAccount) return 'mismatch'
+            const currentAccount = await account.readAccount(signal)
+            if (accountId(currentAccount) === expectedAccount) return 'match'
+            if (
+              deadline.signal.aborted &&
+              !cancellation.aborted &&
+              (!currentAccount || currentAccount.status === 'unknown')
+            ) {
+              return 'deadline'
+            }
+            return 'mismatch'
+          }
+          const preCheck = await verifyAccount()
+          if (preCheck === 'mismatch') return { status: 'unavailable' }
+          if (preCheck === 'deadline') {
+            result = { status: 'unavailable' }
+          } else {
+            result = await account.readSubscriptionUsage(signal)
+            const postCheck = await verifyAccount()
+            if (postCheck === 'mismatch') return { status: 'unavailable' }
+            if (postCheck === 'deadline') result = { status: 'unavailable' }
+          }
+        }
+      } catch {
+        result = { status: 'unavailable' }
+      }
+      const current = resolveBinding()
+      const currentModel = sessionModel()
+      if (
+        cancellation.aborted ||
+        generation !== this.accountGenerations.get(owner) ||
+        agentGeneration !== (this.agentGenerations.get(agentId) ?? 0) ||
+        !current ||
+        current.sourceModelViaGateway ||
+        (getLocalRuntimeCapabilities(current.presetId).requiresActiveModelForSubscriptionUsage && !currentModel) ||
+        subscriptionRouteKey(current, currentModel) !== routeKey
+      ) {
+        return { status: 'unavailable' }
+      }
+      return cacheOutcome(result)
+    }
+
+    this.usageAbortControllers.set(key, { owner, agentId, controller })
+    const work = read().finally(() => {
+      clearTimeout(deadlineTimer)
+      this.usageRequests.delete(key)
+      const currentAttempt = this.usageAbortControllers.get(key)
+      if (currentAttempt?.controller === controller) this.usageAbortControllers.delete(key)
+    })
     this.usageRequests.set(key, work)
     return work
   }
 
+  protected onInit() {
+    this.shutdown = new AbortController()
+  }
+
   protected async onStop() {
     this.shutdown.abort()
+    for (const attempt of this.usageAbortControllers.values()) attempt.controller.abort()
+    this.usageAbortControllers.clear()
+    this.usageCache.clear()
     try {
       await Promise.all([...this.pending.values()].map((attempt) => attempt.cancel()))
       await Promise.all(this.usageRequests.values())

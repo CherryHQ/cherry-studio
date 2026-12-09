@@ -9,7 +9,7 @@ import { readMigrationFiles } from 'drizzle-orm/migrator'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
-import { readAppliedChain } from '@data/db/restore/appliedChain'
+import { isMigrationChainPrefix, readAppliedChain } from '@data/db/restore/appliedChain'
 
 describe('readAppliedChain', () => {
   let tempDir: string
@@ -41,5 +41,25 @@ describe('readAppliedChain', () => {
 
   it('throws on a database without __drizzle_migrations (never journal an unmigrated db)', () => {
     expect(() => readAppliedChain(sqlite)).toThrow(/__drizzle_migrations/)
+  })
+})
+
+describe('isMigrationChainPrefix', () => {
+  it('limits 0042 compatibility to the two released hashes in the upgrade direction at its original timestamp', () => {
+    const original = {
+      folderMillis: 1795662594367,
+      hash: '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6'
+    }
+    const optimized = readMigrationFiles({ migrationsFolder: resolveMigrationsPath() }).find(
+      (entry) => entry.folderMillis === original.folderMillis
+    )!
+    const unknown = { ...optimized, hash: 'f'.repeat(64) }
+
+    expect(isMigrationChainPrefix([original], [optimized])).toBe(true)
+    expect(isMigrationChainPrefix([optimized], [original])).toBe(false)
+    expect(isMigrationChainPrefix([original], [unknown])).toBe(false)
+    expect(isMigrationChainPrefix([unknown], [optimized])).toBe(false)
+    expect(isMigrationChainPrefix([{ ...original, folderMillis: 1 }], [{ ...optimized, folderMillis: 1 }])).toBe(false)
+    expect(isMigrationChainPrefix([original, unknown], [optimized])).toBe(false)
   })
 })

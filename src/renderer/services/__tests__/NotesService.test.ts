@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ResolvedNotesPath } from '../NotesService'
+import type { addNote as AddNote, addNoteInDirectory as AddNoteInDirectory, ResolvedNotesPath } from '../NotesService'
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
@@ -20,10 +20,194 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 vi.mock('@renderer/utils/file', () => ({
-  getFileDirectory: vi.fn()
+  getFileDirectory: vi.fn(() => '/notes')
 }))
 
 let resolveNotesPath: (parentPath: string) => Promise<ResolvedNotesPath>
+
+describe('renameNode', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['file', 'folder'] as const)(
+    'keeps a %s at its current path when the new name would hide it',
+    async (type) => {
+      const { HiddenNoteNameError, renameNode } = await import('../NotesService')
+      const rename = vi.fn()
+      vi.stubGlobal('api', {
+        file: { checkFileName: async () => ({ safeName: '.NET', exists: false }), rename, renameDir: rename }
+      })
+      const externalPath = type === 'file' ? '/notes/Guide.md' : '/notes/Guide'
+      const node = {
+        type,
+        externalPath,
+        id: externalPath,
+        name: 'Guide',
+        treePath: '/Guide',
+        createdAt: '',
+        updatedAt: ''
+      }
+
+      await expect(renameNode(node, '.NET')).rejects.toBeInstanceOf(HiddenNoteNameError)
+      expect(rename).not.toHaveBeenCalled()
+    }
+  )
+})
+
+describe('addNote', () => {
+  let addNote: typeof AddNote
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    vi.resetModules()
+    ;({ addNote } = await import('../NotesService'))
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('saves a dot-prefixed title under a visible name without overwriting an existing note', async () => {
+    mocks.request.mockResolvedValue({ notesPath: '/notes' })
+    const saved = new Map([['/notes/_.NET.md', 'Original']])
+    vi.stubGlobal('api', {
+      file: {
+        checkFileName: async (dir: string, name: string) => ({
+          safeName: saved.has(`${dir}/${name}.md`) ? `${name}1` : name
+        }),
+        write: (path: string, content: string) => saved.set(path, content)
+      }
+    })
+
+    const note = await addNote('.NET', 'New selection', '/notes')
+
+    expect(note.path).toBe('/notes/_.NET1.md')
+    expect(saved.get(note.path)).toBe('New selection')
+    expect(saved.get('/notes/_.NET.md')).toBe('Original')
+  })
+
+  it.each(['', '/protected-notes'])('falls back to the default notes root for preference %j', async (preference) => {
+    mocks.request.mockImplementation(async (channel: string) => {
+      if (channel === 'app.get_info') return { notesPath: '/default-notes' }
+      if (channel === 'file.validate_notes_directory') return false
+      throw new Error(`Unexpected IPC route: ${channel}`)
+    })
+    const checkFileName = vi.fn().mockResolvedValue({ safeName: 'Note' })
+    const write = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('api', { file: { checkFileName, write } })
+
+    await expect(addNote('Note', 'Content', preference)).resolves.toEqual({
+      path: '/default-notes/Note.md',
+      name: 'Note'
+    })
+    expect(checkFileName).toHaveBeenCalledWith('/default-notes', 'Note', true)
+    expect(write).toHaveBeenCalledExactlyOnceWith('/default-notes/Note.md', 'Content')
+  })
+})
+
+describe('addNoteInDirectory', () => {
+  let addNoteInDirectory: typeof AddNoteInDirectory
+  const checkFileName = vi.fn()
+  const write = vi.fn()
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    vi.resetModules()
+    ;({ addNoteInDirectory } = await import('../NotesService'))
+    checkFileName.mockReset().mockResolvedValue({ safeName: 'Note' })
+    write.mockReset().mockResolvedValue(undefined)
+    vi.stubGlobal('api', { file: { checkFileName, write } })
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('writes to the specified subdirectory and keeps the existing note with the same name', async () => {
+    mocks.request.mockImplementation(async (channel: string) => {
+      if (channel === 'app.get_info') return { notesPath: '/default-notes' }
+      if (channel === 'file.validate_notes_directory') return false
+      throw new Error(`Unexpected IPC route: ${channel}`)
+    })
+    const directory = '/default-notes/Projects'
+    const existingPath = '/default-notes/Projects/Untitled Note.md'
+    const newPath = '/default-notes/Projects/Untitled Note1.md'
+    const saved = new Map([[existingPath, 'Original']])
+    checkFileName.mockImplementation(async (dir: string, name: string) => ({
+      safeName: saved.has(`${dir}/${name}.md`) ? `${name}1` : name
+    }))
+    write.mockImplementation(async (path: string, content: string) => saved.set(path, content))
+
+    await expect(addNoteInDirectory('Untitled Note', 'Second', directory)).resolves.toEqual({
+      path: newPath,
+      name: 'Untitled Note1'
+    })
+    expect(mocks.request).not.toHaveBeenCalled()
+    expect(checkFileName).toHaveBeenCalledExactlyOnceWith(directory, 'Untitled Note', true)
+    expect(write).toHaveBeenCalledExactlyOnceWith(newPath, 'Second')
+    expect(saved.get(existingPath)).toBe('Original')
+  })
+
+  it('propagates the write error from the specified subdirectory', async () => {
+    const error = new Error('Permission denied')
+    write.mockRejectedValueOnce(error)
+
+    await expect(addNoteInDirectory('Note', 'Content', '/default-notes/Projects')).rejects.toBe(error)
+    expect(write).toHaveBeenCalledExactlyOnceWith('/default-notes/Projects/Note.md', 'Content')
+  })
+
+  it.each(['', '   '])('rejects an empty directory %j before any file or IPC call', async (directory) => {
+    await expect(addNoteInDirectory('Note', 'Content', directory)).rejects.toThrow('Target notes directory is required')
+    expect(checkFileName).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
+    expect(mocks.request).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['C:\\Users\\Alice\\Notes\\Folder\\', 'C:/Users/Alice/Notes/Folder', 'C:/Users/Alice/Notes/Folder/Note.md'],
+    ['/', '/', '/Note.md'],
+    ['C:\\', 'C:/', 'C:/Note.md'],
+    ['C:/', 'C:/', 'C:/Note.md'],
+    ['\\\\server\\share\\', '//server/share', '//server/share/Note.md'],
+    ['\\\\server\\share\\Notes\\Sub\\', '//server/share/Notes/Sub', '//server/share/Notes/Sub/Note.md']
+  ])('uses the normalized directory for lookup and writing for %j', async (directory, basePath, notePath) => {
+    await expect(addNoteInDirectory('Note', 'Content', directory)).resolves.toEqual({ path: notePath, name: 'Note' })
+    expect(checkFileName).toHaveBeenCalledExactlyOnceWith(basePath, 'Note', true)
+    expect(write).toHaveBeenCalledExactlyOnceWith(notePath, 'Content')
+  })
+})
+
+describe('uploadNotes', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('imports picker and folder Markdown files with one .md suffix and keeps both same-name notes', async () => {
+    const saved = new Map<string, string>()
+    const file = {
+      mkdir: vi.fn(),
+      checkFileName: async (dir: string, name: string) => ({
+        safeName: saved.has(`${dir}/${name}.md`) ? name + '1' : name
+      }),
+      write: async (path: string, content: string) => saved.set(path, content)
+    }
+    vi.stubGlobal('api', { file })
+    const inputs = ['README.md', 'README.markdown', 'guide/CHANGELOG.MD', 'guide/FAQ.MarkDown', 'skip.txt'].map(
+      (path) => {
+        const name = path.slice(path.lastIndexOf('/') + 1)
+        return Object.assign(new File([path], name), {
+          text: async () => path,
+          webkitRelativePath: path.includes('/') ? path : ''
+        })
+      }
+    )
+    const { uploadNotes } = await import('../NotesService')
+    await expect(uploadNotes(inputs, '/notes')).resolves.toMatchObject({
+      fileCount: 4,
+      skippedFiles: 1,
+      failedFiles: 0
+    })
+    expect(saved.size).toBe(4)
+    expect(new Set([saved.get('/notes/README.md'), saved.get('/notes/README1.md')])).toEqual(
+      new Set(['README.md', 'README.markdown'])
+    )
+    expect(saved.get('/notes/guide/CHANGELOG.md')).toBe('guide/CHANGELOG.MD')
+    expect(saved.get('/notes/guide/FAQ.md')).toBe('guide/FAQ.MarkDown')
+  })
+})
 
 describe('resolveNotesPath', () => {
   beforeEach(async () => {

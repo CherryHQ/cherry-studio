@@ -41,6 +41,9 @@ export default {
         }
       },
       rolldownOptions: {
+        experimental: {
+          nativeMagicString: true
+        },
         output: {
           entryFileNames: '[name].js',
           chunkFileNames: '[name]-[hash].js',

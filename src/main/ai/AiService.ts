@@ -6,6 +6,7 @@ import {
   type EmbeddingModelUsage,
   type FinishReason,
   isToolUIPart,
+  type JSONValue,
   type LanguageModelUsage,
   type ModelMessage,
   NoImageGeneratedError
@@ -73,7 +74,6 @@ import { createAiUsagePlugin } from './hooks/billingHook'
 import { resolveAttachmentBudget } from './messages/attachmentBudget'
 import { prepareChatMessages } from './messages/attachmentRouting'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
-import type { NativeFileSupport } from './messages/nativeFileSupport'
 import { applyHttpTrace } from './observability'
 import { resolveProviderAiSdkConfig } from './provider/config'
 import { hasImageTransport, resolveImageTransport } from './provider/custom/imageTransportRegistry'
@@ -81,11 +81,16 @@ import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/c
 import type { ImageGenerationJobOutput, ImageGenerationJobPayload } from './provider/custom/tasks/jobTypes'
 import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from './provider/custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveWireModelId } from './provider/endpoint'
+import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint, resolveWireModelId } from './provider/endpoint'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
-import { ToolContinuationRouteError } from './provider/replayRoute'
 import { resolveSdkConfig } from './provider/sdkConfig'
-import type { AgentLoopHooks, RecoverableModelTransportFailure, RequestFeature } from './runtime/aiSdk'
+import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
+import type {
+  AgentLoopHooks,
+  NativeFileSupport,
+  RecoverableModelTransportFailure,
+  RequestFeature
+} from './runtime/aiSdk'
 import {
   Agent,
   buildAgentParams,
@@ -382,6 +387,42 @@ export interface AiImageRequest extends AiRequest {
 /** Image generation result — persisted file entries (main writes the bytes). */
 export interface AiImageResult {
   files: FileEntry[]
+}
+
+function isNanoBanana3ModelId(modelId: string): boolean {
+  return /^gemini-nano-banana-3(?:$|-)/i.test(modelId.split('/').pop() ?? '')
+}
+
+/** Set `imageConfig.task = 'UPSCALE'` (and drop `aspectRatio`) under `google` plus
+ *  any extra keys the image model reads, e.g. `vertex`. */
+function withNanoBanana3UpscaleTask(
+  providerOptions: Record<string, Record<string, JSONValue>>,
+  extraKeys: string[]
+): Record<string, Record<string, JSONValue>> {
+  const next = { ...providerOptions }
+  for (const key of new Set(['google', ...extraKeys])) {
+    const existing = next[key] ?? {}
+    const imageConfig = { ...(existing.imageConfig as Record<string, JSONValue> | undefined) }
+    delete imageConfig.aspectRatio
+    next[key] = { ...existing, imageConfig: { ...imageConfig, task: 'UPSCALE' } }
+  }
+  return next
+}
+
+/**
+ * Media type for a generated image. The AI SDK has no SVG signature and labels
+ * SVG base64 as `image/png`, so sniff the leading bytes when the declared type is
+ * missing or PNG.
+ */
+export function resolveGeneratedImageMediaType(base64: string, declaredMediaType?: string): string {
+  if (declaredMediaType && declaredMediaType !== 'image/png') return declaredMediaType
+  const head = Buffer.from(base64.slice(0, 344), 'base64')
+    .toString('utf8')
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .toLowerCase()
+  if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) return 'image/svg+xml'
+  return declaredMediaType || 'image/png'
 }
 
 /**
@@ -791,6 +832,7 @@ export class AiService extends BaseService {
       if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
+        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
@@ -966,6 +1008,7 @@ export class AiService extends BaseService {
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const {
       sdkConfig,
+      endpointType,
       replayRouteId: primaryReplayRouteId,
       credentialReceipt,
       tools,
@@ -1019,6 +1062,7 @@ export class AiService extends BaseService {
       if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
+        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
@@ -1248,6 +1292,16 @@ export class AiService extends BaseService {
     // OpenAI-compatible models read providerOptions[actualProviderId], not the adapter id.
     const deliveryKey = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerOptionsKey : wireProviderId
     const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
+    // Nano Banana 3 upscale is a source-image-only task: no text prompt, no aspectRatio.
+    const isNanoBanana3Upscale = request.mode === 'upscale' && isNanoBanana3ModelId(sdkConfig.modelId)
+    const callProviderOptions = isNanoBanana3Upscale
+      ? withNanoBanana3UpscaleTask(imageProviderOptions, registration.key === 'vertex' ? ['vertex'] : [])
+      : imageProviderOptions
+    const callPrompt = isNanoBanana3Upscale
+      ? typeof promptParam === 'string'
+        ? ''
+        : { ...promptParam, text: '' }
+      : promptParam
 
     // `structured.aspectRatio` is already normalized to `X:Y` by the aspectRatio
     // native binding's `map` (in `splitParamValues`).
@@ -1262,13 +1316,15 @@ export class AiService extends BaseService {
     let imageDownloadErrorDetails: string | undefined
     const imageParams = {
       model: sdkConfig.modelId,
-      prompt: promptParam,
+      prompt: callPrompt,
       n: structured.n ?? 1,
       maxRetries: request.requestOptions?.maxRetries ?? 0,
       ...(requestSize !== undefined && { size: requestSize as `${number}x${number}` }),
       ...(structured.seed !== undefined ? { seed: structured.seed } : {}),
-      ...(structured.aspectRatio ? { aspectRatio: structured.aspectRatio as `${number}:${number}` } : {}),
-      ...(Object.keys(imageProviderOptions).length > 0 ? { providerOptions: imageProviderOptions } : {}),
+      ...(structured.aspectRatio && !isNanoBanana3Upscale
+        ? { aspectRatio: structured.aspectRatio as `${number}:${number}` }
+        : {}),
+      ...(Object.keys(callProviderOptions).length > 0 ? { providerOptions: callProviderOptions } : {}),
       ...(signal ? { abortSignal: signal } : {}),
       experimental_download: async (downloads) => {
         return Promise.all(
@@ -1337,7 +1393,7 @@ export class AiService extends BaseService {
       let filteredCount = 0
       for (const image of result.images ?? []) {
         if (image.base64) {
-          dataUrls.push(`data:${image.mediaType || 'image/png'};base64,${image.base64}`)
+          dataUrls.push(`data:${resolveGeneratedImageMediaType(image.base64, image.mediaType)};base64,${image.base64}`)
           continue
         }
 
@@ -1486,7 +1542,10 @@ export class AiService extends BaseService {
     logger.info('embedMany started', { assistantId: request.assistantId, count: request.values.length })
     const signal = request.requestOptions?.signal
 
-    const { sdkConfig, credentialReceipt, provider, model, assistant } = await this.resolveTransportFor(request)
+    const { sdkConfig, credentialReceipt, provider, model, assistant } = await this.resolveTransportFor(
+      request,
+      'embedding'
+    )
     const usageContext = createCaptureContext({
       provider,
       model,
@@ -1793,12 +1852,13 @@ export class AiService extends BaseService {
   // ── Shared agent parameter resolution ──
 
   /** Transport resolution shared by every modality: provider, model, credential, wire model id. */
-  private async resolveTransportFor(request: AsInProcess<AiRequest>) {
+  private async resolveTransportFor(request: AsInProcess<AiRequest>, modality?: 'embedding') {
     const { provider, model, assistant } = this.getProviderAndModel(request)
+    const resolveEndpoint = modality === 'embedding' ? resolveEmbeddingEndpoint : resolveEffectiveEndpoint
     const { sdkConfig, credentialReceipt } = await resolveSdkConfig(
       provider,
       model,
-      resolveEffectiveEndpoint(provider, model),
+      resolveEndpoint(provider, model),
       request.apiKeyOverride
     )
     applyHttpTrace(sdkConfig.providerSettings, { modelName: model.name ?? model.id })

@@ -31,6 +31,8 @@ export type {
   GateFacts
 } from './core/facts'
 export { callKeyOf, ENTRY_KINDS } from './core/facts'
+export { decideApproval } from './core/approval/approval'
+export type { ApprovalDecision } from './core/approval/approval'
 export type {
   CallRef,
   ToolCategory,
@@ -132,16 +134,3 @@ export type { IntentTool } from './orchestration/toolIntent'
 export type { Installation } from './orchestration/install'
 export type { Entries } from './orchestration/entries'
 export type { SubagentMessageReceipt } from './orchestration/tools/subagents'
-export { harnessContract } from './contract/cases'
-export type {
-  ContractCase,
-  ContractHarness,
-  ContractNeed,
-  OpenContractHarness,
-  ScriptedReply,
-  ScriptedToolCall
-} from './contract/harness'
-export { createFakeHarness } from './fake/fakeHarness'
-export type { FakeHarness, FakeHarnessOptions } from './fake/fakeHarness'
-export { createScriptedHost } from './fake/scriptedHost'
-export type { ScriptedHost, ScriptedHostOptions } from './fake/scriptedHost'

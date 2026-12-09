@@ -16,7 +16,7 @@ Status: implemented
 
 在分配重任务 runner 前，先在分类 job 中检查工作流语法和格式。从仓库 manifest 获取精确的格式化工具版本，不安装 workspace 依赖。计划生成或预检失败仍会让必需门禁失败。保留只读耗时采集脚本供按需分析；CI Performance 的自动执行通过仓库 Actions 设置停用。
 
-PR 和 `main` 推送执行计划选中的静态检查和仓库校验。PR 选中 lint 时，`basic-checks` 复用已安装的依赖，以合并提交的第一父提交为基准，运行受影响的 Vitest 测试文件。北京时间 02:17 的 Nightly CI、手动触发和每次 `release/v*` 推送都运行所有 Linux 测试项目。通用原生契约按需在本地 macOS 或 Windows 上运行 `pnpm check --all --group platform`。发布门禁要求对应发布分支及提交的推送 CI 通过。保留测试清单、worker 限制，以及 `basic-checks`、`general-test`、`render-test` 门禁。跳过全量测试任务时，后两个门禁仍验证计划。
+PR 和 `main` 推送执行计划选中的静态检查和仓库校验。PR 选中 lint 时，增量 Vitest 测试与静态检查并行。[验证流程](../../../../scripts/validation/README.md#ci)根据合并提交与其第一父提交之间的 diff 决定分片数。各分片自行准备 workspace，`general-test` 要求整个矩阵通过。北京时间 02:17 的 Nightly CI、手动触发和每次 `release/v*` 推送都运行所有 Linux 测试项目。通用原生契约按需在本地 macOS 或 Windows 上运行 `pnpm check --all --group platform`。发布门禁要求对应发布分支及提交的推送 CI 通过。保留测试清单、worker 限制，以及 `basic-checks`、`general-test`、`render-test` 门禁。跳过全量测试任务时，后两个门禁仍验证计划。
 
 上游仓库的定时 CI 失败并发现代码回归时，使用 [Nightly CI Repair](../../../../.github/workflows/nightly-ci-repair.yml) 修复。Claude 以只读仓库权限读取准确的失败提交和对应运行尝试的日志。Claude 报告针对性检查通过，且 `main` 仍指向失败的提交时，由独立任务发布补丁。发布任务拒绝修改 GitHub 自动化配置的补丁，并创建带签名提交的 PR 供审核。
 
@@ -41,6 +41,6 @@ PR 和 `main` 推送执行计划选中的静态检查和仓库校验。PR 选中
 - Regression — `scripts/__tests__/validationPlan.test.ts` 确保已准备和未准备的 workspace 都完整执行选中的测试组，并保留原生 ABI 准备。
 - Regression — `scripts/__tests__/validationPlan.test.ts` 和 `scripts/__tests__/validationWorkflow.test.ts` 复现文档索引回退问题，并验证可移植改动保留 Linux 消费者覆盖，本地计划仍能识别原生范围，缺失 Linux job 会导致必需门禁失败。
 - Regression — `scripts/__tests__/validationWorkflow.test.ts` 验证 PR 中较早提交的源码改动仍会触发静态检查，main 推送缺少比较基准时回退到全量静态检查，以及每次发布分支推送、Nightly 和手动运行均覆盖所有 Linux 测试项目。
-- Regression — `scripts/__tests__/validationWorkflow.test.ts` 验证增量测试使用 PR 基准，并跳过纯文档 PR 和非 PR 事件。
+- Regression — `scripts/__tests__/validationWorkflow.test.ts` 用真实的 Git diff 验证两处分片阈值，并确认选中 lint 的 PR 会因增量测试未通过或缺失而被拦截。
 - Regression — `scripts/__tests__/release-workflow.test.ts` 验证即使提交 SHA 相同，`main` 上的成功运行也无法满足发布门禁。
 - Regression — `scripts/__tests__/validationWorkflow.test.ts` 验证修复流程的触发条件，并在临时 Git 仓库中应用补丁，确保发布任务会阻止基准过期或修改 GitHub 工作流的补丁。
