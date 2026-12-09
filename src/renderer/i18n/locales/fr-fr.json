@@ -6461,6 +6461,7 @@
   "settings.shortcuts.number_keys.conversations": "Sélectionner une conversation",
   "settings.shortcuts.number_keys.custom": "Personnalisé",
   "settings.shortcuts.number_keys.custom_description": "Les raccourcis personnalisés sont conservés. Choisir un mode remplace tous les raccourcis numériques.",
+  "settings.shortcuts.number_keys.description": "Utilisez {{conversations}} pour les conversations et {{tabs}} pour les onglets.",
   "settings.shortcuts.number_keys.off": "Désactivé",
   "settings.shortcuts.number_keys.tabs": "Changer d’onglet",
   "settings.shortcuts.number_keys.title": "Raccourcis numériques",

@@ -310,6 +310,61 @@ describe('ChannelsSettings', () => {
     expect(channelMocks.deleteChannel).toHaveBeenCalledWith('feishu-1')
   })
 
+  it('keeps channel drafts when another platform records a new chat', async () => {
+    const user = userEvent.setup()
+    const [telegram] = channelMocks.channels
+    const qq = {
+      ...telegram,
+      id: 'qq-1',
+      type: 'qq',
+      name: 'QQ channel',
+      config: { app_id: 'saved-id', client_secret: 'saved-secret', allowed_chat_ids: [] }
+    }
+    channelMocks.channels = [telegram, qq]
+    const { rerender } = render(<ChannelsSettings />)
+    await selectChannelAction(user, 'QQ channel', enUS['common.edit'])
+    const name = screen.getByRole('textbox', { name: enUS['common.name'] })
+    const appId = screen.getByLabelText(enUS['agent.channels.qq.appId'])
+    const chatIds = screen.getByLabelText(enUS['agent.channels.qq.chatIds'])
+    fireEvent.change(name, { target: { value: 'New QQ name' } })
+    fireEvent.change(appId, { target: { value: 'new-qq-id' } })
+
+    fireEvent.change(chatIds, { target: { value: 'qq-chat' } })
+    channelMocks.channels = [
+      { ...telegram, activeChatIds: ['new-chat'] },
+      { ...qq, config: { ...qq.config, allowed_chat_ids: [] } }
+    ]
+    rerender(<ChannelsSettings />)
+
+    expect(name).toHaveValue('New QQ name')
+    expect(appId).toHaveValue('new-qq-id')
+    expect(chatIds).toHaveValue('qq-chat')
+  })
+
+  it('distinguishes same-name Feishu and Lark channels in the list and their controls', () => {
+    const [telegram] = channelMocks.channels
+    const feishu = {
+      ...telegram,
+      id: 'domestic',
+      type: 'feishu',
+      name: 'Notifications',
+      config: { ...feishuConfig, app_id: 'cli_domestic_example', app_secret: 'domestic-secret' }
+    }
+    channelMocks.channels = [
+      feishu,
+      {
+        ...feishu,
+        id: 'international',
+        config: { ...feishu.config, domain: 'lark', app_id: 'cli_international_example' }
+      }
+    ]
+
+    render(<ChannelsSettings />)
+    expect(screen.getByRole('switch', { name: /Notifications.*Feishu \(China\)/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /More Notifications.*Lark \(International\)/ })).toBeVisible()
+    expect(screen.queryByText(/domestic-secret/)).not.toBeInTheDocument()
+  })
+
   it('offers to retry when loading channels fails rather than starting setup as if none exist', async () => {
     const user = userEvent.setup()
     channelMocks.channels = []

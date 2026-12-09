@@ -99,7 +99,7 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
       { name: '电脑操作', marker: content.getByText('允许智能体控制桌面应用', { exact: true }) },
       { name: '浏览器', marker: content.getByText('允许 AI 控制浏览器', { exact: true }) },
       { name: '界面组件', marker: content.locator('#gen-ui-enabled-title') },
-      { name: '网络搜索', marker: content.locator('#web-search-searchKeywords-title') },
+      { name: '网络搜索', marker: content.getByRole('heading', { name: /^(关键词搜索|搜索服务商)$/ }) },
       { name: documentParsing, marker: content.getByRole('combobox', { name: documentParsing, exact: true }) },
       { name: 'OCR', marker: content.getByRole('combobox', { name: 'OCR', exact: true }) }
     ]

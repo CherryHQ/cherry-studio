@@ -18,14 +18,25 @@ export function NumberShortcutSettings({
 }) {
   const { t } = useTranslation()
   const primary = isMac ? '⌘' : 'Ctrl+'
+  const secondary = isMac ? '⌃' : 'Alt+'
   const conversationLabel = `${primary} 1–9 ${t('settings.shortcuts.number_keys.conversations')}`
   const tabLabel = `${primary} 1–9 ${t('settings.shortcuts.number_keys.tabs')}`
   return (
     <SettingRow id="setting-shortcut-number-keys" className="min-h-13 scroll-mt-6 py-2">
-      <SettingRowTitle>
-        {t('settings.shortcuts.number_keys.title')}
-        {mode === 'custom' && <HelpTooltip content={t('settings.shortcuts.number_keys.custom_description')} />}
-      </SettingRowTitle>
+      <div className="min-w-0">
+        <SettingRowTitle>
+          {t('settings.shortcuts.number_keys.title')}
+          {mode === 'custom' && <HelpTooltip content={t('settings.shortcuts.number_keys.custom_description')} />}
+        </SettingRowTitle>
+        {(mode === 'conversation' || mode === 'tab') && (
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {t('settings.shortcuts.number_keys.description', {
+              conversations: `${mode === 'conversation' ? primary : secondary} 1–9`,
+              tabs: `${mode === 'tab' ? primary : secondary} 1–9`
+            })}
+          </p>
+        )}
+      </div>
       <Select
         value={mode}
         disabled={saving}

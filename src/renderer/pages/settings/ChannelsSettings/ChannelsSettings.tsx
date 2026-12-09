@@ -295,20 +295,44 @@ function ChannelPlatformIcon({ type, className }: { type: string; className?: st
   return icon ? <img src={icon} alt="" className={cn('shrink-0 rounded object-contain', className)} /> : null
 }
 
+const channelPublicIdFields: Partial<Record<ChannelData['type'], string>> = {
+  feishu: 'app_id',
+  qq: 'app_id',
+  dingtalk: 'client_id',
+  wecom: 'bot_id'
+}
+
 const ChannelInstanceRow: FC<{
   channel: ChannelData
   agentName: string | undefined
+  duplicateName: boolean
   connectionStatus: ChannelStatus | undefined
   onEdit: () => void
   onDelete: () => void
   onToggle: (active: boolean) => void
   onShowLogs: () => void
-}> = ({ channel, agentName, connectionStatus, onEdit, onDelete, onToggle, onShowLogs }) => {
+}> = ({ channel, agentName, duplicateName, connectionStatus, onEdit, onDelete, onToggle, onShowLogs }) => {
   const { t } = useTranslation()
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const platform = CHANNEL_MENU_PLATFORMS.find(({ type }) => type === channel.type)
-  const platformName = platform ? t(platform.titleKey) : channel.type
-  const metadata = [platformName, agentName].filter(Boolean).join(' · ')
+  const platformName =
+    channel.type === 'feishu'
+      ? t(channel.config.domain === 'lark' ? 'agent.channels.feishu.domainLark' : 'agent.channels.feishu.domainFeishu')
+      : platform
+        ? t(platform.titleKey)
+        : channel.type
+  const publicIdField = channelPublicIdFields[channel.type]
+  const publicId = publicIdField ? channel.config[publicIdField] : undefined
+  const identifier =
+    typeof publicId === 'string' && publicId
+      ? publicId.length > 12
+        ? `${publicId.slice(0, 6)}…${publicId.slice(-4)}`
+        : publicId
+      : undefined
+  const metadata = [platformName, agentName, identifier, duplicateName ? channel.id.slice(-8) : undefined]
+    .filter(Boolean)
+    .join(' · ')
+  const actionName = duplicateName ? `${channel.name} · ${metadata}` : channel.name
   const isConnected = channel.isActive && connectionStatus?.connected
   const connectionError = channel.isActive && !isConnected ? connectionStatus?.error : undefined
 
@@ -343,14 +367,14 @@ const ChannelInstanceRow: FC<{
             )}
           </span>
         )}
-        <Switch aria-label={channel.name} checked={channel.isActive} onCheckedChange={onToggle} />
+        <Switch aria-label={actionName} checked={channel.isActive} onCheckedChange={onToggle} />
         <DropdownMenu modal={false}>
           <Tooltip content={t('common.more')} asChild>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={`${t('common.more')} ${channel.name}`}
+                aria-label={`${t('common.more')} ${actionName}`}
                 className="size-8 text-muted-foreground hover:text-foreground">
                 <Ellipsis className="size-4" />
               </Button>
@@ -376,7 +400,7 @@ const ChannelInstanceRow: FC<{
       <ConfirmDialog
         open={deleteConfirmOpen}
         onOpenChange={setDeleteConfirmOpen}
-        title={t('agent.channels.deleteConfirm', { name: channel.name })}
+        title={t('agent.channels.deleteConfirm', { name: actionName })}
         confirmText={t('common.confirm')}
         cancelText={t('common.cancel')}
         destructive
@@ -517,6 +541,10 @@ const ChannelsSettings: FC = () => {
     [handleSave]
   )
 
+  const channelNameCounts = new Map<string, number>()
+  for (const channel of channelList) {
+    channelNameCounts.set(channel.name, (channelNameCounts.get(channel.name) ?? 0) + 1)
+  }
   const hasChannels = channelList.length > 0
 
   return (
@@ -563,6 +591,7 @@ const ChannelsSettings: FC = () => {
                 <ChannelInstanceRow
                   key={channel.id}
                   channel={channel}
+                  duplicateName={(channelNameCounts.get(channel.name) ?? 0) > 1}
                   agentName={agents.find(({ id }) => id === channel.agentId)?.name}
                   connectionStatus={statuses[channel.id]}
                   onEdit={() => openEditModal(channel.id)}

@@ -50,9 +50,11 @@ export function ChannelConfigDialog({
   if (channel) lastChannelRef.current = channel
   const renderedChannel = channel ?? (!open ? lastChannelRef.current : null)
 
+  const channelId = channel?.id
+  const savedName = channel?.name
   useEffect(() => {
-    if (channel) setName(channel.name)
-  }, [channel])
+    if (open && savedName !== undefined) setName(savedName)
+  }, [open, channelId, savedName])
 
   const saveName = () => {
     if (channel && name.trim() && name.trim() !== channel.name) {
@@ -122,6 +124,7 @@ export function ChannelConfigDialog({
               {compactWeChat ? (
                 <div className="min-w-0">
                   <WeChatForm
+                    key={renderedChannel.id}
                     {...formProps}
                     channel={renderedChannel}
                     settingsLayout
@@ -132,6 +135,7 @@ export function ChannelConfigDialog({
               ) : (
                 FormComponent && (
                   <FormComponent
+                    key={renderedChannel.id}
                     {...formProps}
                     channel={renderedChannel}
                     settingsLayout={settingsLayout}

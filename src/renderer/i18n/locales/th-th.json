@@ -6461,6 +6461,7 @@
   "settings.shortcuts.number_keys.conversations": "เลือกการสนทนา",
   "settings.shortcuts.number_keys.custom": "กำหนดเอง",
   "settings.shortcuts.number_keys.custom_description": "เก็บปุ่มลัดที่กำหนดเองไว้แล้ว การเลือกโหมดจะแทนที่ปุ่มลัดตัวเลขทั้งหมด",
+  "settings.shortcuts.number_keys.description": "ใช้ {{conversations}} เพื่อสลับการสนทนา และ {{tabs}} เพื่อสลับแท็บ",
   "settings.shortcuts.number_keys.off": "ปิด",
   "settings.shortcuts.number_keys.tabs": "สลับแท็บ",
   "settings.shortcuts.number_keys.title": "ปุ่มลัดตัวเลข",

@@ -7,6 +7,7 @@ import { expect, it, vi } from 'vitest'
 
 import type * as UI from '@cherrystudio/ui'
 import type { NumberShortcutMode } from '@renderer/utils/numberShortcuts'
+import { isMac } from '@renderer/utils/platform'
 
 import { NumberShortcutSettings } from '../NumberShortcutSettings'
 
@@ -22,7 +23,8 @@ it('selects a single mode and updates the two shortcut roles together', async ()
         translation: {
           'settings.shortcuts.number_keys.title': 'Number shortcuts',
           'settings.shortcuts.number_keys.conversations': 'Select conversation',
-          'settings.shortcuts.number_keys.tabs': 'Switch tabs'
+          'settings.shortcuts.number_keys.tabs': 'Switch tabs',
+          'settings.shortcuts.number_keys.description': 'Conversations: {{conversations}}, tabs: {{tabs}}'
         }
       }
     }
@@ -39,11 +41,15 @@ it('selects a single mode and updates the two shortcut roles together', async ()
   const user = userEvent.setup()
   render(<Settings />)
   expect(screen.getByRole('combobox', { name: 'Number shortcuts' })).toHaveTextContent('Select conversation')
+  const primaryKeys = isMac ? '⌘ 1–9' : 'Ctrl+ 1–9'
+  const secondaryKeys = isMac ? '⌃ 1–9' : 'Alt+ 1–9'
+  expect(screen.getByText(`Conversations: ${primaryKeys}, tabs: ${secondaryKeys}`)).toBeVisible()
   screen.getByRole('combobox', { name: 'Number shortcuts' }).focus()
   await user.keyboard('{ArrowUp}')
   await screen.findByRole('option', { name: /Switch tabs/ })
   await user.keyboard('{Home}{Enter}')
   expect(screen.getByRole('combobox', { name: 'Number shortcuts' })).toHaveTextContent('Switch tabs')
+  expect(screen.getByText(`Conversations: ${secondaryKeys}, tabs: ${primaryKeys}`)).toBeVisible()
 })
 
 it('selects and displays the Off mode', async () => {

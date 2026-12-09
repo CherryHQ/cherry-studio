@@ -6461,6 +6461,7 @@
   "settings.shortcuts.number_keys.conversations": "Selecionar conversa",
   "settings.shortcuts.number_keys.custom": "Personalizado",
   "settings.shortcuts.number_keys.custom_description": "Os atalhos personalizados são mantidos. Escolher um modo substitui todos os atalhos numéricos.",
+  "settings.shortcuts.number_keys.description": "Use {{conversations}} para mudar de conversa e {{tabs}} para mudar de separador.",
   "settings.shortcuts.number_keys.off": "Desativado",
   "settings.shortcuts.number_keys.tabs": "Mudar de separador",
   "settings.shortcuts.number_keys.title": "Atalhos numéricos",

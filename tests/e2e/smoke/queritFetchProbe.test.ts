@@ -107,7 +107,7 @@ test('Querit fetch check distinguishes page failure, usable content and HTTP fai
     await testInfo.attach('querit-api-host.json', {
       body: JSON.stringify(
         {
-          selector: 'section[aria-labelledby="web-search-fetchUrls-title"] input[placeholder="API Host"]',
+          locator: 'Read web pages region → API Host input',
           ...hostValidation
         },
         null,

@@ -80,13 +80,17 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
   const [fieldValues, setFieldValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((f) => [f.key, (cfg[f.key] as string) ?? '']))
   )
-  const [chatIds, setChatIds] = useState(((cfg[idsKey] as string[]) ?? []).join(', '))
+  const savedChatIds = ((cfg[idsKey] as string[]) ?? []).join(', ')
+  const [chatIds, setChatIds] = useState(savedChatIds)
 
   useEffect(() => {
     setFieldValues(Object.fromEntries(fields.map((f) => [f.key, (cfg[f.key] as string) ?? ''])))
-    setChatIds(((cfg[idsKey] as string[]) ?? []).join(', '))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(fields.map((f) => cfg[f.key])), cfg[idsKey]])
+  }, [JSON.stringify(fields.map(({ key }) => [key, cfg[key]]))])
+
+  useEffect(() => {
+    setChatIds(savedChatIds)
+  }, [savedChatIds])
 
   const saveField = useCallback(
     (key: string, value: string) => {

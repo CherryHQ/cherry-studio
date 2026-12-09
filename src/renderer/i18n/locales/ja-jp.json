@@ -6461,6 +6461,7 @@
   "settings.shortcuts.number_keys.conversations": "会話を選択",
   "settings.shortcuts.number_keys.custom": "カスタム",
   "settings.shortcuts.number_keys.custom_description": "既存のカスタム設定は保持されています。モードを選ぶと数字ショートカットがすべて置き換わります。",
+  "settings.shortcuts.number_keys.description": "{{conversations}} で会話を、{{tabs}} でタブを切り替えます。",
   "settings.shortcuts.number_keys.off": "オフ",
   "settings.shortcuts.number_keys.tabs": "タブを切り替え",
   "settings.shortcuts.number_keys.title": "数字ショートカット",

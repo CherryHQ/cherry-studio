@@ -6461,6 +6461,7 @@
   "settings.shortcuts.number_keys.conversations": "Επιλογή συνομιλίας",
   "settings.shortcuts.number_keys.custom": "Προσαρμοσμένο",
   "settings.shortcuts.number_keys.custom_description": "Οι υπάρχουσες προσαρμοσμένες συντομεύσεις διατηρούνται. Η επιλογή λειτουργίας αντικαθιστά όλες τις συντομεύσεις αριθμών.",
+  "settings.shortcuts.number_keys.description": "Χρησιμοποιήστε {{conversations}} για συνομιλίες και {{tabs}} για καρτέλες.",
   "settings.shortcuts.number_keys.off": "Ανενεργό",
   "settings.shortcuts.number_keys.tabs": "Εναλλαγή καρτελών",
   "settings.shortcuts.number_keys.title": "Συντομεύσεις αριθμών",

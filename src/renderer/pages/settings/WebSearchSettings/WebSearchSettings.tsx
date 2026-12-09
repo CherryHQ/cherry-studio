@@ -1,4 +1,4 @@
-import { type FC, useState } from 'react'
+import { type FC, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -25,6 +25,7 @@ import { useWebSearchProviderLists } from './hooks/useWebSearchProviderLists'
 const WebSearchSettings: FC = () => {
   const { t } = useTranslation()
   const { theme } = useTheme()
+  const instanceId = useId()
   const [expandedCapability, setExpandedCapability] = useState<WebSearchCapability | null>(null)
   const {
     defaultFetchUrlsProvider,
@@ -65,9 +66,9 @@ const WebSearchSettings: FC = () => {
             }
 
             const sectionTitle = t(getWebSearchCapabilityTitleKey(section.capability))
-            const sectionTitleId = `web-search-${section.capability}-title`
-            const configurationId = `web-search-${section.capability}-configuration`
-            const actionId = `web-search-${section.capability}-action`
+            const sectionTitleId = `web-search-${instanceId}-${section.capability}-title`
+            const configurationId = `web-search-${instanceId}-${section.capability}-configuration`
+            const actionId = `web-search-${instanceId}-${section.capability}-action`
             const expanded = expandedCapability === section.capability
             const { ready } = getWebSearchProviderReadiness(selectedEntry.provider, section.capability)
 

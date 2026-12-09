@@ -6461,6 +6461,7 @@
   "settings.shortcuts.number_keys.conversations": "Unterhaltung auswählen",
   "settings.shortcuts.number_keys.custom": "Benutzerdefiniert",
   "settings.shortcuts.number_keys.custom_description": "Bestehende eigene Belegungen bleiben erhalten. Die Moduswahl ersetzt alle Ziffern-Tastenkürzel.",
+  "settings.shortcuts.number_keys.description": "Mit {{conversations}} Unterhaltungen und mit {{tabs}} Tabs wechseln.",
   "settings.shortcuts.number_keys.off": "Aus",
   "settings.shortcuts.number_keys.tabs": "Tabs wechseln",
   "settings.shortcuts.number_keys.title": "Ziffern-Tastenkürzel",

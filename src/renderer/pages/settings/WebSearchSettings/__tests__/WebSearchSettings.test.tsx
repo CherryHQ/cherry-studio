@@ -223,6 +223,32 @@ describe('WebSearchSettings', () => {
     expect(blacklistTitle).toBeVisible()
   })
 
+  it('keeps provider controls associated with their own settings tab', () => {
+    render(
+      <>
+        <section aria-label="First settings tab">
+          <WebSearchSettings />
+        </section>
+        <section aria-label="Second settings tab">
+          <WebSearchSettings />
+        </section>
+      </>
+    )
+    const first = screen.getByRole('region', { name: 'First settings tab' })
+    const second = screen.getByRole('region', { name: 'Second settings tab' })
+    const firstButton = within(first).getAllByRole('button', { name: /marketplace.configure/ })[0]
+    fireEvent.click(firstButton)
+    first.hidden = true
+
+    const secondTab = within(second)
+    const configure = secondTab.getAllByRole('button', { name: /marketplace.configure/ })[0]
+    const panel = document.getElementById(configure.getAttribute('aria-controls')!)
+    expect(second).toContainElement(panel)
+    expect(panel).not.toBeVisible()
+    fireEvent.click(configure)
+    expect(panel).toBeVisible()
+  })
+
   it('persists model-native web-tool priority changes', async () => {
     render(<WebSearchSettings />)
 

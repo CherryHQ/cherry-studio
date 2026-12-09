@@ -6461,6 +6461,7 @@
   "settings.shortcuts.number_keys.conversations": "Seleccionar conversación",
   "settings.shortcuts.number_keys.custom": "Personalizado",
   "settings.shortcuts.number_keys.custom_description": "Se conservan los atajos personalizados. Elegir un modo sustituye todos los atajos numéricos.",
+  "settings.shortcuts.number_keys.description": "Usa {{conversations}} para cambiar de conversación y {{tabs}} para cambiar de pestaña.",
   "settings.shortcuts.number_keys.off": "Desactivado",
   "settings.shortcuts.number_keys.tabs": "Cambiar pestañas",
   "settings.shortcuts.number_keys.title": "Atajos numéricos",
