@@ -32,6 +32,11 @@ import { fileToComposerToken } from '@renderer/components/composer/variants/shar
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useModels } from '@renderer/hooks/useModel'
+import {
+  isNanoBanana3ModelId,
+  isNanoBanana3Upscale8kTier,
+  meetsNanoBanana3Upscale8kInputSize
+} from '@shared/ai/nanoBanana3Upscale'
 import type { Model } from '@shared/data/types/model'
 import { FILE_TYPE } from '@shared/types/file'
 import { imageExts, toSafeFileUrl } from '@shared/utils/file'
@@ -46,6 +51,7 @@ import { useImageGenerationSupport } from '../hooks/useImageGenerationSupport'
 import { type InputCapability, usePaintingComposerInputFiles } from '../hooks/usePaintingComposerInputFiles'
 import type { MaterializeInputs } from '../hooks/usePaintingGenerationSubmit'
 import type { PaintingData } from '../model/types/paintingData'
+import { computeImageNaturalSize } from '../utils/computeImageNaturalSize'
 import { computeModeSwitchPatch } from '../utils/computeModelFieldReset'
 import { supportsImageRequestTimeout } from '../utils/imageGenerationTimeout'
 import { supportsMaskedEditing } from '../utils/paintingMask'
@@ -166,9 +172,10 @@ export interface PaintingComposerProps {
 /** Bottom-toolbar popover hosting the image-generation parameter list. */
 const PaintingParamsButton: FC<{
   painting: PaintingData
+  upscale8kDisabled: boolean
   onConfigChange: (updates: Partial<PaintingData>) => void
   onGenerateRandomSeed?: (key: string) => void
-}> = ({ painting, onConfigChange, onGenerateRandomSeed }) => {
+}> = ({ painting, upscale8kDisabled, onConfigChange, onGenerateRandomSeed }) => {
   const { t } = useTranslation()
   const { files } = useComposerToolState()
   const imageCount = files.filter((file) => file.type === FILE_TYPE.IMAGE).length
@@ -205,6 +212,7 @@ const PaintingParamsButton: FC<{
           <PaintingSettings
             painting={painting}
             inputImageCount={imageCount}
+            upscale8kDisabled={upscale8kDisabled}
             onConfigChange={onConfigChange}
             onGenerateRandomSeed={onGenerateRandomSeed}
           />
@@ -284,6 +292,32 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const draftImages = useMemo(() => files.filter((file) => file.type === FILE_TYPE.IMAGE), [files])
   const draftImageCount = draftImages.length
   const missingRequiredImage = (imageRequired || upscaleActive) && draftImageCount === 0
+  const imageSources =
+    upscaleActive && isNanoBanana3ModelId(painting.model)
+      ? draftImages.flatMap((file) =>
+          file.path ? [toSafeFileUrl(file.path, file.ext.replace(/^\./, '').toLowerCase() || null)] : []
+        )
+      : []
+  const imageSourcesKey = imageSources.join('\n')
+  const [upscale8kInputTooSmall, setUpscale8kInputTooSmall] = useState(false)
+  useEffect(() => {
+    setUpscale8kInputTooSmall(false)
+    if (!imageSourcesKey) return
+
+    let cancelled = false
+    void Promise.all(imageSourcesKey.split('\n').map((source) => computeImageNaturalSize(source))).then((sizes) => {
+      if (cancelled) return
+      setUpscale8kInputTooSmall(
+        sizes.some(
+          (size) => size !== null && !meetsNanoBanana3Upscale8kInputSize(size.naturalWidth, size.naturalHeight)
+        )
+      )
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [imageSourcesKey])
+  const upscale8kBlocked = upscale8kInputTooSmall && isNanoBanana3Upscale8kTier(painting.params?.imageResolution)
 
   const placeholder = upscaleActive
     ? t('paintings.upscale.prompt_placeholder')
@@ -388,12 +422,19 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         leadingContent={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
         placeholder={placeholder}
         sendDisabled={
-          generating || submitting || !model || (text.trim().length === 0 && files.length === 0) || missingRequiredImage
+          generating ||
+          submitting ||
+          !model ||
+          (text.trim().length === 0 && files.length === 0) ||
+          missingRequiredImage ||
+          upscale8kBlocked
         }
         sendBlockedReason={
           missingRequiredImage
             ? t(upscaleActive ? 'paintings.upscale.image_required' : 'paintings.edit.image_required')
-            : undefined
+            : upscale8kBlocked
+              ? t('paintings.upscale.requires_2k_for_8k')
+              : undefined
         }
         isLoading={generating}
         onSendDraft={handleSendDraft}
@@ -438,6 +479,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
                 )}
                 <PaintingParamsButton
                   painting={painting}
+                  upscale8kDisabled={upscale8kInputTooSmall}
                   onConfigChange={onConfigChange}
                   onGenerateRandomSeed={onGenerateRandomSeed}
                 />
