@@ -9,7 +9,9 @@ import {
   type JSONValue,
   type LanguageModelUsage,
   type ModelMessage,
-  NoImageGeneratedError
+  NoImageGeneratedError,
+  type TextStreamPart,
+  type ToolSet
 } from 'ai'
 import type { Metadata } from 'sharp'
 
@@ -39,6 +41,7 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import { messageService } from '@main/data/services/MessageService'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
+import { applyAgentPromptCacheKey } from '@main/features/apiGateway/utils/promptCacheKey'
 import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
 import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
@@ -61,9 +64,11 @@ import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
-import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model'
+import type { ImageGenerationMode, ListedModels, ServiceTierSelection } from '@shared/data/types/model'
 import { type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import type { RetryPartData } from '@shared/data/types/uiParts'
+import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
 import {
   getRawModelId,
@@ -88,7 +93,13 @@ import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/c
 import type { ImageGenerationJobOutput, ImageGenerationJobPayload } from './provider/custom/tasks/jobTypes'
 import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from './provider/custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint, resolveWireModelId } from './provider/endpoint'
+import {
+  resolveAiSdkProviderId,
+  resolveEffectiveEndpoint,
+  resolveEmbeddingEndpoint,
+  resolveEndpointProviderOptionsKey,
+  resolveWireModelId
+} from './provider/endpoint'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { resolveSdkConfig } from './provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
@@ -107,6 +118,7 @@ import {
   readRetryPolicy,
   recoverableModelTransportFailure,
   resolveModelRetryPolicy,
+  runSingleStepStream,
   runSingleStepText
 } from './runtime/aiSdk'
 import { skillService } from './skills/SkillService'
@@ -119,7 +131,10 @@ import type {
   AiRequest,
   AiStreamRequest,
   AiTransportOptions,
+  AppProviderId,
   AppProviderSettingsMap,
+  CallOverrides,
+  ConversationRef,
   InProcessUsageContext,
   ListModelsRequest
 } from './types'
@@ -344,6 +359,37 @@ export interface AiGenerateRequest extends AiChatRequest {
   system?: string
   prompt?: string
   messages?: ModelMessage[]
+}
+
+/** Single-step caller-owned model stream request (used by Pi / agent runtime bridge). */
+export interface AiSingleStepStreamInput {
+  conversation: ConversationRef & { topicId: string }
+  uniqueModelId: UniqueModelId
+  resolvedModel?: AsInProcess<AiRequest>['resolvedModel']
+  system?: string
+  messages: ModelMessage[]
+  tools?: ToolSet
+  callOverrides?: CallOverrides
+  reasoningEffort?: ReasoningEffortOption
+  serviceTier?: ServiceTierSelection
+  fastMode?: boolean
+  agentSessionId?: string
+  usageContext?: InProcessUsageContext
+  tokenUsageSource?: TokenUsageSource
+  maxRetries?: number
+  timeoutMs?: number
+  signal?: AbortSignal
+  onRetryEvent?: (event: RetryPartData) => void
+  onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
+}
+
+export interface AiSingleStepStreamResult {
+  fullStream: AsyncIterable<TextStreamPart<ToolSet>>
+  endpointType: ReturnType<typeof resolveEffectiveEndpoint>['endpointType']
+  adapter: AppProviderId
+  providerOptionsKey: string
+  replayRouteId: string
+  requiresPlainToolReasoning: boolean
 }
 
 // ── SDK extensions ─────────────────────────────────────────────────
@@ -1012,6 +1058,204 @@ export class AiService extends BaseService {
     agentRef.current = agent
 
     return { kind: 'chunks', stream: agent.stream(preparedMessages, signal) }
+  }
+
+  /**
+   * Single-step caller-owned model stream returning raw AI SDK `fullStream` parts
+   * without entering `AiStreamManager` or constructing `ToolLoopAgent`.
+   */
+  async streamSingleStep(input: AiSingleStepStreamInput): Promise<AiSingleStepStreamResult> {
+    const repairUsagePlugins: { current?: AiPlugin[] } = {}
+    const resolvedTarget = this.getProviderAndModel({
+      uniqueModelId: input.uniqueModelId,
+      resolvedModel: input.resolvedModel
+    })
+    const baseCallOverrides: CallOverrides | undefined =
+      input.tools || input.callOverrides || input.agentSessionId
+        ? {
+            ...input.callOverrides,
+            ...(input.tools ? { tools: input.tools } : {})
+          }
+        : undefined
+    if (input.agentSessionId && baseCallOverrides) {
+      const cachedProviderOptions = applyAgentPromptCacheKey(
+        resolvedTarget.provider,
+        resolvedTarget.model,
+        baseCallOverrides.providerOptions ?? {},
+        input.agentSessionId
+      )
+      if (Object.keys(cachedProviderOptions).length > 0) {
+        baseCallOverrides.providerOptions = cachedProviderOptions
+      }
+    }
+
+    const parameterRequest: AsInProcessChat<AiChatRequest> & { system?: string } = {
+      conversation: input.conversation,
+      contextOwner: 'caller',
+      uniqueModelId: input.uniqueModelId,
+      ...(input.resolvedModel && { resolvedModel: input.resolvedModel }),
+      ...(input.system !== undefined && { system: input.system }),
+      ...(baseCallOverrides && { callOverrides: baseCallOverrides }),
+      ...(input.reasoningEffort !== undefined && { reasoningEffort: input.reasoningEffort }),
+      ...(input.serviceTier !== undefined && { serviceTier: input.serviceTier }),
+      ...(input.fastMode !== undefined && { fastMode: input.fastMode }),
+      ...(input.usageContext && { usageContext: input.usageContext }),
+      ...(input.tokenUsageSource !== undefined && { tokenUsageSource: input.tokenUsageSource }),
+      ...((input.timeoutMs !== undefined || input.maxRetries !== undefined || input.signal !== undefined) && {
+        requestOptions: {
+          ...(input.timeoutMs !== undefined && { timeout: input.timeoutMs }),
+          ...(input.maxRetries !== undefined && { maxRetries: input.maxRetries }),
+          ...(input.signal !== undefined && { signal: input.signal })
+        }
+      })
+    }
+
+    const {
+      sdkConfig,
+      endpointType,
+      replayRouteId: primaryReplayRouteId,
+      credentialReceipt,
+      tools,
+      plugins,
+      system,
+      options,
+      provider,
+      model,
+      hookParts,
+      nativeFileSupport
+    } = await this.buildAgentParamsFor(parameterRequest, input.signal, [], () => repairUsagePlugins.current ?? [])
+
+    if (input.resolvedModel?.replayRouteId && input.resolvedModel.replayRouteId !== primaryReplayRouteId) {
+      throw new ToolContinuationRouteError()
+    }
+
+    const usageContext = createCaptureContext({
+      provider,
+      model,
+      sdkModelId: sdkConfig.modelId,
+      credentialReceipt,
+      source: input.usageContext?.source ?? null,
+      messageRef: input.usageContext?.assistantMessageId
+        ? { kind: 'agent-session', id: input.usageContext.assistantMessageId }
+        : null
+    })
+    const usagePlugin = createAiUsagePlugin(usageContext, input.usageContext?.recordInvocation)
+    repairUsagePlugins.current = [usagePlugin]
+
+    let wrapModel: ReturnType<typeof createRetryableWrap>
+    let sdkMaxRetries = options.maxRetries
+    if (input.maxRetries !== 0) {
+      const apiKeyFallbacks = buildApiKeyFallbackModels({
+        request: parameterRequest,
+        provider,
+        model,
+        assistant: undefined,
+        signal: input.signal,
+        extraFeatures: [],
+        primaryCredentialReceipt: credentialReceipt,
+        createUsagePlugin: (fallbackReceipt) =>
+          createAiUsagePlugin(
+            () => createAiUsageCaptureContext({ ...usageContext(), credentialReceipt: fallbackReceipt }),
+            input.usageContext?.recordInvocation
+          )
+      })
+      const { retryPolicy, requestRepairRetries } = resolveModelRetryPolicy(readRetryPolicy(), {
+        owner: 'chat',
+        maxRetries: input.maxRetries,
+        hasApiKeyFallbacks: apiKeyFallbacks.length > 0
+      })
+      if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
+      wrapModel = createRetryableWrap({
+        primaryReplayRouteId,
+        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
+        apiKeyFallbacks,
+        retryPolicy,
+        requestRepairRetries,
+        shouldRetryError: input.onModelTransportFailure
+          ? (error) => recoverableModelTransportFailure(error) === undefined
+          : undefined,
+        diagnosticContext: {
+          chatId: input.conversation.topicId,
+          ...(input.agentSessionId && { agentSessionId: input.agentSessionId })
+        },
+        fallbacks: buildFallbackModels({
+          request: parameterRequest,
+          assistant: undefined,
+          signal: input.signal,
+          primaryUniqueModelId: model.id,
+          primaryHasTools: !!tools && Object.keys(tools).length > 0,
+          requiredNativeFileSupport: resolveRequiredNativeFileSupport(input.messages, nativeFileSupport),
+          extraFeatures: [],
+          retryPolicy,
+          createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
+            createAiUsagePlugin(
+              createCaptureContext({
+                provider,
+                model,
+                sdkModelId,
+                credentialReceipt,
+                source: usageContext().source,
+                messageRef: usageContext().messageRef
+              }),
+              input.usageContext?.recordInvocation
+            )
+        }),
+        onRetryEvent: input.onRetryEvent
+      })
+    } else {
+      wrapModel = createRetryableWrap({
+        primaryReplayRouteId,
+        ...resolveModelRetryPolicy(readRetryPolicy(), { owner: 'chat', maxRetries: 0 }),
+        fallbacks: []
+      })
+    }
+
+    const mediaCapabilities = resolveMediaCapabilities(model)
+    const resolvedEndpoint = resolveEffectiveEndpoint(provider, model)
+    const { fullStream } = await runSingleStepStream(
+      {
+        providerId: sdkConfig.providerId,
+        providerSettings: sdkConfig.providerSettings,
+        modelId: sdkConfig.modelId,
+        errorContext: { providerId: provider.id, modelId: model.apiModelId ?? model.id },
+        plugins: [...plugins, usagePlugin],
+        wrapModel,
+        tools,
+        system,
+        options: wrapModel ? { ...options, maxRetries: sdkMaxRetries } : options,
+        hookParts: [
+          this.analyticsHookPart(model, input.tokenUsageSource ?? 'agent'),
+          ...(input.onModelTransportFailure
+            ? [
+                {
+                  onError: ({ error }) => {
+                    const transportFailure = recoverableModelTransportFailure(error)
+                    if (transportFailure) input.onModelTransportFailure?.(transportFailure)
+                    return 'abort'
+                  }
+                } satisfies Partial<AgentLoopHooks>
+              ]
+            : []),
+          ...hookParts
+        ],
+        mediaCapabilities,
+        toolResultMediaCapabilities: resolveToolResultMediaCapabilities(
+          mediaCapabilities,
+          resolveModelTokenDialect(provider, model)
+        )
+      },
+      { messages: input.messages },
+      input.signal
+    )
+
+    return {
+      fullStream,
+      endpointType,
+      adapter: resolveAiSdkProviderId(provider, endpointType),
+      providerOptionsKey: resolveEndpointProviderOptionsKey(provider, resolvedEndpoint),
+      replayRouteId: primaryReplayRouteId,
+      requiresPlainToolReasoning: needsPlainToolReasoning(endpointType, model)
+    }
   }
 
   private async withRuntimeActivity<T>(reason: string, operation: () => Promise<T>): Promise<T> {

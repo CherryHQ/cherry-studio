@@ -81,6 +81,7 @@ import { readForkResources } from '@main/ai/agentSession/fork/resources'
 import { bindNativeInput, lookupNativeInput, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import type { AiService, AiSingleStepStreamInput } from '@main/ai/AiService'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { getPiTraceContext, observabilitySinks } from '@main/ai/observability'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
@@ -152,7 +153,13 @@ vi.mock('@application', async () => {
       ensureInternalGateway: async () => {
         throw new Error('Pi Durable must start without an internal HTTP listener')
       },
-      getAgentSessionUsageHeaders: () => ({})
+      getAgentSessionUsageHeaders: () => ({}),
+      resolveInProcessAgentUsage: (arg: { sessionId: string; headers?: Record<string, string | null> }) => ({
+        agentSessionId: arg.headers?.['x-cherry-agent-session-id']?.trim() || arg.sessionId
+      })
+    },
+    AiService: {
+      streamSingleStep: vi.fn()
     },
     McpCatalogService: { listTools: mocks.catalog, onToolsCacheUpdated: () => ({ dispose() {} }) },
     McpRuntimeService: {
@@ -1719,41 +1726,65 @@ describe('desktop Pi Durable connection', () => {
       aliases.push(result.model.provider)
       return result
     })
-    const transport = application.get('ApiGatewayService')
-    const routes = transport.createAgentObjectTransports
-    const unexpectedProtocol = async (): Promise<never> => {
-      throw new Error('Expected an OpenAI Chat Completions request')
+    const aiService = application.get('AiService') as unknown as {
+      streamSingleStep: AiService['streamSingleStep']
     }
-    transport.createAgentObjectTransports = (request) => ({
-      'openai-responses': unexpectedProtocol,
-      'anthropic-messages': unexpectedProtocol,
-      'google-generative-ai': unexpectedProtocol,
-      'openai-completions': async (body, { signal }) => {
-        const prompt = String(body.messages.at(-1)?.content)
-        requests.push({ sessionId: request.sessionId, prompt, effort: request.reasoningEffort, fast: request.fastMode })
-        if (stage === 'hold') {
-          held.get(request.sessionId)!.resolve()
-          await new Promise<never>((_resolve, reject) => {
-            signal!.throwIfAborted()
-            signal!.addEventListener('abort', () => reject(signal!.reason), { once: true })
-          })
-        }
-        const text = 'reply to ' + prompt
-        return {
-          status: 200,
-          headers: new Headers(),
-          events: (async function* () {
-            yield {
-              id: uuid(),
-              object: 'chat.completion.chunk',
-              created: 1,
-              model: body.model,
-              choices: [{ index: 0, delta: { role: 'assistant', content: text }, finish_reason: 'stop' }]
-            }
-          })()
-        }
+    const previousStreamSingleStep = aiService.streamSingleStep
+    aiService.streamSingleStep = async (request: AiSingleStepStreamInput) => {
+      const lastContent = request.messages.at(-1)?.content
+      const prompt =
+        typeof lastContent === 'string'
+          ? lastContent
+          : Array.isArray(lastContent)
+            ? lastContent
+                .map((part) => (part && typeof part === 'object' && 'text' in part ? String(part.text) : ''))
+                .join('')
+            : String(lastContent)
+      const sessionId = request.agentSessionId ?? ''
+      requests.push({ sessionId, prompt, effort: request.reasoningEffort, fast: request.fastMode })
+      if (stage === 'hold') {
+        held.get(sessionId)!.resolve()
+        await new Promise<never>((_resolve, reject) => {
+          request.signal!.throwIfAborted()
+          request.signal!.addEventListener('abort', () => reject(request.signal!.reason), { once: true })
+        })
       }
-    })
+      const replyText = 'reply to ' + prompt
+      const usage = {
+        inputTokens: 1,
+        outputTokens: 1,
+        totalTokens: 2,
+        inputTokenDetails: { noCacheTokens: undefined, cacheReadTokens: undefined, cacheWriteTokens: undefined },
+        outputTokenDetails: { textTokens: undefined, reasoningTokens: undefined }
+      }
+      return {
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        adapter: 'openai-compatible',
+        providerOptionsKey: 'openaiCompatible',
+        replayRouteId: 'test-route',
+        requiresPlainToolReasoning: false,
+        fullStream: (async function* () {
+          yield { type: 'start' }
+          yield { type: 'text-start', id: 't1' }
+          yield { type: 'text-delta', id: 't1', text: replyText }
+          yield { type: 'text-end', id: 't1' }
+          yield {
+            type: 'finish-step',
+            response: { id: uuid(), timestamp: new Date(), modelId: modelId },
+            usage,
+            finishReason: 'stop',
+            rawFinishReason: 'stop',
+            providerMetadata: undefined
+          }
+          yield {
+            type: 'finish',
+            finishReason: 'stop',
+            rawFinishReason: 'stop',
+            totalUsage: usage
+          }
+        })()
+      }
+    }
     try {
       input = { ...input, reasoningEffort: 'low', fastMode: false }
       const primaryId = input.sessionId
@@ -1811,7 +1842,7 @@ describe('desktop Pi Durable connection', () => {
       expect(text(sinks.get(primaryId)!)).toContain('reply to primary prompt')
       expect(text(sinks.get(secondaryId)!)).toContain('reply to secondary prompt')
     } finally {
-      transport.createAgentObjectTransports = routes
+      aiService.streamSingleStep = previousStreamSingleStep
     }
   })
 

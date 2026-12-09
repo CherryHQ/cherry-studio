@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import type { LanguageModelV3CallOptions, LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
+import { streamSimple as openaiCompletionsStreamSimple } from '@earendil-works/pi-ai/api/openai-completions'
 import { ModelRuntime, type ProviderModelConfig } from '@earendil-works/pi-coding-agent'
 import { createRegistry, defineExtension, type ToolRegistration } from '@earendil-works/pi-durable'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
@@ -21,7 +22,6 @@ import { onTestFinished } from 'vitest'
 
 import { runtimeId, type InputState } from '@cherrystudio/agent-runtime'
 import { createPiDurableRuntime, type PiDurableSessionOptions } from '@cherrystudio/agent-runtime-pi-durable'
-import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
 import { type InputParamsMap, MessageConverterFactory, StreamAdapterFactory } from '@main/features/apiGateway/adapters'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
@@ -124,10 +124,10 @@ export async function createTestBinding({ port, model = MODEL }: { port: Gateway
     modelsPath: null,
     refreshOnCreate: false
   })
-  const nativeStream = await loadPiApiStreamSimple('openai-completions')
+  const nativeStream = openaiCompletionsStreamSimple
   modelRuntime.registerProvider(providerId, {
     streamSimple: (model, context, options) =>
-      nativeStream(model, context, {
+      nativeStream(model as Parameters<typeof openaiCompletionsStreamSimple>[0], context, {
         ...options,
         maxRetries: 0,
         headers: { ...options?.headers, ...(options?.sessionId ? { 'x-fixture-session': options.sessionId } : {}) },
