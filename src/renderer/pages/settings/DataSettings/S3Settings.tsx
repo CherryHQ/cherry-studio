@@ -9,18 +9,26 @@ import { usePreference } from '@data/hooks/usePreference'
 import AppLogo from '@renderer/assets/images/logo.png'
 import { S3BackupManager } from '@renderer/components/S3BackupManager'
 import { S3BackupModal, useS3BackupModal } from '@renderer/components/S3Modals'
-import Selector from '@renderer/components/Selector'
 import {
   SettingDivider,
   SettingGroup,
   SettingRow,
   SettingRowTitle,
-  SettingsPageHeader
+  SettingsPageHeader,
+  SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useBackupSyncState } from '@renderer/hooks/useBackupSyncState'
 import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { useTheme } from '@renderer/hooks/useTheme'
-import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
+import { cn } from '@renderer/utils/style'
+
+import { DataSettingsSelect } from './DataSettingsSelect'
+import {
+  dataSettingsActionsClassName,
+  dataSettingsFirstGroupClassName,
+  dataSettingsInputClassName
+} from './dataSettingsStyles'
 
 const SYNC_STATUS_COLOR = 'var(--muted-foreground)'
 
@@ -44,6 +52,8 @@ const S3Settings: FC = () => {
   const { openSmartMiniApp } = useMiniAppPopup()
 
   const s3Sync = useBackupSyncState('s3')
+  const retentionSettingsDisabled = !s3Endpoint || !s3AccessKeyId || !s3SecretAccessKey
+  const backupConfigMissing = retentionSettingsDisabled || !s3Region || !s3Bucket
 
   const onSyncIntervalChange = async (value: number) => {
     await setS3SyncInterval(value)
@@ -106,6 +116,7 @@ const S3Settings: FC = () => {
   return (
     <>
       <SettingsPageHeader
+        className="mb-5"
         title={
           <>
             {t('settings.data.s3.title.label')}
@@ -122,102 +133,120 @@ const S3Settings: FC = () => {
           </>
         }
       />
-      <SettingGroup theme={theme}>
+      <SettingGroup theme={theme} variant="plain" className={dataSettingsFirstGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.data.connection.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-s3-endpoint" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.s3.endpoint.label')}</SettingRowTitle>
           <Input
+            aria-label={t('settings.data.s3.endpoint.label')}
             placeholder={t('settings.data.s3.endpoint.placeholder')}
             value={s3Endpoint}
             onChange={(e) => setS3Endpoint(e.target.value)}
-            className={settingsControlClasses.text}
+            className={dataSettingsInputClassName}
             type="url"
             onBlur={(e) => setS3Endpoint(e.target.value)}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-s3-region" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.s3.region.label')}</SettingRowTitle>
           <Input
+            aria-label={t('settings.data.s3.region.label')}
             placeholder={t('settings.data.s3.region.placeholder')}
             value={s3Region}
             onChange={(e) => setS3Region(e.target.value)}
-            className={settingsControlClasses.text}
+            className={dataSettingsInputClassName}
             onBlur={(e) => setS3Region(e.target.value)}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-s3-bucket" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.s3.bucket.label')}</SettingRowTitle>
           <Input
+            aria-label={t('settings.data.s3.bucket.label')}
             placeholder={t('settings.data.s3.bucket.placeholder')}
             value={s3Bucket}
             onChange={(e) => setS3Bucket(e.target.value)}
-            className={settingsControlClasses.text}
+            className={dataSettingsInputClassName}
             onBlur={(e) => setS3Bucket(e.target.value)}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-s3-access-key" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.s3.accessKeyId.label')}</SettingRowTitle>
           <Input
+            aria-label={t('settings.data.s3.accessKeyId.label')}
             placeholder={t('settings.data.s3.accessKeyId.placeholder')}
             value={s3AccessKeyId}
             onChange={(e) => setS3AccessKeyId(e.target.value)}
-            className={settingsControlClasses.text}
+            className={dataSettingsInputClassName}
             onBlur={(e) => setS3AccessKeyId(e.target.value)}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
           <SettingRowTitle>{t('settings.data.s3.secretAccessKey.label')}</SettingRowTitle>
           <Input
+            aria-label={t('settings.data.s3.secretAccessKey.label')}
             type="password"
             placeholder={t('settings.data.s3.secretAccessKey.placeholder')}
             value={s3SecretAccessKey}
             onChange={(e) => setS3SecretAccessKey(e.target.value)}
-            className={settingsControlClasses.text}
+            className={dataSettingsInputClassName}
             onBlur={(e) => setS3SecretAccessKey(e.target.value)}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.data.backup.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
           <SettingRowTitle>{t('settings.data.s3.root.label')}</SettingRowTitle>
           <Input
+            aria-label={t('settings.data.s3.root.label')}
             placeholder={t('settings.data.s3.root.placeholder')}
             value={s3Root}
             onChange={(e) => setS3Root(e.target.value)}
-            className={settingsControlClasses.text}
+            className={dataSettingsInputClassName}
             onBlur={(e) => setS3Root(e.target.value)}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
-          <SettingRowTitle>{t('settings.data.s3.backup.operation')}</SettingRowTitle>
-          <RowFlex className="flex-wrap items-center justify-end gap-2">
+          <SettingRowTitle className={cn(backupConfigMissing && 'text-foreground-disabled')}>
+            {t('settings.data.s3.backup.operation')}
+          </SettingRowTitle>
+          <RowFlex className={dataSettingsActionsClassName}>
             <Button
+              className="h-8"
               onClick={showBackupModal}
               variant="outline"
-              disabled={backuping || !s3Endpoint || !s3Region || !s3Bucket || !s3AccessKeyId || !s3SecretAccessKey}>
+              disabled={backuping || backupConfigMissing}>
               <Save size={14} />
-              {t('settings.data.s3.backup.button')}
+              {t('settings.general.backup.button')}
             </Button>
-            <Button
-              onClick={showBackupManager}
-              variant="outline"
-              disabled={!s3Endpoint || !s3Region || !s3Bucket || !s3AccessKeyId || !s3SecretAccessKey}>
+            <Button className="h-8" onClick={showBackupManager} variant="outline" disabled={backupConfigMissing}>
               <FolderOpen size={14} />
               {t('settings.data.s3.backup.manager.button')}
             </Button>
           </RowFlex>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-s3-auto-sync" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.data.s3.autoSync.label')}</SettingRowTitle>
-          <Selector
-            size={14}
+          <SettingRowTitle className={cn(backupConfigMissing && 'text-foreground-disabled')}>
+            {t('settings.data.s3.autoSync.label')}
+          </SettingRowTitle>
+          <DataSettingsSelect
+            label={t('settings.data.s3.autoSync.label')}
             value={s3SyncInterval}
             onChange={onSyncIntervalChange}
-            disabled={!s3Endpoint || !s3AccessKeyId || !s3SecretAccessKey}
+            disabled={backupConfigMissing}
             options={[
               { label: t('settings.data.s3.autoSync.off'), value: 0 },
               { label: t('settings.data.s3.autoSync.minute', { count: 1 }), value: 1 },
@@ -232,14 +261,16 @@ const S3Settings: FC = () => {
             ]}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-s3-max-backups" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.data.s3.maxBackups.label')}</SettingRowTitle>
-          <Selector
-            size={14}
+          <SettingRowTitle className={cn(retentionSettingsDisabled && 'text-foreground-disabled')}>
+            {t('settings.data.s3.maxBackups.label')}
+          </SettingRowTitle>
+          <DataSettingsSelect
+            label={t('settings.data.s3.maxBackups.label')}
             value={s3MaxBackups}
             onChange={onMaxBackupsChange}
-            disabled={!s3Endpoint || !s3AccessKeyId || !s3SecretAccessKey}
+            disabled={retentionSettingsDisabled}
             options={[
               { label: t('settings.data.s3.maxBackups.unlimited'), value: 0 },
               { label: '1', value: 1 },
@@ -251,46 +282,50 @@ const S3Settings: FC = () => {
             ]}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
           <SettingRowTitle className="flex items-center gap-1.5">
-            {t('settings.data.s3.skipBackupFile.label')}{' '}
-            <HelpTooltip content={t('settings.data.s3.skipBackupFile.help')} />
+            {t('settings.data.backup.skip_file_data_title')}{' '}
+            <HelpTooltip content={t('settings.data.backup.skip_file_data_help')} />
           </SettingRowTitle>
-          <Switch checked={s3SkipBackupFile} onCheckedChange={(value) => void setS3SkipBackupFile(value)} />
+          <Switch
+            className="ml-auto"
+            aria-label={t('settings.data.backup.skip_file_data_title')}
+            checked={s3SkipBackupFile}
+            onCheckedChange={(value) => void setS3SkipBackupFile(value)}
+          />
         </SettingRow>
-        {s3SyncInterval > 0 && (
+        {s3Endpoint && s3SyncInterval > 0 && (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingRowTitle>{t('settings.data.s3.syncStatus.label')}</SettingRowTitle>
               {renderSyncStatus()}
             </SettingRow>
           </>
         )}
-        <>
-          <S3BackupModal
-            isModalVisible={isModalVisible}
-            handleBackup={handleBackup}
-            handleCancel={handleCancel}
-            backuping={backuping}
-            customFileName={customFileName}
-            setCustomFileName={setCustomFileName}
-          />
-          <S3BackupManager
-            visible={backupManagerVisible}
-            onClose={closeBackupManager}
-            s3Config={{
-              endpoint: s3Endpoint,
-              region: s3Region,
-              bucket: s3Bucket,
-              accessKeyId: s3AccessKeyId,
-              secretAccessKey: s3SecretAccessKey,
-              root: s3Root
-            }}
-          />
-        </>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
+      <S3BackupModal
+        isModalVisible={isModalVisible}
+        handleBackup={handleBackup}
+        handleCancel={handleCancel}
+        backuping={backuping}
+        customFileName={customFileName}
+        setCustomFileName={setCustomFileName}
+      />
+      <S3BackupManager
+        visible={backupManagerVisible}
+        onClose={closeBackupManager}
+        s3Config={{
+          endpoint: s3Endpoint,
+          region: s3Region,
+          bucket: s3Bucket,
+          accessKeyId: s3AccessKeyId,
+          secretAccessKey: s3SecretAccessKey,
+          root: s3Root
+        }}
+      />
     </>
   )
 }

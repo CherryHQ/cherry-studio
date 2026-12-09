@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { FolderOpen, RefreshCw, Save, Trash2 } from 'lucide-react'
+import { FolderOpen, RefreshCw, Save } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -8,7 +8,6 @@ import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { LocalBackupManager } from '@renderer/components/LocalBackupManager'
 import { LocalBackupModal, useLocalBackupModal } from '@renderer/components/LocalBackupModals'
-import Selector from '@renderer/components/Selector'
 import {
   SettingDivider,
   SettingGroup,
@@ -19,9 +18,18 @@ import {
 import { useBackupSyncState } from '@renderer/hooks/useBackupSyncState'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
-import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
+import { cn } from '@renderer/utils/style'
+
+import { DataSettingsSelect } from './DataSettingsSelect'
+import {
+  dataSettingsFirstGroupClassName,
+  dataSettingsActionsClassName,
+  dataSettingsFieldActionsClassName,
+  dataSettingsInlineInputClassName
+} from './dataSettingsStyles'
 
 const logger = loggerService.withContext('LocalBackupSettings')
 const SYNC_STATUS_COLOR = 'var(--muted-foreground)'
@@ -188,48 +196,51 @@ const LocalBackupSettings: React.FC = () => {
 
   return (
     <>
-      <SettingsPageHeader title={t('settings.data.local.title')} />
-      <SettingGroup theme={theme}>
+      <SettingsPageHeader className="mb-5" title={t('settings.data.local.title')} />
+      <SettingGroup theme={theme} variant="plain" className={dataSettingsFirstGroupClassName}>
         <SettingRow id="setting-data-local-backup-directory" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.local.directory.label')}</SettingRowTitle>
-          <RowFlex className={`${settingsControlClasses.text} items-center gap-1.25`}>
+          <RowFlex className={dataSettingsFieldActionsClassName}>
             <Input
+              aria-label={t('settings.data.local.directory.label')}
               value={localBackupDirDraft}
               onChange={(e) => setLocalBackupDirDraft(e.target.value)}
               onBlur={(e) => void handleLocalBackupDirChange(e.target.value)}
               placeholder={t('settings.data.local.directory.placeholder')}
-              className="min-w-0 flex-1"
+              className={dataSettingsInlineInputClassName}
             />
-            <Button onClick={handleBrowseDirectory} variant="outline">
+            <Button className="h-8" onClick={handleBrowseDirectory} variant="outline">
               <FolderOpen size={14} />
               {t('common.browse')}
             </Button>
-            <Button onClick={handleClearDirectory} disabled={!localBackupDir} variant="destructive">
-              <Trash2 size={14} />
+            <Button className="h-8" onClick={handleClearDirectory} disabled={!localBackupDir} variant="outline">
               {t('common.clear')}
             </Button>
           </RowFlex>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
-          <SettingRowTitle>{t('settings.general.backup.title')}</SettingRowTitle>
-          <RowFlex className="justify-between gap-1.25">
-            <Button onClick={showBackupModal} disabled={!localBackupDir || backuping} variant="outline">
+          <SettingRowTitle className={cn(!localBackupDir && 'text-foreground-disabled')}>
+            {t('settings.general.backup.title')}
+          </SettingRowTitle>
+          <RowFlex className={dataSettingsActionsClassName}>
+            <Button className="h-8" onClick={showBackupModal} disabled={!localBackupDir || backuping} variant="outline">
               <Save size={14} />
-              {t('settings.data.local.backup.button')}
+              {t('settings.general.backup.button')}
             </Button>
-            <Button onClick={showBackupManager} disabled={!localBackupDir} variant="outline">
+            <Button className="h-8" onClick={showBackupManager} disabled={!localBackupDir} variant="outline">
               <FolderOpen size={14} />
-              {t('settings.data.local.restore.button')}
+              {t('settings.general.restore.button')}
             </Button>
           </RowFlex>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
-          <SettingRowTitle>{t('settings.data.local.autoSync.label')}</SettingRowTitle>
-          <Selector
-            aria-label={t('settings.data.local.autoSync.label')}
-            size={14}
+          <SettingRowTitle className={cn(!localBackupDir && 'text-foreground-disabled')}>
+            {t('settings.data.local.autoSync.label')}
+          </SettingRowTitle>
+          <DataSettingsSelect
+            label={t('settings.data.local.autoSync.label')}
             value={localBackupSyncInterval}
             onChange={onSyncIntervalChange}
             disabled={!localBackupDir}
@@ -247,12 +258,13 @@ const LocalBackupSettings: React.FC = () => {
             ]}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
-          <SettingRowTitle>{t('settings.data.local.maxBackups.label')}</SettingRowTitle>
-          <Selector
-            aria-label={t('settings.data.local.maxBackups.label')}
-            size={14}
+          <SettingRowTitle className={cn(!localBackupDir && 'text-foreground-disabled')}>
+            {t('settings.data.local.maxBackups.label')}
+          </SettingRowTitle>
+          <DataSettingsSelect
+            label={t('settings.data.local.maxBackups.label')}
             value={localBackupMaxBackups}
             onChange={onMaxBackupsChange}
             disabled={!localBackupDir}
@@ -267,42 +279,42 @@ const LocalBackupSettings: React.FC = () => {
             ]}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
           <SettingRowTitle className="flex items-center gap-1.5">
             {t('settings.data.backup.skip_file_data_title')}{' '}
             <HelpTooltip content={t('settings.data.backup.skip_file_data_help')} />
           </SettingRowTitle>
           <Switch
+            className="ml-auto"
             checked={localBackupSkipBackupFile}
             onCheckedChange={(value) => void setLocalBackupSkipBackupFile(value)}
           />
         </SettingRow>
-        {localBackupSync && localBackupSyncInterval > 0 && (
+        {localBackupDir && localBackupSync && localBackupSyncInterval > 0 && (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingRowTitle>{t('settings.data.local.syncStatus')}</SettingRowTitle>
               {renderSyncStatus()}
             </SettingRow>
           </>
         )}
-        <>
-          <LocalBackupModal
-            isModalVisible={isModalVisible}
-            handleBackup={handleBackup}
-            handleCancel={handleCancel}
-            backuping={backuping}
-            customFileName={customFileName}
-            setCustomFileName={setCustomFileName}
-          />
-          <LocalBackupManager
-            visible={backupManagerVisible}
-            onClose={closeBackupManager}
-            localBackupDir={resolvedLocalBackupDir}
-          />
-        </>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
+      <LocalBackupModal
+        isModalVisible={isModalVisible}
+        handleBackup={handleBackup}
+        handleCancel={handleCancel}
+        backuping={backuping}
+        customFileName={customFileName}
+        setCustomFileName={setCustomFileName}
+      />
+      <LocalBackupManager
+        visible={backupManagerVisible}
+        onClose={closeBackupManager}
+        localBackupDir={resolvedLocalBackupDir}
+      />
     </>
   )
 }
