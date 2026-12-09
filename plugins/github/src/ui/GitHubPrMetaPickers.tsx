@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 
 import { usePluginRpcClient } from '@cherrystudio/plugin-sdk/ui'
 import {
+  Button,
   Command,
   CommandEmpty,
   CommandInput,
@@ -10,7 +11,8 @@ import {
   CommandList,
   Popover,
   PopoverContent,
-  PopoverTrigger
+  PopoverTrigger,
+  Tooltip
 } from '@cherrystudio/ui'
 
 import type { GitHubRpcContract, PrLabelCandidate, PrUserCandidate } from '../server/rpcContract'
@@ -20,16 +22,19 @@ type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
 function PickerTrigger({ label, disabled }: { readonly label: string; readonly disabled: boolean }) {
   return (
-    <PopoverTrigger asChild>
-      <button
-        type="button"
-        aria-label={label}
-        title={label}
-        disabled={disabled}
-        className="inline-flex size-6 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground hover:border-foreground/40 hover:text-foreground disabled:pointer-events-none disabled:opacity-40">
-        <Plus className="size-3" />
-      </button>
-    </PopoverTrigger>
+    <Tooltip content={label} asChild>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={label}
+          disabled={disabled}
+          className="size-6 rounded-full border border-dashed border-border text-muted-foreground hover:border-border-strong hover:text-foreground">
+          <Plus className="size-3" />
+        </Button>
+      </PopoverTrigger>
+    </Tooltip>
   )
 }
 

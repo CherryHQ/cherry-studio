@@ -1,7 +1,7 @@
 import { ShieldCheck, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 
-import { Button, Popover, PopoverContent, PopoverTrigger, Textarea } from '@cherrystudio/ui'
+import { Button, Popover, PopoverContent, PopoverTrigger, Textarea, Tooltip } from '@cherrystudio/ui'
 
 import type { AccountPullRequestDetail } from '../server/rpcContract'
 import { type PendingReviewComment, reviewDraftStore, useReviewDraft } from './prReviewDraftStore'
@@ -72,27 +72,30 @@ export function GitHubPrReviewPopover({
           </span>
           <div className="flex items-center gap-1">
             {draft.comments.length > 0 && (
+              <Tooltip content={t('pr.composer.discard_all')}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={submitting}
+                  aria-label={t('pr.composer.discard_all')}
+                  onClick={() => reviewDraftStore.clear(prKey)}
+                  className="size-6 text-muted-foreground">
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+            )}
+            <Tooltip content={t('common.cancel')} asChild>
               <Button
                 type="button"
                 variant="ghost"
-                size="icon"
-                disabled={submitting}
-                title={t('pr.composer.discard_all')}
-                aria-label={t('pr.composer.discard_all')}
-                onClick={() => reviewDraftStore.clear(prKey)}
-                className="size-6">
-                <Trash2 className="size-3.5 text-muted-foreground" />
+                size="icon-sm"
+                onClick={() => onOpenChange(false)}
+                aria-label={t('common.cancel')}
+                className="size-6 text-muted-foreground">
+                <X className="size-3.5" />
               </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => onOpenChange(false)}
-              aria-label={t('common.cancel')}
-              className="size-6">
-              <X className="size-3.5 text-muted-foreground" />
-            </Button>
+            </Tooltip>
           </div>
         </div>
 
@@ -101,21 +104,25 @@ export function GitHubPrReviewPopover({
             {draft.comments.map((c) => (
               <div
                 key={c.id}
-                className="flex items-start justify-between gap-2 rounded-md border border-border-subtle bg-muted/40 px-2.5 py-1.5 text-xs">
+                className="flex items-start justify-between gap-2 rounded-md border border-border-subtle bg-background-subtle px-2.5 py-1.5 text-xs">
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-mono text-[11px] text-muted-foreground">
                     {c.path}:{c.line}
                   </div>
                   <div className="line-clamp-2 text-foreground">{c.body}</div>
                 </div>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => reviewDraftStore.removeComment(prKey, c.id)}
-                  aria-label={t('pr.composer.remove_draft')}
-                  className="shrink-0 p-0.5 text-muted-foreground hover:text-destructive">
-                  <X className="size-3" />
-                </button>
+                <Tooltip content={t('pr.composer.remove_draft')}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={submitting}
+                    onClick={() => reviewDraftStore.removeComment(prKey, c.id)}
+                    aria-label={t('pr.composer.remove_draft')}
+                    className="size-5 text-muted-foreground hover:text-destructive">
+                    <X className="size-3" />
+                  </Button>
+                </Tooltip>
               </div>
             ))}
           </div>

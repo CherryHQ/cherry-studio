@@ -22,7 +22,8 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger
+  DropdownMenuTrigger,
+  Tooltip
 } from '@cherrystudio/ui'
 
 import type { AccountPullRequestDetail, PrMergeMethod } from '../server/rpcContract'
@@ -93,17 +94,13 @@ export function GitHubPrActionsMenu({
       onOpenChange={(open) => {
         if (!open) confirm.disarm()
       }}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-7"
-          aria-label={t('pr.actions.more')}
-          title={t('pr.actions.more')}>
-          {refreshing ? <RefreshCw className="size-3.5 animate-spin" /> : <MoreHorizontal className="size-4" />}
-        </Button>
-      </DropdownMenuTrigger>
+      <Tooltip content={t('pr.actions.more')} asChild>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={t('pr.actions.more')}>
+            {refreshing ? <RefreshCw className="size-3.5 animate-spin" /> : <MoreHorizontal className="size-4" />}
+          </Button>
+        </DropdownMenuTrigger>
+      </Tooltip>
 
       <DropdownMenuContent align="end" className="w-60">
         <DropdownMenuItem disabled={refreshing} onSelect={onRefresh} className="gap-2 text-xs">

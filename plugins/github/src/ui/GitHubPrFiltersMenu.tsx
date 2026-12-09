@@ -36,7 +36,7 @@ import {
 } from '@cherrystudio/ui'
 
 import type { AccountPrFilter, AccountPrStateFilter } from '../server/rpcContract'
-import { SmallAvatar } from './githubVisuals'
+import { FilterCountBadge, MERGED_TEXT_CLASS, SmallAvatar } from './githubVisuals'
 import {
   countActivePrFilters,
   DEFAULT_PR_CLIENT_FILTERS,
@@ -146,11 +146,7 @@ export function GitHubPrFiltersMenu({
         <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
           <Filter className="size-3" />
           <span>{t('inbox.filter.all')}</span>
-          {activeCount > 0 && (
-            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/15 px-1 text-[10px] font-medium tabular-nums text-primary">
-              {activeCount}
-            </span>
-          )}
+          {activeCount > 0 && <FilterCountBadge count={activeCount} />}
         </Button>
       </DropdownMenuTrigger>
 
@@ -170,7 +166,7 @@ export function GitHubPrFiltersMenu({
                 <span>{stateLabels.OPEN}</span>
               </DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="MERGED" className="gap-2 text-xs">
-                <GitMerge className="size-3.5 text-purple-600 dark:text-purple-400" />
+                <GitMerge className={`size-3.5 ${MERGED_TEXT_CLASS}`} />
                 <span>{stateLabels.MERGED}</span>
               </DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="CLOSED" className="gap-2 text-xs">

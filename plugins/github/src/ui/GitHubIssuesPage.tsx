@@ -2,15 +2,14 @@ import {
   AlertTriangle,
   ArrowDownUp,
   ArrowUp,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleDot,
-  CircleSlash,
   ExternalLink,
   Filter,
   FolderGit2,
+  Layers,
   LayoutList,
   Link2,
   Loader2,
@@ -30,12 +29,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import {
-  Badge,
   Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   Input,
   Popover,
@@ -47,7 +49,8 @@ import {
   type ResizablePanelHandle,
   ScrollArea,
   Separator,
-  Textarea
+  Textarea,
+  Tooltip
 } from '@cherrystudio/ui'
 
 import type {
@@ -70,7 +73,15 @@ import {
   useIntentPrefetch
 } from './githubDataCache'
 import { IssueDetailGhost } from './GitHubDetailGhosts'
-import { formatRelativeTime, GitHubLabelBadge, SmallAvatar } from './githubVisuals'
+import {
+  FilterCountBadge,
+  formatRelativeTime,
+  GitHubLabelBadge,
+  IssueStateIcon,
+  MERGED_BADGE_CLASS,
+  MERGED_TEXT_CLASS,
+  SmallAvatar
+} from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 
 interface IssueTabRef {
@@ -107,21 +118,6 @@ const STATE_FILTER_LABEL_KEYS: Record<AccountIssueStateFilter, string> = {
 const VIEW_LABEL_KEYS: Record<'grouped' | 'flat', string> = {
   grouped: 'inbox.view.grouped',
   flat: 'inbox.view.flat'
-}
-
-function IssueStateIcon({
-  state,
-  stateReason,
-  size = 'sm'
-}: {
-  readonly state: 'OPEN' | 'CLOSED'
-  readonly stateReason: string | null
-  readonly size?: 'sm' | 'xs'
-}) {
-  const cls = size === 'xs' ? 'size-3 shrink-0' : 'size-3.5 shrink-0'
-  if (state === 'OPEN') return <CircleDot className={`${cls} text-success`} />
-  if (stateReason === 'NOT_PLANNED') return <CircleSlash className={`${cls} text-muted-foreground`} />
-  return <CheckCircle2 className={`${cls} text-purple-600 dark:text-purple-400`} />
 }
 
 export function GitHubIssuesPage() {
@@ -516,7 +512,7 @@ export function GitHubIssuesPage() {
       <div className="flex h-full items-center justify-center p-6" data-testid="github-issues-page">
         <div className="w-full max-w-md rounded-xl border border-border bg-card p-5">
           <div className="flex items-start gap-3">
-            <Terminal className="mt-0.5 size-5 shrink-0 text-amber-500" />
+            <Terminal className="mt-0.5 size-5 shrink-0 text-warning" />
             <div className="space-y-2">
               <h2 className="text-sm font-semibold text-foreground">
                 {auth.installed ? t('setup.login_title') : t('setup.install_title')}
@@ -562,10 +558,10 @@ export function GitHubIssuesPage() {
         onMouseEnter={() => prefetchIssue.schedule(item)}
         onFocus={() => prefetchIssue.schedule(item)}
         onMouseLeave={prefetchIssue.cancel}
-        className={`flex w-full flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
+        className={`flex w-full flex-col gap-1.5 rounded-lg px-3 py-2.5 text-left transition-colors ${
           isSelected
-            ? 'border-border bg-accent/75 text-foreground shadow-2xs'
-            : 'border-transparent text-foreground hover:bg-accent/45'
+            ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
+            : 'text-foreground hover:bg-resource-list-row-hover'
         }`}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -614,20 +610,36 @@ export function GitHubIssuesPage() {
 
   const leftSidebarPane = (
     <aside className="flex h-full min-h-0 flex-1 flex-col bg-background">
-      <div className="flex items-center justify-between px-4 pt-3 pb-2">
+      <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-2">
         <h1 className="text-sm font-semibold text-foreground">{t('issues.title')}</h1>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-7"
-          aria-label={t('issues.toggle_sidebar')}
-          onClick={() => setSidebarCollapsed(true)}>
-          <PanelLeftClose className="size-4 text-muted-foreground" />
-        </Button>
+        <div className="flex items-center gap-0.5">
+          <Tooltip content={t('common.refresh')}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground"
+              disabled={loadingList}
+              aria-label={t('common.refresh')}
+              onClick={() => void loadIssues(true)}>
+              <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('issues.toggle_sidebar')} asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground"
+              aria-label={t('issues.toggle_sidebar')}
+              onClick={() => setSidebarCollapsed(true)}>
+              <PanelLeftClose className="size-4" />
+            </Button>
+          </Tooltip>
+        </div>
       </div>
 
-      {/* Search & filter bar */}
+      {/* Search + Sort + Cascading Filter + View */}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-3 pb-2.5">
         <div className="relative min-w-[120px] flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -658,88 +670,105 @@ export function GitHubIssuesPage() {
             <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
               <Filter className="size-3" />
               <span>{t('issues.filter_button')}</span>
-              {activeFilterCount > 0 && (
-                <Badge
-                  variant="secondary"
-                  className="h-4 rounded-full border border-info-border bg-info-subtle px-1.5 text-[10px] font-medium text-info-subtle-foreground">
-                  {activeFilterCount}
-                </Badge>
-              )}
+              {activeFilterCount > 0 && <FilterCountBadge count={activeFilterCount} />}
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-64">
-            <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-              {t('issues.filter.scope_heading')}
-            </div>
-            {(['involves', 'assigned', 'authored', 'mentioned', 'repo'] as const).map((sc) => (
-              <DropdownMenuItem key={sc} onSelect={() => setScope(sc)}>
-                <span className="flex-1">{t(SCOPE_LABEL_KEYS[sc])}</span>
-                {scope === sc && <span className="text-xs text-primary">✓</span>}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-            <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-              {t('issues.filter.repo_heading')}
-            </div>
-            <DropdownMenuItem onSelect={() => setSelectedRepo(null)}>
-              <span className="flex-1">{t('issues.all_repos')}</span>
-              {selectedRepo === null && <span className="text-xs text-primary">✓</span>}
-            </DropdownMenuItem>
-            {(issueList?.repositories ?? []).slice(0, 12).map((repoName) => (
-              <DropdownMenuItem
-                key={repoName}
-                onSelect={() => {
-                  setSelectedRepo(repoName)
-                  if (scope !== 'repo') setScope('repo')
-                }}>
-                <span className="flex-1 truncate font-mono text-xs">{repoName}</span>
-                {selectedRepo === repoName && <span className="text-xs text-primary">✓</span>}
-              </DropdownMenuItem>
-            ))}
+          <DropdownMenuContent align="start" className="w-56">
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger className="gap-2 text-xs">
+                <CircleDot className="size-3.5 text-muted-foreground" />
+                <span className="flex-1">{t('inbox.filter.menu.state')}</span>
+                <span className="max-w-20 truncate text-[11px] text-muted-foreground">
+                  {t(STATE_FILTER_LABEL_KEYS[stateFilter])}
+                </span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-44">
+                <DropdownMenuRadioGroup
+                  value={stateFilter}
+                  onValueChange={(next) => setStateFilter(next as AccountIssueStateFilter)}>
+                  <DropdownMenuRadioItem value="OPEN" className="gap-2 text-xs">
+                    <IssueStateIcon state="OPEN" stateReason={null} />
+                    <span>{t('inbox.state_filter.OPEN')}</span>
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="CLOSED" className="gap-2 text-xs">
+                    <IssueStateIcon state="CLOSED" stateReason={null} />
+                    <span>{t('inbox.state_filter.CLOSED')}</span>
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="ALL" className="gap-2 text-xs">
+                    <Layers className="size-3.5 text-muted-foreground" />
+                    <span>{t('inbox.state_filter.ALL')}</span>
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger className="gap-2 text-xs">
+                <Users className="size-3.5 text-muted-foreground" />
+                <span className="flex-1">{t('issues.filter.scope_heading')}</span>
+                <span className="max-w-20 truncate text-[11px] text-muted-foreground">
+                  {t(SCOPE_LABEL_KEYS[scope])}
+                </span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-48">
+                <DropdownMenuRadioGroup value={scope} onValueChange={(next) => setScope(next as AccountIssueScope)}>
+                  {(['involves', 'assigned', 'authored', 'mentioned', 'repo'] as const).map((sc) => (
+                    <DropdownMenuRadioItem key={sc} value={sc} className="text-xs">
+                      {t(SCOPE_LABEL_KEYS[sc])}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger className="gap-2 text-xs">
+                <FolderGit2 className="size-3.5 text-muted-foreground" />
+                <span className="flex-1">{t('issues.filter.repo_heading')}</span>
+                <span className="max-w-24 truncate text-[11px] text-muted-foreground">
+                  {selectedRepo ?? t('issues.all_repos')}
+                </span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="max-h-80 w-64 overflow-y-auto">
+                <DropdownMenuRadioGroup
+                  value={selectedRepo ?? ''}
+                  onValueChange={(next) => {
+                    setSelectedRepo(next || null)
+                    if (next && scope !== 'repo') setScope('repo')
+                  }}>
+                  <DropdownMenuRadioItem value="" className="text-xs">
+                    {t('issues.all_repos')}
+                  </DropdownMenuRadioItem>
+                  {(issueList?.repositories ?? []).map((repoName) => (
+                    <DropdownMenuRadioItem key={repoName} value={repoName} className="text-xs">
+                      <span className="truncate">{repoName}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
           </DropdownMenuContent>
         </DropdownMenu>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-7 gap-1 px-2 text-xs"
-          onClick={() => setViewMode((v) => (v === 'grouped' ? 'flat' : 'grouped'))}>
-          <LayoutList className="size-3" />
-          <span>{t(VIEW_LABEL_KEYS[viewMode])}</span>
-        </Button>
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 px-2 text-xs">
-              {stateFilter === 'ALL' ? (
-                <CircleDot className="size-3 text-muted-foreground" />
-              ) : (
-                <IssueStateIcon state={stateFilter} stateReason={null} size="xs" />
-              )}
-              <span>{t(STATE_FILTER_LABEL_KEYS[stateFilter])}</span>
-              <ChevronDown className="size-3" />
+            <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+              <LayoutList className="size-3" />
+              <span>{t(VIEW_LABEL_KEYS[viewMode])}</span>
+              <ChevronDown className="size-3 text-muted-foreground" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => setStateFilter('OPEN')}>{t('inbox.state_filter.OPEN')}</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setStateFilter('CLOSED')}>
-              {t('inbox.state_filter.CLOSED')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setStateFilter('ALL')}>{t('inbox.state_filter.ALL')}</DropdownMenuItem>
+            <DropdownMenuRadioGroup value={viewMode} onValueChange={(next) => setViewMode(next as 'grouped' | 'flat')}>
+              <DropdownMenuRadioItem value="grouped" className="text-xs">
+                {t('issues.view.grouped_label')}
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="flat" className="text-xs">
+                {t('inbox.view.flat_label')}
+              </DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-7"
-          disabled={loadingList}
-          aria-label={t('common.refresh')}
-          onClick={() => void loadIssues(true)}>
-          <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
-        </Button>
       </div>
 
       {selectedLabel && (
@@ -758,7 +787,7 @@ export function GitHubIssuesPage() {
       <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-2 p-2">
           {listError && (issueList?.items.length ?? 0) > 0 && (
-            <div className="flex items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            <div className="flex items-start justify-between gap-2 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
               <div className="flex min-w-0 items-start gap-2">
                 <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                 <span className="break-words">{listError}</span>
@@ -801,7 +830,7 @@ export function GitHubIssuesPage() {
               <div key={group.repoName} className="space-y-1">
                 <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-muted-foreground">
                   <FolderGit2 className="size-3.5 text-muted-foreground" />
-                  <span className="text-foreground/80">{group.repoName}</span>
+                  <span className="text-foreground">{group.repoName}</span>
                   <span>·</span>
                   <span>{t('issues.group_count', { count: group.items.length })}</span>
                 </div>
@@ -819,7 +848,7 @@ export function GitHubIssuesPage() {
   /* Right Pane: Issue Tabs & Details */
   const rightDetailPane = (
     <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/50 px-3">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {sidebarCollapsed && (
             <Button
@@ -841,13 +870,13 @@ export function GitHubIssuesPage() {
                 className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
                   isCurrent
                     ? 'border-border bg-background font-medium text-foreground shadow-2xs'
-                    : 'border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+                    : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
                 }`}>
                 <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
                   <IssueStateIcon
                     state={tabDetail?.state ?? 'OPEN'}
                     stateReason={tabDetail?.stateReason ?? null}
-                    size="xs"
+                    className="size-3 shrink-0"
                   />
                   <span className="font-mono">#{tab.number}</span>
                 </button>
@@ -895,7 +924,7 @@ export function GitHubIssuesPage() {
 
       {!activeTab ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
-          <CircleDot className="size-8 text-muted-foreground/50" />
+          <CircleDot className="size-8 text-foreground-tertiary" />
           <p>{t('issues.select_hint')}</p>
         </div>
       ) : !activeDetail && loadingDetailKey === activeTab.key ? (
@@ -907,7 +936,7 @@ export function GitHubIssuesPage() {
       ) : (
         <div className="relative flex min-h-0 flex-1 flex-col">
           <ScrollArea className="min-h-0 flex-1">
-            <div className="mx-auto max-w-4xl space-y-5 px-6 pt-5 pb-36">
+            <div className="mx-auto max-w-4xl space-y-5 px-6 py-5">
               {/* Header row: owner/repo #number + Open/Close + Copy URL + Refresh */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
@@ -921,7 +950,7 @@ export function GitHubIssuesPage() {
                         ? 'text-success'
                         : activeDetail.stateReason === 'NOT_PLANNED'
                           ? 'text-muted-foreground'
-                          : 'text-purple-600 dark:text-purple-400'
+                          : MERGED_TEXT_CLASS
                     }`}>
                     <span>#{activeDetail.number}</span>
                     <ExternalLink className="size-3" />
@@ -938,12 +967,16 @@ export function GitHubIssuesPage() {
                         disabled={submitting}
                         className={`h-7 gap-1.5 rounded-full px-3 text-xs font-medium ${
                           activeDetail.state === 'OPEN'
-                            ? 'border-success-border bg-success-subtle text-success-subtle-foreground hover:bg-success-subtle/80'
+                            ? 'border-success-border bg-success-subtle text-success-subtle-foreground hover:bg-success-subtle'
                             : activeDetail.stateReason === 'NOT_PLANNED'
                               ? 'border-border bg-muted text-muted-foreground'
-                              : 'border-purple-500/35 bg-purple-500/12 text-purple-700 hover:bg-purple-500/20 dark:text-purple-300'
+                              : MERGED_BADGE_CLASS
                         }`}>
-                        <IssueStateIcon state={activeDetail.state} stateReason={activeDetail.stateReason} size="xs" />
+                        <IssueStateIcon
+                          state={activeDetail.state}
+                          stateReason={activeDetail.stateReason}
+                          className="size-3 shrink-0"
+                        />
                         <span>{activeDetail.state === 'OPEN' ? t('issues.state.open') : t('issues.state.closed')}</span>
                         <ChevronDown className="size-3" />
                       </Button>
@@ -1133,9 +1166,8 @@ export function GitHubIssuesPage() {
             </div>
           </ScrollArea>
 
-          {/* Floating comment composer matching T3 */}
-          <div className="pointer-events-none absolute inset-x-6 bottom-4 flex justify-center">
-            <div className="pointer-events-auto flex w-full max-w-4xl items-end gap-2 rounded-2xl border border-border bg-composer-surface/95 p-2.5 shadow-lg backdrop-blur-md transition-colors focus-within:border-ring">
+          <div className="shrink-0 border-t border-border-subtle bg-background px-6 py-3">
+            <div className="mx-auto flex w-full max-w-4xl items-end gap-2 rounded-2xl border border-border bg-composer-surface p-2.5 transition-colors focus-within:border-ring">
               <Textarea.Input
                 rows={2}
                 value={newComment}
@@ -1154,7 +1186,7 @@ export function GitHubIssuesPage() {
                 size="icon"
                 disabled={submitting || !newComment.trim()}
                 aria-label={t('pr.overview.post_comment')}
-                className="size-8 shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                className="size-8 shrink-0 rounded-full"
                 onClick={() => void handleAddComment()}>
                 <ArrowUp className="size-4" />
               </Button>

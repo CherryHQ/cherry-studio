@@ -1,20 +1,23 @@
 import { Pencil } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-import { Button, Input, Textarea } from '@cherrystudio/ui'
+import { Button, Input, Textarea, Tooltip } from '@cherrystudio/ui'
 
 type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
 export function EditButton({ label, onClick }: { readonly label: string; readonly onClick: () => void }) {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-      className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100">
-      <Pencil className="size-3" />
-    </button>
+    <Tooltip content={label} asChild>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={label}
+        onClick={onClick}
+        className="size-5 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100">
+        <Pencil className="size-3" />
+      </Button>
+    </Tooltip>
   )
 }
 
