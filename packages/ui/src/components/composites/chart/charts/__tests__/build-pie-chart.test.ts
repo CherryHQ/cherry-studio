@@ -186,9 +186,12 @@ describe('buildPieChart', () => {
     const emptyLegend = buildPieChart({ data, option: { legend: {} } }, false, THEME)
     expect(renderedSvgTexts(emptyLegend)).toEqual(['Electronics', 'Home', 'Apparel'])
     expect(emptyLegend).toMatchObject({
-      legend: { formatter: undefined, bottom: 0 },
+      legend: { bottom: 0 },
       series: [{ radius: ['38%', '64%'], center: ['50%', '43%'] }]
     })
+    // The default formatter only caps long wrapped names (#27054); short names pass through.
+    const defaultFormatter = (emptyLegend.legend as { formatter?: (name: string) => string }).formatter
+    expect(defaultFormatter?.('Electronics')).toBe('Electronics')
 
     const withTimeline = buildPieChart(
       {
