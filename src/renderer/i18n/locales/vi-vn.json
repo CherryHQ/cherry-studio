@@ -3958,6 +3958,7 @@
   "paintings.upscale.detail": "Chi tiết",
   "paintings.upscale.image_required": "Vui lòng tải lên ảnh cần nâng cấp trước",
   "paintings.upscale.prompt_placeholder": "Tải lên ảnh cần nâng cấp. Lời nhắc văn bản sẽ bị bỏ qua khi nâng cấp.",
+  "paintings.upscale.requires_2k_for_8k": "Để nâng lên 8K, ảnh đầu vào phải có độ phân giải ít nhất 2K hoặc có cạnh dài nhất ≥ 4096 px. Hãy nâng ảnh lên 2K trước.",
   "paintings.upscale.resemblance": "Tương đồng",
   "paintings.watermark": "Thêm Watermark",
   "paintings.zhipu.custom_size_divisible": "Kích thước tùy chỉnh phải chia hết cho 16",
