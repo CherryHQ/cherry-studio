@@ -608,7 +608,6 @@
   "agent.toolPermission.error.sendFailed": "Não foi possível enviar a sua decisão. Tente novamente.",
   "agent.toolPermission.inputPreview": "Pré-visualização da entrada da ferramenta",
   "agent.toolPermission.pendingBadge": "Pendente",
-  "agent.toolPermission.policyEvidence": "Detalhes do comando detetado",
   "agent.toolPermission.reasonLabel": "Motivo da recusa (opcional)",
   "agent.toolPermission.reasonPlaceholder": "Indique ao Agente o que fazer em alternativa",
   "agent.toolPermission.risk.destructive": "Elimina ou substitui dados.",

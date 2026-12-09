@@ -608,7 +608,6 @@
   "agent.toolPermission.error.sendFailed": "Karar gönderilemedi. Lütfen tekrar deneyin.",
   "agent.toolPermission.inputPreview": "Araç girdisi önizlemesi",
   "agent.toolPermission.pendingBadge": "Beklemede",
-  "agent.toolPermission.policyEvidence": "Eşleşen komut ayrıntıları",
   "agent.toolPermission.reasonLabel": "Reddetme nedeni (isteğe bağlı)",
   "agent.toolPermission.reasonPlaceholder": "Ajana bunun yerine ne yapması gerektiğini belirtin",
   "agent.toolPermission.risk.destructive": "Verileri siler veya üzerine yazar.",

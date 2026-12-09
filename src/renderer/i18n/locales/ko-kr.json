@@ -608,7 +608,6 @@
   "agent.toolPermission.error.sendFailed": "결정을 전송하지 못했습니다. 다시 시도하세요.",
   "agent.toolPermission.inputPreview": "도구 입력 미리보기",
   "agent.toolPermission.pendingBadge": "대기 중",
-  "agent.toolPermission.policyEvidence": "일치하는 명령 상세 정보",
   "agent.toolPermission.reasonLabel": "거부 이유(선택 사항)",
   "agent.toolPermission.reasonPlaceholder": "에이전트에게 대신 할 일을 알려주세요",
   "agent.toolPermission.risk.destructive": "데이터를 삭제하거나 덮어씁니다.",

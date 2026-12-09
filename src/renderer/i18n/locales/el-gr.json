@@ -608,7 +608,6 @@
   "agent.toolPermission.error.sendFailed": "Αποτυχία αποστολής της απόφασής σας. Προσπαθήστε ξανά.",
   "agent.toolPermission.inputPreview": "Προεπισκόπηση εισόδου εργαλείου",
   "agent.toolPermission.pendingBadge": "Εκκρεμής",
-  "agent.toolPermission.policyEvidence": "Λεπτομέρειες εντολής",
   "agent.toolPermission.reasonLabel": "Λόγος απόρριψης (προαιρετικό)",
   "agent.toolPermission.reasonPlaceholder": "Πείτε στον Agent τι να κάνει αντ’ αυτού",
   "agent.toolPermission.risk.destructive": "Διαγράφει ή αντικαθιστά δεδομένα.",

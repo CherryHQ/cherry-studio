@@ -608,7 +608,6 @@
   "agent.toolPermission.error.sendFailed": "发送您的决定失败，请重试。",
   "agent.toolPermission.inputPreview": "工具输入预览",
   "agent.toolPermission.pendingBadge": "待确认",
-  "agent.toolPermission.policyEvidence": "命中命令详情",
   "agent.toolPermission.reasonLabel": "拒绝原因（可选）",
   "agent.toolPermission.reasonPlaceholder": "告诉智能体可以改用什么方案",
   "agent.toolPermission.risk.destructive": "删除或覆盖数据。",

@@ -608,7 +608,6 @@
   "agent.toolPermission.error.sendFailed": "決定の送信に失敗しました。もう一度お試しください。",
   "agent.toolPermission.inputPreview": "ツール入力プレビュー",
   "agent.toolPermission.pendingBadge": "保留中",
-  "agent.toolPermission.policyEvidence": "該当コマンドの詳細",
   "agent.toolPermission.reasonLabel": "拒否理由（任意）",
   "agent.toolPermission.reasonPlaceholder": "代わりに何をすべきか Agent に伝える",
   "agent.toolPermission.risk.destructive": "データを削除または上書きします。",
