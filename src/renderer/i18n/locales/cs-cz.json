@@ -3868,6 +3868,7 @@
   "paintings.mask.description": "Přemalujte oblasti, které chcete změnit. Nepřemalované oblasti zůstanou beze změny.",
   "paintings.mask.edit": "Upravit masku",
   "paintings.mask.eraser": "Guma",
+  "paintings.mask.svg_conflict": "Vrstvené SVG bez masky. Zvolte Automaticky.",
   "paintings.mask.title": "Editor masky",
   "paintings.mask.tool": "Nástroj masky",
   "paintings.mode.edit": "Upravit",

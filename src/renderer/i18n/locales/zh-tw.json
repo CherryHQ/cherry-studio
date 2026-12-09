@@ -3864,6 +3864,7 @@
   "paintings.mask.description": "塗抹需要修改的區域，未塗抹的區域將保持不變。",
   "paintings.mask.edit": "編輯遮罩",
   "paintings.mask.eraser": "橡皮擦",
+  "paintings.mask.svg_conflict": "分層 SVG 不支援遮罩，請改用自動。",
   "paintings.mask.title": "遮罩編輯器",
   "paintings.mask.tool": "遮罩工具",
   "paintings.mode.edit": "編輯",

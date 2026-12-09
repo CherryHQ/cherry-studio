@@ -3908,6 +3908,7 @@
   "paintings.mask.description": "Закрасьте области, которые нужно изменить. Незакрашенные области останутся без изменений.",
   "paintings.mask.edit": "Редактировать маску",
   "paintings.mask.eraser": "Ластик",
+  "paintings.mask.svg_conflict": "Многослойный SVG без маски. Выберите «Авто».",
   "paintings.mask.title": "Редактор маски",
   "paintings.mask.tool": "Инструмент маски",
   "paintings.mode.edit": "Редактирование",

@@ -1304,9 +1304,11 @@ describe('AiService', () => {
     beforeEach(() => {
       requests.length = 0
       createInternalEntry.mockClear()
-      mockApplicationGet.mockImplementation((name: string) =>
-        name === 'FileManager' ? { createInternalEntry } : undefined
-      )
+      mockApplicationGet.mockImplementation((name: string) => {
+        if (name === 'FileManager') return { createInternalEntry }
+        if (name === 'PreferenceService') return defaultServiceInstances.PreferenceService
+        return undefined
+      })
     })
 
     afterEach(() => {
@@ -1441,6 +1443,80 @@ describe('AiService', () => {
           imageConfig: { background: 'TRANSPARENT', task: 'SVG_LAYERING' }
         })
       )
+      expect(createInternalEntry.mock.calls.map(([params]) => params.data)).toEqual([
+        `data:image/svg+xml;base64,${svgBase64}`,
+        `data:image/png;base64,${pngBase64}`
+      ])
+    })
+
+    it.each(['svg', 'SVG'])('rejects a mask with %s output before sending a Google request', async (outputFormat) => {
+      const pngDataUrl = `data:image/png;base64,${pngBase64}`
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await expect
+        .soft(
+          setupImageModel('gemini-nano-banana-3').generate({
+            mode: 'edit',
+            inputImages: [pngDataUrl],
+            mask: pngDataUrl,
+            paramValues: { outputFormat }
+          })
+        )
+        .rejects.toMatchObject({
+          code: 'REMOTE_ERROR',
+          message: `${t('paintings.generate_failed')} (MASK + SVG_LAYERING)`
+        })
+
+      expect.soft(requests, JSON.stringify(requests[0]?.body)).toHaveLength(0)
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+    })
+
+    it('sends a masked edit with auto output as BASE_IMAGE and MASK reference parts', async () => {
+      const pngDataUrl = `data:image/png;base64,${pngBase64}`
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await setupImageModel('gemini-nano-banana-3').generate({
+        mode: 'edit',
+        inputImages: [pngDataUrl],
+        mask: pngDataUrl,
+        paramValues: { outputFormat: 'auto' }
+      })
+
+      expect(requests).toHaveLength(1)
+      const { contents, generationConfig } = requests[0].body
+      expect(contents[0].parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ imageMetadata: { referenceType: 'BASE_IMAGE' } }),
+          expect.objectContaining({ imageMetadata: { referenceType: 'MASK' } })
+        ])
+      )
+      expect(generationConfig.responseModalities).toEqual(['IMAGE'])
+      expect(generationConfig.imageConfig?.task).toBeUndefined()
+    })
+
+    it('sends an unmasked PNG edit with SVG output and persists both layers', async () => {
+      useGoogleResponse([
+        { text: 'layers' },
+        { inlineData: { mimeType: 'image/svg+xml', data: svgBase64 } },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 } }
+      ])
+
+      await setupImageModel('gemini-nano-banana-3').generate({
+        mode: 'edit',
+        inputImages: [`data:image/png;base64,${pngBase64}`],
+        paramValues: { outputFormat: 'svg' }
+      })
+
+      expect(requests).toHaveLength(1)
+      const { contents, generationConfig } = requests[0].body
+      expect(contents[0].parts).toEqual([
+        { text: 'a banana' },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 } }
+      ])
+      expect(generationConfig).toMatchObject({
+        responseModalities: ['TEXT', 'IMAGE'],
+        imageConfig: { task: 'SVG_LAYERING' }
+      })
       expect(createInternalEntry.mock.calls.map(([params]) => params.data)).toEqual([
         `data:image/svg+xml;base64,${svgBase64}`,
         `data:image/png;base64,${pngBase64}`
