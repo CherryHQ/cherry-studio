@@ -72,8 +72,6 @@ export class MiniAppRuntimeService extends BaseService {
   private readonly preparing = new Map<string, Promise<void>>()
   /** `webContentsId -> appId`. Membership doubles as the guest's liveness flag. */
   private readonly guestAppIds = new Map<number, string>()
-  /** AI streams this guest started, so they can be aborted when it dies. */
-  private readonly guestStreams = new Map<number, Set<string>>()
   /** `hostWebContentsId:appId` → what the pool last reported; a guest attaching later inherits it. */
   private readonly paneVisibility = new Map<string, boolean>()
   /** Per guest, the last state it was told, so a repeated report emits nothing. */
@@ -284,7 +282,6 @@ export class MiniAppRuntimeService extends BaseService {
       this.flushTimer.unref()
     }
     this.guestAppIds.set(webContentsId, appId)
-    this.guestStreams.set(webContentsId, new Set())
     // Shown unless the pool said otherwise: a guest attaches because a pane rendered it.
     const hostId = webContents.fromId(webContentsId)?.hostWebContents?.id
     this.guestVisible.set(
@@ -332,24 +329,18 @@ export class MiniAppRuntimeService extends BaseService {
   }
 
   /**
-   * Forget a guest and kill everything the host was still doing on its behalf.
+   * Forget a guest and abort everything the host was still doing on its behalf.
    *
    * Aborting is NOT a courtesy to the mini app — it is gone and will never see the
    * result. It is the host declining to keep paying a provider for output nobody
-   * will read. `isAlive()` already detached the listener; the manager only
-   * self-aborts when `backgroundMode === 'abort'`, which is a user preference, so
-   * this has to be explicit.
+   * will read. `aiCapability.forgetGuest` and `networkCapability.forgetGuest` abort
+   * and settle their own in-flight calls directly.
    */
   unregisterGuest(webContentsId: number): void {
     const appId = this.guestAppIds.get(webContentsId)
-    for (const streamId of this.guestStreams.get(webContentsId) ?? []) {
-      application.get('AiStreamManager').abort(streamId, 'miniapp-guest-destroyed')
-    }
-    this.guestStreams.delete(webContentsId)
     this.guestAppIds.delete(webContentsId)
     this.guestVisible.delete(webContentsId)
     resetHiddenBudgets(webContentsId)
-    // The abort above never reaches a dead listener, so the calls settle here or never.
     aiCapability.forgetGuest(webContentsId)
     networkCapability.forgetGuest(webContentsId)
     // The app's last instance is gone: its counts land now, not at the next minute.
@@ -361,14 +352,6 @@ export class MiniAppRuntimeService extends BaseService {
 
   isGuestAlive(webContentsId: number): boolean {
     return this.guestAppIds.has(webContentsId)
-  }
-
-  rememberStream(webContentsId: number, streamId: string): void {
-    this.guestStreams.get(webContentsId)?.add(streamId)
-  }
-
-  forgetStream(webContentsId: number, streamId: string): void {
-    this.guestStreams.get(webContentsId)?.delete(streamId)
   }
 
   // Quiescing, read-only side. The WRITER (`withAppQuiesced`) is below; these live

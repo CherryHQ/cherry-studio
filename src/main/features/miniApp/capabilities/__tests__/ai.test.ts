@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { miniAppInstallationTable, miniAppTable } from '@data/db/schemas/miniApp'
 import { modelService } from '@data/services/ModelService'
+import type { AiSingleStepStreamInput } from '@main/ai/AiService'
 import { MODEL_CAPABILITY } from '@shared/data/types/model'
 import { MINI_APP_MAX_INPUT_BYTES, MINI_APP_MAX_MESSAGES } from '@shared/types/miniAppManifest'
 
@@ -14,53 +15,82 @@ import { resetHiddenBudgets } from '../quota'
 // `getByKey` runs and `.mockReturnValue(...)` throws. `vi.mock` also hoists it.
 vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: vi.fn() } }))
 
-// `streamPrompt` is SYNCHRONOUS — the manager drives the stream by calling the
-// listener afterwards, so these tests drive it the same way.
-const streamPrompt = vi.fn()
-const abort = vi.fn()
+interface ControlledStream {
+  fullStream: AsyncIterable<{ type: string; id?: string; text?: string; error?: unknown }>
+  push: (part: { type: string; id?: string; text?: string; error?: unknown }) => void
+  finish: () => void
+}
+
+function createControlledStream(): ControlledStream {
+  const queue: Array<{ type: string; id?: string; text?: string; error?: unknown }> = []
+  let ended = false
+  let notify: (() => void) | null = null
+
+  const wake = () => {
+    const fn = notify
+    notify = null
+    fn?.()
+  }
+
+  return {
+    fullStream: {
+      async *[Symbol.asyncIterator]() {
+        while (true) {
+          if (queue.length > 0) {
+            yield queue.shift()!
+            continue
+          }
+          if (ended) return
+          await new Promise<void>((resolve) => {
+            notify = resolve
+          })
+        }
+      }
+    },
+    push(part) {
+      queue.push(part)
+      wake()
+    },
+    finish() {
+      ended = true
+      wake()
+    }
+  }
+}
+
+const streams: ControlledStream[] = []
+const streamSingleStep = vi.fn<
+  (input: AiSingleStepStreamInput) => Promise<{ fullStream: ControlledStream['fullStream'] }>
+>(() => {
+  const controlled = createControlledStream()
+  streams.push(controlled)
+  return Promise.resolve({ fullStream: controlled.fullStream })
+})
 // Indexed, NOT "the most recent call": with several in flight, driving the last one N
-// times resolves one listener N times and hangs the rest.
-const callAt = (i = -1) => streamPrompt.mock.calls.at(i)![0]
+// times resolves one stream N times and hangs the rest.
+const callAt = (i = -1) => streamSingleStep.mock.calls.at(i)![0]
+const streamAt = (i = -1) => streams.at(i)!
 const drive = {
-  chunk: (text: string, i?: number) => callAt(i).listener.onChunk({ type: 'text-delta', delta: text }),
-  other: (type: string, i?: number) => callAt(i).listener.onChunk({ type }),
-  done: (i?: number) => callAt(i).listener.onDone({ status: 'success' }),
-  // A plain `SerializedError`, which is what the manager actually delivers — never an
-  // `Error`. Typing this parameter as `Error` is what kept the mapping bug invisible.
-  error: (error: { name: string; message: string; stack: null }, i?: number) =>
-    callAt(i).listener.onError({ status: 'error', error })
+  chunk: (text: string, i?: number) => streamAt(i).push({ type: 'text-delta', id: 't0', text }),
+  other: (type: string, i?: number) => streamAt(i).push({ type }),
+  done: (i?: number) => streamAt(i).finish(),
+  error: (error: unknown, i?: number) => streamAt(i).push({ type: 'error', error })
 }
 
 const lastCall = () => callAt()
 
-// What the REAL manager does that `drive` does not: a listener whose `isAlive()` is false
-// is dropped BEFORE dispatch (`AiStreamManager.dispatchToListeners`), terminal events included.
-const managerLike = {
-  paused: (i?: number) => {
-    const listener = callAt(i).listener
-    if (listener.isAlive()) listener.onPaused({ status: 'paused' })
-  }
-}
-
 const guests = new Set<number>([7])
 /** Guests are visible unless a test says otherwise — the pool mounts a pane to show it. */
 const visibility = { visible: new Map<number, boolean>() }
-const streamsOfGuest = new Map<number, string[]>()
 import { mockMiniAppApplication } from '../../__tests__/applicationMock'
 
 vi.mock('@application', () =>
   mockMiniAppApplication({
-    AiStreamManager: { streamPrompt, abort },
+    AiService: { streamSingleStep },
     MiniAppRuntimeService: {
       displayNameOf: (id: string) => id,
       isGuestAlive: (id: number) => guests.has(id),
-      isGuestVisible: (id: number) => visibility.visible.get(id) ?? true,
-      rememberStream: (id: number, s: string) => streamsOfGuest.set(id, [...(streamsOfGuest.get(id) ?? []), s]),
-      forgetStream: (id: number, s: string) =>
-        streamsOfGuest.set(
-          id,
-          (streamsOfGuest.get(id) ?? []).filter((x) => x !== s)
-        )
+      isGuestVisible: (id: number) => visibility.visible.get(id) ?? true
     }
   })
 )
@@ -130,8 +160,12 @@ beforeEach(() => {
   // Module singletons: without this a budget case leaves its spend for whatever runs next.
   resetHiddenBudgets(GUEST)
   visibility.visible.clear()
-  streamPrompt.mockReset()
-  abort.mockReset()
+  streams.length = 0
+  streamSingleStep.mockReset().mockImplementation(() => {
+    const controlled = createControlledStream()
+    streams.push(controlled)
+    return Promise.resolve({ fullStream: controlled.fullStream })
+  })
   // REAL members of `MODEL_CAPABILITY`, not invented ones: `capabilities` is a zod
   // enum, so a made-up string describes a model the app can never be given.
   vi.mocked(modelService.getByKey).mockReturnValue({
@@ -143,7 +177,6 @@ beforeEach(() => {
   } as never)
   guests.clear()
   guests.add(GUEST)
-  streamsOfGuest.clear()
   insertApp(A)
   insertApp('com.example.b')
   vi.useFakeTimers()
@@ -181,18 +214,20 @@ describe('cherry.ai.chat — input contract', () => {
     await expect(call).resolves.toEqual({ ok: true })
   })
 
-  it('releases the slot when streamPrompt itself throws', async () => {
-    // `streamPrompt` can throw AFTER `admit()`, so the try/catch is the only thing
-    // returning the slot. Delete it and this fails while the case above stays green.
-    streamPrompt.mockImplementation(() => {
+  it('releases the slot when streamSingleStep throws', async () => {
+    // `streamSingleStep` can reject AFTER `admit()`, so settling in `catch` is the only
+    // thing returning the slot.
+    streamSingleStep.mockImplementation(() => {
       throw new Error('provider not found')
     })
     for (let i = 0; i < MINI_APP_MAX_CONCURRENT_CALLS + 1; i++) {
-      await expect(chat()).rejects.toThrow(/provider not found/)
+      await expect(chat()).rejects.toBeInstanceOf(MiniAppUnavailableError)
     }
-    // `mockReset`, not `mockClear`: only reset drops the implementation, and this file
-    // sets neither `clearMocks` nor `restoreMocks`.
-    streamPrompt.mockReset()
+    streamSingleStep.mockReset().mockImplementation(() => {
+      const controlled = createControlledStream()
+      streams.push(controlled)
+      return Promise.resolve({ fullStream: controlled.fullStream })
+    })
 
     const call = chat()
     drive.done()
@@ -206,7 +241,8 @@ describe('cherry.ai.chat — input contract', () => {
     // The first call is still cancellable — overwriting the map is precisely what
     // would have lost it, on the one capability that spends the user's money.
     await aiCapability.cancel(A, { callId: 'c1' }, GUEST)
-    expect(abort).toHaveBeenCalledWith(lastCall().streamId, 'mini-app-cancelled')
+    expect(lastCall().signal?.aborted).toBe(true)
+    expect(lastCall().signal?.reason).toBe('mini-app-cancelled')
     drive.done()
     await first
 
@@ -217,12 +253,13 @@ describe('cherry.ai.chat — input contract', () => {
   })
 
   it('stops a call the guest asked to cancel', async () => {
-    // Without the id → stream map, `cancel` has nothing to name and the call runs to
+    // Without the id → controller map, `cancel` has nothing to abort and the call runs to
     // completion on the user's money.
     const call = chat(A, HI, () => {}, GUEST, 'c1')
     await aiCapability.cancel(A, { callId: 'c1' }, GUEST)
 
-    expect(abort).toHaveBeenCalledWith(lastCall().streamId, 'mini-app-cancelled')
+    expect(lastCall().signal?.aborted).toBe(true)
+    expect(lastCall().signal?.reason).toBe('mini-app-cancelled')
     drive.done()
     await call
   })
@@ -233,7 +270,7 @@ describe('cherry.ai.chat — input contract', () => {
     const call = chat(A, HI, () => {}, GUEST, 'c1')
     await aiCapability.cancel(A, { callId: 'c1' }, GUEST + 1)
 
-    expect(abort).not.toHaveBeenCalled()
+    expect(lastCall().signal?.aborted).toBe(false)
     drive.done()
     await call
   })
@@ -246,7 +283,7 @@ describe('cherry.ai.chat — input contract', () => {
     await call
 
     await expect(aiCapability.cancel(A, { callId: 'c1' }, GUEST)).resolves.toEqual({ ok: true })
-    expect(abort).not.toHaveBeenCalled()
+    expect(lastCall().signal?.aborted).toBe(false)
   })
 
   it('rejects a caller-supplied model', async () => {
@@ -330,12 +367,9 @@ describe('cherry.ai.chat — streaming', () => {
   })
 
   it('surfaces an aborted stream as Cancelled, not the frozen Internal', async () => {
-    // `capabilities.md` promises `Cancelled` "when the abort surfaces as an error". The
-    // manager reports a PLAIN `SerializedError` and every `publicErrorOf` branch tests
-    // `instanceof`, so without rehydration this — and every other upstream failure with
-    // it — reached the guest as `{ name: 'Internal', message: 'Internal error' }`.
+    // `capabilities.md` promises `Cancelled` "when the abort surfaces as an error".
     const call = chat()
-    drive.error({ name: 'AbortError', message: 'aborted', stack: null })
+    drive.error({ name: 'AbortError', message: 'aborted' })
 
     expect(publicErrorOf(await call.catch((e: unknown) => e))).toEqual({ name: 'Cancelled', message: 'Cancelled' })
   })
@@ -343,7 +377,6 @@ describe('cherry.ai.chat — streaming', () => {
   it('sets no output cap — the model limit is the ceiling', async () => {
     const call = chat()
     expect(lastCall().callOverrides).toBeUndefined()
-    expect(lastCall().contextOwner).toBe('caller')
     drive.done()
     await call
   })
@@ -385,11 +418,11 @@ describe('cherry.ai.chat — concurrency and liveness', () => {
     // would then wedge the app out of AI for the rest of the session.
     for (let i = 0; i < MINI_APP_MAX_CONCURRENT_CALLS; i++) {
       const call = chat()
-      drive.error({ name: 'Error', message: 'nope', stack: null })
+      drive.error(new Error('nope'))
       await expect(call).rejects.toThrow()
     }
     const call = chat()
-    expect(streamPrompt).toHaveBeenCalledTimes(MINI_APP_MAX_CONCURRENT_CALLS + 1)
+    expect(streamSingleStep).toHaveBeenCalledTimes(MINI_APP_MAX_CONCURRENT_CALLS + 1)
     drive.done()
     await call
   })
@@ -409,57 +442,44 @@ describe('cherry.ai.chat — concurrency and liveness', () => {
     await expect(oneCall()).resolves.toBeUndefined()
   })
 
-  it('ties the stream to the guest, so a dead guest stops receiving', async () => {
+  it('ties the stream to the guest, so a dead guest stops receiving and aborts', async () => {
     // The principle (design §2.1): in-flight work dies with the app, and nothing
-    // notifies it. `isAlive` is how the stream manager learns that. This drives
-    // `onDone` by hand; what happens when NO callback arrives is the case below.
-    const call = chat()
-    expect(lastCall().listener.isAlive()).toBe(true)
+    // notifies it.
+    const chunks: string[] = []
+    const call = chat(A, HI, (c) => chunks.push(c))
+    drive.chunk('ok')
+    await new Promise<void>((resolve) => queueMicrotask(resolve))
+    await new Promise<void>((resolve) => queueMicrotask(resolve))
 
     guests.delete(GUEST)
-    expect(lastCall().listener.isAlive()).toBe(false)
+    drive.chunk('after')
+    await expect(call).resolves.toEqual({ ok: true })
 
-    drive.done()
-    await call
+    expect(chunks).toEqual(['ok'])
+    expect(lastCall().signal?.aborted).toBe(true)
   })
 
-  it('settles the calls of a guest that died mid-stream, so its slots come back', async () => {
-    // Negative control for the case above: the real manager never calls a dead listener
-    // back, so only the runtime's guest hook (`forgetGuest`) can release the slot. Two
-    // deaths would otherwise wedge the app out of AI for the rest of the session.
-    const dieMidStream = (guest: number, i: number) => {
-      guests.delete(guest)
-      aiCapability.forgetGuest(guest)
-      managerLike.paused(i)
-    }
+  it('aborts and settles the calls of a guest that died mid-stream, so its slots come back', async () => {
     guests.add(GUEST + 1)
     const dead = [chat(A, HI, () => {}, GUEST, 'c1'), chat(A, HI, () => {}, GUEST + 1)]
-    dieMidStream(GUEST, 0)
-    dieMidStream(GUEST + 1, 1)
+    const signals = [callAt(0).signal, callAt(1).signal]
+    guests.delete(GUEST)
+    aiCapability.forgetGuest(GUEST)
+    guests.delete(GUEST + 1)
+    aiCapability.forgetGuest(GUEST + 1)
 
     await expect(Promise.all(dead)).resolves.toEqual([{ ok: true }, { ok: true }])
-    expect(streamsOfGuest.get(GUEST)).toHaveLength(0)
-    expect(streamsOfGuest.get(GUEST + 1)).toHaveLength(0)
-    // The label is freed too — a cancel for it names nothing.
-    await aiCapability.cancel(A, { callId: 'c1' }, GUEST)
-    expect(abort).not.toHaveBeenCalled()
+    expect(signals[0]?.aborted).toBe(true)
+    expect(signals[1]?.aborted).toBe(true)
+
+    // The label is freed too — a cancel for it is a no-op.
+    await expect(aiCapability.cancel(A, { callId: 'c1' }, GUEST)).resolves.toEqual({ ok: true })
 
     guests.add(GUEST + 2)
     const next = chat(A, HI, () => {}, GUEST + 2)
-    expect(streamPrompt).toHaveBeenCalledTimes(MINI_APP_MAX_CONCURRENT_CALLS + 1)
+    expect(streamSingleStep).toHaveBeenCalledTimes(MINI_APP_MAX_CONCURRENT_CALLS + 1)
     drive.done()
     await expect(next).resolves.toEqual({ ok: true })
-  })
-
-  it('registers the stream so the runtime can abort it when the guest dies', async () => {
-    // `isAlive` alone is not enough: the manager self-aborts a listener-less stream
-    // only when `backgroundMode === 'abort'`, which is a user preference.
-    const call = chat()
-    expect(streamsOfGuest.get(GUEST)).toHaveLength(1)
-
-    drive.done()
-    await call
-    expect(streamsOfGuest.get(GUEST)).toHaveLength(0)
   })
 })
 
@@ -480,7 +500,7 @@ describe('cherry.ai.chat — reasoning', () => {
 
   it('rejects a value that is neither on nor off', async () => {
     await expect(chat(A, { ...HI, reasoning: 'low' })).rejects.toThrow()
-    expect(streamPrompt).not.toHaveBeenCalled()
+    expect(streamSingleStep).not.toHaveBeenCalled()
   })
 })
 
@@ -534,7 +554,7 @@ describe('cherry.ai.chat — model slots', () => {
 
   it('rejects a slot it does not know rather than silently using the default', async () => {
     await expect(chat(A, { ...HI, model: 'cheap' })).rejects.toThrow()
-    expect(streamPrompt).not.toHaveBeenCalled()
+    expect(streamSingleStep).not.toHaveBeenCalled()
   })
 
   it('describes the quick slot when `getCapabilities` asks for it', async () => {

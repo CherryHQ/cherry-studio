@@ -4,15 +4,58 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
-// `application.get('PreferenceService')` is mocked globally via
-// tests/main.setup.ts. We only need to override `AiStreamManager` so we can
-// assert on the streamPrompt call.
-const streamPromptMock = vi.fn(() => ({ mode: 'started' as const, activeExecutions: [] }))
+interface ControlledTranslateStream {
+  fullStream: AsyncIterable<{ type: string; id?: string; text?: string; error?: unknown }>
+  push: (part: { type: string; id?: string; text?: string; error?: unknown }) => void
+  finish: () => void
+}
+
+function createControlledTranslateStream(): ControlledTranslateStream {
+  const queue: Array<{ type: string; id?: string; text?: string; error?: unknown }> = []
+  let ended = false
+  let notify: (() => void) | null = null
+  const wake = () => {
+    const fn = notify
+    notify = null
+    fn?.()
+  }
+  return {
+    fullStream: {
+      async *[Symbol.asyncIterator]() {
+        while (true) {
+          if (queue.length > 0) {
+            yield queue.shift()!
+            continue
+          }
+          if (ended) return
+          await new Promise<void>((resolve) => {
+            notify = resolve
+          })
+        }
+      }
+    },
+    push(part) {
+      queue.push(part)
+      wake()
+    },
+    finish() {
+      ended = true
+      wake()
+    }
+  }
+}
+
+const translateStreams: ControlledTranslateStream[] = []
+const streamSingleStepMock = vi.fn(() => {
+  const controlled = createControlledTranslateStream()
+  translateStreams.push(controlled)
+  return Promise.resolve({ fullStream: controlled.fullStream })
+})
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
-    AiStreamManager: { streamPrompt: streamPromptMock }
+    AiService: { streamSingleStep: streamSingleStepMock }
   } as never)
 })
 
@@ -31,16 +74,35 @@ vi.mock('@main/data/services/TranslateLanguageService', () => ({
   translateLanguageService: { getByLangCode: getByLangCodeMock }
 }))
 
+interface MockWebContentsListener {
+  id: string
+  sender: unknown
+  streamId: string
+  onChunk: ReturnType<typeof vi.fn>
+  onDone: ReturnType<typeof vi.fn>
+  onPaused: ReturnType<typeof vi.fn>
+  onError: ReturnType<typeof vi.fn>
+  isAlive: ReturnType<typeof vi.fn>
+}
+
+const listeners: MockWebContentsListener[] = []
+
 // `WebContentsListener` writes to `event.sender.send(...)` — stub it so the
 // test doesn't need a real WebContents.
 vi.mock('../../../ai/streamManager/listeners/WebContentsListener', () => ({
   WebContentsListener: vi.fn().mockImplementation(function WebContentsListenerMock(sender: unknown, streamId: string) {
-    return {
+    const listener: MockWebContentsListener = {
       id: `wc:test:${streamId}`,
       sender,
       streamId,
-      onError: vi.fn()
+      onChunk: vi.fn(),
+      onDone: vi.fn(),
+      onPaused: vi.fn(),
+      onError: vi.fn(),
+      isAlive: vi.fn(() => true)
     }
+    listeners.push(listener)
+    return listener
   })
 }))
 
@@ -62,8 +124,13 @@ beforeEach(() => {
   getByKeyMock.mockReset()
   getByProviderIdMock.mockReset().mockImplementation((providerId: string) => ({ id: providerId }))
   getByLangCodeMock.mockReset()
-  streamPromptMock.mockReset()
-  streamPromptMock.mockReturnValue({ mode: 'started' as const, activeExecutions: [] })
+  translateStreams.length = 0
+  listeners.length = 0
+  streamSingleStepMock.mockReset().mockImplementation(() => {
+    const controlled = createControlledTranslateStream()
+    translateStreams.push(controlled)
+    return Promise.resolve({ fullStream: controlled.fullStream })
+  })
 })
 
 describe('translateService.resolveTranslatePayload', () => {
@@ -160,7 +227,7 @@ describe('translateService.open', () => {
     })
   })
 
-  it('uses the renderer-supplied streamId, resolves the DTO, and dispatches via streamManager.streamPrompt', async () => {
+  it('uses the renderer-supplied streamId, resolves the DTO, and dispatches via AiService.streamSingleStep', async () => {
     const streamId = 'translate:caller-supplied-id'
     const result = translateService.open(fakeSender, {
       streamId,
@@ -170,30 +237,101 @@ describe('translateService.open', () => {
 
     expect(getByLangCodeMock).toHaveBeenCalledWith('en-us')
     expect(result.streamId).toBe(streamId)
-    expect(streamPromptMock).toHaveBeenCalledTimes(1)
+    expect(streamSingleStepMock).toHaveBeenCalledTimes(1)
     const arg = (
-      streamPromptMock.mock.calls as unknown as Array<
+      streamSingleStepMock.mock.calls as unknown as Array<
         [
           {
-            streamId: string
+            conversation: { id: string; topicId: string }
             uniqueModelId: string
-            prompt: string
+            utilityTask?: boolean
+            messages: Array<{ role: string; content: string }>
             reasoningEffort?: string
             callOverrides?: Record<string, unknown>
-            utilityTask?: boolean
-            listener: { id: string } | Array<{ id: string }>
+            signal: AbortSignal
           }
         ]
       >
     )[0][0]
-    expect(arg.streamId).toBe(streamId)
+    expect(arg.conversation).toEqual({ id: streamId, topicId: streamId })
     expect(arg.uniqueModelId).toBe('openai::gpt-4o')
-    expect(arg.prompt).toBe('Translate to English: hello')
+    expect(arg.messages).toEqual([{ role: 'user', content: 'Translate to English: hello' }])
     // The whole feature hangs off this one argument: drop it and every other
     // assertion in this file still passes while nothing reaches the model.
     expect(arg.callOverrides).toEqual({ temperature: 0.3 })
     // Translation must keep working for a signed-out user on the built-in free model.
     expect(arg.utilityTask).toBe(true)
+    expect(arg.signal).toBeInstanceOf(AbortSignal)
+
+    translateStreams[0].push({ type: 'text-delta', id: 't1', text: '你好' })
+    translateStreams[0].finish()
+    await vi.waitFor(() => {
+      expect(listeners[0].onDone).toHaveBeenCalledTimes(1)
+    })
+    expect(listeners[0].onChunk).toHaveBeenCalledWith({ type: 'text-delta', id: 't1', delta: '你好' }, 'openai::gpt-4o')
+    expect(listeners[0].onDone).toHaveBeenCalledWith({
+      status: 'success',
+      modelId: 'openai::gpt-4o',
+      isTopicDone: true
+    })
+    expect(translateService.abort(streamId)).toBe(false)
+  })
+
+  it('aborts an active stream and stops pumping once the sender dies', async () => {
+    const streamId = 'translate:abort-id'
+    translateService.open(fakeSender, {
+      streamId,
+      text: 'hello',
+      targetLangCode: 'en-us'
+    })
+    const [{ signal }] = streamSingleStepMock.mock.calls[0] as unknown as [{ signal: AbortSignal }]
+
+    expect(translateService.abort(streamId)).toBe(true)
+    expect(signal.aborted).toBe(true)
+    expect(signal.reason).toBe('user-requested')
+    expect(translateService.abort(streamId)).toBe(false)
+
+    translateStreams[0].finish()
+    await vi.waitFor(() => {
+      expect(listeners[0].onPaused).toHaveBeenCalledTimes(1)
+    })
+
+    const deadStreamId = 'translate:dead-sender'
+    translateService.open(fakeSender, {
+      streamId: deadStreamId,
+      text: 'hello',
+      targetLangCode: 'en-us'
+    })
+    listeners[1].isAlive.mockReturnValue(false)
+    translateStreams[1].push({ type: 'text-delta', id: 't1', text: 'late' })
+    const [{ signal: deadSignal }] = streamSingleStepMock.mock.calls[1] as unknown as [{ signal: AbortSignal }]
+    await vi.waitFor(() => {
+      expect(deadSignal.aborted).toBe(true)
+    })
+    expect(deadSignal.reason).toBe('translate-sender-destroyed')
+    expect(listeners[1].onChunk).not.toHaveBeenCalled()
+  })
+
+  it('forwards stream errors to WebContentsListener.onError', async () => {
+    const streamId = 'translate:error-id'
+    translateService.open(fakeSender, {
+      streamId,
+      text: 'hello',
+      targetLangCode: 'en-us'
+    })
+    translateStreams[0].push({ type: 'error', error: new Error('upstream boom') })
+
+    await vi.waitFor(() => {
+      expect(listeners[0].onError).toHaveBeenCalledTimes(1)
+    })
+    expect(listeners[0].onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'error',
+        modelId: 'openai::gpt-4o',
+        isTopicDone: true,
+        error: expect.objectContaining({ message: 'upstream boom' })
+      })
+    )
   })
 
   it('rejects a streamId that does not carry the translate prefix', async () => {
@@ -205,10 +343,10 @@ describe('translateService.open', () => {
       })
     ).toThrow(/translate:/)
     expect(getByLangCodeMock).not.toHaveBeenCalled()
-    expect(streamPromptMock).not.toHaveBeenCalled()
+    expect(streamSingleStepMock).not.toHaveBeenCalled()
   })
 
-  it('throws for an invalid lang code without touching the DTO service or stream manager', async () => {
+  it('throws for an invalid lang code without touching the DTO service or AiService', async () => {
     expect(() =>
       translateService.open(fakeSender, {
         streamId: 'translate:abc',
@@ -217,7 +355,7 @@ describe('translateService.open', () => {
       })
     ).toThrow('Invalid target language: not-a-real-code')
     expect(getByLangCodeMock).not.toHaveBeenCalled()
-    expect(streamPromptMock).not.toHaveBeenCalled()
+    expect(streamSingleStepMock).not.toHaveBeenCalled()
   })
 
   it('throws for the "unknown" sentinel', async () => {

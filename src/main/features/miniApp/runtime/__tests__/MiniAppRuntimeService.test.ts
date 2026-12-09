@@ -49,9 +49,6 @@ vi.mock('../network', () => ({
   installNetworkPolicy: vi.fn(() => new Promise<void>((r) => setImmediate(r)))
 }))
 
-// `unregisterGuest` aborts the guest's AI streams — the mock must be the one the
-// service actually reaches, or the abort assertions measure nothing.
-const abort = vi.hoisted(() => vi.fn())
 import { mockMiniAppApplication } from '../../__tests__/applicationMock'
 
 vi.mock('../../activityLog', () => ({
@@ -63,11 +60,7 @@ vi.mock('../../activityLog', () => ({
     forget: vi.fn(async () => {})
   }
 }))
-vi.mock('@application', () =>
-  mockMiniAppApplication({
-    AiStreamManager: { abort }
-  })
-)
+vi.mock('@application', () => mockMiniAppApplication({}))
 
 const { MiniAppRuntimeService } = await import('../MiniAppRuntimeService')
 // After the mock: a static import would evaluate the hoisted factory before `mockMiniAppApplication` exists.
@@ -81,7 +74,6 @@ beforeEach(() => {
   BaseService.resetInstances()
   sessions.clear()
   handle.mockClear()
-  abort.mockClear()
 })
 
 describe('MiniAppRuntimeService', () => {
@@ -205,23 +197,8 @@ describe('MiniAppRuntimeService', () => {
     expect(svc.guestsOf('com.example.a').sort()).toEqual([1, 2])
   })
 
-  it("aborts the guest's AI streams when it is unregistered", () => {
-    // The bug this guards: forgetting the guest but leaving its stream running — the
-    // host keeps paying for output nobody reads. Guests die without notice.
-    const svc = new MiniAppRuntimeService()
-    svc.registerGuest('com.example.a', 42)
-    svc.rememberStream(42, 's1')
-    svc.rememberStream(42, 's2')
-
-    svc.unregisterGuest(42)
-
-    expect(abort).toHaveBeenCalledWith('s1', expect.any(String))
-    expect(abort).toHaveBeenCalledWith('s2', expect.any(String))
-  })
-
-  it("settles the guest's in-flight AI calls when it is unregistered", () => {
-    // The abort above never reaches a dead listener (the manager drops it first), so
-    // the slots those calls hold come back only through this hook — see `ai.test.ts`.
+  it("aborts and settles the guest's in-flight AI calls when it is unregistered", () => {
+    // `aiCapability.forgetGuest` aborts the guest's AbortControllers and settles slots.
     const forgetGuest = vi.spyOn(aiCapability, 'forgetGuest')
     const svc = new MiniAppRuntimeService()
     svc.registerGuest('com.example.a', 42)
@@ -242,17 +219,6 @@ describe('MiniAppRuntimeService', () => {
 
     expect(forgetGuest).toHaveBeenCalledWith(42)
     forgetGuest.mockRestore()
-  })
-
-  it('does not abort a stream that already finished', () => {
-    const svc = new MiniAppRuntimeService()
-    svc.registerGuest('com.example.a', 42)
-    svc.rememberStream(42, 's1')
-    svc.forgetStream(42, 's1')
-
-    svc.unregisterGuest(42)
-
-    expect(abort).not.toHaveBeenCalled()
   })
 
   it('reports guest liveness for the stream listener', () => {

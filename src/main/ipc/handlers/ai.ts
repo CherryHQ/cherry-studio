@@ -26,6 +26,7 @@ import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/strea
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/codeCli'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
+import { translateService } from '@main/services/translate/translateService'
 import { PathStaleVersionError } from '@main/utils/file'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -254,6 +255,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     return exposeAiStreamAdmission(() => application.get('AiStreamManager').dispatchCommand(dispatchRequest))
   },
   'ai.stream.abort': async ({ topicId }) => {
+    if (translateService.abort(topicId)) return
     await application.get('AiStreamManager').abortAndDrain(topicId, 'user-requested')
   },
 

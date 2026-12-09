@@ -15,9 +15,7 @@ import { application } from '@application'
 import { miniAppInstallationTable } from '@data/db/schemas/miniApp'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
-import type { CherryUIMessage } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
-import type { SerializedError } from '@shared/types/error'
 import { MINI_APP_MAX_INPUT_BYTES, MINI_APP_MAX_MESSAGES } from '@shared/types/miniAppManifest'
 import { isReasoningModel } from '@shared/utils/model'
 
@@ -81,15 +79,15 @@ const ChatParams = z
  */
 const inflight = new Map<string, number>()
 const burst = new Map<string, { start: number; calls: number }>()
-/** `${guestId}:${callId}` → streamId, for `ai.cancel`. Emptied by `settle`. */
-const cancellable = new Map<string, string>()
-/** streamId → how to settle it without the manager, for `forgetGuest`. Emptied by `settle`. */
-const abandonable = new Map<string, { guestId: number; abandon: () => void }>()
+/** `${guestId}:${callId}` → AbortController, for `ai.cancel`. Emptied by `settle`. */
+const cancellable = new Map<string, AbortController>()
+/** streamId → active call handle, for `forgetGuest`. Emptied by `settle`. */
+const activeCalls = new Map<string, { guestId: number; controller: AbortController; abandon: () => void }>()
 let streamSeq = 0
 
 /** Test seam only. */
 export function resetBurstForTest(): void {
-  abandonable.clear()
+  activeCalls.clear()
   cancellable.clear()
   inflight.clear()
   burst.clear()
@@ -127,15 +125,6 @@ function admit(appId: string): () => void {
 }
 
 /**
- * A mini app sends `{ role, content }`; `streamPrompt` wants AI-SDK `UIMessage`s.
- * Text-only on purpose — the bridge has no way to hand over an attachment, and a part
- * type the app cannot produce is a shape nobody can test.
- */
-function toCherryUIMessage(m: { role: 'user' | 'assistant' | 'system'; content: string }, i: number): CherryUIMessage {
-  return { id: `miniapp-${i}`, role: m.role, parts: [{ type: 'text', text: m.content }] }
-}
-
-/**
  * The app's own slot first, then the global slot of the same name; `quick` ends on
  * the default model the way Cherry's own quick model does (`useDefaultModel`). Throws
  * `Unavailable` when nothing is set — NOT the default `Internal`, whose message is
@@ -166,30 +155,38 @@ function resolveModelFor(appId: string, slot: ModelSlot): UniqueModelId {
 }
 
 /**
- * The stream manager reports failures as `SerializedError` — a plain `{ name, message,
- * stack }`, never an `Error` — while every branch of `publicErrorOf` tests `instanceof`.
- * Rejecting with it verbatim therefore hands the guest the frozen `Internal` for EVERY
- * upstream failure, the `Cancelled` that `capabilities.md` promises for an abort included,
- * and logs each one as an unexpected internal failure. Rehydrated here, at the boundary
- * the serialization happens on, so `publicErrorOf` keeps taking exactly one shape.
+ * Normalizes upstream/stream failures at the mini-app boundary before `publicErrorOf`
+ * inspects `instanceof` and `error.name`.
  *
- * Everything that is not an abort is the model host failing, which `capabilities.md` lists
- * under `Unavailable` — "a remote request timed out or failed" — not under `Internal`,
- * whose row reads "anything else". Getting that wrong told the app a provider hiccup was a
- * bug in Cherry, and warn-logged each one as an unexpected internal failure.
- *
- * The upstream MESSAGE is dropped rather than forwarded. A provider's error body names the
- * model, the endpoint and sometimes the account, and this module withholds all of that on
- * purpose — see `getCapabilities`, which exists so an app can degrade without ever learning
- * which model it is on. The name travels as `cause`, which only the user's own log reads.
+ * Everything that is not an abort is the model host failing (`Unavailable`, not
+ * `Internal`), with the upstream message withheld so the guest never learns the model,
+ * endpoint, or account. The error name travels on `cause` for the user's own logs.
  */
-function rehydrate(error: SerializedError): Error {
-  if (error.name === 'AbortError') {
-    const aborted = new Error(error.message ?? 'The model stream failed')
-    aborted.name = 'AbortError'
-    return aborted
+function toGuestError(error: unknown, aborted = false): Error {
+  if (aborted) {
+    const cancelled = new Error('The model stream was cancelled')
+    cancelled.name = 'AbortError'
+    return cancelled
   }
-  return new MiniAppUnavailableError('The model could not complete the request', { cause: error.name })
+  if (error instanceof MiniAppUnavailableError) return error
+  const name =
+    error instanceof Error
+      ? error.name
+      : typeof error === 'object' && error !== null && 'name' in error && typeof error.name === 'string'
+        ? error.name
+        : 'Error'
+  if (name === 'AbortError') {
+    const message =
+      error instanceof Error
+        ? error.message
+        : typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string'
+          ? error.message
+          : 'The model stream failed'
+    const abortedError = new Error(message || 'The model stream failed')
+    abortedError.name = 'AbortError'
+    return abortedError
+  }
+  return new MiniAppUnavailableError('The model could not complete the request', { cause: name })
 }
 
 export const aiCapability = {
@@ -212,7 +209,6 @@ export const aiCapability = {
     // EVERYTHING failable runs BEFORE the slot is taken: only `settle()` decrements
     // `inflight`, so a throw in between leaks a slot for the life of the process.
     const uniqueModelId = resolveModelFor(appId, parsed.model ?? 'default')
-    const messages = parsed.messages.map(toCherryUIMessage)
 
     // BEFORE `admit`, which is where the slot becomes the caller's to release: a throw
     // after it leaks one for the life of the process. Read from the host's own visibility
@@ -221,58 +217,72 @@ export const aiCapability = {
 
     const release = admit(appId)
     const streamId = `miniapp:${appId}:${++streamSeq}`
+    const controller = new AbortController()
     const runtime = application.get('MiniAppRuntimeService')
 
     return new Promise((resolve, reject) => {
+      let settled = false
       const settle = (fn: () => void) => {
+        if (settled) return
+        settled = true
         release()
-        runtime.forgetStream(guestId, streamId)
-        abandonable.delete(streamId)
+        activeCalls.delete(streamId)
         if (callId) cancellable.delete(`${guestId}:${callId}`)
         fn()
       }
 
-      try {
-        application.get('AiStreamManager').streamPrompt({
-          streamId,
-          uniqueModelId,
-          messages,
-          // Assistant-less caller — the same shape the API gateway uses. Without
-          // `contextOwner: 'caller'` Cherry would reshape a history this app owns.
-          contextOwner: 'caller',
-          // No retry, no fallback: a cross-model fallback resolves its model WITHOUT the
-          // usage plugin (`buildFallbackModels.ts:158`) — real money, and no ledger row.
-          maxRetries: 0,
-          // `off` asks for no thinking where the wire profile can switch it off; `on`
-          // sends nothing and leaves the model to its own default.
-          ...(parsed.reasoning === 'off' ? { reasoningEffort: 'none' as const } : {}),
-          // Attribution for the shared usage ledger. Without it the row lands
-          // anonymous and Settings > Usage cannot tell which app spent the money.
-          source: { type: 'mini-app', id: appId, name: runtime.displayNameOf(appId), icon: null },
-          listener: {
-            id: streamId,
-            onChunk: (chunk) => {
-              if (chunk.type === 'text-delta') emit(chunk.delta || '')
-            },
-            onDone: () => settle(() => resolve({ ok: true })),
-            onError: (r) => settle(() => reject(rehydrate(r.error))),
-            onPaused: () => settle(() => resolve({ ok: true })),
-            // The guest's liveness IS this stream's reason to exist: false detaches the
-            // listener, and the manager aborts once the last one goes.
-            isAlive: () => runtime.isGuestAlive(guestId)
-          }
-        })
+      activeCalls.set(streamId, {
+        guestId,
+        controller,
+        abandon: () => settle(() => resolve({ ok: true }))
+      })
+      // Keyed by GUEST too, so one app's tab cannot cancel another tab's call by
+      // guessing a label. Dropped in `settle`, which every exit path goes through.
+      if (callId) cancellable.set(`${guestId}:${callId}`, controller)
 
-        runtime.rememberStream(guestId, streamId)
-        abandonable.set(streamId, { guestId, abandon: () => settle(() => resolve({ ok: true })) })
-        // Keyed by GUEST too, so one app's tab cannot cancel another tab's call by
-        // guessing a label. Dropped in `settle`, which every exit path goes through.
-        if (callId) cancellable.set(`${guestId}:${callId}`, streamId)
-      } catch (e) {
-        // `streamPrompt` can also fail synchronously; rejecting without `settle()`
-        // leaks the slot the same way. That is what the `try` is for.
-        settle(() => reject(e))
-      }
+      void (async () => {
+        try {
+          const { fullStream } = await application.get('AiService').streamSingleStep({
+            conversation: { id: streamId, topicId: streamId },
+            uniqueModelId,
+            messages: parsed.messages,
+            // No retry, no fallback: a cross-model fallback resolves its model WITHOUT the
+            // usage plugin (`buildFallbackModels.ts:158`) — real money, and no ledger row.
+            maxRetries: 0,
+            // `off` asks for no thinking where the wire profile can switch it off; `on`
+            // sends nothing and leaves the model to its own default.
+            ...(parsed.reasoning === 'off' ? { reasoningEffort: 'none' as const } : {}),
+            // Attribution for the shared usage ledger. Without it the row lands
+            // anonymous and Settings > Usage cannot tell which app spent the money.
+            source: { type: 'mini-app', id: appId, name: runtime.displayNameOf(appId), icon: null },
+            signal: controller.signal
+          })
+
+          if (settled) return
+
+          for await (const part of fullStream) {
+            if (settled) break
+            // The guest's liveness is this stream's reason to exist: abort once it is gone.
+            if (!runtime.isGuestAlive(guestId)) {
+              controller.abort('miniapp-guest-destroyed')
+              break
+            }
+            if (part.type === 'text-delta') {
+              if (part.text) emit(part.text)
+            } else if (part.type === 'error') {
+              throw part.error
+            } else if (part.type === 'abort') {
+              const abortedError = new Error('The model stream was cancelled')
+              abortedError.name = 'AbortError'
+              throw abortedError
+            }
+          }
+
+          settle(() => resolve({ ok: true }))
+        } catch (e) {
+          if (!settled) settle(() => reject(toGuestError(e, controller.signal.aborted)))
+        }
+      })()
     })
   },
 
@@ -285,22 +295,21 @@ export const aiCapability = {
    */
   async cancel(_appId: string, params: unknown, guestId: number) {
     const { callId } = CancelParams.parse(params)
-    const streamId = cancellable.get(`${guestId}:${callId}`)
-    if (streamId) application.get('AiStreamManager').abort(streamId, 'mini-app-cancelled')
+    const controller = cancellable.get(`${guestId}:${callId}`)
+    if (controller) controller.abort('mini-app-cancelled')
     return { ok: true }
   },
 
   /**
-   * Settle every call a dead guest still has in flight. The manager drops a listener
-   * whose `isAlive()` is false BEFORE dispatching, terminal events included — so once
-   * the guest is gone no `onDone`/`onPaused` will ever free the slot or the label.
-   * The runtime calls this from the one place a guest is forgotten. Resolves like a
-   * cancel: the result went to nobody, and that is not an error.
+   * Abort and settle every call a dead guest still has in flight so its concurrency slots
+   * and `callId` labels are freed immediately. The runtime calls this from the one place a
+   * guest is forgotten. Resolves like a cancel: the result went to nobody, and that is not an error.
    */
   forgetGuest(guestId: number): void {
-    for (const [streamId, entry] of [...abandonable]) {
+    for (const [streamId, entry] of [...activeCalls]) {
       if (entry.guestId !== guestId) continue
-      abandonable.delete(streamId)
+      activeCalls.delete(streamId)
+      entry.controller.abort('miniapp-guest-destroyed')
       entry.abandon()
     }
   },

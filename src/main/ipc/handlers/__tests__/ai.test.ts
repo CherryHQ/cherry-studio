@@ -22,7 +22,8 @@ const {
   createBuiltinSkillSession,
   createBuiltinSupportSession,
   localAgentAuthService,
-  openRequestPath
+  openRequestPath,
+  translateService
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
   agentSessionMessageService: {
@@ -42,7 +43,8 @@ const {
     onLocalAgentEnabled: vi.fn(),
     onLocalAgentDisabled: vi.fn()
   },
-  openRequestPath: vi.fn()
+  openRequestPath: vi.fn(),
+  translateService: { abort: vi.fn(() => false) }
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
@@ -50,6 +52,7 @@ vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
 vi.mock('@data/services/MessageService', () => ({ messageService }))
 vi.mock('@main/services/file', () => ({ openRequestPath }))
+vi.mock('@main/services/translate/translateService', () => ({ translateService }))
 vi.mock('@main/ai/agents/createAgent', () => ({ createAgent }))
 vi.mock('@main/ai/agents/createBuiltinAssistantSession', () => ({ createBuiltinAssistantSession }))
 vi.mock('@main/ai/agents/createBuiltinSkillSession', () => ({ createBuiltinSkillSession }))
@@ -125,6 +128,7 @@ const ipcApiService = { send: vi.fn() }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  translateService.abort.mockReturnValue(false)
   createAgent.mockImplementation(async (request: object) => ({ id: 'agent-1', ...request }))
   createBuiltinSkillSession.mockReturnValue({ id: 'skill-session', agentId: 'cherry-assistant' })
   createBuiltinSupportSession.mockReturnValue({ id: 'feedback-session', agentId: 'cherry-support' })
@@ -581,6 +585,17 @@ describe('aiHandlers — streaming', () => {
 
     finishDrain()
     await expect(aborting).resolves.toBeUndefined()
+  })
+
+  it('stream_abort stops an active translate stream without calling AiStreamManager', async () => {
+    translateService.abort.mockReturnValueOnce(true)
+
+    await expect(
+      aiHandlers['ai.stream.abort']({ topicId: 'translate:123' }, { senderId: null })
+    ).resolves.toBeUndefined()
+
+    expect(translateService.abort).toHaveBeenCalledWith('translate:123')
+    expect(aiStreamManager.abortAndDrain).not.toHaveBeenCalled()
   })
 
   it('get_tool_result prefers the active stream over the persisted copy', async () => {
