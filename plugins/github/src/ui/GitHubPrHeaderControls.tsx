@@ -1,9 +1,10 @@
 import { AlertTriangle, Check, GitMerge, GitPullRequest, GitPullRequestClosed } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import { Badge, Button, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
+import { Badge, Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
 
 import type { AccountPullRequestDetail, PrMergeMethod } from '../server/rpcContract'
+import { MERGED_TEXT_CLASS } from './githubVisuals'
 import { resolvePrimaryAction } from './prReviewLogic'
 
 type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
@@ -60,7 +61,7 @@ export function GitHubPrPrimaryAction({
     return (
       <Badge
         variant="outline"
-        className={`h-7 gap-1 px-2 text-xs ${action === 'merged' ? 'text-purple-600 dark:text-purple-400' : 'text-error'}`}>
+        className={`h-7 gap-1 px-2 text-xs ${action === 'merged' ? MERGED_TEXT_CLASS : 'text-error'}`}>
         {action === 'merged' ? <GitMerge className="size-3.5" /> : <GitPullRequestClosed className="size-3.5" />}
         {t(action === 'merged' ? 'pr.state.merged' : 'pr.state.closed')}
       </Badge>
@@ -83,59 +84,63 @@ export function GitHubPrPrimaryAction({
 
   if (action === 'auto-merge-armed') {
     return (
-      <Badge
-        variant="outline"
-        title={t('pr.primary.auto_merge_armed_hint')}
-        className="h-7 gap-1 border-info/40 bg-info-subtle px-2 text-xs text-info-subtle-foreground">
-        <GitMerge className="size-3.5" />
-        {t('pr.primary.auto_merge_armed')}
-      </Badge>
+      <Tooltip content={t('pr.primary.auto_merge_armed_hint')}>
+        <Badge
+          variant="outline"
+          className="h-7 gap-1 border-info-border bg-info-subtle px-2 text-xs text-info-subtle-foreground">
+          <GitMerge className="size-3.5" />
+          {t('pr.primary.auto_merge_armed')}
+        </Badge>
+      </Tooltip>
     )
   }
 
   if (action === 'conflicts') {
     return (
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        disabled
-        title={t('pr.merge.blocked_conflicts')}
-        className="h-7 gap-1.5 border-error-border text-xs text-error">
-        <AlertTriangle className="size-3.5" />
-        <span>{t('pr.primary.conflicts')}</span>
-      </Button>
+      <Tooltip content={t('pr.merge.blocked_conflicts')}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled
+          className="h-7 gap-1.5 border-error-border text-xs text-error">
+          <AlertTriangle className="size-3.5" />
+          <span>{t('pr.primary.conflicts')}</span>
+        </Button>
+      </Tooltip>
     )
   }
 
   if (action === 'enable-auto-merge') {
     const armed = confirm.isArmed('auto-merge')
     return (
-      <Button
-        type="button"
-        size="sm"
-        disabled={submitting}
-        title={t('pr.primary.auto_merge_armed_hint')}
-        onClick={() => confirm.trigger('auto-merge') && onEnableAutoMerge(mergeMethod)}
-        className="h-7 gap-1.5 bg-info text-xs text-primary-foreground hover:bg-info/90">
-        {armed ? <Check className="size-3.5" /> : <GitMerge className="size-3.5" />}
-        <span>{armed ? t('pr.primary.auto_merge_confirm') : t('pr.primary.enable_auto_merge')}</span>
-      </Button>
+      <Tooltip content={t('pr.primary.auto_merge_armed_hint')}>
+        <Button
+          type="button"
+          size="sm"
+          disabled={submitting}
+          onClick={() => confirm.trigger('auto-merge') && onEnableAutoMerge(mergeMethod)}
+          className="h-7 gap-1.5 text-xs">
+          {armed ? <Check className="size-3.5" /> : <GitMerge className="size-3.5" />}
+          <span>{armed ? t('pr.primary.auto_merge_confirm') : t('pr.primary.enable_auto_merge')}</span>
+        </Button>
+      </Tooltip>
     )
   }
 
   const armed = confirm.isArmed('merge')
   return (
-    <Button
-      type="button"
-      size="sm"
-      disabled={submitting || Boolean(mergeBlockReason)}
-      title={mergeBlockReason ?? mergeMethodLabel}
-      onClick={() => confirm.trigger('merge') && onMerge(mergeMethod)}
-      className="h-7 gap-1.5 bg-info text-xs text-primary-foreground hover:bg-info/90">
-      {armed ? <Check className="size-3.5" /> : <GitMerge className="size-3.5" />}
-      <span>{armed ? t('pr.merge.confirm_short') : t('pr.merge.button')}</span>
-    </Button>
+    <Tooltip content={mergeBlockReason ?? mergeMethodLabel}>
+      <Button
+        type="button"
+        size="sm"
+        disabled={submitting || Boolean(mergeBlockReason)}
+        onClick={() => confirm.trigger('merge') && onMerge(mergeMethod)}
+        className="h-7 gap-1.5 text-xs">
+        {armed ? <Check className="size-3.5" /> : <GitMerge className="size-3.5" />}
+        <span>{armed ? t('pr.merge.confirm_short') : t('pr.merge.button')}</span>
+      </Button>
+    </Tooltip>
   )
 }
 
@@ -155,15 +160,19 @@ export function GitHubPrUpdateBranch({
   const summary = t('pr.branch.behind', { base: baseRefName })
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={summary}
-          data-testid="github-pr-update-branch"
-          className="inline-flex shrink-0 items-center rounded-sm text-warning hover:text-warning/80">
-          <AlertTriangle className="size-3.5" />
-        </button>
-      </PopoverTrigger>
+      <Tooltip content={summary} asChild>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={summary}
+            data-testid="github-pr-update-branch"
+            className="size-5 shrink-0 text-warning hover:text-warning">
+            <AlertTriangle className="size-3.5" />
+          </Button>
+        </PopoverTrigger>
+      </Tooltip>
       <PopoverContent align="start" className="w-72 space-y-2 p-3">
         <p className="text-xs text-foreground">{summary}</p>
         <div className="flex flex-wrap gap-1.5">

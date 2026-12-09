@@ -169,6 +169,7 @@
   "issues.toast.reopened": "已重新開啟 Issue",
   "issues.toggle_sidebar": "切換 Issue 列表",
   "issues.unassign_me": "取消指派給我",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "請將目前工作階段綁定到包含 GitHub 遠端儲存庫的 Git 專案。",
   "panel.no_github_repo.title": "非 GitHub 儲存庫",
   "panel.no_pr.default_branch_hint": "目前位於 \"{{branch}}\"，在此建立 PR 將自動先切出新分支。",

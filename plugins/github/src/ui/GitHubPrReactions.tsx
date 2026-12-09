@@ -1,6 +1,6 @@
 import { SmilePlus } from 'lucide-react'
 
-import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
+import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
 
 import type { PrReactionContent, PrReactionGroup } from '../server/rpcContract'
 
@@ -44,7 +44,7 @@ export function GitHubPrReactionBar({
           onClick={() => onToggle(group.content, !group.viewerHasReacted)}
           className={`inline-flex h-5 items-center gap-1 rounded-full border px-1.5 text-[11px] tabular-nums transition-colors disabled:opacity-60 ${
             group.viewerHasReacted
-              ? 'border-info/50 bg-info-subtle text-info-subtle-foreground'
+              ? 'border-info-border bg-info-subtle text-info-subtle-foreground'
               : 'border-border bg-background text-muted-foreground hover:bg-accent'
           }`}>
           <span>{REACTION_EMOJI[group.content]}</span>
@@ -52,16 +52,19 @@ export function GitHubPrReactionBar({
         </button>
       ))}
       <Popover>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            disabled={disabled}
-            aria-label={t('pr.reactions.add')}
-            title={t('pr.reactions.add')}
-            className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 disabled:hidden">
-            <SmilePlus className="size-3.5" />
-          </button>
-        </PopoverTrigger>
+        <Tooltip content={t('pr.reactions.add')} asChild>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              disabled={disabled}
+              aria-label={t('pr.reactions.add')}
+              className="size-5 rounded-full text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 disabled:hidden">
+              <SmilePlus className="size-3.5" />
+            </Button>
+          </PopoverTrigger>
+        </Tooltip>
         <PopoverContent align="start" className="flex w-auto gap-0.5 p-1">
           {REACTION_ORDER.map((content) => {
             const reacted = groups.some((g) => g.content === content && g.viewerHasReacted)

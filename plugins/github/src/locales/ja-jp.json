@@ -169,6 +169,7 @@
   "issues.toast.reopened": "Issue を再開しました",
   "issues.toggle_sidebar": "Issue 一覧を切り替え",
   "issues.unassign_me": "自分の割り当てを解除",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "Bind this session to a Git repository with a GitHub remote to inspect and manage pull requests.",
   "panel.no_github_repo.title": "Not a GitHub repository",
   "panel.no_pr.default_branch_hint": "You are on \"{{branch}}\". Creating a PR from here will check out a new feature branch first.",

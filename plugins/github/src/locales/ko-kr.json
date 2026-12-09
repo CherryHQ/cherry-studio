@@ -169,6 +169,7 @@
   "issues.toast.reopened": "Issue가 다시 열렸습니다",
   "issues.toggle_sidebar": "Issue 목록 전환",
   "issues.unassign_me": "내 할당 해제",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "Bind this session to a Git repository with a GitHub remote to inspect and manage pull requests.",
   "panel.no_github_repo.title": "Not a GitHub repository",
   "panel.no_pr.default_branch_hint": "You are on \"{{branch}}\". Creating a PR from here will check out a new feature branch first.",
