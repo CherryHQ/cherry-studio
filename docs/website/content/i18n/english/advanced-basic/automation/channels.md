@@ -3,7 +3,7 @@ icon: comment-dots
 ---
 # Channels
 
-A channel connects an Agent to an external messaging platform. You can currently configure Telegram, Discord, Slack, and QQ; each platform requires different bot credentials and session identifiers.
+A channel connects an Agent to an external messaging platform. Each platform requires different bot credentials and session identifiers.
 
 {% hint style="success" %}
 It is recommended to first instruct the Agent in [Work]: "Configure a Slack channel for the current Agent to receive group messages and send task results." The Agent will ask for the necessary information based on the use case, which is faster than manually filling in all platform fields. Use [Settings] → [Channels] when you need to make precise modifications.
@@ -11,7 +11,7 @@ It is recommended to first instruct the Agent in [Work]: "Configure a Slack chan
 
 ## Manual Configuration Path
 
-[Settings] → [Channels] → Select Platform → [Add].
+Open [Settings] → [Channels]. For your first channel, choose a platform directly. If you already have channels, select [Add] and choose a platform. Use the switches in the list to enable or disable channels. Open the [More] menu to edit a channel or view its logs.
 
 {% stepper %}
 {% step %}
