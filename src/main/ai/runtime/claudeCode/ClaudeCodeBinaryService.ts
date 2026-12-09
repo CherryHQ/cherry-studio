@@ -97,6 +97,26 @@ export class ClaudeCodeBinaryService extends BaseService {
     return { ...this.status }
   }
 
+  /**
+   * Re-broadcast the current on-disk status without starting acquisition.
+   *
+   * Send-time admission fails fast via `requireExecutable()` (no `ensure()`), so a
+   * mounted composer can still cache `ready` after the executable disappears and
+   * keep hiding the download panel the recovery toast points to. Re-publishing the
+   * recomputed status lets the composer show recovery immediately while Send still
+   * settles without starting or awaiting a download.
+   */
+  refreshStatus(): ClaudeCodeBinaryStatus {
+    const status = this.getStatus()
+    this.publish({
+      phase: status.phase,
+      receivedBytes: status.receivedBytes,
+      ...(status.totalBytes !== undefined ? { totalBytes: status.totalBytes } : {}),
+      ...(status.error !== undefined ? { error: status.error } : {})
+    })
+    return { ...status }
+  }
+
   private isInstalled(): boolean {
     try {
       const installed = JSON.parse(readFileSync(path.join(this.installDir, 'installed.json'), 'utf8'))
