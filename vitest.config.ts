@@ -232,6 +232,14 @@ export default defineConfig({
           include: ['packages/web-search/src/**/__tests__/**/*.test.ts']
         }
       },
+      {
+        extends: true,
+        test: {
+          name: 'model-runtime',
+          environment: 'node',
+          include: ['packages/model-runtime/src/**/__tests__/**/*.test.ts']
+        }
+      },
       ...[
         ['agent-behavior', 'tests'],
         ['agent-runtime', 'tests'],

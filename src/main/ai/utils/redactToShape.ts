@@ -1,3 +1,4 @@
+import { utf8ByteLength } from '@cherrystudio/model-runtime/wire'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 
 const MAX_DEPTH = 5
@@ -134,5 +135,5 @@ export function redactToShape(value: unknown, kind: PayloadKind = 'tool'): unkno
     return out
   }
   const result = shape(value, 0, '')
-  return Buffer.byteLength(JSON.stringify(result)) <= MAX_SHAPE_BYTES ? result : '<shape:truncated>'
+  return utf8ByteLength(JSON.stringify(result)) <= MAX_SHAPE_BYTES ? result : '<shape:truncated>'
 }

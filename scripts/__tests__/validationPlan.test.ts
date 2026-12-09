@@ -74,11 +74,12 @@ describe('validation selection', () => {
   it.each([
     ['packages/aiCore/src/core/context/prompts.ts', 'aiCore'],
     ['packages/ai-sdk-provider/src/model.ts', 'ai-sdk-provider'],
+    ['packages/model-runtime/src/wire/sha256.ts', 'model-runtime'],
     ['packages/web-search/src/providers/tavily.ts', 'web-search']
   ])('keeps Linux consumer coverage without native platform jobs for portable source %s', (file, project) => {
     const plan = createPlan([file])
-    expect(plan.projects).toEqual(expect.arrayContaining([project, 'main', 'preload', 'renderer']))
-    expect(selectedGroups(plan)).toMatchObject({ main: true, renderer: true, packages: true, platform: false })
+    expect(plan.projects).toEqual(expect.arrayContaining([project, 'main', 'preload']))
+    expect(selectedGroups(plan)).toMatchObject({ main: true, packages: true, platform: false })
     expect(() => verifyResults(plan, { platform: 'skipped' }, ['platform'])).not.toThrow()
   })
   it.each([
@@ -126,6 +127,7 @@ describe('validation selection', () => {
     ['packages/ui/src/button.tsx', ['ui', 'file-preview', 'renderer']],
     ['packages/file-preview/src/Preview.tsx', ['file-preview', 'renderer']],
     ['packages/web-search/src/providers/tavily.ts', ['web-search', 'shared', 'main', 'preload', 'renderer']],
+    ['packages/model-runtime/src/wire/sha256.ts', ['model-runtime', 'main', 'preload']],
     ['packages/provider-registry/src/index.ts', ['provider-registry', 'shared', 'main', 'renderer']],
     ['src/preload/types.d.ts', ['preload', 'main', 'renderer']],
     ['src/shared/types/agent.ts', ['main', 'renderer', 'scripts']]
