@@ -3389,6 +3389,7 @@
   "miniApp.detail.update_unchanged": "權限沒有變化。",
   "miniApp.detail.updates_title": "更新",
   "miniApp.detail.usage": "{{count}} / {{limit}} 項 · {{bytes}} / {{bytesLimit}}",
+  "miniApp.drag.instructions": "拖動小應用程式以重新排序。",
   "miniApp.error.load_failed": "應用程式載入失敗",
   "miniApp.error.not_found": "應用程式未找到",
   "miniApp.error.prepare_failed": "無法準備此小程式。請關閉後再試一次。",

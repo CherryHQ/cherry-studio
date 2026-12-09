@@ -3393,6 +3393,7 @@
   "miniApp.detail.update_unchanged": "Oprávnění se nezměnila.",
   "miniApp.detail.updates_title": "Aktualizace",
   "miniApp.detail.usage": "{{count}} / {{limit}} položek · {{bytes}} / {{bytesLimit}}",
+  "miniApp.drag.instructions": "Přetažením miniaplikace změňte její pořadí.",
   "miniApp.error.load_failed": "Aplikaci se nepodařilo načíst",
   "miniApp.error.not_found": "Aplikace nenalezena",
   "miniApp.error.prepare_failed": "Tuto mini aplikaci nelze připravit. Zavřete ji a zkuste to znovu.",

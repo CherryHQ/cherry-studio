@@ -8,6 +8,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUI from '@cherrystudio/ui'
 import type * as DragDropRootModule from '@cherrystudio/ui/components/composites/sortable/drag-drop-root'
 import type * as UseCacheModule from '@data/hooks/useCache'
+import enUS from '@renderer/i18n/locales/en-us.json'
+import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type * as MiniAppPresets from '@shared/data/presets/miniApps'
 import type { MiniApp, SiteMiniApp } from '@shared/data/types/miniApp'
 
@@ -30,6 +32,7 @@ const stubApp = (overrides: Partial<SiteMiniApp> & Pick<SiteMiniApp, 'appId' | '
 })
 
 const mocks = vi.hoisted(() => ({
+  language: 'zh-CN' as 'zh-CN' | 'en-US',
   apps: [] as MiniApp[],
   allApps: [] as MiniApp[],
   pinned: [] as MiniApp[],
@@ -250,11 +253,24 @@ vi.mock('../InstallMiniAppPanel', () => ({
   )
 }))
 
+const dragTranslationKeys = new Set([
+  'miniApp.drag.instructions',
+  'chat.input.toolbar.drag.picked_up',
+  'chat.input.toolbar.drag.over',
+  'chat.input.toolbar.drag.dropped',
+  'chat.input.toolbar.drag.cancelled'
+])
+
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({
-    t: (key: string) => (key === 'mini_apps.yuanbao' ? '腾讯元宝' : key),
-    i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' }
+    t: (key: string, values?: Record<string, string>) => {
+      const translations: Record<string, string> = mocks.language === 'zh-CN' ? zhCN : enUS
+      if (key === 'mini_apps.yuanbao') return translations['miniApps.tencent-yuanbao']
+      if (!dragTranslationKeys.has(key)) return key
+      return translations[key].replace(/\{\{(name|over)\}\}/g, (_, field: string) => values?.[field] ?? '')
+    },
+    i18n: { language: mocks.language, resolvedLanguage: mocks.language }
   })
 }))
 
@@ -265,18 +281,22 @@ function appGridOrder() {
     .flatMap((button) => button.getAttribute('aria-label') ?? [])
 }
 
-async function dragApp(
-  user: ReturnType<typeof userEvent.setup>,
-  name: string,
-  targetId: string,
-  { disabled = false } = {}
-) {
+async function movePointerPastDragThreshold(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.pointer({
     keys: '[MouseLeft>]',
     target: screen.getByRole('button', { name }),
     coords: { clientX: 100, clientY: 100 }
   })
   await user.pointer({ target: document.body, coords: { clientX: 120, clientY: 100 } })
+}
+
+async function dragApp(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  targetId: string,
+  { disabled = false } = {}
+) {
+  await movePointerPastDragThreshold(user, name)
   if (disabled) {
     expect(dnd.manager?.dragOperation.status.idle).toBe(true)
   } else {
@@ -287,10 +307,31 @@ async function dragApp(
   await user.pointer({ keys: '[/MouseLeft]', target: document.body })
 }
 
+async function getDragHandle(tile: HTMLElement) {
+  const handle = tile.closest<HTMLElement>('[role="group"]')!
+  await waitFor(() => expect(handle).toHaveAttribute('aria-describedby'))
+  return handle
+}
+
+async function expectKeyboardDragBlocked(user: ReturnType<typeof userEvent.setup>, tile: HTMLElement) {
+  const handle = await getDragHandle(tile)
+  expect(handle).toHaveAttribute('aria-disabled', 'false')
+  expect(tile).not.toHaveAttribute('aria-disabled', 'true')
+  expect(tile.closest('[aria-disabled="true"]')).toBeNull()
+
+  act(() => handle.focus())
+  expect(handle).toHaveFocus()
+  await user.keyboard(' ')
+  expect(dnd.manager?.dragOperation.status.idle).toBe(true)
+  await user.keyboard('{Enter}')
+  expect(dnd.manager?.dragOperation.status.idle).toBe(true)
+}
+
 describe('MiniAppsPage', () => {
   beforeAll(installDndDomStubs)
 
   beforeEach(() => {
+    mocks.language = 'zh-CN'
     mocks.apps = [
       stubApp({ appId: 'chatgpt', name: 'ChatGPT', url: 'https://chat.openai.com', logo: 'chat-logo' }),
       stubApp({ appId: 'gemini', name: 'Gemini', url: 'https://gemini.google.com', logo: 'gemini-logo' })
@@ -325,6 +366,65 @@ describe('MiniAppsPage', () => {
     expect(screen.queryByText('Gemini')).not.toBeInTheDocument()
   })
 
+  it('announces localized display names across drag start, over, end, and cancel without exposing raw app IDs', async () => {
+    const user = userEvent.setup()
+    mocks.apps.push(
+      stubApp({ appId: 'yuanbao', name: 'Yuanbao', nameKey: 'mini_apps.yuanbao', url: 'https://yuanbao.tencent.com' })
+    )
+    render(<MiniAppsPage />)
+
+    const handle = await getDragHandle(screen.getByRole('button', { name: '腾讯元宝' }))
+    const instructions = document.getElementById(handle.getAttribute('aria-describedby')!)
+    expect(instructions?.textContent).toBe(zhCN['miniApp.drag.instructions'])
+    expect(instructions?.textContent).not.toContain('To pick up a draggable item')
+
+    const expectAnnouncement = async (message: string) => {
+      await waitFor(
+        () => {
+          const liveRegion = document.body.querySelector('[role="status"][aria-live="polite"]')
+          expect(liveRegion?.textContent).toBe(message)
+          expect(liveRegion?.textContent).not.toMatch(/yuanbao|chatgpt|Picked up draggable item/)
+        },
+        { timeout: 1500 }
+      )
+    }
+
+    await movePointerPastDragThreshold(user, '腾讯元宝')
+    await waitFor(() => expect(dnd.manager?.dragOperation.status.dragging).toBe(true))
+    await expectAnnouncement('已拿起 腾讯元宝。')
+
+    // The live region debounces drag-over updates, so wait before releasing the pointer.
+    act(() => void dnd.manager?.actions.setDropTarget('chatgpt'))
+    await expectAnnouncement('腾讯元宝 移动到 ChatGPT 上方。')
+    await user.pointer({ keys: '[/MouseLeft]', target: document.body })
+    await expectAnnouncement('已放下 腾讯元宝。')
+
+    await movePointerPastDragThreshold(user, 'ChatGPT')
+    await waitFor(() => expect(dnd.manager?.dragOperation.status.dragging).toBe(true))
+    await expectAnnouncement('已拿起 ChatGPT。')
+    await user.keyboard('{Escape}')
+    await expectAnnouncement('已取消对 ChatGPT 的重新排序。')
+    await user.pointer({ keys: '[/MouseLeft]', target: document.body })
+  })
+
+  it('refreshes drag screen-reader instructions when the UI language changes', async () => {
+    const { rerender } = render(<MiniAppsPage />)
+    const handle = await getDragHandle(screen.getByRole('button', { name: 'ChatGPT' }))
+    expect(document.getElementById(handle.getAttribute('aria-describedby')!)?.textContent).toBe(
+      zhCN['miniApp.drag.instructions']
+    )
+
+    mocks.language = 'en-US'
+    rerender(<MiniAppsPage />)
+
+    const nextHandle = await getDragHandle(screen.getByRole('button', { name: 'ChatGPT' }))
+    await waitFor(() =>
+      expect(document.getElementById(nextHandle.getAttribute('aria-describedby')!)?.textContent).toBe(
+        enUS['miniApp.drag.instructions']
+      )
+    )
+  })
+
   it('shows the new visible order while saving and resumes sorting after the list refreshes', async () => {
     const user = userEvent.setup()
     const [chatgpt, defaultGemini] = mocks.apps
@@ -345,8 +445,19 @@ describe('MiniAppsPage', () => {
     expect(within(catalog).getByRole('button', { name: 'Draw' })).toBeInTheDocument()
     expect(mocks.reorderMiniAppsByStatus).toHaveBeenCalledExactlyOnceWith('visible', [claude, chatgpt, gemini])
 
+    const geminiTile = screen.getByRole('button', { name: 'Gemini' })
+    await expectKeyboardDragBlocked(user, geminiTile)
     await dragApp(user, 'Gemini', claude.appId, { disabled: true })
     expect(mocks.reorderMiniAppsByStatus).toHaveBeenCalledTimes(1)
+    geminiTile.focus()
+    await user.keyboard('{Enter}')
+    expect(mocks.openTab).toHaveBeenCalledExactlyOnceWith('/app/mini-app/gemini', {
+      title: 'Gemini',
+      icon: 'gemini-logo'
+    })
+    await user.click(geminiTile)
+    expect(mocks.openTab).toHaveBeenCalledTimes(2)
+    expect(mocks.openTab).toHaveBeenLastCalledWith('/app/mini-app/gemini', { title: 'Gemini', icon: 'gemini-logo' })
 
     await act(async () => save.resolve())
     const renamedClaude = { ...claude, name: 'Claude Updated' }
@@ -399,14 +510,21 @@ describe('MiniAppsPage', () => {
 
     const search = screen.getByPlaceholderText('common.search')
     await user.type(search, '.com')
-    await dragApp(user, 'Gemini', chatgpt.appId, { disabled: true })
+    const chatgptTile = screen.getByRole('button', { name: 'ChatGPT' })
+    await expectKeyboardDragBlocked(user, chatgptTile)
+    await dragApp(user, 'ChatGPT', gemini.appId, { disabled: true })
     expect(mocks.reorderMiniAppsByStatus).not.toHaveBeenCalled()
     expect(appGridOrder()).toEqual(['ChatGPT', 'Gemini', 'miniApp.add.title'])
-    await user.click(screen.getByRole('button', { name: 'ChatGPT' }))
+    await user.click(chatgptTile)
     expect(mocks.openTab).toHaveBeenCalledExactlyOnceWith('/app/mini-app/chatgpt', {
       title: 'ChatGPT',
       icon: 'chat-logo'
     })
+
+    chatgptTile.focus()
+    await user.keyboard('{Enter}')
+    expect(mocks.openTab).toHaveBeenCalledTimes(2)
+    expect(mocks.openTab).toHaveBeenLastCalledWith('/app/mini-app/chatgpt', { title: 'ChatGPT', icon: 'chat-logo' })
 
     await user.clear(search)
     await dragApp(user, 'Gemini', chatgpt.appId)

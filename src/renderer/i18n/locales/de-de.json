@@ -3389,6 +3389,7 @@
   "miniApp.detail.update_unchanged": "Berechtigungen sind unverändert.",
   "miniApp.detail.updates_title": "Updates",
   "miniApp.detail.usage": "{{count}} / {{limit}} Einträge · {{bytes}} / {{bytesLimit}}",
+  "miniApp.drag.instructions": "Ziehe eine Mini-App, um ihre Position zu ändern.",
   "miniApp.error.load_failed": "Fehler beim Laden der App",
   "miniApp.error.not_found": "App nicht gefunden",
   "miniApp.error.prepare_failed": "Diese Mini-App konnte nicht vorbereitet werden. Schließen Sie sie und versuchen Sie es erneut.",

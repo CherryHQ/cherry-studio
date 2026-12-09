@@ -3389,6 +3389,7 @@
   "miniApp.detail.update_unchanged": "สิทธิ์ไม่เปลี่ยนแปลง",
   "miniApp.detail.updates_title": "อัปเดต",
   "miniApp.detail.usage": "{{count}} / {{limit}} รายการ · {{bytes}} / {{bytesLimit}}",
+  "miniApp.drag.instructions": "ลากมินิแอปเพื่อจัดลำดับใหม่",
   "miniApp.error.load_failed": "ไม่สามารถโหลดแอป",
   "miniApp.error.not_found": "ไม่พบแอป",
   "miniApp.error.prepare_failed": "ไม่สามารถเตรียมมินิแอปนี้ ปิดแล้วลองอีกครั้ง",

@@ -508,9 +508,12 @@ describe('useMiniApps', () => {
    */
 
   describe('reorderMiniApps', () => {
-    it('should reorder visible apps against the displayed subset orderKey baseline', async () => {
-      const patchOrderTrigger = vi.fn().mockResolvedValue(undefined)
-      const patchBatchTrigger = vi.fn().mockResolvedValue(undefined)
+    const patchOrderTrigger = vi.fn().mockResolvedValue(undefined)
+    const patchBatchTrigger = vi.fn().mockResolvedValue(undefined)
+
+    beforeEach(() => {
+      patchOrderTrigger.mockClear()
+      patchBatchTrigger.mockClear()
       MockUseDataApi.useMutation.mockImplementation((method, path) => {
         if (method === 'PATCH' && path === '/mini-apps/:id/order') {
           return { trigger: patchOrderTrigger, isLoading: false, error: undefined }
@@ -520,7 +523,9 @@ describe('useMiniApps', () => {
         }
         return { trigger: vi.fn().mockResolvedValue({ success: true }), isLoading: false, error: undefined }
       })
+    })
 
+    it('should reorder visible apps against the displayed subset orderKey baseline', async () => {
       const enabled = createGlobalApp('enabled', { status: 'enabled', orderKey: 'a0' })
       const regionHidden = createCnOnlyApp('region-hidden', { status: 'enabled', orderKey: 'a1' })
       const pinned = createGlobalApp('pinned', { status: 'pinned', orderKey: 'b0' })
@@ -539,6 +544,40 @@ describe('useMiniApps', () => {
       expect(patchOrderTrigger).toHaveBeenCalledWith({ params: { id: 'pinned' }, body: { position: 'first' } })
       expect(patchBatchTrigger).not.toHaveBeenCalled()
     })
+
+    it.each([
+      { placement: 'first', inMiddle: false, anchor: { position: 'first' } },
+      { placement: 'middle', inMiddle: true, anchor: { after: 'before' } }
+    ])(
+      'emits an order move when swapping adjacent enabled and pinned apps that share an orderKey ($placement)',
+      async ({ inMiddle, anchor }) => {
+        const enabled = createGlobalApp('enabled', { status: 'enabled', orderKey: 'a0' })
+        const pinned = createGlobalApp('pinned', { status: 'pinned', orderKey: 'a0' })
+        const hidden = createMiniApp('hidden', { status: 'disabled', orderKey: 'a0' })
+        const before = createGlobalApp('before', { status: 'enabled', orderKey: 'Z0' })
+        const after = createGlobalApp('after', { status: 'enabled', orderKey: 'a1' })
+        MockUseDataApiUtils.mockQueryData(
+          '/mini-apps',
+          paginated(inMiddle ? [before, pinned, enabled, after] : [pinned, enabled, hidden])
+        )
+        MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'Global')
+
+        const { result } = renderHook(() => useMiniApps())
+
+        expect(result.current.miniApps.map((app) => app.appId)).toEqual(
+          inMiddle ? ['before', 'enabled', 'pinned', 'after'] : ['enabled', 'pinned']
+        )
+        await act(async () => {
+          await result.current.reorderMiniAppsByStatus(
+            'visible',
+            inMiddle ? [before, pinned, enabled, after] : [pinned, enabled]
+          )
+        })
+
+        expect(patchOrderTrigger).toHaveBeenCalledExactlyOnceWith({ params: { id: 'pinned' }, body: anchor })
+        expect(patchBatchTrigger).not.toHaveBeenCalled()
+      }
+    )
   })
 
   // === Edge Cases ===

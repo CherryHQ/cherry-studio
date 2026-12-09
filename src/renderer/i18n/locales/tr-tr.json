@@ -3389,6 +3389,7 @@
   "miniApp.detail.update_unchanged": "İzinler değişmedi.",
   "miniApp.detail.updates_title": "Güncellemeler",
   "miniApp.detail.usage": "{{count}} / {{limit}} öğe · {{bytes}} / {{bytesLimit}}",
+  "miniApp.drag.instructions": "Sırasını değiştirmek için bir mini uygulamayı sürükleyin.",
   "miniApp.error.load_failed": "Uygulama yüklenemedi",
   "miniApp.error.not_found": "Uygulama bulunamadı",
   "miniApp.error.prepare_failed": "Bu mini uygulama hazırlanamadı. Kapatıp yeniden deneyin.",

@@ -5,7 +5,17 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import BeatLoader from 'react-spinners/BeatLoader'
 
-import { Button, EmptyState, ScrollArea, SearchInput, Sortable, Tooltip, useDropzone } from '@cherrystudio/ui'
+import {
+  Button,
+  EmptyState,
+  ScrollArea,
+  SearchInput,
+  Sortable,
+  type SortableAccessibility,
+  type SortableItemId,
+  Tooltip,
+  useDropzone
+} from '@cherrystudio/ui'
 import { InstallConsentDialog } from '@renderer/components/MiniApp/InstallConsentDialog'
 import App from '@renderer/components/MiniApp/MiniApp'
 import { Navbar, NavbarCenter } from '@renderer/components/Navbar'
@@ -66,6 +76,13 @@ const MiniAppsPage: FC = () => {
   openTabRef.current = openTab
   const miniAppsRef = useRef(miniApps)
   miniAppsRef.current = miniApps
+  const getAppDisplayName = useCallback(
+    (appId: SortableItemId): string | undefined => {
+      const app = miniAppsRef.current.find((candidate) => candidate.appId === appId)
+      return app?.nameKey ? t(app.nameKey) : app?.name
+    },
+    [t]
+  )
   const pinnedIds = useMemo(() => new Set(pinned.map((app) => app.appId)), [pinned])
   const openedIds = useMemo(() => new Set(openedKeepAliveMiniApps.map((app) => app.appId)), [openedKeepAliveMiniApps])
   const sidebarFavoriteIds = useMemo(
@@ -81,15 +98,13 @@ const MiniAppsPage: FC = () => {
   )
   const toggleMiniApp = useCallback(
     (appId: string) => {
-      const app = miniAppsRef.current.find((candidate) => candidate.appId === appId)
-      const fallbackLabel = app ? (app.nameKey ? t(app.nameKey) : app.name) : undefined
       setPinned(
         createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.MINI_APP, appId),
         !sidebarFavoriteIds.has(appId),
-        fallbackLabel
+        getAppDisplayName(appId)
       )
     },
-    [t, setPinned, sidebarFavoriteIds]
+    [getAppDisplayName, setPinned, sidebarFavoriteIds]
   )
   const openMiniApp = useCallback((appId: string, displayName: string, icon?: string) => {
     openTabRef.current(`/app/mini-app/${appId}`, {
@@ -112,6 +127,7 @@ const MiniAppsPage: FC = () => {
   const builtinApps = useBuiltinMiniApps(allApps, i18n.language)
 
   const isSearching = search.length > 0
+  const dragDisabled = isSearching || isReordering
   const filteredApps = isSearching
     ? orderedApps.filter(
         (app) =>
@@ -124,9 +140,41 @@ const MiniAppsPage: FC = () => {
     ? builtinApps.filter((entry) => entry.name.toLowerCase().includes(search.toLowerCase()))
     : builtinApps
 
+  const dragAccessibility = useMemo<SortableAccessibility>(
+    () => ({
+      screenReaderInstructions: { draggable: t('miniApp.drag.instructions') },
+      announcements: {
+        onDragStart: ({ activeId }) => {
+          const name = getAppDisplayName(activeId)
+          return name ? t('chat.input.toolbar.drag.picked_up', { name }) : undefined
+        },
+        onDragOver: ({ activeId, overId }) => {
+          if (overId === null) return undefined
+          const name = getAppDisplayName(activeId)
+          const over = getAppDisplayName(overId)
+          return name && over ? t('chat.input.toolbar.drag.over', { name, over }) : undefined
+        },
+        onDragEnd: ({ activeId }) => {
+          const name = getAppDisplayName(activeId)
+          return name ? t('chat.input.toolbar.drag.dropped', { name }) : undefined
+        },
+        onDragCancel: ({ activeId }) => {
+          const name = getAppDisplayName(activeId)
+          return name ? t('chat.input.toolbar.drag.cancelled', { name }) : undefined
+        }
+      }
+    }),
+    [getAppDisplayName, t]
+  )
+  const handleDisabledDragHandleKeyDownCapture = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return
+    const key = event.key.toLowerCase()
+    if (key === ' ' || key === 'spacebar' || key === 'space' || key === 'enter') event.preventDefault()
+  }, [])
+
   const handleMiniAppsSortEnd = useCallback(
     ({ oldIndex, newIndex }: { oldIndex: number; newIndex: number }) => {
-      if (isSearching || isReordering || oldIndex === newIndex) return
+      if (dragDisabled || oldIndex === newIndex) return
       const nextApps = arrayMove(orderedApps, oldIndex, newIndex)
       setOrderedApps(nextApps)
       setIsReordering(true)
@@ -139,7 +187,7 @@ const MiniAppsPage: FC = () => {
           setIsReordering(false)
         })
     },
-    [isReordering, isSearching, orderedApps, reorderMiniAppsByStatus, t]
+    [dragDisabled, orderedApps, reorderMiniAppsByStatus, t]
   )
 
   const handleContextMenu = (e: React.MouseEvent) => {
@@ -253,15 +301,22 @@ const MiniAppsPage: FC = () => {
                 {filteredApps.length > 0 && (
                   <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(84px,92px))] justify-center gap-x-4 gap-y-8 px-2 pt-12 pb-8 sm:gap-x-5 md:gap-x-6">
                     <Sortable
+                      key={i18n.resolvedLanguage ?? i18n.language}
                       items={filteredApps}
                       itemKey="appId"
                       layout="grid"
                       listStyle={SORTABLE_CONTENTS_STYLE}
                       dragHandle
-                      disabled={isSearching || isReordering}
+                      accessibility={dragAccessibility}
                       onSortEnd={handleMiniAppsSortEnd}
                       renderItem={(app, { dragHandleProps }) => (
-                        <div ref={dragHandleProps?.ref} role="group" tabIndex={-1} className="outline-none">
+                        <div
+                          ref={dragHandleProps?.ref}
+                          role="group"
+                          tabIndex={-1}
+                          className="outline-none"
+                          data-no-dnd={dragDisabled ? '' : undefined}
+                          onKeyDownCapture={dragDisabled ? handleDisabledDragHandleKeyDownCapture : undefined}>
                           <App
                             app={app}
                             size={56}

@@ -404,6 +404,49 @@ describe('MiniAppService', () => {
       expect(moved.orderKey > anchor.orderKey).toBe(true)
     })
 
+    it.each([
+      {
+        pinnedId: 'pinned-1',
+        enabledId: 'enabled-1',
+        anchor: { position: 'first' } as const,
+        expectedOrder: ['pinned-1', 'enabled-1']
+      },
+      {
+        pinnedId: 'pinned-2',
+        enabledId: 'enabled-2',
+        anchor: { after: 'before-1' } as const,
+        expectedOrder: ['before-1', 'pinned-2', 'enabled-2', 'after-1']
+      }
+    ])(
+      'separates equal orderKeys across enabled and pinned rows so the swapped order survives reload ($pinnedId)',
+      async ({ pinnedId, enabledId, anchor, expectedOrder }) => {
+        if ('after' in anchor) {
+          await seedCustom({ appId: 'before-1', status: 'enabled', orderKey: 'Z0' })
+          await seedCustom({ appId: 'after-1', status: 'enabled', orderKey: 'a1' })
+        }
+        await seedCustom({ appId: enabledId, status: 'enabled', orderKey: 'a0' })
+        await seedCustom({ appId: pinnedId, status: 'pinned', orderKey: 'a0' })
+
+        miniAppService.reorder([{ id: pinnedId, anchor }])
+
+        const apps = miniAppService.list()
+        const enabled = apps.filter((app) => app.status === 'enabled')
+        const pinned = apps.filter((app) => app.status === 'pinned')
+        const pinnedRow = pinned.find((app) => app.appId === pinnedId)!
+        const enabledRow = enabled.find((app) => app.appId === enabledId)!
+        expect(pinnedRow.orderKey < enabledRow.orderKey).toBe(true)
+        if ('after' in anchor) {
+          const beforeRow = enabled.find((app) => app.appId === 'before-1')!
+          expect(beforeRow.orderKey < pinnedRow.orderKey).toBe(true)
+        }
+
+        const visible = [...enabled, ...pinned].sort((a, b) =>
+          a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0
+        )
+        expect(visible.map((app) => app.appId)).toEqual(expectedOrder)
+      }
+    )
+
     it('should throw NOT_FOUND for non-existent app IDs', async () => {
       let err: unknown
       try {

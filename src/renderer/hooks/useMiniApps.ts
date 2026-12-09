@@ -53,10 +53,6 @@ const isVisibleForRegion = (app: MiniApp, region: MiniAppRegion): boolean => {
   return app.supportedRegions.includes('Global')
 }
 
-function isVisibleStatus(status: MiniAppStatus): boolean {
-  return status === 'enabled' || status === 'pinned'
-}
-
 function compareOrderKey(a: MiniApp, b: MiniApp): number {
   return a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0
 }
@@ -418,9 +414,9 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
    */
   const reorderMiniAppsByStatus = useCallback(
     async (status: MiniAppStatus | 'visible', orderedPartition: MiniApp[]) => {
-      const inScope = (app: MiniApp) => (status === 'visible' ? isVisibleStatus(app.status) : app.status === status)
+      const scopeApps = status === 'visible' ? [...enabled, ...pinned] : { enabled, pinned, disabled }[status]
       const orderedIds = new Set(orderedPartition.map((app) => app.appId))
-      const currentPartition = allApps.filter((app) => orderedIds.has(app.appId) && inScope(app)).sort(compareOrderKey)
+      const currentPartition = scopeApps.filter((app) => orderedIds.has(app.appId)).sort(compareOrderKey)
       const moves = computeMinimalMoves(currentPartition, orderedPartition, 'appId')
       if (moves.length === 0) return
 
@@ -437,7 +433,7 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
         throw toDataApiError(error)
       }
     },
-    [allApps, invalidate, patchMiniAppOrderBatchTrigger, patchMiniAppOrderTrigger]
+    [disabled, enabled, invalidate, patchMiniAppOrderBatchTrigger, patchMiniAppOrderTrigger, pinned]
   )
 
   return {
