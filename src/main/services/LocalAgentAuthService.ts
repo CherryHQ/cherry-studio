@@ -22,6 +22,7 @@ import {
   type LocalAgentConfiguration,
   type LocalAgentRuntime
 } from '@shared/ai/localAgent'
+import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { WindowId } from '@shared/ipc/types'
 import { isSensitiveKey, redactLiteral } from '@shared/utils/redaction'
 
@@ -69,6 +70,15 @@ function accountId(status: RuntimeAccountResult | undefined) {
   return status?.status === 'signed-in' ? status.account?.id || status.account?.email || undefined : undefined
 }
 
+function readSessionAgentId(sessionId: string): string | undefined {
+  try {
+    return agentSessionService.getById(sessionId).agentId ?? undefined
+  } catch (error) {
+    if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) return undefined
+    throw error
+  }
+}
+
 function subscriptionRouteKey(config: LocalAgentRuntime, activeModel?: string) {
   const env = Object.keys(config.env)
     .sort()
@@ -107,9 +117,9 @@ export class LocalAgentAuthService extends BaseService {
       this.registerDisposable(
         runtimeService.onTurnTerminal((event) => {
           if (event.boundary !== 'turn') return
-          const session = agentSessionService.getById(event.sessionId)
-          if (!session?.agentId) return
-          this.prewarmSubscriptionUsage(session.agentId, event.sessionId)
+          const agentId = readSessionAgentId(event.sessionId)
+          if (!agentId) return
+          this.prewarmSubscriptionUsage(agentId, event.sessionId)
         })
       )
     }
@@ -466,7 +476,7 @@ export class LocalAgentAuthService extends BaseService {
         const saved = agentProviderService.getBinding(agentId)
         return saved && resolveLocalAgentCredentials(saved)
       }
-      if (agentSessionService.getById(sessionId)?.agentId !== agentId) return undefined
+      if (readSessionAgentId(sessionId) !== agentId) return undefined
       const persisted = resolveLocalSessionBinding(sessionId, agentId)
       if (!persisted) return undefined
       const live = application.get('AgentSessionRuntimeService').getConnectedLocalRuntime(sessionId)
@@ -588,12 +598,16 @@ export class LocalAgentAuthService extends BaseService {
       } catch {
         result = { status: 'unavailable' }
       }
-      const current = resolveBinding()
-      const currentModel = sessionModel()
       if (
         cancellation.aborted ||
         generation !== this.accountGenerations.get(owner) ||
-        agentGeneration !== (this.agentGenerations.get(agentId) ?? 0) ||
+        agentGeneration !== (this.agentGenerations.get(agentId) ?? 0)
+      ) {
+        return { status: 'unavailable' }
+      }
+      const current = resolveBinding()
+      const currentModel = current ? sessionModel() : undefined
+      if (
         !current ||
         current.sourceModelViaGateway ||
         (getLocalRuntimeCapabilities(current.presetId).requiresActiveModelForSubscriptionUsage && !currentModel) ||
