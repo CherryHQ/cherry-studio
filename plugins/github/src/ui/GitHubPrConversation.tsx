@@ -21,13 +21,15 @@ import { buildConversation, isBotLogin } from './prReviewLogic'
 
 type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
-function ReviewStateBadge({ state, t }: { readonly state: string; readonly t: TranslateFn }) {
+export function ReviewStateBadge({ state, t }: { readonly state: string; readonly t: TranslateFn }) {
   const cls =
     state === 'APPROVED'
       ? 'border-success-border bg-success-subtle text-success-subtle-foreground'
       : state === 'CHANGES_REQUESTED'
         ? 'border-error-border bg-error-subtle text-error-subtle-foreground'
-        : 'border-border bg-muted text-muted-foreground'
+        : state === 'PENDING'
+          ? 'border-warning-border bg-warning-subtle text-warning-subtle-foreground'
+          : 'border-border bg-muted text-muted-foreground'
   const key =
     state === 'APPROVED'
       ? 'pr.review.state.approved'
@@ -35,7 +37,9 @@ function ReviewStateBadge({ state, t }: { readonly state: string; readonly t: Tr
         ? 'pr.review.state.changes_requested'
         : state === 'DISMISSED'
           ? 'pr.review.state.dismissed'
-          : 'pr.review.state.commented'
+          : state === 'PENDING'
+            ? 'pr.review.state.pending'
+            : 'pr.review.state.commented'
   return (
     <Badge variant="outline" className={`h-4 px-1.5 text-[10px] ${cls}`}>
       {t(key)}
