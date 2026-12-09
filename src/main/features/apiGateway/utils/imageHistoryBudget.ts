@@ -35,9 +35,10 @@ function inlineImageBytes(part: CherryUIMessage['parts'][number]): number {
 
 /**
  * Replace the oldest inline images with a text placeholder when the request's inline image
- * bytes exceed `AGENT_IMAGE_HISTORY_BUDGET.high`, bringing them to at most its `target`. Images in the last user
- * message (the newest tool result or the current attachments) are always kept. Returns the input
- * array unchanged when nothing is omitted.
+ * bytes exceed `AGENT_IMAGE_HISTORY_BUDGET.high`, bringing them to at most its `target`. Images of the
+ * current turn are always kept: every message after the last assistant message (the newest tool results and any
+ * trailing runtime reminders), or the last user message when an assistant message ends the history. Returns the
+ * input array unchanged when nothing is omitted.
  */
 export function pruneHistoryImages(messages: CherryUIMessage[]): ImageHistoryBudgetResult {
   const budget = AGENT_IMAGE_HISTORY_BUDGET
@@ -46,7 +47,8 @@ export function pruneHistoryImages(messages: CherryUIMessage[]): ImageHistoryBud
   if (total <= budget.high) return { messages, omittedCount: 0, omittedBytes: 0 }
 
   const lastUser = messages.findLastIndex((message) => message.role === 'user')
-  const protectedIndex = lastUser >= 0 ? lastUser : messages.length - 1
+  const lastAssistant = messages.findLastIndex((message) => message.role === 'assistant')
+  const protectedIndex = Math.min(lastAssistant + 1, lastUser >= 0 ? lastUser : messages.length - 1)
   const toOmit = Math.ceil((total - budget.target) / budget.step) * budget.step
   let omittedBytes = 0
   let omittedCount = 0

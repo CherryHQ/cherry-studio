@@ -10,7 +10,7 @@ Agent 会话中返回图片的工具结果（pi-durable 的 `read`、Codex 的 `
 
 ## Decision
 
-- `src/main/features/apiGateway/utils/imageHistoryBudget.ts` 按线上长度统计内联 `data:` 图片。总量超过 20 MiB 时，从最老的图片开始替换为文本占位，直到剩余不超过 12 MiB。每张工具结果图片前的锚点文本保留，模型仍能知道被省略的图片来自哪次调用。最后一条真实 user 消息里的图片（最新的工具结果或本轮附件）永远不会被省略。预算在网关追加合成的 continuation 消息之前计算，所以这条消息抢不走这项保护。
+- `src/main/features/apiGateway/utils/imageHistoryBudget.ts` 按线上长度统计内联 `data:` 图片。总量超过 20 MiB 时，从最老的图片开始替换为文本占位，直到剩余不超过 12 MiB。每张工具结果图片前的锚点文本保留，模型仍能知道被省略的图片来自哪次调用。当前轮的图片永远不会被省略。当前轮指最后一条 assistant 消息之后的所有消息：最新的工具结果，加上紧跟其后的 Claude Code 运行时提醒（Chat Completions 会把这些提醒当作末尾的 user 消息）。如果历史以 assistant 消息结尾，当前轮就是最后一条 user 消息。预算在网关追加合成的 continuation 消息之前计算，所以这条消息抢不走这项保护。
 - 需要省略的字节数按 4 MiB 向上取整。历史增长时，只有总量跨过一个步长，分界点才会后移，所以大多数轮次的 prompt 缓存前缀都能保留。
 - `prepareGatewayMessage` 只对内部请求（`isInternalRequest`）应用这个预算。修改的只是本次请求的副本，保存的 transcript 和 UI 中的图片全部保留。外部 API 客户端的请求原样透传。
 - pi 注册网关模型时设置 `inputLimits.images.resize`：每张图 base64 不超过 1.5 MiB（`PI_TOOL_IMAGE_RESIZE`）。只有 `read` 使用这个上限，文件图片的体积约为原来 4.5 MiB 上限的三分之一。不安装原生的 `fit-images` 扩展：computer use 的点击坐标以截图原始像素为准，按字节上限压缩截图会把它缩小（一张 1600×1600 的 PNG 被缩成 1200×1200），而观察结果和点击转发仍按原尺寸。所以 MCP 和 computer use 截图保持原始几何尺寸，只由网关预算约束。
@@ -35,4 +35,5 @@ Agent 会话中返回图片的工具结果（pi-durable 的 `read`、Codex 的 `
 - 回归：`durableDesktop.test.ts` 把一张超过 1.5 MiB 的 1600×1600 自动化截图交给已安装的 `afterTool` hook，输出与输入完全一致。装上 `fit-images` 后图片被改写，测试失败。
 - 回归：`anthropicAgent.integration.test.ts` 发送 5 张约 5 MiB 的本轮附件，后面跟一条只有文本的 assistant 消息。5 张图都随合成的 continuation 一起到达上游。按修复前的顺序（先追加再裁剪）只剩 2 张。
 - 回归：`anthropicAgent.integration.test.ts` 通过 `processMessage` 向一个记录请求体的 Anthropic 上游发送 5 张可解码的约 4.6 MiB 工具图片。内部请求保留 2 张图、3 条占位文本；外部请求 5 张全部保留。
+- 回归：同一文件向 Chat Completions 上游发送 5 张约 5 MiB 的当前工具图片，后面跟一条 Claude Code 运行时提醒，5 张都到达。只保护最后一条 user 消息（即那条提醒）时只剩 2 张。
 - 调用方：`gatewayModelBinding`、`durableDesktop`、`durableMcp`、内部 Anthropic Agent 网关集成测试、`objectStream.startup`、`agentContinuation.serialization` 测试均通过。

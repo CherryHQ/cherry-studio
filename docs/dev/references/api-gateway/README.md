@@ -361,8 +361,11 @@ The OpenAI, Anthropic, and Gemini generation routes call
 
    For authenticated internal requests, `pruneHistoryImages`
    (`utils/imageHistoryBudget.ts`) then bounds the replayed inline images. Once they
-   exceed 20 MiB, the oldest images outside the last user message become a text
-   placeholder until at most 12 MiB remain. The amount removed is rounded up to
+   exceed 20 MiB, the oldest images outside the current turn become a text
+   placeholder until at most 12 MiB remain. The current turn is every message
+   after the last assistant message, or the last user message when an assistant
+   message ends the history. The budget runs before the synthetic continuation
+   is appended. The amount removed is rounded up to
    4 MiB steps, so the cached prefix rarely moves. Only this request changes; the
    caller's stored history and external callers' requests are unchanged.
 4. **Assemble overrides.** Sampling + tools + provider options are merged into a

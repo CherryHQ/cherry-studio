@@ -1202,6 +1202,66 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       expect(placeholders()).toHaveLength(0)
       expect(sentBlocks.at(-1)?.text).toBe(AGENT_CONTINUATION_TEXT)
     })
+
+    it('keeps the newest tool images when Claude Code runtime reminders follow them on a Chat Completions upstream', async () => {
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: 'wire::vision-chat',
+          providerId: 'wire',
+          modelId: 'vision-chat',
+          name: 'vision-chat',
+          capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION],
+          supportsStreaming: true,
+          isEnabled: true,
+          orderKey: 'a2',
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        })
+        .run()
+      let sent: Array<{ role: string; content?: unknown }> = []
+      mocks.transport.mockImplementation(async (_url, init) => {
+        sent = JSON.parse(String(init?.body)).messages
+        return new Response(
+          `data: ${JSON.stringify({
+            id: 'openai-result',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'vision-chat',
+            choices: [{ index: 0, delta: { content: 'Done' }, finish_reason: 'stop' }]
+          })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } }
+        )
+      })
+
+      const response = await processMessage({
+        params: {
+          model: 'wire:vision-chat',
+          max_tokens: 2048,
+          messages: [
+            { role: 'user', content: 'Capture the five screens' },
+            { role: 'assistant', content: [{ type: 'tool_use', id: 'capture', name: 'echo', input: { value: 1 } }] },
+            {
+              role: 'user',
+              content: [
+                { type: 'tool_result', tool_use_id: 'capture', content: [image(), image(), image(), image(), image()] }
+              ]
+            },
+            // Claude Code's mid-conversation runtime notice; Chat Completions receives it as a trailing user message.
+            { role: 'system', content: 'MCP server fixture connected.' }
+          ] as MessageParam[],
+          tools: [{ name: 'echo', input_schema: { type: 'object' } }]
+        },
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers()
+      })
+
+      expect(response.status).toBe(200)
+      expect(sent.at(-1)).toMatchObject({ role: 'user' })
+      const parts = sent.flatMap((message) => (Array.isArray(message.content) ? (message.content as SentBlock[]) : []))
+      expect(parts.filter((part) => part.type === 'image_url')).toHaveLength(5)
+      expect(parts.filter((part) => part.text === OMITTED_HISTORY_IMAGE_TEXT)).toHaveLength(0)
+    })
   })
 
   it('breaks bound tool pinning when a new visible user message is merged into the tool_result message', async () => {
