@@ -947,6 +947,7 @@ export class MainWindowService extends BaseService {
     } else {
       // Singleton: WM creates a fresh window when none exists; openMainWindow re-injects
       // the dynamic options (windowState bounds, theme, zoom) since the registry only carries statics.
+      this.initialLaunch = undefined
       this.openMainWindow(initData)
     }
   }

@@ -1621,6 +1621,17 @@ describe('MainWindowService', () => {
       expect(dockShowMock).not.toHaveBeenCalled()
     })
 
+    it('shows the replacement on explicit activation when tray startup never created a window', async () => {
+      const { created } = await bootWith(true)
+
+      svc.showMainWindow()
+      const replacement = createMockWindow()
+      created({ window: replacement })
+      replacement.emit('ready-to-show')
+
+      expect(replacement.show).toHaveBeenCalledTimes(1)
+    })
+
     it('keeps the upgrade panel focused on activation until the main screen paints', async ({ onTestFinished }) => {
       const startupPanel = createMockWindow()
       const panel = vi
