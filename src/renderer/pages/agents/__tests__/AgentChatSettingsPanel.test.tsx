@@ -51,6 +51,7 @@ const agentConversationControlsPropsMock = vi.hoisted(() => ({
 const conversationShellPropsMock = vi.hoisted(() => ({
   last: undefined as any
 }))
+const previewConfigChangeMock = vi.hoisted(() => vi.fn())
 const toolApprovalRespondMock = vi.hoisted(() => vi.fn())
 const refreshCommandCatalogMock = vi.hoisted(() => vi.fn())
 const currentTab = vi.hoisted(() => ({ id: undefined as string | undefined, active: true }))
@@ -61,6 +62,7 @@ const citationsPanelModuleLoads = vi.hoisted(() => ({ value: 0 }))
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
     request: (route: string, input: unknown) => {
+      if (route === 'ai.agent.preview_config_change') return previewConfigChangeMock(input)
       if (route === 'ai.tool.respond_approval') return toolApprovalRespondMock(input)
       if (route === 'ai.agent.session.commands') return refreshCommandCatalogMock(input)
       return Promise.resolve(route === 'ai.agent.attachment_selections.list' ? [] : undefined)
@@ -789,5 +791,44 @@ describe('AgentChat settings panel', () => {
       topicId: 'agent-session:session-1',
       anchorId: 'message-1'
     })
+  })
+
+  it('approves a pending config_update prompt edit after preview resolves and dismisses the card once settled', async () => {
+    const toolPart = {
+      type: 'tool-mcp__cherry_tools__config_update',
+      toolName: 'mcp__cherry_tools__config_update',
+      toolCallId: 'call-1',
+      state: 'approval-requested',
+      input: { instructions: 'Updated prompt' },
+      approval: { id: 'approval-prompt-1' }
+    }
+    partsByMessageIdMock.value = { 'message-1': [toolPart] }
+    const preview = Promise.withResolvers<{ ok: true; summary: string[] }>()
+    previewConfigChangeMock.mockReturnValueOnce(preview.promise)
+    const conversationBootstrap = createConversationBootstrap()
+    const { rerender } = renderAgentChat({ conversationBootstrap })
+    const allow = screen.getByRole('button', { name: 'agent.toolPermission.button.allow' })
+
+    expect(allow).toBeDisabled()
+    await act(async () => preview.resolve({ ok: true, summary: ['System Prompt: Old → Updated prompt'] }))
+    expect(allow).toBeEnabled()
+    fireEvent.click(allow)
+
+    await waitFor(() =>
+      expect(toolApprovalRespondMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          approvalId: 'approval-prompt-1',
+          approved: true,
+          topicId: 'agent-session:session-1',
+          anchorId: 'message-1'
+        })
+      )
+    )
+    expect(allow).toBeInTheDocument()
+    partsByMessageIdMock.value = {
+      'message-1': [{ ...toolPart, state: 'output-available', output: { ok: true } }]
+    }
+    rerender(<AgentChat conversationBootstrap={conversationBootstrap} />)
+    expect(screen.queryByRole('button', { name: 'agent.toolPermission.button.allow' })).not.toBeInTheDocument()
   })
 })
