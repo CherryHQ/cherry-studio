@@ -69,4 +69,50 @@ describe('runPainting error surfacing', () => {
     const original = new PaintingGenerateError('PROMPT_REQUIRED')
     await expect(fail(original)).rejects.toBe(original)
   })
+
+  it('maps the local pixel-limit rejection to painting guidance', async () => {
+    const detail = { name: 'Error', message: 'Input image exceeds pixel limit', stack: null, errorSource: 'local' }
+    const error = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, '', detail)
+
+    await expect(fail(error)).rejects.toMatchObject({
+      name: 'PaintingGenerateError',
+      code: 'INPUT_IMAGE_PIXEL_LIMIT_EXCEEDED'
+    })
+  })
+
+  it('preserves an HTTP 400 provider error with the same pixel-limit message', async () => {
+    const detail = {
+      name: 'AI_APICallError',
+      message: 'Input image exceeds pixel limit',
+      stack: null,
+      statusCode: 400,
+      responseBody: null
+    }
+    const error = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, '', detail)
+
+    await expect(fail(error)).rejects.toMatchObject({
+      code: 'REMOTE_ERROR',
+      message: 'Input image exceeds pixel limit'
+    })
+  })
+
+  it('preserves a failed job with the same pixel-limit message and no HTTP metadata', async () => {
+    const detail = { name: 'Error', message: 'Input image exceeds pixel limit', stack: null, cause: null }
+    const error = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, '', detail)
+
+    await expect(fail(error)).rejects.toMatchObject({
+      code: 'REMOTE_ERROR',
+      message: 'Input image exceeds pixel limit'
+    })
+  })
+
+  it('preserves an unrelated local diagnostic', async () => {
+    const detail = { name: 'Error', message: '[SQLITE_BUSY] database is locked', stack: null, errorSource: 'local' }
+    const error = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, '', detail)
+
+    await expect(fail(error)).rejects.toMatchObject({
+      code: 'REMOTE_ERROR',
+      message: '[SQLITE_BUSY] database is locked'
+    })
+  })
 })

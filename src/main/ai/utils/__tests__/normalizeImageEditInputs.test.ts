@@ -6,6 +6,7 @@ import sharp from 'sharp'
 import { describe, expect, it, vi } from 'vitest'
 
 import { normalizeImageEditInputs } from '../normalizeImageEditInputs'
+import { serializeError } from '../serializeError'
 
 function dataUrl(bytes: Buffer, mediaType = 'image/jpeg'): string {
   return `data:${mediaType};base64,${bytes.toString('base64')}`
@@ -184,6 +185,46 @@ describe('normalizeImageEditInputs', () => {
     bytes.writeUInt16BE(10001, frame + 5)
     bytes.writeUInt16BE(10000, frame + 7)
     await expect(normalizeImageEditInputs([dataUrl(bytes)])).rejects.toThrow(/pixel limit/i)
+  })
+
+  it('marks an oversized RGB base PNG as a local error through serialization', async () => {
+    const png = await sharp({ create: { width: 10001, height: 10000, channels: 3, background: '#ffffff' } })
+      .png({ compressionLevel: 1 })
+      .toBuffer()
+    const result = normalizeImageEditInputs([dataUrl(png, 'image/png')], undefined, true)
+    const detail = { message: 'Input image exceeds pixel limit', errorSource: 'local' }
+
+    await expect.soft(result).rejects.toEqual(expect.objectContaining(detail))
+    const error: unknown = await result.catch((error: unknown) => error)
+    expect(serializeError(error)).toMatchObject(detail)
+  })
+
+  it('preserves an RGB base PNG at exactly 100 million pixels', async () => {
+    const png = await sharp({ create: { width: 10000, height: 10000, channels: 3, background: '#ffffff' } })
+      .png({ compressionLevel: 1 })
+      .toBuffer()
+    const input = dataUrl(png, 'image/png')
+
+    await expect(normalizeImageEditInputs([input], undefined, true)).resolves.toEqual([input])
+  })
+
+  it('marks an oversized JPEG rejection as local', async () => {
+    const bytes = await photo().jpeg().toBuffer()
+    const frame = bytes.indexOf(Buffer.from([0xff, 0xc0]))
+    expect(frame).toBeGreaterThan(0)
+    bytes.writeUInt16BE(10001, frame + 5)
+    bytes.writeUInt16BE(10000, frame + 7)
+
+    await expect(normalizeImageEditInputs([dataUrl(bytes)])).rejects.toMatchObject({
+      message: 'Input image exceeds pixel limit',
+      errorSource: 'local'
+    })
+  })
+
+  it('rejects an unreadable PNG without marking it as a local pixel-limit error', async () => {
+    await expect(normalizeImageEditInputs(['data:image/png;base64,AAAA'], undefined, true)).rejects.not.toMatchObject({
+      errorSource: 'local'
+    })
   })
 
   it('sends a single-image JPEG with the correct MIME while preserving the PNG mask', async () => {

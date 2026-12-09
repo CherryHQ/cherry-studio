@@ -27,7 +27,16 @@ export async function normalizeImageEditInputs(
     const sharp = (await import('sharp')).default
     signal?.throwIfAborted()
     const pipeline = sharp(bytes, { limitInputPixels: MAX_IMAGE_EDIT_INPUT_PIXELS })
-    const metadata = await pipeline.metadata()
+    let metadata: Awaited<ReturnType<typeof pipeline.metadata>>
+    try {
+      metadata = await pipeline.metadata()
+    } catch (error) {
+      // Tag Sharp's pixel-limit rejection as local so renderer mapping never misattributes a remote provider error.
+      if (error instanceof Error && error.message === 'Input image exceeds pixel limit') {
+        Object.assign(error, { errorSource: 'local' as const })
+      }
+      throw error
+    }
     signal?.throwIfAborted()
     if (inspectAlpha && metadata.hasAlpha) {
       const output = await pipeline.autoOrient().flatten({ background: '#ffffff' }).png().toBuffer()

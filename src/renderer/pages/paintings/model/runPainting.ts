@@ -77,6 +77,9 @@ export async function runPainting(
       if (detail?.statusCode === 401 || detail?.providerErrorCategory === 'auth') {
         throw createPaintingGenerateError('REQ_ERROR_TOKEN')
       }
+      if (detail?.errorSource === 'local' && detail.message === 'Input image exceeds pixel limit') {
+        throw createPaintingGenerateError('INPUT_IMAGE_PIXEL_LIMIT_EXCEEDED')
+      }
       if (detail) {
         throw createPaintingGenerateError('REMOTE_ERROR', { message: aiDetailMessage(detail) })
       }
