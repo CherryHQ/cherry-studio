@@ -116,6 +116,16 @@ describe('buildPieChart legend overlap guard (#27054)', () => {
     expect(wrapLegendLines(formatted).length).toBeLessThanOrEqual(2)
   })
 
+  it('keeps a slash-separated name that fits two lines intact', () => {
+    // ECharts breaks words after '/', so this name wraps onto two 240px
+    // lines; cutting it would shorten a label that already fits.
+    const name = Array(3).fill('E'.repeat(14)).join('/')
+    expect(wrapLegendLines(name)).toHaveLength(2)
+    const option = buildPieChart({ data: [{ name, value: 1 }] }, false, theme)
+    const legend = option.legend as { formatter?: (name: string) => string }
+    expect(legend.formatter?.(name)).toBe(name)
+  })
+
   it('keeps names that fit within two lines intact instead of cutting by character count', () => {
     const option = buildPieChart({ data }, false, theme)
     const legend = option.legend as { formatter?: (name: string) => string }

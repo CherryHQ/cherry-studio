@@ -3091,6 +3091,9 @@ importers:
       zod:
         specifier: 4.6.6
         version: 4.6.6
+      zrender:
+        specifier: 6.1.0
+        version: 6.1.0
     devDependencies:
       '@neplex/vectorizer':
         specifier: ^0.0.5

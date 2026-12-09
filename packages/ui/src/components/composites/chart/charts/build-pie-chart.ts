@@ -2,6 +2,7 @@ import { PieChart as EchartsPieChart } from 'echarts/charts'
 import { LegendComponent, TimelineComponent, type TimelineComponentOption, TooltipComponent } from 'echarts/components'
 import type { EChartsCoreOption } from 'echarts/core'
 import { use as registerEchartsModules } from 'echarts/core'
+import { measureText } from 'zrender/lib/contain/text.js'
 
 import type { PieChartDatum, PieChartProps } from '../types'
 import type { ChartTheme } from '../use-chart-theme'
@@ -21,37 +22,19 @@ const LEGEND_FONT = `${LEGEND_FONT_SIZE}px sans-serif`
 const LEGEND_LINE_WIDTH = 240
 const LEGEND_MAX_LINES = 2
 
-// Widths come from a shared canvas, measuring per character the way zrender
-// does (a per-glyph ASCII width map plus one wide-char width for the rest).
-// Environments without canvas (unit tests) fall back to zrender's own glyph
-// table, encoded one char per glyph from code 32 with the width in
-// hundredths of the font size biased by 20; unlisted glyphs count full-width.
-let legendMeasureContext: CanvasRenderingContext2D | null | undefined
-
-const GLYPH_WIDTH_MAP: Record<string, number> = {}
-{
-  const encoded =
-    "007LLmW'55;N0500LLLLLLLLLL00NNNLzWW\\\\WQb\\0FWLg\\bWb\\WQ\\WrWWQ000CL5LLFLL0LL**F*gLLLL5F0LF\\FFF5.5N"
-  for (let i = 0; i < encoded.length; i++) {
-    GLYPH_WIDTH_MAP[String.fromCharCode(i + 32)] = (encoded.charCodeAt(i) - 20) / 100
-  }
-}
-
+// Widths come from zrender's own measureText, the same call ECharts' text
+// wrapping makes, so the cap and the legend always measure with the same
+// font metrics on every platform (canvas in the app, zrender's glyph-table
+// fallback in unit tests). Per zrender's wrapText, characters are measured
+// individually: ASCII at their own width and every wider-script glyph at one
+// shared wide-char width.
 let wideCharWidth: number | undefined
 
 function legendCharWidth(ch: string): number {
-  if (legendMeasureContext === undefined) {
-    legendMeasureContext = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
-    if (legendMeasureContext) legendMeasureContext.font = LEGEND_FONT
-  }
   const code = ch.charCodeAt(0)
-  if (legendMeasureContext) {
-    if (code <= 127) return legendMeasureContext.measureText(ch).width
-    wideCharWidth ??= legendMeasureContext.measureText('\u56fd').width
-    return wideCharWidth
-  }
-  if (code <= 127) return (GLYPH_WIDTH_MAP[ch] ?? GLYPH_WIDTH_MAP.a) * LEGEND_FONT_SIZE
-  return LEGEND_FONT_SIZE
+  if (code <= 127) return measureText(ch, LEGEND_FONT).width
+  wideCharWidth ??= measureText('\u56fd', LEGEND_FONT).width
+  return wideCharWidth
 }
 
 // zrender breaks words after these alphabetic characters; characters outside

@@ -214,7 +214,8 @@
     "unified": "^11.0.5",
     "unist-util-visit": "5.0.0",
     "vaul": "^1.1.2",
-    "zod": "4.6.6"
+    "zod": "4.6.6",
+    "zrender": "6.1.0"
   },
   "devDependencies": {
     "@neplex/vectorizer": "^0.0.5",
