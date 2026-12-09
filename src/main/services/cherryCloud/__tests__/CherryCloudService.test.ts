@@ -164,6 +164,8 @@ const resolveRegistryModels = vi.spyOn(providerRegistryService, 'resolveModels')
 
 const sessionId = '00000000-0000-4000-8000-000000000010'
 const accountId = '00000000-0000-4000-8000-000000000020'
+const accountPlansEntry = (id = accountId) =>
+  `https://cloud.cherryai.com/account/login?profile=${id}&return_to=%2Faccount%2Fplans`
 const deviceId = '00000000-0000-4000-8000-000000000030'
 const token = (character: string) => character.repeat(42) + 'A'
 const accountSnapshot = {
@@ -1212,7 +1214,7 @@ describe('CherryCloudService', () => {
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
 
     pendingEntry.resolve(portalEntry())
-    await expect(callback).resolves.toBeUndefined()
+    await expect(callback).resolves.toBeNull()
     await expect(cancellation).resolves.toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
     expect(mocks.savedSession).toBeNull()
   })
@@ -1247,7 +1249,7 @@ describe('CherryCloudService', () => {
     const validCallback = callback(portalCallback())
 
     await expect(invalidCallback).rejects.toThrow('does not match')
-    await expect(validCallback).resolves.toBeUndefined()
+    await expect(validCallback).resolves.toBe(accountId)
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
   })
 
@@ -1278,7 +1280,7 @@ describe('CherryCloudService', () => {
 
     expect(await service.getStatus()).toMatchObject({ phase: 'authorizing', accountId: null, displayName: null })
     pendingEntry.resolve(portalEntry())
-    await expect(Promise.all([validCallback, errorCallback])).resolves.toEqual([undefined, undefined])
+    await expect(Promise.all([validCallback, errorCallback])).resolves.toEqual([accountId, accountId])
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
   })
 
@@ -1974,7 +1976,7 @@ describe('CherryCloudService', () => {
       outcome: 'superseded'
     })
     await expect(service.openAccountPortal(input, 'w1')).resolves.toEqual({ outcome: 'opened' })
-    expect(mocks.openExternal).toHaveBeenCalledWith('https://cloud.cherryai.com/account/plans')
+    expect(mocks.openExternal).toHaveBeenCalledWith(accountPlansEntry())
   })
 
   describe('AMD entry', () => {
@@ -2134,15 +2136,12 @@ describe('CherryCloudService', () => {
     await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledOnce())
     for (let index = 1; index < clicks; index++) requests.push(service.startSubscription(`w${index + 1}`))
     await vi.waitFor(() => expect(mocks.windowLookup).toHaveBeenCalledWith(`w${clicks}`))
-    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual(['https://cloud.cherryai.com/account/plans'])
+    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([accountPlansEntry()])
     opened.resolve()
     await Promise.all(requests)
 
     await service.startSubscription('w3')
-    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
-      'https://cloud.cherryai.com/account/plans',
-      'https://cloud.cherryai.com/account/plans'
-    ])
+    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([accountPlansEntry(), accountPlansEntry()])
     await service._doStop()
   })
 
@@ -2158,10 +2157,7 @@ describe('CherryCloudService', () => {
     await Promise.all([first, second])
     await expect(login).resolves.toMatchObject({ outcome: 'signed-in' })
     expect(mocks.portal.beginSignIn).toHaveBeenCalledTimes(1)
-    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
-      portalStartUrl,
-      'https://cloud.cherryai.com/account/plans'
-    ])
+    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([portalStartUrl, accountPlansEntry()])
     await service._doStop()
   })
 
@@ -2180,7 +2176,7 @@ describe('CherryCloudService', () => {
     expect((await service.getStatus()).phase).toBe('signed-in')
     mocks.windowLookup.mockReturnValue({ isDestroyed: () => false })
     await service.startSubscription('w2')
-    expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe('https://cloud.cherryai.com/account/plans')
+    expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe(accountPlansEntry())
     await service._doStop()
   })
 
@@ -2255,10 +2251,7 @@ describe('CherryCloudService', () => {
     await old
     const joined = service.startSubscription('w3')
     await vi.waitFor(() => expect(mocks.windowLookup).toHaveBeenCalledWith('w3'))
-    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
-      'https://cloud.cherryai.com/account/plans',
-      'https://cloud.cherryai.com/account/plans'
-    ])
+    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([accountPlansEntry(), accountPlansEntry()])
     newBrowser.resolve()
     await Promise.all([next, joined])
     await service._doStop()
@@ -2285,7 +2278,7 @@ describe('CherryCloudService', () => {
       await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledTimes(3))
       await next
       expect((await service.getStatus()).accountId).toBe(nextAccountId)
-      expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe('https://cloud.cherryai.com/account/plans')
+      expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe(accountPlansEntry(nextAccountId))
     } finally {
       oldBrowser.resolve()
       await Promise.all([old, next])

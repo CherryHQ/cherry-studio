@@ -48,6 +48,24 @@ describe('CherryCloudLoopbackCallback', () => {
     expect(callback).toHaveBeenCalledTimes(2)
   })
 
+  it('names the signed-in account on a successful completion page only', async () => {
+    const accountId = '00000000-0000-4000-8000-000000000020'
+    receiver = await CherryCloudLoopbackCallback.open(async () => accountId, 'https://cloud.cherryai.com')
+    const success = await fetch(`http://127.0.0.1:${receiver.port}/cloud-auth/callback?code=code&state=state`, {
+      redirect: 'manual'
+    })
+    expect(success.headers.get('location')).toBe(
+      `https://cloud.cherryai.com/login/complete#desktop_result=success&profile=${accountId}`
+    )
+
+    receiver.dispose()
+    receiver = await CherryCloudLoopbackCallback.open(async () => accountId, 'https://cloud.cherryai.com')
+    const failure = await fetch(`http://127.0.0.1:${receiver.port}/cloud-auth/callback?error=access_denied&state=s`, {
+      redirect: 'manual'
+    })
+    expect(failure.headers.get('location')).toBe('https://cloud.cherryai.com/login/complete#desktop_result=failure')
+  })
+
   it('sends the browser to the completion page of the Cloud the sign-in entered', async () => {
     const callback = vi.fn(async (): Promise<void> => {
       receiver?.setCompletionOrigin('https://cloud.cherryai.com.cn')
