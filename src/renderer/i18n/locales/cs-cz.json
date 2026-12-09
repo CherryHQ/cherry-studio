@@ -3962,6 +3962,7 @@
   "paintings.upscale.detail": "Detail",
   "paintings.upscale.image_required": "Nejprve nahrajte obrázek ke zvětšení",
   "paintings.upscale.prompt_placeholder": "Nahrajte obrázek ke zvětšení. Při zvětšování se textový prompt ignoruje.",
+  "paintings.upscale.requires_2k_for_8k": "Zvětšení na 8K vyžaduje vstupní obrázek s rozlišením alespoň 2K (nebo s delší stranou ≥ 4096 px). Nejprve obrázek zvětšete na 2K.",
   "paintings.upscale.resemblance": "Podobnost",
   "paintings.watermark": "Přidat vodoznak",
   "paintings.zhipu.custom_size_divisible": "Vlastní velikost musí být dělitelná 16",
