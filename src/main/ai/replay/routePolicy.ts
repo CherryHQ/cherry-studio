@@ -1,12 +1,17 @@
-import type { LanguageModelV3Message, LanguageModelV3Prompt } from '@ai-sdk/provider'
-
-import { sha256Hex } from '@cherrystudio/model-runtime/wire'
+import {
+  decideContinuationRoute,
+  getPendingReplayRoute,
+  isReplayUserMessage,
+  sha256Hex,
+  ToolContinuationRouteError
+} from '@cherrystudio/model-runtime/wire'
 import { resolveAihubmixChatRoute, resolveDmxapiChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import { isDeepSeekModel } from '@shared/utils/model'
 
 import type { SdkConfig } from '../provider/sdkConfig'
-import { type ActiveToolStep, type ContinuationDecision, readReplayBinding } from './types'
+
+export { decideContinuationRoute, getPendingReplayRoute, isReplayUserMessage, ToolContinuationRouteError }
 
 export function getReplayEndpoint(
   endpoint: EndpointType | undefined,
@@ -61,68 +66,4 @@ export function getReplayRouteId(
     'location' in settings ? settings.location : undefined
   ]
   return sha256Hex(JSON.stringify(route))
-}
-
-export class ToolContinuationRouteError extends Error {
-  constructor() {
-    super('The route required to continue this tool call is unavailable. The tool results were retained.')
-    this.name = 'ToolContinuationRouteError'
-  }
-}
-
-/** Decide whether an active tool continuation must pin its source route or can run on the target route. */
-export function decideContinuationRoute<Target>(input: {
-  steps: readonly ActiveToolStep<Target>[]
-  completedToolCallIds: ReadonlySet<string>
-  targetRequiresPlainReasoning: boolean
-}): ContinuationDecision<Target> {
-  let pinned: { routeId: string; target: Target } | undefined
-  for (const step of input.steps) {
-    if (step.binding === 'plain-reasoning' && !input.targetRequiresPlainReasoning) continue
-    if (!step.toolCallIds.some((id) => input.completedToolCallIds.has(id))) continue
-    if (pinned && pinned.routeId !== step.routeId) throw new ToolContinuationRouteError()
-    pinned = { routeId: step.routeId, target: step.target }
-  }
-  return pinned ? { kind: 'pin-origin', ...pinned } : { kind: 'use-target' }
-}
-
-export function isReplayUserMessage(
-  message: LanguageModelV3Message
-): message is Extract<LanguageModelV3Message, { role: 'user' }> {
-  return message.role === 'user' && message.providerOptions?.cherry?.toolResultMedia !== true
-}
-
-export function getPendingReplayRoute(
-  prompt: LanguageModelV3Prompt,
-  options?: { targetRequiresPlainReasoning?: boolean }
-): string | undefined {
-  const active = prompt.slice(prompt.findLastIndex(isReplayUserMessage) + 1)
-  const completedToolCallIds = new Set(
-    active.flatMap((message) =>
-      message.role === 'tool'
-        ? message.content.flatMap((part) => (part.type === 'tool-result' ? [part.toolCallId] : []))
-        : []
-    )
-  )
-  const steps: ActiveToolStep<string>[] = active
-    .filter((message) => message.role === 'assistant')
-    .flatMap((message) => {
-      const toolCallIds = message.content.flatMap((part) =>
-        part.type === 'tool-call' && !part.providerExecuted ? [part.toolCallId] : []
-      )
-      return message.content.flatMap((part) => {
-        const cherry = part.providerOptions?.cherry
-        const routeId = cherry?.replayRouteId
-        const binding = readReplayBinding(cherry)
-        return typeof routeId === 'string' && binding !== 'none'
-          ? [{ routeId, binding, toolCallIds, target: routeId }]
-          : []
-      })
-    })
-  const decision = decideContinuationRoute({
-    steps,
-    completedToolCallIds,
-    targetRequiresPlainReasoning: options?.targetRequiresPlainReasoning ?? true
-  })
-  return decision.kind === 'pin-origin' ? decision.routeId : undefined
 }

@@ -21,3 +21,7 @@ Every runtime source module and built artifact (`dist/*.mjs`, `dist/*.cjs`) is v
 - No `crypto.subtle` or `import.meta`.
 - No desktop (`@main/*`, `@application`, `@logger`, `electron`), shared (`@shared/*`), or React Native / Expo direct imports.
 - Host-owned side effects (`fetch`, logger, clock, UUID, default headers, credential resolution) are injected via `ModelRuntimeHost` or middleware options.
+
+## Migration parity ledger
+
+`pnpm --filter @cherrystudio/model-runtime check:migration` validates every non-test `.ts` file across `src/main/utils/http.ts`, `src/main/ai/{messages,provider,replay,runtime/aiSdk,utils}`, and `packages/aiCore/src` against `scripts/migration-manifest.json`, ensuring zero unclassified files, zero stale entries, and `sunk`/`adapter` references pointing to live `@cherrystudio/model-runtime` exports.

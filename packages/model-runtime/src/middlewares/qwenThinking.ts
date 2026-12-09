@@ -1,3 +1,4 @@
+import type { SharedV3ProviderOptions } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
 /**
@@ -30,5 +31,28 @@ export function createQwenThinkingMiddleware(enableThinking: boolean): LanguageM
 
       return transformedParams
     }
+  }
+}
+
+export function applyQwenEnableThinkingProviderOptions(
+  providerOptions: SharedV3ProviderOptions | undefined,
+  providerOptionsKey: string,
+  enabled: boolean
+): SharedV3ProviderOptions {
+  const next = { ...providerOptions }
+  next[providerOptionsKey] = { ...next[providerOptionsKey], enable_thinking: enabled }
+  return next
+}
+
+export function createQwenEnableThinkingMiddleware(
+  providerOptionsKey: string,
+  enabled: boolean
+): LanguageModelMiddleware {
+  return {
+    specificationVersion: 'v3',
+    transformParams: async ({ params }) => ({
+      ...params,
+      providerOptions: applyQwenEnableThinkingProviderOptions(params.providerOptions, providerOptionsKey, enabled)
+    })
   }
 }

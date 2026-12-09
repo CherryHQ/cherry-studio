@@ -8,6 +8,7 @@ import type {
 import { describe, expect, it, vi } from 'vitest'
 
 import {
+  applyQwenEnableThinkingProviderOptions,
   createAnchoredReasoningExtraction,
   createAnthropicCacheMiddleware,
   createAnthropicThinkingBindingMiddleware,
@@ -18,19 +19,32 @@ import {
   createGatewayAnthropicCacheMiddleware,
   createGrokReasoningReplayMiddleware,
   createNoThinkMiddleware,
+  createOmitSignedGeminiWhitespaceMiddleware,
   createOpenrouterReasoningMiddleware,
   createOverflowRecoveryMiddleware,
   createProviderErrorBoundaryMiddleware,
+  createQwenAnthropicWebToolsMiddleware,
+  createQwenEnableThinkingMiddleware,
   createQwenThinkingMiddleware,
+  createReplayMiddleware,
   createStripReasoningReplayMiddleware,
   createToolSchemaCompatibilityMiddleware,
   DSML_TOOL_CALLS_CLOSE,
   DSML_TOOL_CALLS_OPEN,
   gatewayUsageNormalizeMiddleware,
+  geminiCompatibleToolSignatures,
+  QWEN_ANTHROPIC_CLIENT_IDENTIFIER,
   transformAnthropicCacheParams,
   transformBedrockCacheParams
 } from '../middlewares'
-import { hasAnthropicThinkingCredential, omitCompactedAnthropicThinking } from '../wire'
+import {
+  ANTHROPIC_INTERLEAVED_THINKING_BETA,
+  ANTHROPIC_WEB_SEARCH_BETA,
+  hasAnthropicThinkingCredential,
+  mergeAnthropicBetaHeader,
+  omitCompactedAnthropicThinking,
+  resolveAnthropicBetaHeaders
+} from '../wire'
 
 const baseUsage: LanguageModelV3Usage = {
   inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -443,5 +457,93 @@ describe('@cherrystudio/model-runtime middlewares', () => {
         model: dummyModel
       })
     ).rejects.toThrow('wrapped:boom')
+  })
+
+  it('handles Qwen web tools, Qwen enable_thinking, Anthropic beta headers, Gemini signatures, and replay middleware', async () => {
+    const qwenWeb = await callTransform(createQwenAnthropicWebToolsMiddleware(), {
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'search news' }] }],
+      tools: [{ type: 'provider', id: 'anthropic.web_search_20250305', name: 'web_search', args: {} }]
+    })
+    expect(qwenWeb.prompt[0]).toEqual({ role: 'system', content: QWEN_ANTHROPIC_CLIENT_IDENTIFIER })
+
+    const directEnable = applyQwenEnableThinkingProviderOptions({ custom: { x: 1 } }, 'openaiCompatible', true)
+    expect(directEnable).toEqual({ custom: { x: 1 }, openaiCompatible: { enable_thinking: true } })
+    const qwenEnable = await callTransform(createQwenEnableThinkingMiddleware('dashscope', false), { prompt: [] })
+    expect(qwenEnable.providerOptions).toEqual({ dashscope: { enable_thinking: false } })
+
+    const betas = resolveAnthropicBetaHeaders({
+      isClaude45Reasoning: true,
+      isClaude4Series: true,
+      isVertex: false,
+      isBedrock: false
+    })
+    expect(betas).toEqual([ANTHROPIC_INTERLEAVED_THINKING_BETA])
+    expect(
+      resolveAnthropicBetaHeaders({
+        isClaude45Reasoning: true,
+        isClaude4Series: true,
+        isVertex: true,
+        serverWebSearch: true
+      })
+    ).toEqual([ANTHROPIC_WEB_SEARCH_BETA])
+    expect(mergeAnthropicBetaHeader({ 'x-test': '1' }, betas)).toEqual({
+      'x-test': '1',
+      'anthropic-beta': ANTHROPIC_INTERLEAVED_THINKING_BETA
+    })
+
+    const omitWhitespace = await callTransform(createOmitSignedGeminiWhitespaceMiddleware(), {
+      prompt: [
+        {
+          role: 'assistant',
+          content: [{ type: 'text', text: '   ', providerOptions: { google: { thoughtSignature: 'sig-ws' } } }]
+        }
+      ]
+    })
+    expect(omitWhitespace.prompt[0].content).toEqual([{ type: 'text', text: '...' }])
+
+    const geminiSigned = await callTransform(geminiCompatibleToolSignatures, {
+      prompt: [
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 't1',
+              toolName: 'search',
+              input: '{}',
+              providerOptions: { google: { thoughtSignature: 'sig-1' } }
+            },
+            { type: 'tool-call', toolCallId: 't2', toolName: 'calc', input: '{}' }
+          ]
+        }
+      ]
+    })
+    expect(geminiSigned.prompt[0].content[0].providerOptions?.openaiCompatible).toEqual({
+      extra_content: { google: { thought_signature: 'sig-1' } }
+    })
+    expect(geminiSigned.prompt[0].content[1].providerOptions?.openaiCompatible).toBeUndefined()
+
+    const replayMw = createReplayMiddleware('route-target', {
+      endpoint: 'openai-chat',
+      hasOpaqueState: (metadata) => Boolean(metadata?.google?.thoughtSignature),
+      omitOpaqueState: (part) => ({ ...part, providerOptions: undefined }),
+      tracksPlainReasoning: true,
+      requiresPlainToolReasoning: false,
+      filterCurrentTurn: false
+    })
+    const replayGen = await replayMw.wrapGenerate!({
+      doGenerate: async () => ({
+        content: [{ type: 'text', text: 'hi', providerMetadata: { google: { thoughtSignature: 'sig-2' } } }],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: baseUsage,
+        warnings: []
+      }),
+      params: { prompt: [] },
+      model: dummyModel
+    })
+    expect(replayGen.content[0].providerMetadata?.cherry).toMatchObject({
+      replayRouteId: 'route-target',
+      replayBinding: 'opaque-state'
+    })
   })
 })

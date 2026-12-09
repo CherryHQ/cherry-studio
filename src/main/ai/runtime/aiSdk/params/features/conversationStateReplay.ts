@@ -1,13 +1,16 @@
 import { definePlugin } from '@cherrystudio/ai-core'
-import { hasSignedGeminiWhitespace, omitSignedGeminiWhitespace } from '@main/ai/messages/geminiTextSignature'
+import {
+  createOmitSignedGeminiWhitespaceMiddleware,
+  createReplayMiddleware,
+  geminiCompatibleToolSignatures
+} from '@cherrystudio/model-runtime/middlewares'
+import { hasSignedGeminiWhitespace } from '@main/ai/messages/geminiTextSignature'
 import { isGeminiCompatibleChat, resolveReplayContract } from '@main/ai/replay/contracts'
-import { createReplayMiddleware } from '@main/ai/replay/middleware'
 import { getReplayEndpoint } from '@main/ai/replay/routePolicy'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import type { RequestFeature } from '../feature'
-import { geminiCompatibleToolSignatures } from './geminiHistorySignatureReplay'
 
 export const conversationStateReplayFeature: RequestFeature = {
   name: 'conversation-state-replay',
@@ -34,13 +37,7 @@ export const conversationStateReplayFeature: RequestFeature = {
         configureContext: (context) => {
           context.middlewares ??= []
           if (!nativeGemini) {
-            context.middlewares.push({
-              specificationVersion: 'v3',
-              transformParams: async ({ params }) => ({
-                ...params,
-                prompt: omitSignedGeminiWhitespace(params.prompt)
-              })
-            })
+            context.middlewares.push(createOmitSignedGeminiWhitespaceMiddleware())
           }
           if (contract) context.middlewares.push(createReplayMiddleware(replayRouteId, contract))
           if (compatibleGemini) context.middlewares.push(geminiCompatibleToolSignatures)

@@ -131,6 +131,7 @@
   "scripts": {
     "build": "tsdown",
     "check:boundaries": "node scripts/check-boundaries.mjs",
+    "check:migration": "node scripts/check-migration.mjs",
     "clean": "rm -rf dist",
     "prepack": "pnpm build",
     "test": "vitest run",

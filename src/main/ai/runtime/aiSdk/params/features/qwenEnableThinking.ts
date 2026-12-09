@@ -1,4 +1,5 @@
 import { definePlugin } from '@cherrystudio/ai-core'
+import { applyQwenEnableThinkingProviderOptions } from '@cherrystudio/model-runtime/middlewares'
 import { isQwenModel } from '@shared/utils/model'
 import { isSupportEnableThinkingProvider } from '@shared/utils/provider'
 
@@ -36,9 +37,10 @@ export const qwenEnableThinkingFeature: RequestFeature = {
         const enabled = context.extensions.get('__qwenEnableThinkingOn') as boolean | undefined
         if (!key || enabled === undefined) return params
 
-        const providerOptions = { ...params.providerOptions }
-        providerOptions[key] = { ...providerOptions[key], enable_thinking: enabled }
-        return { ...params, providerOptions }
+        return {
+          ...params,
+          providerOptions: applyQwenEnableThinkingProviderOptions(params.providerOptions, key, enabled)
+        }
       }
     })
   ]
