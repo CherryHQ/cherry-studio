@@ -81,7 +81,7 @@ vi.mock('react-i18next', () => ({
         'settings.general.common.title': zhCN['settings.general.common.title'],
         'settings.menuGroups.automation': '效率',
         'settings.menuGroups.builtinTools': zhCN['settings.menuGroups.builtinTools'],
-        'settings.menuGroups.capabilities': '工具',
+        'settings.menuGroups.capabilities': '扩展',
         'settings.menuGroups.personal': '偏好',
         'settings.menuGroups.quickAccess': '快捷入口',
         'settings.menuGroups.system': '系统',
@@ -191,6 +191,7 @@ describe('SettingsPage', () => {
   it('opens skills and built-in prompt management', () => {
     render(<SettingsPage />)
 
+    expect(screen.getByText('扩展', { exact: true })).toBeVisible()
     const skillsItem = screen.getByRole('button', { name: '技能' })
 
     fireEvent.click(skillsItem)

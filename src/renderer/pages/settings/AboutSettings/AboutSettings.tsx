@@ -15,7 +15,16 @@ import type { FC } from 'react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, CircularProgress, HelpTooltip, SegmentedControl, Switch, Tooltip } from '@cherrystudio/ui'
+import {
+  Badge,
+  Button,
+  CircularProgress,
+  HelpTooltip,
+  ScrollArea,
+  SegmentedControl,
+  Switch,
+  Tooltip
+} from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import AppLogo from '@renderer/assets/images/logo.png'
 import { DoctorPopup } from '@renderer/components/doctor'
@@ -54,6 +63,7 @@ const AboutSettings: FC = () => {
   const [version, setVersion] = useState('')
   const [isPortable, setIsPortable] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const updateNotesId = useId()
   const { t } = useTranslation()
   const { theme } = useTheme()
   const showReleases = useOpenReleaseNotes()
@@ -173,7 +183,7 @@ const AboutSettings: FC = () => {
   }
 
   const testChannels = getAvailableTestChannels()
-  const updateChannelLabel = t('settings.doctor.copy.channel')
+  const updateChannelLabel = t('settings.about.updateChannel')
   const isUpdateReady = appUpdateState.available && appUpdateState.downloaded && !appUpdateState.downloading
   return (
     <SettingsContentColumn theme={theme}>
@@ -256,10 +266,15 @@ const AboutSettings: FC = () => {
           {appUpdateState.info && appUpdateState.available && (
             <>
               <div className="mt-3 space-y-2">
-                <SettingTitle role="heading" aria-level={3}>
+                <SettingTitle id={updateNotesId} role="heading" aria-level={3}>
                   {t('settings.about.updateNotes')}
                 </SettingTitle>
-                <UpgradeReleaseNotes releaseInfo={appUpdateState.info} showVersion />
+                <ScrollArea
+                  className="max-h-96"
+                  contentProps={{ className: 'pe-3' }}
+                  viewportProps={{ role: 'region', 'aria-labelledby': updateNotesId, tabIndex: 0 }}>
+                  <UpgradeReleaseNotes releaseInfo={appUpdateState.info} showVersion />
+                </ScrollArea>
               </div>
               <SettingDivider className={settingsFlatDividerClassName} />
             </>

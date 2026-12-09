@@ -552,7 +552,7 @@ const ChannelsSettings: FC = () => {
       <SettingsContentColumn>
         <SettingsPageHeader
           title={t('settings.channels.title')}
-          className="items-center [&>div:nth-child(2)]:ml-auto"
+          actionLayout="toolbar"
           action={
             hasChannels && (
               <DropdownMenu modal={false}>

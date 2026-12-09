@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { UpdateInfo } from 'builder-util-runtime'
 import type * as ReactI18nextModule from 'react-i18next'
 import type * as StreamdownModule from 'streamdown'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +17,8 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   request: vi.fn(),
   search: {} as Record<string, unknown>,
-  showDoctor: vi.fn()
+  showDoctor: vi.fn(),
+  updateInfo: null as UpdateInfo | null
 }))
 
 vi.mock('@renderer/components/doctor', () => ({
@@ -36,12 +38,12 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@renderer/hooks/useAppUpdateState', () => ({
   useAppUpdateState: () => ({
     appUpdateState: {
-      available: false,
+      available: Boolean(mocks.updateInfo),
       checking: false,
       downloaded: false,
       downloading: false,
       downloadProgress: 0,
-      info: null
+      info: mocks.updateInfo
     },
     updateAppUpdateState: vi.fn(),
     checkForUpdate: vi.fn()
@@ -67,6 +69,7 @@ vi.mock('@renderer/components/UpdateDialogPopup', () => ({
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18nextModule>()),
   useTranslation: () => ({
+    i18n,
     t: (key: string) =>
       key === 'settings.about.repository.title' || key === 'settings.about.contact.title'
         ? enUS[key as keyof typeof enUS]
@@ -90,7 +93,11 @@ import { AboutSettings } from '..'
 
 const REPOSITORY_URL = 'https://github.com/CherryHQ/cherry-studio'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  mocks.updateInfo = null
+})
 
 async function renderAboutSettings() {
   render(<AboutSettings />)
@@ -187,6 +194,23 @@ describe('AboutSettings update settings', () => {
 
   afterEach(() => MockUsePreferenceUtils.resetMocks())
 
+  it('puts update notes in a named, keyboard-focusable scroll region', async () => {
+    vi.stubGlobal('__APP_RELEASE_VERSION__', '2.0.0')
+    mocks.updateInfo = {
+      version: '99.0.0-beta.1',
+      files: [],
+      path: 'cherry-studio.zip',
+      sha512: '',
+      releaseDate: '2026-12-01T00:00:00.000Z',
+      releaseNotes: 'Example update notes'
+    }
+    await renderAboutSettings()
+
+    const notes = screen.getByRole('region', { name: 'settings.about.updateNotes' })
+    expect(within(notes).getByText('Example update notes')).toBeVisible()
+    expect(notes).toHaveAttribute('tabindex', '0')
+  })
+
   it('hides the update channel while the test plan is off and restores the saved selection', async () => {
     MockUsePreferenceUtils.setPreferenceValue('app.dist.test_plan.enabled', false)
     MockUsePreferenceUtils.setPreferenceValue('app.dist.test_plan.channel', UpgradeChannel.BETA)
@@ -195,12 +219,13 @@ describe('AboutSettings update settings', () => {
     await screen.findByText('v2.0.0')
 
     const plan = screen.getByRole('switch', { name: 'settings.general.test_plan.title' })
-    const channel = () => screen.queryByRole('radiogroup', { name: 'settings.doctor.copy.channel' })
+    const channel = () => screen.queryByRole('radiogroup', { name: 'settings.about.updateChannel' })
     const beta = () => screen.getByRole('radio', { name: 'settings.general.test_plan.beta_version' })
     expect(channel()).not.toBeInTheDocument()
 
     await user.click(plan)
     rerender(<AboutSettings />)
+    expect(channel()).toBeVisible()
     expect(beta()).toBeChecked()
 
     await user.click(plan)
