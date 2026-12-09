@@ -104,7 +104,6 @@ export const githubUiPlugin = defineUiPlugin({
         if (!scope.workspacePath) return null
         return {
           instanceKey: `github-pr:${scope.workspacePath}`,
-          title: 'Pull Request',
           readiness: 'ready',
           canMaximize: true
         }
