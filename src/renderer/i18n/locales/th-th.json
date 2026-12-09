@@ -3851,6 +3851,7 @@
   "paintings.inference_steps": "ขั้นตอนการอนุมาน",
   "paintings.inference_steps_tip": "จำนวนขั้นตอนการอนุมาน ({{min}}-{{max}}) มากขึ้นให้คุณภาพสูงขึ้นแต่ใช้เวลานานขึ้น",
   "paintings.input_image_limit_exceeded": "รูปภาพอ้างอิงมากเกินไปสำหรับโมเดลที่เลือก ลบบางส่วนแล้วลองอีกครั้ง",
+  "paintings.input_image_pixel_limit_exceeded": "รูปภาพที่ป้อนมีจำนวนพิกเซลเกินขีดจำกัด 100 ล้านพิกเซล โปรดลดขนาดรูปภาพแล้วลองอีกครั้ง",
   "paintings.magic_prompt_option": "Magic Prompt",
   "paintings.mask.active": "ใช้มาสก์แล้ว",
   "paintings.mask.apply": "ใช้มาสก์",
