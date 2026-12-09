@@ -386,6 +386,21 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     }
   })
 
+  // Catches the provider key, which joins env only here, reaching a contained command that runs without a card.
+  it('unsets the final env for sandboxed commands except the allowlist', async () => {
+    mocks.buildSessionSettings.mockResolvedValue({
+      env: { PATH: '/usr/bin', HOME: '/home/user', GITHUB_TOKEN: 'token' },
+      sandbox: { enabled: true }
+    })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
+
+    expect(request?.settings.env).toMatchObject({ ANTHROPIC_API_KEY: 'gateway-key', GITHUB_TOKEN: 'token' })
+    const denied = request?.settings.sandbox?.credentials?.envVars?.map(({ name, mode }) => `${name}:${mode}`)
+    expect(denied).toEqual(expect.arrayContaining(['ANTHROPIC_API_KEY:deny', 'GITHUB_TOKEN:deny']))
+    expect(denied).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(PATH|HOME):/)]))
+  })
+
   it('strips ENABLE_TOOL_SEARCH when the connection model rejects dynamically-loaded tools', async () => {
     // The settings builder force-enables ToolSearch for every agent; the route must undo that for
     // models whose provider rejects dynamic tool declarations (Kimi non-K3 → tokenization failed).

@@ -96,9 +96,16 @@ export function sortTree(nodes: NotesTreeNode[], sortType: NotesSortType): Notes
 
 export async function addDir(name: string, parentPath: string): Promise<{ path: string; name: string }> {
   const resolved = await resolveNotesPath(parentPath)
-  const basePath = resolved.path
+  return addDirInDirectory(name, resolved.path)
+}
+
+export async function addDirInDirectory(name: string, directory: string): Promise<{ path: string; name: string }> {
+  const basePath = normalizeDirectoryPath(directory)
+  if (!basePath) {
+    throw new Error('Target notes directory is required')
+  }
   const { safeName } = await window.api.file.checkFileName(basePath, name, false)
-  const fullPath = `${basePath}/${safeName}`
+  const fullPath = joinPath(basePath, safeName)
   await window.api.file.mkdir(fullPath)
   return { path: fullPath, name: safeName }
 }

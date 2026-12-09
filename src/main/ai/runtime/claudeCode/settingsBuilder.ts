@@ -97,6 +97,7 @@ import { buildMcpServers, buildMcpToolMetadata, warmAgentMcpToolCaches } from '.
 import {
   checkClaudeCodeSandboxAvailability,
   claudeCodeSandboxTempRoots,
+  SANDBOX_PROMPT_GUIDANCE,
   toClaudeCodeSandboxSettings
 } from './sandboxSettings'
 import { buildPluginDirectoryIndex } from './skillDependencies'
@@ -288,7 +289,8 @@ export async function buildClaudeCodeSessionSettings(
     options?.effectiveLanguage,
     options?.promptModelName,
     linkedChannelSnapshot !== null,
-    skillRoots
+    skillRoots,
+    sandboxPolicy !== undefined
   )
 
   // 6. MCP servers (session + built-in)
@@ -935,7 +937,8 @@ export async function buildSystemPrompt(
   /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
   promptModelName?: string | null,
   channelLinked = false,
-  skillRoots: readonly string[] = []
+  skillRoots: readonly string[] = [],
+  sandboxed = false
 ): Promise<ClaudeCodeSettings['systemPrompt']> {
   const prompt = await buildClaudeAgentPrompt({
     agent,
@@ -956,7 +959,7 @@ export async function buildSystemPrompt(
         ...skillRoots.map((root) => `- ${JSON.stringify(root)}`)
       ].join('\n')
     : ''
-  const append = [prompt.append, skillGuidance].filter(Boolean).join('\n\n')
+  const append = [prompt.append, skillGuidance, sandboxed ? SANDBOX_PROMPT_GUIDANCE : ''].filter(Boolean).join('\n\n')
 
   // Rebuilding and resuming must apply changed Cherry instructions without waiting for compaction.
   if (prompt.base.kind === 'native') {

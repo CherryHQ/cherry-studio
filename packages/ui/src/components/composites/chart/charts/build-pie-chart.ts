@@ -103,7 +103,9 @@ export function buildPieChart(
       itemHeight: 8,
       itemGap: 16,
       formatter: legend?.formatter,
-      textStyle: { color: theme.mutedForeground },
+      // Long category names wrap instead of being clipped when the scroll
+      // legend paginates (#26923, #26900).
+      textStyle: { color: theme.mutedForeground, width: 240, overflow: 'break' },
       pageIconColor: theme.mutedForeground,
       pageIconInactiveColor: theme.border,
       pageTextStyle: { color: theme.foregroundTertiary }
