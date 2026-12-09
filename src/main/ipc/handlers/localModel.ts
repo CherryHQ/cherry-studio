@@ -9,8 +9,8 @@ export const localModelHandlers: IpcHandlersFor<typeof localModelRequestSchemas>
   'local_model.get_chat_settings': async ({ id }) => {
     const result = getLocalChatSettings(id)
     const effectiveContextSize = application
-      .getOptional('LlmInferenceService')
-      ?.getEffectiveContextSize(id, result.settings.contextSize)
+      .get('LlmInferenceService')
+      .getEffectiveContextSize(id, result.settings.contextSize)
     return effectiveContextSize !== undefined ? { ...result, effectiveContextSize } : result
   },
   'local_model.set_chat_settings': async ({ id, settings }) => setLocalChatSettings(id, settings),
