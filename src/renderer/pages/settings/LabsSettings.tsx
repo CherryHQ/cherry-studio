@@ -9,9 +9,12 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
+
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from './settingsStyles'
 
 export function InterfaceModeControl({ labelledBy, size }: { labelledBy: string; size?: 'sm' | 'default' }) {
   const { t } = useTranslation()
@@ -39,16 +42,19 @@ export function LabsSettings() {
 
   return (
     <SettingsContentColumn>
-      <SettingGroup>
-        <SettingTitle>{t('settings.labs.title')}</SettingTitle>
-        <SettingDivider />
+      <SettingsPageHeader title={t('settings.labs.title')} className="mb-3" />
+      <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-labs-interface-mode">
           <div>
             <SettingRowTitle id="interface-mode-label">{t('settings.labs.mode')}</SettingRowTitle>
-            <SettingDescription>{t('settings.labs.description')}</SettingDescription>
+            <SettingDescription className="mt-1">{t('settings.labs.description')}</SettingDescription>
           </div>
-          <InterfaceModeControl labelledBy="interface-mode-label" />
+          <div className="ml-auto shrink-0">
+            <InterfaceModeControl labelledBy="interface-mode-label" size="sm" />
+          </div>
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
     </SettingsContentColumn>
   )

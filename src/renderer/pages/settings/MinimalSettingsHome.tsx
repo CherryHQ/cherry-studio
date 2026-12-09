@@ -23,6 +23,7 @@ import { usePreference } from '@data/hooks/usePreference'
 import { DefaultModelSelector } from '@renderer/components/DefaultModelSelector'
 import {
   SettingDescription,
+  SettingDivider,
   SettingGroup,
   SettingRow,
   SettingRowTitle,
@@ -44,28 +45,26 @@ import { isNonChatModel } from '@shared/utils/model'
 
 import { InterfaceModeControl } from './LabsSettings'
 import { MinimalModelConnection } from './ProviderSettings'
+import { settingsControlClasses, settingsFlatDividerClassName, settingsSelectContentClassName } from './settingsStyles'
 
-const groupClassName = cn(
-  'mt-0 overflow-hidden rounded-xl border border-border bg-card p-0 dark:bg-accent/35',
-  '[&>*+*]:relative [&>*+*]:before:pointer-events-none [&>*+*]:before:absolute [&>*+*]:before:inset-x-4',
-  '[&>*+*]:before:top-0 [&>*+*]:before:h-px [&>*+*]:before:bg-border dark:[&>*+*]:before:bg-border-subtle'
-)
-const rowClassName = 'min-h-12 px-4 py-1.5'
-const controlClassName = 'not-dark:border-border-strong not-dark:bg-background'
-const selectClassName = cn('w-40 not-dark:[&>svg:last-child]:opacity-100', controlClassName)
+const rowClassName = 'min-h-11 py-1.5'
+const selectClassName = cn('ml-auto', settingsControlClasses.compact)
+const dividerClassName = cn(settingsFlatDividerClassName, 'my-0')
 
 function SettingsSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   const titleId = useId()
   return (
-    <section aria-labelledby={titleId} className="flex min-w-0 flex-col gap-2 dark:gap-1">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4">
-        <h2 id={titleId} className="text-sm font-semibold text-foreground dark:font-medium dark:text-muted-foreground">
+    <section aria-labelledby={titleId} className="min-w-0 px-4">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <h2 id={titleId} className="text-sm font-semibold text-foreground">
           {title}
         </h2>
         {action}
       </div>
-      <SettingGroup variant="plain" className={groupClassName}>
+      <SettingGroup variant="plain" className="mt-0 border-t-0 pt-0">
+        <SettingDivider className={dividerClassName} />
         {children}
+        <SettingDivider className={dividerClassName} />
       </SettingGroup>
     </section>
   )
@@ -100,9 +99,9 @@ function SettingsLink({
       type="button"
       variant="ghost"
       className={cn(
-        'group/settings-link h-auto min-h-12 w-full justify-between gap-3 rounded-none px-4 py-2 text-sm font-normal whitespace-normal',
-        'cursor-pointer transition-colors hover:bg-transparent hover:text-foreground focus-visible:bg-accent/70 motion-reduce:transition-none',
-        'before:transition-opacity first:before:hidden focus-visible:before:opacity-0 motion-reduce:before:transition-none'
+        'group/settings-link h-auto w-full justify-between gap-3 rounded-none bg-transparent px-0 text-sm font-normal whitespace-normal',
+        'cursor-pointer hover:bg-transparent hover:text-foreground focus-visible:ring-inset',
+        rowClassName
       )}
       onClick={onClick}>
       <span className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left">
@@ -111,7 +110,7 @@ function SettingsLink({
       </span>
       <ChevronRight
         aria-hidden
-        className="lucide-custom size-4 translate-x-1.25 text-foreground/75 group-hover/settings-link:text-foreground group-focus-visible/settings-link:text-foreground dark:text-muted-foreground"
+        className="lucide-custom size-4 text-foreground/75 group-hover/settings-link:text-foreground group-focus-visible/settings-link:text-foreground dark:text-muted-foreground"
       />
     </Button>
   )
@@ -148,10 +147,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
   const reportFailure = () => toast.error(t('common.error'))
 
   return (
-    <SettingsContentColumn
-      className="not-dark:bg-sidebar"
-      contentProps={{ className: 'py-3.5 @2xl/settings:py-3.5' }}
-      innerClassName="flex flex-col gap-5 dark:gap-4">
+    <SettingsContentColumn innerClassName="flex flex-col gap-6">
       <SettingsSection title={t('settings.menuGroups.account')}>
         <SettingsLink icon={UserRound} label={t('settings.profile.title')} onClick={() => open('/settings/profile')}>
           <span className="flex max-w-1/2 min-w-0 items-center gap-2">
@@ -169,7 +165,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             <Button
               size="sm"
               variant="ghost"
-              className="ml-auto pr-0 text-muted-foreground underline-offset-4 hover:bg-transparent hover:text-foreground focus-visible:bg-transparent focus-visible:text-foreground focus-visible:underline"
+              className="ml-auto h-8 text-muted-foreground hover:text-foreground"
               onClick={connect}>
               <Plus aria-hidden className="size-3.5" />
               {t('settings.minimal.connect_model')}
@@ -188,12 +184,15 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             )}
           </div>
           {canSelectModel ? (
-            <div role="group" aria-labelledby={modelLabelId} className="ml-auto flex w-full max-w-80 min-w-0">
+            <div
+              role="group"
+              aria-labelledby={modelLabelId}
+              className={cn('ml-auto flex min-w-0', settingsControlClasses.model)}>
               <DefaultModelSelector
                 model={selectedChatModel}
                 providers={providers}
                 filter={isAvailableChatModel}
-                className={cn('h-8 px-3', controlClassName)}
+                className="h-8 px-3"
                 placeholder={t(isDefaultModelLoading ? 'common.loading' : 'settings.models.empty')}
                 onSelect={(model) => {
                   if (model) void setDefaultModel(model).catch(reportFailure)
@@ -218,7 +217,14 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
           )}
         </SettingRow>
         {(canSelectModel || !modelCatalogReady) && (
-          <SettingsLink icon={Cloud} label={t('settings.provider.title')} onClick={() => open('/settings/provider')} />
+          <>
+            <SettingDivider className={dividerClassName} />
+            <SettingsLink
+              icon={Cloud}
+              label={t('settings.provider.title')}
+              onClick={() => open('/settings/provider')}
+            />
+          </>
         )}
       </SettingsSection>
       <SettingsSection title={t('settings.menuGroups.personal')}>
@@ -230,7 +236,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             <SelectTrigger size="sm" className={selectClassName} aria-labelledby={themeLabelId}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={settingsSelectContentClassName} align="end">
               {[ThemeMode.system, ThemeMode.light, ThemeMode.dark].map((theme) => (
                 <SelectItem key={theme} value={theme}>
                   {t(getThemeModeLabelKey(theme))}
@@ -239,6 +245,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             </SelectContent>
           </Select>
         </SettingRow>
+        <SettingDivider className={dividerClassName} />
         <SettingRow className={rowClassName}>
           <SettingRowTitle id={languageLabelId}>
             <SettingsItemLabel icon={Languages}>{t('settings.general.interface_language')}</SettingsItemLabel>
@@ -251,7 +258,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             <SelectTrigger size="sm" className={selectClassName} aria-labelledby={languageLabelId}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={settingsSelectContentClassName} align="end">
               {appLanguageOptions.map(({ value, label }) => (
                 <SelectItem key={value} value={value}>
                   {label}
@@ -260,17 +267,22 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             </SelectContent>
           </Select>
         </SettingRow>
+        <SettingDivider className={dividerClassName} />
         <SettingRow className={rowClassName}>
           <SettingRowTitle id={modeLabelId}>
             <SettingsItemLabel icon={LayoutTemplate}>{t('settings.labs.mode')}</SettingsItemLabel>
           </SettingRowTitle>
-          <InterfaceModeControl labelledBy={modeLabelId} size="sm" />
+          <div className="ml-auto shrink-0">
+            <InterfaceModeControl labelledBy={modeLabelId} size="sm" />
+          </div>
         </SettingRow>
+        <SettingDivider className={dividerClassName} />
         <SettingsLink
           icon={PictureInPicture2}
           label={t('settings.quickAssistant.title')}
           onClick={() => open('/settings/quick-assistant')}
         />
+        <SettingDivider className={dividerClassName} />
         <SettingsLink
           icon={TextCursorInput}
           label={t('selection.name')}
@@ -286,7 +298,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             <Button
               size="sm"
               variant="outline"
-              className={cn('h-8', controlClassName)}
+              className="h-8"
               onClick={() =>
                 void import('./DataSettings/BackupPopup')
                   .then(({ default: popup }) => popup.show())
@@ -297,7 +309,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             <Button
               size="sm"
               variant="outline"
-              className={cn('h-8', controlClassName)}
+              className="h-8"
               onClick={() =>
                 void import('./DataSettings/RestorePopup')
                   .then(({ default: popup }) => popup.show())
@@ -307,7 +319,9 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             </Button>
           </div>
         </SettingRow>
+        <SettingDivider className={dividerClassName} />
         <SettingsLink icon={Info} label={t('settings.about.label')} onClick={() => open('/settings/about')} />
+        <SettingDivider className={dividerClassName} />
         <SettingsLink icon={Settings2} label={t('settings.minimal.all_settings')} onClick={onOpenAll} />
       </SettingsSection>
       {connecting && (
