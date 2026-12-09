@@ -233,10 +233,7 @@ describe('status snapshots', () => {
 
   it('reports the chat model files a resumed download will skip', () => {
     const chat = DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.llm
-    const totalBytes = getModelBundle(chat).files.reduce(
-      (sum, file) => sum + ('sizeBytes' in file ? file.sizeBytes : 0),
-      0
-    )
+    const totalBytes = getModelBundle(chat).files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
     onDisk({ [chat]: { status: 'incomplete', missingFiles: ['projector.gguf'] } })
     chatDownloadSize.mockReturnValue({ weights: 1000, archives: 0, extracted: 0 })
 
