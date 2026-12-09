@@ -5,6 +5,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { KeyedMutex } from '@shared/utils/async'
 
+import { resumablePartialBytesSync } from '../acquisition/downloadEngine'
 import {
   artifactEntryPath,
   artifactPlatformFiles,
@@ -85,9 +86,15 @@ export class LocalModelStorageService {
   }
 
   chatDownloadSize(bundle: ModelBundle, pending = this.pendingBundleFiles(bundle)) {
-    const files = pending.map((file) => ('sizeBytes' in file ? file.sizeBytes : undefined))
-    if (!files.every((size): size is number => size !== undefined)) return undefined
-    const weights = files.reduce((sum, size) => sum + size, 0)
+    const remaining: number[] = []
+    for (const file of pending) {
+      if (!('sizeBytes' in file) || file.sizeBytes === undefined) return undefined
+      const reusable = file.derivation
+        ? 0
+        : Math.min(file.sizeBytes, resumablePartialBytesSync(this.bundleFilePath(bundle, file), file.sha256))
+      remaining.push(Math.max(0, file.sizeBytes - reusable))
+    }
+    const weights = remaining.reduce((sum, size) => sum + size, 0)
     let archives = 0
     let extracted = 0
     for (const id of bundle.requires) {

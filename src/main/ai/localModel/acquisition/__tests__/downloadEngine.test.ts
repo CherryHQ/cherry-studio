@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   fetchTextVerified,
   rankMirrorsBySpeed,
+  resumablePartialBytesSync,
   streamToFileVerified,
   withMirrorFallback,
   writeFileAtomic
@@ -494,6 +495,189 @@ describe('parallel Range downloads', () => {
 
     expect(readFileSync(dest)).toEqual(payload)
     expect(atomicTempFilesFor(dest)).toEqual([])
+  })
+
+  it('aborts sibling Range workers immediately when one chunk fails terminally and preserves the terminal error', async () => {
+    const big = Buffer.from('sibling-abort-on-terminal-failure-0123456789abcdef')
+    const digest = await sha256Of(big)
+    let siblingAborted = false
+
+    vi.mocked(net.fetch).mockImplementation((async (_input: unknown, init?: RequestInit) => {
+      const range = (init?.headers as Record<string, string>)?.Range ?? ''
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range)!
+      const start = Number(m[1])
+      const end = Number(m[2])
+      if (start === 0) return partialResponse(big, start, end, big.length)
+      if (start === 10) {
+        return { ok: false, status: 503, body: null, headers: { get: () => null } }
+      }
+      // Sibling stalls waiting for response headers until aborted by chunk 1's terminal failure.
+      return new Promise((_, reject) => {
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            siblingAborted = true
+            reject(init.signal?.reason ?? new Error('aborted'))
+          },
+          { once: true }
+        )
+      })
+    }) as unknown as typeof net.fetch)
+
+    const dest = path.join(workDir, 'abort-siblings.gguf')
+    await expect(
+      streamToFileVerified('https://mirror/abort-siblings.gguf', dest, {
+        sha256: digest,
+        sizeBytes: big.length,
+        signal: new AbortController().signal,
+        stallTimeoutMs: 5000,
+        rangeOptions: { minBytes: 16, chunkBytes: 10, concurrency: 3, maxChunkRetries: 0 }
+      })
+    ).rejects.toThrow('HTTP 503 for chunk 1')
+
+    expect(siblingAborted).toBe(true)
+  })
+
+  it('aborts a fetch whose response headers stall beyond stallTimeoutMs', async () => {
+    const payload = Buffer.from('header-timeout-recovery-fixture')
+    const digest = await sha256Of(payload)
+
+    vi.mocked(net.fetch).mockImplementation((async (input: unknown, init?: RequestInit) => {
+      if (String(input).includes('stalled-headers')) {
+        return new Promise((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+        })
+      }
+      return streamResponse(payload)
+    }) as unknown as typeof net.fetch)
+
+    const dest = path.join(workDir, 'header-timeout.bin')
+    await withMirrorFallback(
+      ['https://stalled-headers.example/file.bin', 'https://healthy.example/file.bin'],
+      new AbortController().signal,
+      'header-timeout',
+      (url) =>
+        streamToFileVerified(url, dest, {
+          sha256: digest,
+          signal: new AbortController().signal,
+          stallTimeoutMs: 25
+        })
+    )
+
+    expect(readFileSync(dest)).toEqual(payload)
+  })
+
+  it('recovers from a poisoned resumed chunk on mirror fallback by retrying fresh once', async () => {
+    const valid = Buffer.from('clean-mirror-payload-0123456789abcdefghij')
+    const poisoned = Buffer.from(`BAD_CHUNK!${valid.subarray(10).toString()}`)
+    const digest = await sha256Of(valid)
+    const onDiscardPartial = vi.fn(async () => {})
+    const mirror2Ranges: string[] = []
+
+    vi.mocked(net.fetch).mockImplementation((async (input: unknown, init?: RequestInit) => {
+      const url = String(input)
+      const range = (init?.headers as Record<string, string>)?.Range ?? ''
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range)!
+      const start = Number(m[1])
+      const end = Number(m[2])
+      if (url.includes('mirror1')) {
+        if (start === 0) return partialResponse(poisoned, start, end, valid.length)
+        return { ok: false, status: 503, body: null, headers: { get: () => null } }
+      }
+      mirror2Ranges.push(range)
+      return partialResponse(valid, start, end, valid.length)
+    }) as unknown as typeof net.fetch)
+
+    const dest = path.join(workDir, 'poison.gguf')
+    await withMirrorFallback(
+      ['https://mirror1/f.gguf', 'https://mirror2/f.gguf'],
+      new AbortController().signal,
+      'poison',
+      (url) =>
+        streamToFileVerified(url, dest, {
+          sha256: digest,
+          sizeBytes: valid.length,
+          signal: new AbortController().signal,
+          onDiscardPartial,
+          rangeOptions: { minBytes: 16, chunkBytes: 10, concurrency: 1, maxChunkRetries: 0 }
+        })
+    )
+
+    expect(onDiscardPartial).toHaveBeenCalledOnce()
+    // First attempt on mirror2 skipped chunk 0; fresh retry re-fetched chunk 0..end.
+    expect(mirror2Ranges[0]).toBe('bytes=10-19')
+    expect(mirror2Ranges).toContain('bytes=0-9')
+    expect(readFileSync(dest)).toEqual(valid)
+  })
+
+  it('rechecks space via onDiscardPartial after deleting .part on a 200 OK fallback and cancels the stream on ENOSPC', async () => {
+    const payload = Buffer.from('fallback-200-after-partial-0123456789abcd')
+    const digest = await sha256Of(payload)
+    const dest = path.join(workDir, 'fallback-enospc.gguf')
+    writeFileSync(`${dest}.part`, Buffer.alloc(payload.length))
+    writeFileSync(
+      `${dest}.part.json`,
+      JSON.stringify({ sha256: digest, total: payload.length, chunkBytes: 10, completed: [0] })
+    )
+
+    let bodyCancelled = false
+    vi.mocked(net.fetch).mockImplementation((async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      body: new ReadableStream<Uint8Array>({
+        cancel() {
+          bodyCancelled = true
+        }
+      })
+    })) as unknown as typeof net.fetch)
+
+    const onDiscardPartial = vi.fn(async () => {
+      // `.part` must already be removed before re-checking free space.
+      expect(existsSync(`${dest}.part`)).toBe(false)
+      expect(existsSync(`${dest}.part.json`)).toBe(false)
+      throw Object.assign(new Error('Insufficient disk space'), { code: 'ENOSPC' })
+    })
+
+    await expect(
+      streamToFileVerified('https://mirror/fallback.gguf', dest, {
+        sha256: digest,
+        sizeBytes: payload.length,
+        signal: new AbortController().signal,
+        onDiscardPartial,
+        rangeOptions: { minBytes: 16, chunkBytes: 10, concurrency: 2 }
+      })
+    ).rejects.toMatchObject({ code: 'ENOSPC' })
+
+    expect(onDiscardPartial).toHaveBeenCalledOnce()
+    expect(bodyCancelled).toBe(true)
+  })
+})
+
+describe('resumablePartialBytesSync', () => {
+  beforeEach(() => {
+    workDir = mkdtempSync(path.join(tmpdir(), 'resume-bytes-test-'))
+  })
+
+  afterEach(() => rmSync(workDir, { recursive: true, force: true }))
+
+  it('counts completed chunks when metadata matches and returns 0 on mismatch or corruption', () => {
+    const dest = path.join(workDir, 'model.gguf')
+    const sha = 'a'.repeat(64)
+    const chunkBytes = 1024
+    const total = 2500
+    writeFileSync(`${dest}.part`, Buffer.alloc(total))
+    writeFileSync(`${dest}.part.json`, JSON.stringify({ sha256: sha, total, chunkBytes, completed: [0, 2, 2] }))
+
+    // Chunk 0 = 1024 bytes, chunk 2 (tail) = 2500 - 2048 = 452 bytes; duplicate index deduplicated.
+    expect(resumablePartialBytesSync(dest, sha, chunkBytes)).toBe(1476)
+    expect(resumablePartialBytesSync(dest, 'b'.repeat(64), chunkBytes)).toBe(0)
+
+    writeFileSync(`${dest}.part`, Buffer.alloc(total - 1))
+    expect(resumablePartialBytesSync(dest, sha, chunkBytes)).toBe(0)
+
+    writeFileSync(`${dest}.part.json`, '{corrupt')
+    expect(resumablePartialBytesSync(dest, sha, chunkBytes)).toBe(0)
   })
 })
 

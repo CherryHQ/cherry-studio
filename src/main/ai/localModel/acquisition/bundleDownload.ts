@@ -32,6 +32,8 @@ export interface BundleDownloadOptions {
   onProgress?: (fraction: number) => void
   /** Host of each mirror as a file starts fetching from it, including fallbacks. */
   onSource?: (host: string) => void
+  /** Re-validates disk space when a fallback discards a partial file. */
+  onDiscardPartial?: () => Promise<void>
 }
 
 function prioritizeHost(urls: readonly string[], host: string): string[] {
@@ -48,7 +50,7 @@ export async function downloadBundleFiles(
   files: readonly BundleFile[],
   options: BundleDownloadOptions
 ): Promise<void> {
-  const { sourceOrder, signal, installDir, onProgress, onSource } = options
+  const { sourceOrder, signal, installDir, onProgress, onSource, onDiscardPartial } = options
   const { githubMirror } = readInstallMirrorSettings()
   const totalWeight = files.reduce((sum, file) => sum + file.weight, 0)
   let doneWeight = 0
@@ -75,8 +77,13 @@ export async function downloadBundleFiles(
     await withMirrorFallback(urls, signal, `${bundle.id}/${file.key}`, async (url) => {
       const host = new URL(url).host
       onSource?.(host)
-      await writeBundleFile(file, url, path.join(installDir, file.relPath), signal, (fraction) =>
-        onProgress?.((doneWeight + file.weight * fraction) / totalWeight)
+      await writeBundleFile(
+        file,
+        url,
+        path.join(installDir, file.relPath),
+        signal,
+        (fraction) => onProgress?.((doneWeight + file.weight * fraction) / totalWeight),
+        onDiscardPartial
       )
       preferredHost = host
     })
@@ -90,12 +97,13 @@ async function writeBundleFile(
   url: string,
   dest: string,
   signal: AbortSignal,
-  onProgress: (fraction: number) => void
+  onProgress: (fraction: number) => void,
+  onDiscardPartial?: () => Promise<void>
 ): Promise<void> {
   const { derivation, sha256 } = file
   const sizeBytes = 'sizeBytes' in file ? file.sizeBytes : undefined
   if (!derivation) {
-    await streamToFileVerified(url, dest, { sha256, signal, sizeBytes, onProgress })
+    await streamToFileVerified(url, dest, { sha256, signal, sizeBytes, onProgress, onDiscardPartial })
     return
   }
   // Derived files are small configs whose bytes are rewritten before they land, so

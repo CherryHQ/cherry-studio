@@ -522,3 +522,56 @@ describe('shared artifact removal coordination', () => {
     expect(installArtifact).toHaveBeenCalledOnce()
   })
 })
+
+describe('chatDownloadSize', () => {
+  it('credits validated .part chunks against remaining weight bytes and ignores mismatched partials', () => {
+    const sha = 'a'.repeat(64)
+    const chunkBytes = 8 * 1024 * 1024
+    const total = 20 * 1024 * 1024
+    const chatBundle: ModelBundle = {
+      id: 'qwen3.5-4b-q4_k_m',
+      capability: 'llm',
+      installDirKey: 'feature.ocr.paddleocr',
+      requires: ['onnxruntime-node'],
+      files: [
+        {
+          key: 'weights',
+          relPath: 'model.gguf',
+          sha256: sha,
+          sizeBytes: total,
+          minBytes: 10,
+          weight: 1,
+          urls: ['https://example.com/model.gguf']
+        }
+      ]
+    }
+    artifactInstalled.mockReturnValue(true)
+
+    expect(localModelStorageService.chatDownloadSize(chatBundle)).toEqual({
+      weights: total,
+      archives: 0,
+      extracted: 0
+    })
+
+    writeBundleFile('model.gguf.part', total)
+    writeFileSync(
+      path.join(installDir, 'model.gguf.part.json'),
+      JSON.stringify({ sha256: sha, total, chunkBytes, completed: [0] })
+    )
+    expect(localModelStorageService.chatDownloadSize(chatBundle)).toEqual({
+      weights: total - chunkBytes,
+      archives: 0,
+      extracted: 0
+    })
+
+    writeFileSync(
+      path.join(installDir, 'model.gguf.part.json'),
+      JSON.stringify({ sha256: 'b'.repeat(64), total, chunkBytes, completed: [0] })
+    )
+    expect(localModelStorageService.chatDownloadSize(chatBundle)).toEqual({
+      weights: total,
+      archives: 0,
+      extracted: 0
+    })
+  })
+})

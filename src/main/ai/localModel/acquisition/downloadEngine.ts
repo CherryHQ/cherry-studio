@@ -37,6 +37,7 @@ export interface StreamDownloadOptions {
   sizeBytes?: number
   stallTimeoutMs?: number
   onProgress?: (fraction: number) => void
+  onDiscardPartial?: () => Promise<void>
   rangeOptions?: RangeDownloadOptions
 }
 
@@ -153,19 +154,44 @@ export async function rankMirrorsBySpeed(
   }
 }
 
+class CompositeDigestMismatchError extends Error {}
+
+async function fetchWithHeaderTimeout(
+  url: string,
+  init: RequestInit,
+  parentSignal: AbortSignal,
+  timeoutMs: number
+): Promise<Response> {
+  if (timeoutMs <= 0) return net.fetch(url, { ...init, signal: parentSignal })
+  const headerController = new AbortController()
+  const timer = setTimeout(() => {
+    headerController.abort(new Error(`request headers stalled for ${timeoutMs}ms for ${url}`))
+  }, timeoutMs)
+  try {
+    return await net.fetch(url, { ...init, signal: AbortSignal.any([parentSignal, headerController.signal]) })
+  } catch (error) {
+    if (headerController.signal.aborted && !parentSignal.aborted) {
+      throw headerController.signal.reason
+    }
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Download `url` into `dest`, verifying sha256 before renaming into place.
  * Large files attempt concurrent HTTP Range chunks and fall back seamlessly to a
  * single stream when the server responds with `200 OK` instead of `206 Partial Content`.
  */
 export async function streamToFileVerified(url: string, dest: string, options: StreamDownloadOptions): Promise<void> {
-  const { sha256, signal, sizeBytes, onProgress, rangeOptions } = options
+  const { sha256, signal, sizeBytes, onProgress, onDiscardPartial, rangeOptions } = options
   const target = AbsoluteFilePathSchema.parse(dest)
   const minBytes = rangeOptions?.minBytes ?? PARALLEL_RANGE_MIN_BYTES
   const stallTimeoutMs = options.stallTimeoutMs ?? rangeOptions?.stallTimeoutMs ?? RANGE_STALL_TIMEOUT_MS
 
   if (sizeBytes === undefined || sizeBytes < minBytes) {
-    const response = await net.fetch(url, { signal })
+    const response = await fetchWithHeaderTimeout(url, {}, signal, stallTimeoutMs)
     if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} for ${url}`)
     await streamResponseToFileVerified(response, url, target, sha256, signal, onProgress, stallTimeoutMs)
     return
@@ -177,83 +203,115 @@ export async function streamToFileVerified(url: string, dest: string, options: S
   const partPath = `${target}.part`
   const metaPath = `${target}.part.json`
 
-  let resumeState = await loadResumeState(partPath, metaPath, sha256, chunkBytes)
-  let probeChunkIndex = 0
-  let totalForProbe = sizeBytes
+  const attemptDownload = async (allowFreshRetry: boolean): Promise<void> => {
+    let resumeState = await loadResumeState(partPath, metaPath, sha256, chunkBytes)
+    let probeChunkIndex = 0
+    let totalForProbe = sizeBytes
 
-  if (resumeState) {
-    const firstMissing = firstMissingChunkIndex(resumeState.chunkCount, resumeState.completed)
-    if (firstMissing === -1) {
-      const digest = await hashFileSha256(partPath, signal)
-      if (digest === sha256) {
-        await fs.promises.rename(partPath, target)
-        await fs.promises.rm(metaPath, { force: true }).catch(() => {})
-        onProgress?.(1)
+    if (resumeState) {
+      const firstMissing = firstMissingChunkIndex(resumeState.chunkCount, resumeState.completed)
+      if (firstMissing === -1) {
+        const digest = await hashFileSha256(partPath, signal)
+        if (digest === sha256) {
+          await fs.promises.rename(partPath, target)
+          await fs.promises.rm(metaPath, { force: true }).catch(() => {})
+          onProgress?.(1)
+          return
+        }
+        const hadResumeBytes = resumeState.completed.size > 0
+        await cleanupResumeFiles(partPath, metaPath)
+        resumeState = null
+        if (hadResumeBytes) await onDiscardPartial?.()
+      } else {
+        probeChunkIndex = firstMissing
+        totalForProbe = resumeState.total
+      }
+    }
+
+    const probeStart = probeChunkIndex * chunkBytes
+    const probeEnd = Math.min(probeStart + chunkBytes, totalForProbe) - 1
+    const initialResponse = await fetchWithHeaderTimeout(
+      url,
+      { headers: { Range: `bytes=${probeStart}-${probeEnd}` } },
+      signal,
+      stallTimeoutMs
+    )
+    if (!initialResponse.ok || !initialResponse.body) {
+      throw new Error(`HTTP ${initialResponse.status} for ${url}`)
+    }
+
+    const parsedRange =
+      initialResponse.status === 206 ? parseContentRange(initialResponse.headers.get('content-range')) : null
+    if (initialResponse.status !== 206 || !parsedRange) {
+      const hadResumeBytes = Boolean(resumeState && resumeState.completed.size > 0)
+      await cleanupResumeFiles(partPath, metaPath)
+      if (probeChunkIndex === 0 || initialResponse.status === 200) {
+        if (hadResumeBytes && onDiscardPartial) {
+          try {
+            await onDiscardPartial()
+          } catch (error) {
+            await initialResponse.body.cancel().catch(() => {})
+            throw error
+          }
+        }
+        await streamResponseToFileVerified(initialResponse, url, target, sha256, signal, onProgress, stallTimeoutMs)
         return
       }
-      await cleanupResumeFiles(partPath, metaPath)
-      resumeState = null
-    } else {
-      probeChunkIndex = firstMissing
-      totalForProbe = resumeState.total
+      await initialResponse.body.cancel().catch(() => {})
+      if (hadResumeBytes) await onDiscardPartial?.()
+      throw new Error(`HTTP ${initialResponse.status} for resumed chunk ${probeChunkIndex} of ${url}`)
     }
-  }
 
-  const probeStart = probeChunkIndex * chunkBytes
-  const probeEnd = Math.min(probeStart + chunkBytes, totalForProbe) - 1
-  const initialResponse = await net.fetch(url, {
-    headers: { Range: `bytes=${probeStart}-${probeEnd}` },
-    signal
-  })
-  if (!initialResponse.ok || !initialResponse.body) {
-    throw new Error(`HTTP ${initialResponse.status} for ${url}`)
-  }
+    if (parsedRange.start !== probeStart) {
+      await initialResponse.body.cancel().catch(() => {})
+      const hadResumeBytes = Boolean(resumeState && resumeState.completed.size > 0)
+      await cleanupResumeFiles(partPath, metaPath)
+      if (hadResumeBytes) await onDiscardPartial?.()
+      throw new Error(`unexpected Content-Range "${initialResponse.headers.get('content-range')}" for ${url}`)
+    }
 
-  const parsedRange =
-    initialResponse.status === 206 ? parseContentRange(initialResponse.headers.get('content-range')) : null
-  if (initialResponse.status !== 206 || !parsedRange) {
-    await cleanupResumeFiles(partPath, metaPath)
-    if (probeChunkIndex === 0 || initialResponse.status === 200) {
+    if (!resumeState && parsedRange.total <= parsedRange.end + 1) {
       await streamResponseToFileVerified(initialResponse, url, target, sha256, signal, onProgress, stallTimeoutMs)
       return
     }
-    await initialResponse.body.cancel().catch(() => {})
-    throw new Error(`HTTP ${initialResponse.status} for resumed chunk ${probeChunkIndex} of ${url}`)
+
+    let initialChunk: { index: number; body: ReadableStream<Uint8Array> } | null = {
+      index: probeChunkIndex,
+      body: initialResponse.body
+    }
+    if (resumeState && parsedRange.total !== resumeState.total) {
+      await initialResponse.body.cancel().catch(() => {})
+      const hadResumeBytes = resumeState.completed.size > 0
+      await cleanupResumeFiles(partPath, metaPath)
+      resumeState = null
+      initialChunk = null
+      if (hadResumeBytes) await onDiscardPartial?.()
+    }
+
+    try {
+      await parallelRangeDownload(url, target, partPath, metaPath, parsedRange.total, {
+        sha256,
+        signal,
+        chunkBytes,
+        concurrency,
+        maxChunkRetries,
+        stallTimeoutMs,
+        initialChunk,
+        completedChunks: resumeState?.completed,
+        onProgress
+      })
+    } catch (error) {
+      if (allowFreshRetry && resumeState && error instanceof CompositeDigestMismatchError) {
+        // An earlier mirror may have written a corrupted chunk; discard and retry fresh once.
+        if (resumeState.completed.size > 0) await onDiscardPartial?.()
+        await attemptDownload(false)
+        return
+      }
+      throw error
+    }
   }
 
-  if (parsedRange.start !== probeStart) {
-    await initialResponse.body.cancel().catch(() => {})
-    await cleanupResumeFiles(partPath, metaPath)
-    throw new Error(`unexpected Content-Range "${initialResponse.headers.get('content-range')}" for ${url}`)
-  }
-
-  if (!resumeState && parsedRange.total <= parsedRange.end + 1) {
-    await streamResponseToFileVerified(initialResponse, url, target, sha256, signal, onProgress, stallTimeoutMs)
-    return
-  }
-
-  let initialChunk: { index: number; body: ReadableStream<Uint8Array> } | null = {
-    index: probeChunkIndex,
-    body: initialResponse.body
-  }
-  if (resumeState && parsedRange.total !== resumeState.total) {
-    await initialResponse.body.cancel().catch(() => {})
-    await cleanupResumeFiles(partPath, metaPath)
-    resumeState = null
-    initialChunk = null
-  }
-
-  await parallelRangeDownload(url, target, partPath, metaPath, parsedRange.total, {
-    sha256,
-    signal,
-    chunkBytes,
-    concurrency,
-    maxChunkRetries,
-    stallTimeoutMs,
-    initialChunk,
-    completedChunks: resumeState?.completed,
-    onProgress
-  })
+  await attemptDownload(true)
 }
 
 async function streamResponseToFileVerified(
@@ -349,6 +407,58 @@ async function cleanupResumeFiles(partPath: string, metaPath: string): Promise<v
   ])
 }
 
+function parseResumeMeta(
+  rawMeta: string,
+  stat: fs.Stats,
+  sha256: string,
+  chunkBytes: number
+): { total: number; chunkCount: number; completed: Set<number> } | null {
+  const meta = JSON.parse(rawMeta) as Partial<ResumeMeta>
+  if (
+    meta.sha256 !== sha256 ||
+    meta.chunkBytes !== chunkBytes ||
+    typeof meta.total !== 'number' ||
+    !Number.isSafeInteger(meta.total) ||
+    meta.total <= 0 ||
+    !stat.isFile() ||
+    stat.size !== meta.total ||
+    !Array.isArray(meta.completed)
+  ) {
+    return null
+  }
+  const chunkCount = Math.ceil(meta.total / chunkBytes)
+  const completed = new Set<number>()
+  for (const idx of meta.completed) {
+    if (typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < chunkCount) {
+      completed.add(idx)
+    }
+  }
+  return { total: meta.total, chunkCount, completed }
+}
+
+/**
+ * Validated on-disk partial bytes reusable across retries for `target`.
+ * Used by disk-space preflight so resuming a large download does not re-charge blocks
+ * already held in `${target}.part`.
+ */
+export function resumablePartialBytesSync(target: string, sha256: string, chunkBytes = RANGE_CHUNK_BYTES): number {
+  const partPath = `${target}.part`
+  const metaPath = `${target}.part.json`
+  try {
+    const rawMeta = fs.readFileSync(metaPath, 'utf8')
+    const stat = fs.statSync(partPath)
+    const parsed = parseResumeMeta(rawMeta, stat, sha256, chunkBytes)
+    if (!parsed) return 0
+    let bytes = 0
+    for (const idx of parsed.completed) {
+      bytes += Math.min(chunkBytes, parsed.total - idx * chunkBytes)
+    }
+    return bytes
+  } catch {
+    return 0
+  }
+}
+
 async function loadResumeState(
   partPath: string,
   metaPath: string,
@@ -357,27 +467,7 @@ async function loadResumeState(
 ): Promise<{ total: number; chunkCount: number; completed: Set<number> } | null> {
   try {
     const [rawMeta, stat] = await Promise.all([fs.promises.readFile(metaPath, 'utf8'), fs.promises.stat(partPath)])
-    const meta = JSON.parse(rawMeta) as Partial<ResumeMeta>
-    if (
-      meta.sha256 !== sha256 ||
-      meta.chunkBytes !== chunkBytes ||
-      typeof meta.total !== 'number' ||
-      !Number.isSafeInteger(meta.total) ||
-      meta.total <= 0 ||
-      !stat.isFile() ||
-      stat.size !== meta.total ||
-      !Array.isArray(meta.completed)
-    ) {
-      return null
-    }
-    const chunkCount = Math.ceil(meta.total / chunkBytes)
-    const completed = new Set<number>()
-    for (const idx of meta.completed) {
-      if (typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < chunkCount) {
-        completed.add(idx)
-      }
-    }
-    return { total: meta.total, chunkCount, completed }
+    return parseResumeMeta(rawMeta, stat, sha256, chunkBytes)
   } catch {
     return null
   }
@@ -568,10 +658,12 @@ async function parallelRangeDownload(
             void persistMeta()
             return
           }
-          const res = await net.fetch(url, {
-            headers: { Range: `bytes=${chunk.start}-${chunk.end}` },
-            signal: attemptController.signal
-          })
+          const res = await fetchWithHeaderTimeout(
+            url,
+            { headers: { Range: `bytes=${chunk.start}-${chunk.end}` } },
+            attemptController.signal,
+            stallTimeoutMs
+          )
           if (res.status !== 206 || !res.body) {
             throw new Error(`HTTP ${res.status} for chunk ${chunk.index} of ${url}`)
           }
@@ -603,13 +695,25 @@ async function parallelRangeDownload(
       throw lastError
     }
 
+    let firstError: { error: unknown } | null = null
+    const recordFirstError = (error: unknown) => {
+      if (!firstError) {
+        firstError = { error }
+        attemptController.abort(error)
+      }
+    }
     const workerLoop = async () => {
       for (;;) {
         attemptController.signal.throwIfAborted()
         const idx = nextQueueIdx
         if (idx >= pendingChunks.length) return
         nextQueueIdx += 1
-        await runChunkWithRetries(pendingChunks[idx])
+        try {
+          await runChunkWithRetries(pendingChunks[idx])
+        } catch (error) {
+          recordFirstError(error)
+          throw error
+        }
       }
     }
 
@@ -619,6 +723,8 @@ async function parallelRangeDownload(
       await unusedInitialChunk.body.cancel().catch(() => {})
       unusedInitialChunk = null
     }
+    const capturedError = firstError as { error: unknown } | null
+    if (capturedError) throw capturedError.error
     const failedWorker = workerResults.find((r): r is PromiseRejectedResult => r.status === 'rejected')
     if (failedWorker) {
       attemptController.abort(failedWorker.reason)
@@ -634,7 +740,7 @@ async function parallelRangeDownload(
     const digest = await hashFileSha256(partPath, signal)
     if (digest !== sha256) {
       shouldCleanupPart = true
-      throw new Error(`sha256 mismatch for ${url}: expected ${sha256}, got ${digest}`)
+      throw new CompositeDigestMismatchError(`sha256 mismatch for ${url}: expected ${sha256}, got ${digest}`)
     }
     await fs.promises.rename(partPath, target)
     renamed = true
