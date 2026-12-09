@@ -13,7 +13,7 @@
   "changes.commit.no_files": "Επιλέξτε τουλάχιστον ένα αρχείο για commit",
   "changes.commit.placeholder": "Μήνυμα commit",
   "changes.commit.submit": "Commit",
-  "changes.commit.submit_push": "Commit & push",
+  "changes.commit.submit_push": "Commit και push",
   "changes.commit.success": "Έγινε commit το {{sha}}",
   "changes.commit_push.success": "Έγινε commit το {{sha}} και push",
   "changes.diff.binary": "Δυαδικό αρχείο — δεν εμφανίζεται diff",
