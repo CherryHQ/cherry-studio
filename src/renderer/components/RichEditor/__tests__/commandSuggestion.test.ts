@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import i18n from '@renderer/i18n/resolver'
+
 import { commandSuggestion, createCommandSuggestion } from '../command'
 
 describe('commandSuggestion render', () => {
@@ -18,5 +20,19 @@ describe('commandSuggestion render', () => {
     expect(configuredItems.some((item) => item.id === 'inlineMath')).toBe(false)
     expect(configuredItems.some((item) => item.id === 'blockMath')).toBe(true)
     expect(defaultItems.some((item) => item.id === 'inlineMath')).toBe(true)
+  })
+
+  it('matches commands by their localized title, keeps a locale-independent order, and still matches English', async () => {
+    const previousLanguage = i18n.language
+    await i18n.changeLanguage('zh-CN')
+    try {
+      const localizedItems = (await commandSuggestion.items?.({ query: '标题' } as never)) ?? []
+      const englishItems = (await commandSuggestion.items?.({ query: 'heading' } as never)) ?? []
+
+      expect(localizedItems.map((item) => item.id)).toEqual(['heading1', 'heading2', 'heading3'])
+      expect(englishItems.map((item) => item.id)).toEqual(expect.arrayContaining(['heading1', 'heading2', 'heading3']))
+    } finally {
+      await i18n.changeLanguage(previousLanguage)
+    }
   })
 })

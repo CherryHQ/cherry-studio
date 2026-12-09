@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/core'
 import type { MentionNodeAttrs } from '@tiptap/extension-mention'
 import { posToDOMRect, ReactRenderer } from '@tiptap/react'
 import type { SuggestionOptions } from '@tiptap/suggestion'
+import { t } from 'i18next'
 import type { LucideIcon } from 'lucide-react'
 import {
   Bold,
@@ -466,6 +467,12 @@ export interface CommandFilterOptions {
   disabledCommands?: readonly string[]
 }
 
+function getLocalizedCommandText(cmd: Command, field: 'title' | 'description'): string {
+  const key = `richEditor.commands.${cmd.id}.${field}`
+  const translated = t(key)
+  return translated === key ? cmd[field] : translated
+}
+
 // Filter commands based on search query and category
 export function filterCommands(options: CommandFilterOptions = {}): Command[] {
   const { query = '', category, enableImageInsertion = true, disabledCommands = [] } = options
@@ -489,28 +496,21 @@ export function filterCommands(options: CommandFilterOptions = {}): Command[] {
   // Filter by search query
   if (query) {
     const searchTerm = query.toLowerCase().trim()
-    filtered = filtered.filter((cmd) => {
-      const searchableText = [cmd.title, cmd.description, ...cmd.keywords].join(' ').toLowerCase()
+    const matches = filtered.flatMap((cmd) => {
+      const titles = [getLocalizedCommandText(cmd, 'title'), cmd.title].map((value) => value.toLowerCase())
+      const searchableText = [...titles, getLocalizedCommandText(cmd, 'description'), cmd.description, ...cmd.keywords]
+        .join(' ')
+        .toLowerCase()
+      if (!searchableText.includes(searchTerm)) return []
 
-      return searchableText.includes(searchTerm)
+      // Sort by relevance (exact matches first, then title matches, then keyword matches)
+      const rank = titles.includes(searchTerm) ? 0 : titles.some((value) => value.includes(searchTerm)) ? 1 : 2
+      return [{ cmd, rank }]
     })
 
-    // Sort by relevance (exact matches first, then title matches, then keyword matches)
-    filtered.sort((a, b) => {
-      const aTitle = a.title.toLowerCase()
-      const bTitle = b.title.toLowerCase()
-      const aExactMatch = aTitle === searchTerm
-      const bExactMatch = bTitle === searchTerm
-      const aTitleMatch = aTitle.includes(searchTerm)
-      const bTitleMatch = bTitle.includes(searchTerm)
-
-      if (aExactMatch && !bExactMatch) return -1
-      if (bExactMatch && !aExactMatch) return 1
-      if (aTitleMatch && !bTitleMatch) return -1
-      if (bTitleMatch && !aTitleMatch) return 1
-
-      return a.title.localeCompare(b.title)
-    })
+    // Tie-break on the English title so the order stays the same in every locale.
+    matches.sort((a, b) => a.rank - b.rank || a.cmd.title.localeCompare(b.cmd.title))
+    filtered = matches.map(({ cmd }) => cmd)
   }
 
   return filtered
