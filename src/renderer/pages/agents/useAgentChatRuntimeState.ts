@@ -352,8 +352,16 @@ export function useAgentChatRuntimeState({
     buildStreamRequest,
     onAccepted: async (ack, input) => {
       errorToastsRef.current?.track(ack.activeExecutions, ack.reservedMessages)
-      if (input.editTarget || input.options?.body?.resendUnsentMessageId) await revalidate()
-      else if (ack.reservedMessages?.length) await refreshReservedMessages(ack.reservedMessages.map(({ id }) => id))
+      // Post-admission refresh only converges local caches. A refresh failure must
+      // not masquerade as a submit failure: the turn is already admitted, and
+      // routing it through submit recovery would offer Retry for an input Main
+      // already accepted (risking a duplicate user row on resubmit).
+      try {
+        if (input.editTarget || input.options?.body?.resendUnsentMessageId) await revalidate()
+        else if (ack.reservedMessages?.length) await refreshReservedMessages(ack.reservedMessages.map(({ id }) => id))
+      } catch (error) {
+        logger.warn('Could not refresh session history after an accepted turn', { error })
+      }
     },
     onError: (error, input) => {
       if (input.editTarget) {
@@ -665,8 +673,12 @@ export function useAgentChatRuntimeState({
               body: { ...stored.options?.body, userMessageParts: storedParts } as unknown as AgentSendOptions['body']
             }
           })
-          failedInputsRef.current.delete(message.id)
           if (!accepted) throw new Error('Retry was not accepted: session still busy')
+          // Keep the exact payload cached until Main admits the retry: a blocked
+          // retry (`send` returns false without `onError`, e.g. write quiesce) or a
+          // still-busy one must leave the stored input in place so the next click
+          // resubmits the same parts instead of falling back to an approximate row.
+          failedInputsRef.current.delete(message.id)
           return
         }
       }
