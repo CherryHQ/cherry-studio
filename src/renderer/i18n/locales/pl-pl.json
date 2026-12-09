@@ -4002,6 +4002,7 @@
   "paintings.upscale.detail": "Szczegółowość",
   "paintings.upscale.image_required": "Najpierw prześlij obraz do powiększenia",
   "paintings.upscale.prompt_placeholder": "Prześlij obraz do powiększenia. Podczas powiększania prompty tekstowe są ignorowane.",
+  "paintings.upscale.requires_2k_for_8k": "Skalowanie do 8K wymaga obrazu wejściowego o rozdzielczości co najmniej 2K (lub o dłuższym boku ≥ 4096 px). Najpierw przeskaluj obraz do 2K.",
   "paintings.upscale.resemblance": "Podobieństwo",
   "paintings.watermark": "Dodaj znak wodny",
   "paintings.zhipu.custom_size_divisible": "Rozmiar niestandardowy musi być podzielny przez 16",
