@@ -103,6 +103,22 @@ describe('resolveReasoningInvocation budget constraints', () => {
   })
 })
 
+describe('Ollama named reasoning efforts', () => {
+  it.each<[string, ReasoningEffort[], ReasoningEffort, ReasoningEffort]>([
+    ['Qwen Very High', ['none', 'low', 'medium', 'xhigh'], 'xhigh', 'xhigh'],
+    ['Qwen Medium', ['none', 'low', 'medium', 'xhigh'], 'medium', 'medium'],
+    ['DeepSeek V4 with saved Very High', ['none', 'low', 'high', 'max'], 'xhigh', 'high'],
+    ['Kimi K2.6 Minimal', ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], 'minimal', 'low']
+  ])('encodes %s using the Ollama profile', (_name, selectableEfforts, selection, think) => {
+    const model = makeModel({
+      reasoning: { controls: [{ kind: 'effort', values: selectableEfforts }], selectableEfforts }
+    })
+    const profile = REASONING_FORMAT_PROFILES.ollama.wire
+
+    expect(encodeReasoningInvocation(resolveReasoningInvocation({ selection, model, profile }))).toEqual({ think })
+  })
+})
+
 // A gateway request carries canonical `auto` (Claude Code's adaptive thinking, Gemini's -1 budget),
 // which no model vocabulary contains. The tier the profile substitutes for it is therefore the one
 // value that can reach the wire without ever being checked against the model — #20029.
