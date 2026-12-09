@@ -331,6 +331,8 @@
   "paintings.generate_failed": "Nie udało się wygenerować obrazu",
   "paintings.image_download_failed": "Obraz został wygenerowany, ale nie udało się go pobrać.",
   "paintings.image_mix_failed": "Nie udało się połączyć obrazów",
+  "provider.moonshot": "Moonshot CN",
+  "provider.moonshot-global": "Moonshot AI",
   "remote.interaction.accept": "Zaakceptuj",
   "remote.interaction.allow": "Zezwól",
   "remote.interaction.allow_always": "Zezwalaj zawsze",

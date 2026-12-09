@@ -331,6 +331,8 @@
   "paintings.generate_failed": "Не удалось сгенерировать изображение",
   "paintings.image_download_failed": "Изображение было создано, но скачать его не удалось.",
   "paintings.image_mix_failed": "Не удалось объединить изображения",
+  "provider.moonshot": "Moonshot",
+  "provider.moonshot-global": "Moonshot AI",
   "remote.interaction.accept": "Принять",
   "remote.interaction.allow": "Разрешить",
   "remote.interaction.allow_always": "Всегда разрешать",

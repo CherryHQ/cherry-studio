@@ -331,6 +331,8 @@
   "paintings.generate_failed": "生成图像失败",
   "paintings.image_download_failed": "图像已生成，但下载失败。",
   "paintings.image_mix_failed": "图像混合失败",
+  "provider.moonshot": "月之暗面",
+  "provider.moonshot-global": "月之暗面海外版",
   "remote.interaction.accept": "接受",
   "remote.interaction.allow": "允许",
   "remote.interaction.allow_always": "始终允许",

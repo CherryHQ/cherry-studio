@@ -331,6 +331,8 @@
   "paintings.generate_failed": "Αποτυχία δημιουργίας εικόνας",
   "paintings.image_download_failed": "Η εικόνα δημιουργήθηκε, αλλά δεν ήταν δυνατή η λήψη της.",
   "paintings.image_mix_failed": "Αποτυχία ανάμειξης εικόνων",
+  "provider.moonshot": "Moonshot",
+  "provider.moonshot-global": "Moonshot AI",
   "remote.interaction.accept": "Αποδοχή",
   "remote.interaction.allow": "Επιτρέπεται",
   "remote.interaction.allow_always": "Να επιτρέπεται πάντα",

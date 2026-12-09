@@ -35,7 +35,7 @@ import {
   toContentRole
 } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
-import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import type { UniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts, hasClearContextPart } from '@shared/data/types/uiParts'
 import { applyMaxMessagesWindow } from '@shared/utils/contextSettings'
 
@@ -44,6 +44,7 @@ import { resolveInputRoom } from '../../contextBuild/resolveInputRoom'
 import { resolveOutputReservation } from '../../contextBuild/resolveOutputReservation'
 import { resolveRequestContextSettings } from '../../contextBuild/resolveRequestContextSettings'
 import { toModelMessages } from '../../messages/messageRules'
+import { buildModelSnapshotFromRuntimeModel } from '../../messages/modelSnapshot'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { wrapSteerReminder } from '../../steerReminder'
 import { resolveModelTokenDialect, type TokenDialect } from '../../tokens/dialect'
@@ -116,15 +117,11 @@ function resolveAssistantContextOverride(assistantId: string | undefined): Conte
 function buildAssistantMessageSnapshot(
   model: Model,
   assistant: Pick<MessageSnapshot, 'id' | 'name' | 'emoji' | 'avatarFileId'> | undefined
-): MessageSnapshot | undefined {
-  if (!assistant) return undefined
+): MessageSnapshot {
+  const snapshot = buildModelSnapshotFromRuntimeModel(model)
   return {
-    ...assistant,
-    model: {
-      id: model.apiModelId ?? parseUniqueModelId(model.id).modelId,
-      name: model.name,
-      provider: model.providerId
-    }
+    ...(assistant ?? { id: model.id, name: snapshot.name }),
+    model: snapshot
   }
 }
 
