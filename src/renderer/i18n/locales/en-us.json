@@ -3958,6 +3958,7 @@
   "paintings.upscale.detail": "Detail",
   "paintings.upscale.image_required": "Please upload an image to upscale first",
   "paintings.upscale.prompt_placeholder": "Upload an image to upscale. Text prompts are ignored when upscaling.",
+  "paintings.upscale.requires_2k_for_8k": "8K upscale requires an input of at least 2K (or longest side ≥ 4096px). Upscale to 2K first.",
   "paintings.upscale.resemblance": "Similarity",
   "paintings.watermark": "Add Watermark",
   "paintings.zhipu.custom_size_divisible": "Custom size must be divisible by 16",
