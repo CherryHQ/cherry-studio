@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 
+import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import type { CreateMessageRequestParamsBase } from '@modelcontextprotocol/client'
@@ -257,7 +258,8 @@ vi.mock(import('../runtime/aiSdk/retry/retryPolicy'), async (importOriginal) => 
 
 const { listModels: listModelsFromProviderActual } =
   await vi.importActual<typeof ListModelsModule>('../provider/listModels')
-const { AiService, imageInputEntryParams, resolveRequiredNativeFileSupport } = await import('../AiService')
+const { AiService, imageInputEntryParams, resolveGeneratedImageMediaType, resolveRequiredNativeFileSupport } =
+  await import('../AiService')
 const { messageService } = await import('@main/data/services/MessageService')
 
 /**
@@ -1223,6 +1225,133 @@ describe('AiService', () => {
     })
     expect(mockGenerateImage.mock.calls[0][2].providerOptions).toEqual({
       google: { imageConfig: { aspectRatio: '16:9', imageSize: '2K' } }
+    })
+  })
+
+  describe('Nano Banana 3 through the real @ai-sdk/google image model', () => {
+    const svgBase64 = Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString(
+      'base64'
+    )
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5ZkAAAAASUVORK5CYII='
+    const requests: Array<{ url: string; body: any }> = []
+    const createInternalEntry = vi.fn(async ({ data }: { data: string }) => ({ id: data.slice(0, 30) }))
+
+    function useGoogleResponse(parts: unknown[]) {
+      mockGenerateImage.mockImplementation(
+        (_provider, _settings, options: Omit<Parameters<typeof generateImage>[0], 'model'> & { model: string }) =>
+          generateImage({
+            ...options,
+            model: createGoogleGenerativeAI({
+              apiKey: 'test-key',
+              fetch: async (input, init) => {
+                requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+                return Response.json({ candidates: [{ content: { parts } }] })
+              }
+            }).image(options.model)
+          })
+      )
+    }
+
+    function generateWithGoogle(
+      modelId: string,
+      request: Partial<Parameters<InstanceType<typeof AiService>['generateImage']>[0]>
+    ) {
+      const service = createService()
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: { providerId: 'google', providerSettings: {}, modelId }
+      })
+      return service.generateImage({
+        uniqueModelId: `google::${modelId}`,
+        cleanupPolicy: 'manual',
+        prompt: 'a banana',
+        paramValues: {},
+        ...request
+      })
+    }
+
+    beforeEach(() => {
+      requests.length = 0
+      createInternalEntry.mockClear()
+      mockApplicationGet.mockImplementation((name: string) =>
+        name === 'FileManager' ? { createInternalEntry } : undefined
+      )
+    })
+
+    afterEach(() => {
+      mockGenerateImage.mockReset()
+    })
+
+    it('sends upscale as an UPSCALE task with only the source image and no aspectRatio', async () => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await generateWithGoogle('gemini-nano-banana-3', {
+        mode: 'upscale',
+        prompt: 'ignored for upscale',
+        inputImages: [`data:image/png;base64,${pngBase64}`],
+        paramValues: { aspectRatio: '16:9', imageResolution: '8K' }
+      })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].body.contents).toEqual([
+        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }] }
+      ])
+      expect(requests[0].body.generationConfig.imageConfig).toEqual({ imageSize: '8K', task: 'UPSCALE' })
+    })
+
+    it('keeps the prompt and aspectRatio for upscale on non-NB3 Gemini image models', async () => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await generateWithGoogle('gemini-nano-banana-2.1', {
+        mode: 'upscale',
+        prompt: 'upscale this',
+        inputImages: [`data:image/png;base64,${pngBase64}`],
+        paramValues: { aspectRatio: '16:9' }
+      })
+
+      expect(requests[0].body.contents[0].parts[0]).toEqual({ text: 'upscale this' })
+      expect(requests[0].body.generationConfig.imageConfig).toEqual({ aspectRatio: '16:9' })
+    })
+
+    it('persists the SVG layer as image/svg+xml next to the PNG for svg output', async () => {
+      useGoogleResponse([
+        { text: 'layers' },
+        { inlineData: { mimeType: 'image/svg+xml', data: svgBase64 } },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 } }
+      ])
+
+      await generateWithGoogle('gemini-nano-banana-3', {
+        paramValues: { outputFormat: 'svg', background: 'transparent' }
+      })
+
+      expect(requests[0].body.generationConfig).toEqual(
+        expect.objectContaining({
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: { background: 'TRANSPARENT', task: 'SVG_LAYERING' }
+        })
+      )
+      expect(createInternalEntry.mock.calls.map(([params]) => params.data)).toEqual([
+        `data:image/svg+xml;base64,${svgBase64}`,
+        `data:image/png;base64,${pngBase64}`
+      ])
+    })
+  })
+
+  describe('resolveGeneratedImageMediaType', () => {
+    const encode = (text: string) => Buffer.from(text).toString('base64')
+
+    it.each([
+      ['a bare <svg> root', encode('<svg xmlns="http://www.w3.org/2000/svg"/>'), undefined],
+      ['an XML prolog before <svg>', encode('<?xml version="1.0"?>\n<svg></svg>'), 'image/png'],
+      ['leading whitespace', encode('\n  <svg></svg>'), 'image/png']
+    ])('detects SVG from %s', (_label, base64, declared) => {
+      expect(resolveGeneratedImageMediaType(base64, declared)).toBe('image/svg+xml')
+    })
+
+    it('keeps PNG bytes and non-PNG declared types untouched', () => {
+      expect(resolveGeneratedImageMediaType('iVBORw0KGgo=', 'image/png')).toBe('image/png')
+      expect(resolveGeneratedImageMediaType('iVBORw0KGgo=')).toBe('image/png')
+      expect(resolveGeneratedImageMediaType(encode('<?xml version="1.0"?><note/>'), undefined)).toBe('image/png')
+      expect(resolveGeneratedImageMediaType(encode('<svg/>'), 'image/webp')).toBe('image/webp')
     })
   })
 

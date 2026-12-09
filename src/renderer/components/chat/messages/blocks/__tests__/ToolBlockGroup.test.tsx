@@ -151,6 +151,7 @@ describe('ToolBlockGroup', () => {
   })
 
   it.each([
+    { toolName: 'run_command', args: { externalTool: { title: 'Run workspace check' } } },
     { toolName: 'ACP: run_command', args: { localAcpTool: { title: 'Run workspace check' } } },
     { toolName: 'ACP: Run workspace check', args: undefined }
   ])('uses the native ACP operation title with $toolName', ({ toolName, args }) => {
