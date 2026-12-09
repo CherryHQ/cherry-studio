@@ -750,18 +750,19 @@ export function GitHubPrRightPanel({
           {detail.title}
         </h2>
 
-        <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
-          <span
+        <div className="space-y-1.5 text-[11px] text-muted-foreground">
+          <div
             title={`${detail.headRefName} → ${detail.baseRefName}`}
-            className="flex min-w-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono">
-            <span className="truncate text-foreground">{detail.headRefName}</span>
-            <span className="shrink-0">→ {detail.baseRefName}</span>
-          </span>
-          <span className="ms-auto flex shrink-0 items-center gap-1.5 tabular-nums">
+            className="flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded bg-muted px-1.5 py-0.5 font-mono">
+            <span className="min-w-0 truncate text-foreground">{detail.headRefName}</span>
+            <span className="shrink-0">→</span>
+            <span className="min-w-0 shrink-[3] truncate">{detail.baseRefName}</span>
+          </div>
+          <div className="flex items-center gap-1.5 tabular-nums">
             <span className="text-success">+{detail.additions}</span>
             <span className="text-error">−{detail.deletions}</span>
             <span>· {t('pr.changed_files', { count: detail.changedFiles })}</span>
-          </span>
+          </div>
         </div>
 
         {/* Review & Merge Toolbar */}
