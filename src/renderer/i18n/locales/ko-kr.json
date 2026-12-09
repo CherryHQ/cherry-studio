@@ -3958,6 +3958,7 @@
   "paintings.upscale.detail": "세부 묘사",
   "paintings.upscale.image_required": "먼저 업스케일할 이미지를 업로드하세요",
   "paintings.upscale.prompt_placeholder": "업스케일할 이미지를 업로드하세요. 업스케일 시 텍스트 프롬프트는 무시됩니다.",
+  "paintings.upscale.requires_2k_for_8k": "8K로 업스케일하려면 입력 이미지가 2K 이상이거나 긴 변이 4096px 이상이어야 합니다. 먼저 2K로 업스케일하세요.",
   "paintings.upscale.resemblance": "유사도",
   "paintings.watermark": "워터마크 추가",
   "paintings.zhipu.custom_size_divisible": "사용자 지정 크기는 16의 배수여야 합니다",
