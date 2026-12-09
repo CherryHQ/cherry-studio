@@ -270,14 +270,20 @@ export async function prepareDurableDesktop(
         return { signature: current.signature, permissionChanged }
       },
       async close() {
-        await mcp.close()
-        await environment.cleanup(BACKGROUND_CONTEXT)
-        await sandbox?.close()
+        try {
+          await mcp.close()
+          await environment.cleanup(BACKGROUND_CONTEXT)
+        } finally {
+          await sandbox?.close()
+        }
       }
     }
   } catch (error) {
-    await mcp.close()
-    await sandbox?.close()
+    try {
+      await mcp.close()
+    } finally {
+      await sandbox?.close()
+    }
     throw error
   }
 }
