@@ -666,7 +666,7 @@ export function GitHubPrCodeTab({
               type="button"
               onClick={() => setCollapsedDirs((prev) => ({ ...prev, [node.path]: !dirCollapsed }))}
               style={{ paddingLeft: 8 + depth * 12 }}
-              className="flex h-6 w-full items-center gap-1 rounded-sm pr-2 text-left text-[11.5px] text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground">
+              className="flex h-6 w-full items-center gap-1 rounded-sm pr-2 text-left text-[11.5px] text-muted-foreground transition-colors hover:bg-resource-list-row-hover hover:text-foreground">
               {dirCollapsed ? (
                 <ChevronRight className="size-3 shrink-0" />
               ) : (
@@ -862,13 +862,16 @@ export function GitHubPrCodeTab({
           <button
             type="button"
             onClick={() => setOrphansOpen((v) => !v)}
-            className="flex w-full items-center gap-1.5 py-0.5 text-left text-xs text-muted-foreground hover:text-foreground">
+            aria-expanded={orphansOpen}
+            className="flex w-full items-center gap-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground">
             <span>{t('inbox.code.orphan_threads')}</span>
-            {orphansOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+            <ChevronRight
+              className={`size-3.5 motion-safe:transition-transform motion-safe:duration-200 ${orphansOpen ? 'rotate-90' : ''}`}
+            />
             <span className="tabular-nums font-medium">{orphanThreads.length}</span>
           </button>
           {orphansOpen && (
-            <div className="mt-2 max-h-60 space-y-2 overflow-y-auto pr-1">
+            <div className="mt-2 max-h-60 space-y-2 overflow-y-auto pr-1 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
               {orphanThreads.map((thread) => renderThreadBox(thread))}
             </div>
           )}
