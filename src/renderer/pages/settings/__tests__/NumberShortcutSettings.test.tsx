@@ -43,13 +43,14 @@ it('selects a single mode and updates the two shortcut roles together', async ()
   expect(screen.getByRole('combobox', { name: 'Number shortcuts' })).toHaveTextContent('Select conversation')
   const primaryKeys = isMac ? '⌘ 1–9' : 'Ctrl+ 1–9'
   const secondaryKeys = isMac ? '⌃ 1–9' : 'Alt+ 1–9'
-  expect(screen.getByText(`Conversations: ${primaryKeys}, tabs: ${secondaryKeys}`)).toBeVisible()
+  expect(screen.queryByText(/^Conversations:/)).not.toBeInTheDocument()
+  expect(screen.getByRole('img', { name: `Conversations: ${primaryKeys}, tabs: ${secondaryKeys}` })).toBeVisible()
   screen.getByRole('combobox', { name: 'Number shortcuts' }).focus()
   await user.keyboard('{ArrowUp}')
   await screen.findByRole('option', { name: /Switch tabs/ })
   await user.keyboard('{Home}{Enter}')
   expect(screen.getByRole('combobox', { name: 'Number shortcuts' })).toHaveTextContent('Switch tabs')
-  expect(screen.getByText(`Conversations: ${secondaryKeys}, tabs: ${primaryKeys}`)).toBeVisible()
+  expect(screen.getByRole('img', { name: `Conversations: ${secondaryKeys}, tabs: ${primaryKeys}` })).toBeVisible()
 })
 
 it('selects and displays the Off mode', async () => {
