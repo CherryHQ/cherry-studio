@@ -3381,7 +3381,7 @@ export class AgentSessionMessageService {
           .select({
             toolCallId: sessionToolOutputsTable.toolCallId,
             partId: sessionToolOutputsTable.partId,
-            output: sessionToolOutputsTable.output
+            rawBytes: sql<number>`length(cast(${sessionToolOutputsTable.output} as blob))`
           })
           .from(sessionToolOutputsTable)
           .where(eq(sessionToolOutputsTable.messageId, messageId))
@@ -3392,12 +3392,11 @@ export class AgentSessionMessageService {
           const key = archiveKey(row.toolCallId, row.partId)
           if (offloadedKeys.has(key)) continue
           if (!retainedArchiveKeys.has(key)) continue
-          try {
-            const serialized = typeof row.output === 'string' ? row.output : JSON.stringify(row.output)
-            retainedOldBytes += Buffer.byteLength(serialized ?? '', 'utf8')
-          } catch {
-            retainedOldBytes += 1024
-          }
+          // Measure serialized SQLite bytes (quoted + escaped), not the
+          // Drizzle-decoded value: JSON-string sidecars (escape-heavy) occupy
+          // far more bytes on disk than their decoded length.
+          const rawBytes = typeof row.rawBytes === 'number' ? row.rawBytes : Number(row.rawBytes ?? 0)
+          retainedOldBytes += Number.isFinite(rawBytes) && rawBytes > 0 ? rawBytes : 1024
         }
         if (retainedOldBytes > 0) {
           const partsBytes = [...storedBody.parts()].reduce((sum, part) => {
@@ -4669,31 +4668,28 @@ export class AgentSessionMessageService {
       let existingIds: Set<string> | undefined
       try {
         const existingPartRows = tx
-          .select({ id: sessionMessagePartsTable.id, payload: sessionMessagePartsTable.payload })
+          .select({
+            id: sessionMessagePartsTable.id,
+            rawBytes: sql<number>`length(cast(${sessionMessagePartsTable.payload} as blob))`
+          })
           .from(sessionMessagePartsTable)
           .where(eq(sessionMessagePartsTable.messageId, messageId))
           .all()
         const existingToolRows = tx
-          .select({ output: sessionToolOutputsTable.output })
+          .select({ rawBytes: sql<number>`length(cast(${sessionToolOutputsTable.output} as blob))` })
           .from(sessionToolOutputsTable)
           .where(eq(sessionToolOutputsTable.messageId, messageId))
           .all()
+        // Measure serialized SQLite bytes (quoted + escaped), not Drizzle-decoded
+        // values: JSON-string sidecars occupy more bytes on disk than their
+        // decoded length.
+        const rawBytesOf = (value: unknown): number => {
+          const numeric = typeof value === 'number' ? value : Number(value ?? 0)
+          return Number.isFinite(numeric) && numeric > 0 ? numeric : 1024
+        }
         existingBytes =
-          existingPartRows.reduce((sum, r) => {
-            try {
-              return sum + Buffer.byteLength(JSON.stringify(r.payload) ?? '', 'utf8')
-            } catch {
-              return sum + 1024
-            }
-          }, 0) +
-          existingToolRows.reduce((sum, r) => {
-            try {
-              const serialized = typeof r.output === 'string' ? r.output : JSON.stringify(r.output)
-              return sum + Buffer.byteLength(serialized ?? '', 'utf8')
-            } catch {
-              return sum + 1024
-            }
-          }, 0)
+          existingPartRows.reduce((sum, r) => sum + rawBytesOf(r.rawBytes), 0) +
+          existingToolRows.reduce((sum, r) => sum + rawBytesOf(r.rawBytes), 0)
         existingIds = new Set(existingPartRows.map((r) => r.id))
       } catch {
         // Best-effort sizing only; the per-batch caps in `extract` still apply.

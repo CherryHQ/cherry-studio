@@ -1,11 +1,26 @@
 import { sql } from 'drizzle-orm'
 import { readMigrationFiles } from 'drizzle-orm/migrator'
 
-import { loggerService } from '@logger'
-
 import type { DbType } from './types'
 
-const logger = loggerService.withContext('applyMigrations')
+/**
+ * Outcome of the 0035 task-ownership repair, returned (not logged) so the
+ * database upgrade worker — which cannot construct the main-thread logger —
+ * can load this module. Callers report the outcome via `reportMigrationResult`
+ * on the main thread.
+ */
+export interface TaskOwnershipRepairOutcome {
+  restoredColumn: boolean
+  markedApplied: boolean
+  skipped: boolean
+  error?: string
+}
+
+const TASK_OWNERSHIP_NOOP: TaskOwnershipRepairOutcome = {
+  restoredColumn: false,
+  markedApplied: false,
+  skipped: true
+}
 
 /**
  * Version-switch guard for migration 0035 (#24453).
@@ -50,16 +65,16 @@ const logger = loggerService.withContext('applyMigrations')
  *
  * Idempotent and safe to run on every boot before migrations.
  */
-export function repairAgentSessionTaskOwnership(db: DbType, migrationsFolder?: string): void {
+export function repairAgentSessionTaskOwnership(db: DbType, migrationsFolder?: string): TaskOwnershipRepairOutcome {
   try {
     const table = db.get<{ name?: string }>(
       sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'agent_session'`
     )
-    if (!table?.name) return
+    if (!table?.name) return TASK_OWNERSHIP_NOOP
 
     const columns = db.all<{ name: string }>(sql.raw(`PRAGMA table_info(agent_session)`))
     const names = new Set(columns.map((column) => column.name))
-    if (names.has('task_schedule_id')) return
+    if (names.has('task_schedule_id')) return TASK_OWNERSHIP_NOOP
 
     const WHEN_0005 = 1785848624191
     const WHEN_0035 = 1794176949635
@@ -79,7 +94,7 @@ export function repairAgentSessionTaskOwnership(db: DbType, migrationsFolder?: s
       // Watermark at or past 0035: 0035 already applied, or skipped because a
       // later migration is recorded. Either way 0035 will not run — do not
       // leave a stray `task_schedule_id` column behind.
-      if (max !== null && max >= WHEN_0035) return
+      if (max !== null && max >= WHEN_0035) return TASK_OWNERSHIP_NOOP
 
       // 0035 pending (no rows yet, or watermark before 0035).
       if (names.has('task_id')) {
@@ -88,21 +103,21 @@ export function repairAgentSessionTaskOwnership(db: DbType, migrationsFolder?: s
         // `is_task_reuse_target` from the backfilled column and corrupt
         // one-off sessions into reuse targets. Mark 0035 applied so the replay
         // is skipped and task ownership + reuse flag stay intact.
-        markTaskOwnershipApplied(db, migrationsFolder, WHEN_0035)
-        return
+        const markedApplied = markTaskOwnershipApplied(db, migrationsFolder, WHEN_0035)
+        return markedApplied ? { restoredColumn: false, markedApplied: true, skipped: false } : TASK_OWNERSHIP_NOOP
       }
 
       // No new column yet: pre-0005 DBs get the column from 0005 itself.
-      if (max === null || max < WHEN_0005) return
+      if (max === null || max < WHEN_0005) return TASK_OWNERSHIP_NOOP
     } else if (!names.has('task_id')) {
       // Fresh database with no migration history: let 0005 create the column.
-      return
+      return TASK_OWNERSHIP_NOOP
     } else {
       // Schema already carries the new column but there is no journal to
       // record it in (e.g. manually cleared). Do not add a stray old column;
       // the migrator will rebuild history from scratch and fail loudly rather
       // than silently corrupting reuse flags.
-      return
+      return TASK_OWNERSHIP_NOOP
     }
 
     // Old column missing, 0035 pending, 0005 already ran, no new column yet —
@@ -110,12 +125,16 @@ export function repairAgentSessionTaskOwnership(db: DbType, migrationsFolder?: s
     // pre-0035 snapshot) so the migration's SELECT succeeds. No backfill: there
     // is no `task_id` to preserve in this state.
     db.run(sql.raw(`ALTER TABLE agent_session ADD COLUMN task_schedule_id TEXT`))
-    logger.info('Restored agent_session.task_schedule_id before task-ownership migration', {})
+    return { restoredColumn: true, markedApplied: false, skipped: false }
   } catch (error) {
     // Never block boot on a best-effort repair; migrate() will surface a real failure.
-    logger.warn('Agent session task-ownership repair skipped', {
+    // Logged on the main thread via `reportMigrationResult`; the worker must stay logger-free.
+    return {
+      restoredColumn: false,
+      markedApplied: false,
+      skipped: true,
       error: error instanceof Error ? error.message : String(error)
-    })
+    }
   }
 }
 
@@ -127,18 +146,18 @@ export function repairAgentSessionTaskOwnership(db: DbType, migrationsFolder?: s
  * fixtures) or when the preceding journal chain does not verify, so a forked
  * database fails loudly in `migrate()` instead of gaining a false record.
  */
-function markTaskOwnershipApplied(db: DbType, migrationsFolder: string | undefined, when0035: number): void {
+function markTaskOwnershipApplied(db: DbType, migrationsFolder: string | undefined, when0035: number): boolean {
   let bundled: { folderMillis: number; hash: string }[]
   try {
-    if (!migrationsFolder) return
+    if (!migrationsFolder) return false
     bundled = readMigrationFiles({ migrationsFolder })
   } catch {
-    return
+    return false
   }
   const entry = bundled.find((migration) => migration.folderMillis === when0035)
   // 0035 not bundled (truncated fixture folder): inserting its row would lift
   // the watermark past the fixture tip and skip the migration under test.
-  if (!entry) return
+  if (!entry) return false
   const bundledByWhen = new Map(bundled.map((migration) => [migration.folderMillis, migration.hash]))
   const rows = db.all<{ hash: string; created_at: number | string }>(
     sql`SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at`
@@ -153,10 +172,10 @@ function markTaskOwnershipApplied(db: DbType, migrationsFolder: string | undefin
   const prefixRows = rows
     .filter((row) => Number(row.created_at) < when0035)
     .sort((a, b) => Number(a.created_at) - Number(b.created_at))
-  if (prefixRows.length !== expectedPrefix.length) return
+  if (prefixRows.length !== expectedPrefix.length) return false
   for (let index = 0; index < expectedPrefix.length; index += 1) {
-    if (Number(prefixRows[index].created_at) !== expectedPrefix[index].folderMillis) return
-    if (prefixRows[index].hash !== expectedPrefix[index].hash) return
+    if (Number(prefixRows[index].created_at) !== expectedPrefix[index].folderMillis) return false
+    if (prefixRows[index].hash !== expectedPrefix[index].hash) return false
   }
   // Also reject unexpected extra rows before 0035 (covered by length check
   // above) and keep the original per-row guard for defense in depth.
@@ -165,13 +184,14 @@ function markTaskOwnershipApplied(db: DbType, migrationsFolder: string | undefin
     if (when >= when0035) continue
     // Preceding chain must match the bundle exactly; otherwise this database
     // forked and a 0035 record would vouch for history it does not have.
-    if (bundledByWhen.get(when) !== row.hash) return
+    if (bundledByWhen.get(when) !== row.hash) return false
   }
   const has0035 = db.get<{ one?: number }>(
     sql`SELECT 1 AS one FROM __drizzle_migrations WHERE created_at = ${when0035}`
   )
   if (has0035?.one !== 1) {
     db.run(sql`INSERT INTO __drizzle_migrations (hash, created_at) VALUES (${entry.hash}, ${when0035})`)
-    logger.info('Marked task-ownership migration applied to preserve task reuse flags', {})
+    return true
   }
+  return true
 }
