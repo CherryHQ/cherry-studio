@@ -5895,6 +5895,7 @@
   "settings.models.check.generation_output_audio": "audio",
   "settings.models.check.generation_output_image": "un'immagine",
   "settings.models.check.generation_output_video": "un video",
+  "settings.models.check.image_probe_cost_notice": "Questa verifica genera un'immagine e consuma quota.",
   "settings.models.check.key_scope": "Chiavi",
   "settings.models.check.keys_failed_count": "{{failed}}/{{total}} chiavi non funzionanti",
   "settings.models.check.latency": "{{latency}} ms",

@@ -5895,6 +5895,7 @@
   "settings.models.check.generation_output_audio": "audio",
   "settings.models.check.generation_output_image": "une image",
   "settings.models.check.generation_output_video": "une vidéo",
+  "settings.models.check.image_probe_cost_notice": "Cette vérification génère une image et consomme du quota.",
   "settings.models.check.key_scope": "Clé(s)",
   "settings.models.check.keys_failed_count": "{{failed}}/{{total}} clés en échec",
   "settings.models.check.latency": "{{latency}} ms",

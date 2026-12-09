@@ -5895,6 +5895,7 @@
   "settings.models.check.generation_output_audio": "オーディオ",
   "settings.models.check.generation_output_image": "画像",
   "settings.models.check.generation_output_video": "動画",
+  "settings.models.check.image_probe_cost_notice": "このヘルスチェックは画像を生成し、クォータを消費します。",
   "settings.models.check.key_scope": "キー",
   "settings.models.check.keys_failed_count": "{{total}} 件中 {{failed}} 件のキーが失敗しました",
   "settings.models.check.latency": "{{latency}} ミリ秒",

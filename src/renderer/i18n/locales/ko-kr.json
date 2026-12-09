@@ -5895,6 +5895,7 @@
   "settings.models.check.generation_output_audio": "오디오",
   "settings.models.check.generation_output_image": "이미지",
   "settings.models.check.generation_output_video": "동영상",
+  "settings.models.check.image_probe_cost_notice": "이 확인은 이미지를 생성하고 할당량을 사용합니다.",
   "settings.models.check.key_scope": "키",
   "settings.models.check.keys_failed_count": "키 {{total}}개 중 {{failed}}개 실패",
   "settings.models.check.latency": "{{latency}} ms",

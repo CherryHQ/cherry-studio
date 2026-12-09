@@ -24,7 +24,10 @@ import {
 import { useIcon } from '@cherrystudio/ui/icons'
 import { showErrorDetailPopup } from '@renderer/components/ErrorDetailModal'
 import type { ModelCheckKeySelection } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
-import { getModelHealthCheckSkipReason } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
+import {
+  getModelHealthCheckSkipReason,
+  isSingleModelHealthCheckSelectable
+} from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
 import { maskApiKey } from '@renderer/utils/api'
 import { getModelLogoRef } from '@renderer/utils/model'
@@ -247,8 +250,12 @@ export default function ModelCheckDialog() {
     [health.models]
   )
   const checkableModels = useMemo(
-    () => sortedModels.filter((model) => !getModelHealthCheckSkipReason(model)),
+    () => sortedModels.filter((model) => isSingleModelHealthCheckSelectable(model)),
     [sortedModels]
+  )
+  const defaultModel = useMemo(
+    () => checkableModels.find((model) => getModelHealthCheckSkipReason(model) === null) ?? checkableModels[0],
+    [checkableModels]
   )
   const enabledApiKeyEntries = useMemo(
     () => health.apiKeyEntries.filter((entry) => entry.isEnabled),
@@ -256,16 +263,22 @@ export default function ModelCheckDialog() {
   )
   const modelOptions = useMemo<ModelOption[]>(
     () =>
-      sortedModels.map((model) => ({
-        value: model.id,
-        label: model.name,
-        model,
-        disabled: Boolean(getModelHealthCheckSkipReason(model)),
-        description: getSkipReasonDescription(model, t)
-      })),
+      sortedModels.map((model) => {
+        const selectable = isSingleModelHealthCheckSelectable(model)
+        return {
+          value: model.id,
+          label: model.name,
+          model,
+          disabled: !selectable,
+          description: selectable ? undefined : getSkipReasonDescription(model, t)
+        }
+      }),
     [sortedModels, t]
   )
-  const selectedModel = checkableModels.find((model) => model.id === singleModelId) ?? checkableModels[0]
+  const selectedModel = checkableModels.find((model) => model.id === singleModelId) ?? defaultModel
+  const selectedSkipReason = selectedModel ? getModelHealthCheckSkipReason(selectedModel) : null
+  const showImageProbeCostNotice =
+    selectedSkipReason?.kind === 'generation_cost' && selectedSkipReason.output === 'image'
   const selectedKeyEntry = enabledApiKeyEntries.find((entry) => entry.id === singleKeyId) ?? enabledApiKeyEntries[0]
   const singleKeySelection: ModelCheckKeySelection =
     health.canSelectApiKey && selectedKeyEntry ? { mode: 'single', keyId: selectedKeyEntry.id } : { mode: 'all' }
@@ -296,9 +309,9 @@ export default function ModelCheckDialog() {
   useEffect(() => {
     if (!health.modelCheckOpen) return
     setSingleModelId((current) =>
-      current && checkableModels.some((model) => model.id === current) ? current : (checkableModels[0]?.id ?? '')
+      current && checkableModels.some((model) => model.id === current) ? current : (defaultModel?.id ?? '')
     )
-  }, [checkableModels, health.modelCheckOpen])
+  }, [checkableModels, defaultModel, health.modelCheckOpen])
 
   useEffect(() => {
     if (!health.modelCheckOpen) return
@@ -407,6 +420,9 @@ export default function ModelCheckDialog() {
                 />
               ) : null}
             </div>
+            {showImageProbeCostNotice ? (
+              <Alert type="warning" showIcon description={t('settings.models.check.image_probe_cost_notice')} />
+            ) : null}
             {singleErrorText ? (
               <button
                 type="button"

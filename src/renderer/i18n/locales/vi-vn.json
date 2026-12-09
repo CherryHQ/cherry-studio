@@ -5895,6 +5895,7 @@
   "settings.models.check.generation_output_audio": "âm thanh",
   "settings.models.check.generation_output_image": "một hình ảnh",
   "settings.models.check.generation_output_video": "một video",
+  "settings.models.check.image_probe_cost_notice": "Việc kiểm tra này sẽ tạo ra một hình ảnh và tiêu tốn hạn ngạch.",
   "settings.models.check.key_scope": "Khóa",
   "settings.models.check.keys_failed_count": "{{failed}}/{{total}} khóa không đạt",
   "settings.models.check.latency": "{{latency}} mili giây",

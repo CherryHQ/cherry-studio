@@ -5895,6 +5895,7 @@
   "settings.models.check.generation_output_audio": "Audio",
   "settings.models.check.generation_output_image": "ein Bild",
   "settings.models.check.generation_output_video": "ein Video",
+  "settings.models.check.image_probe_cost_notice": "Dieser Health-Check erzeugt ein Bild und verbraucht Kontingent.",
   "settings.models.check.key_scope": "Schlüssel",
   "settings.models.check.keys_failed_count": "{{failed}}/{{total}} Schlüssel fehlgeschlagen",
   "settings.models.check.latency": "{{latency}} ms",

@@ -5967,6 +5967,7 @@
   "settings.models.check.generation_output_audio": "аудио",
   "settings.models.check.generation_output_image": "изображение",
   "settings.models.check.generation_output_video": "видео",
+  "settings.models.check.image_probe_cost_notice": "Эта проверка сгенерирует изображение и потратит квоту.",
   "settings.models.check.key_scope": "Ключи",
   "settings.models.check.keys_failed_count": "Не прошли проверку {{failed}} из {{total}} ключей",
   "settings.models.check.latency": "{{latency}} мс",

@@ -5895,6 +5895,7 @@
   "settings.models.check.generation_output_audio": "音频",
   "settings.models.check.generation_output_image": "图片",
   "settings.models.check.generation_output_video": "视频",
+  "settings.models.check.image_probe_cost_notice": "此次检测会生成图片并消耗额度。",
   "settings.models.check.key_scope": "使用密钥",
   "settings.models.check.keys_failed_count": "{{failed}}/{{total}} 个密钥失败",
   "settings.models.check.latency": "{{latency}} 毫秒",

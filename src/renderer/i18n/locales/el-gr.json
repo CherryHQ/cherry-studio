@@ -5895,6 +5895,7 @@
   "settings.models.check.generation_output_audio": "ήχος",
   "settings.models.check.generation_output_image": "μια εικόνα",
   "settings.models.check.generation_output_video": "ένα βίντεο",
+  "settings.models.check.image_probe_cost_notice": "Αυτός ο έλεγχος δημιουργεί μια εικόνα και καταναλώνει quota.",
   "settings.models.check.key_scope": "Κλειδιά",
   "settings.models.check.keys_failed_count": "{{failed}}/{{total}} κλειδιά απέτυχαν",
   "settings.models.check.latency": "{{latency}} ms",

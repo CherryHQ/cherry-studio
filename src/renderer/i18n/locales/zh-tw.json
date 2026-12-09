@@ -5895,6 +5895,7 @@
   "settings.models.check.generation_output_audio": "音訊",
   "settings.models.check.generation_output_image": "圖片",
   "settings.models.check.generation_output_video": "影片",
+  "settings.models.check.image_probe_cost_notice": "此次健康檢查會產生圖片並消耗額度。",
   "settings.models.check.key_scope": "使用金鑰",
   "settings.models.check.keys_failed_count": "{{failed}}/{{total}} 個金鑰失敗",
   "settings.models.check.latency": "{{latency}} 毫秒",

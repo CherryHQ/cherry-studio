@@ -5895,6 +5895,7 @@
   "settings.models.check.generation_output_audio": "ses",
   "settings.models.check.generation_output_image": "bir görüntü",
   "settings.models.check.generation_output_video": "bir video",
+  "settings.models.check.image_probe_cost_notice": "Bu denetim bir görüntü oluşturur ve kota tüketir.",
   "settings.models.check.key_scope": "Anahtar(lar)",
   "settings.models.check.keys_failed_count": "{{failed}}/{{total}} anahtar başarısız oldu",
   "settings.models.check.latency": "{{latency}} ms",

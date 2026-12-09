@@ -5899,6 +5899,7 @@
   "settings.models.check.generation_output_audio": "zvuk",
   "settings.models.check.generation_output_image": "obrázek",
   "settings.models.check.generation_output_video": "video",
+  "settings.models.check.image_probe_cost_notice": "Tato kontrola vygeneruje obrázek a spotřebuje kvótu.",
   "settings.models.check.key_scope": "Klíč(e)",
   "settings.models.check.keys_failed_count": "Selhalo {{failed}}/{{total}} klíčů",
   "settings.models.check.latency": "{{latency}} ms",

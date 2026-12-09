@@ -5967,6 +5967,7 @@
   "settings.models.check.generation_output_audio": "dźwięk",
   "settings.models.check.generation_output_image": "obraz",
   "settings.models.check.generation_output_video": "wideo",
+  "settings.models.check.image_probe_cost_notice": "To sprawdzenie wygeneruje obraz i zużyje limit.",
   "settings.models.check.key_scope": "Klucze",
   "settings.models.check.keys_failed_count": "Klucze z niepowodzeniem: {{failed}}/{{total}}",
   "settings.models.check.latency": "{{latency}} ms",

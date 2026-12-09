@@ -5895,6 +5895,7 @@
   "settings.models.check.generation_output_audio": "เสียง",
   "settings.models.check.generation_output_image": "รูปภาพ",
   "settings.models.check.generation_output_video": "วิดีโอ",
+  "settings.models.check.image_probe_cost_notice": "การตรวจสอบนี้จะสร้างรูปภาพและใช้โควต้า",
   "settings.models.check.key_scope": "คีย์",
   "settings.models.check.keys_failed_count": "{{failed}}/{{total}} คีย์ล้มเหลว",
   "settings.models.check.latency": "{{latency}} ms",
