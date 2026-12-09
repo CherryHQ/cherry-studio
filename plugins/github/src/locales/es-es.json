@@ -303,6 +303,7 @@
   "pr.review.state.changes_requested": "Cambios solicitados",
   "pr.review.state.commented": "Comentado",
   "pr.review.state.dismissed": "Descartado",
+  "pr.review.state.pending": "Revisión pendiente",
   "pr.review.title": "Enviar revisión del pull request",
   "pr.reviewers.add": "Solicitar revisores",
   "pr.reviewers.empty": "Sin usuarios coincidentes",

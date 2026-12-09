@@ -303,6 +303,7 @@
   "pr.review.state.changes_requested": "Modificări cerute",
   "pr.review.state.commented": "Comentat",
   "pr.review.state.dismissed": "Respins",
+  "pr.review.state.pending": "Așteaptă revizuirea",
   "pr.review.title": "Trimite revizuirea pull requestului",
   "pr.reviewers.add": "Solicită revizori",
   "pr.reviewers.empty": "Niciun utilizator găsit",

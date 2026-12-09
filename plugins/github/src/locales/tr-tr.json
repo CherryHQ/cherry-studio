@@ -303,6 +303,7 @@
   "pr.review.state.changes_requested": "Değişiklik istendi",
   "pr.review.state.commented": "Yorumlandı",
   "pr.review.state.dismissed": "Reddedildi",
+  "pr.review.state.pending": "İnceleme bekleniyor",
   "pr.review.title": "Çekme isteği incelemesini gönder",
   "pr.reviewers.add": "İnceleyen iste",
   "pr.reviewers.empty": "Eşleşen kullanıcı yok",

@@ -303,6 +303,7 @@
   "pr.review.state.changes_requested": "Yêu cầu sửa",
   "pr.review.state.commented": "Đã nhận xét",
   "pr.review.state.dismissed": "Đã bác bỏ",
+  "pr.review.state.pending": "Đang chờ review",
   "pr.review.title": "Gửi đánh giá pull request",
   "pr.reviewers.add": "Yêu cầu người duyệt",
   "pr.reviewers.empty": "Không có người dùng phù hợp",

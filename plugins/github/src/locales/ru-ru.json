@@ -303,6 +303,7 @@
   "pr.review.state.changes_requested": "Требуются правки",
   "pr.review.state.commented": "Комментарий",
   "pr.review.state.dismissed": "Отклонено",
+  "pr.review.state.pending": "Ожидает ревью",
   "pr.review.title": "Отправить ревью pull request",
   "pr.reviewers.add": "Запросить ревью",
   "pr.reviewers.empty": "Пользователи не найдены",

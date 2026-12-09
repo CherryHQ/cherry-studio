@@ -303,6 +303,7 @@
   "pr.review.state.changes_requested": "変更要求",
   "pr.review.state.commented": "コメント済み",
   "pr.review.state.dismissed": "却下済み",
+  "pr.review.state.pending": "レビュー待ち",
   "pr.review.title": "Pull Request レビューを送信",
   "pr.reviewers.add": "レビュアーを依頼",
   "pr.reviewers.empty": "一致するユーザーなし",

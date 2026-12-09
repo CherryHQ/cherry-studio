@@ -303,6 +303,7 @@
   "pr.review.state.changes_requested": "需修改",
   "pr.review.state.commented": "已评论",
   "pr.review.state.dismissed": "已驳回",
+  "pr.review.state.pending": "待审查",
   "pr.review.title": "提交 Pull Request 评审",
   "pr.reviewers.add": "指定审查者",
   "pr.reviewers.empty": "未找到匹配用户",

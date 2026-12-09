@@ -303,6 +303,7 @@
   "pr.review.state.changes_requested": "변경 요청됨",
   "pr.review.state.commented": "댓글 작성됨",
   "pr.review.state.dismissed": "기각됨",
+  "pr.review.state.pending": "리뷰 대기 중",
   "pr.review.title": "Pull Request 리뷰 제출",
   "pr.reviewers.add": "리뷰어 요청",
   "pr.reviewers.empty": "일치하는 사용자 없음",

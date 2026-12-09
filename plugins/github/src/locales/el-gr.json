@@ -303,6 +303,7 @@
   "pr.review.state.changes_requested": "Ζητήθηκαν αλλαγές",
   "pr.review.state.commented": "Σχολιάστηκε",
   "pr.review.state.dismissed": "Απορρίφθηκε",
+  "pr.review.state.pending": "Αναμονή αξιολόγησης",
   "pr.review.title": "Υποβολή αξιολόγησης pull request",
   "pr.reviewers.add": "Αίτημα ελεγκτών",
   "pr.reviewers.empty": "Δεν βρέθηκαν χρήστες",
