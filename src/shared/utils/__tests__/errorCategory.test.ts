@@ -35,6 +35,15 @@ describe('classifyErrorCategory HTTP 400', () => {
     expect(classifyErrorCategory({ status: 400, text: 'API Error: 400 Provider returned error' })).toBe('bad_request')
   })
 
+  it('classifies an upstream invalid JSON response as a response parse error', () => {
+    expect(
+      classifyErrorCategory({
+        status: 400,
+        text: 'Invalid JSON response: Invalid JSON payload received from upstream model server'
+      })
+    ).toBe('parse')
+  })
+
   it.each([
     ['insufficient balance', 'quota'],
     ['content_filter triggered', 'content'],

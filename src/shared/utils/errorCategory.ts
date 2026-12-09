@@ -464,6 +464,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('failed to process successful response') ||
     msg.includes('api returned an empty or malformed response') ||
     msg.includes('invalid response') ||
+    msg.includes('invalid json response') ||
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||
