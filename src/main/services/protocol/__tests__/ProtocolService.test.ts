@@ -166,7 +166,7 @@ describe('ProtocolService', () => {
     vi.clearAllMocks()
     profileMock.root = undefined
     profileMock.startupWindow = undefined
-    const window = Object.assign(new EventEmitter(), { webContents: new EventEmitter() })
+    const window = Object.assign(new EventEmitter(), { webContents: new EventEmitter(), isFocused: () => false })
     windowManagerMock.getWindow.mockReturnValue(window)
     windowManagerMock.getWindowsByType.mockReturnValue([window])
     protocolHandlers.clear()
@@ -537,6 +537,32 @@ describe('ProtocolService', () => {
 
       expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(1)
       expect(ipcApiServiceMock.broadcast).not.toHaveBeenCalled()
+    })
+
+    it('keeps focus on a focused Quick Assistant instead of showing Main', async () => {
+      await (service as any).onInit()
+      await (service as any).onAllReady()
+      const quickAssistant = { isFocused: () => true }
+      windowManagerMock.getWindowsByType.mockReturnValue([quickAssistant])
+      const activate = appMock.on.mock.calls.find(([event]) => event === 'activate')?.[1]
+      expect(activate).toBeTypeOf('function')
+
+      activate({}, false)
+
+      expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+    })
+
+    it('shows Main when Quick Assistant is not focused', async () => {
+      await (service as any).onInit()
+      await (service as any).onAllReady()
+      const quickAssistant = { isFocused: () => false }
+      windowManagerMock.getWindowsByType.mockReturnValue([quickAssistant])
+      const activate = appMock.on.mock.calls.find(([event]) => event === 'activate')?.[1]
+      expect(activate).toBeTypeOf('function')
+
+      activate({}, false)
+
+      expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(1)
     })
   })
 

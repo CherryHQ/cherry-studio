@@ -41,9 +41,18 @@ export class ProtocolService extends BaseService {
 
   private readonly handleActivation = () => {
     const panel = application.startupPanel
-    if (panel) focusNativeWindow(panel)
-    else if (this.areServicesReady) application.get('MainWindowService').showMainWindow()
-    else this.pendingActivation = true
+    if (panel) {
+      focusNativeWindow(panel)
+    } else if (this.areServicesReady) {
+      // A global shortcut activates the app through Quick Assistant; don't redirect focus to Main.
+      const quickAssistantIsFocused = application
+        .get('WindowManager')
+        .getWindowsByType(WindowType.QuickAssistant)
+        .some((window) => window.isFocused())
+      if (!quickAssistantIsFocused) application.get('MainWindowService').showMainWindow()
+    } else {
+      this.pendingActivation = true
+    }
   }
 
   protected async onInit() {
