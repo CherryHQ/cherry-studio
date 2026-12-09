@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import type Database from 'better-sqlite3'
 import { pick } from 'es-toolkit'
@@ -15,6 +16,7 @@ import createDatabaseUpgradeWorker from './databaseUpgradeWorker?nodeWorker'
 import type { runMigrations } from './runMigrations'
 
 const logger = loggerService.withContext('databaseUpgrade')
+const MIGRATION_JOURNAL_ENTRY = 'meta/_journal.json'
 
 export interface DatabaseUpgrade {
   completion: Promise<void>
@@ -31,10 +33,47 @@ export function hasPendingDatabaseUpgrade(sqlite: Database.Database, migrationsF
     return false
   const applied = sqlite.prepare('SELECT max(created_at) FROM __drizzle_migrations').pluck().get() as number | null
   if (applied === null) return false
-  const journal = JSON.parse(readFileSync(join(migrationsFolder, 'meta/_journal.json'), 'utf8')) as {
+  const journal = JSON.parse(readFileSync(join(migrationsFolder, MIGRATION_JOURNAL_ENTRY), 'utf8')) as {
     entries: { when: number }[]
   }
   return journal.entries.some((entry) => entry.when > applied)
+}
+
+/**
+ * Wait until the bundled migration journal is readable, probing `journalPath` every
+ * `intervalMs` for at most `timeoutMs`. Right after an update the `extraResources` copy
+ * can still be in flight; a healthy install resolves on the first probe. On timeout the
+ * last underlying error is rethrown as-is so the existing migration failure path keeps
+ * its errno and path.
+ */
+export async function waitForMigrationResources(
+  migrationsFolder: string,
+  { timeoutMs = 15_000, intervalMs = 250 }: { timeoutMs?: number; intervalMs?: number } = {}
+): Promise<void> {
+  const journalPath = join(migrationsFolder, MIGRATION_JOURNAL_ENTRY)
+  const deadline = performance.now() + timeoutMs
+  let warned = false
+  for (;;) {
+    try {
+      JSON.parse(readFileSync(journalPath, 'utf8'))
+      return
+    } catch (error) {
+      if (!warned) {
+        warned = true
+        logger.warn('Migration resources not readable yet, waiting for them to arrive', {
+          journalPath,
+          resourcesPath: process.resourcesPath,
+          execPath: process.execPath,
+          // Raw argv can carry proxy credentials; this derived flag still tells an
+          // installer-initiated launch (--updated) from a manual one.
+          launchedByInstaller: process.argv.includes('--updated'),
+          code: (error as NodeJS.ErrnoException).code
+        })
+      }
+      if (performance.now() >= deadline) throw error
+      await delay(intervalMs)
+    }
+  }
 }
 
 export function readDatabaseUpgradeSnapshot<K extends PreferenceKeyType>(

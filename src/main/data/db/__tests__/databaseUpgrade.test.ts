@@ -4,11 +4,17 @@ import { join } from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
-import { describe, expect, it } from 'vitest'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
-import { hasPendingDatabaseUpgrade, readDatabaseUpgradeSnapshot, runDatabaseUpgrade } from '../databaseUpgrade'
+import {
+  hasPendingDatabaseUpgrade,
+  readDatabaseUpgradeSnapshot,
+  runDatabaseUpgrade,
+  waitForMigrationResources
+} from '../databaseUpgrade'
 
 describe('database upgrade at startup', () => {
   const dbh = setupTestDatabase({ wal: true })
@@ -65,6 +71,83 @@ describe('database upgrade at startup', () => {
       await runDatabaseUpgrade(sqlite, folder)
       expect(hasPendingDatabaseUpgrade(sqlite, folder)).toBe(false)
       expect(sqlite.prepare("SELECT value FROM preference WHERE key = 'app.language'").pluck().get()).toBe('"zh-CN"')
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('waitForMigrationResources', () => {
+  // Real timing on purpose: fake timers would advance past the real `cpSync`/`writeFileSync`
+  // scheduled on the event loop and false-pass the late-arrival cases.
+  const journalPathOf = (folder: string) => join(folder, 'meta/_journal.json')
+
+  beforeEach(() => {
+    mockMainLoggerService.warn.mockClear()
+  })
+
+  it('resolves without waiting when the migration journal is already readable', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'ready-migrations-'))
+    try {
+      cpSync(resolveMigrationsPath(), folder, { recursive: true })
+      const start = performance.now()
+      await waitForMigrationResources(folder, { intervalMs: 250 })
+      expect(performance.now() - start).toBeLessThan(250)
+      expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('resolves once migration resources that arrive late become readable', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'late-migrations-'))
+    const start = performance.now()
+    const copy = setTimeout(() => cpSync(resolveMigrationsPath(), folder, { recursive: true }), 80)
+    try {
+      await waitForMigrationResources(folder, { intervalMs: 50 })
+      expect(performance.now() - start).toBeGreaterThanOrEqual(80)
+    } finally {
+      clearTimeout(copy)
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('treats a journal that cannot be parsed as not ready', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'half-written-migrations-'))
+    cpSync(resolveMigrationsPath(), folder, { recursive: true })
+    const journalPath = journalPathOf(folder)
+    const valid = readFileSync(journalPath, 'utf8')
+    writeFileSync(journalPath, '{"entries": [{')
+    const start = performance.now()
+    const repair = setTimeout(() => writeFileSync(journalPath, valid), 80)
+    try {
+      await waitForMigrationResources(folder, { intervalMs: 50 })
+      expect(performance.now() - start).toBeGreaterThanOrEqual(80)
+    } finally {
+      clearTimeout(repair)
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects with the underlying error once the deadline passes, after a single warning', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'missing-migrations-'))
+    const journalPath = journalPathOf(folder)
+    const start = performance.now()
+    try {
+      const rejection = await waitForMigrationResources(folder, { timeoutMs: 600, intervalMs: 50 }).catch(
+        (error: unknown) => error
+      )
+      const elapsed = performance.now() - start
+      expect(elapsed).toBeGreaterThanOrEqual(600)
+      expect(elapsed).toBeLessThan(2000)
+      expect(rejection).toMatchObject({ code: 'ENOENT', message: expect.stringContaining(journalPath) })
+      expect(mockMainLoggerService.warn).toHaveBeenCalledTimes(1)
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ journalPath, code: 'ENOENT', launchedByInstaller: false })
+      )
+      // argv can carry proxy credentials: only the derived boolean may reach the log.
+      expect(mockMainLoggerService.warn.mock.calls[0]?.[1]).not.toHaveProperty('argv')
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }
