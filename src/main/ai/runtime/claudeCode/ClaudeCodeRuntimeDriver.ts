@@ -247,7 +247,11 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly type = 'claude-code'
 
   async validateSession(session: AgentSessionEntity): Promise<void> {
-    await application.get('ClaudeCodeBinaryService').ensureExecutable()
+    // Fail fast: Send-time admission must not start or await a replacement download
+    // when the ready runtime disappears — acquisition belongs to the composer-gated
+    // `ensure` flow. `requireExecutable` throws the typed missing-runtime error
+    // synchronously instead of waiting for `pending`.
+    application.get('ClaudeCodeBinaryService').requireExecutable()
     const cwd = session.workspace?.path
     if (!cwd) {
       logger.warn('Agent session has no workspace configured', { sessionId: session.id })

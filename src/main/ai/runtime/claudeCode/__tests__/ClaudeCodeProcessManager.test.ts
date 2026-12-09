@@ -347,6 +347,44 @@ describe('ClaudeCodeProcessManager', () => {
     expect(child.kill).not.toHaveBeenCalled()
   })
 
+  it('records a pre-launch child error as a spawn failure', () => {
+    const child = createFakeChild({ pid: undefined })
+    const spawnError = Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' })
+    const manager = new TestProcessManager(vi.fn(() => child.process))
+    const diagnostics = createClaudeCodeProcessDiagnostics('pre-launch-ref')
+    const managed = manager.spawn({ ...spawnOptions, command: '/missing/claude' }, diagnostics)
+    const onError = vi.fn()
+    managed.once('error', onError)
+
+    child.emitError(spawnError)
+
+    expect(onError).toHaveBeenCalledExactlyOnceWith(spawnError)
+    expect(diagnostics.spawnFailed).toBe(true)
+    expect(diagnostics.spawnErrorCode).toBe('ENOENT')
+  })
+
+  it('does not mark a post-launch child error as a spawn failure', async () => {
+    const child = createFakeChild({ pid: 123 })
+    const spawnError = Object.assign(new Error('spawn EPERM'), { code: 'EPERM' })
+    const manager = new TestProcessManager(vi.fn(() => child.process))
+    const diagnostics = createClaudeCodeProcessDiagnostics('post-launch-ref')
+    const managed = manager.spawn(spawnOptions, diagnostics)
+    const onError = vi.fn()
+    managed.once('error', onError)
+
+    child.emitError(spawnError)
+
+    expect(onError).toHaveBeenCalledExactlyOnceWith(spawnError)
+    expect(diagnostics.spawnFailed).not.toBe(true)
+    expect(diagnostics.spawnErrorCode).toBeUndefined()
+    expect(diagnostics.terminalReason).toBeUndefined()
+
+    child.stderr.end()
+    child.emitExit(9)
+    await vi.waitFor(() => expect(diagnostics.exitCode).toBe(9))
+    expect(diagnostics.spawnFailed).not.toBe(true)
+  })
+
   it('signals only tracked children that are still live', () => {
     const live = createFakeChild()
     const alreadyExited = createFakeChild()

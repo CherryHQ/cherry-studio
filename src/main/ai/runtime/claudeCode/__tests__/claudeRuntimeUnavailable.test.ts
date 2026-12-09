@@ -80,6 +80,16 @@ describe('Claude Code missing-runtime fail-fast (#21898)', () => {
     expect(isInsideAppAsar(path.join('C:', 'data', 'my-app.asar-files', 'claude'))).toBe(false)
   })
 
+  it('treats backslashes as filename characters on POSIX, not separators', () => {
+    // A relocated profile directory named `profiles\app.asar\work` is a single valid
+    // path component on macOS/Linux — only Windows treats `\` as a separator.
+    expect(isInsideAppAsar('profiles\\app.asar\\work', 'darwin')).toBe(false)
+    expect(isInsideAppAsar('profiles\\app.asar\\work', 'linux')).toBe(false)
+    expect(isInsideAppAsar('profiles\\app.asar\\work', 'win32')).toBe(true)
+    expect(isInsideAppAsar('/data/app.asar/file', 'darwin')).toBe(true)
+    expect(isInsideAppAsar('C:\\data\\app.asar\\file', 'win32')).toBe(true)
+  })
+
   it('maps an unsupported platform to dedicated recovery copy', () => {
     claudeCodeBinaryManifest.packages = {}
     const status = service.ensure()

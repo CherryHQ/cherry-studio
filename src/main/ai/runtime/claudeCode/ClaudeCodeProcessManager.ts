@@ -108,8 +108,20 @@ class ManagedClaudeCodeProcess implements SpawnedProcess {
       this.drainTimer.unref?.()
     })
     child.once('error', (error) => {
-      recordClaudeCodeSpawnError(diagnostics, error)
-      logClaudeCodeProcessFailure(diagnostics)
+      // Only pre-launch child errors mean the runtime never started. Once a pid is
+      // assigned the process launched, so a later child error must not set
+      // `spawnFailed` — otherwise the exit card claims the runtime never launched
+      // and drops the exit diagnosis/reference.
+      if (child.pid === undefined) {
+        recordClaudeCodeSpawnError(diagnostics, error)
+        logClaudeCodeProcessFailure(diagnostics)
+      } else {
+        logger.warn('Claude Code child error after launch', {
+          reference: diagnostics.reference,
+          executable: diagnostics.executable,
+          pid: child.pid
+        })
+      }
       this.events.emit('error', error)
     })
   }

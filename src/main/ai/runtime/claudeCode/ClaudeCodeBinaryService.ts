@@ -53,8 +53,12 @@ export class ClaudeCodeRuntimeUnavailableError extends Error {
 }
 
 /** True when a filesystem path passes through an Electron `app.asar` application image. */
-export function isInsideAppAsar(filesystemPath: string): boolean {
-  return filesystemPath.split(/[\\/]/).some((segment) => {
+export function isInsideAppAsar(filesystemPath: string, platform: NodeJS.Platform = process.platform): boolean {
+  // Backslash is a path separator only on Windows. On POSIX it is a valid filename
+  // character, so a relocated profile directory such as `profiles\app.asar\work`
+  // must not be treated as passing through the application image.
+  const separator = platform === 'win32' ? /[\\/]/ : /\//
+  return filesystemPath.split(separator).some((segment) => {
     const normalized = segment.toLowerCase()
     return normalized === 'app.asar' || normalized === 'app.asar.unpacked'
   })
