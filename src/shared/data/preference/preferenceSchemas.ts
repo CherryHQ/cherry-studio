@@ -457,6 +457,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.code_cli.agent_order': string[]
     // target-key-definitions/complex/complex
+    'feature.code_cli.selected_agent': string
+    // target-key-definitions/complex/complex
     'feature.code_cli.configs': PreferenceTypes.CodeCliConfigs
     // target-key-definitions/complex/complex
     'feature.code_cli.workspace': PreferenceTypes.CodeCliWorkspace
@@ -964,6 +966,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.binary.install_settings': { githubMirror: '', githubToken: '', npmRegistry: '', pipIndexUrl: '', verifySignatures: true },
     'feature.binary.tools': [],
     'feature.code_cli.agent_order': [],
+    'feature.code_cli.selected_agent': '',
     'feature.code_cli.configs': {},
     'feature.code_cli.workspace': {},
     'feature.file_processing.default_document_to_markdown': null,

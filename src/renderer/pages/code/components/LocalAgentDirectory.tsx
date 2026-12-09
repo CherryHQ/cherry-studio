@@ -81,6 +81,12 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { LOCAL_AGENT_WEB_UI_IDS } from '@shared/types/managedTool'
 
 import { LocalAgentAdvancedSettings } from './LocalAgentAdvancedSettings'
+import {
+  DEFAULT_SELECTED_AGENT_ID,
+  fallbackSelectedId,
+  initialSelectedId,
+  selectionExists
+} from './localAgentDirectorySelection'
 import { LocalAgentLogin } from './LocalAgentLogin'
 import { LocalAgentTerminalDialog } from './LocalAgentTerminalDialog'
 import { LocalAgentWebUiActions } from './LocalAgentWebUiActions'
@@ -170,7 +176,8 @@ export function LocalAgentDirectory({
   const { t } = useTranslation()
   const closeConversationTabs = useCloseConversationTabs()
   const [agentOrder, setAgentOrder] = usePreference('feature.code_cli.agent_order')
-  const { agents, refetch } = useAgents({ includeDisabledLocal: true })
+  const [lastSelectedId, setLastSelectedId] = usePreference('feature.code_cli.selected_agent')
+  const { agents, refetch, isLoading: agentsLoading } = useAgents({ includeDisabledLocal: true })
   const { data: archivedAgents, refetch: refetchArchivedAgents } = useQuery('/agents', {
     query: { inTrash: true, limit: AGENTS_MAX_LIMIT }
   })
@@ -188,7 +195,7 @@ export function LocalAgentDirectory({
     (search.tool &&
       (LOCAL_AGENT_PRESETS.find((preset) => codeCliForLocalAgent(preset.id) === search.tool)?.id ??
         `cli:${search.tool}`))
-  const [selected, setSelected] = useState(requestedId ?? 'claude')
+  const [selected, setSelected] = useState(() => initialSelectedId(requestedId, lastSelectedId))
   const [pendingSelection, setPendingSelection] = useState<string>()
   const [openMenuId, setOpenMenuId] = useState<string>()
   const archivingAgent = useRef(false)
@@ -216,6 +223,14 @@ export function LocalAgentDirectory({
     setPendingSelection(undefined)
     void navigate({ to: '/settings/local-agents', search: { id: selected }, replace: true })
   }, [navigate, selected])
+  // The persisted selection loads async on the first visit of a session; apply it once it
+  // arrives, unless the route requested an entry or the user already picked one (#27014).
+  const appliedPersistedSelection = useRef(false)
+  useEffect(() => {
+    if (appliedPersistedSelection.current || requestedId || !lastSelectedId) return
+    appliedPersistedSelection.current = true
+    setSelected((current) => (current === DEFAULT_SELECTED_AGENT_ID ? lastSelectedId : current))
+  }, [requestedId, lastSelectedId])
   const detectionRequest = useRef(0)
   const refresh = useCallback(async (manual = false) => {
     const request = ++detectionRequest.current
@@ -298,6 +313,18 @@ export function LocalAgentDirectory({
   useEffect(() => {
     if (requestedId) syncRequestedSelection(requestedId)
   }, [requestedId])
+  // Remember the viewed entry so re-entering the page restores it (#27014).
+  useEffect(() => {
+    if (entry) void setLastSelectedId(entry.id)
+  }, [entry, setLastSelectedId])
+  // The persisted selection can outlive its entry (e.g. an archived custom agent); fall
+  // back to the user's top entry rather than render a blank detail pane.
+  useEffect(() => {
+    if (agentsLoading || selected === 'custom-new') return
+    if (selectionExists(selected, listedEntries)) return
+    const fallback = fallbackSelectedId(listedEntries)
+    if (fallback) setSelected(fallback)
+  }, [agentsLoading, listedEntries, selected])
   useEffect(() => {
     if (pendingSelection && entry?.id.startsWith('cli:')) navigateToSelection()
   }, [pendingSelection, entry?.id, navigateToSelection])
@@ -318,9 +345,9 @@ export function LocalAgentDirectory({
       }
       closeConversationTabs('agents', result.deletedSessionIds ?? [])
       if (entry?.id === agent.id) {
-        setSelected('claude')
+        setSelected(DEFAULT_SELECTED_AGENT_ID)
         setPendingSelection(undefined)
-        void navigate({ to: '/settings/local-agents', search: { id: 'claude' }, replace: true })
+        void navigate({ to: '/settings/local-agents', search: { id: DEFAULT_SELECTED_AGENT_ID }, replace: true })
       }
       await Promise.allSettled([refetch(), refetchArchivedAgents()])
       toast.success(t('common.archived', { name: agent.name }))
