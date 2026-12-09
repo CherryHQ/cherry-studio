@@ -880,13 +880,17 @@ export function GitHubIssuesPage() {
                   />
                   <span className="font-mono">#{tab.number}</span>
                 </button>
-                <button
-                  type="button"
-                  aria-label={t('common.cancel')}
-                  onClick={() => closeIssueTab(tab.key)}
-                  className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-                  <X className="size-3" />
-                </button>
+                <Tooltip content={t('inbox.close_tab')} asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t('inbox.close_tab')}
+                    onClick={() => closeIssueTab(tab.key)}
+                    className="size-4 rounded-sm text-muted-foreground hover:text-foreground">
+                    <X className="size-3" />
+                  </Button>
+                </Tooltip>
               </div>
             )
           })}
