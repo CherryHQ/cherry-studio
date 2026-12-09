@@ -1455,7 +1455,7 @@ describe('AiService', () => {
 
       await expect
         .soft(
-          generateWithGoogle('gemini-nano-banana-3', {
+          setupImageModel('gemini-nano-banana-3').generate({
             mode: 'edit',
             inputImages: [pngDataUrl],
             mask: pngDataUrl,
@@ -1475,7 +1475,7 @@ describe('AiService', () => {
       const pngDataUrl = `data:image/png;base64,${pngBase64}`
       useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
 
-      await generateWithGoogle('gemini-nano-banana-3', {
+      await setupImageModel('gemini-nano-banana-3').generate({
         mode: 'edit',
         inputImages: [pngDataUrl],
         mask: pngDataUrl,
@@ -1501,7 +1501,7 @@ describe('AiService', () => {
         { inlineData: { mimeType: 'image/png', data: pngBase64 } }
       ])
 
-      await generateWithGoogle('gemini-nano-banana-3', {
+      await setupImageModel('gemini-nano-banana-3').generate({
         mode: 'edit',
         inputImages: [`data:image/png;base64,${pngBase64}`],
         paramValues: { outputFormat: 'svg' }
