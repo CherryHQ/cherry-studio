@@ -3962,6 +3962,7 @@
   "paintings.upscale.detail": "Detaliu",
   "paintings.upscale.image_required": "Încarcă mai întâi o imagine pentru mărire",
   "paintings.upscale.prompt_placeholder": "Încarcă o imagine pentru mărire. Prompturile text sunt ignorate la mărire.",
+  "paintings.upscale.requires_2k_for_8k": "Mărirea la 8K necesită o imagine de intrare de cel puțin 2K (sau cu latura cea mai lungă ≥ 4096 px). Măriți mai întâi imaginea la 2K.",
   "paintings.upscale.resemblance": "Similaritate",
   "paintings.watermark": "Adaugă filigran",
   "paintings.zhipu.custom_size_divisible": "Dimensiunea personalizată trebuie să fie divizibilă cu 16",
