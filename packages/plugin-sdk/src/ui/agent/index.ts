@@ -19,7 +19,8 @@ export interface AgentSessionActions {
 
 export interface AgentRightPanelResolvedInstance {
   readonly instanceKey: string
-  readonly title: ReactNode
+  /** Defaults to the contribution's translated `titleKey`. */
+  readonly title?: ReactNode
   readonly readiness: RightPanelReadiness
   readonly headerMode?: RightPanelHeaderMode
   readonly canMaximize?: boolean
