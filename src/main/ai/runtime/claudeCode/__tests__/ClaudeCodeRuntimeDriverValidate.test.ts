@@ -36,7 +36,8 @@ describe('ClaudeCodeRuntimeDriver.validateSession fail-fast (#21898)', () => {
     })
     const ensureExecutable = vi.fn(async () => '/runtime/claude')
     const ensure = vi.fn()
-    mockBinaryService({ requireExecutable, ensureExecutable, ensure })
+    const refreshStatus = vi.fn()
+    mockBinaryService({ requireExecutable, ensureExecutable, ensure, refreshStatus })
     const { prepareClaudeCodeWorkspaceDirectory } = await import('../settingsBuilder')
     const workspace = vi.mocked(prepareClaudeCodeWorkspaceDirectory)
 
@@ -48,7 +49,28 @@ describe('ClaudeCodeRuntimeDriver.validateSession fail-fast (#21898)', () => {
     expect(requireExecutable).toHaveBeenCalledTimes(1)
     expect(ensureExecutable).not.toHaveBeenCalled()
     expect(ensure).not.toHaveBeenCalled()
+    expect(refreshStatus).toHaveBeenCalledTimes(1)
     expect(workspace).not.toHaveBeenCalled()
+  })
+
+  it('headless admission joins the in-flight download instead of failing the accepted delivery', async () => {
+    const requireExecutable = vi.fn(() => '/runtime/claude')
+    const ensureExecutable = vi.fn(async () => '/runtime/claude')
+    const refreshStatus = vi.fn()
+    mockBinaryService({ requireExecutable, ensureExecutable, ensure: vi.fn(), refreshStatus })
+    const { prepareClaudeCodeWorkspaceDirectory } = await import('../settingsBuilder')
+    const workspace = vi.mocked(prepareClaudeCodeWorkspaceDirectory)
+    workspace.mockResolvedValue(undefined)
+
+    const driver = new ClaudeCodeRuntimeDriver()
+    await expect(
+      driver.validateSession({ id: 'session-1', workspace: { path: '/work' } } as never, { headless: true })
+    ).resolves.toBeUndefined()
+
+    expect(ensureExecutable).toHaveBeenCalledTimes(1)
+    expect(requireExecutable).not.toHaveBeenCalled()
+    expect(refreshStatus).not.toHaveBeenCalled()
+    expect(workspace).toHaveBeenCalledTimes(1)
   })
 
   it('maps a recorded cold-spawn failure to the structured exit error with recovery copy', async () => {
