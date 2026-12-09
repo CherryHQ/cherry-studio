@@ -37,7 +37,11 @@ Cherry Support 的 shell 沙箱现在有两个适配器。它们读取同一份 
 
 *设置校验。* `assertSandboxSettingsUnchanged` 已经把 flag 层以外任何设置层里的 `sandbox` 键视为改动，所以改写 `denyRead` 或 `allowRead` 的设置层会让本轮停止，不需要新增检查。
 
-*出沙箱和可用性。* 出沙箱的调用经批准后仍在宿主机上运行，读取不受限制。没有可用沙箱的连接不带读取规则，保持逐次审批。
+*环境变量。* 沙箱内的命令只继承 `PATH` 和共享的 `isSandboxSafeEnvKey` 放行的变量：用户名、home 目录、shell、语言区域和终端。Pi Durable 上 MXC 实例只拿到这些。Claude Code 的 CLI 进程本身需要服务商密钥和登录 shell 的环境，所以最终环境构建完成后，适配器把其中其余每个变量都以 `deny` 模式列进 `sandbox.credentials.envVars`，让沙箱内的命令看不到它们。CLI 为自己的沙箱代理设置的变量不受影响。
+
+*引导。* CLI 对被拦截的文件读写只给出命令自己的报错，例如 `Operation not permitted`，没有可供网络 hook 读取的 `<sandbox_violations>` 条目。所以 Claude Code 适配器在带沙箱的会话的系统提示词末尾写明网络、写入和读取的限制以及出沙箱方式，Pi Durable 适配器则写在 `bash` 工具描述里。
+
+*出沙箱和可用性。* 出沙箱的调用经批准后仍在宿主机上运行，读取和环境变量都不受限制。没有可用沙箱的连接不带读取规则，保持逐次审批。
 
 ## 已考虑的替代方案
 
@@ -58,10 +62,12 @@ Cherry Support 的 shell 沙箱现在有两个适配器。它们读取同一份 
 - AC6 — overlay 的 `readablePaths` 中，相对路径、`$HOME` 本身或 `$HOME` 的上级目录不会出现在解析后的策略里；指向 `/`、`$HOME` 本身或 `$HOME` 上级目录的可信 `PATH` 项也不会出现。 (verification: 单元测试, owner: 沙箱策略实施者)
 - AC7 — 经批准、带 `dangerouslyDisableSandbox` 的调用仍能读取 `$HOME` 下 `readablePaths` 之外的文件；没有可用沙箱的连接不带读取规则。 (verification: 单元测试, owner: 沙箱策略实施者)
 - AC8 — 在沙箱可用的 Linux CI runner 上，AC1 到 AC3 对两个运行时都成立。 (verification: Linux 原生测试, owner: 沙箱策略实施者)
+- AC9 — 在 macOS 上，两个运行时里沙箱内的 Support Bash 命令都看不到环境变量中的服务商 API 密钥和登录 shell 的 token；Claude Code 上经批准的出沙箱调用仍能看到。 (verification: 单元 + macOS 原生测试, owner: 沙箱策略实施者)
+- AC10 — 沙箱可用的 Claude Code 会话，系统提示词写明沙箱限制和出沙箱方式；没有沙箱的会话不含这段文字。 (verification: 单元, owner: Claude Code 运行时实施者)
 
 ## 风险
 
-- 读取 `$HOME` 下配置或缓存的命令，在 Claude Code 上也会在沙箱里失败，例如 `gh` 读取它的 token、`npm` 读取 `~/.npm`，或者版本管理器 home 目录下的 shim。在 Claude Code 上使用 Support 的用户升级后会看到更多出沙箱卡片。模型能看到失败，并申请出沙箱。
+- 读取 `$HOME` 下配置或缓存的命令，在 Claude Code 上也会在沙箱里失败，例如 `gh` 读取它的 token、`npm` 读取 `~/.npm`，或者版本管理器 home 目录下的 shim。在 Claude Code 上使用 Support 的用户升级后会看到更多出沙箱卡片。失败本身不会提到沙箱，所以模型从系统提示词里得知限制和出沙箱方式。
 - CLI 在沙箱内 shell 里运行的部分可能会读取 `$HOME` 下的内容，例如 CLI 配置目录里的 shell 快照。在 macOS 上用 Agent SDK 0.3.311 自带的 CLI 测过，不授予任何这类读取 shell 也能运行；以后的 CLI 版本如果需要，AC3 会失败。
 - `allowRead` 优先于 `denyRead` 这一点来自 SDK 的 schema 说明，还没有在原生环境里运行过。Linux 使用 Bubblewrap，实现方式与 Seatbelt 不同。
 - git 全局配置在两个运行时上都可读，其中存的凭据可能经命令输出到达模型。Pi Durable Spec 已经接受了这一点；在 Claude Code 上这个文件之前本来就可读。
