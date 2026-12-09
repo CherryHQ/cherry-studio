@@ -169,6 +169,7 @@
   "issues.toast.reopened": "Issue가 다시 열렸습니다",
   "issues.toggle_sidebar": "Issue 목록 전환",
   "issues.unassign_me": "내 할당 해제",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "Pull Request를 확인하고 관리하려면 이 세션을 GitHub 원격 저장소가 있는 Git 저장소에 연결하세요.",
   "panel.no_github_repo.title": "GitHub 저장소가 아님",
   "panel.no_pr.default_branch_hint": "현재 \"{{branch}}\"에 있습니다. 여기서 PR을 생성하면 먼저 새 기능 브랜치를 체크아웃합니다.",

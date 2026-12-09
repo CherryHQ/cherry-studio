@@ -169,6 +169,7 @@
   "issues.toast.reopened": "Issue reopened",
   "issues.toggle_sidebar": "Toggle issue list",
   "issues.unassign_me": "Unassign me",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "Pro zobrazení a správu pull requestů propojte tuto relaci s Git repozitářem, který má vzdálený repozitář na GitHubu.",
   "panel.no_github_repo.title": "Nejde o repozitář GitHub",
   "panel.no_pr.default_branch_hint": "Jste na větvi „{{branch}}“. Vytvoření PR odtud nejprve přepne na novou větev funkce.",

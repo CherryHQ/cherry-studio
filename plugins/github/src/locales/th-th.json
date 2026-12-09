@@ -169,6 +169,7 @@
   "issues.toast.reopened": "Issue reopened",
   "issues.toggle_sidebar": "Toggle issue list",
   "issues.unassign_me": "Unassign me",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "ผูกเซสชันนี้กับที่เก็บ Git ที่มีรีโมต GitHub เพื่อดูและจัดการ Pull Request",
   "panel.no_github_repo.title": "ไม่ใช่ที่เก็บ GitHub",
   "panel.no_pr.default_branch_hint": "คุณอยู่บน \"{{branch}}\" การสร้าง PR จากที่นี่จะเช็กเอาต์สาขาฟีเจอร์ใหม่ก่อน",

@@ -169,6 +169,7 @@
   "issues.toast.reopened": "Issue reopened",
   "issues.toggle_sidebar": "Toggle issue list",
   "issues.unassign_me": "Unassign me",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "Çekme isteklerini incelemek ve yönetmek için bu oturumu GitHub uzak deposu olan bir Git deposuna bağlayın.",
   "panel.no_github_repo.title": "GitHub deposu değil",
   "panel.no_pr.default_branch_hint": "\"{{branch}}\" dalındasınız. Buradan PR oluşturmak önce yeni bir özellik dalına geçer.",

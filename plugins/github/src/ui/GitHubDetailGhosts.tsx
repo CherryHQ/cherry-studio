@@ -11,12 +11,12 @@ import {
 import { Badge, ScrollArea } from '@cherrystudio/ui'
 
 import type { AccountIssueItem, AccountPullRequestItem } from '../server/rpcContract'
-import { formatRelativeTime, GitHubLabelBadge, SmallAvatar } from './githubVisuals'
+import { formatRelativeTime, GitHubLabelBadge, MERGED_BADGE_CLASS, SmallAvatar } from './githubVisuals'
 
 type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
 function GhostBar({ className }: { readonly className?: string }) {
-  return <span aria-hidden className={`block h-3 rounded bg-muted-foreground/15 ${className ?? ''}`} />
+  return <span aria-hidden className={`block h-3 rounded bg-muted ${className ?? ''}`} />
 }
 
 /**
@@ -30,7 +30,7 @@ export function PrDetailGhost({ seed, t }: { readonly seed: AccountPullRequestIt
         <GhostBar className="h-4 w-44" />
         <GhostBar className="h-6 w-3/4" />
         <GhostBar className="h-4 w-56" />
-        <div className="mt-2 space-y-2.5 rounded-lg border border-border/60 p-4">
+        <div className="mt-2 space-y-2.5 rounded-lg border border-border-subtle p-4">
           <GhostBar className="w-24" />
           <GhostBar className="w-full" />
           <GhostBar className="w-5/6" />
@@ -52,9 +52,7 @@ export function PrDetailGhost({ seed, t }: { readonly seed: AccountPullRequestIt
           </div>
           <div className="flex items-center gap-1.5">
             {seed.state === 'MERGED' ? (
-              <Badge
-                variant="outline"
-                className="gap-1 border-purple-500/30 bg-purple-500/10 text-[11px] text-purple-600 dark:text-purple-400">
+              <Badge variant="outline" className={`gap-1 text-[11px] ${MERGED_BADGE_CLASS}`}>
                 <GitMerge className="size-3" />
                 <span>{t('inbox.state_filter.MERGED')}</span>
               </Badge>
@@ -84,7 +82,7 @@ export function PrDetailGhost({ seed, t }: { readonly seed: AccountPullRequestIt
             <span className="font-medium text-foreground">{seed.author}</span>
             <span>{t('inbox.updated_at', { time: formatRelativeTime(seed.updatedAt, t) })}</span>
           </div>
-          <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+          <span className="rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
             gh pr checkout {seed.number}
           </span>
         </div>
@@ -117,7 +115,7 @@ export function PrDetailGhost({ seed, t }: { readonly seed: AccountPullRequestIt
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="animate-pulse space-y-4 px-5 py-4">
-          <div className="space-y-2.5 rounded-lg border border-border/60 p-4">
+          <div className="space-y-2.5 rounded-lg border border-border-subtle p-4">
             <GhostBar className="w-20" />
             <GhostBar className="w-full" />
             <GhostBar className="w-5/6" />
@@ -126,7 +124,7 @@ export function PrDetailGhost({ seed, t }: { readonly seed: AccountPullRequestIt
           <GhostBar className="w-24" />
           <div className="flex items-start gap-2.5">
             <GhostBar className="size-6 shrink-0 rounded-full" />
-            <div className="flex-1 space-y-2 rounded-lg border border-border/60 p-3">
+            <div className="flex-1 space-y-2 rounded-lg border border-border-subtle p-3">
               <GhostBar className="w-28" />
               <GhostBar className="w-3/4" />
             </div>
@@ -148,7 +146,7 @@ export function IssueDetailGhost({ seed, t }: { readonly seed: AccountIssueItem 
         <GhostBar className="h-4 w-44" />
         <GhostBar className="h-6 w-3/4" />
         <GhostBar className="h-4 w-48" />
-        <div className="mt-2 space-y-2.5 rounded-lg border border-border/60 p-4">
+        <div className="mt-2 space-y-2.5 rounded-lg border border-border-subtle p-4">
           <GhostBar className="w-20" />
           <GhostBar className="w-full" />
           <GhostBar className="w-5/6" />
@@ -211,7 +209,7 @@ export function IssueDetailGhost({ seed, t }: { readonly seed: AccountIssueItem 
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="animate-pulse space-y-4 px-5 py-4">
-          <div className="space-y-2.5 rounded-lg border border-border/60 p-4">
+          <div className="space-y-2.5 rounded-lg border border-border-subtle p-4">
             <GhostBar className="w-20" />
             <GhostBar className="w-full" />
             <GhostBar className="w-5/6" />
@@ -220,7 +218,7 @@ export function IssueDetailGhost({ seed, t }: { readonly seed: AccountIssueItem 
           <GhostBar className="w-24" />
           <div className="flex items-start gap-2.5">
             <GhostBar className="size-6 shrink-0 rounded-full" />
-            <div className="flex-1 space-y-2 rounded-lg border border-border/60 p-3">
+            <div className="flex-1 space-y-2 rounded-lg border border-border-subtle p-3">
               <GhostBar className="w-28" />
               <GhostBar className="w-3/4" />
             </div>

@@ -1,5 +1,76 @@
-import { X } from 'lucide-react'
+import {
+  CheckCircle2,
+  CircleDot,
+  CircleSlash,
+  GitMerge,
+  GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
+  Loader2,
+  MinusCircle,
+  X,
+  XCircle
+} from 'lucide-react'
 import type { MouseEvent } from 'react'
+
+import type { PullRequestCheck } from '../server/rpcContract'
+
+/** GitHub's merged / completed purple: a status color the design system has no semantic role for. */
+export const MERGED_TEXT_CLASS = 'text-violet-600 dark:text-violet-400'
+export const MERGED_BADGE_CLASS = 'border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400'
+
+const ICON_CLASS = 'size-3.5 shrink-0'
+
+export function PrStateIcon({
+  state,
+  isDraft,
+  className = ICON_CLASS
+}: {
+  readonly state: string
+  readonly isDraft: boolean
+  readonly className?: string
+}) {
+  if (state === 'MERGED') return <GitMerge className={`${className} ${MERGED_TEXT_CLASS}`} />
+  if (state === 'CLOSED') return <GitPullRequestClosed className={`${className} text-error`} />
+  if (isDraft) return <GitPullRequestDraft className={`${className} text-muted-foreground`} />
+  return <GitPullRequest className={`${className} text-success`} />
+}
+
+export function IssueStateIcon({
+  state,
+  stateReason,
+  className = ICON_CLASS
+}: {
+  readonly state: 'OPEN' | 'CLOSED'
+  readonly stateReason: string | null
+  readonly className?: string
+}) {
+  if (state === 'OPEN') return <CircleDot className={`${className} text-success`} />
+  if (stateReason === 'NOT_PLANNED') return <CircleSlash className={`${className} text-muted-foreground`} />
+  return <CheckCircle2 className={`${className} ${MERGED_TEXT_CLASS}`} />
+}
+
+export function CheckStateIcon({
+  state,
+  className = ICON_CLASS
+}: {
+  readonly state: PullRequestCheck['normalizedState']
+  readonly className?: string
+}) {
+  if (state === 'SUCCESS') return <CheckCircle2 className={`${className} text-success`} />
+  if (state === 'FAILURE' || state === 'CANCELLED') return <XCircle className={`${className} text-error`} />
+  if (state === 'PENDING') return <Loader2 className={`${className} animate-spin text-warning`} />
+  return <MinusCircle className={`${className} text-muted-foreground`} />
+}
+
+/** Count of active filters shown inside a filter trigger button. */
+export function FilterCountBadge({ count }: { readonly count: number }) {
+  return (
+    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 text-[10px] font-medium tabular-nums text-secondary-foreground">
+      {count}
+    </span>
+  )
+}
 
 const HEX_COLOR_RE = /^[0-9a-fA-F]{6}$/
 
@@ -106,7 +177,7 @@ export function SmallAvatar({
         alt={login}
         width={size}
         height={size}
-        className="shrink-0 rounded-full object-cover ring-1 ring-border/70"
+        className="shrink-0 rounded-full object-cover ring-1 ring-border-subtle"
         style={{ width: size, height: size }}
       />
     )

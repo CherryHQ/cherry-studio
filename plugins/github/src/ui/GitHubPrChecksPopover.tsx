@@ -1,18 +1,10 @@
-import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  ExternalLink,
-  Loader2,
-  MinusCircle,
-  XCircle
-} from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronRight, Clock, ExternalLink, XCircle } from 'lucide-react'
 import { useState } from 'react'
 
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
 
 import type { PullRequestCheck } from '../server/rpcContract'
+import { CheckStateIcon } from './githubVisuals'
 import { groupChecks } from './prReviewLogic'
 
 type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
@@ -24,13 +16,6 @@ const STATE_LABEL_KEYS: Record<PullRequestCheck['normalizedState'], string> = {
   SUCCESS: 'pr.checks.state.success',
   SKIPPED: 'pr.checks.state.skipped',
   NEUTRAL: 'pr.checks.state.neutral'
-}
-
-function CheckStateIcon({ state }: { readonly state: PullRequestCheck['normalizedState'] }) {
-  if (state === 'SUCCESS') return <CheckCircle2 className="size-3.5 shrink-0 text-success" />
-  if (state === 'FAILURE' || state === 'CANCELLED') return <XCircle className="size-3.5 shrink-0 text-error" />
-  if (state === 'PENDING') return <Loader2 className="size-3.5 shrink-0 animate-spin text-warning" />
-  return <MinusCircle className="size-3.5 shrink-0 text-muted-foreground" />
 }
 
 function CheckRow({
@@ -48,7 +33,7 @@ function CheckRow({
       type="button"
       disabled={!url}
       onClick={() => url && onOpenUrl(url)}
-      className="group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs enabled:hover:bg-accent/60 disabled:cursor-default">
+      className="group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs enabled:hover:bg-accent disabled:cursor-default">
       <CheckStateIcon state={check.normalizedState} />
       <span className="min-w-0 flex-1 truncate text-foreground" title={check.workflowName ?? check.name}>
         {check.name}

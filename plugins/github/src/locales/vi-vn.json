@@ -169,6 +169,7 @@
   "issues.toast.reopened": "Issue reopened",
   "issues.toggle_sidebar": "Toggle issue list",
   "issues.unassign_me": "Unassign me",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "Liên kết phiên này với một kho Git có remote GitHub để xem và quản lý pull request.",
   "panel.no_github_repo.title": "Không phải kho GitHub",
   "panel.no_pr.default_branch_hint": "Bạn đang ở \"{{branch}}\". Tạo PR từ đây sẽ chuyển sang một nhánh tính năng mới trước.",

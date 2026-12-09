@@ -169,6 +169,7 @@
   "issues.toast.reopened": "Issue reopened",
   "issues.toggle_sidebar": "Toggle issue list",
   "issues.unassign_me": "Unassign me",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "Powiąż tę sesję z repozytorium Git ze zdalnym repozytorium GitHub, aby przeglądać pull requesty i nimi zarządzać.",
   "panel.no_github_repo.title": "To nie jest repozytorium GitHub",
   "panel.no_pr.default_branch_hint": "Jesteś na „{{branch}}”. Utworzenie PR z tego miejsca najpierw przełączy na nową gałąź funkcji.",

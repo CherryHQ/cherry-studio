@@ -169,6 +169,7 @@
   "issues.toast.reopened": "Issue を再開しました",
   "issues.toggle_sidebar": "Issue 一覧を切り替え",
   "issues.unassign_me": "自分の割り当てを解除",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "Pull Request を確認・管理するには、このセッションを GitHub リモートを持つ Git リポジトリに紐付けてください。",
   "panel.no_github_repo.title": "GitHub リポジトリではありません",
   "panel.no_pr.default_branch_hint": "現在 \"{{branch}}\" にいます。ここから PR を作成すると、まず新しいフィーチャーブランチをチェックアウトします。",

@@ -169,6 +169,7 @@
   "issues.toast.reopened": "Issue reopened",
   "issues.toggle_sidebar": "Toggle issue list",
   "issues.unassign_me": "Unassign me",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "Verknüpfen Sie diese Sitzung mit einem Git-Repository mit GitHub-Remote, um Pull Requests anzusehen und zu verwalten.",
   "panel.no_github_repo.title": "Kein GitHub-Repository",
   "panel.no_pr.default_branch_hint": "Sie befinden sich auf \"{{branch}}\". Beim Erstellen eines PR wird zuerst ein neuer Feature-Branch ausgecheckt.",

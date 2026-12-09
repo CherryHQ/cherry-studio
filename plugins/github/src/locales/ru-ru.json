@@ -169,6 +169,7 @@
   "issues.toast.reopened": "Issue reopened",
   "issues.toggle_sidebar": "Toggle issue list",
   "issues.unassign_me": "Unassign me",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "Привяжите эту сессию к Git-репозиторию с удалённым репозиторием на GitHub, чтобы просматривать pull request и управлять ими.",
   "panel.no_github_repo.title": "Не репозиторий GitHub",
   "panel.no_pr.default_branch_hint": "Вы в ветке «{{branch}}». При создании PR отсюда сначала будет создана новая feature-ветка.",

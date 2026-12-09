@@ -169,6 +169,7 @@
   "issues.toast.reopened": "Issue reopened",
   "issues.toggle_sidebar": "Toggle issue list",
   "issues.unassign_me": "Unassign me",
+  "issues.view.grouped_label": "Group by repository",
   "panel.no_github_repo.description": "Asociați această sesiune cu un depozit Git care are un remote GitHub pentru a inspecta și gestiona pull requesturi.",
   "panel.no_github_repo.title": "Nu este un depozit GitHub",
   "panel.no_pr.default_branch_hint": "Sunteți pe „{{branch}}”. Crearea unui PR de aici va crea mai întâi o nouă ramură de funcționalitate.",
