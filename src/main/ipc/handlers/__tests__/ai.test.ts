@@ -78,8 +78,6 @@ const aiService = {
 
 const aiStreamManager = {
   dispatchCommand: vi.fn(),
-  attach: vi.fn(),
-  detach: vi.fn(),
   abort: vi.fn(),
   abortAndDrain: vi.fn(),
   getDeferredToolOutput: vi.fn()
@@ -560,34 +558,6 @@ describe('aiHandlers — streaming', () => {
       code: aiErrorCodes.AI_STREAM_ADMISSION_REJECTED,
       data: { reason: aiStreamAdmissionReasons.MODEL_ALREADY_IN_LIVE_GROUP }
     })
-  })
-
-  it('stream_attach delegates to AiStreamManager.attach and returns its response', async () => {
-    aiStreamManager.attach.mockReturnValue({ status: 'not-found' })
-
-    const result = await aiHandlers['ai.stream.attach']({ topicId: 't' }, { senderId: 'w1' })
-
-    expect(aiStreamManager.attach).toHaveBeenCalledWith(fakeWebContents, { topicId: 't' })
-    expect(result).toEqual({ status: 'not-found' })
-  })
-
-  it('stream_attach throws when the sender is not a managed window', async () => {
-    windowManager.getWindow.mockReturnValue(undefined)
-    await expect(aiHandlers['ai.stream.attach']({ topicId: 't' }, { senderId: null })).rejects.toThrow(
-      'requires a managed window'
-    )
-    expect(aiStreamManager.attach).not.toHaveBeenCalled()
-  })
-
-  it('stream_detach delegates when the sender window exists', async () => {
-    await aiHandlers['ai.stream.detach']({ topicId: 't' }, { senderId: 'w1' })
-    expect(aiStreamManager.detach).toHaveBeenCalledWith(fakeWebContents, { topicId: 't' })
-  })
-
-  it('stream_detach is a no-op when the sender window is gone', async () => {
-    windowManager.getWindow.mockReturnValue(undefined)
-    await aiHandlers['ai.stream.detach']({ topicId: 't' }, { senderId: 'w1' })
-    expect(aiStreamManager.detach).not.toHaveBeenCalled()
   })
 
   it('stream_abort resolves only after the topic has drained without resolving a WebContents', async () => {

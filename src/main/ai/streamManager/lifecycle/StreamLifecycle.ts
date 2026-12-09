@@ -24,8 +24,6 @@ export interface StreamLifecycle {
   onActiveExecutionsChanged(stream: ActiveStream): void
   /** Called once when `isTopicDone` flips; read `stream.status` for the final status. */
   onTerminal(stream: ActiveStream): void
-  /** Returning false short-circuits `attach` to `'not-found'`. */
-  canAttach(stream: ActiveStream): boolean
   /** Invoke `evict()` to remove from `activeStreams`. Chat defers via setTimeout; prompt evicts immediately. */
   cleanup(stream: ActiveStream, evict: () => void): void
 }

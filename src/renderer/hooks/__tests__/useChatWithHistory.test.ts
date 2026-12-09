@@ -45,7 +45,6 @@ it('sends explicit user input and request controls without opening a chunk strea
       reasoningEffort: undefined
     }
   ])
-  expect(ipc.request.mock.calls.map(([route]) => route)).not.toContain('ai.stream.attach')
   hook.unmount()
 })
 

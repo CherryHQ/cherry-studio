@@ -253,16 +253,6 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     const dispatchRequest: MainDispatchRequest = { ...request, interactionWindowId: senderId }
     return exposeAiStreamAdmission(() => application.get('AiStreamManager').dispatchCommand(dispatchRequest))
   },
-  'ai.stream.attach': async (request, { senderId }) => {
-    const wc = senderWebContents(senderId)
-    if (!wc) throw new Error('ai.stream.attach requires a managed window')
-    return application.get('AiStreamManager').attach(wc, request)
-  },
-  'ai.stream.detach': async (request, { senderId }) => {
-    // Best-effort: a gone window has no listener to remove, so a missing WebContents is a no-op.
-    const wc = senderWebContents(senderId)
-    if (wc) application.get('AiStreamManager').detach(wc, request)
-  },
   'ai.stream.abort': async ({ topicId }) => {
     await application.get('AiStreamManager').abortAndDrain(topicId, 'user-requested')
   },

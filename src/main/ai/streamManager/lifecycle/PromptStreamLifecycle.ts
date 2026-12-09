@@ -7,9 +7,6 @@ export const promptStreamLifecycle: StreamLifecycle = {
   onApprovalPendingChanged() {},
   onActiveExecutionsChanged() {},
   onTerminal() {},
-  canAttach() {
-    return false
-  },
   cleanup(_stream, evict) {
     evict()
   }
