@@ -12,6 +12,7 @@ import {
 } from '@earendil-works/pi-ai'
 import { Harness, type ToolExecutionApi } from '@earendil-works/pi-durable'
 import { ExecutionError } from '@earendil-works/pi-durable/env'
+import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -687,6 +688,14 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       await desktop.close()
     }
     expect(fs.readdirSync(path.join(root, 'sandbox-temp'))).toEqual([])
+
+    if (sandboxed) {
+      const failing = await open(support.id)
+      const cleanup = vi.spyOn(NodeExecutionEnv.prototype, 'cleanup').mockRejectedValueOnce(new Error('cleanup failed'))
+      await expect(failing.close()).rejects.toThrow('cleanup failed')
+      cleanup.mockRestore()
+      expect(fs.readdirSync(path.join(root, 'sandbox-temp'))).toEqual([])
+    }
 
     probe.mockClear()
     const plain = await open(user.id)
