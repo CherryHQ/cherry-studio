@@ -3958,6 +3958,7 @@
   "paintings.upscale.detail": "รายละเอียด",
   "paintings.upscale.image_required": "โปรดอัปโหลดภาพที่ต้องการขยายก่อน",
   "paintings.upscale.prompt_placeholder": "อัปโหลดภาพที่ต้องการขยาย ระบบจะไม่ใช้พรอมต์ข้อความเมื่อขยายภาพ",
+  "paintings.upscale.requires_2k_for_8k": "การเพิ่มความละเอียดเป็น 8K ต้องใช้ภาพต้นฉบับที่มีความละเอียดอย่างน้อย 2K หรือมีด้านยาวที่สุดอย่างน้อย 4096 พิกเซล โปรดเพิ่มความละเอียดเป็น 2K ก่อน",
   "paintings.upscale.resemblance": "ความคล้ายคลึง",
   "paintings.watermark": "เพิ่มลายน้ำ",
   "paintings.zhipu.custom_size_divisible": "ขนาดกำหนดเองต้องหารด้วย 16 ลงตัว",
