@@ -2,7 +2,6 @@ import {
   ChevronDown,
   ChevronRight,
   ExternalLink,
-  FileCode2,
   GitBranch,
   GitMerge,
   GitPullRequest,
@@ -13,7 +12,7 @@ import {
   Sparkles,
   Terminal
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
@@ -38,6 +37,7 @@ import {
   PopoverContent,
   PopoverTrigger,
   Separator,
+  Skeleton,
   Tabs,
   TabsContent,
   TabsList,
@@ -67,7 +67,7 @@ import {
 } from './events'
 import { buildAutofixPrompt, buildReviewAddressPrompt } from './gitActionsLogic'
 import { invalidatePrCaches, prDetailCacheKey } from './githubDataCache'
-import { ReviewStateBadge } from './GitHubPrConversation'
+import { CommentHeader, ReviewStateBadge, ThreadCard } from './GitHubPrConversation'
 import { CheckStateIcon, MERGED_BADGE_CLASS, PrStateIcon } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 
@@ -99,6 +99,84 @@ function PrStateBadge({
       <PrStateIcon state={state} isDraft={isDraft} className="size-3 shrink-0" />
       {label}
     </Badge>
+  )
+}
+
+function TabCount({
+  children,
+  className = 'bg-muted text-muted-foreground'
+}: {
+  readonly children: React.ReactNode
+  readonly className?: string
+}) {
+  return (
+    <span
+      className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] tabular-nums ${className}`}>
+      {children}
+    </span>
+  )
+}
+
+const COLLAPSED_BODY_HEIGHT = 240
+
+/** Long PR descriptions start clipped with a fade so the conversation stays reachable. */
+function CollapsibleMarkdown({
+  content,
+  onOpenUrl,
+  t
+}: {
+  readonly content: string
+  readonly onOpenUrl: (url: string) => void
+  readonly t: (key: string) => string
+}) {
+  const innerRef = useRef<HTMLDivElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [fullHeight, setFullHeight] = useState(0)
+
+  useLayoutEffect(() => {
+    const el = innerRef.current
+    if (!el) return
+    const measure = () => setFullHeight(el.scrollHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  // Clipping only pays off when it hides a meaningful chunk.
+  const collapsible = fullHeight > COLLAPSED_BODY_HEIGHT + 80
+  const clipped = collapsible && !expanded
+
+  return (
+    <div>
+      <div
+        className="relative overflow-hidden motion-safe:transition-[max-height] motion-safe:duration-300 motion-safe:ease-out"
+        style={{ maxHeight: collapsible ? (expanded ? fullHeight : COLLAPSED_BODY_HEIGHT) : undefined }}>
+        <div ref={innerRef}>
+          <IssueMarkdownBody content={content} onOpenUrl={onOpenUrl} />
+        </div>
+        <div
+          aria-hidden
+          className={`pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-background to-transparent motion-safe:transition-opacity motion-safe:duration-300 ${
+            clipped ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      </div>
+      {collapsible && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={expanded}
+          className="mt-1 h-6 gap-1 px-1.5 text-[11px] text-muted-foreground"
+          onClick={() => setExpanded((prev) => !prev)}>
+          <ChevronDown
+            className={`size-3 motion-safe:transition-transform motion-safe:duration-200 ${expanded ? 'rotate-180' : ''}`}
+          />
+          <span>{t(expanded ? 'details.pr.show_less' : 'details.pr.show_all')}</span>
+        </Button>
+      )}
+    </div>
   )
 }
 
@@ -521,11 +599,21 @@ export function GitHubPrRightPanel({
   // Loading initial status or PR detail
   if (loading && !detail && (!status || hasTargetPr)) {
     return (
-      <div
-        data-testid="github-pr-panel"
-        className="flex h-full items-center justify-center gap-2 p-6 text-xs text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" />
-        <span>{t('common.loading')}</span>
+      <div data-testid="github-pr-panel" aria-busy="true" className="flex h-full flex-col gap-3 p-4">
+        <span className="sr-only">{t('common.loading')}</span>
+        <div className="flex items-center gap-2">
+          <Skeleton className="h-5 w-16 rounded-full" />
+          <Skeleton className="h-4 w-20" />
+        </div>
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-4 w-3/4" />
+        <Skeleton className="h-5 w-full" />
+        <div className="flex gap-2">
+          <Skeleton className="h-7 w-16" />
+          <Skeleton className="h-7 w-20" />
+        </div>
+        <Skeleton className="mt-2 h-8 w-full rounded-lg" />
+        <Skeleton className="h-24 w-full rounded-lg" />
       </div>
     )
   }
@@ -537,7 +625,7 @@ export function GitHubPrRightPanel({
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <GitBranch className="size-3.5 shrink-0" />
-            <span className="truncate font-mono text-foreground">{status.branch ?? 'HEAD'}</span>
+            <span className="truncate font-medium text-foreground">{status.branch ?? 'HEAD'}</span>
             {status.dirtyCount > 0 && (
               <Badge variant="secondary">{t('header.status.dirty_count', { count: status.dirtyCount })}</Badge>
             )}
@@ -608,33 +696,30 @@ export function GitHubPrRightPanel({
   if (!detail) return null
 
   const unresolvedCount = detail.reviewThreads.filter((thread) => !thread.isResolved).length
+  const failedCheckCount = detail.checks.filter(
+    (check) => check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED'
+  ).length
 
   // State 4: Full T3-style PullRequestDetailPanel
   return (
     <div data-testid="github-pr-panel" className="flex h-full flex-col overflow-hidden">
       {/* PR Header */}
-      <div className="space-y-2.5 border-b border-border-subtle px-4 py-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <PrStateBadge state={detail.state} isDraft={detail.isDraft} t={t} />
-              <span className="font-mono text-xs text-muted-foreground">#{detail.number}</span>
-              <span className="text-xs text-muted-foreground">@{detail.author}</span>
-              {isSelectedPrDifferentFromWorkspacePr(selectedPr, status) && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-5 px-1.5 text-[11px] text-muted-foreground"
-                  onClick={() => setSelectedGitHubPr(null)}>
-                  {t('details.pr.back_to_branch')}
-                </Button>
-              )}
-            </div>
-            <h2 className="text-sm leading-snug font-semibold text-foreground">{detail.title}</h2>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
+      <div className="space-y-2 border-b border-border-subtle px-4 py-3">
+        <div className="flex items-center gap-1.5">
+          <PrStateBadge state={detail.state} isDraft={detail.isDraft} t={t} />
+          <span className="text-xs text-muted-foreground tabular-nums">#{detail.number}</span>
+          <span className="min-w-0 truncate text-xs text-muted-foreground">@{detail.author}</span>
+          {isSelectedPrDifferentFromWorkspacePr(selectedPr, status) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-5 shrink-0 px-1.5 text-[11px] text-muted-foreground"
+              onClick={() => setSelectedGitHubPr(null)}>
+              {t('details.pr.back_to_branch')}
+            </Button>
+          )}
+          <div className="ms-auto flex shrink-0 items-center gap-0.5">
             <Tooltip content={t('common.refresh')}>
               <Button
                 type="button"
@@ -661,15 +746,22 @@ export function GitHubPrRightPanel({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+        <h2 title={detail.title} className="line-clamp-3 text-sm leading-snug font-semibold text-foreground">
+          {detail.title}
+        </h2>
+
+        <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
           <span
             title={`${detail.headRefName} → ${detail.baseRefName}`}
-            className="inline-block max-w-full truncate rounded bg-muted px-1.5 py-0.5 align-middle font-mono text-foreground">
-            {detail.headRefName} → {detail.baseRefName}
+            className="flex min-w-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono">
+            <span className="truncate text-foreground">{detail.headRefName}</span>
+            <span className="shrink-0">→ {detail.baseRefName}</span>
           </span>
-          <span className="font-mono text-success">+{detail.additions}</span>
-          <span className="font-mono text-error">−{detail.deletions}</span>
-          <span>{t('pr.changed_files', { count: detail.changedFiles })}</span>
+          <span className="ms-auto flex shrink-0 items-center gap-1.5 tabular-nums">
+            <span className="text-success">+{detail.additions}</span>
+            <span className="text-error">−{detail.deletions}</span>
+            <span>· {t('pr.changed_files', { count: detail.changedFiles })}</span>
+          </span>
         </div>
 
         {/* Review & Merge Toolbar */}
@@ -824,22 +916,26 @@ export function GitHubPrRightPanel({
           </TabsTrigger>
           <TabsTrigger value="checks" className="gap-1 text-xs">
             <span>{t('pr.tabs.checks')}</span>
-            <Badge variant="secondary" className="h-4 px-1 text-[10px]">
-              {detail.checks.length}
-            </Badge>
+            {failedCheckCount > 0 ? (
+              <TabCount className="bg-error-subtle text-error-subtle-foreground">{failedCheckCount}</TabCount>
+            ) : (
+              detail.checks.length > 0 && <TabCount>{detail.checks.length}</TabCount>
+            )}
           </TabsTrigger>
           <TabsTrigger value="reviews" className="gap-1 text-xs">
             <span>{t('pr.tabs.reviews')}</span>
-            <Badge variant={unresolvedCount > 0 ? 'destructive' : 'secondary'} className="h-4 px-1 text-[10px]">
-              {unresolvedCount}
-            </Badge>
+            {unresolvedCount > 0 && (
+              <TabCount className="bg-warning-subtle text-warning-subtle-foreground">{unresolvedCount}</TabCount>
+            )}
           </TabsTrigger>
         </TabsList>
 
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-          <TabsContent value="overview" className="min-w-0 space-y-4 p-4">
+          <TabsContent
+            value="overview"
+            className="min-w-0 space-y-4 p-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150">
             {detail.body.trim() ? (
-              <IssueMarkdownBody content={detail.body} onOpenUrl={openExternalUrl} />
+              <CollapsibleMarkdown key={detail.number} content={detail.body} onOpenUrl={openExternalUrl} t={t} />
             ) : (
               <p className="text-xs text-muted-foreground">{t('pr.overview.empty_body')}</p>
             )}
@@ -851,11 +947,16 @@ export function GitHubPrRightPanel({
                   {detail.reviews.map((review) => (
                     <div
                       key={review.id}
-                      className="space-y-1 rounded-lg border border-border-subtle bg-card px-3 py-2 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-foreground">@{review.author}</span>
-                        <ReviewStateBadge state={review.state} t={t} />
-                      </div>
+                      className="space-y-1.5 rounded-lg border border-border-subtle bg-card px-3 py-2.5 text-xs">
+                      <CommentHeader
+                        author={review.author}
+                        avatarUrl={review.authorAvatarUrl}
+                        isBot={review.isBot}
+                        createdAt={review.submittedAt ?? ''}
+                        extra={<ReviewStateBadge state={review.state} t={t} />}
+                        onOpenUrl={openExternalUrl}
+                        t={t}
+                      />
                       {review.body.trim() && <IssueMarkdownBody content={review.body} onOpenUrl={openExternalUrl} />}
                     </div>
                   ))}
@@ -872,8 +973,16 @@ export function GitHubPrRightPanel({
                   {detail.comments.map((comment) => (
                     <div
                       key={comment.id}
-                      className="space-y-1 rounded-lg border border-border-subtle bg-card p-2.5 text-xs">
-                      <div className="font-medium text-foreground">@{comment.author}</div>
+                      className="space-y-1.5 rounded-lg border border-border-subtle bg-card px-3 py-2.5 text-xs">
+                      <CommentHeader
+                        author={comment.author}
+                        avatarUrl={comment.authorAvatarUrl}
+                        isBot={comment.isBot}
+                        createdAt={comment.createdAt}
+                        url={comment.url}
+                        onOpenUrl={openExternalUrl}
+                        t={t}
+                      />
                       <IssueMarkdownBody content={comment.body} onOpenUrl={openExternalUrl} />
                     </div>
                   ))}
@@ -902,7 +1011,9 @@ export function GitHubPrRightPanel({
             </div>
           </TabsContent>
 
-          <TabsContent value="checks" className="space-y-2 p-4">
+          <TabsContent
+            value="checks"
+            className="space-y-2 p-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150">
             {detail.checks.length === 0 ? (
               <p className="text-xs text-muted-foreground">{t('pr.checks.empty')}</p>
             ) : (
@@ -924,7 +1035,9 @@ export function GitHubPrRightPanel({
                             size="sm"
                             className="h-6 px-1.5 text-[11px]"
                             onClick={() => void handleToggleCheckLog(check)}>
-                            {logEntry ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+                            <ChevronRight
+                              className={`size-3 motion-safe:transition-transform motion-safe:duration-150 ${logEntry ? 'rotate-90' : ''}`}
+                            />
                             <span>{t('pr.checks.view_log')}</span>
                           </Button>
                         )}
@@ -956,7 +1069,7 @@ export function GitHubPrRightPanel({
                     </div>
 
                     {logEntry && (
-                      <div className="mt-2 rounded bg-muted p-2 font-mono text-[11px] text-foreground">
+                      <div className="mt-2 rounded bg-muted p-2 font-mono text-[11px] text-foreground motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-150">
                         {logEntry.loading ? (
                           <div className="flex items-center gap-1.5 text-muted-foreground">
                             <Loader2 className="size-3 animate-spin" />
@@ -984,7 +1097,9 @@ export function GitHubPrRightPanel({
             )}
           </TabsContent>
 
-          <TabsContent value="reviews" className="space-y-3 p-4">
+          <TabsContent
+            value="reviews"
+            className="space-y-3 p-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150">
             {detail.reviewThreads.length > 0 && (
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span>
@@ -1007,62 +1122,29 @@ export function GitHubPrRightPanel({
               <p className="text-xs text-muted-foreground">{t('pr.reviews.empty')}</p>
             ) : (
               visibleThreads.map((thread) => (
-                <div key={thread.id} className="space-y-2 rounded-lg border border-border-subtle bg-card p-3 text-xs">
-                  <div className="space-y-1.5">
-                    <button
-                      type="button"
-                      className="flex w-full min-w-0 items-center gap-1.5 text-left font-mono text-[11px] text-link hover:underline"
-                      onClick={() => sessionActions.openFileInEditor(thread.path, thread.line ?? undefined)}>
-                      <FileCode2 className="size-3.5 shrink-0" />
-                      <span className="truncate">{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
-                    </button>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-6 gap-1 px-2 text-[11px]"
-                        onClick={() => void handleAddressThread(thread)}>
-                        <Sparkles className="size-3" />
-                        <span>{t('pr.reviews.address_with_agent')}</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={submitting}
-                        className="h-6 px-2 text-[11px]"
-                        onClick={() => void handleResolveThread(thread)}>
-                        {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
-                      </Button>
-                    </div>
-                  </div>
-
-                  {thread.comments.map((comment) => (
-                    <div key={comment.id} className="space-y-0.5 rounded bg-background-subtle px-2.5 py-2">
-                      <div className="font-medium text-foreground">@{comment.author}</div>
-                      <IssueMarkdownBody content={comment.body} onOpenUrl={openExternalUrl} />
-                    </div>
-                  ))}
-
-                  <div className="flex items-center gap-1.5 pt-1">
-                    <Input
-                      className="h-7 text-xs"
-                      value={replyDrafts[thread.id] ?? ''}
-                      onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))}
-                      placeholder={t('pr.reviews.reply_placeholder')}
-                    />
+                <ThreadCard
+                  key={thread.id}
+                  thread={thread}
+                  submitting={submitting}
+                  replyDraft={replyDrafts[thread.id] ?? ''}
+                  onReplyDraftChange={(value) => setReplyDrafts((prev) => ({ ...prev, [thread.id]: value }))}
+                  onReplyThread={() => handleReplyThread(thread.id)}
+                  onResolveThread={() => handleResolveThread(thread)}
+                  onOpenUrl={openExternalUrl}
+                  onOpenFile={(path, line) => sessionActions.openFileInEditor(path, line ?? undefined)}
+                  actions={
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-7 shrink-0"
-                      disabled={submitting || !replyDrafts[thread.id]?.trim()}
-                      onClick={() => void handleReplyThread(thread.id)}>
-                      {t('pr.reviews.reply')}
+                      className="h-6 gap-1 px-2 text-[11px]"
+                      onClick={() => void handleAddressThread(thread)}>
+                      <Sparkles className="size-3" />
+                      <span>{t('pr.reviews.address_with_agent')}</span>
                     </Button>
-                  </div>
-                </div>
+                  }
+                  t={t}
+                />
               ))
             )}
           </TabsContent>

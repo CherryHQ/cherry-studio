@@ -47,7 +47,7 @@ export function ReviewStateBadge({ state, t }: { readonly state: string; readonl
   )
 }
 
-function CommentHeader({
+export function CommentHeader({
   author,
   avatarUrl,
   isBot,
@@ -94,7 +94,7 @@ function CommentHeader({
   )
 }
 
-function ThreadCard({
+export function ThreadCard({
   thread,
   editingId,
   submitting,
@@ -107,23 +107,30 @@ function ThreadCard({
   onReplyThread,
   onResolveThread,
   onOpenUrl,
+  onOpenFile,
+  actions,
   t
 }: {
   readonly thread: PullRequestReviewThread
-  readonly editingId: string | null
+  readonly editingId?: string | null
   readonly submitting: boolean
   readonly replyDraft: string
-  readonly onStartEdit: (id: string) => void
-  readonly onCancelEdit: () => void
-  readonly onSaveEdit: (commentId: string, body: string) => Promise<void>
-  readonly onReact: (subjectId: string, content: PrReactionContent, add: boolean) => void
+  /** Editing and reactions render only when their handlers are provided. */
+  readonly onStartEdit?: (id: string) => void
+  readonly onCancelEdit?: () => void
+  readonly onSaveEdit?: (commentId: string, body: string) => Promise<void>
+  readonly onReact?: (subjectId: string, content: PrReactionContent, add: boolean) => void
   readonly onReplyDraftChange: (value: string) => void
   readonly onReplyThread: () => Promise<void>
   readonly onResolveThread: () => Promise<void>
   readonly onOpenUrl: (url: string) => void
+  /** Makes the file path a link that opens the file at the thread's line. */
+  readonly onOpenFile?: (path: string, line: number | null) => void
+  readonly actions?: React.ReactNode
   readonly t: TranslateFn
 }) {
   const [expanded, setExpanded] = useState(!thread.isResolved)
+  const [revealed, setRevealed] = useState(false)
 
   if (!expanded) {
     const root = thread.comments[0]
@@ -132,8 +139,11 @@ function ThreadCard({
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setExpanded(true)}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-muted-foreground hover:text-foreground">
+            onClick={() => {
+              setExpanded(true)
+              setRevealed(true)
+            }}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-muted-foreground transition-colors hover:text-foreground">
             <ChevronRight className="size-3.5 shrink-0" />
             <span className="truncate font-mono text-[11px] text-foreground">
               {thread.line ? `${thread.path}:${thread.line}` : thread.path}
@@ -158,7 +168,12 @@ function ThreadCard({
   }
 
   return (
-    <div className="space-y-2.5 rounded-lg border border-border bg-card p-3.5 text-xs">
+    <div
+      className={`space-y-2.5 rounded-lg border border-border bg-card p-3.5 text-xs ${
+        revealed
+          ? 'motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200'
+          : ''
+      }`}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           {thread.isResolved && (
@@ -174,10 +189,20 @@ function ThreadCard({
               </Button>
             </Tooltip>
           )}
-          <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-foreground">
-            <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate">{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
-          </span>
+          {onOpenFile ? (
+            <button
+              type="button"
+              onClick={() => onOpenFile(thread.path, thread.line)}
+              className="inline-flex min-w-0 items-center gap-1.5 rounded-sm font-mono text-link transition-colors hover:underline focus-visible:underline focus-visible:outline-none">
+              <FileCode2 className="size-3.5 shrink-0" />
+              <span className="truncate">{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
+            </button>
+          ) : (
+            <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-foreground">
+              <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
+            </span>
+          )}
           {thread.isOutdated && (
             <Badge variant="outline" className="h-4 px-1.5 text-[10px] text-muted-foreground">
               {t('pr.conversation.outdated')}
@@ -189,11 +214,12 @@ function ThreadCard({
           variant="ghost"
           size="sm"
           disabled={submitting}
-          className="h-6 px-2 text-[11px]"
+          className="h-6 shrink-0 px-2 text-[11px]"
           onClick={() => void onResolveThread()}>
           {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
         </Button>
       </div>
+      {actions && <div className="flex flex-wrap items-center gap-1.5">{actions}</div>}
 
       {thread.comments[0]?.diffHunk && (
         <pre className="max-h-36 overflow-auto rounded bg-muted p-2 font-mono text-[11px] text-muted-foreground">
@@ -213,11 +239,11 @@ function ThreadCard({
               onOpenUrl={onOpenUrl}
               t={t}
             />
-            {comment.viewerCanUpdate && editingId !== comment.id && (
+            {onStartEdit && comment.viewerCanUpdate && editingId !== comment.id && (
               <EditButton label={t('pr.edit.comment')} onClick={() => onStartEdit(comment.id)} />
             )}
           </div>
-          {editingId === comment.id ? (
+          {editingId === comment.id && onSaveEdit && onCancelEdit ? (
             <InlineMarkdownEditor
               value={comment.body}
               saving={submitting}
@@ -229,12 +255,14 @@ function ThreadCard({
           ) : (
             <IssueMarkdownBody content={comment.body} onOpenUrl={onOpenUrl} />
           )}
-          <GitHubPrReactionBar
-            reactions={comment.reactions}
-            disabled={submitting}
-            onToggle={(content, add) => onReact(comment.id, content, add)}
-            t={t}
-          />
+          {onReact && (
+            <GitHubPrReactionBar
+              reactions={comment.reactions}
+              disabled={submitting}
+              onToggle={(content, add) => onReact(comment.id, content, add)}
+              t={t}
+            />
+          )}
         </div>
       ))}
 
