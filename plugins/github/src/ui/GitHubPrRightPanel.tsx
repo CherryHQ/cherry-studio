@@ -662,7 +662,9 @@ export function GitHubPrRightPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-          <span className="inline-flex min-w-0 items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">
+          <span
+            title={`${detail.headRefName} → ${detail.baseRefName}`}
+            className="inline-block max-w-full truncate rounded bg-muted px-1.5 py-0.5 align-middle font-mono text-foreground">
             {detail.headRefName} → {detail.baseRefName}
           </span>
           <span className="font-mono text-success">+{detail.additions}</span>
