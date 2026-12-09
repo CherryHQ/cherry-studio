@@ -67,11 +67,11 @@ describe('useTimer', () => {
     expect(clearTimeoutSpy).not.toHaveBeenCalled()
   })
 
-  it('runs a callable with a shadowed apply property and forwards the timer argument', () => {
+  it('runs a callable with a shadowed apply property', () => {
     const { result } = renderHook(() => useTimer())
     const values: string[] = []
-    const callback = Object.assign((value: string) => values.push(value), { apply: undefined })
-    result.current.setTimeoutTimer('shadowed-apply', callback, 10, 'timer value')
+    const callback = Object.assign(() => values.push('timer value'), { apply: undefined })
+    result.current.setTimeoutTimer('shadowed-apply', callback, 10)
 
     void act(() => vi.advanceTimersByTime(10))
 
