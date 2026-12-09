@@ -65,7 +65,7 @@ beforeAll(() => {
   HTMLElement.prototype.scrollIntoView = () => {}
 })
 
-const FETCH = '@cherry/fetch'
+const PYTHON = '@cherry/python'
 const ENABLE_ALL = 'library.config.agent.section.tools.skills_enable_all'
 
 function Harness() {
@@ -96,8 +96,8 @@ describe('McpCapabilityList', () => {
   it('offers featured servers that need no configuration, never ones that do', () => {
     render(<Harness />)
 
-    expect(screen.getByRole('switch', { name: FETCH })).not.toBeChecked()
-    expect(screen.queryByRole('switch', { name: '@cherry/brave-search' })).not.toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: PYTHON })).not.toBeChecked()
+    expect(screen.queryByRole('switch', { name: '@cherry/dify-knowledge' })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: '@cherry/browser' })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: '@cherry/nowledge-mem' })).not.toBeInTheDocument()
   })
@@ -113,14 +113,14 @@ describe('McpCapabilityList', () => {
     )
     render(<Harness />)
 
-    await user.click(screen.getByRole('switch', { name: FETCH }))
-    expect(screen.getByRole('switch', { name: FETCH })).toHaveAttribute('aria-busy', 'true')
-    await user.click(screen.getByRole('switch', { name: FETCH }))
+    await user.click(screen.getByRole('switch', { name: PYTHON }))
+    expect(screen.getByRole('switch', { name: PYTHON })).toHaveAttribute('aria-busy', 'true')
+    await user.click(screen.getByRole('switch', { name: PYTHON }))
 
-    finishInstall({ id: 'mcp-fetch-new', name: FETCH })
-    await waitFor(() => expect(screen.getByTestId('selected')).toHaveTextContent('mcp-fetch-new'))
+    finishInstall({ id: 'mcp-python-new', name: PYTHON })
+    await waitFor(() => expect(screen.getByTestId('selected')).toHaveTextContent('mcp-python-new'))
     expect(installPreset).toHaveBeenCalledTimes(1)
-    expect(installPreset).toHaveBeenCalledWith({ body: { name: FETCH, activate: true } })
+    expect(installPreset).toHaveBeenCalledWith({ body: { name: PYTHON, activate: true } })
   })
 
   it('leaves a featured server off and reports the error when it fails to install', async () => {
@@ -128,10 +128,10 @@ describe('McpCapabilityList', () => {
     installPreset.mockRejectedValue(new Error('npm offline'))
     render(<Harness />)
 
-    await user.click(screen.getByRole('switch', { name: FETCH }))
+    await user.click(screen.getByRole('switch', { name: PYTHON }))
 
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(expect.stringContaining('npm offline')))
-    expect(screen.getByRole('switch', { name: FETCH })).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: PYTHON })).not.toBeChecked()
     expect(screen.getByTestId('selected').textContent).toBe('')
   })
 

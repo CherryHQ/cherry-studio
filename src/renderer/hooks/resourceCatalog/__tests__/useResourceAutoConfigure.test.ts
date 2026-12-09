@@ -27,14 +27,7 @@ vi.mock('@renderer/hooks/useMcpServer', () => ({
     mcpServers: [
       { id: 'mcp-github', name: 'GitHub', type: 'stdio', isActive: true },
       { id: 'mcp-inactive', name: 'Inactive', type: 'stdio', isActive: false },
-      { id: 'mcp-browser', name: '@cherry/browser', type: 'inMemory', isActive: true },
-      {
-        id: 'mcp-sequential',
-        name: '@cherry/sequentialthinking',
-        type: 'inMemory',
-        isActive: true,
-        installSource: 'builtin'
-      }
+      { id: 'mcp-browser', name: '@cherry/browser', type: 'inMemory', isActive: true }
     ]
   })
 }))
@@ -83,7 +76,7 @@ describe('useResourceAutoConfigure', () => {
       JSON.stringify({
         name: 'Researcher',
         prompt: 'You research.',
-        mcpServerIds: ['preset:@cherry/fetch', 'preset:@cherry/brave-search', 'preset:@cherry/sequentialthinking']
+        mcpServerIds: ['preset:@cherry/python', 'preset:@cherry/dify-knowledge', 'preset:@cherry/memory']
       })
     )
     const { result } = renderHook(() => useResourceAutoConfigure('assistant'))
@@ -96,27 +89,27 @@ describe('useResourceAutoConfigure', () => {
     })
 
     const offered = fetchGenerate.mock.calls.at(-1)![0].content
-    expect(offered).toContain('preset:@cherry/fetch')
-    // Brave Search needs an API key; sequential thinking is already installed and listed by its own ID.
-    expect(offered).not.toContain('preset:@cherry/brave-search')
-    expect(offered).not.toContain('preset:@cherry/sequentialthinking')
-    expect(draft?.mcpServerIds).toEqual(['preset:@cherry/fetch'])
+    expect(offered).toContain('preset:@cherry/python')
+    // Memory and Dify Knowledge require external configuration, so they are not offered as config-free presets.
+    expect(offered).not.toContain('preset:@cherry/dify-knowledge')
+    expect(offered).not.toContain('preset:@cherry/memory')
+    expect(draft?.mcpServerIds).toEqual(['preset:@cherry/python'])
   })
 
   it('installs picked featured servers once, active, and swaps in their new IDs', async () => {
-    installPreset.mockResolvedValue({ id: 'mcp-fetch-new', name: '@cherry/fetch' })
+    installPreset.mockResolvedValue({ id: 'mcp-python-new', name: '@cherry/python' })
     const { result } = renderHook(() => useResourceAutoConfigure('agent'))
 
-    const ids = await result.current.installFeaturedMcpServers(['mcp-github', 'preset:@cherry/fetch'])
+    const ids = await result.current.installFeaturedMcpServers(['mcp-github', 'preset:@cherry/python'])
 
-    expect(ids).toEqual(['mcp-github', 'mcp-fetch-new'])
-    expect(installPreset).toHaveBeenCalledWith({ body: { name: '@cherry/fetch', activate: true } })
+    expect(ids).toEqual(['mcp-github', 'mcp-python-new'])
+    expect(installPreset).toHaveBeenCalledWith({ body: { name: '@cherry/python', activate: true } })
   })
 
   it('fails when a featured server cannot be installed', async () => {
     installPreset.mockRejectedValue(new Error('npm offline'))
     const { result } = renderHook(() => useResourceAutoConfigure('agent'))
 
-    await expect(result.current.installFeaturedMcpServers(['preset:@cherry/fetch'])).rejects.toThrow('npm offline')
+    await expect(result.current.installFeaturedMcpServers(['preset:@cherry/python'])).rejects.toThrow('npm offline')
   })
 })

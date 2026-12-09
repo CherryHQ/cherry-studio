@@ -1005,12 +1005,12 @@ describe('ResourceCreateWizard agent steps', () => {
     await user.click(screen.getByRole('button', { name: 'install featured MCP' }))
     expect(screen.getByRole('button', { name: NEXT })).toBeDisabled()
 
-    await act(async () => resolve({ id: 'mcp-fetch-installed', name: '@cherry/fetch', isActive: true }))
+    await act(async () => resolve({ id: 'mcp-python-installed', name: '@cherry/python', isActive: true }))
     await user.click(screen.getByRole('button', { name: NEXT }))
     await user.click(screen.getByRole('button', { name: NEXT }))
     await user.click(screen.getByRole('button', { name: CREATE }))
 
-    await waitFor(() => expect(submittedCommand(onSubmit).mcps).toEqual(['mcp-github', 'mcp-fetch-installed']))
+    await waitFor(() => expect(submittedCommand(onSubmit).mcps).toEqual(['mcp-github', 'mcp-python-installed']))
   })
 
   it('walks an Agent through seven steps and sends what each one set', async () => {

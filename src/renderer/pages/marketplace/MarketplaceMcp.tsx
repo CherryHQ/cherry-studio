@@ -6,15 +6,12 @@ import {
   Database,
   ExternalLink,
   Folder,
-  Globe,
   Loader2,
   NotebookPen,
   PackagePlus,
   Plus,
-  Search,
   SearchCode,
   Settings2,
-  Workflow,
   Wrench
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -57,11 +54,8 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
   [BuiltinMcpServerNames.flomo]: NotebookPen,
   [BuiltinMcpServerNames.qveris]: SearchCode,
   [BuiltinMcpServerNames.mcpAutoInstall]: PackagePlus,
-  [BuiltinMcpServerNames.sequentialThinking]: Workflow,
-  [BuiltinMcpServerNames.fetch]: Globe,
   [BuiltinMcpServerNames.memory]: BrainCircuit,
   [BuiltinMcpServerNames.filesystem]: Folder,
-  [BuiltinMcpServerNames.braveSearch]: Search,
   [BuiltinMcpServerNames.difyKnowledge]: BookOpen,
   [BuiltinMcpServerNames.python]: CodeXml,
   [BuiltinMcpServerNames.didiMcp]: Car,

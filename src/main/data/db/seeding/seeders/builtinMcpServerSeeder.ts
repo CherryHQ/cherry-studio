@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 
 import { type McpServerRow, mcpServerTable } from '@data/db/schemas/mcpServer'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
@@ -6,6 +6,12 @@ import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 import type { DbType, ISeeder } from '../../types'
 import { hashObject } from '../hashObject'
+
+const RETIRED_IN_MEMORY_BUILTIN_MCP_SERVERS = [
+  '@cherry/sequentialthinking',
+  '@cherry/fetch',
+  '@cherry/brave-search'
+] as const
 
 const legacyMcpAutoInstallArgs = ['-y', '@mcpmarket/mcp-auto-install', 'connect', '--json']
 
@@ -43,13 +49,26 @@ export class BuiltinMcpServerSeeder implements ISeeder {
   readonly version: string
 
   constructor() {
-    this.version = hashObject(PRESET_MCP_SERVERS)
+    this.version = hashObject({
+      presets: PRESET_MCP_SERVERS,
+      retired: RETIRED_IN_MEMORY_BUILTIN_MCP_SERVERS
+    })
   }
 
   run(db: DbType): void {
     // One transaction for the whole catalog: a half-migrated set would leave some servers
     // pointing at a transport the runtime no longer implements.
     db.transaction((tx) => {
+      tx.delete(mcpServerTable)
+        .where(
+          and(
+            eq(mcpServerTable.type, 'inMemory'),
+            inArray(mcpServerTable.name, [...RETIRED_IN_MEMORY_BUILTIN_MCP_SERVERS]),
+            or(eq(mcpServerTable.installSource, 'builtin'), isNull(mcpServerTable.installSource))
+          )
+        )
+        .run()
+
       for (const preset of PRESET_MCP_SERVERS) {
         if (preset.type === 'inMemory' || preset.type === undefined) continue
 
