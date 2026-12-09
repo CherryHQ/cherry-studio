@@ -200,8 +200,12 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
         ...parseProviderApiKeys(apiKey),
         ...storedApiKeyEntries.map((entry) => entry.key)
       ])
-      const summary = details.i18nKey ? t(details.i18nKey) : canSafelyShowSummary ? details.summary : ''
-      return { kind, message: summary ? `${fallback} ${summary}` : fallback }
+      const diagnosis = details.i18nKey ? t(details.i18nKey) : ''
+      let summary = details.statusCode === undefined ? '' : `HTTP ${details.statusCode}`
+      if (canSafelyShowSummary && (details.statusCode !== undefined || !details.i18nKey)) {
+        summary = details.summary
+      }
+      return { kind, message: [fallback, diagnosis, summary].filter(Boolean).join(' ') }
     },
     [apiKey, apiKeysData?.keys, storedApiKeyEntries, t]
   )

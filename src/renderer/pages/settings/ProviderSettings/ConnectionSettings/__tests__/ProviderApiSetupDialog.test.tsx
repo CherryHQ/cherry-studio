@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUIIcons from '@cherrystudio/ui/icons'
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
 import type { Model } from '@shared/data/types/model'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import ProviderApiSetupDialog from '../ProviderApiSetupDialog'
 
@@ -613,6 +615,68 @@ describe('ProviderApiSetupDialog', () => {
       })
     ).toBeInTheDocument()
   })
+
+  it.each([
+    {
+      scenario: 'shows the migration message for HTTP 403',
+      statusCode: 403,
+      message: 'Sonar is now the Agent API. Use /v1/responses instead of /chat/completions.',
+      diagnosis: 'error.diagnosis.permission',
+      keysUnavailable: false,
+      visibleDetail: 'Sonar is now the Agent API. Use /v1/responses instead of /chat/completions.'
+    },
+    {
+      scenario: 'masks the rejected key for HTTP 401',
+      statusCode: 401,
+      message: 'Invalid API key: sk-existing',
+      diagnosis: 'error.diagnosis.auth',
+      keysUnavailable: false,
+      visibleDetail: 'Invalid API key:'
+    },
+    {
+      scenario: 'shows HTTP 401 without the upstream message when stored keys are unavailable',
+      statusCode: 401,
+      message: 'Invalid API key: sk-existing',
+      diagnosis: 'error.diagnosis.auth',
+      keysUnavailable: true,
+      visibleDetail: null
+    }
+  ])(
+    '$scenario in the failed verification row',
+    async ({ statusCode, message, diagnosis, keysUnavailable, visibleDetail }) => {
+      storedApiKeys = [{ id: 'saved-key', key: 'sk-existing', isEnabled: true }]
+      storedApiKeysUnavailable = keysUnavailable
+      checkApiMock.mockRejectedValueOnce(
+        new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, {
+          name: 'AI_APICallError',
+          message,
+          stack: null,
+          statusCode,
+          responseBody: null,
+          data: null
+        })
+      )
+
+      render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
+
+      await screen.findAllByText('alpha')
+      fireEvent.click(screen.getAllByLabelText('settings.provider.api_setup.select_model')[0])
+      fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.progress.add_models' }))
+
+      const failedRow = await screen.findByRole('listitem', {
+        name: 'settings.provider.api_setup.progress.check_model_named:alpha settings.models.check.failed'
+      })
+      expect(failedRow).toHaveTextContent('settings.provider.api_setup.check_failed')
+      expect(failedRow).toHaveTextContent(diagnosis)
+      expect(failedRow).toHaveTextContent(`HTTP ${statusCode}`)
+      expect(failedRow).not.toHaveTextContent('sk-existing')
+      if (visibleDetail) {
+        expect(failedRow).toHaveTextContent(visibleDetail)
+      } else {
+        expect(failedRow).not.toHaveTextContent('Invalid API key')
+      }
+    }
+  )
 
   it('waits for manual retry after failures and reuses a successful check when enabling fails', async () => {
     const user = userEvent.setup()
