@@ -2559,15 +2559,51 @@ describe('listModels: DotHoosh live catalog', () => {
     }
   })
 
-  it('sends no provider headers to a mirror-host OpenAI route when a key is set, and still sends the key', async () => {
+  it.each([
+    ['www host', 'https://www.dothoosh.com/gateway', 'https://www.dothoosh.com/gateway/anthropic'],
+    ['apex host', 'https://dothoosh.com/gateway', 'https://dothoosh.com/gateway/anthropic'],
+    ['upper-case host', 'HTTPS://WWW.DOTHOOSH.COM/gateway', 'HTTPS://WWW.DOTHOOSH.COM/gateway/anthropic'],
+    ['trailing-dot host', 'https://www.dothoosh.com./gateway', 'https://www.dothoosh.com./gateway/anthropic'],
+    ['explicit port', 'https://www.dothoosh.com:443/gateway', 'https://www.dothoosh.com:443/gateway/anthropic']
+  ])(
+    'never sends the saved key or provider headers to the public mirror (%s, key set)',
+    async (_label, openaiBase, anthropicBase) => {
+      getRotatedApiKeyMock.mockReturnValue('dh-key')
+      answerByUrl()
+
+      await listModels(tenantProvider(openaiBase, anthropicBase))
+
+      expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(2)
+      for (const [arg] of aiSdkGetFromApiMock.mock.calls) {
+        expect(Object.keys(arg.headers ?? {})).toEqual([])
+      }
+    }
+  )
+
+  it('never sends the saved key to the mirror on one route, and still sends it to its own host on the other', async () => {
     getRotatedApiKeyMock.mockReturnValue('dh-key')
     answerByUrl()
 
     await listModels(tenantProvider('https://www.dothoosh.com/gateway', 'https://gateway.dothoosh.com/anthropic'))
 
     const openaiCall = aiSdkGetFromApiMock.mock.calls.find(([arg]) => !arg.url.includes('/anthropic/'))![0]
-    expect(openaiCall.headers).toMatchObject({ authorization: 'Bearer dh-key' })
-    expect(Object.keys(openaiCall.headers ?? {}).filter((key) => key !== 'authorization')).toEqual([])
+    const anthropicCall = aiSdkGetFromApiMock.mock.calls.find(([arg]) => arg.url.includes('/anthropic/'))![0]
+    expect(Object.keys(openaiCall.headers ?? {})).toEqual([])
+    expect(anthropicCall.url).toBe('https://gateway.dothoosh.com/anthropic/v1/models')
+    expect(anthropicCall.headers).toMatchObject({ 'x-api-key': 'dh-key', 'x-tenant': 'acme' })
+  })
+
+  it('treats a key-bearing request to the public mirror as the mirror: an empty listing is an outage', async () => {
+    getRotatedApiKeyMock.mockReturnValue('dh-key')
+    aiSdkGetFromApiMock.mockResolvedValue({ value: { data: [] } })
+
+    await expect(
+      listModels(
+        tenantProvider('https://www.dothoosh.com/gateway', 'https://www.dothoosh.com/gateway/anthropic'),
+        undefined,
+        { throwOnError: true }
+      )
+    ).rejects.toThrow()
   })
 
   it('sends no provider headers when the keyless OpenAI base has a trailing-dot mirror host', async () => {

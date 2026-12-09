@@ -1143,7 +1143,7 @@ const openAICompatibleFetcher: ModelFetcher = {
 }
 
 // With a key (or a custom host) the lists come from the user's host; without one, from the keyless public
-// mirror, which needs no key. The mirror gets no headers; the key is Bearer only.
+// mirror, which needs no key. The mirror never gets headers or the key.
 const DotHooshListingSchema = z.looseObject({ data: z.array(z.unknown()) })
 
 const dothooshRowCount = (raw: unknown): number => {
@@ -1200,22 +1200,25 @@ const dothooshFetcher: ModelFetcher = {
       ? `${DOTHOOSH_MIRROR_URL}/anthropic/v1/models`
       : `${formatApiHost(anthropicBase)}/models`
     const hostHeaders = mergeHeaders(getProviderAppHeaders(provider), getExtraHeaders(provider))
-    // The public mirror never receives provider headers; a route on the user's own host keeps them.
-    const openaiHeaders = isDotHooshMirrorUrl(openaiUrl) ? {} : hostHeaders
-    const anthropicHeaders = isDotHooshMirrorUrl(anthropicUrl) ? {} : hostHeaders
-    const openaiPublic = !apiKey && isDotHooshMirrorUrl(openaiUrl)
-    const anthropicPublic = !apiKey && isDotHooshMirrorUrl(anthropicUrl)
+    // The public mirror is a static, credential-free listing: it never receives the saved key or any provider
+    // header, whether the route reached it by default or because the configured base URL points at it.
+    const openaiPublic = isDotHooshMirrorUrl(openaiUrl)
+    const anthropicPublic = isDotHooshMirrorUrl(anthropicUrl)
+    const openaiHeaders = openaiPublic ? {} : hostHeaders
+    const anthropicHeaders = anthropicPublic ? {} : hostHeaders
+    const openaiAuth = apiKey && !openaiPublic ? { Authorization: `Bearer ${apiKey}` } : undefined
+    const anthropicAuth = apiKey && !anthropicPublic ? { 'X-Api-Key': apiKey } : undefined
     const [openai, anthropic] = await Promise.all([
       getFromApi({
         url: openaiUrl,
-        headers: apiKey ? mergeHeaders(openaiHeaders, { Authorization: `Bearer ${apiKey}` }) : openaiHeaders,
+        headers: openaiAuth ? mergeHeaders(openaiHeaders, openaiAuth) : openaiHeaders,
         responseSchema: DotHooshListingSchema,
         abortSignal: signal
       }),
       readAnthropicListing((afterId) =>
         getFromApi({
           url: afterId ? `${anthropicUrl}?after_id=${encodeURIComponent(afterId)}` : anthropicUrl,
-          headers: apiKey ? mergeHeaders(anthropicHeaders, { 'X-Api-Key': apiKey }) : anthropicHeaders,
+          headers: anthropicAuth ? mergeHeaders(anthropicHeaders, anthropicAuth) : anthropicHeaders,
           responseSchema: DotHooshListingSchema,
           abortSignal: signal
         })
