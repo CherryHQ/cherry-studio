@@ -2791,7 +2791,6 @@
   "local_agents.auth_zcode_zai_setup_hint": "在終端機透過 zcode-acp setup 儲存 Z.AI Coding Plan API Key。",
   "local_agents.badge": "本機",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_banner_link": "FAQ & 回饋",
   "local_agents.beta_tooltip": "智慧體服務目前處於 Beta 測試階段，功能與各 CLI 相容性正持續完善中。",
   "local_agents.browser_control": "內建瀏覽器控制",
   "local_agents.browser_control_custom_hint": "自訂 ACP 執行檔預設會停用內建瀏覽器控制，需手動開啟。",

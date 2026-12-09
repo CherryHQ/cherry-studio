@@ -151,9 +151,6 @@ const SettingsPage: FC = () => {
               <nav
                 aria-label={t(BUILTIN_TOOLS_GROUP_KEY)}
                 className={cn('flex flex-col', settingsSubmenuScrollClassName)}>
-                <div className={settingsSubmenuHeaderClassName}>
-                  <PageHeader title={t(BUILTIN_TOOLS_GROUP_KEY)} className="my-0 w-full" />
-                </div>
                 <ScrollArea className="min-h-0 flex-1">
                   <MenuList className={settingsSubmenuListClassName}>
                     {builtinTools.map((tool) => (

@@ -448,7 +448,10 @@ describe('ShortcutSettings shortcut recorder', () => {
 
     renderShortcutSettings()
 
+    expect(screen.queryByRole('searchbox', { name: 'common.search' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'common.search' }))
     const search = screen.getByRole('searchbox', { name: 'common.search' })
+    expect(search).toHaveFocus()
     await user.type(search, 'Search')
     await user.click(screen.getByRole('radio', { name: 'settings.shortcuts.categories.chat' }))
 

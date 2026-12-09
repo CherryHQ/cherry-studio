@@ -2791,7 +2791,6 @@
   "local_agents.auth_zcode_zai_setup_hint": "บันทึก API Key ของ Z.AI Coding Plan ในเทอร์มินัลผ่าน zcode-acp setup",
   "local_agents.badge": "ในเครื่อง",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_banner_link": "คำถามที่พบบ่อยและข้อเสนอแนะ",
   "local_agents.beta_tooltip": "บริการเอเจนต์อยู่ในช่วง Beta โดยกำลังปรับปรุงความสามารถและความเข้ากันได้กับ CLI อย่างต่อเนื่อง",
   "local_agents.browser_control": "การควบคุมเบราว์เซอร์ในตัว",
   "local_agents.browser_control_custom_hint": "ไฟล์ ACP แบบกำหนดเองจะปิดการควบคุมเบราว์เซอร์ในตัวไว้เป็นค่าเริ่มต้นจนกว่าคุณจะเปิดใช้งาน",

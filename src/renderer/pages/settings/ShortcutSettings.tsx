@@ -13,7 +13,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   RowFlex,
-  SearchInput,
   Switch,
   ToggleGroup,
   ToggleGroupItem,
@@ -21,6 +20,7 @@ import {
 } from '@cherrystudio/ui'
 import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
+import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import {
   SettingDivider,
   SettingGroup,
@@ -65,7 +65,7 @@ import {
 } from '@shared/utils/shortcut'
 
 import { NumberShortcutSettings } from './NumberShortcutSettings'
-import { settingsFlatDividerClassName, settingsFlatFieldClassName, settingsFlatGroupClassName } from './settingsStyles'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from './settingsStyles'
 import { ShortcutKeycaps } from './ShortcutKeycaps'
 
 const logger = loggerService.withContext('ShortcutSettings')
@@ -644,14 +644,14 @@ const ShortcutSettings: FC = () => {
         className="items-center [&>div:last-child]:ml-auto"
         action={
           <>
-            <SearchInput
+            <CollapsibleSearchBar
               value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              onClear={() => setSearchQuery('')}
+              onSearch={setSearchQuery}
               clearLabel={t('common.clear')}
               placeholder={t('settings.shortcuts.search_placeholder')}
-              aria-label={t('common.search')}
-              containerClassName={cn('h-8', settingsFlatFieldClassName)}
+              tooltip={t('common.search')}
+              maxWidth="min(13.75rem, 28cqw)"
+              style={{ borderRadius: 8 }}
             />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

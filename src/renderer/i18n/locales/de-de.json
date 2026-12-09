@@ -2791,7 +2791,6 @@
   "local_agents.auth_zcode_zai_setup_hint": "Speichern Sie einen Z.AI-Coding-Plan-API-Schlüssel im Terminal über zcode-acp setup.",
   "local_agents.badge": "Lokal",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_banner_link": "FAQ & Feedback",
   "local_agents.beta_tooltip": "Agenten-Dienste befinden sich derzeit in der Beta-Phase. Funktionen und CLI-Kompatibilität werden laufend verbessert.",
   "local_agents.browser_control": "Integrierte Browser-Steuerung",
   "local_agents.browser_control_custom_hint": "Benutzerdefinierte ACP-Programme lassen die Browser-Steuerung standardmäßig deaktiviert.",

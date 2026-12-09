@@ -2791,7 +2791,6 @@
   "local_agents.auth_zcode_zai_setup_hint": "ターミナルで zcode-acp setup を使って Z.AI Coding Plan の API キーを保存します。",
   "local_agents.badge": "ローカル",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_banner_link": "FAQ とフィードバック",
   "local_agents.beta_tooltip": "エージェントサービスは現在ベータ版であり、機能や各 CLI との互換性を継続的に改善しています。",
   "local_agents.browser_control": "内蔵ブラウザ操作",
   "local_agents.browser_control_custom_hint": "カスタム ACP 実行ファイルでは、明示的に有効化するまで内蔵ブラウザ操作は無効です。",

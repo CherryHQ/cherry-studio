@@ -2794,7 +2794,6 @@
   "local_agents.auth_zcode_zai_setup_hint": "Uložte API klíč Z.AI Coding Plan v terminálu pomocí zcode-acp setup.",
   "local_agents.badge": "Místní",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_banner_link": "FAQ a zpětná vazba",
   "local_agents.beta_tooltip": "Služby agentů jsou momentálně v beta verzi. Funkce a kompatibilita s CLI se průběžně vylepšují.",
   "local_agents.browser_control": "Ovládání vestavěného prohlížeče",
   "local_agents.browser_control_custom_hint": "Vlastní spustitelné soubory ACP mají ovládání prohlížeče ve výchozím nastavení vypnuté.",

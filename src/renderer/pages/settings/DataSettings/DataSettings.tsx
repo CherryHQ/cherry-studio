@@ -4,12 +4,11 @@ import type { ReactNode } from 'react'
 import { type FC, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { MenuDivider, MenuItem, MenuList, PageHeader, RowFlex, ScrollArea } from '@cherrystudio/ui'
+import { MenuDivider, MenuItem, MenuList, RowFlex, ScrollArea } from '@cherrystudio/ui'
 import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import {
   settingsSubmenuDividerClassName,
-  settingsSubmenuHeaderClassName,
   settingsSubmenuItemClassName,
   settingsSubmenuItemLabelClassName,
   settingsSubmenuListClassName,
@@ -87,10 +86,7 @@ const DataSettings: FC = () => {
 
   return (
     <RowFlex className="flex-1">
-      <div className={`flex flex-col ${settingsSubmenuScrollClassName}`}>
-        <div className={settingsSubmenuHeaderClassName}>
-          <PageHeader title={t('settings.data.title')} className="my-0 w-full" />
-        </div>
+      <nav aria-label={t('settings.data.title')} className={`flex flex-col ${settingsSubmenuScrollClassName}`}>
         <ScrollArea className="min-h-0 flex-1">
           <MenuList className={settingsSubmenuListClassName}>
             {menuItems.map((item, index) =>
@@ -113,7 +109,7 @@ const DataSettings: FC = () => {
             )}
           </MenuList>
         </ScrollArea>
-      </div>
+      </nav>
       <SettingsContentColumn theme={theme}>
         {menu === 'data' ? (
           <BasicDataSettings />

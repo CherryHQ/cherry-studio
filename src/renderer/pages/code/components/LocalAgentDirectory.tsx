@@ -1181,9 +1181,9 @@ export function LocalAgentDetails({
                   asChild
                   variant="link"
                   size="sm"
-                  className="ml-0.5 px-3 text-muted-foreground hover:text-foreground focus-visible:text-foreground">
+                  className="px-1 text-muted-foreground hover:text-foreground focus-visible:text-foreground">
                   <a href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL} target="_blank" rel="noreferrer">
-                    {t('local_agents.beta_banner_link')}
+                    {t('settings.about.feedback.button')}
                     <ArrowUpRight className="size-3" aria-hidden />
                   </a>
                 </Button>

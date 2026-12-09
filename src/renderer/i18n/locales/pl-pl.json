@@ -2819,7 +2819,6 @@
   "local_agents.auth_zcode_zai_setup_hint": "Zapisz klucz API Z.AI Coding Plan w terminalu za pomocą zcode-acp setup.",
   "local_agents.badge": "Lokalny",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_banner_link": "FAQ i opinie",
   "local_agents.beta_tooltip": "Usługi agentów są obecnie w fazie beta. Funkcje i zgodność z CLI są stale rozwijane.",
   "local_agents.browser_control": "Sterowanie wbudowaną przeglądarką",
   "local_agents.browser_control_custom_hint": "Niestandardowe pliki wykonywalne ACP domyślnie wyłączają sterowanie przeglądarką.",
