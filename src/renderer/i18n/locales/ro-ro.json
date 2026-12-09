@@ -5209,6 +5209,7 @@
   "settings.dependencies.localModels.ocr.name": "OCR local",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · ~140 MB",
   "settings.dependencies.localModels.parameters.contextSize": "Numărul total de tokeni pentru istoric, mesajul tău și răspuns.",
+  "settings.dependencies.localModels.parameters.effectiveContextNotice": "Contextul activ este limitat la {{effective}} tokenuri (configurat: {{configured}}) pentru a încăpea în memoria disponibilă.",
   "settings.dependencies.localModels.parameters.idleUnloadMinutes": "După ultima cerere, modelul este eliberat din memorie la expirarea acestui interval. Valoarea 0 îl menține încărcat.",
   "settings.dependencies.localModels.parameters.maxInputTokens": "Limită de tokeni la intrare cu istoric și instrumente. 0 fără limită în plus.",
   "settings.dependencies.localModels.parameters.maxOutputTokens": "Limită de tokeni pe răspuns, inclusiv raționamentul. 0 fără limită în plus.",

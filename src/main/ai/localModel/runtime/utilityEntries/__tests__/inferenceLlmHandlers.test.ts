@@ -4,7 +4,12 @@ import { describe, expect, it, vi } from 'vitest'
 // Not exported by the package; these are what LlamaChat runs when a prompt outgrows the context.
 import { GeneralChatWrapper } from '../../../../../../../node_modules/node-llama-cpp/dist/chatWrappers/GeneralChatWrapper.js'
 import { eraseFirstResponseAndKeepFirstSystemChatContextShiftStrategy } from '../../../../../../../node_modules/node-llama-cpp/dist/evaluator/LlamaChat/utils/contextShiftStrategies/eraseFirstResponseAndKeepFirstSystemChatContextShiftStrategy.js'
-import { isContextOverflow, isMemoryExhaustionError, loadModelWithContext } from '../inferenceLlmHandlers'
+import {
+  isContextOverflow,
+  isMemoryExhaustionError,
+  loadModelWithContext,
+  resolveCpuThreads
+} from '../inferenceLlmHandlers'
 
 // One token per character keeps the arithmetic obvious without loading a model.
 const tokenizer: Tokenizer = Object.assign((text: string) => Array.from(text, (_, index) => index as Token), {
@@ -149,7 +154,7 @@ describe('loadModelWithContext', () => {
     expect(loadModel).toHaveBeenCalledTimes(1)
   })
 
-  it('loads directly with gpuLayers 0 when GPU is disabled', async () => {
+  it('loads directly with gpuLayers 0 when GPU is disabled and caps CPU threads', async () => {
     const context = { contextSize: 4096, getSequence: vi.fn() as never, dispose: vi.fn(async () => undefined) }
     const model = {
       gpuLayers: 0,
@@ -158,10 +163,63 @@ describe('loadModelWithContext', () => {
     }
     const loadModel = vi.fn(async () => model)
 
-    await loadModelWithContext({ gpu: false, loadModel }, '/tmp/model.gguf', 4096, new AbortController().signal, {
-      warn: vi.fn()
-    })
+    await loadModelWithContext(
+      { gpu: false, cpuMathCores: 20, loadModel },
+      '/tmp/model.gguf',
+      4096,
+      new AbortController().signal,
+      {
+        warn: vi.fn()
+      }
+    )
 
     expect(loadModel).toHaveBeenCalledWith(expect.objectContaining({ gpuLayers: 0 }))
+    expect(model.createContext).toHaveBeenCalledWith(expect.objectContaining({ threads: 8 }))
+  })
+
+  it('caps CPU threads on VRAM-exhausted CPU fallback while leaving GPU-offloaded runs unconstrained', async () => {
+    expect(resolveCpuThreads(20)).toBe(8)
+    expect(resolveCpuThreads(4)).toBe(4)
+
+    const gpuContext = { contextSize: 4096, getSequence: vi.fn() as never, dispose: vi.fn(async () => undefined) }
+    const gpuModel = {
+      gpuLayers: 24,
+      createContext: vi.fn(async () => gpuContext),
+      dispose: vi.fn(async () => undefined)
+    }
+    await loadModelWithContext(
+      { gpu: 'vulkan', cpuMathCores: 20, loadModel: vi.fn(async () => gpuModel) },
+      '/tmp/model.gguf',
+      4096,
+      new AbortController().signal,
+      { warn: vi.fn() }
+    )
+    expect(gpuModel.createContext).toHaveBeenCalledWith(expect.not.objectContaining({ threads: expect.anything() }))
+
+    const cpuContext = { contextSize: 4096, getSequence: vi.fn() as never, dispose: vi.fn(async () => undefined) }
+    const failingGpuModel = {
+      gpuLayers: 24,
+      createContext: vi.fn(async () => {
+        throw new Error('CUDA out of memory')
+      }),
+      dispose: vi.fn(async () => undefined)
+    }
+    const fallbackCpuModel = {
+      gpuLayers: 0,
+      createContext: vi.fn(async () => cpuContext),
+      dispose: vi.fn(async () => undefined)
+    }
+    await loadModelWithContext(
+      {
+        gpu: 'cuda',
+        cpuMathCores: 20,
+        loadModel: vi.fn().mockResolvedValueOnce(failingGpuModel).mockResolvedValueOnce(fallbackCpuModel)
+      },
+      '/tmp/model.gguf',
+      4096,
+      new AbortController().signal,
+      { warn: vi.fn() }
+    )
+    expect(fallbackCpuModel.createContext).toHaveBeenCalledWith(expect.objectContaining({ threads: 8 }))
   })
 })

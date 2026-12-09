@@ -111,11 +111,13 @@ function ParameterField({
   field,
   initialValue,
   contextLimit,
+  effectiveContextSize,
   onCommit
 }: {
   field: Parameter
   initialValue: number
   contextLimit: number
+  effectiveContextSize?: number
   onCommit: (value: number) => Promise<boolean>
 }) {
   const { t } = useTranslation()
@@ -210,6 +212,17 @@ function ParameterField({
             <span>{sliderMin}</span>
             <span>{sliderMax}</span>
           </div>
+          {field.key === 'contextSize' &&
+            effectiveContextSize !== undefined &&
+            effectiveContextSize < value &&
+            draft === String(saved.current) && (
+              <p className="text-warning text-xs leading-4">
+                {t('settings.dependencies.localModels.parameters.effectiveContextNotice', {
+                  effective: effectiveContextSize.toLocaleString(),
+                  configured: value.toLocaleString()
+                })}
+              </p>
+            )}
         </>
       )}
     </div>
@@ -367,14 +380,19 @@ export function LocalModelSettingsDrawer({ modelId, name, capability, onClose }:
                     field={field}
                     initialValue={config.settings[field.key]}
                     contextLimit={config.maxContextSize}
-                    onCommit={(value) =>
-                      persist(() =>
+                    effectiveContextSize={field.key === 'contextSize' ? config.effectiveContextSize : undefined}
+                    onCommit={async (value) => {
+                      const ok = await persist(() =>
                         ipcApi.request('local_model.set_chat_settings', {
                           id: modelId,
                           settings: { [field.key]: value }
                         })
                       )
-                    }
+                      if (ok && field.key === 'contextSize') {
+                        setConfig((current) => (current ? { ...current, effectiveContextSize: undefined } : current))
+                      }
+                      return ok
+                    }}
                   />
                 ))}
               </div>

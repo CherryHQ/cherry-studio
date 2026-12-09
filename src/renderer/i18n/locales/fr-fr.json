@@ -5205,6 +5205,7 @@
   "settings.dependencies.localModels.ocr.name": "OCR local",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · ~140 Mo",
   "settings.dependencies.localModels.parameters.contextSize": "Nombre de tokens disponibles pour l’historique, le message et la réponse.",
+  "settings.dependencies.localModels.parameters.effectiveContextNotice": "Le contexte actif est plafonné à {{effective}} jetons (configuré à {{configured}}) pour s'adapter à la mémoire disponible.",
   "settings.dependencies.localModels.parameters.idleUnloadMinutes": "Après la dernière requête, le modèle est déchargé de la mémoire une fois ce délai écoulé. Avec 0, il reste chargé.",
   "settings.dependencies.localModels.parameters.maxInputTokens": "Limite en tokens, historique et outils inclus. 0 pour aucune limite ajoutée.",
   "settings.dependencies.localModels.parameters.maxOutputTokens": "Plafond par réponse en tokens, raisonnement inclus. 0 pour aucun plafond ajouté.",

@@ -18,6 +18,7 @@ import {
 interface ResidentServer {
   model: string
   context: number
+  effectiveContextSize?: number
   url: string
   key: string
   connection: Agent
@@ -114,7 +115,34 @@ async function loadServer(input: LlmGenerationRequest, signal: AbortSignal) {
   child.once('close', () => {
     void connection.destroy()
   })
-  resident = { model: input.modelPath, context: input.runtime.maxContextSize, url, key, connection, stop }
+  let effectiveContextSize: number | undefined
+  try {
+    const propsRes = await connection.request({
+      origin: url,
+      path: '/props',
+      method: 'GET',
+      signal,
+      headers: { Authorization: `Bearer ${key}` }
+    })
+    if (propsRes.statusCode === 200) {
+      const props = (await propsRes.body.json()) as { default_generation_settings?: { n_ctx?: number } }
+      const nCtx = props.default_generation_settings?.n_ctx
+      if (typeof nCtx === 'number' && Number.isInteger(nCtx) && nCtx > 0) effectiveContextSize = nCtx
+    } else {
+      await propsRes.body.dump()
+    }
+  } catch {
+    // Best-effort probe; keep effectiveContextSize undefined when /props is unavailable.
+  }
+  resident = {
+    model: input.modelPath,
+    context: input.runtime.maxContextSize,
+    effectiveContextSize,
+    url,
+    key,
+    connection,
+    stop
+  }
   return resident
 }
 
@@ -216,7 +244,11 @@ export async function generateMultimodal(
     max_tokens: input.maxOutputTokens
   })
   const calls = new Map<number, { name: string; args: string }>()
-  const result: LlmGenerateResult = { finishReason: 'other', usage: { inputTokens: 0, outputTokens: 0 } }
+  const result: LlmGenerateResult = {
+    finishReason: 'other',
+    usage: { inputTokens: 0, outputTokens: 0 },
+    ...(server.effectiveContextSize !== undefined && { effectiveContextSize: server.effectiveContextSize })
+  }
   const bytes = Readable.toWeb(response.body) as ReadableStream<Uint8Array<ArrayBuffer>>
   const events = bytes.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream())
   for await (const { data } of events) {

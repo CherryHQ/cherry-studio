@@ -33,7 +33,8 @@ export const localModelRequestSchemas = {
     output: z.object({
       settings: localChatSettingsSchema,
       defaults: localChatSettingsSchema,
-      maxContextSize: z.int32().positive()
+      maxContextSize: z.int32().positive(),
+      effectiveContextSize: z.int32().positive().optional()
     })
   }),
   'local_model.set_chat_settings': defineRoute({

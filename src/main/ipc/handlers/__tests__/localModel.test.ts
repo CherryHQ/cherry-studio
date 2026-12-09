@@ -1,17 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const OCR = 'pp-ocrv6-medium'
+const CHAT = 'qwen3.5-4b-q4_k_m'
 const isInChina = vi.hoisted(() => vi.fn())
 const localModelService = vi.hoisted(() => ({ download: vi.fn() }))
+const llmInferenceService = vi.hoisted(() => ({ getEffectiveContextSize: vi.fn() }))
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const result = mockApplicationFactory()
   const originalGet = result.application.get.getMockImplementation()!
+  const originalGetOptional = result.application.getOptional.getMockImplementation()!
   result.application.get.mockImplementation((name: string) => {
     if (name === 'LocalModelService') return localModelService
     return originalGet(name)
   })
+  result.application.getOptional.mockImplementation(((name: string) => {
+    if (name === 'LlmInferenceService') return llmInferenceService
+    return originalGetOptional(name)
+  }) as typeof originalGetOptional)
   return result
 })
 vi.mock('@main/services/RegionService', () => ({ regionService: { isInChina } }))
@@ -39,5 +46,16 @@ describe('localModelHandlers', () => {
     const resolvePreference = localModelService.download.mock.calls[0][1]
     await expect(resolvePreference()).resolves.toBe(preference)
     expect(isInChina).toHaveBeenCalledOnce()
+  })
+
+  it('surfaces effectiveContextSize in get_chat_settings only when recorded for the configured context', async () => {
+    llmInferenceService.getEffectiveContextSize.mockReturnValueOnce(69376)
+    const withEffective = await localModelHandlers['local_model.get_chat_settings']({ id: CHAT }, ctx)
+    expect(llmInferenceService.getEffectiveContextSize).toHaveBeenCalledWith(CHAT, withEffective.settings.contextSize)
+    expect(withEffective.effectiveContextSize).toBe(69376)
+
+    llmInferenceService.getEffectiveContextSize.mockReturnValueOnce(undefined)
+    const withoutEffective = await localModelHandlers['local_model.get_chat_settings']({ id: CHAT }, ctx)
+    expect(withoutEffective).not.toHaveProperty('effectiveContextSize')
   })
 })

@@ -5205,6 +5205,7 @@
   "settings.dependencies.localModels.ocr.name": "ローカルOCR",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · 約140 MB",
   "settings.dependencies.localModels.parameters.contextSize": "会話履歴、今回の入力、モデルの回答を合わせて扱えるトークン数です。",
+  "settings.dependencies.localModels.parameters.effectiveContextNotice": "利用可能なメモリに合わせるため、現在の有効コンテキスト上限は {{effective}} トークンです（設定値: {{configured}}）。",
   "settings.dependencies.localModels.parameters.idleUnloadMinutes": "最後のリクエストが終わってから指定時間が経つと、モデルをメモリから解放します。0 にすると自動解放を無効にします。",
   "settings.dependencies.localModels.parameters.maxInputTokens": "会話履歴やツールの説明を含む入力の上限です。超過するとエラーになります。0 で追加の制限を解除します。",
   "settings.dependencies.localModels.parameters.maxOutputTokens": "思考過程を含む、回答ごとの生成トークン数の上限です。0 で追加の制限を解除します。",

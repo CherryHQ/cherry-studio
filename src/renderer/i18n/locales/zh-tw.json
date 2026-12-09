@@ -5205,6 +5205,7 @@
   "settings.dependencies.localModels.ocr.name": "本機 OCR 模型",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · 約 140 MB",
   "settings.dependencies.localModels.parameters.contextSize": "一次對話可容納的 token 數，包括聊天記錄、本次輸入和模型回覆。視窗越大，通常越占記憶體。",
+  "settings.dependencies.localModels.parameters.effectiveContextNotice": "為配合可用記憶體，目前實際生效的上下文上限為 {{effective}} tokens（設定值為 {{configured}}）。",
   "settings.dependencies.localModels.parameters.idleUnloadMinutes": "最後一次請求結束後，模型閒置達到設定時間就會釋放記憶體和顯示記憶體。設為 0 可關閉自動卸載。",
   "settings.dependencies.localModels.parameters.maxInputTokens": "限制每次請求的輸入 token 數，包含聊天記錄與工具說明。超過上限會顯示錯誤。0 表示不額外限制。",
   "settings.dependencies.localModels.parameters.maxOutputTokens": "限制每次回覆可產生的 token 數，包含思考過程。0 表示不額外限制。",

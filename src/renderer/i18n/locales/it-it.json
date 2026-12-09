@@ -5205,6 +5205,7 @@
   "settings.dependencies.localModels.ocr.name": "OCR locale",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · ~140 MB",
   "settings.dependencies.localModels.parameters.contextSize": "Numero di token disponibili per la cronologia della chat, il tuo input e la risposta del modello.",
+  "settings.dependencies.localModels.parameters.effectiveContextNotice": "Il contesto attivo è limitato a {{effective}} token (configurato: {{configured}}) per adattarsi alla memoria disponibile.",
   "settings.dependencies.localModels.parameters.idleUnloadMinutes": "Libera il modello dalla memoria dopo questo intervallo dall’ultima richiesta. Con 0 rimane caricato.",
   "settings.dependencies.localModels.parameters.maxInputTokens": "Rifiuta gli input più lunghi, contando cronologia e strumenti. 0 non impone limiti aggiuntivi.",
   "settings.dependencies.localModels.parameters.maxOutputTokens": "Limita i token di ogni risposta, inclusi quelli di ragionamento. 0 non impone limiti aggiuntivi.",

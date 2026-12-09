@@ -5209,6 +5209,7 @@
   "settings.dependencies.localModels.ocr.name": "Lokální model OCR",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · ~140 MB",
   "settings.dependencies.localModels.parameters.contextSize": "Počet tokenů, které může model použít pro historii chatu, váš vstup a svou odpověď.",
+  "settings.dependencies.localModels.parameters.effectiveContextNotice": "Aktivní kontext je omezen na {{effective}} tokenů (nakonfigurováno {{configured}}), aby se vešel do dostupné paměti.",
   "settings.dependencies.localModels.parameters.idleUnloadMinutes": "Po této době od posledního požadavku se model uvolní z paměti. Hodnota 0 jej ponechá načtený.",
   "settings.dependencies.localModels.parameters.maxInputTokens": "Odmítne delší vstupy včetně historie chatu a definic nástrojů. Hodnota 0 znamená bez dalšího omezení.",
   "settings.dependencies.localModels.parameters.maxOutputTokens": "Omezí počet tokenů v odpovědi včetně uvažování. Hodnota 0 znamená bez dalšího omezení.",

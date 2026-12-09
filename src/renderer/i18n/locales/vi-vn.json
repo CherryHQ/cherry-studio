@@ -5205,6 +5205,7 @@
   "settings.dependencies.localModels.ocr.name": "OCR cục bộ",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · ~140 MB",
   "settings.dependencies.localModels.parameters.contextSize": "Tổng số token dành cho lịch sử trò chuyện, tin nhắn và câu trả lời.",
+  "settings.dependencies.localModels.parameters.effectiveContextNotice": "Ngữ cảnh hoạt động được giới hạn ở {{effective}} token (đã cấu hình {{configured}}) để phù hợp với bộ nhớ khả dụng.",
   "settings.dependencies.localModels.parameters.idleUnloadMinutes": "Sau khi yêu cầu cuối cùng kết thúc, mô hình được giải phóng khỏi bộ nhớ khi hết thời gian này. Đặt 0 để giữ mô hình trong bộ nhớ.",
   "settings.dependencies.localModels.parameters.maxInputTokens": "Giới hạn token đầu vào, gồm lịch sử và mô tả công cụ. 0 là không giới hạn thêm.",
   "settings.dependencies.localModels.parameters.maxOutputTokens": "Giới hạn token mỗi câu trả lời, gồm cả suy luận. 0 là không giới hạn thêm.",
