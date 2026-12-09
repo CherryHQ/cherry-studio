@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react'
+import i18n from 'i18next'
 import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import CitationTooltip from '../CitationTooltip'
 
@@ -33,6 +34,17 @@ const uiMocks = vi.hoisted(() => ({
 vi.mock('@cherrystudio/ui', () => uiMocks)
 
 describe('CitationTooltip', () => {
+  let originalLanguage: string
+
+  beforeAll(async () => {
+    originalLanguage = i18n.language
+    await i18n.changeLanguage('en-US')
+  })
+
+  afterAll(async () => {
+    await i18n.changeLanguage(originalLanguage)
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
   })
