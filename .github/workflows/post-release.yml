@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
   pull-requests: write
 
 concurrency:
@@ -67,11 +68,23 @@ jobs:
           fetch-depth: 0
           ref: main
 
+      - name: Install Node.js
+        if: steps.release-ref.outputs.eligible == 'true' && steps.existing-pr.outputs.exists == 'false'
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: ".node-version"
+
+      - name: Install pnpm
+        if: steps.release-ref.outputs.eligible == 'true' && steps.existing-pr.outputs.exists == 'false'
+        uses: pnpm/action-setup@v5
+
       - name: Prepare published metadata changes
         id: metadata
         if: steps.release-ref.outputs.eligible == 'true' && steps.existing-pr.outputs.exists == 'false'
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.TOKEN_GITHUB_WRITE }}
+          REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
           git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
@@ -85,21 +98,32 @@ jobs:
           done
 
           echo "main-sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          METADATA_BASE="$(git merge-base HEAD "$TAG")"
-          PATCH_FILE="$RUNNER_TEMP/release-metadata.patch"
-          git diff --binary --full-index "$METADATA_BASE" "$TAG" -- "${FILES[@]}" > "$PATCH_FILE"
+          git show "$TAG:electron-builder.yml" > "$RUNNER_TEMP/published-electron-builder.yml"
+          RELEASE_PAGES="$(gh api --paginate --slurp "repos/$REPO/releases?per_page=100")"
+          IS_LATEST_PUBLISHED="$(TAG="$TAG" node -e '
+            const fs = require("node:fs")
+            const semver = require("semver")
+            const tag = process.env.TAG
+            const target = tag.slice(1)
+            const pages = JSON.parse(fs.readFileSync(0, "utf8")).flat()
+            const versions = pages
+              .filter((r) => r && r.draft === false && /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(r.tag_name || ""))
+              .map((r) => r.tag_name.slice(1))
+            const isLatest = versions.every((v) => !semver.gt(v, target))
+            process.stdout.write(isLatest ? "true" : "false")
+          ' <<< "$RELEASE_PAGES")"
 
-          if [ ! -s "$PATCH_FILE" ]; then
-            echo "No release metadata changes need to be synchronized"
-            echo "has-changes=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/release/sync-post-release-metadata.js \
+            --published-version "${TAG#v}" \
+            --published-builder "$RUNNER_TEMP/published-electron-builder.yml" \
+            --is-latest "$IS_LATEST_PUBLISHED"
+
+          if ! git diff --quiet -- package.json; then
+            pnpm build:builtin-knowledge
           fi
 
-          if ! git apply --3way --index "$PATCH_FILE" || [ -n "$(git diff --name-only --diff-filter=U)" ]; then
-            git reset --hard HEAD
-            echo "Published metadata conflicts with changes made on main after the release branch was created" >&2
-            exit 1
-          fi
+          git add -- "${FILES[@]}"
 
           if git diff --cached --quiet; then
             echo "No release metadata changes need to be synchronized"
@@ -267,3 +291,19 @@ jobs:
             --head "$SYNC_BRANCH" \
             --title "chore(release): sync $TAG metadata" \
             --body "$BODY"
+
+      - name: Close published release milestone
+        if: steps.release-ref.outputs.eligible == 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TOKEN_GITHUB_WRITE }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          MILESTONE_NUMBER="$(gh api --paginate --slurp "repos/$REPO/milestones?state=open&per_page=100" \
+            --jq --arg tag "$TAG" '[.[][] | select(.title == $tag)][0].number // empty')"
+          if [ -n "$MILESTONE_NUMBER" ]; then
+            gh api --method PATCH "repos/$REPO/milestones/$MILESTONE_NUMBER" -f state=closed >/dev/null
+            echo "Closed milestone $TAG (#$MILESTONE_NUMBER)"
+          fi

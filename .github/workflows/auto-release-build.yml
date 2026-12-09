@@ -34,15 +34,33 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           export LC_ALL=C
-          TAG="${BRANCH#release/}"
-          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-            echo "Ignoring invalid release branch $BRANCH"
+          LINE="${BRANCH#release/}"
+          if [[ ! "$LINE" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Ignoring invalid or legacy release branch $BRANCH"
             exit 0
           fi
 
           BRANCH_SHA="$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')"
           if [ "$BRANCH_SHA" != "$CI_SHA" ]; then
             echo "Ignoring stale CI result for $CI_SHA; $BRANCH now points to $BRANCH_SHA"
+            exit 0
+          fi
+
+          PACKAGE_VERSION="$(gh api "repos/$REPO/contents/package.json?ref=$CI_SHA" --jq '.content' | base64 -d | jq -r '.version')"
+          TAG="v$PACKAGE_VERSION"
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "Ignoring invalid package version $PACKAGE_VERSION at $CI_SHA" >&2
+            exit 1
+          fi
+          if [ "v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}" != "$LINE" ]; then
+            echo "Package version $PACKAGE_VERSION does not belong to release line $BRANCH" >&2
+            exit 1
+          fi
+
+          IS_PUBLISHED="$(gh api --paginate --slurp "repos/$REPO/releases?per_page=100" --jq \
+            --arg tag "$TAG" '[.[][] | select(.draft == false and .tag_name == $tag)] | length > 0')"
+          if [ "$IS_PUBLISHED" = "true" ]; then
+            echo "Release $TAG is already published; $BRANCH is in Accumulating state, skipping build dispatch"
             exit 0
           fi
 
@@ -64,5 +82,6 @@ jobs:
           gh workflow run release.yml --repo "$REPO" --ref main \
             -f platform=all \
             -f tag="$TAG" \
+            -f branch="$BRANCH" \
             -f expected_sha="$CI_SHA"
-          echo "Dispatched all-platform release build for $BRANCH at $CI_SHA"
+          echo "Dispatched all-platform release build for $BRANCH ($TAG) at $CI_SHA"

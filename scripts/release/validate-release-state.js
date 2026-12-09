@@ -73,6 +73,7 @@ function validatePublishState({
   expectedBuildTitle,
   jobResults,
   openReleasePullRequests,
+  pendingBackports = '',
   pendingHotfixes,
   release,
   tag,
@@ -93,6 +94,9 @@ function validatePublishState({
   }
   if (pendingHotfixes.trim()) {
     throw new Error(`Merged hotfix pull requests are still waiting for this release:\n${pendingHotfixes}`)
+  }
+  if (pendingBackports.trim()) {
+    throw new Error(`Merged milestone pull requests are still waiting for this release:\n${pendingBackports}`)
   }
   if (
     !buildRun ||
@@ -176,6 +180,7 @@ function main() {
       expectedBuildTitle: requiredEnvironment('EXPECTED_BUILD_TITLE'),
       jobResults: parseOptionalJson(process.env.RELEASE_JOB_RESULTS, 'RELEASE_JOB_RESULTS'),
       openReleasePullRequests: process.env.OPEN_RELEASE_PULL_REQUESTS || '',
+      pendingBackports: process.env.PENDING_BACKPORTS || '',
       pendingHotfixes: process.env.PENDING_HOTFIXES || '',
       release,
       tag,

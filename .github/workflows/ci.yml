@@ -419,6 +419,58 @@ jobs:
           VALIDATION_JOBS: ${{ toJSON(needs) }}
         run: node scripts/validation/verify.mjs renderer
 
+  release-guardrails:
+    name: Release branch guardrails
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.base.ref, 'release/v')
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out release branch merge head
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+
+      - name: Evaluate deterministic release guardrails
+        shell: bash
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LABELS_JSON: ${{ toJSON(github.event.pull_request.labels) }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          REPO: ${{ github.repository }}
+        run: |
+          git fetch origin "refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "$HEAD_SHA" --tags
+          OVERRIDE_LABELS="$(jq -r '[.[].name | select(startswith("backport"))] | join(",")' <<< "$LABELS_JSON")"
+
+          PKG_VERSION="$(git show "origin/$BASE_REF:package.json" | jq -r '.version')"
+          RELEASE_STATE="$(gh api --paginate --slurp "repos/$REPO/releases?per_page=100" --jq --arg tag "v$PKG_VERSION" \
+            'if ([.[][] | select(.draft == false and .tag_name == $tag)] | length) > 0 then "accumulating" else "releasing" end')"
+
+          SOURCE_PR="$(printf '%s\n' "$PR_BODY" | sed -n 's/^<!-- release-backport-source-pr: \([1-9][0-9]*\) -->$/\1/p' | head -n 1)"
+          SOURCE_ARGS=()
+          if [ -n "$SOURCE_PR" ]; then
+            SOURCE_FILES="$(gh pr view "$SOURCE_PR" --repo "$REPO" --json files --jq '[.files[].path]')"
+            SOURCE_ARGS=(--source-files "$SOURCE_FILES")
+          fi
+
+          node scripts/release/check-backport-guardrails.js \
+            --mode git \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            --state "$RELEASE_STATE" \
+            --override-labels "$OVERRIDE_LABELS" \
+            "${SOURCE_ARGS[@]}"
+
   release-failure-summary:
     name: Release CI failure summary
     runs-on: ubuntu-latest

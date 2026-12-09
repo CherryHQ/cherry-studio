@@ -28,6 +28,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
+      baseline-tag: ${{ steps.release-version.outputs.baseline-tag }}
+      route: ${{ steps.release-version.outputs.route }}
+      source-branch: ${{ steps.release-version.outputs.source-branch }}
+      source-sha: ${{ steps.release-version.outputs.source-sha }}
+      target-branch: ${{ steps.release-version.outputs.target-branch }}
       version: ${{ steps.release-version.outputs.version }}
     steps:
       - name: Check out Git repository
@@ -55,6 +60,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           git fetch origin --tags
+          git fetch origin 'refs/heads/release/v*:refs/remotes/origin/release/v*' 2>/dev/null || true
 
           CURRENT_VERSION="$(node -p "require('./package.json').version")"
           if ! node -e "const semver = require('semver'); process.exit(semver.valid(process.argv[1]) ? 0 : 1)" "$CURRENT_VERSION"; then
@@ -77,88 +83,196 @@ jobs:
           fi
 
           BASELINE_TAG="$(jq -r '.tag_name' <<< "$LATEST_PUBLISHED")"
-          if ! node -e "const semver = require('semver'); process.exit(semver.gte(process.argv[1], process.argv[2]) ? 0 : 1)" "$CURRENT_VERSION" "${BASELINE_TAG#v}"; then
-            echo "main records v$CURRENT_VERSION, but the latest published release is $BASELINE_TAG" >&2
-            echo "Merge the latest Post Release metadata pull request before preparing another release" >&2
-            exit 1
-          fi
           if ! git rev-parse --verify "refs/tags/$BASELINE_TAG" >/dev/null; then
             echo "Published baseline tag $BASELINE_TAG is missing from git" >&2
             exit 1
           fi
 
-          COLLECTION_BASE="$BASELINE_TAG"
-          if ! git merge-base --is-ancestor "$BASELINE_TAG" HEAD; then
-            MARKER="release-metadata-boundary: $BASELINE_TAG"
-            LEGACY_SUBJECT="chore(release): sync $BASELINE_TAG metadata"
-            BOUNDARY_SHA=""
-            while IFS= read -r COMMIT_SHA; do
-              if git show -s --format=%B "$COMMIT_SHA" | grep -Fqx "$MARKER"; then
-                BOUNDARY_SHA="$COMMIT_SHA"
-                break
-              fi
-              SUBJECT="$(git show -s --format=%s "$COMMIT_SHA")"
-              LEGACY_PREFIX="$LEGACY_SUBJECT (#"
-              LEGACY_PR_NUMBER="${SUBJECT#"$LEGACY_PREFIX"}"
-              LEGACY_PR_NUMBER="${LEGACY_PR_NUMBER%)}"
-              if [ "$SUBJECT" = "$LEGACY_SUBJECT" ] || \
-                 { [[ "$SUBJECT" == "$LEGACY_PREFIX"*")" ]] && [[ "$LEGACY_PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; }; then
-                BOUNDARY_SHA="$COMMIT_SHA"
-                break
-              fi
-            done < <(git log --format=%H HEAD)
-            if [ -z "$BOUNDARY_SHA" ]; then
-              echo "$BASELINE_TAG is not an ancestor of main and its metadata boundary is missing" >&2
+          ACTIVE_LINE_JSON="$(RELEASE_PAGES="$RELEASE_PAGES" node -e '(() => {
+            const { execFileSync } = require("node:child_process")
+            const semver = require("semver")
+            const refsRaw = execFileSync("git", ["for-each-ref", "--format=%(refname:strip=3)\t%(objectname)", "refs/remotes/origin/release/v*"], { encoding: "utf8" })
+            const linePattern = /^release\/v(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+            const tagPattern = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
+            const pages = JSON.parse(process.env.RELEASE_PAGES).flat()
+            const publishedTags = pages.filter((r) => r && r.draft === false && tagPattern.test(r.tag_name || "")).map((r) => r.tag_name)
+            const candidates = refsRaw
+              .split("\n")
+              .filter(Boolean)
+              .map((line) => {
+                const [branch, head] = line.split("\t")
+                const m = linePattern.exec(branch)
+                return m ? { branch, head, major: Number(m[1]), minor: Number(m[2]), line: `v${m[1]}.${m[2]}` } : null
+              })
+              .filter(Boolean)
+              .sort((a, b) => (b.major - a.major) || (b.minor - a.minor))
+            let highestPub = null
+            for (const tag of publishedTags) {
+              const p = semver.parse(tag.slice(1))
+              if (p && (!highestPub || p.major > highestPub.major || (p.major === highestPub.major && p.minor > highestPub.minor))) {
+                highestPub = { major: p.major, minor: p.minor }
+              }
+            }
+            const active = candidates[0] || null
+            if (!active || (highestPub && (active.major < highestPub.major || (active.major === highestPub.major && active.minor < highestPub.minor)))) {
+              process.stdout.write("")
+              return
+            }
+            const pkg = JSON.parse(execFileSync("git", ["show", `${active.head}:package.json`], { encoding: "utf8" }))
+            process.stdout.write(JSON.stringify({ ...active, packageVersion: pkg.version }))
+          })()')"
+
+          if [ -z "$ACTIVE_LINE_JSON" ]; then
+            if ! node -e "const semver = require('semver'); process.exit(semver.gte(process.argv[1], process.argv[2]) ? 0 : 1)" "$CURRENT_VERSION" "${BASELINE_TAG#v}"; then
+              echo "main records v$CURRENT_VERSION, but the latest published release is $BASELINE_TAG" >&2
+              echo "Merge the latest Post Release metadata pull request before preparing another release" >&2
               exit 1
             fi
-            COLLECTION_BASE="$BOUNDARY_SHA"
+          fi
+
+          COLLECTION_BASE="$BASELINE_TAG"
+          if ! git merge-base --is-ancestor "$BASELINE_TAG" HEAD; then
+            if [ -n "$ACTIVE_LINE_JSON" ]; then
+              ACTIVE_LINE_BRANCH="$(jq -r '.branch' <<< "$ACTIVE_LINE_JSON")"
+              if git merge-base --is-ancestor "$BASELINE_TAG" "refs/remotes/origin/$ACTIVE_LINE_BRANCH" 2>/dev/null; then
+                COLLECTION_BASE="$(git merge-base HEAD "$BASELINE_TAG")"
+              fi
+            fi
+
+            if [ "$COLLECTION_BASE" = "$BASELINE_TAG" ]; then
+              MARKER="release-metadata-boundary: $BASELINE_TAG"
+              LEGACY_SUBJECT="chore(release): sync $BASELINE_TAG metadata"
+              BOUNDARY_SHA=""
+              while IFS= read -r COMMIT_SHA; do
+                if git show -s --format=%B "$COMMIT_SHA" | grep -Fqx "$MARKER"; then
+                  BOUNDARY_SHA="$COMMIT_SHA"
+                  break
+                fi
+                SUBJECT="$(git show -s --format=%s "$COMMIT_SHA")"
+                LEGACY_PREFIX="$LEGACY_SUBJECT (#"
+                LEGACY_PR_NUMBER="${SUBJECT#"$LEGACY_PREFIX"}"
+                LEGACY_PR_NUMBER="${LEGACY_PR_NUMBER%)}"
+                if [ "$SUBJECT" = "$LEGACY_SUBJECT" ] || \
+                   { [[ "$SUBJECT" == "$LEGACY_PREFIX"*")" ]] && [[ "$LEGACY_PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; }; then
+                  BOUNDARY_SHA="$COMMIT_SHA"
+                  break
+                fi
+              done < <(git log --format=%H HEAD)
+              if [ -z "$BOUNDARY_SHA" ]; then
+                echo "$BASELINE_TAG is not an ancestor of main and its metadata boundary is missing" >&2
+                exit 1
+              fi
+              COLLECTION_BASE="$BOUNDARY_SHA"
+            fi
           fi
 
           {
             echo "version=$CURRENT_VERSION"
             echo "tag=$BASELINE_TAG"
             echo "collection-base=$COLLECTION_BASE"
+            if [ -n "$ACTIVE_LINE_JSON" ]; then
+              echo "active-line-json=$ACTIVE_LINE_JSON"
+            fi
           } >> "$GITHUB_OUTPUT"
 
       - name: Resolve requested version
         id: release-version
         shell: bash
         env:
+          ACTIVE_LINE_JSON: ${{ steps.release-baseline.outputs.active-line-json }}
           CURRENT_VERSION: ${{ steps.release-baseline.outputs.version }}
+          DEFAULT_BASELINE_TAG: ${{ steps.release-baseline.outputs.tag }}
+          DEFAULT_COLLECTION_BASE: ${{ steps.release-baseline.outputs.collection-base }}
+          GH_TOKEN: ${{ github.token }}
+          MAIN_HEAD: ${{ github.sha }}
+          REPO: ${{ github.repository }}
           REQUESTED_VERSION: ${{ github.event.inputs.version }}
         run: |
-          TARGET_VERSION="$(node <<'NODE'
-          const semver = require('semver')
-          const currentVersion = process.env.CURRENT_VERSION
-          const requestedVersion = process.env.REQUESTED_VERSION.trim()
-          const exactVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
+          if [ -n "$ACTIVE_LINE_JSON" ] && [ -f "scripts/release/release-line.js" ]; then
+            RELEASE_PAGES="$(gh api --paginate --slurp "repos/$REPO/releases?per_page=100")"
+            RESOLVED="$(RELEASE_PAGES="$RELEASE_PAGES" node -e '
+              const { execFileSync } = require("node:child_process")
+              const { resolvePreparationRoute } = require("./scripts/release/release-line")
+              const active = JSON.parse(process.env.ACTIVE_LINE_JSON)
+              const releases = JSON.parse(process.env.RELEASE_PAGES).flat()
+              const result = resolvePreparationRoute({
+                requestedVersion: process.env.REQUESTED_VERSION,
+                currentMainVersion: process.env.CURRENT_VERSION,
+                activeLine: active,
+                activeLinePackageVersion: active.packageVersion,
+                publishedReleases: releases
+              })
+              process.stdout.write(JSON.stringify({ ...result, activeHead: active.head }))
+            ')"
+            ROUTE="$(jq -r '.route' <<< "$RESOLVED")"
+            TARGET_VERSION="$(jq -r '.targetVersion' <<< "$RESOLVED")"
+            TARGET_BRANCH="$(jq -r '.targetBranch' <<< "$RESOLVED")"
+            BASELINE_TAG="$(jq -r '.baselineTag' <<< "$RESOLVED")"
+            PREVIOUS_LINE="$(jq -r '.previousLine' <<< "$RESOLVED")"
+            SOURCE_BRANCH="$(jq -r '.sourceBranch' <<< "$RESOLVED")"
+            if [ "$ROUTE" = "advance-line" ]; then
+              SOURCE_SHA="$(jq -r '.activeHead' <<< "$RESOLVED")"
+              COLLECTION_BASE="$BASELINE_TAG"
+              NON_META_CHANGES="$(git diff --name-only "$BASELINE_TAG" "$SOURCE_SHA" -- \
+                . ':!package.json' ':!electron-builder.yml' ':!resources/cherry-studio/release-history.json' ':!resources/builtin-agents/cherry-assistant/product-manifest.json')"
+              if [ -z "$NON_META_CHANGES" ]; then
+                echo "No code changes exist on $SOURCE_BRANCH since $BASELINE_TAG; aborting empty patch preparation" >&2
+                exit 1
+              fi
+              git checkout --detach "$SOURCE_SHA"
+            else
+              SOURCE_SHA="$MAIN_HEAD"
+              COLLECTION_BASE="$DEFAULT_COLLECTION_BASE"
+            fi
+          else
+            TARGET_VERSION="$(node -e '
+              const semver = require("semver")
+              const currentVersion = process.env.CURRENT_VERSION
+              const requestedVersion = process.env.REQUESTED_VERSION.trim()
+              const exactVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
 
-          let targetVersion
-          if (['patch', 'minor', 'major'].includes(requestedVersion)) {
-            targetVersion = semver.inc(currentVersion, requestedVersion)
-          } else if (exactVersionPattern.test(requestedVersion) && semver.valid(requestedVersion)) {
-            targetVersion = requestedVersion
-          }
+              let targetVersion
+              if (["patch", "minor", "major"].includes(requestedVersion)) {
+                targetVersion = semver.inc(currentVersion, requestedVersion)
+              } else if (exactVersionPattern.test(requestedVersion) && semver.valid(requestedVersion)) {
+                targetVersion = requestedVersion
+              }
 
-          if (!targetVersion) {
-            throw new Error(`Invalid release version intent: ${requestedVersion}`)
-          }
-          if (!semver.gt(targetVersion, currentVersion)) {
-            throw new Error(`Release version ${targetVersion} must be greater than ${currentVersion}`)
-          }
-          process.stdout.write(targetVersion)
-          NODE
-          )"
+              if (!targetVersion) {
+                throw new Error(`Invalid release version intent: ${requestedVersion}`)
+              }
+              if (!semver.gt(targetVersion, currentVersion)) {
+                throw new Error(`Release version ${targetVersion} must be greater than ${currentVersion}`)
+              }
+              process.stdout.write(targetVersion)
+            ')"
+            ROUTE="cut-minor"
+            BASELINE_TAG="$DEFAULT_BASELINE_TAG"
+            COLLECTION_BASE="$DEFAULT_COLLECTION_BASE"
+            SOURCE_BRANCH="main"
+            SOURCE_SHA="$MAIN_HEAD"
+            TARGET_BRANCH="$(node -e 'const s = require("semver").parse(process.argv[1]); process.stdout.write(`release/v${s.major}.${s.minor}`)' "$TARGET_VERSION")"
+            PREVIOUS_LINE="$(node -e 'const s = process.argv[1] ? require("semver").parse(process.argv[1].replace(/^v/, "")) : null; if (s) process.stdout.write(`v${s.major}.${s.minor}`)' "$BASELINE_TAG")"
+          fi
 
-          echo "version=$TARGET_VERSION" >> "$GITHUB_OUTPUT"
-          echo "Resolved ${{ github.event.inputs.version }} to $TARGET_VERSION"
+          {
+            echo "version=$TARGET_VERSION"
+            echo "route=$ROUTE"
+            echo "target-branch=$TARGET_BRANCH"
+            echo "baseline-tag=$BASELINE_TAG"
+            echo "collection-base=$COLLECTION_BASE"
+            echo "previous-line=$PREVIOUS_LINE"
+            echo "source-branch=$SOURCE_BRANCH"
+            echo "source-sha=$SOURCE_SHA"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved ${{ github.event.inputs.version }} to $TARGET_VERSION (route=$ROUTE, target=$TARGET_BRANCH, source=$SOURCE_BRANCH @ $SOURCE_SHA)"
 
       - name: Prepare Release via Claude
         uses: anthropics/claude-code-action@v1.0.66
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}
-          claude_args: '--model ${{ vars.ANTHROPIC_MODEL }} --allowed-tools "Bash(git:*),Bash(gh release list:*),Bash(node:*),Bash(cat:*),Bash(pnpm build:builtin-knowledge),Edit,Read,Write,Glob,Grep"'
+          claude_args: '--model ${{ vars.ANTHROPIC_MODEL }} --allowed-tools "Bash(git:*),Bash(gh release list:*),Bash(gh pr list:*),Bash(node:*),Bash(cat:*),Bash(pnpm build:builtin-knowledge),Edit,Read,Write,Glob,Grep"'
           prompt: |
             Run the prepare-release skill with exact version argument: ${{ steps.release-version.outputs.version }}
 
@@ -166,15 +280,16 @@ jobs:
 
             Since this is running in CI (non-interactive), skip all interactive confirmation steps.
 
-            The workflow froze the selected dispatch SHA and owns Step 1 item 1. Do not fetch or compare origin/main. It also completed the tag and published-release checks. Do not repeat those checks, push, or mutate any remote Git state. Local Git operations are temporary because the next step restores the frozen SHA.
+            The workflow resolved route=${{ steps.release-version.outputs.route }}, source-branch=${{ steps.release-version.outputs.source-branch }}, target-branch=${{ steps.release-version.outputs.target-branch }}, and checked out frozen source SHA ${{ steps.release-version.outputs.source-sha }}. Do not fetch, push, or mutate any remote Git state. Local Git operations are temporary because the next step restores the frozen source SHA.
 
-            Use the verified published baseline tag ${{ steps.release-baseline.outputs.tag }} and collect release-note commits from ${{ steps.release-baseline.outputs.collection-base }}..HEAD. The package version may be ahead after a release withdrawal; do not use it as the release-note baseline.
+            Use the verified published baseline tag ${{ steps.release-version.outputs.baseline-tag }} and collect release-note commits from ${{ steps.release-version.outputs.collection-base }}..${{ steps.release-version.outputs.source-sha }}.
+            For route=cut-minor, exclude PRs already carrying label `backported/${{ steps.release-version.outputs.previous-line }}` because those fixes already shipped on the previous minor line.
 
-            Generate notes from the final user-visible differences between ${{ steps.release-baseline.outputs.tag }} and the frozen release SHA ${{ github.sha }}, not one entry per commit. Follow the skill's net-change reconciliation before writing: inspect `git diff --name-status ${{ steps.release-baseline.outputs.tag }} ${{ github.sha }}`, then the relevant patches and final code. Use this two-endpoint comparison even when the tag is not an ancestor; the collection base is only a commit-discovery boundary, not the published product state.
+            Generate notes from the final user-visible differences between ${{ steps.release-version.outputs.baseline-tag }} and the frozen source SHA ${{ steps.release-version.outputs.source-sha }}, not one entry per commit. Follow the skill's net-change reconciliation before writing: inspect `git diff --name-status ${{ steps.release-version.outputs.baseline-tag }} ${{ steps.release-version.outputs.source-sha }}`, then the relevant patches and final code.
 
             Reconcile related commits, including changes labeled NONE or otherwise excluded from standalone notes. Detect semantic cancellations and replacements from code, not just Revert titles. Omit changes introduced and fully undone within this cycle; describe only the surviving outcome of partial reversals, replacements, or reintroductions. If a change removes or reverses behavior present in the published baseline, describe that user-visible removal or restoration. Verify every English and Chinese item against the same surviving outcome; do not copy unsupported claims from commit titles or release-note blocks.
 
-            Stop after updating package.json and electron-builder.yml. Do not edit release-history.json or the generated product manifest. The next workflow steps derive the release history from your electron-builder.yml notes, validate the contents, generate the manifest, and own release branch creation and the signed commit.
+            Stop after updating package.json and electron-builder.yml. Do not edit release-history.json or the generated product manifest. The next workflow steps derive the release history from your electron-builder.yml notes, validate the contents, generate the manifest, and own release branch creation/advancement and the signed commit.
             You may create temporary helper files if needed; the workflow discards every change except those two release metadata files.
         env:
           ANTHROPIC_BASE_URL: ${{ vars.ANTHROPIC_BASE_URL }}
@@ -182,7 +297,7 @@ jobs:
       - name: Retain prepared release metadata
         shell: bash
         env:
-          RELEASE_HEAD: ${{ github.sha }}
+          RELEASE_HEAD: ${{ steps.release-version.outputs.source-sha }}
         run: |
           RELEASE_PATCH="$RUNNER_TEMP/prepared-release.patch"
           git diff --binary --full-index "$RELEASE_HEAD" -- \
@@ -228,19 +343,19 @@ jobs:
           retention-days: 1
 
   publish:
-    name: Create release branch
+    name: Create or advance release branch
     needs: prepare
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - name: Check out exact main commit
+      - name: Check out frozen source commit
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ github.sha }}
+          ref: ${{ needs.prepare.outputs.source-sha }}
 
       - name: Install Node.js
         uses: actions/setup-node@v7
@@ -264,6 +379,7 @@ jobs:
         shell: bash
         env:
           REQUESTED_VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_BRANCH: ${{ needs.prepare.outputs.target-branch }}
         run: |
           node <<'NODE'
           const fs = require('node:fs')
@@ -311,10 +427,8 @@ jobs:
           fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'prepare-release-files.json'), JSON.stringify(additions))
           NODE
 
-          RELEASE_VERSION="$REQUESTED_VERSION"
-          RELEASE_BRANCH="release/v$RELEASE_VERSION"
-          echo "branch=$RELEASE_BRANCH" >> "$GITHUB_OUTPUT"
-          echo "version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "branch=$TARGET_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "version=$REQUESTED_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Resolve release publisher identity
         id: publisher
@@ -331,7 +445,7 @@ jobs:
         shell: bash
         env:
           RELEASE_BRANCH: ${{ steps.release-files.outputs.branch }}
-          RELEASE_HEAD: ${{ github.sha }}
+          RELEASE_HEAD: ${{ needs.prepare.outputs.source-sha }}
           RELEASE_VERSION: ${{ steps.release-files.outputs.version }}
           REPO: ${{ github.repository }}
           SIGNOFF_EMAIL: ${{ steps.publisher.outputs.email }}
@@ -374,32 +488,45 @@ jobs:
           GH_TOKEN: ${{ secrets.TOKEN_GITHUB_WRITE }}
           REPO: ${{ github.repository }}
           RELEASE_BRANCH: ${{ steps.release-commit.outputs.branch }}
-          RELEASE_HEAD: ${{ github.sha }}
+          RELEASE_HEAD: ${{ needs.prepare.outputs.source-sha }}
+          RELEASE_VERSION: ${{ steps.release-files.outputs.version }}
+          ROUTE: ${{ needs.prepare.outputs.route }}
           SIGNOFF_EMAIL: ${{ steps.publisher.outputs.email }}
           SIGNOFF_NAME: ${{ steps.publisher.outputs.name }}
         run: |
-          TARGET_TAG="${RELEASE_BRANCH#release/}"
+          TARGET_TAG="v$RELEASE_VERSION"
           gh api --paginate --slurp "repos/$REPO/releases?per_page=100" | \
             TAG="$TARGET_TAG" node scripts/release/validate-release-state.js prepare
 
-          if gh api "repos/$REPO/git/ref/heads/$RELEASE_BRANCH" >/dev/null 2>&1; then
-            echo "Release branch $RELEASE_BRANCH already exists" >&2
-            exit 1
+          CREATED_BRANCH="false"
+          if [ "$ROUTE" = "cut-minor" ]; then
+            if gh api "repos/$REPO/git/ref/heads/$RELEASE_BRANCH" >/dev/null 2>&1; then
+              echo "Release branch $RELEASE_BRANCH already exists" >&2
+              exit 1
+            fi
+            gh api --method POST "repos/$REPO/git/refs" \
+              -f ref="refs/heads/$RELEASE_BRANCH" \
+              -f sha="$RELEASE_HEAD" >/dev/null
+            CREATED_BRANCH="true"
+          else
+            LIVE_HEAD="$(gh api "repos/$REPO/git/ref/heads/$RELEASE_BRANCH" --jq '.object.sha')"
+            if [ "$LIVE_HEAD" != "$RELEASE_HEAD" ]; then
+              echo "Active release branch $RELEASE_BRANCH moved from $RELEASE_HEAD to $LIVE_HEAD" >&2
+              exit 1
+            fi
           fi
-
-          gh api --method POST "repos/$REPO/git/refs" \
-            -f ref="refs/heads/$RELEASE_BRANCH" \
-            -f sha="$RELEASE_HEAD" >/dev/null
 
           COMMIT_SHA=""
           cleanup_release_branch() {
             STATUS=$?
             trap - EXIT
-            CURRENT_SHA="$(gh api "repos/$REPO/git/ref/heads/$RELEASE_BRANCH" --jq '.object.sha' 2>/dev/null || true)"
-            if [ "$CURRENT_SHA" = "$RELEASE_HEAD" ] || { [ -n "$COMMIT_SHA" ] && [ "$CURRENT_SHA" = "$COMMIT_SHA" ]; }; then
-              gh api --method DELETE "repos/$REPO/git/refs/heads/$RELEASE_BRANCH" >/dev/null || true
-            else
-              echo "Refusing to clean up $RELEASE_BRANCH because it moved unexpectedly" >&2
+            if [ "$CREATED_BRANCH" = "true" ]; then
+              CURRENT_SHA="$(gh api "repos/$REPO/git/ref/heads/$RELEASE_BRANCH" --jq '.object.sha' 2>/dev/null || true)"
+              if [ "$CURRENT_SHA" = "$RELEASE_HEAD" ] || { [ -n "$COMMIT_SHA" ] && [ "$CURRENT_SHA" = "$COMMIT_SHA" ]; }; then
+                gh api --method DELETE "repos/$REPO/git/refs/heads/$RELEASE_BRANCH" >/dev/null || true
+              else
+                echo "Refusing to clean up $RELEASE_BRANCH because it moved unexpectedly" >&2
+              fi
             fi
             exit "$STATUS"
           }
@@ -422,4 +549,4 @@ jobs:
           fi
 
           trap - EXIT
-          echo "Created $RELEASE_BRANCH at $COMMIT_URL"
+          echo "Prepared $TARGET_TAG on $RELEASE_BRANCH at $COMMIT_URL"

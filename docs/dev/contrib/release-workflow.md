@@ -15,6 +15,12 @@ sources:
   - .github/workflows/backport-release-fixes.yml
   - .github/workflows/post-release.yml
   - .github/workflows/ci.yml
+  - .github/workflows/pr-title-lint.yml
+  - commitlint.config.mjs
+  - scripts/release/release-line.js
+  - scripts/release/sync-post-release-metadata.js
+  - scripts/release/check-backport-guardrails.js
+  - scripts/release/validate-backport-audit.js
   - .agents/skills/prepare-release/SKILL.md
   - scripts/release/js-bundle.js
   - scripts/release/js-bundle-cache.js
@@ -32,15 +38,16 @@ The release branch is the source of every installer and release asset. `main` re
 
 | Stage | Source | Workflow | Result |
 | --- | --- | --- | --- |
+| Title lint | Any pull request | **PR Title Lint** | Validates PR titles with `@commitlint/cli` (`commitlint.config.mjs`) |
 | Preview | Any same-repository branch | **Preview Release** | Uploads Actions artifacts for internal testing |
-| Prepare | `main` | **Pre Release** | Creates `release/v<version>` with a signed release metadata commit |
-| Validate | `release/v<version>` | **CI** | Validates the exact release branch commit |
-| Dispatch | Successful release-branch **CI** | **Auto Release Build** | Starts one exact-head all-platform build |
-| Build | `release/v<version>` | **Release** | Creates or moves the draft tag, uploads artifacts, and composes the release body |
-| Hotfix | Merged `main` pull request | **Backport Release Hotfixes** | Opens a backport pull request against the active release branch |
-| Approve and publish | Successful exact-head all-platform build | **Release** | Waits for the `release` Environment approval, revalidates, and publishes the draft |
+| Prepare | `main` or active `release/v<X>.<Y>` | **Pre Release** | Cuts a new `release/v<X>.<Y>` line (minor/major) or advances the active line (patch/RC-to-GA) |
+| Validate | `release/v<X>.<Y>` | **CI** | Runs tests and deterministic `release-guardrails` on PRs and pushes |
+| Dispatch | Successful `release/v<X>.<Y>` push **CI** | **Auto Release Build** | Skips in `Accumulating` state; dispatches one exact-head build in `Releasing` state |
+| Build | `release/v<X>.<Y>` | **Release** | Creates or moves the draft tag, uploads artifacts, and composes the release body |
+| Backport | Merged `main` PR (Milestone or `hotfix:`) | **Backport Release Fixes** | Read-only Agent audits Out-of-Scope / adapts conflicts; trusted job opens the backport PR |
+| Approve and publish | Successful exact-head all-platform build | **Release** | Waits for `release` Environment approval, revalidates hotfixes and Milestone backports, and publishes |
 | Mirror packages | Published GitHub Release | **Release** | Uploads the recorded COS assets to GitCode |
-| Synchronize | Published GitHub Release | **Post Release** | Opens a metadata-only `release-sync/v<version>` pull request |
+| Synchronize | Published GitHub Release | **Post Release** | Applies structured metadata updates to `main`, opens `release-sync/v<version>`, and closes Milestone |
 | Close | `release-sync/v<version>` | **CI** | Validates the metadata pull request before it is merged into `main` |
 
 ## Internal Preview Builds
@@ -81,16 +88,16 @@ Do not create the release branch, release tag, or metadata synchronization pull 
 
 An administrator must create the `release` Environment before this flow is enabled and configure the trusted people or teams who may approve publication. GitHub enforces the Environment's current protection rules before the **Release** approval job continues. Configure that Environment's deployment branch policy to allow `main`, where the **Release** workflow and approval job run. A policy allowing only `release/v*` blocks this approval; the release branch identifies the installer source, not the deployment branch.
 
-## 1. Prepare the Release Branch
+## 1. Prepare or Advance the Release Line
 
 1. Open **Actions** → **Pre Release** → **Run workflow**.
 2. Select `main` in the branch selector.
 3. Enter one of these values for `version`:
-   - `patch`, `minor`, or `major` to bump the version currently recorded on `main`.
-   - An exact version such as `2.1.0`, `2.1.0-rc.1`, or `2.1.0-beta.1`.
+   - `patch`, `minor`, or `major`. When a two-segment active `release/v<major>.<minor>` line exists in `Accumulating` state, `patch` advances that release line directly without pulling later `main` features; `minor` and `major` cut a new `release/v<major>.<minor>` line from `main`.
+   - An exact version such as `2.3.0`, `2.3.0-rc.1`, or `2.3.1`.
 4. Run the workflow and wait for it to finish.
 
-The workflow freezes the selected `main` commit as the release source and verifies that it records the latest published version. If that published baseline is `v<baseline-version>`, its release-note collection base is that tag when it is an ancestor; otherwise it requires the latest commit whose full message contains the exact line `release-metadata-boundary: v<baseline-version>`. This marker always names the last published version already represented on `main`, not the requested target version. Only metadata sync commits created before that marker existed may use the legacy exact subject `chore(release): sync v<baseline-version> metadata`, optionally followed by GitHub's ` (#<number>)` squash suffix. The requested version must be strictly greater than that baseline. It then collects release notes, extracts only the three source metadata changes from the temporary preparation workspace, restores the frozen source SHA, validates the intended version, bilingual sections, and stable history, and regenerates the product manifest itself without a write token. A fresh job copies only those metadata files from the workflow artifact and creates `release/v<version>` from the frozen source commit through the GitHub API. A later `main` change does not alter or invalidate that release source. Neither the target branch nor a GitHub Release for the target tag may already exist, and the commit must be both Verified and DCO-signed off.
+The workflow resolves the route (`cut-minor` from frozen `main` vs `advance-line` from the active `release/v<X>.<Y>` head), collects release notes using `merge-base` + `backported/v<prev>` deduplication (for `cut-minor`) or direct tag ancestry on the release line (for `advance-line`), validates the four metadata files, and creates the GitHub-verified, DCO-signed commit on `release/v<X>.<Y>`.
 
 Release preparation may change only these files:
 
@@ -103,19 +110,19 @@ Stable releases update release history. Prereleases leave `release-history.json`
 
 After the workflow succeeds, verify:
 
-- The expected `release/v<version>` branch exists.
-- `package.json` contains the same version as the branch name.
+- The expected `release/v<major>.<minor>` branch exists and its `package.json` matches the prepared version.
 - The release commit shows **Verified** on GitHub and contains a `Signed-off-by` trailer.
 - The generated English and Chinese release notes are correct.
 - No release pull request against `main` was opened. The release branch stays isolated until publication.
 
-If the workflow says the release branch already exists, stop and inspect that branch and any matching draft release. Do not overwrite or delete it until you have confirmed whether it is an active or abandoned release.
-
-To explicitly abandon an unpublished release, first set `TAG=v<version>` and `BRANCH=release/$TAG`, then inspect `gh release view "$TAG" --json isDraft,tagName,url`, `git ls-remote --heads origin "refs/heads/$BRANCH"`, and `gh pr list --base "$BRANCH" --state open`. Continue only after confirming the version is unpublished and every related backport PR is closed. Delete the draft and its movable tag with `gh release delete "$TAG" --cleanup-tag --yes`, then delete the release branch with `git push origin --delete "$BRANCH"`. If only an orphan branch exists, skip the release deletion; if only an orphan draft exists, skip the branch deletion. These deletions are destructive and require an explicit maintainer decision.
+If a release line is in `Releasing` state (an unpublished `v<X>.<Y>.<Z>` version is on `release/v<X>.<Y>`), **Pre Release** refuses another patch until that version is published or abandoned. To abandon an unpublished draft release, delete the draft and movable tag (`gh release delete "$TAG" --cleanup-tag --yes`) after confirming every related backport PR is closed; for a newly cut unused `release/v<X>.<Y>` branch, also delete the branch only after explicit maintainer confirmation.
 
 ## 2. Wait for Release Branch CI
 
-Pushing `release/v<version>` automatically starts **CI**. After CI succeeds, **Auto Release Build** rechecks that the successful SHA is still the live branch head and dispatches **Release** on `main` with `all`, the release tag, and the exact release SHA. A stale CI completion is ignored, and an exact-head build is never dispatched twice.
+Pushing to `release/v<X>.<Y>` automatically starts **CI**. After CI succeeds, **Auto Release Build** inspects `package.json` at that exact live head:
+
+- **`Accumulating` state** (that version already has a published GitHub Release): **Auto Release Build** exits cleanly without dispatching a build.
+- **`Releasing` state** (that version is unpublished): **Auto Release Build** dispatches **Release** on `main` with `all`, `tag`, `branch`, and `expected_sha`. A stale CI completion is ignored, and an exact-head build is never dispatched twice.
 
 The workflow and publication scripts are pinned to the selected `main` commit; only build jobs execute release-branch code. Release metadata is read as data by the trusted control jobs. The run title and archive metadata identify the release SHA, while the Actions run `head_sha` identifies the control workflow SHA.
 
@@ -180,65 +187,28 @@ Before publishing, inspect the draft release and confirm:
 
 Keep the release as a draft while testing or while hotfixes are still expected.
 
-## 4. Include a Hotfix in the Active Draft
+## 4. Backport Fixes to the Active Release Line (Milestone + `hotfix:`)
 
-All hotfix development still starts from `main`:
+All fixes still land on `main` first:
 
-1. Create a normal fix branch from current `main`.
-2. Open a pull request targeting `main`.
-3. Use one of these exact title forms; a scope, when present, must be lowercase alphanumeric kebab-case, the colon must be followed by one space, and the description must not be empty:
-   - `hotfix: <description>`
-   - `hotfix(<kebab-case-scope>): <description>`
-4. If the fix is user-facing, provide exactly one component-tagged English line and one Chinese line in the pull request's `release-note` fence. Do not add bullet prefixes:
+1. **Routine bugfix channel (Milestone)**: Attach a Milestone belonging to the active minor line (e.g., `v2.3.1` for `release/v2.3`) to a `main` PR either before merge or retroactively after merge. Normal PR titles (`fix(...)`, `perf(...)`) are accepted with no hand-written `release-note` block required during `Accumulating` state.
+2. **Urgent fast-path (`hotfix:`)**: Use `hotfix: <description>` or `hotfix(<kebab-case-scope>): <description>` to trigger automatic backport even without a manual Milestone and enforce the pre-publication hotfix gate.
 
-   ```text
-   <!--LANG:en-->
-   [Component] English description.
-   <!--LANG:zh-CN-->
-   [组件] 中文说明。
-   <!--LANG:END-->
-   ```
+**Backport Release Fixes** runs in two isolated jobs under the `release-state` write lock:
 
-   Otherwise, keep `NONE` in the fence. Omitting the block is also accepted by automation, but preserving the PR template section is preferred. If a bilingual block is present, it must use the exact markers and contain Chinese content in the Chinese description.
+- **`prepare-backport` (`contents: read`)**: Runs deterministic `backport-patch.js` (`git apply --3way`), then invokes a bounded read-only Claude Agent to perform a semantic Out-of-Scope audit (checking diff-to-PR-description alignment with an independent verifier pass), adapt conflicts with scoped verification when `git apply --3way` conflicts, compose the PR summary and deviation report, and (in `Releasing` state only) update bilingual release notes.
+- **`backport` (`contents: write`)**: Enforces deterministic hard guardrails (blocks `main` merges, `migrations/sqlite-drizzle/**` and `src/main/data/db/schemas/**` changes, and unauthorized metadata/control-plane edits), creates the GitHub-verified DCO commit, and opens the backport PR (or **Draft** PR when conflict-adapted or `WARN`).
 
-5. Wait for review and CI, then merge the pull request into `main`.
-
-The **Backport Release Hotfixes** workflow synchronizes the `hotfix` label from the title and separately validates any provided bilingual note. After merge, it locks release state, selects the highest semantic-version release branch if its version is higher than every published release, and applies the source PR result with trusted workflow scripts. If a backport PR is already open for that release, the new fix and source marker are appended to its topic branch; otherwise the workflow creates `backport/v<version>/pr-<source-number>`. This keeps consecutive hotfixes in one reviewed backport pull request instead of creating conflicting PRs from the same release head. Every generated commit is GitHub-verified and DCO-signed off. The workflow revalidates the selected branch, published release state, release head, and aggregate backport head before writing, and never commits directly to the release branch.
-
-Track the source pull request by its labels:
+Track the source pull request by its release-line labels:
 
 | Label | Meaning | Operator action |
 | --- | --- | --- |
-| `backport/v<version>` | A backport pull request is open | Review the backport pull request and wait for CI |
-| `backported/v<version>` | The backport pull request was merged, or the fix was already present | After a merge, wait for release branch CI and rebuild; if the workflow says the fix was already present, no rebuild is needed |
-| `backport-failed/v<version>` | Automation failed before opening a pull request, or the backport pull request closed without merging | Inspect the workflow run, backport manually, or reopen the pull request |
+| `backport/v<X>.<Y>` | A backport pull request is open | Review the backport PR (and Out-of-Scope audit) and wait for CI (`release-guardrails`) |
+| `backported/v<X>.<Y>` | The backport pull request was merged, or the fix was already present | In `Releasing` state, wait for CI and the automatic rebuild; in `Accumulating` state, continue collecting fixes until **Pre Release** |
+| `backport-out-of-scope/v<X>.<Y>` | Blocked by semantic Out-of-Scope audit or deterministic guardrails | Trim extra changes, or apply `backport-scope-approved` / guardrail override if explicitly approved |
+| `backport-failed/v<X>.<Y>` | Conflict adaptation or preparation failed, or the backport PR closed unmerged | Inspect the workflow diagnostics or complete a manual backport PR |
 
-After the backport pull request is created:
-
-1. Confirm its base is `release/v<version>` and its source link points to the intended merged hotfix PR.
-2. Review the release-specific diff and wait for the backport pull request's **CI** checks to pass.
-3. Merge the backport pull request. The source hotfix PR changes from `backport/v<version>` to `backported/v<version>` only after this merge.
-4. Wait for **CI** on the resulting release branch head to succeed. **Auto Release Build** then starts the required `all` rebuild.
-5. Recheck the updated draft release after **Release** succeeds. Single-platform retries remain manual and are only for the exact commit already referenced by the draft tag.
-
-Closing an automatic backport pull request without merging changes the source hotfix PR to `backport-failed/v<version>`. Reopening it restores the open `backport/v<version>` state. The workflow does not add `backport/v<version>` until an actual backport pull request exists. A preparation failure before a pull request exists sets `backport-failed/v<version>`; if a backport pull request is already open, a rerun reconciles the source PR back to the open `backport/v<version>` state.
-
-Release-state writers use `queue: max` with `cancel-in-progress: false`. Up to 100 jobs or workflow runs can wait for the shared lock, so target uploads do not replace pending preparation, backport, finalization or publication work. Excess queue entries can still be cancelled; a failed or cancelled target prevents publication. Approval waiting does not hold this lock. Rerun cancelled work; do not bypass the publication gate.
-
-### Resolving a Backport Failure
-
-When the source pull request receives `backport-failed/v<version>` before a backport pull request exists:
-
-1. Create a temporary conflict-resolution branch from the current `release/v<version>` head.
-2. Apply only the hotfix pull request's intended changes. Do not merge `main` into the release branch.
-3. Resolve conflicts in favor of the release branch plus the required fix; do not bring unrelated later `main` changes into the release.
-4. Run `PR_BODY="$(gh pr view <source-number> --json body --jq .body)" node scripts/release/hotfix-release-notes.js` to apply any provided bilingual note to `electron-builder.yml` and, for a stable release, release history. The command is a no-op when the note is `NONE` or absent.
-5. Run validation appropriate to all changed code and metadata files.
-6. Create a signed, DCO-signed commit and open a pull request targeting `release/v<version>` for review.
-7. After it is merged, wait for release branch CI and the automatic draft rebuild.
-8. On the source pull request, replace `backport-failed/v<version>` with `backported/v<version>` and comment with the manual resolution pull request or commit.
-
-If the workflow reports no release branch newer than the published releases, it skips the backport. Prepare the next release branch before rerunning the backport workflow.
+Every `release/v*` pull request also runs `release-guardrails` in **CI** to catch `main` merges, database migrations, and source-PR file drift on manual backports.
 
 ## 5. Publish the Release
 
@@ -271,7 +241,7 @@ To deploy code with **Deploy release sync SCF** on `main`, the same CAM identity
 
 ## 6. Merge the Release Metadata Pull Request
 
-**Post Release** uses the published tag as the canonical metadata source. It computes the metadata-only delta from the release branch point to that tag, applies the delta with a three-way merge on the `main` snapshot checked out by the workflow, and opens `release-sync/v<version>`. The release branch may move or be removed after publication without preventing this synchronization. If `main` advances while the workflow is running, the pull request still contains only the metadata commit; its normal merge checks reconcile the newer base. Non-overlapping edits made on `main` are preserved, while an overlapping edit produces a pull request conflict instead of being overwritten.
+**Post Release** uses the published tag as the canonical metadata source and runs `scripts/release/sync-post-release-metadata.js` on `main` (updating `package.json` only if `publishedVersion > mainVersion`, updating `electron-builder.yml` notes only for the latest published release, upserting stable entries in `release-history.json` sorted by semver, and regenerating `product-manifest.json` via `pnpm build:builtin-knowledge`), avoiding three-way patch conflicts across consecutive patches (`v2.3.0 -> v2.3.1 -> v2.3.2`). It also closes the matching open GitHub Milestone when present.
 
 The pull request may contain only:
 

@@ -16,10 +16,10 @@ Cherry Studio implements a structured branching strategy to maintain code qualit
   - Direct commits are not allowed - changes must come through pull requests
   - Code may contain features in development and might not be fully stable
 
-- `release/*`: Release branches
-  - Created from the exact current `main` head by the **Pre Release** workflow; do not create them by hand in the normal flow
-  - Contains stable code ready for release
-  - Only accepts reviewed hotfix backports and release metadata updates; documentation changes continue through `main`
+- `release/*`: Release lines
+  - Two-segment branches (`release/v<major>.<minor>`, e.g. `release/v2.3`) created from `main` by **Pre Release** when starting a minor or major line; only the highest semantic minor line is active at any time
+  - Reused across prereleases, the `.0` release, and subsequent `.1` / `.2` patch releases (`Accumulating` vs `Releasing` states)
+  - Only accepts reviewed backports (Milestone-driven bugfixes or `hotfix:` urgent fixes) and release metadata updates; database migrations, breaking SDK changes, and docs continue through `main`
   - Thoroughly tested before production deployment
 
 For details about the `testplan` branch used in the Test Plan, please refer to the [Test Plan](./test-plan.md).
@@ -54,18 +54,17 @@ When contributing to Cherry Studio, please follow these guidelines:
    - CI synchronizes the required `hotfix` label from the exact title grammar; for a user-facing fix, put exactly one release-note line in English and Chinese inside the PR template's `release-note` fence, otherwise use `NONE`
    - Submit PR back to `main`
 
-5. **Release Branches:**
-   - Created only by **Pre Release** from the exact validated `main` head
-   - Naming format: `release/v<semantic-version>`
-   - Used for final preparation work before version release
-   - Only accepts reviewed hotfix backports and release metadata updates; documentation changes continue through `main`
+5. **Release Lines:**
+   - Created only by **Pre Release** when cutting a new minor/major line from `main`, and reused for subsequent patch/RC-to-GA releases on that minor line
+   - Naming format: `release/v<major>.<minor>` (e.g., `release/v2.3`); only the highest semantic minor line is active
+   - Only accepts reviewed backports (via active-minor Milestones or `hotfix:` PRs) and release metadata updates; database migrations and documentation continue through `main`
    - Build and tag releases from this branch, never from `main`
-   - Open PRs that satisfy the exact hotfix title are automatically labeled `hotfix`; after merge, they get a backport PR when the highest semantic-version release branch is newer than every published release, even before its draft exists, and any provided bilingual note is validated and applied
-   - Merge the backport PR only after its PR CI passes, wait for push CI on the resulting release-branch head, then rebuild the draft release
-   - Resolve any automatically reported backport failure without merging all of `main` into the release branch
-   - Publishing the GitHub Release applies the release metadata delta to the latest `main` and opens a metadata-only sync PR
-   - Squash the metadata PR with the exact title `chore(release): sync v<version> metadata` (plus only GitHub's optional PR-number suffix) and keep `release-metadata-boundary: v<version>` on its own line in the squash commit body
-   - Follow the [Release Workflow Operations](./release-workflow.md) runbook to prepare, build, hotfix, publish, and synchronize a release
+   - Pull requests targeting `main` and `release/v*` must pass **PR Title Lint** (`@commitlint/cli` with `commitlint.config.mjs`, Conventional Commits + `kebab-case` scope, including `hotfix`)
+   - Merged `main` PRs carrying an active-minor Milestone (assigned before or after merge) or a `hotfix:` title are prepared by an Agent inside `backport-release-fixes.yml` (Out-of-Scope semantic audit + deterministic apply or verified conflict adaptation) and opened via a trusted control job
+   - Merge backport PRs only after CI (`release-guardrails` and tests) passes; in `Releasing` state, push CI automatically rebuilds the draft release
+   - Resolve any automatically reported backport or Out-of-Scope failure without merging `main` into the release branch
+   - Publishing the GitHub Release closes the matching Milestone, returns the release line to `Accumulating` state, and opens a structured metadata-only sync PR on `main`
+   - Follow the [Release Workflow Operations](./release-workflow.md) runbook to prepare, build, backport, publish, and synchronize a release
 
 ## Workflow Diagram
 
