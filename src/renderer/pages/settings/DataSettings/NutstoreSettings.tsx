@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { Check, ExternalLink, FolderOpen, Loader2, RefreshCw } from 'lucide-react'
+import { Check, ArrowUpRight, FolderOpen, Loader2, RefreshCw } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -258,7 +258,7 @@ const NutstoreSettings: FC = () => {
           ) : (
             <Button className="ml-auto h-8" onClick={handleClickNutstoreSSO} variant="outline">
               {t('settings.data.nutstore.login.button')}
-              <ExternalLink size={13} />
+              <ArrowUpRight size={13} />
             </Button>
           )}
         </SettingRow>

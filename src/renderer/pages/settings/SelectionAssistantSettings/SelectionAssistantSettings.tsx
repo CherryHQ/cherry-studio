@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { CircleCheck, CircleX, Edit2, ExternalLink, TriangleAlert } from 'lucide-react'
+import { CircleCheck, CircleX, Edit2, ArrowUpRight, TriangleAlert } from 'lucide-react'
 import type React from 'react'
 import type { FC } from 'react'
 import { useEffect, useMemo, useState } from 'react'
@@ -27,6 +27,7 @@ import { parseSelectionActions } from '@renderer/utils/selectionAction'
 import { cn } from '@renderer/utils/style'
 import type { SelectionFilterMode, SelectionTriggerMode } from '@shared/data/preference/preferenceTypes'
 
+import { settingsControlClasses, settingsFlatDividerClassName, settingsFlatGroupClassName } from '../settingsStyles'
 import MacProcessTrustHintModal from './components/MacProcessTrustHintModal'
 import SelectionActionsList from './components/SelectionActionsList'
 import SelectionFilterListModal from './components/SelectionFilterListModal'
@@ -104,24 +105,30 @@ const SelectionAssistantSettings: FC = () => {
     void setSelectionEnabled(checked)
   }
 
+  const settingsDisabled = !selectionEnabled
+  const disabledLabelClassName = settingsDisabled ? 'text-foreground-disabled' : undefined
+  const filterListDisabled = settingsDisabled || !filterMode || filterMode === 'default'
+
   return (
     <SettingsContentColumn theme={theme}>
       <SettingsPageHeader
         title={t('selection.name')}
-        description={t('selection.description')}
+        help={t('selection.description')}
+        className="items-center [&>div:last-child]:ml-auto"
         action={
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="text-muted-foreground hover:text-foreground"
+            className="min-h-8 text-muted-foreground hover:text-foreground"
             onClick={() => openExternalWebsite('https://github.com/CherryHQ/cherry-studio/issues/6505')}>
             <span>{'FAQ & ' + t('settings.about.feedback.button')}</span>
-            <ExternalLink className="size-3.5" aria-hidden />
+            <ArrowUpRight className="size-3.5" aria-hidden />
           </Button>
         }
       />
-      <SettingGroup theme={theme}>
+      <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-selection-assistant-enable-selection-assistant" className="scroll-mt-6">
           <SettingRowTitle>{t('selection.settings.enable.title')}</SettingRowTitle>
           <Switch
@@ -133,7 +140,7 @@ const SelectionAssistantSettings: FC = () => {
         </SettingRow>
         {(!selectionEnabled || !isSupportedOS || (showWaylandHint && linuxEnvInfo)) && (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             {!isSupportedOS && <SettingDescription>{t('selection.settings.enable.description')}</SettingDescription>}
             {!selectionEnabled && (
               <DemoContainer>
@@ -195,16 +202,19 @@ const SelectionAssistantSettings: FC = () => {
             )}
           </>
         )}
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      {selectionEnabled && !isCompositorIncompatible && (
+      {isSupportedOS && !isCompositorIncompatible && (
         <>
-          <SettingGroup theme={theme}>
-            <SettingTitle>{t('selection.settings.toolbar.title')}</SettingTitle>
-            <SettingDivider />
+          <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+            <SettingTitle role="heading" aria-level={2}>
+              {t('selection.settings.toolbar.title')}
+            </SettingTitle>
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingLabel>
-                <SettingRowTitle className="flex items-center gap-1.5">
-                  <div style={{ marginRight: '4px' }}>{t('selection.settings.toolbar.trigger_mode.title')}</div>
+                <SettingRowTitle className={disabledLabelClassName}>
+                  {t('selection.settings.toolbar.trigger_mode.title')}
                   <HelpTooltip
                     content={
                       <div className="space-y-2">
@@ -217,8 +227,10 @@ const SelectionAssistantSettings: FC = () => {
               </SettingLabel>
               <RadioGroup
                 value={triggerMode}
+                aria-label={t('selection.settings.toolbar.trigger_mode.title')}
+                disabled={settingsDisabled}
                 onValueChange={(value) => setTriggerMode(value as SelectionTriggerMode)}
-                className="flex flex-wrap gap-3">
+                className={cn('ml-auto flex flex-wrap justify-end gap-3', disabledLabelClassName)}>
                 <Tooltip content={t('selection.settings.toolbar.trigger_mode.selected_note')}>
                   <label className="flex cursor-pointer items-center gap-2 text-sm">
                     <RadioGroupItem size="sm" value="selected" />
@@ -238,7 +250,7 @@ const SelectionAssistantSettings: FC = () => {
                   content={
                     <div>
                       {t('selection.settings.toolbar.trigger_mode.shortcut_note')}
-                      <Link to="/settings/shortcut" style={{ color: 'var(--link)' }}>
+                      <Link to="/settings/shortcut" className="text-link">
                         {t('selection.settings.toolbar.trigger_mode.shortcut_link')}
                       </Link>
                     </div>
@@ -250,95 +262,137 @@ const SelectionAssistantSettings: FC = () => {
                 </Tooltip>
               </RadioGroup>
             </SettingRow>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingLabel>
-                <SettingRowTitle className="flex items-center gap-1.5">
-                  {t('selection.settings.toolbar.compact_mode.title')}{' '}
+                <SettingRowTitle className={disabledLabelClassName}>
+                  {t('selection.settings.toolbar.compact_mode.title')}
                   <HelpTooltip content={t('selection.settings.toolbar.compact_mode.description')} />
                 </SettingRowTitle>
               </SettingLabel>
-              <Switch checked={isCompact} onCheckedChange={setIsCompact} />
+              <Switch
+                aria-label={t('selection.settings.toolbar.compact_mode.title')}
+                checked={isCompact}
+                disabled={settingsDisabled}
+                onCheckedChange={setIsCompact}
+              />
             </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
           </SettingGroup>
-          <SettingGroup theme={theme}>
-            <SettingTitle>{t('selection.settings.window.title')}</SettingTitle>
-            <SettingDivider />
+          <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+            <SettingTitle role="heading" aria-level={2}>
+              {t('selection.settings.window.title')}
+            </SettingTitle>
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingLabel>
-                <SettingRowTitle className="flex items-center gap-1.5">
-                  {t('selection.settings.window.follow_toolbar.title')}{' '}
+                <SettingRowTitle className={disabledLabelClassName}>
+                  {t('selection.settings.window.follow_toolbar.title')}
                   <HelpTooltip content={t('selection.settings.window.follow_toolbar.description')} />
                 </SettingRowTitle>
               </SettingLabel>
-              <Switch checked={isFollowToolbar} onCheckedChange={setIsFollowToolbar} />
+              <Switch
+                aria-label={t('selection.settings.window.follow_toolbar.title')}
+                checked={isFollowToolbar}
+                disabled={settingsDisabled}
+                onCheckedChange={setIsFollowToolbar}
+              />
             </SettingRow>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingLabel>
-                <SettingRowTitle className="flex items-center gap-1.5">
-                  {t('selection.settings.window.remember_size.title')}{' '}
+                <SettingRowTitle className={disabledLabelClassName}>
+                  {t('selection.settings.window.remember_size.title')}
                   <HelpTooltip content={t('selection.settings.window.remember_size.description')} />
                 </SettingRowTitle>
               </SettingLabel>
-              <Switch checked={isRemeberWinSize} onCheckedChange={setIsRemeberWinSize} />
+              <Switch
+                aria-label={t('selection.settings.window.remember_size.title')}
+                checked={isRemeberWinSize}
+                disabled={settingsDisabled}
+                onCheckedChange={setIsRemeberWinSize}
+              />
             </SettingRow>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingLabel>
-                <SettingRowTitle className="flex items-center gap-1.5">
-                  {t('selection.settings.window.auto_close.title')}{' '}
+                <SettingRowTitle className={disabledLabelClassName}>
+                  {t('selection.settings.window.auto_close.title')}
                   <HelpTooltip content={t('selection.settings.window.auto_close.description')} />
                 </SettingRowTitle>
               </SettingLabel>
-              <Switch checked={isAutoClose} onCheckedChange={setIsAutoClose} />
+              <Switch
+                aria-label={t('selection.settings.window.auto_close.title')}
+                checked={isAutoClose}
+                disabled={settingsDisabled}
+                onCheckedChange={setIsAutoClose}
+              />
             </SettingRow>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingLabel>
-                <SettingRowTitle className="flex items-center gap-1.5">
-                  {t('selection.settings.window.auto_pin.title')}{' '}
+                <SettingRowTitle className={disabledLabelClassName}>
+                  {t('selection.settings.window.auto_pin.title')}
                   <HelpTooltip content={t('selection.settings.window.auto_pin.description')} />
                 </SettingRowTitle>
               </SettingLabel>
-              <Switch checked={isAutoPin} onCheckedChange={setIsAutoPin} />
+              <Switch
+                aria-label={t('selection.settings.window.auto_pin.title')}
+                checked={isAutoPin}
+                disabled={settingsDisabled}
+                onCheckedChange={setIsAutoPin}
+              />
             </SettingRow>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingLabel>
-                <SettingRowTitle className="flex items-center gap-1.5">
-                  {t('selection.settings.window.opacity.title')}{' '}
+                <SettingRowTitle className={disabledLabelClassName}>
+                  {t('selection.settings.window.opacity.title')}
                   <HelpTooltip content={t('selection.settings.window.opacity.description')} />
                 </SettingRowTitle>
               </SettingLabel>
-              <div style={{ marginRight: '16px' }}>{opacityValue}%</div>
-              <Slider
-                className="w-25"
-                min={20}
-                max={100}
-                value={[opacityValue]}
-                onValueChange={(value) => setOpacityValue(value[0])}
-                onValueCommit={(value) => setActionWindowOpacity(value[0])}
-              />
+              <div className={cn('ml-auto flex items-center gap-3', settingsControlClasses.compact)}>
+                <span
+                  className={cn(
+                    'w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground',
+                    disabledLabelClassName
+                  )}>
+                  {opacityValue}%
+                </span>
+                <Slider
+                  className="min-w-0 flex-1"
+                  min={20}
+                  max={100}
+                  disabled={settingsDisabled}
+                  value={[opacityValue]}
+                  onValueChange={(value) => setOpacityValue(value[0])}
+                  onValueCommit={(value) => setActionWindowOpacity(value[0])}
+                />
+              </div>
             </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
           </SettingGroup>
-          <SelectionActionsList actionItems={actions} setActionItems={setActionItems} />
+          <SelectionActionsList actionItems={actions} setActionItems={setActionItems} disabled={settingsDisabled} />
           {/* Wayland sessions report no program name, so filter mode never applies there. */}
           {!isLinuxWaylandDisplay && (
-            <SettingGroup theme={theme}>
-              <SettingTitle>{t('selection.settings.advanced.title')}</SettingTitle>
-              <SettingDivider />
+            <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+              <SettingTitle role="heading" aria-level={2}>
+                {t('selection.settings.advanced.title')}
+              </SettingTitle>
+              <SettingDivider className={settingsFlatDividerClassName} />
               <SettingRow>
                 <SettingLabel>
-                  <SettingRowTitle className="flex items-center gap-1.5">
-                    {t('selection.settings.advanced.filter_mode.title')}{' '}
+                  <SettingRowTitle className={disabledLabelClassName}>
+                    {t('selection.settings.advanced.filter_mode.title')}
                     <HelpTooltip content={t('selection.settings.advanced.filter_mode.description')} />
                   </SettingRowTitle>
                 </SettingLabel>
                 <RadioGroup
                   value={filterMode ?? 'default'}
+                  aria-label={t('selection.settings.advanced.filter_mode.title')}
+                  disabled={settingsDisabled}
                   onValueChange={(value) => setFilterMode(value as SelectionFilterMode)}
-                  className="flex flex-wrap gap-3">
+                  className={cn('ml-auto flex flex-wrap justify-end gap-3', disabledLabelClassName)}>
                   <label className="flex cursor-pointer items-center gap-2 text-sm">
                     <RadioGroupItem size="sm" value="default" />
                     <span>{t('selection.settings.advanced.filter_mode.default')}</span>
@@ -353,29 +407,30 @@ const SelectionAssistantSettings: FC = () => {
                   </label>
                 </RadioGroup>
               </SettingRow>
-              {filterMode && filterMode !== 'default' && (
-                <>
-                  <SettingDivider />
-                  <SettingRow>
-                    <SettingLabel>
-                      <SettingRowTitle className="flex items-center gap-1.5">
-                        {t('selection.settings.advanced.filter_list.title')}{' '}
-                        <HelpTooltip content={t('selection.settings.advanced.filter_list.description')} />
-                      </SettingRowTitle>
-                    </SettingLabel>
-                    <Button onClick={() => setIsFilterListModalOpen(true)}>
-                      <Edit2 size={14} />
-                      {t('common.edit')}
-                    </Button>
-                  </SettingRow>
-                  <SelectionFilterListModal
-                    open={isFilterListModalOpen}
-                    onClose={() => setIsFilterListModalOpen(false)}
-                    filterList={filterList}
-                    onSave={setFilterList}
-                  />
-                </>
-              )}
+              <SettingDivider className={settingsFlatDividerClassName} />
+              <SettingRow>
+                <SettingLabel>
+                  <SettingRowTitle className={filterListDisabled ? 'text-foreground-disabled' : undefined}>
+                    {t('selection.settings.advanced.filter_list.title')}
+                    <HelpTooltip content={t('selection.settings.advanced.filter_list.description')} />
+                  </SettingRowTitle>
+                </SettingLabel>
+                <Button
+                  variant="outline"
+                  className="ml-auto min-h-8"
+                  disabled={filterListDisabled}
+                  onClick={() => setIsFilterListModalOpen(true)}>
+                  <Edit2 size={14} />
+                  {t('common.edit')}
+                </Button>
+              </SettingRow>
+              <SettingDivider className={settingsFlatDividerClassName} />
+              <SelectionFilterListModal
+                open={isFilterListModalOpen && !filterListDisabled}
+                onClose={() => setIsFilterListModalOpen(false)}
+                filterList={filterList}
+                onSave={setFilterList}
+              />
             </SettingGroup>
           )}
         </>
@@ -387,11 +442,11 @@ const SelectionAssistantSettings: FC = () => {
 }
 
 const Spacer = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div className={cn('flex-1', className)} {...props} />
+  <div className={cn('min-w-0 flex-1', className)} {...props} />
 )
 const SettingLabel = Spacer
 const DemoContainer = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div className={cn('mt-8 mb-4 flex items-center justify-center', className)} {...props} />
+  <div className={cn('flex min-h-14 items-center justify-center py-2', className)} {...props} />
 )
 const ChecklistItem = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
   <div className={cn('mb-0.5 flex items-center text-xs text-foreground-tertiary', className)} {...props} />

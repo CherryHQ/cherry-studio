@@ -1,4 +1,4 @@
-import { ExternalLink, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, RefreshCw } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -118,7 +118,7 @@ export function SubscriptionSettings() {
                 void openCherryCloudAccountPortal()
               }}>
               {paidPlan ? t('settings.subscription.manage') : t('settings.subscription.subscribe')}
-              <ExternalLink />
+              <ArrowUpRight />
             </Button>
           </div>
         </SettingGroup>

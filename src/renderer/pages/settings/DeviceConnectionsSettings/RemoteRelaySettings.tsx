@@ -20,6 +20,11 @@ import {
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { SettingDivider, SettingRow, SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsSelectContentClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 import { cn } from '@renderer/utils/style'
 
@@ -116,17 +121,20 @@ export function RemoteRelaySettings({
       onValueChange={(next) => {
         if (next === 'official' || next === 'custom') void selectMode(next)
       }}>
-      <SelectTrigger id="device-connection-method" className={isSettings ? 'w-48' : 'w-full'}>
+      <SelectTrigger
+        id="device-connection-method"
+        size={isSettings ? 'sm' : 'default'}
+        className={isSettings ? cn('ml-auto', settingsControlClasses.field) : 'w-full'}>
         <SelectValue />
       </SelectTrigger>
-      <SelectContent align="end" position="popper">
+      <SelectContent className={settingsSelectContentClassName} align="end" position="popper">
         <SelectItem value="official">{t('deviceConnections.relay.title')}</SelectItem>
         <SelectItem value="custom">{t('deviceConnections.relay.customize')}</SelectItem>
       </SelectContent>
     </Select>
   )
 
-  const actionSize = isSettings ? 'sm' : 'lg'
+  const actionSize = isSettings ? 'default' : 'lg'
   const showStatus = (isSettings && isOfficial) || ((isOfficial || enabled) && status !== 'sign_in_required')
   const relayStatus = showStatus ? (
     <span
@@ -142,7 +150,7 @@ export function RemoteRelaySettings({
   ) : null
 
   const relayActions = (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className={cn('flex flex-wrap items-center gap-2', isSettings && 'ml-auto justify-end [&_button]:min-h-8')}>
       {isLoginRequired ? (
         <Button size={actionSize} disabled={isSaving} loading={isAuthorizing} onClick={() => void signIn()}>
           {t('deviceConnections.setup.login')}
@@ -159,6 +167,7 @@ export function RemoteRelaySettings({
       ) : path === 'relay' && (!isSavedAddress || !enabled) ? (
         <Button
           size={actionSize}
+          variant={!address.trim() && origin ? 'outline' : 'default'}
           type="submit"
           form="pairing-relay-form"
           disabled={isSaving || (!address.trim() && !origin)}>
@@ -188,8 +197,60 @@ export function RemoteRelaySettings({
     </div>
   )
 
+  const pathSelect = (
+    <RadioGroup
+      className={cn('flex flex-wrap gap-x-4 gap-y-2', isSettings && 'ml-auto justify-end')}
+      value={path}
+      aria-label={t('deviceConnections.setup.path')}
+      onValueChange={(value) => {
+        if (value === 'lan' || value === 'relay') onCustomPath(value)
+      }}>
+      {(['lan', 'relay'] as const).map((value) => (
+        <label key={value} className="flex cursor-pointer items-center gap-2 text-sm">
+          <RadioGroupItem size="sm" value={value} />
+          {t(value === 'lan' ? 'deviceConnections.lan.title' : 'deviceConnections.setup.self_hosted')}
+        </label>
+      ))}
+    </RadioGroup>
+  )
+
+  const relayAddressLabel = (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <FieldLabel htmlFor="remote-relay-origin">{t('deviceConnections.relay.address')}</FieldLabel>
+      <SettingTitleExternalLink
+        href="https://github.com/CherryHQ/cherry-studio-relay-server#readme"
+        className="gap-1 text-xs">
+        {t('deviceConnections.relay.setup_guide')}
+        <ArrowUpRight aria-hidden="true" className="size-3.5" />
+      </SettingTitleExternalLink>
+    </div>
+  )
+
+  const relayAddressField = (
+    <Field data-invalid={isInvalid} className="gap-1.5">
+      {!isSettings && relayAddressLabel}
+      <div className={cn(isSettings && 'flex items-center gap-2')}>
+        <Input
+          id="remote-relay-origin"
+          className={isSettings ? 'h-8 flex-1' : undefined}
+          value={address}
+          disabled={isSaving}
+          aria-invalid={isInvalid}
+          aria-describedby={isInvalid ? 'remote-relay-error' : undefined}
+          placeholder="https://relay.example.com"
+          onChange={(event) => {
+            onDraftChange(event.target.value)
+            setIsInvalid(false)
+          }}
+        />
+        {isSettings && relayActions}
+      </div>
+      {isInvalid && <FieldError id="remote-relay-error">{t('deviceConnections.relay.invalid')}</FieldError>}
+    </Field>
+  )
+
   return (
-    <div className={cn('flex flex-col', isSettings ? 'gap-1' : 'gap-4')}>
+    <div className={cn('flex flex-col', !isSettings && 'gap-4')}>
       {isSettings ? (
         <SettingRow>
           <FieldLabel htmlFor="device-connection-method">{t('deviceConnections.relay.method')}</FieldLabel>
@@ -201,31 +262,24 @@ export function RemoteRelaySettings({
           {methodSelect}
         </Field>
       )}
-      {!isOfficial && (
-        <>
-          {isSettings && <SettingDivider />}
+      {!isOfficial &&
+        (isSettings ? (
+          <>
+            <SettingDivider className={settingsFlatDividerClassName} />
+            <SettingRow>
+              <span className="text-sm">{t('deviceConnections.setup.path')}</span>
+              {pathSelect}
+            </SettingRow>
+          </>
+        ) : (
           <fieldset className="space-y-1.5">
             <legend className="text-sm font-medium">{t('deviceConnections.setup.path')}</legend>
-            <RadioGroup
-              className="flex flex-wrap gap-x-5"
-              value={path}
-              aria-label={t('deviceConnections.setup.path')}
-              onValueChange={(value) => {
-                if (value === 'lan' || value === 'relay') onCustomPath(value)
-              }}>
-              {(['lan', 'relay'] as const).map((value) => (
-                <label key={value} className="flex cursor-pointer items-center gap-2 text-sm">
-                  <RadioGroupItem value={value} />
-                  {t(value === 'lan' ? 'deviceConnections.lan.title' : 'deviceConnections.setup.self_hosted')}
-                </label>
-              ))}
-            </RadioGroup>
+            {pathSelect}
           </fieldset>
-        </>
-      )}
+        ))}
       {path === 'relay' && (
         <>
-          {isSettings && <SettingDivider />}
+          {isSettings && <SettingDivider className={settingsFlatDividerClassName} />}
           <form
             id="pairing-relay-form"
             onSubmit={(event) => {
@@ -234,51 +288,42 @@ export function RemoteRelaySettings({
               else if (isSavedAddress && !enabled) void save({ enabled: true })
               else if (!isSavedAddress) void saveCustomAddress()
             }}>
-            <Field data-invalid={isInvalid} className="gap-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <FieldLabel htmlFor="remote-relay-origin">{t('deviceConnections.relay.address')}</FieldLabel>
-                <SettingTitleExternalLink
-                  href="https://github.com/CherryHQ/cherry-studio-relay-server#readme"
-                  className="gap-1 text-xs">
-                  {t('deviceConnections.relay.setup_guide')}
-                  <ArrowUpRight aria-hidden="true" className="size-3.5" />
-                </SettingTitleExternalLink>
-              </div>
-              <Input
-                id="remote-relay-origin"
-                value={address}
-                disabled={isSaving}
-                aria-invalid={isInvalid}
-                aria-describedby={isInvalid ? 'remote-relay-error' : undefined}
-                placeholder="https://relay.example.com"
-                onChange={(event) => {
-                  onDraftChange(event.target.value)
-                  setIsInvalid(false)
-                }}
-              />
-              {isInvalid && <FieldError id="remote-relay-error">{t('deviceConnections.relay.invalid')}</FieldError>}
-            </Field>
+            {isSettings ? (
+              <SettingRow className="items-start">
+                <div className="flex min-h-8 items-center">{relayAddressLabel}</div>
+                <div className={cn('ml-auto', settingsControlClasses.text)}>{relayAddressField}</div>
+              </SettingRow>
+            ) : (
+              relayAddressField
+            )}
           </form>
         </>
       )}
       {path !== 'lan' &&
         (isSettings && isOfficial ? (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               {relayStatus}
               {relayActions}
             </SettingRow>
           </>
+        ) : isSettings ? (
+          relayStatus && (
+            <>
+              <SettingDivider className={settingsFlatDividerClassName} />
+              <SettingRow>{relayStatus}</SettingRow>
+            </>
+          )
         ) : (
-          <div className={cn('flex flex-col items-start gap-3', isSettings && 'mt-3')}>
+          <div className="flex flex-col items-start gap-3">
             {relayStatus}
             {relayActions}
           </div>
         ))}
       {path === 'lan' && (
         <>
-          {isSettings && <SettingDivider />}
+          {isSettings && <SettingDivider className={settingsFlatDividerClassName} />}
           {directSettings}
         </>
       )}
