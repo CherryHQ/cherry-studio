@@ -1,5 +1,8 @@
+import type { EChartsType } from 'echarts/core'
 import { useReducedMotion } from 'motion/react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { buildCartesianChart } from './charts/build-cartesian-chart'
 import { buildPieChart } from './charts/build-pie-chart'
@@ -21,17 +24,32 @@ export function Chart(props: ChartProps) {
   // A rebuilt option replaces the legend, which reselects every category.
   useEffect(() => setLegendAllDeselected(false), [option])
 
+  // Keyboard-accessible legend for pie charts: the canvas legend cannot be
+  // focused, so each category also gets a real button that drives the same
+  // ECharts legend action a mouse click dispatches. The buttons stay off
+  // screen until focused.
+  const instanceRef = useRef<EChartsType | null>(null)
+  const [legendSelection, setLegendSelection] = useState<Record<string, boolean>>({})
+  useEffect(() => {
+    // A rebuilt option replaces the legend, which reselects every category.
+    if (props.type === 'pie') {
+      setLegendSelection(Object.fromEntries(props.data.map((datum) => [datum.name, true])))
+    }
+  }, [option, props])
+
   const chart = (
     <Echarts
       ariaLabel={props.ariaLabel}
       className={props.className}
       hoverLegendSeries={props.type !== 'pie' && props.sortLegendOnHover ? props.series : undefined}
+      chartInstanceRef={props.type === 'pie' ? instanceRef : undefined}
       loading={props.loading}
       loadingColor={theme.colors[0] ?? theme.mutedForeground}
       loadingLabel={props.loadingLabel}
       loadingTextColor={theme.mutedForeground}
       onClick={props.onDataPointClick}
       onLegendAllDeselectedChange={props.type === 'pie' ? setLegendAllDeselected : undefined}
+      onLegendSelectionChange={props.type === 'pie' ? setLegendSelection : undefined}
       onTimelineChange={props.type === 'pie' ? props.onTimelineChange : undefined}
       option={option}
       timelineIndex={props.type === 'pie' ? props.timeline?.currentIndex : undefined}
@@ -50,6 +68,24 @@ export function Chart(props: ChartProps) {
           {props.emptyLabel ?? 'No categories selected'}
         </div>
       )}
+      <div role="group" aria-label={props.legendLabel ?? 'Chart legend'}>
+        {props.data.map((datum) => {
+          const selected = legendSelection[datum.name] !== false
+          return (
+            <button
+              key={datum.name}
+              type="button"
+              aria-pressed={selected}
+              onClick={() => instanceRef.current?.dispatchAction({ type: 'legendToggleSelect', name: datum.name })}
+              className={cn(
+                'absolute top-2 -left-[9999px] z-10 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground shadow-sm focus:left-2 focus:outline-2',
+                !selected && 'line-through opacity-60'
+              )}>
+              {datum.name}
+            </button>
+          )
+        })}
+      </div>
     </div>
   )
 }
