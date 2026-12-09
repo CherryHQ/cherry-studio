@@ -1226,12 +1226,19 @@ export function GitHubPrInboxPage() {
                         <button
                           type="button"
                           onClick={() => setCollapsedGroups((prev) => ({ ...prev, [section.category]: !collapsed }))}
-                          className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
-                          {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                          aria-expanded={!collapsed}
+                          className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+                          <ChevronRight
+                            className={`size-3.5 motion-safe:transition-transform motion-safe:duration-200 ${collapsed ? '' : 'rotate-90'}`}
+                          />
                           <span>{t(CATEGORY_LABEL_KEYS[section.category])}</span>
                           <span className="tabular-nums text-[11px]">{section.items.length}</span>
                         </button>
-                        {!collapsed && <div className="space-y-0.5">{section.items.map(renderPrCard)}</div>}
+                        {!collapsed && (
+                          <div className="space-y-0.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
+                            {section.items.map(renderPrCard)}
+                          </div>
+                        )}
                       </div>
                     )
                   })
@@ -1462,9 +1469,13 @@ export function GitHubPrInboxPage() {
                         type="button"
                         aria-label={t('inbox.copy_checkout_cmd')}
                         onClick={() => void copyText(`gh pr checkout ${activeDetail.number}`)}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground">
+                        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground">
                         <span>gh pr checkout {activeDetail.number}</span>
-                        {copiedCheckout ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
+                        {copiedCheckout ? (
+                          <Check className="size-3 text-success motion-safe:animate-in motion-safe:zoom-in-50 motion-safe:fade-in-0 motion-safe:duration-200" />
+                        ) : (
+                          <Copy className="size-3" />
+                        )}
                       </button>
                     </div>
 
@@ -1701,13 +1712,15 @@ export function GitHubPrInboxPage() {
                       maxSize="58%"
                       groupResizeBehavior="preserve-pixel-size"
                       className="flex min-h-0 min-w-0 flex-col border-l border-border-subtle">
-                      <GitHubPrAgentDrawer
-                        prKey={activeTab.key}
-                        owner={activeTab.owner}
-                        repo={activeTab.repo}
-                        detail={activeDetail}
-                        onClose={() => setAgentDrawerOpen(false)}
-                      />
+                      <div className="flex min-h-0 flex-1 flex-col motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-4 motion-safe:duration-200 motion-safe:ease-out">
+                        <GitHubPrAgentDrawer
+                          prKey={activeTab.key}
+                          owner={activeTab.owner}
+                          repo={activeTab.repo}
+                          detail={activeDetail}
+                          onClose={() => setAgentDrawerOpen(false)}
+                        />
+                      </div>
                     </ResizablePanel>
                   </>
                 )}
