@@ -28,7 +28,7 @@ Click `+` in the top tab bar to open the **Launchpad**.
 {% step %}
 ### Enter Mini Apps
 
-Click the **MiniApp** icon. The page opens in a tab named **Apps**.
+Click the **Mini Apps** icon. The page opens in a tab named **Mini Apps**.
 {% endstep %}
 
 {% step %}
@@ -44,7 +44,7 @@ There is a **search box** at the top of the page. `+` in the top right (or the *
 
 ### Settings
 
-Click `☰` in the top right of the **Apps** page to open **Mini App Display Settings**:
+Click `☰` in the top right of the **Mini Apps** page to open **Mini App Display Settings**:
 
 **Display management**
 
@@ -53,7 +53,7 @@ Click `☰` in the top right of the **Apps** page to open **Mini App Display Set
 
 **Preferences**
 
-* **Mini Program filter**: hides mini apps that aren't supported in your region (default: **Auto detect**)
+* **Mini App Region Filter**: hides mini apps that aren't supported in your region (default: **Auto detect**)
 * **Open new-window links in browser**: opens links that would open a new window in your default browser instead (off by default)
 * **Check for updates when opening**: checks an installed mini app for updates each time you open it; nothing is applied without your confirmation (on by default)
 

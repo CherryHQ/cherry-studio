@@ -19,7 +19,7 @@ The Launchpad currently includes 12 built-in apps:
 | [Paintings](drawing.md) | Generate and manage images using image models |
 | Marketplace | Browse and add skills, agents and MCP servers |
 | [Translation](translation.md) | Translate text and view source and target side-by-side |
-| [MiniApp](../../cherry-studio/preview/app/README.md) | Use web applications within Cherry Studio |
+| [Mini Apps](../../cherry-studio/preview/app/README.md) | Use web applications within Cherry Studio |
 | [Knowledge Base](knowledge-base.md) | Import documents for retrieval and Q&A |
 | [Files](files.md) | View and manage files used within the app |
 | [Agent services](../../advanced-basic/developer-tools/code-cli.md) | Install, configure, and launch AI coding CLI tools |
