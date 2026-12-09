@@ -1979,6 +1979,7 @@ export function createGhCliGitHubAdapter(
           [
             'pr',
             'view',
+            repo.branch,
             '-R',
             formatRepoSpec(repo.remote),
             '--json',
@@ -2084,11 +2085,15 @@ export function createGhCliGitHubAdapter(
       const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
       if (!repo?.remote) return null
 
+      // gh requires an explicit PR number or branch when `-R` is given.
+      const target = number ? String(number) : repo.branch
+      if (!target) return null
+
       const host = repo.remote.host
       const viewArgs = [
         'pr',
         'view',
-        ...(number ? [String(number)] : []),
+        target,
         '-R',
         formatRepoSpec(repo.remote),
         '--json',
@@ -2303,11 +2308,14 @@ export function createGhCliGitHubAdapter(
           const repoSpec = formatRepoSpec(repo.remote)
           // Reuse existing OPEN PR if this branch already has one (ignore MERGED/CLOSED).
           try {
-            const existing = await cli.runGh(['pr', 'view', '-R', repoSpec, '--json', 'number,url,state'], {
-              cwd: repo.root,
-              host,
-              signal
-            })
+            const existing = await cli.runGh(
+              ['pr', 'view', currentBranch, '-R', repoSpec, '--json', 'number,url,state'],
+              {
+                cwd: repo.root,
+                host,
+                signal
+              }
+            )
             const parsed = JSON.parse(existing.stdout) as { number?: number; url?: string; state?: string }
             if (parsed.url && normalizePrState(parsed.state) === 'OPEN') {
               prUrl = parsed.url
