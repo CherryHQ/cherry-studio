@@ -943,7 +943,11 @@ export function GitHubPrCodeTab({
                                   ? 'text-success'
                                   : 'text-muted-foreground hover:text-foreground'
                               }`}>
-                              {copiedPath === file.path ? <Check className="size-3" /> : <Copy className="size-3" />}
+                              {copiedPath === file.path ? (
+                                <Check className="size-3 text-success motion-safe:animate-in motion-safe:zoom-in-50 motion-safe:fade-in-0 motion-safe:duration-200" />
+                              ) : (
+                                <Copy className="size-3" />
+                              )}
                             </Button>
                           </Tooltip>
 
