@@ -1,5 +1,5 @@
 import type { IconRef } from '@cherrystudio/ui/icons'
-import { resolveIconRef, resolveModelIconRef } from '@cherrystudio/ui/icons'
+import { resolveIconRef, resolveModelIconRef, resolveModelToProviderIconRef } from '@cherrystudio/ui/icons'
 import { getLowerBaseModelName } from '@renderer/utils/naming'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 
@@ -31,5 +31,10 @@ export function getModelLogoRef(model: LogoModel | undefined | null, providerId?
   if (pid) {
     return resolveIconRef(id, pid) ?? resolveIconRef(name, pid)
   }
-  return resolveModelIconRef(id) ?? resolveModelIconRef(name)
+  return (
+    resolveModelIconRef(id) ??
+    resolveModelToProviderIconRef(id) ??
+    resolveModelIconRef(name) ??
+    resolveModelToProviderIconRef(name)
+  )
 }
