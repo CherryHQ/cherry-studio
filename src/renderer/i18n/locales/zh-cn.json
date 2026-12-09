@@ -3958,6 +3958,7 @@
   "paintings.upscale.detail": "细节",
   "paintings.upscale.image_required": "请先上传要放大的图片",
   "paintings.upscale.prompt_placeholder": "上传要放大的图片。放大时会忽略文本提示词。",
+  "paintings.upscale.requires_2k_for_8k": "8K 放大需要至少 2K（或最长边 ≥ 4096px）的输入图片，请先放大到 2K 再放大到 8K。",
   "paintings.upscale.resemblance": "相似度",
   "paintings.watermark": "添加水印",
   "paintings.zhipu.custom_size_divisible": "自定义尺寸必须能被16整除",
