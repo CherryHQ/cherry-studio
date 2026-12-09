@@ -199,7 +199,7 @@
     "@ai-sdk/open-responses": "1.0.34",
     "@ai-sdk/openai": "^3.0.137",
     "@ai-sdk/openai-compatible": "2.0.72",
-    "@ai-sdk/perplexity": "^3.0.29",
+    "@ai-sdk/perplexity": "^3.1.15",
     "@ai-sdk/provider": "^3.0.15",
     "@ai-sdk/provider-utils": "^4.0.48",
     "@ai-sdk/test-server": "^1.0.3",
