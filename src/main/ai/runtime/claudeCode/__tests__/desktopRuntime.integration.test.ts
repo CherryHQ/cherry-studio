@@ -52,6 +52,9 @@ import type { ClaudeCodeProcessDiagnostics } from '../processExitDiagnostics'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SettingsBuilder from '../settingsBuilder'
 
+// Live tests start the CLI with its sandbox on; Linux CI jobs that install its dependencies set this flag.
+const hostCanSandbox = isMac || process.env.AGENT_SANDBOX_LINUX_TESTS === '1'
+
 vi.mock(
   '@cherrystudio/agent-runtime-claude-code',
   () => import('../../../../../../packages/agent-runtime-claude-code/src')
@@ -400,8 +403,7 @@ it('settles the original Main reply when the CLI background wake is rejected', a
   expect(unexpected).toEqual([])
 }, 30000)
 
-// The live CLI has to start with its sandbox on, which needs a host that can sandbox.
-it.runIf(isMac)('re-checks sandbox settings before each turn on a live connection', async () => {
+it.runIf(hostCanSandbox)('re-checks sandbox settings before each turn on a live connection', async () => {
   const test = await desktop()
   const request = await ports.build()
   ports.build.mockResolvedValue({
@@ -419,7 +421,7 @@ it.runIf(isMac)('re-checks sandbox settings before each turn on a live connectio
   await expect(connection.send(test.input('List the workspace'))).resolves.toBeUndefined()
 })
 
-it.runIf(isMac)(
+it.runIf(hostCanSandbox)(
   're-checks sandbox settings before a steer on a live turn and rejects a refused steer before dispatch',
   async () => {
     const test = await desktop()
@@ -959,11 +961,12 @@ it('submits native image blocks and local document paths through the common owne
   const managedPath = path.join(test.directory, `${fileEntryId}.txt`)
   await writeFile(managedPath, 'Managed attachment')
   MockApplicationUtils.setService('FileManager', { getPhysicalPath: () => managedPath })
-  const image = (
-    await sharp({ create: { width: 20, height: 20, channels: 3, background: '#123456' } })
-      .png()
-      .toBuffer()
-  ).toString('base64')
+  const imageBuffer = await sharp({ create: { width: 20, height: 20, channels: 3, background: '#123456' } })
+    .png()
+    .toBuffer()
+  const image = imageBuffer.toString('base64')
+  const imageAttachment = `${test.options.cwd}/diagram.png`
+  await writeFile(imageAttachment, imageBuffer)
   const input = {
     message: messages.saveMessage({
       sessionId: test.sessionId,
@@ -991,7 +994,7 @@ it('submits native image blocks and local document paths through the common owne
               url: '',
               providerMetadata: { cherry: { fileEntryId, fileTokenSourceId: 'report' } }
             },
-            { type: 'file', mediaType: 'image/png', url: `data:image/png;base64,${image}` },
+            { type: 'file', mediaType: 'image/png', filename: 'diagram.png', url: pathToFileURL(imageAttachment).href },
             { type: 'file', mediaType: 'text/plain', filename: 'details.txt', url: pathToFileURL(attachment).href }
           ]
         }
@@ -1004,6 +1007,7 @@ it('submits native image blocks and local document paths through the common owne
   const content = request.body.messages.flatMap((message) => (Array.isArray(message.content) ? message.content : []))
   const sentText = content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
   expect(sentText).toContain(path.resolve(attachment))
+  expect(sentText).toContain(`"diagram.png": ${path.resolve(imageAttachment)}`)
   expect(content).toContainEqual(
     expect.objectContaining({
       type: 'image',

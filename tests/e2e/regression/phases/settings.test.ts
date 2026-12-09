@@ -91,7 +91,6 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
     const builtinTools = settings.getByRole('navigation', { name: toolsName })
     await navigation.getByRole('button', { name: toolsName }).click()
     await expect(builtinTools).toBeVisible()
-    const hasInlineUi = (await builtinTools.getByRole('button', { name: '界面组件', exact: true }).count()) > 0
     const documentParsing = (
       await builtinTools.getByRole('button', { name: /^(文档解析|文档处理)$/ }).innerText()
     ).trim()
@@ -99,9 +98,7 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
       { name: '提示词', marker: content.getByRole('button', { name: '添加提示词', exact: true }) },
       { name: '电脑操作', marker: content.getByText('允许智能体控制桌面应用', { exact: true }) },
       { name: '浏览器', marker: content.getByText('允许 AI 控制浏览器', { exact: true }) },
-      ...(hasInlineUi
-        ? [{ name: '界面组件', marker: content.getByRole('switch', { name: '在回复中显示界面', exact: true }) }]
-        : []),
+      { name: '界面组件', marker: content.locator('#gen-ui-enabled-title') },
       { name: '网络搜索', marker: content.locator('#web-search-searchKeywords-title') },
       { name: documentParsing, marker: content.getByRole('combobox', { name: documentParsing, exact: true }) },
       { name: 'OCR', marker: content.getByRole('combobox', { name: 'OCR', exact: true }) }
@@ -379,9 +376,25 @@ test(...caseDefinition('MP-105'), async ({ app, mainWindow }, testInfo) => {
           frames.filter((frame) => frame.dark && frame.brightness > 128),
           'Dark frames must never flash a white background'
         ).toEqual([])
-        expect(frames.at(-1)!.brightness, 'The rendered background must match the selected theme')[
-          dark ? 'toBeLessThan' : 'toBeGreaterThan'
-        ](128)
+        // The last sampled frame can land before the repaint, so poll the live value until it settles.
+        const readBrightness = () =>
+          page.evaluate(() => {
+            const canvas = document.createElement('canvas')
+            canvas.width = canvas.height = 1
+            const context = canvas.getContext('2d')!
+            const surface = document.querySelector('[data-ui~="settings.view"]')
+            context.clearRect(0, 0, 1, 1)
+            context.fillStyle = surface ? getComputedStyle(surface).backgroundColor : '#ffffff'
+            context.fillRect(0, 0, 1, 1)
+            const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data
+            return alpha === 0 ? 255 : (r + g + b) / 3
+          })
+        await expect
+          .poll(readBrightness, {
+            message: 'The rendered background must match the selected theme',
+            timeout: 5_000
+          })
+          [dark ? 'toBeLessThan' : 'toBeGreaterThan'](128)
         await testInfo.attach(`MP-105 ${mode} transition frames`, {
           body: JSON.stringify(frames),
           contentType: 'application/json'

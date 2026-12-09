@@ -55,4 +55,10 @@ export interface PaintingData {
    * persisted painting record does not carry it.
    */
   requestTimeoutMs?: number
+  /**
+   * Hard edit mask for the first input image, as a `data:image/png` URL sized to
+   * that image's natural dimensions (white = edit, black = preserve). Draft-only:
+   * never persisted, and dropped whenever the base image or model changes.
+   */
+  maskDataUrl?: string
 }

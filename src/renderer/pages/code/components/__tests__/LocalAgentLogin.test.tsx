@@ -923,4 +923,23 @@ describe('external authentication', () => {
     await userEvent.click(screen.getByRole('button', { name: /Qwen OAuth/ }))
     expect(onTerminalLogin).toHaveBeenCalledWith({ optionId: 'qwen-oauth' })
   })
+
+  it('skips background read_account and check when autoProbe is false until the user opens Sign in', async () => {
+    request.mockResolvedValueOnce({
+      ok: true,
+      status: 'ready',
+      protocolInfo: { authMethods: [{ id: 'oauth-personal', name: 'Google', type: 'agent' }] }
+    })
+
+    render(<LocalAgentLogin {...props} config={{ ...config, presetId: 'antigravity-acp' }} autoProbe={false} />)
+    const signIn = await screen.findByRole('button', { name: '登录' })
+    fireEvent(window, new Event('focus'))
+    expect(statusRequest).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+
+    await userEvent.click(signIn)
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByRole('button', { name: 'Google' })).toBeVisible()
+    expect(request).toHaveBeenCalledTimes(1)
+  })
 })

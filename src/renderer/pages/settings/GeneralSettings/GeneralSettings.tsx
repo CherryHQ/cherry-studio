@@ -1,4 +1,4 @@
-import { Box, Bug, ChevronDown } from 'lucide-react'
+import { Bug, ChevronDown } from 'lucide-react'
 import type { FC, FocusEvent } from 'react'
 import { useCallback, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -27,7 +27,6 @@ import {
   type ModelSelectorFilter
 } from '@renderer/components/ModelSelector'
 import { AgentLanguageField } from '@renderer/components/resourceCatalog/dialogs/components/AgentLanguageField'
-import SandboxDialog from '@renderer/components/sandbox/SandboxDialog'
 import {
   SettingDescription,
   SettingDivider,
@@ -136,7 +135,6 @@ const GeneralSettings: FC = () => {
   const [proxyUrl, setProxyUrl] = useState<string>(storeProxyUrl)
   const [proxyBypassRules, setProxyBypassRules] = useState<string>(storeProxyBypassRules)
   const developerActionId = useId()
-  const [sandboxOpen, setSandboxOpen] = useState(false)
   const [isSavingDeveloperSettings, setIsSavingDeveloperSettings] = useState(false)
   const developerSettingsSaving = useRef(false)
   const [proxyTestLoading, setProxyTestLoading] = useState(false)
@@ -786,23 +784,7 @@ const GeneralSettings: FC = () => {
           </Button>
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
-        <SettingRow id="setting-general-sandbox" className="scroll-mt-6">
-          <SettingRowTitle id={`${developerActionId}-sandbox`}>
-            <Box aria-hidden="true" className="size-4 text-muted-foreground" />
-            {t('settings.about.sandbox.title')}
-          </SettingRowTitle>
-          <Button
-            size="sm"
-            variant="outline"
-            className="ml-auto min-h-8"
-            aria-describedby={`${developerActionId}-sandbox`}
-            onClick={() => setSandboxOpen(true)}>
-            {t('common.open')}
-          </Button>
-        </SettingRow>
-        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SandboxDialog open={sandboxOpen} onOpenChange={setSandboxOpen} />
     </SettingsContentColumn>
   )
 }

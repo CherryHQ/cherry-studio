@@ -1,0 +1,19 @@
+diff --git a/lib/notarytool.js b/lib/notarytool.js
+index 6328fae..0ae6a8b 100644
+--- a/lib/notarytool.js
++++ b/lib/notarytool.js
+@@ -140,11 +140,12 @@ function notarizeAndWaitForNotaryTool(opts) {
+             catch (err) {
+                 throw new Error(`Failed to notarize via notarytool.  Failed with unexpected result: \n\n${rawOut}`);
+             }
++            const succeeded = result.code === 0 && parsed.status === 'Accepted';
+             let logOutput;
+-            if (typeof parsed.id === 'string') {
++            if (typeof parsed.id === 'string' && (!succeeded || d.enabled)) {
+                 logOutput = yield getNotarizationLogs(opts, parsed.id);
+             }
+-            if (result.code === 0 && parsed.status === 'Accepted') {
++            if (succeeded) {
+                 d(`notarization success (id: ${parsed.id})`);
+                 return;
+             }

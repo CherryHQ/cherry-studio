@@ -257,6 +257,19 @@ describe('approval decisions (D34)', () => {
     ).toEqual({ kind: 'block', reason: PLAN_BLOCK })
     expect(decideApproval(gateCall('read'), host({ category: 'read' }), 'plan', 'stream', undefined).kind).toBe('allow')
   })
+
+  // Catches a sandboxed shell call asking in `default`, running in plan mode, or skipping an ask the host requires.
+  it('allows a sandboxed call outside plan mode unless the host requires approval', () => {
+    expect(decide('bash', { sandboxed: true }, 'default')).toBe('allow')
+    expect(decide('bash', { sandboxed: true }, 'acceptEdits')).toBe('allow')
+    expect(decide('bash', { sandboxed: true, approvalRequired: true }, 'default')).toBe('ask')
+    expect(decide('bash', { sandboxed: true, destructive: true, approvalRequired: true }, 'acceptEdits')).toBe('ask')
+    expect(decide('bash', { sandboxed: true }, 'plan')).toBe('block')
+    expect(
+      decideApproval(gateCall('bash'), host({ sandboxed: true }), 'default', 'stream', { active: true, at: 1 })
+    ).toEqual({ kind: 'block', reason: PLAN_BLOCK })
+    expect(decide('bash', { sandboxed: true, mandatoryBlock: 'headless' }, 'default')).toBe('block')
+  })
 })
 
 describe('answers and repeats', () => {

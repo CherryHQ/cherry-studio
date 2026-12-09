@@ -69,11 +69,6 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: ipcRequestMock }
 }))
 
-vi.mock('@renderer/components/sandbox/SandboxDialog', () => ({
-  default: ({ open }: { open: boolean }) =>
-    open ? <div role="dialog" aria-label="settings.about.sandbox.title" /> : null
-}))
-
 vi.mock('@renderer/components/ModelSelector', async () => {
   const selection = await import('@renderer/components/ModelSelector/selection')
   return {
@@ -225,7 +220,7 @@ describe('GeneralSettings', () => {
     ).toBeInTheDocument()
   })
 
-  it('opens both developer actions from their search targets in General with developer mode off', async () => {
+  it('opens developer tools from its search target in General with developer mode off', async () => {
     const user = userEvent.setup()
     const { entries } = await import('../general.search')
     render(<GeneralSettings />)
@@ -240,9 +235,6 @@ describe('GeneralSettings', () => {
     }
     await user.click(actionRow('debug-tools').getByRole('button', { name: 'settings.about.debug.open' }))
     expect(ipcRequestMock).toHaveBeenCalledWith('system.toggle_dev_tools')
-
-    await user.click(actionRow('sandbox').getByRole('button', { name: 'common.open' }))
-    expect(screen.getByRole('dialog', { name: 'settings.about.sandbox.title' })).toBeVisible()
   })
 
   it('only exposes local automation after developer mode is enabled', async () => {

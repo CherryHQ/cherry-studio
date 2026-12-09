@@ -436,7 +436,9 @@ export function LocalAgentDirectory({
                         : sdk
                           ? t('settings.dependencies.source.bundled')
                           : detection?.path
-                            ? t('local_agents.detected')
+                            ? detection.source === 'bundled'
+                              ? t('settings.dependencies.source.bundled')
+                              : t('local_agents.detected')
                             : confirmed.has(e.id)
                               ? t('local_agents.not_installed')
                               : t('settings.provider.not_checked')
@@ -665,7 +667,12 @@ export function LocalAgentDetails({
     refreshError: modelsRefreshError,
     refresh: refreshModels,
     clearFresh: clearFreshCatalog
-  } = useLocalAgentModelCatalog(preset?.id ?? agent?.id ?? 'custom-new', initial, !modelList && available, agent)
+  } = useLocalAgentModelCatalog(
+    preset?.id ?? agent?.id ?? 'custom-new',
+    initial,
+    !modelList && available && initial.enabled,
+    agent
+  )
   const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [])
   const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath)
   const currentVersion = valid(version?.current)
@@ -1275,7 +1282,9 @@ export function LocalAgentDetails({
                                 : sdk
                                   ? t('settings.dependencies.source.bundled')
                                   : detection?.path
-                                    ? t('local_agents.detected')
+                                    ? detection.source === 'bundled'
+                                      ? t('settings.dependencies.source.bundled')
+                                      : t('local_agents.detected')
                                     : incompatiblePath
                                       ? t('local_agents.incompatible')
                                       : installationUnknown
@@ -1324,6 +1333,7 @@ export function LocalAgentDetails({
                           authenticationError={modelsRefreshError ?? (freshCatalog ? undefined : result.message)}
                           onRefresh={refreshModels}
                           available={available}
+                          autoProbe={initial.enabled}
                           disabled={busy || archived}
                           helpUrl={preset?.helpUrl}
                           onConfigureCredentials={preset?.credentialEnvironment?.length ? openEditor : undefined}

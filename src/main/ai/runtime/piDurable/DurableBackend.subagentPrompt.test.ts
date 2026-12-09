@@ -61,6 +61,7 @@ vi.mock('@application', async () => {
       getAgentSessionUsageHeaders: () => ({})
     },
     McpCatalogService: { listTools: mocks.catalog, onToolsCacheUpdated: () => ({ dispose() {} }) },
+    SandboxService: { probe: async () => ({ status: 'unavailable', requirements: [], checks: [] }) },
     McpRuntimeService: {
       getConnectedServerInstructions: () => undefined,
       onCatalogChanged: () => ({ dispose() {} }),

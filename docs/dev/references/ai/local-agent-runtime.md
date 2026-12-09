@@ -579,10 +579,15 @@ or while the Agent configuration or the live session requires Plan mode.
   numbers open read-only previews at the reported line. Snapshots remain readable
   after the process exits. Completed writes can appear under **File changes** and
   explicit artifacts under **Outputs**.
-- ACP sends images only when the Agent advertises image input. File attachments
-  use encoded resource links or embedded content when advertised. Embedded
-  non-UTF-8 text files are sent as blobs with their original bytes.
-  Missing files fail before prompting. The CLI still governs native file access.
+- Local Agents (ACP, Codex, Cursor, and Claude Code) deliver local file
+  attachments as an `Attached files` absolute-path list in prompt text so the
+  CLI can read them directly with its own tools. ACP, Codex, Cursor, and
+  Claude Code also send native `image` blocks (and native `audio` blocks on
+  ACP when advertised) alongside the file path when the runtime supports them;
+  unsupported modalities or unreadable raster images degrade to their local
+  file path instead of blocking the composer or failing the turn. Missing
+  files and unsupported inline-only media without a local file path still fail
+  before prompting. The CLI still governs native file access.
 
 ### Failure, cancellation and usage
 

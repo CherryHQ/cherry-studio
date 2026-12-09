@@ -5,7 +5,7 @@ import type { FC } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, RadioGroup, RadioGroupItem, Slider, Switch, Tooltip, HelpTooltip } from '@cherrystudio/ui'
+import { Button, ControlRow, RadioGroup, RadioGroupItem, Slider, Switch, Tooltip, HelpTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import SelectionToolbarView from '@renderer/components/selection/SelectionToolbarView'
 import {
@@ -232,17 +232,15 @@ const SelectionAssistantSettings: FC = () => {
                 onValueChange={(value) => setTriggerMode(value as SelectionTriggerMode)}
                 className={cn('ml-auto flex flex-wrap justify-end gap-3', disabledLabelClassName)}>
                 <Tooltip content={t('selection.settings.toolbar.trigger_mode.selected_note')}>
-                  <label className="flex cursor-pointer items-center gap-2 text-sm">
-                    <RadioGroupItem size="sm" value="selected" />
+                  <ControlRow control={<RadioGroupItem size="sm" value="selected" />}>
                     <span>{t('selection.settings.toolbar.trigger_mode.selected')}</span>
-                  </label>
+                  </ControlRow>
                 </Tooltip>
                 {isWin && (
                   <Tooltip content={t('selection.settings.toolbar.trigger_mode.ctrlkey_note')}>
-                    <label className="flex cursor-pointer items-center gap-2 text-sm">
-                      <RadioGroupItem size="sm" value="ctrlkey" />
+                    <ControlRow control={<RadioGroupItem size="sm" value="ctrlkey" />}>
                       <span>{t('selection.settings.toolbar.trigger_mode.ctrlkey')}</span>
-                    </label>
+                    </ControlRow>
                   </Tooltip>
                 )}
                 <Tooltip
@@ -255,10 +253,9 @@ const SelectionAssistantSettings: FC = () => {
                       </Link>
                     </div>
                   }>
-                  <label className="flex cursor-pointer items-center gap-2 text-sm">
-                    <RadioGroupItem size="sm" value="shortcut" />
+                  <ControlRow control={<RadioGroupItem size="sm" value="shortcut" />}>
                     <span>{t('selection.settings.toolbar.trigger_mode.shortcut')}</span>
-                  </label>
+                  </ControlRow>
                 </Tooltip>
               </RadioGroup>
             </SettingRow>
@@ -393,18 +390,15 @@ const SelectionAssistantSettings: FC = () => {
                   disabled={settingsDisabled}
                   onValueChange={(value) => setFilterMode(value as SelectionFilterMode)}
                   className={cn('ml-auto flex flex-wrap justify-end gap-3', disabledLabelClassName)}>
-                  <label className="flex cursor-pointer items-center gap-2 text-sm">
-                    <RadioGroupItem size="sm" value="default" />
+                  <ControlRow control={<RadioGroupItem size="sm" value="default" />}>
                     <span>{t('selection.settings.advanced.filter_mode.default')}</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-sm">
-                    <RadioGroupItem size="sm" value="whitelist" />
+                  </ControlRow>
+                  <ControlRow control={<RadioGroupItem size="sm" value="whitelist" />}>
                     <span>{t('selection.settings.advanced.filter_mode.whitelist')}</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-sm">
-                    <RadioGroupItem size="sm" value="blacklist" />
+                  </ControlRow>
+                  <ControlRow control={<RadioGroupItem size="sm" value="blacklist" />}>
                     <span>{t('selection.settings.advanced.filter_mode.blacklist')}</span>
-                  </label>
+                  </ControlRow>
                 </RadioGroup>
               </SettingRow>
               <SettingDivider className={settingsFlatDividerClassName} />

@@ -372,7 +372,9 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       }>
       {props.topContent}
       <div className={props.leadingContent ? 'flex items-start' : 'contents'}>
-        {props.leadingContent ? <div className="shrink-0 pt-1.5 pl-3.5">{props.leadingContent}</div> : null}
+        {props.leadingContent ? (
+          <div className="flex shrink-0 items-center gap-1 pt-1.5 pl-3.5">{props.leadingContent}</div>
+        ) : null}
         <div className="group/composer-editor relative flex min-w-0 flex-1">
           <ScrollArea
             type="auto"
