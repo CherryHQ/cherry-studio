@@ -16,7 +16,7 @@ import {
   selectActiveReleaseLine
 } from '../release/release-line'
 import { syncPostReleaseMetadata } from '../release/sync-post-release-metadata'
-import { renderBackportPrBody, validateBackportAudit } from '../release/validate-backport-audit'
+import { renderBackportPrBody, validateBackportAdaptation } from '../release/validate-backport-adaptation'
 
 const roots: string[] = []
 
@@ -243,66 +243,60 @@ describe('deterministic release guardrails', () => {
   })
 })
 
-describe('Agent backport audit validation', () => {
-  it('blocks unapproved BLOCK verdicts and requires Draft mode for WARN or conflict-adapted patches', () => {
-    const blockResult = {
-      verdict: 'BLOCK',
-      statedScope: 'Fix pie chart zero state',
-      patchMode: 'clean',
+describe('Agent backport conflict adaptation validation', () => {
+  it('opens verified conflict-adapted patches as Draft and fails unverified or failed results', () => {
+    const verifiedAdaptation = {
+      patchMode: 'conflict-adapted',
       verified: true,
-      outOfScopeItems: [
-        {
-          file: 'src/unrelated.ts',
-          lines: '10-25',
-          category: 'drive-by-refactor',
-          evidence: 'Renamed unrelated helper',
-          whyUnexplained: 'PR only describes pie chart fix'
-        }
-      ],
-      deviationsFromSource: [],
-      prTitle: 'fix(gen-ui): pie chart zero state',
-      prSummary: 'Fixes zero state',
-      verificationSummary: 'git apply clean'
+      deviationsFromSource: [{ file: 'src/a.ts', summary: 'Adapted import path for v2.3' }],
+      prSummary: 'Adapts fix for release/v2.3',
+      verificationSummary: 'pnpm exec vitest run src/a.test.ts passed'
     }
 
-    expect(validateBackportAudit(blockResult)).toMatchObject({ action: 'block', openAsDraft: false })
-    expect(validateBackportAudit(blockResult, { scopeApproved: true })).toMatchObject({
-      action: 'open',
-      openAsDraft: true,
-      effectiveVerdict: 'WARN'
+    expect(validateBackportAdaptation(verifiedAdaptation)).toEqual({ action: 'open', openAsDraft: true })
+    expect(validateBackportAdaptation({ ...verifiedAdaptation, verified: false })).toEqual({
+      action: 'fail',
+      openAsDraft: false
     })
-
-    const adapted = validateBackportAudit({
-      ...blockResult,
-      verdict: 'PASS',
-      patchMode: 'conflict-adapted',
-      outOfScopeItems: [],
-      deviationsFromSource: [{ file: 'src/a.ts', summary: 'Adapted import path for v2.3' }]
+    expect(validateBackportAdaptation({ ...verifiedAdaptation, patchMode: 'failed' })).toEqual({
+      action: 'fail',
+      openAsDraft: false
     })
-    expect(adapted).toEqual({ action: 'open', openAsDraft: true, effectiveVerdict: 'PASS' })
 
     const body = renderBackportPrBody({
-      audit: {
-        ...blockResult,
-        verdict: 'PASS',
-        patchMode: 'conflict-adapted',
-        outOfScopeItems: [],
-        deviationsFromSource: [{ file: 'src/a.ts', summary: 'Adapted import path for v2.3' }]
-      },
       commitUrl: 'https://github.com/CherryHQ/cherry-studio/commit/abc',
+      deviationsFromSource: verifiedAdaptation.deviationsFromSource,
+      patchMode: 'conflict-adapted',
+      prSummary: verifiedAdaptation.prSummary,
       releaseBranch: 'release/v2.3',
       releaseState: 'accumulating',
       sourcePrNumber: '123',
       sourceUrl: 'https://github.com/CherryHQ/cherry-studio/pull/123',
-      targetLabel: '2.3.1'
+      targetLabel: '2.3.1',
+      verificationSummary: verifiedAdaptation.verificationSummary
     })
     expect(body).toContain('<!-- release-backport-source-pr: 123 -->')
     expect(body).toContain('Adapted import path for v2.3')
+    expect(body).toContain('claude.yml')
   })
 })
 
 describe('updated release workflow contracts', () => {
   const workflowRoot = path.resolve(import.meta.dirname, '../../.github/workflows')
+
+  it('invokes Claude conflict-adaptation Agent only on conflict and skips LLM on clean patches', () => {
+    const backportWf = parse(fs.readFileSync(path.join(workflowRoot, 'backport-release-fixes.yml'), 'utf8'))
+    const prepSteps = backportWf.jobs['prepare-backport'].steps
+    const agentStep = prepSteps.find((s: { id?: string }) => s.id === 'agent')
+    expect(agentStep).toBeDefined()
+    expect(agentStep.if).toContain("steps.apply-patch.outputs.status == 'conflict'")
+
+    const claudeWf = parse(fs.readFileSync(path.join(workflowRoot, 'claude.yml'), 'utf8'))
+    const reviewStep = claudeWf.jobs['claude-review'].steps.find((s: { id?: string }) => s.id === 'claude-review')
+    expect(reviewStep.with.prompt).toContain('Out-of-Scope')
+    expect(reviewStep.with.prompt).toContain('<!-- release-backport-source-pr: N -->')
+    expect(reviewStep.with.prompt).toContain('release/v*')
+  })
 
   it('skips Auto Release Build in Accumulating state and passes branch + tag in Releasing state', () => {
     const autoBuild = parse(fs.readFileSync(path.join(workflowRoot, 'auto-release-build.yml'), 'utf8'))

@@ -51,23 +51,22 @@ Status: proposed
 - 进入 `Releasing` 状态（Draft 冻结验收期）后，仅阻塞发布的紧急修复应保留当前 patch Milestone；其余非阻塞修复统一顺延至下一个 patch Milestone（如 `v2.3.2`）。
 - [Release](../../../../.github/workflows/release.yml) 的发布前门禁会阻止存在未关闭 `release/v<X>.<Y>` PR，或 `main` 上已合入带目标 Milestone / `hotfix` 但缺少 `backported/v<X>.<Y>` 的 PR 时完成发布。
 
-### 5. Agent 创建 Backport PR、语义超范围审计与确定性硬护栏
+### 5. PR Review 超范围审计、按需 Agent 冲突适配与确定性硬护栏
 
-沿用 [Nightly CI Repair](../../../../.github/workflows/nightly-ci-repair.yml) 与 [Pre Release](../../../../.github/workflows/prepare-release.yml) 验证过的信任边界：在复用的 [Backport Release Hotfixes](../../../../.github/workflows/backport-release-fixes.yml) 中，所有由 Milestone 或 `hotfix:` 触发的 backport PR 均由只读 Agent 任务（`contents: read`、受限 `--max-turns` 与超时、`--json-schema` 结构化输出、无写权限 token）完成准备，并与受信任控制任务严格隔离，由控制任务负责校验硬护栏、创建签名与 DCO 提交以及打开或更新 PR 和标签：
+沿用 [Nightly CI Repair](../../../../.github/workflows/nightly-ci-repair.yml) 与 [Pre Release](../../../../.github/workflows/prepare-release.yml) 验证过的信任边界：只读 Agent 执行（`contents: read`、受限 `--max-turns` 与超时、`--json-schema` 结构化输出、无写权限 token）与受信任控制任务严格隔离，由控制任务负责校验硬护栏、创建签名与 DCO 提交以及打开或更新 PR 和标签：
 
+- **PR Review 阶段语义 Out-of-Scope 审计**（位于 [Claude](../../../../.github/workflows/claude.yml)，复用 Reviewer + 独立 Verifier 模式）：
+  - 在 PR 审阅阶段执行，避免在干净 backport 时重复跑 LLM 审计：将 diff 中的每个逻辑代码块与 PR 标题、正文及关联 Issue 对照（识别 `drive-by-refactor`、`undocumented-behavior-change`、`unrelated-fix`、`extra-feature`、`conflict-drift`），并由无前置上下文的独立只读 Verifier 检查调用方、类型与测试以消除误报。
+  - 在 `main` PR 上：在合入前尽早发现超范围改动，引导作者及时拆分或裁剪无关代码。
+  - 在 `release/v*` PR 上（含自动回移、冲突适配及人工 PR）：同步核对所引用的源 PR（存在 `<!-- release-backport-source-pr: N -->` 时），将超出描述或源 PR 范围的冲突漂移与未说明改动标记为 Blocker。
+- **干净补丁零 LLM 快速回移与按需 Agent 冲突适配**（位于 [Backport Release Hotfixes](../../../../.github/workflows/backport-release-fixes.yml)）：
+  - 优先执行确定性 `scripts/release/backport-patch.js`（`git apply --3way`）：命中 `already-present` 时直接标记完成；若干净应用，则跳过 LLM 调用，确定性处理 `Releasing` 状态下已提供的双语发布说明并校验硬护栏，直接交由受信任控制任务打开待审 backport PR。
+  - 仅当已审阅合入 `main` 的 PR 在 `git apply --3way` 阶段发生 `conflict` 时，`prepare-backport` 才拉起受限只读 Claude Agent 做最小语义冲突适配、运行定向验证（`vitest`、`oxlint`）、记录 `deviationsFromSource` 并上传已验证的 `.patch` 产物（`verified: true`），交由受信任控制任务打开 **Draft** backport PR；未验证通过或 API 故障时安全回退为 `backport-failed/v<X>.<Y>` 并附带诊断信息。
 - **确定性硬护栏**（在 [CI](../../../../.github/workflows/ci.yml) 与回移脚本中默认失败关闭，Agent 无法绕过）：
   - 拒绝任何将 `main` 历史合入 `release/v<X>.<Y>` 的合并提交。
-  - 对修改 `migrations/sqlite-drizzle/**` 或 `src/main/data/db/schemas/**` 的 `release/v*` PR 默认直接失败拦截，除非维护者施加显式豁免标签与审批。
-  - 拒绝非发版 PR 修改 4 个发版元数据文件（`Releasing` 状态允许更新发布说明除外）、`.github/workflows/**`、`scripts/release/**`、`docs/**` 与 `.agents/**`。
+  - 对修改 `migrations/sqlite-drizzle/**` 或 `src/main/data/db/schemas/**` 的 `release/v*` PR 默认直接失败拦截，除非维护者施加 `backport-migration-override` 与审批。
+  - 拒绝非发版 PR 修改 4 个发版元数据文件（`Releasing` 状态允许更新发布说明除外）、`.github/workflows/**`、`scripts/release/**`、`docs/**` 与 `.agents/**`，除非施加 `backport-override`。
   - 比对源 PR 与 backport PR 的文件差异，暴露人工或 Agent 解冲突时触及的额外文件。
-- **Agent 语义 Out-of-Scope 审计**（复用 [Claude](../../../../.github/workflows/claude.yml) 的 Reviewer + 独立 Verifier 模式）：
-  - 将 diff 中的每个逻辑代码块映射到 PR 标题、正文与关联 Issue，并由无前置上下文的独立只读 Verifier 检查调用方、类型与测试以消除误报。
-  - 识别未说明的改动（`drive-by-refactor`、`undocumented-behavior-change`、`unrelated-fix`、`extra-feature`、`conflict-drift`），同时识别试图通过拉宽 PR 描述将无关重构或新特性打包进 patch PR 的情况。
-  - 输出结构化 `PASS`、`WARN` 或 `BLOCK` 结论：在 `main` PR 上仅作建议性评论；在 `release/v*` PR 上作为强制检查执行（未批准的 `BLOCK` 拒绝打开自动 backport PR 并打标 `backport-out-of-scope/v<X>.<Y>`，或使人工 PR 检查失败，需裁剪超范围 hunk 或由维护者贴上 `backport-scope-approved` 显式豁免标签）。
-- **Agent 补丁准备、冲突适配与 PR 生成**：
-  - 优先执行确定性 `scripts/release/backport-patch.js`（`git apply --3way`）；若命中 `already-present` 则直接收尾标记；若在已审阅合入 `main` 的 PR 上发生冲突，由只读 Agent 在 `release/v<X>.<Y>` 上做最小语义适配并运行定向验证（`vitest`、`oxlint`、typecheck）。
-  - 由 Agent 组织 backport PR 标题、摘要、Out-of-Scope 报告、源 PR 差异说明，并在 `Releasing` 状态（且为用户可见修复）时更新 `electron-builder.yml` 与 `release-history.json` 双语发布说明，仅在验证通过（`verified: true`）时上传 `.patch` 产物与结构化计划 JSON。
-  - 受信任控制任务复检目标分支与硬护栏后，创建签名与 DCO 提交并打开或更新 backport PR（干净 `PASS` 直接待审，冲突适配或 `WARN` 打开为 **Draft**）；未验证通过的冲突或 API 故障安全回退为 `backport-failed/v<X>.<Y>` 并附带诊断信息转交人工处理。
 
 ### 6. Commit 与 PR 标题规范检查（`@commitlint/cli`）
 
@@ -101,10 +100,10 @@ Status: proposed
 - AC3 — 为即将合入或已合入 `main` 的 PR 挂上活跃 minor 的 Milestone（或合入 `hotfix:` PR）时，复用 `backport-release-fixes.yml` 在 `Accumulating` 状态准备仅含代码的独立 backport PR，在 `Releasing` 状态聚合更新元数据，并通过 `backport/v<X>.<Y>`、`backported/v<X>.<Y>` 与 `backport-failed/v<X>.<Y>` 标签追踪状态。 (verification: 回移目标与补丁单元测试及工作流 fixture；owner: 回移自动化)
 - AC4 — `Post Release` 通过结构化更新与重新生成的 `product-manifest.json`，在连续 patch 发布（`vX.Y.0 -> vX.Y.1 -> vX.Y.2`）后零三路合并冲突地将 4 个发布元数据文件同步回 `main`，并关闭已发布的 Milestone。 (verification: 多 patch 元数据同步单元测试；owner: 发布脚本)
 - AC5 — 确定性护栏在 `release/v*` PR 上拦截合入 `main`、修改 `migrations/sqlite-drizzle/**` 或 `src/main/data/db/schemas/**` 以及未授权修改发版元数据或控制面文件，除非存在显式维护者豁免。 (verification: 护栏单元测试与 `release/v*` CI 检查；owner: 发布护栏)
-- AC6 — 只读 Agent 任务准备每份 backport PR 时配合独立 Verifier 校验 diff 与 PR 描述一致性及源/回移漂移，在不持有仓库写权限的前提下输出结构化 `PASS`/`WARN`/`BLOCK` 结论与 PR 摘要，拒绝未批准的 `BLOCK` 项（打标 `backport-out-of-scope/v<X>.<Y>`）并使未批准的 `release/v*` PR 检查失败。 (verification: schema 与 fixture 测试及获准 PR 审计运行；owner: Agent CI 工作流)
-- AC7 — 当确定性 `git apply --3way` 成功或经定向验证的 Agent 冲突适配通过时，只读 Agent 上传 `.patch` 产物与差异说明，由受信任任务创建带签名 DCO 提交的 backport PR（冲突适配或 `WARN` 为 Draft）；未验证通过或 API 失败时安全回退为 `backport-failed/v<X>.<Y>`。 (verification: 冲突 fixture 测试与获准工作流运行；owner: 回移自动化)
+- AC6 — `claude.yml` PR Review 在合入前对 `main` PR 执行语义 Out-of-Scope 审计（配合独立 Verifier 将 diff 代码块与 PR 标题、正文及关联 Issue 对照），并在无仓库写权限的前提下核查 `release/v*` backport PR 是否存在相对源 PR 的冲突漂移或范围蔓延。 (verification: 工作流契约测试与获准 PR 审阅运行；owner: Agent CI 工作流)
+- AC7 — 干净 `git apply --3way` 补丁跳过 LLM 调用并确定性地直接打开待审 backport PR；仅在冲突时拉起受限只读冲突适配 Agent 运行定向检查并上传已验证 `.patch` 产物与差异说明，由受信任任务打开 Draft backport PR，未验证通过或 API 失败时安全回退为 `backport-failed/v<X>.<Y>`。 (verification: 适配校验器 fixture、工作流契约测试与获准冲突运行；owner: 回移自动化)
 - AC8 — `@commitlint/cli` 配合共享 `commitlint.config.mjs` 在 `pull_request` 上通过 `env:` 标准输入安全校验 PR 标题（覆盖 fork PR、`hotfix` 类型、`kebab-case` scope 及 bot/revert 豁免）并提供本地提交检查，同时 `branching-strategy.md`、`release-workflow.md` 与 `prepare-release` 技能与交付行为保持一致。 (verification: commitlint 单元测试、CI 工作流检查与文档门禁；owner: CI 与文档)
 
 ## 风险
 
-若一条 minor 发布线存活过久，与 `main` 的漂移会推高回移冲突率；保持 2 至 4 周的常规 minor 发布节奏可控制漂移幅度。Agent 语义审计与冲突适配可能出现误报或遭遇 API 中断；通过独立 Verifier、`backport-scope-approved` 豁免与 API 故障时安全回退人工回移，可在不阻塞发版的同时由确定性护栏守住硬不变量。仅对已审阅合入 `main` 的 PR 在无写权限 `contents: read` 任务中运行回移与冲突 Agent，可限制提示词注入风险。过渡期内严格使用两段正则匹配可隔离历史三段命名 `release/v<X>.<Y>.<Z>` 分支。此外，若用户在 GitHub 界面手工改写 squash 提交标题可能绕过 PR 标题检查，需保持 GitHub 默认 squash 标题为 PR 标题并在合入前由审阅人核对。
+若一条 minor 发布线存活过久，与 `main` 的漂移会推高回移冲突率；保持 2 至 4 周的常规 minor 发布节奏可控制漂移幅度。Agent 语义审阅与冲突适配可能出现误报或遭遇 API 中断；通过独立 Verifier 与 API 故障时安全回退人工回移，可在不阻塞发版的同时由确定性护栏守住硬不变量。仅对已审阅合入 `main` 的 PR 在无写权限 `contents: read` 任务中运行冲突适配 Agent，可限制提示词注入风险。过渡期内严格使用两段正则匹配可隔离历史三段命名 `release/v<X>.<Y>.<Z>` 分支。此外，若用户在 GitHub 界面手工改写 squash 提交标题可能绕过 PR 标题检查，需保持 GitHub 默认 squash 标题为 PR 标题并在合入前由审阅人核对。

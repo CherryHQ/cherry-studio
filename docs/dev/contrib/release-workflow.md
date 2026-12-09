@@ -20,7 +20,7 @@ sources:
   - scripts/release/release-line.js
   - scripts/release/sync-post-release-metadata.js
   - scripts/release/check-backport-guardrails.js
-  - scripts/release/validate-backport-audit.js
+  - scripts/release/validate-backport-adaptation.js
   - .agents/skills/prepare-release/SKILL.md
   - scripts/release/js-bundle.js
   - scripts/release/js-bundle-cache.js
@@ -44,7 +44,8 @@ The release branch is the source of every installer and release asset. `main` re
 | Validate | `release/v<X>.<Y>` | **CI** | Runs tests and deterministic `release-guardrails` on PRs and pushes |
 | Dispatch | Successful `release/v<X>.<Y>` push **CI** | **Auto Release Build** | Skips in `Accumulating` state; dispatches one exact-head build in `Releasing` state |
 | Build | `release/v<X>.<Y>` | **Release** | Creates or moves the draft tag, uploads artifacts, and composes the release body |
-| Backport | Merged `main` PR (Milestone or `hotfix:`) | **Backport Release Fixes** | Read-only Agent audits Out-of-Scope / adapts conflicts; trusted job opens the backport PR |
+| Backport | Merged `main` PR (Milestone or `hotfix:`) | **Backport Release Fixes** | Deterministic apply on clean patches; read-only Agent adapts conflicts into Draft PRs |
+| Review | `main` and `release/v<X>.<Y>` PRs | **Claude** | Runs semantic Out-of-Scope (Diff-to-PR-Description) and code-review verification |
 | Approve and publish | Successful exact-head all-platform build | **Release** | Waits for `release` Environment approval, revalidates hotfixes and Milestone backports, and publishes |
 | Mirror packages | Published GitHub Release | **Release** | Uploads the recorded COS assets to GitCode |
 | Synchronize | Published GitHub Release | **Post Release** | Applies structured metadata updates to `main`, opens `release-sync/v<version>`, and closes Milestone |
@@ -196,17 +197,16 @@ All fixes still land on `main` first:
 
 **Backport Release Fixes** runs in two isolated jobs under the `release-state` write lock:
 
-- **`prepare-backport` (`contents: read`)**: Runs deterministic `backport-patch.js` (`git apply --3way`), then invokes a bounded read-only Claude Agent to perform a semantic Out-of-Scope audit (checking diff-to-PR-description alignment with an independent verifier pass), adapt conflicts with scoped verification when `git apply --3way` conflicts, compose the PR summary and deviation report, and (in `Releasing` state only) update bilingual release notes.
-- **`backport` (`contents: write`)**: Enforces deterministic hard guardrails (blocks `main` merges, `migrations/sqlite-drizzle/**` and `src/main/data/db/schemas/**` changes, and unauthorized metadata/control-plane edits), creates the GitHub-verified DCO commit, and opens the backport PR (or **Draft** PR when conflict-adapted or `WARN`).
+- **`prepare-backport` (`contents: read`)**: Runs deterministic `backport-patch.js` (`git apply --3way`). On clean patches it skips LLM execution, applies any `Releasing`-state bilingual `release-note` fence deterministically, and checks guardrails. On `git apply --3way` conflicts it invokes a bounded read-only Claude Agent to adapt conflicts minimally with scoped `vitest`/`oxlint` verification and record source deviations.
+- **`backport` (`contents: write`)**: Enforces deterministic hard guardrails (blocks `main` merges, `migrations/sqlite-drizzle/**` and `src/main/data/db/schemas/**` changes, and unauthorized metadata/control-plane edits), creates the GitHub-verified DCO commit, and opens the backport PR (ready for review on clean applies so **Claude** PR Review runs Out-of-Scope checks immediately, or **Draft** when conflict-adapted).
 
 Track the source pull request by its release-line labels:
 
 | Label | Meaning | Operator action |
 | --- | --- | --- |
-| `backport/v<X>.<Y>` | A backport pull request is open | Review the backport PR (and Out-of-Scope audit) and wait for CI (`release-guardrails`) |
+| `backport/v<X>.<Y>` | A backport pull request is open | Review the backport PR (including PR Review Out-of-Scope checks) and wait for CI (`release-guardrails`) |
 | `backported/v<X>.<Y>` | The backport pull request was merged, or the fix was already present | In `Releasing` state, wait for CI and the automatic rebuild; in `Accumulating` state, continue collecting fixes until **Pre Release** |
-| `backport-out-of-scope/v<X>.<Y>` | Blocked by semantic Out-of-Scope audit or deterministic guardrails | Trim extra changes, or apply `backport-scope-approved` / guardrail override if explicitly approved |
-| `backport-failed/v<X>.<Y>` | Conflict adaptation or preparation failed, or the backport PR closed unmerged | Inspect the workflow diagnostics or complete a manual backport PR |
+| `backport-failed/v<X>.<Y>` | Conflict adaptation, guardrail validation, or preparation failed, or the backport PR closed unmerged | Inspect the workflow diagnostics, apply explicit guardrail override if approved, or complete a manual backport PR |
 
 Every `release/v*` pull request also runs `release-guardrails` in **CI** to catch `main` merges, database migrations, and source-PR file drift on manual backports.
 
