@@ -8,17 +8,19 @@ English | [中文](2026-12-09-nano-banana-3-mask-base-image-opacity.zh.md)
 
 Google's `gemini-nano-banana-3` rejects RGBA base images with transparent pixels in `BASE_IMAGE + MASK` requests with `400 INVALID_ARGUMENT`. Previously, `normalizeImageEditInputs` only handled JPEG HDR gain maps, so transparent PNGs reached the API unchanged and masked edits failed. See the [Nano Banana 3 image model note](../feature/2026-12-09-nano-banana-3-image-model.md).
 
+In #27034, Sharp applied WebP EXIF Orientation during flattening. Chromium kept the original pixel coordinates for the preview and mask, so the uploaded base image and mask diverged.
+
 ## Decision
 
 - For requests with input images, `AiService.generateImage` calls `normalizeImageEditInputs` once before either `generateImageViaJob` or `resolveTransportFor`. Normalizing at this point precedes key rotation. It enables `flattenBaseImageAlpha` only when `!useJobTransport && Boolean(request.mask) && isNanoBanana3ModelId(getRawModelId(model))`.
-- When enabled, `normalizeImageEditInputs` uses Sharp metadata to inspect alpha on the first (`index === 0`) non-JPEG base64 data URL. If `metadata.hasAlpha === true`, it uses `autoOrient().flatten({ background: '#ffffff' }).png().toBuffer()` to produce an opaque three-channel PNG upload copy. The original `FileEntry` on disk stays intact.
+- When enabled, `normalizeImageEditInputs` uses Sharp metadata to inspect alpha on the first (`index === 0`) non-JPEG base64 data URL. If `metadata.hasAlpha === true`, it calls `autoOrient()` only when Sharp detects `metadata.format !== 'webp'` from the bytes. Chromium's WebP decoder ignores EXIF Orientation, as observed in Electron 45.2.2, so the preview and `MASK` use the original pixel coordinates. The pipeline then uses `flatten({ background: '#ffffff' }).png().toBuffer()` to produce an opaque three-channel PNG upload copy. The original `FileEntry` on disk stays intact.
 - Errors thrown while reading the header with Sharp's `metadata()` (including the pixel-limit check) or flattening and re-encoding a base image with alpha propagate through the existing error path. For `metadata.hasAlpha === false`, normalization reads only the header and passes the original bytes through, as it does for ordinary non-HDR JPEGs.
 
 ## Alternatives considered
 
 - Block transparent base images in the renderer. Users would have to remove transparency externally, a channel-based check could flag fully opaque four-channel screenshots, and main-process callers would bypass the restriction.
 - Add a transparency warning or a background color picker to the editor. This would require scanning pixels in the renderer or adding IPC, plus maintaining strings in 18 languages.
-- Copy the EXIF orientation with `withExif`. Keeping pixels in their original orientation would misalign the base image with the `MASK` exported in Chromium's display dimensions.
+- Copy the EXIF orientation with `withExif`. For formats such as PNG where Chromium applies EXIF Orientation, keeping pixels in their original orientation would misalign them with the `MASK` exported in Chromium's display dimensions.
 - Normalize after `resolveTransportFor`. Invalid input or cancellation could advance the key rotation cache before normalization fails.
 - Use `stats().isOpaque` to skip RGBA images whose alpha values are all 255, or fully decode PNGs without alpha to check for pixel-stream corruption. Skipping RGBA could leave a four-channel image the server would reject. Full decoding would remove the header-only fast path.
 
@@ -33,4 +35,20 @@ Google's `gemini-nano-banana-3` rejects RGBA base images with transparent pixels
 - Regression — `AiService.test.ts` (146 passed) captures the 512×512 masked request to check the opaque base image and unchanged mask bytes. The transparent `UPSCALE` case checks that the request sends only the original source bytes, with no `aspectRatio`.
 - Regression — `googleImageModel.test.ts` and `gatewayImageModel.test.ts` (32 passed in the first verification round) cover `BASE_IMAGE` and `MASK` part metadata, rejection of masks without a base image, and the `UPSCALE` request shape.
 
-Live Google API and Electron UI checks were not run.
+- Regression — #27034: The two focused test files had 9 failures and 208 passes before the fix, then 217 passes after it. Orientations 2–4 changed the corner order. Orientations 5–8, the WebP declared as `image/png`, and the captured Google SDK request had a rotated `160×200` base image before the fix. The fixed request contains an opaque, EXIF-free `200×160` `BASE_IMAGE` and a `200×160` `MASK`. The white mask sample aligns with the red quadrant composited over white.
+
+Local #27034 probe output for a `200×160` four-quadrant sample with alpha 128 and EXIF Orientation 6. The Electron probe measured `<img>.naturalWidth/Height` and sampled the four corners with `drawImage`.
+
+```text
+sharp 0.35.5 / libvips 8.18.7
+WEBP metadata: {w:200,h:160,o:6,fmt:'webp',alpha:true}
+WEBP sharp.autoOrient().flatten().png() -> {w:160,h:200}
+WEBP sharp.flatten().png() -> {w:200,h:160}
+PNG  metadata: {w:200,h:160,o:6,fmt:'png',alpha:true}
+
+Electron 45.2.2 / Chromium 156.0.8078.80
+WEBP -> naturalSize 200×160, TL=[255,0,2,128] TR=[0,255,0,128] BL=[0,0,255,128] BR=[255,255,0,128]
+PNG  -> naturalSize 160×200, TL=[0,0,255,128] TR=[255,0,0,128] BL=[255,255,0,128] BR=[0,255,0,128]
+```
+
+Verification used the Electron decoder probe and a main-process test that captures the Google SDK request at `fetch`. Full Electron UI-to-HTTP and live Google API checks were not run.
