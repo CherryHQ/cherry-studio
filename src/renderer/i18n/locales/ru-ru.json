@@ -622,7 +622,6 @@
   "agent.toolPermission.error.sendFailed": "Не удалось отправить ваше решение. Попробуйте ещё раз.",
   "agent.toolPermission.inputPreview": "Предварительный просмотр ввода инструмента",
   "agent.toolPermission.pendingBadge": "Ожидается",
-  "agent.toolPermission.policyEvidence": "Подробности обнаруженной команды",
   "agent.toolPermission.reasonLabel": "Причина отклонения (необязательно)",
   "agent.toolPermission.reasonPlaceholder": "Сообщите Агенту, что сделать вместо этого",
   "agent.toolPermission.risk.destructive": "Удаляет или перезаписывает данные.",

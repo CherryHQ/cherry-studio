@@ -93,7 +93,14 @@ function getCommandPolicy(part: PermissionToolPart): CommandApprovalDetails | un
         typeof rule.ruleId === 'string' &&
         typeof rule.reasonCode === 'string' &&
         typeof rule.evidence === 'string'
-          ? [{ ruleId: rule.ruleId, reasonCode: rule.reasonCode, evidence: rule.evidence }]
+          ? [
+              {
+                ruleId: rule.ruleId,
+                reasonCode: rule.reasonCode,
+                evidence: rule.evidence,
+                ...(typeof rule.label === 'string' ? { label: rule.label } : {})
+              }
+            ]
           : []
       )
     }

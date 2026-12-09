@@ -608,7 +608,6 @@
   "agent.toolPermission.error.sendFailed": "ไม่สามารถส่งการตัดสินใจของคุณ โปรดลองอีกครั้ง",
   "agent.toolPermission.inputPreview": "พรีวิวอินพุตเครื่องมือ",
   "agent.toolPermission.pendingBadge": "รอดำเนินการ",
-  "agent.toolPermission.policyEvidence": "รายละเอียดคำสั่งที่ตรงกับกฎ",
   "agent.toolPermission.reasonLabel": "เหตุผลในการปฏิเสธ (ไม่บังคับ)",
   "agent.toolPermission.reasonPlaceholder": "บอกเอเจนต์ว่าควรทำอะไรแทน",
   "agent.toolPermission.risk.destructive": "ลบหรือเขียนทับข้อมูล",

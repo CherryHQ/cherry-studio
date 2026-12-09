@@ -608,7 +608,6 @@
   "agent.toolPermission.error.sendFailed": "Ihre Entscheidung konnte nicht gesendet werden. Bitte versuchen Sie es erneut.",
   "agent.toolPermission.inputPreview": "Vorschau der Werkzeugeingabe",
   "agent.toolPermission.pendingBadge": "Ausstehend",
-  "agent.toolPermission.policyEvidence": "Details zum erkannten Befehl",
   "agent.toolPermission.reasonLabel": "Grund für die Ablehnung (optional)",
   "agent.toolPermission.reasonPlaceholder": "Teilen Sie dem Agent mit, was er stattdessen tun soll",
   "agent.toolPermission.risk.destructive": "Löscht Daten oder überschreibt sie.",

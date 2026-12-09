@@ -622,7 +622,6 @@
   "agent.toolPermission.error.sendFailed": "Nie udało się przesłać Twojej decyzji. Spróbuj ponownie.",
   "agent.toolPermission.inputPreview": "Podgląd danych wejściowych narzędzia",
   "agent.toolPermission.pendingBadge": "Oczekuje",
-  "agent.toolPermission.policyEvidence": "Pasujące fragmenty polecenia",
   "agent.toolPermission.reasonLabel": "Powód odrzucenia (opcjonalnie)",
   "agent.toolPermission.reasonPlaceholder": "Poinformuj agenta, co ma zrobić zamiast tego",
   "agent.toolPermission.risk.destructive": "Usuwa lub zastępuje dane.",

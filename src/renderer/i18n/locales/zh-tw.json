@@ -608,7 +608,6 @@
   "agent.toolPermission.error.sendFailed": "傳送您的決定失敗，請重試。",
   "agent.toolPermission.inputPreview": "工具輸入預覽",
   "agent.toolPermission.pendingBadge": "待確認",
-  "agent.toolPermission.policyEvidence": "符合規則的命令詳情",
   "agent.toolPermission.reasonLabel": "拒絕原因（選填）",
   "agent.toolPermission.reasonPlaceholder": "告訴智能體可以改用什麼方案",
   "agent.toolPermission.risk.destructive": "刪除或覆寫資料。",

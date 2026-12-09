@@ -608,7 +608,6 @@
   "agent.toolPermission.error.sendFailed": "Impossibile inviare la tua decisione. Riprova.",
   "agent.toolPermission.inputPreview": "Anteprima dei dati in ingresso allo strumento",
   "agent.toolPermission.pendingBadge": "In attesa",
-  "agent.toolPermission.policyEvidence": "Dettagli del comando rilevato",
   "agent.toolPermission.reasonLabel": "Motivo del rifiuto (facoltativo)",
   "agent.toolPermission.reasonPlaceholder": "Indica all'agente cosa fare in alternativa",
   "agent.toolPermission.risk.destructive": "Elimina o sovrascrive i dati.",
