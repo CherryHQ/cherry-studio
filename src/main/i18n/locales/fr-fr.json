@@ -331,6 +331,8 @@
   "paintings.generate_failed": "Échec de la génération de l'image",
   "paintings.image_download_failed": "L’image a été générée, mais son téléchargement a échoué.",
   "paintings.image_mix_failed": "Échec du mélange des images",
+  "paintings.upscale.requires_2k_for_8k": "L’agrandissement en 8K nécessite une image source d’au moins 2K (ou dont le côté le plus long mesure ≥ 4096 px). Agrandissez d’abord l’image en 2K.",
+  "paintings.upscale.unverifiable_size_for_8k": "Impossible de vérifier les dimensions de l’image source pour l’agrandissement en 8K. Utilisez une image locale d’au moins 2K (ou dont le côté le plus long mesure ≥ 4096 px), ou agrandissez d’abord l’image en 2K.",
   "remote.interaction.accept": "Accepter",
   "remote.interaction.allow": "Autoriser",
   "remote.interaction.allow_always": "Toujours autoriser",
