@@ -55,6 +55,7 @@ vi.unmock('@cherrystudio/ui')
 beforeEach(() => {
   clearLocalAgentAuthStatusCache()
   mockPreferenceState.set('feature.code_cli.configs', {})
+  mockPreferenceState.set('feature.code_cli.selected_agent', '')
   MockUseCacheUtils.resetMocks()
   MockUseDataApiUtils.resetMocks()
   MockUseDataApiUtils.mockQueryData('/agents', { items: [], total: 0, page: 1 })
@@ -1179,6 +1180,18 @@ describe('local agent settings navigation', () => {
     navigation.search = { id: 'codex' }
     rerender(<LocalAgentDirectory />)
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Codex'))
+  })
+
+  it('restores the last viewed entry on page re-entry (#27014)', async () => {
+    navigation.search = { id: 'codex' }
+    const first = render(<LocalAgentDirectory />)
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Codex')
+    await waitFor(() => expect(mockPreferenceState.get('feature.code_cli.selected_agent')).toBe('codex'))
+    first.unmount()
+
+    navigation.search = {}
+    render(<LocalAgentDirectory />)
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Codex')
   })
 
   it('keeps a dirty draft on cancellation and follows a retried link only after discard', async () => {

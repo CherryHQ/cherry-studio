@@ -317,14 +317,17 @@ export function LocalAgentDirectory({
   useEffect(() => {
     if (entry) void setLastSelectedId(entry.id)
   }, [entry, setLastSelectedId])
-  // The persisted selection can outlive its entry (e.g. an archived custom agent); fall
-  // back to the user's top entry rather than render a blank detail pane.
+  // The persisted selection can outlive its entry (e.g. a custom agent deleted outside
+  // this page); fall back to the user's top listed entry rather than render a blank
+  // detail pane. Archived agents still resolve here on purpose: the page shows their
+  // details when deep-linked, so they count as existing.
   useEffect(() => {
-    if (agentsLoading || selected === 'custom-new') return
-    if (selectionExists(selected, listedEntries)) return
+    // A route-requested entry may load late; the page waits for it, so never reset it.
+    if (requestedId || agentsLoading || selected === 'custom-new') return
+    if (selectionExists(selected, entries)) return
     const fallback = fallbackSelectedId(listedEntries)
     if (fallback) setSelected(fallback)
-  }, [agentsLoading, listedEntries, selected])
+  }, [requestedId, agentsLoading, entries, listedEntries, selected])
   useEffect(() => {
     if (pendingSelection && entry?.id.startsWith('cli:')) navigateToSelection()
   }, [pendingSelection, entry?.id, navigateToSelection])
