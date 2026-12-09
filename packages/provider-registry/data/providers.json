@@ -769,6 +769,35 @@
       "name": "AMD GPU Cloud"
     },
     {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "DotHoosh - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://gateway.dothoosh.com/anthropic"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://gateway.dothoosh.com"
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://gateway.dothoosh.com"
+        }
+      },
+      "id": "dothoosh",
+      "metadata": {
+        "website": {
+          "apiKey": "https://gateway.dothoosh.com/api-keys",
+          "docs": "https://gateway.dothoosh.com/docs",
+          "models": "https://gateway.dothoosh.com/models",
+          "official": "https://gateway.dothoosh.com"
+        }
+      },
+      "name": "DotHoosh"
+    },
+    {
       "availableInEditions": ["global", "cn"],
       "defaultChatEndpoint": "openai-chat-completions",
       "description": "TokenDance - AI model provider",
@@ -3001,5 +3030,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "9ff8d3e7b0a65b77"
 }
