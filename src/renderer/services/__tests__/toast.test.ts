@@ -110,9 +110,10 @@ describe('app-owned localized toasts', () => {
 
     const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
     expect(shown.title).toBe(enUS['error.pi_retired_history_validation_failed'])
-    // Mocked t returns the catalog template (with {{sessionId}}); the key point
-    // is the toast prefers the localized detail over the English fallback.
-    expect(shown.details).toBe(enUS['error.pi_retired_history_validation_failed_detail'])
+    // The localized detail wins over the English fallback, with the session id interpolated.
+    expect(shown.details).toBe(
+      enUS['error.pi_retired_history_validation_failed_detail'].replace('{{sessionId}}', 'session-abc')
+    )
   })
 })
 

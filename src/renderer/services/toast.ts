@@ -107,12 +107,12 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     key: context.key,
     title: outputLimit
       ? i18n.t('error.output_token_limit_reached')
-      : appOwnedTitle ??
+      : (appOwnedTitle ??
         (planQuota
           ? i18n.t('models.detail.quota_insufficient_for_request')
           : category === 'unknown'
             ? details || i18n.t('error.unknown')
-            : i18n.t(diagnosisKey)),
+            : i18n.t(diagnosisKey))),
     description:
       [
         context.mcpServer?.name ?? provider?.name,
