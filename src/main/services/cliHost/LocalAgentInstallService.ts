@@ -988,7 +988,23 @@ export class LocalAgentInstallService extends BaseService {
         }
       }
       const normalize = (value: string | undefined) => (value ? (valid(value) ?? value) : undefined)
-      if (normalize(detectedVersion) !== normalize(targetVersion)) {
+      // A non-semver request (e.g. the `latest` dist-tag from cli_install)
+      // cannot be compared literally: BinaryManager resolves it to a concrete
+      // version, so compare the selected executable against that managed
+      // version instead. A mismatch still means a shadowing system copy won
+      // detection, so the shadowing check is preserved (#19313).
+      if (valid(targetVersion) === null) {
+        let managedVersion: string | undefined
+        try {
+          const snapshot = (await application.get('BinaryManager').getToolSnapshots(['dsh']))['dsh']
+          managedVersion = snapshot?.application?.status === 'applied' ? snapshot.application.version : undefined
+        } catch {
+          managedVersion = undefined
+        }
+        if (managedVersion !== undefined && normalize(detectedVersion) !== normalize(managedVersion)) {
+          return { ok: false, reason: 'unsupported' }
+        }
+      } else if (normalize(detectedVersion) !== normalize(targetVersion)) {
         return { ok: false, reason: 'unsupported' }
       }
     }

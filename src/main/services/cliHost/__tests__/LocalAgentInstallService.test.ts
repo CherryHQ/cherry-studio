@@ -1362,6 +1362,46 @@ else process.exit(1);
     expect(result).toMatchObject({ ok: false, reason: 'unsupported' })
   })
 
+  it('accepts a latest-tagged managed DSH repair matching the managed version (#19313)', async () => {
+    // `latest` resolves to a concrete version inside BinaryManager, so the
+    // post-repair check must compare against that managed version instead of
+    // the literal tag. Otherwise a successful repair is misreported as
+    // unsupported after the install already changed.
+    const repairedVersion = '0.2.1'
+    const binaryManager = application.get('BinaryManager') as any
+    let repaired = false
+    const installByName = vi.fn(async ({ name, targetVersion }: { name: string; targetVersion?: string }) => {
+      expect(name).toBe('dsh')
+      expect(targetVersion).toBe('latest')
+      repaired = true
+      state.managed.dsh = '/managed/dsh'
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        if (!repaired) {
+          return {
+            ...base,
+            dsh: { name: 'dsh', availability: { source: 'none' }, application: { status: 'broken' } }
+          }
+        }
+        return {
+          ...base,
+          dsh: {
+            name: 'dsh',
+            availability: { source: 'mise', path: '/managed/dsh', version: repairedVersion },
+            application: { status: 'applied', version: repairedVersion }
+          }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const result = await new LocalAgentInstallService().install('deepseek-harness', 'latest')
+    expect(installByName).toHaveBeenCalledWith({ name: 'dsh', targetVersion: 'latest' })
+    expect(result).toMatchObject({ ok: true, reused: false, path: '/managed/dsh' })
+  })
+
   it('settles post-repair discovery as stopping when quitting during the follow-up (#19313)', async () => {
     // After the managed repair settles, a slow shell refresh/detection must
     // not hold onStop past the 5s budget: the follow-up races the service
