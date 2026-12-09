@@ -4868,6 +4868,7 @@
   "settings.data.markdown_export.path": "Đường dẫn Xuất Mặc định",
   "settings.data.markdown_export.path_placeholder": "Đường dẫn xuất",
   "settings.data.markdown_export.select": "Chọn",
+  "settings.data.markdown_export.show_message_timestamp": "Thêm ngày giờ của tin nhắn vào tệp Markdown",
   "settings.data.markdown_export.show_model_name.help": "Khi được bật, tên mô hình sẽ được hiển thị khi xuất ra Markdown. Lưu ý: Tùy chọn này cũng ảnh hưởng đến tất cả các phương pháp xuất qua Markdown, như Notion, Yuque, v.v.",
   "settings.data.markdown_export.show_model_name.title": "Sử dụng Tên Mô hình khi Xuất",
   "settings.data.markdown_export.show_model_provider.help": "Hiển thị nhà cung cấp mô hình (ví dụ: OpenAI, Gemini) khi xuất sang Markdown",

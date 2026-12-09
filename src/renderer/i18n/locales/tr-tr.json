@@ -4868,6 +4868,7 @@
   "settings.data.markdown_export.path": "Varsayılan Aktarım Yolu",
   "settings.data.markdown_export.path_placeholder": "Aktarım Yolu",
   "settings.data.markdown_export.select": "Seç",
+  "settings.data.markdown_export.show_message_timestamp": "Markdown dosyalarına mesaj tarih ve saatlerini ekle",
   "settings.data.markdown_export.show_model_name.help": "Etkinleştirildiğinde, Markdown'a aktarırken model adı görüntülenir. Not: Bu seçenek Notion, Yuque vb. Markdown üzerinden yapılan tüm aktarım yöntemlerini de etkiler.",
   "settings.data.markdown_export.show_model_name.title": "Aktarımda Model Adını Kullan",
   "settings.data.markdown_export.show_model_provider.help": "Markdown'a aktarırken model sağlayıcısını (ör. OpenAI, Gemini) görüntüle",

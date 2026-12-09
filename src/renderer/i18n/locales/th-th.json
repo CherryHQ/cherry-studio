@@ -4868,6 +4868,7 @@
   "settings.data.markdown_export.path": "เส้นทางส่งออกเริ่มต้น",
   "settings.data.markdown_export.path_placeholder": "เส้นทางส่งออก",
   "settings.data.markdown_export.select": "เลือก",
+  "settings.data.markdown_export.show_message_timestamp": "ใส่วันที่และเวลาของข้อความในไฟล์ Markdown",
   "settings.data.markdown_export.show_model_name.help": "เมื่อเปิดใช้ ชื่อโมเดลจะแสดงเมื่อส่งออกเป็น Markdown หมายเหตุ: ตัวเลือกนี้ส่งผลต่อทุกวิธีส่งออกผ่าน Markdown เช่น Notion, Yuque ฯลฯ",
   "settings.data.markdown_export.show_model_name.title": "แสดงชื่อโมเดลเมื่อส่งออก",
   "settings.data.markdown_export.show_model_provider.help": "แสดงผู้ให้บริการโมเดล (เช่น OpenAI, Gemini) เมื่อส่งออกเป็น Markdown",

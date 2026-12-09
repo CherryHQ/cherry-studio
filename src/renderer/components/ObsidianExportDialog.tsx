@@ -266,16 +266,17 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
     setSubmitting(true)
     try {
       let markdown = ''
+      const headingOptions = { attributeModel: true }
       if (rawContent) {
         markdown = rawContent
       } else if (topic) {
-        markdown = await topicToMarkdown(topic, exportReasoning, undefined, undefined, undefined, true)
+        markdown = await topicToMarkdown(topic, exportReasoning, undefined, undefined, undefined, headingOptions)
       } else if (messages && messages.length > 0) {
-        markdown = await messagesToMarkdown(messages, exportReasoning, undefined, undefined, true)
+        markdown = await messagesToMarkdown(messages, exportReasoning, undefined, undefined, headingOptions)
       } else if (message) {
         markdown = exportReasoning
-          ? await messageToMarkdownWithReasoning(message, undefined, undefined, true)
-          : await messageToMarkdown(message, undefined, undefined, true)
+          ? await messageToMarkdownWithReasoning(message, undefined, undefined, headingOptions)
+          : await messageToMarkdown(message, undefined, undefined, headingOptions)
       } else {
         markdown = ''
       }

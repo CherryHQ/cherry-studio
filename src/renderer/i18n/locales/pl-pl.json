@@ -4920,6 +4920,7 @@
   "settings.data.markdown_export.path": "Domyślna ścieżka eksportu",
   "settings.data.markdown_export.path_placeholder": "Ścieżka eksportu",
   "settings.data.markdown_export.select": "Wybierz",
+  "settings.data.markdown_export.show_message_timestamp": "Dołącz datę i godzinę wiadomości do plików Markdown",
   "settings.data.markdown_export.show_model_name.help": "Gdy włączone, nazwa modelu będzie wyświetlana podczas eksportu do formatu Markdown. Uwaga: ta opcja wpływa również na wszystkie metody eksportu oparte na formacie Markdown, takie jak Notion, Yuque itp.",
   "settings.data.markdown_export.show_model_name.title": "Wyświetlaj nazwę modelu przy eksporcie",
   "settings.data.markdown_export.show_model_provider.help": "Wyświetlaj dostawcę modelu (np. OpenAI, Gemini) podczas eksportu do formatu Markdown",

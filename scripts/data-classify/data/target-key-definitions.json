@@ -1667,6 +1667,13 @@
       "defaultValue": "compact",
       "status": "classified",
       "description": "Display format for token counts in composer context usage indicator"
+    },
+    {
+      "targetKey": "data.export.markdown.show_message_timestamp",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Include each message's creation time in Markdown file exports"
     }
   ]
 }

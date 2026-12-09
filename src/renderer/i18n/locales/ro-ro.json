@@ -4872,6 +4872,7 @@
   "settings.data.markdown_export.path": "Cale export implicită",
   "settings.data.markdown_export.path_placeholder": "Cale export",
   "settings.data.markdown_export.select": "Selectează",
+  "settings.data.markdown_export.show_message_timestamp": "Include data și ora mesajelor în fișierele Markdown",
   "settings.data.markdown_export.show_model_name.help": "Când este activat, numele modelului va fi afișat la exportul în Markdown. Notă: Această opțiune afectează și toate metodele de export prin Markdown, cum ar fi Notion, Yuque etc.",
   "settings.data.markdown_export.show_model_name.title": "Folosește numele modelului la export",
   "settings.data.markdown_export.show_model_provider.help": "Afișează furnizorul modelului (de ex., OpenAI, Gemini) la exportul în Markdown",

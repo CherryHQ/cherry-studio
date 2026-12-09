@@ -4868,6 +4868,7 @@
   "settings.data.markdown_export.path": "기본 내보내기 경로",
   "settings.data.markdown_export.path_placeholder": "내보내기 경로",
   "settings.data.markdown_export.select": "선택",
+  "settings.data.markdown_export.show_message_timestamp": "Markdown 파일에 메시지 작성 시간 포함",
   "settings.data.markdown_export.show_model_name.help": "켜면 Markdown으로 내보낼 때 모델 이름을 표시합니다. 참고: 이 옵션은 Notion, Yuque 등 Markdown을 통한 모든 내보내기 방식에도 적용됩니다.",
   "settings.data.markdown_export.show_model_name.title": "내보내기에 모델 이름 사용",
   "settings.data.markdown_export.show_model_provider.help": "Markdown으로 내보낼 때 모델 제공자(예: OpenAI, Gemini)를 표시합니다",
