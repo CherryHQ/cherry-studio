@@ -48,7 +48,7 @@ describe('createPortalSignIn', () => {
 
   it('signs in as the community desktop with the official config-service by default', () => {
     vi.stubEnv('MAIN_VITE_CHERRY_CONFIG_ORIGIN', '')
-    createPortalSignIn(49152)
+    createPortalSignIn(49152, new AbortController().signal)
 
     expect(accountOptions()).toMatchObject({ client: 'community_desktop', appVersion: '2.1.0' })
     expect(accountOptions()).not.toHaveProperty('configOrigin')
@@ -56,13 +56,13 @@ describe('createPortalSignIn', () => {
 
   it('uses the configured config-service', () => {
     vi.stubEnv('MAIN_VITE_CHERRY_CONFIG_ORIGIN', ' https://config.example.test ')
-    createPortalSignIn(49152)
+    createPortalSignIn(49152, new AbortController().signal)
 
     expect(accountOptions().configOrigin).toBe('https://config.example.test')
   })
 
   it('returns to the registered loopback callback on the port this login listens on', () => {
-    createPortalSignIn(49152)
+    createPortalSignIn(49152, new AbortController().signal)
 
     expect(redirectFor('http://127.0.0.1/cloud-auth/callback')).toBe('http://127.0.0.1:49152/cloud-auth/callback')
   })
@@ -73,7 +73,7 @@ describe('createPortalSignIn', () => {
     ['HTTPS', 'https://127.0.0.1/cloud-auth/callback'],
     ['another path', 'http://127.0.0.1/oauth/callback']
   ])('refuses a region whose registered callback is %s', (_label, redirectUri) => {
-    createPortalSignIn(49152)
+    createPortalSignIn(49152, new AbortController().signal)
 
     expect(() => redirectFor(redirectUri)).toThrow('not registered')
   })
@@ -81,7 +81,7 @@ describe('createPortalSignIn', () => {
   it('bounds every sign-in request and keeps the SDK able to cancel it', async () => {
     const deadline = new AbortController()
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
-    createPortalSignIn(49152)
+    createPortalSignIn(49152, new AbortController().signal)
     const cancellable = new AbortController()
 
     const fetch = accountOptions().fetch

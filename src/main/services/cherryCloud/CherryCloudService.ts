@@ -101,6 +101,8 @@ type PendingAuthorization = {
   authorizationId: string
   /** Holds the sign-in state for every region the browser may return from. */
   signIn: CherryAccount
+  /** Issuer origins the browser may return from; any other callback belongs to another sign-in. */
+  issuers: ReadonlySet<string>
   expiresAt: string
   operation: AuthorizationOperation
 }
@@ -142,6 +144,15 @@ function cloudSignInError(error: unknown): unknown {
     return new CherryCloudLoginUnavailableError()
   }
   return error
+}
+
+/** Issuers a sign-in may return from: its authorization page, plus the switch target's on `/app/start`. */
+function signInIssuers(startUrl: string): ReadonlySet<string> {
+  const start = new URL(startUrl)
+  const pages = start.pathname.endsWith('/app/start')
+    ? [start.searchParams.get('authorize'), start.searchParams.get('switch')]
+    : [startUrl]
+  return new Set(pages.flatMap((page) => (page && URL.canParse(page) ? [new URL(page).origin] : [])))
 }
 
 function platformName(): 'darwin' | 'windows' | 'linux' {
@@ -280,7 +291,7 @@ export class CherryCloudService extends BaseService {
   private exchangePromise: {
     authorizationId: string
     state: string
-    promise: Promise<void>
+    promise: Promise<string | null>
   } | null = null
 
   protected async onInit(): Promise<void> {
@@ -426,7 +437,7 @@ export class CherryCloudService extends BaseService {
     let pending: PendingAuthorization | null = null
 
     try {
-      const signIn = createPortalSignIn(loopbackCallback.port)
+      const signIn = createPortalSignIn(loopbackCallback.port, operation.controller.signal)
       const started = await signIn.beginSignIn({ forceLogin: true }).catch((error: unknown) => {
         throw cloudSignInError(error)
       })
@@ -434,7 +445,7 @@ export class CherryCloudService extends BaseService {
       this.assertAuthorizationOperation(operation)
       const expiresAt = new Date(Date.now() + PORTAL_SIGN_IN_TTL_MS).toISOString()
       loopbackCallback.setExpiresAt(expiresAt)
-      pending = { authorizationId: randomUUID(), signIn, expiresAt, operation }
+      pending = { authorizationId: randomUUID(), signIn, issuers: signInIssuers(started.url), expiresAt, operation }
       this.cloudState = { ...this.cloudState, device, pending }
       this.schedulePendingExpiry(pending)
       this.emitStatus()
@@ -465,9 +476,9 @@ export class CherryCloudService extends BaseService {
   ): Promise<CherryCloudLoopbackCallback> {
     this.loopbackCallback?.dispose()
     const receiver = await CherryCloudLoopbackCallback.open(async (url) => {
-      await this.handleCallback(url)
+      const accountId = await this.handleCallback(url)
       if (this.loopbackCallback === receiver) this.loopbackCallback = null
-      return this.cloudState.session?.accountId ?? null
+      return accountId
     }, apiOrigin)
     if (this.lifecycleGeneration !== lifecycleGeneration) {
       receiver.dispose()
@@ -502,14 +513,22 @@ export class CherryCloudService extends BaseService {
     return device
   }
 
-  private async handleCallback(url: URL): Promise<void> {
+  /** Resolves to the account this callback signed in, or null when it signed nobody in. */
+  private async handleCallback(url: URL): Promise<string | null> {
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !== '/cloud-auth/callback') {
       throw new Error('Invalid Cherry Cloud callback')
     }
 
     const pending = this.cloudState.pending
     const callbackState = url.searchParams.get('state')
-    if (!pending || !callbackState) throw new Error('Cherry Cloud callback does not match an active authorization')
+    const issuer = url.searchParams.get('iss')
+    if (
+      !pending ||
+      !callbackState ||
+      (issuer && !pending.issuers.has(URL.canParse(issuer) ? new URL(issuer).origin : issuer))
+    ) {
+      throw new Error('Cherry Cloud callback does not match an active authorization')
+    }
 
     if (this.exchangePromise?.authorizationId === pending.authorizationId) {
       if (this.exchangePromise.state === callbackState) return this.exchangePromise.promise
@@ -534,7 +553,7 @@ export class CherryCloudService extends BaseService {
     return exchange
   }
 
-  private async exchangeCallback(pending: PendingAuthorization, callback: URL) {
+  private async exchangeCallback(pending: PendingAuthorization, callback: URL): Promise<string | null> {
     try {
       await pending.signIn.completeSignIn(callback.toString())
     } catch (error) {
@@ -547,11 +566,14 @@ export class CherryCloudService extends BaseService {
       }
       if (callback.searchParams.has('error')) {
         this.clearPendingAuthorization(pending)
-        return
+        return null
       }
-      return this.failAuthorization(pending, error)
+      this.failAuthorization(pending, error)
+      return null
     }
     try {
+      // A sign-in cancelled while its tokens were being redeemed never reaches Cloud.
+      if (!this.isPendingAuthorizationActive(pending)) throw new Error('Cherry Cloud authorization is no longer active')
       // config-service names the region's Cloud API; identity tokens go only to an origin this build trusts.
       const apiOrigin = getTrustedStoredCloudOrigin(pending.signIn.getRegion()?.endpoints.cloudApiOrigin)
       if (!apiOrigin) throw new Error('Cherry Cloud region is not trusted by this build')
@@ -572,13 +594,7 @@ export class CherryCloudService extends BaseService {
         token_set: entry.tokenSet,
         account: entry.account
       })
-      if (
-        !this.isAuthorizationOperationActive(pending.operation) ||
-        this.cloudState.pending !== pending ||
-        Date.parse(pending.expiresAt) <= Date.now()
-      ) {
-        throw new Error('Cherry Cloud authorization is no longer active')
-      }
+      if (!this.isPendingAuthorizationActive(pending)) throw new Error('Cherry Cloud authorization is no longer active')
 
       const tokenSet = exchanged.token_set
       const session = {
@@ -618,9 +634,19 @@ export class CherryCloudService extends BaseService {
           })
         })
       void this.syncEntitledModels().catch(() => undefined)
+      return session.accountId
     } catch (error) {
-      return this.failAuthorization(pending, error)
+      this.failAuthorization(pending, error)
+      return null
     }
+  }
+
+  private isPendingAuthorizationActive(pending: PendingAuthorization): boolean {
+    return (
+      this.isAuthorizationOperationActive(pending.operation) &&
+      this.cloudState.pending === pending &&
+      Date.parse(pending.expiresAt) > Date.now()
+    )
   }
 
   /** Ends a sign-in that could not be completed; a cancelled one ends quietly. */

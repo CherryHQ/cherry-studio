@@ -32,8 +32,9 @@ function loopbackRedirect(registration: RegionRegistration, port: number): strin
 /**
  * One sign-in through accounts-portal. The identity tokens stay in memory:
  * the desktop keeps only the Cherry Cloud session they are exchanged for.
+ * Cancelling the sign-in aborts every request it has in flight.
  */
-export function createPortalSignIn(callbackPort: number): CherryAccount {
+export function createPortalSignIn(callbackPort: number, cancelled: AbortSignal): CherryAccount {
   const values = new Map<string, string>()
   const configOrigin = import.meta.env.MAIN_VITE_CHERRY_CONFIG_ORIGIN?.trim()
   return createCherryAccount({
@@ -56,10 +57,11 @@ export function createPortalSignIn(callbackPort: number): CherryAccount {
       sha256: async (data) => new Uint8Array(createHash('sha256').update(data).digest())
     },
     fetch: (input, init) => {
-      const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      const signals = [cancelled, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]
+      if (init?.signal) signals.push(init.signal)
       return net.fetch(input instanceof Request ? input : String(input), {
         ...init,
-        signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+        signal: AbortSignal.any(signals)
       })
     }
   })
