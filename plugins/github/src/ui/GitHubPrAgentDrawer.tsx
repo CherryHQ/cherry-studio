@@ -30,7 +30,13 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger
+  DropdownMenuTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tooltip
 } from '@cherrystudio/ui'
 
 import type { AccountPullRequestDetail, GitHubRpcContract } from '../server/rpcContract'
@@ -319,9 +325,9 @@ export function GitHubPrAgentDrawer({
   if (viewMode === 'chat' && activeSession) {
     const EmbeddedChat = agentHost.EmbeddedChat
     const drawerToolbar = (
-      <div className="flex h-10 w-full items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/50 px-3">
+      <div className="flex h-10 w-full items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <Bot className="size-3.5 shrink-0 text-primary" />
+          <Bot className="size-3.5 shrink-0 text-muted-foreground" />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -345,7 +351,7 @@ export function GitHubPrAgentDrawer({
                       <div className="truncate text-[10px] text-muted-foreground">{session.environmentName}</div>
                     )}
                   </div>
-                  {session.id === activeSession.id && <Check className="size-3.5 shrink-0 text-primary" />}
+                  {session.id === activeSession.id && <Check className="size-3.5 shrink-0 text-muted-foreground" />}
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />
@@ -362,37 +368,40 @@ export function GitHubPrAgentDrawer({
           </DropdownMenu>
 
           {activeSession.environmentName && (
-            <Badge
-              variant="outline"
-              title={activeSession.workspacePath ?? undefined}
-              className="hidden h-5 max-w-[130px] shrink-0 gap-1 truncate px-1.5 font-mono text-[10px] sm:inline-flex">
-              <GitBranch className="size-2.5 shrink-0" />
-              <span className="truncate">{activeSession.environmentName}</span>
-            </Badge>
+            <Tooltip content={activeSession.workspacePath ?? undefined} asChild>
+              <Badge
+                variant="outline"
+                className="hidden h-5 max-w-[130px] shrink-0 gap-1 truncate px-1.5 text-[10px] sm:inline-flex">
+                <GitBranch className="size-2.5 shrink-0" />
+                <span className="truncate">{activeSession.environmentName}</span>
+              </Badge>
+            </Tooltip>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            title={t('pr.agent.open_in_host')}
-            aria-label={t('pr.agent.open_in_host')}
-            onClick={() => agentHost.openSessionInHost(activeSession.id)}
-            className="size-7">
-            <ExternalLink className="size-3.5 text-muted-foreground" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            title={t('pr.agent.close_drawer')}
-            aria-label={t('pr.agent.close_drawer')}
-            onClick={onClose}
-            className="size-7">
-            <X className="size-3.5 text-muted-foreground" />
-          </Button>
+          <Tooltip content={t('pr.agent.open_in_host')} asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('pr.agent.open_in_host')}
+              onClick={() => agentHost.openSessionInHost(activeSession.id)}
+              className="text-muted-foreground">
+              <ExternalLink className="size-3.5" />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('pr.agent.close_drawer')} asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('pr.agent.close_drawer')}
+              onClick={onClose}
+              className="text-muted-foreground">
+              <X className="size-3.5" />
+            </Button>
+          </Tooltip>
         </div>
       </div>
     )
@@ -406,33 +415,37 @@ export function GitHubPrAgentDrawer({
 
   return (
     <div data-testid="github-pr-agent-drawer" className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/50 px-3">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-3">
         <div className="flex min-w-0 items-center gap-1.5">
           {liveSessions.length > 0 && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={t('pr.agent.back_to_chat')}
-              onClick={() => setViewMode('chat')}
-              className="size-6">
-              <ArrowLeft className="size-3.5" />
-            </Button>
+            <Tooltip content={t('pr.agent.back_to_chat')} asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t('pr.agent.back_to_chat')}
+                onClick={() => setViewMode('chat')}
+                className="size-6 text-muted-foreground">
+                <ArrowLeft className="size-3.5" />
+              </Button>
+            </Tooltip>
           )}
-          <Bot className="size-3.5 shrink-0 text-primary" />
+          <Bot className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="truncate text-xs font-medium text-foreground">
             {t('pr.agent.setup_title', { number: detail.number })}
           </span>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={t('pr.agent.close_drawer')}
-          onClick={onClose}
-          className="size-7">
-          <X className="size-3.5 text-muted-foreground" />
-        </Button>
+        <Tooltip content={t('pr.agent.close_drawer')} asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('pr.agent.close_drawer')}
+            onClick={onClose}
+            className="text-muted-foreground">
+            <X className="size-3.5" />
+          </Button>
+        </Tooltip>
       </div>
 
       {loadingInit ? (
@@ -451,7 +464,7 @@ export function GitHubPrAgentDrawer({
               {isSelectedMatched && (
                 <Badge
                   variant="outline"
-                  className="h-4 border-success/40 bg-success-subtle px-1.5 text-[10px] text-success-subtle-foreground">
+                  className="h-4 border-success-border bg-success-subtle px-1.5 text-[10px] text-success-subtle-foreground">
                   {t('pr.agent.workspace_matched')}
                 </Badge>
               )}
@@ -464,20 +477,22 @@ export function GitHubPrAgentDrawer({
                     {t('pr.agent.no_matched_workspace', { repo: `${owner}/${repo}` })}
                   </p>
                 )}
-                <select
-                  aria-label={t('pr.agent.workspace_label')}
-                  value={selectedWorkspaceId}
-                  onChange={(e) => setSelectedWorkspaceId(e.target.value)}
-                  className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground">
-                  {workspaces.map((ws) => {
-                    const remote = remoteByWorkspaceId[ws.id]
-                    return (
-                      <option key={ws.id} value={ws.id}>
-                        {remote ? `✓ ${ws.name} (${remote})` : ws.name} — {ws.path}
-                      </option>
-                    )
-                  })}
-                </select>
+                <Select value={selectedWorkspaceId} onValueChange={setSelectedWorkspaceId}>
+                  <SelectTrigger size="sm" aria-label={t('pr.agent.workspace_label')} className="w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {workspaces.map((ws) => {
+                      const remote = remoteByWorkspaceId[ws.id]
+                      return (
+                        <SelectItem key={ws.id} value={ws.id} className="text-xs">
+                          <span className="truncate">{ws.name}</span>
+                          {remote && <span className="text-muted-foreground">{remote}</span>}
+                        </SelectItem>
+                      )
+                    })}
+                  </SelectContent>
+                </Select>
                 {selectedWorkspace && (
                   <div className="flex items-center gap-1.5 truncate font-mono text-[11px] text-muted-foreground">
                     <FolderGit2 className="size-3 shrink-0" />
@@ -519,17 +534,18 @@ export function GitHubPrAgentDrawer({
               {t('pr.agent.agent_label')}
             </label>
             {agents.length > 0 ? (
-              <select
-                id="github-pr-agent-select"
-                value={selectedAgentId}
-                onChange={(e) => setSelectedAgentId(e.target.value)}
-                className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground">
-                {agents.map((agent) => (
-                  <option key={agent.id} value={agent.id}>
-                    {agent.name}
-                  </option>
-                ))}
-              </select>
+              <Select value={selectedAgentId} onValueChange={setSelectedAgentId}>
+                <SelectTrigger id="github-pr-agent-select" size="sm" className="w-full text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {agents.map((agent) => (
+                    <SelectItem key={agent.id} value={agent.id} className="text-xs">
+                      {agent.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             ) : (
               <p className="text-[11px] text-warning">{t('pr.agent.no_agents')}</p>
             )}
@@ -547,7 +563,7 @@ export function GitHubPrAgentDrawer({
                 <div className="font-medium text-foreground">{t('pr.agent.worktree_checkbox')}</div>
                 <div className="text-[11px] text-muted-foreground">{t('pr.agent.worktree_hint')}</div>
                 {useWorktree && (
-                  <div className="inline-flex items-center gap-1 rounded border border-border-subtle bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                  <div className="inline-flex items-center gap-1 rounded border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                     <GitBranch className="size-3 text-info" />
                     <span>{targetBranch}</span>
                   </div>
@@ -557,7 +573,7 @@ export function GitHubPrAgentDrawer({
           </div>
 
           {errorMsg && (
-            <div className="flex items-start gap-2 rounded-lg border border-error/40 bg-error-subtle/40 p-2.5 text-[11px] text-error-subtle-foreground">
+            <div className="flex items-start gap-2 rounded-lg border border-error-border bg-error-subtle p-2.5 text-[11px] text-error-subtle-foreground">
               <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
               <span className="break-words">{errorMsg}</span>
             </div>
