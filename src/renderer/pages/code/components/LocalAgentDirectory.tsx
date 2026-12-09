@@ -678,9 +678,20 @@ export function LocalAgentDetails({
   const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath)
   const currentVersion = valid(version?.current)
   const latestVersion = valid(version?.latest)
+  const [result, setResult] = useState<{
+    message?: string
+    ok: boolean
+    modelRefreshFailed?: boolean
+    installFailed?: boolean
+    installRetry?: { targetVersion?: string; systemOnly?: boolean }
+  }>({ ok: false })
+  const installFailed = !result.ok && Boolean(result.installFailed || result.installRetry)
+  const suppressPassiveUpdate = !version?.canUpgrade && (installing || installFailed)
   const updateVersion =
     upgradeTargetVersion ??
-    (currentVersion && latestVersion && gt(latestVersion, currentVersion) ? latestVersion : undefined)
+    (!suppressPassiveUpdate && currentVersion && latestVersion && gt(latestVersion, currentVersion)
+      ? latestVersion
+      : undefined)
   const [openingChat, setOpeningChat] = useState(false)
   const installationUnknown = Boolean(preset && !sdk && !initial.executableOverride && (!detection || detectionStatus))
   const busy = installing || busyAction !== undefined || openingChat
@@ -691,12 +702,6 @@ export function LocalAgentDetails({
       : undefined
   const modelSavingClass =
     busyAction === 'model' ? '[&_button:disabled]:pointer-events-auto [&_button:disabled]:opacity-100' : undefined
-  const [result, setResult] = useState<{
-    message?: string
-    ok: boolean
-    modelRefreshFailed?: boolean
-    installRetry?: { targetVersion?: string; systemOnly?: boolean }
-  }>({ ok: false })
   const clearResult = () => setResult(({ ok }) => ({ ok }))
   const showError = (error: unknown) => setResult({ ok: false, message: String(error) })
   const [connection, setConnection] = useState<{ status: LocalAgentCheckResult['status']; peerVersion?: string }>()
@@ -883,6 +888,7 @@ export function LocalAgentDetails({
       if (response.ok) setConnection(undefined)
       setResult({
         ok: response.ok,
+        installFailed: response.ok ? undefined : true,
         installRetry: response.ok ? undefined : { targetVersion, systemOnly },
         message: response.ok
           ? `${t(targetVersion ? 'code.upgrade_success' : 'local_agents.install_success')}\n${response.path}`
@@ -891,7 +897,7 @@ export function LocalAgentDetails({
               .join('\n')
       })
     } catch (error) {
-      showError(error)
+      setResult({ ok: false, installFailed: true, message: String(error) })
     }
   }
   const uninstall = async () => {
@@ -931,6 +937,7 @@ export function LocalAgentDetails({
       })
       setResult({
         ok: response.ok,
+        installFailed: response.ok ? undefined : result.installFailed,
         installRetry: response.ok ? undefined : result.installRetry,
         message: response.ok
           ? t('local_agents.uninstall_success')
@@ -946,7 +953,12 @@ export function LocalAgentDetails({
               .join('\n')
       })
     } catch (error) {
-      setResult({ ok: false, message: String(error), installRetry: result.installRetry })
+      setResult({
+        ok: false,
+        message: String(error),
+        installFailed: result.installFailed,
+        installRetry: result.installRetry
+      })
     } finally {
       setBusyAction(undefined)
     }
