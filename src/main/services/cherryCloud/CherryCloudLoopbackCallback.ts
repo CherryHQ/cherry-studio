@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 
-const LOOPBACK_HOST = '127.0.0.1'
-const CALLBACK_PATH = '/cloud-auth/callback'
+export const LOOPBACK_HOST = '127.0.0.1'
+export const CALLBACK_PATH = '/cloud-auth/callback'
 const STARTUP_TIMEOUT_MS = 60_000
 type CompletionResult = 'success' | 'failure' | 'invalid'
 
@@ -14,7 +14,7 @@ export class CherryCloudLoopbackCallback {
     private readonly server: Server,
     public readonly port: number,
     private readonly callback: (url: URL) => Promise<void>,
-    private readonly completionOrigin: string
+    private completionOrigin: string
   ) {
     this.setTimeout(STARTUP_TIMEOUT_MS)
   }
@@ -45,6 +45,11 @@ export class CherryCloudLoopbackCallback {
       void receiver.handleRequest(request, response)
     })
     return receiver
+  }
+
+  /** The Cloud API origin whose completion page the browser lands on. */
+  public setCompletionOrigin(origin: string): void {
+    this.completionOrigin = origin
   }
 
   public setExpiresAt(value: string): void {

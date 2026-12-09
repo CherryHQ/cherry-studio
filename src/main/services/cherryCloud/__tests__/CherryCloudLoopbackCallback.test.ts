@@ -47,4 +47,18 @@ describe('CherryCloudLoopbackCallback', () => {
     expect(valid.headers.get('location')).toBe('http://127.0.0.1:8084/login/complete#desktop_result=success')
     expect(callback).toHaveBeenCalledTimes(2)
   })
+
+  it('sends the browser to the completion page of the Cloud the sign-in entered', async () => {
+    const callback = vi.fn(async (): Promise<void> => {
+      receiver?.setCompletionOrigin('https://cloud.cherryai.com.cn')
+    })
+    receiver = await CherryCloudLoopbackCallback.open(callback, 'https://cloud.cherryai.com')
+
+    const response = await fetch(`http://127.0.0.1:${receiver.port}/cloud-auth/callback?code=code&state=state`, {
+      redirect: 'manual'
+    })
+
+    expect(response.status).toBe(303)
+    expect(response.headers.get('location')).toBe('https://cloud.cherryai.com.cn/login/complete#desktop_result=success')
+  })
 })
