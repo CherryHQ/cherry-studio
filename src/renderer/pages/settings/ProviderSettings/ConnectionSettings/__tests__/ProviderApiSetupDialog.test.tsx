@@ -31,6 +31,7 @@ let provider: {
   presetProviderId?: string
   isEnabled: boolean
   apiKeys: Array<{ id: string; isEnabled: boolean }>
+  settings?: { extraHeaders: Record<string, string> }
 } = {
   id: 'openai',
   name: 'OpenAI',
@@ -677,6 +678,96 @@ describe('ProviderApiSetupDialog', () => {
       }
     }
   )
+
+  it('masks custom header values and bare authorization tokens in the failed verification row', async () => {
+    provider.settings = {
+      extraHeaders: { 'X-Gateway-Token': 'gw-secret', Authorization: 'Bearer gw-bearer', 'X-Title': 'Cherry Studio' }
+    }
+    fetchResolvedProviderModelsMock.mockResolvedValue({ models: [{ ...createModel('alpha'), name: 'Cherry Studio' }] })
+    const message = 'Gateway rejected gw-secret, gw-bearer, and Cherry Studio'
+    checkApiMock.mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, {
+        name: 'AI_APICallError',
+        message,
+        stack: null,
+        statusCode: 403,
+        responseBody: null,
+        data: null
+      })
+    )
+
+    render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
+
+    await screen.findAllByText('Cherry Studio')
+    fireEvent.click(screen.getAllByLabelText('settings.provider.api_setup.select_model')[0])
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.progress.add_models' }))
+
+    const failedRow = await screen.findByRole('listitem', {
+      name: 'settings.provider.api_setup.progress.check_model_named:Cherry Studio settings.models.check.failed'
+    })
+    expect(failedRow).toHaveTextContent('Cherry Studio')
+    expect(failedRow).toHaveTextContent('Gateway rejected ••••, ••••, and ••••')
+    expect(failedRow).not.toHaveTextContent(/gw-secret|gw-bearer/)
+  })
+
+  it.each<{ scenario: string; extraHeaders: Record<string, string>; echoedValue: string; preserveEcho?: boolean }>([
+    {
+      scenario: 'masks a numeric legacy header value',
+      extraHeaders: { 'X-Legacy': 123456789 as unknown as string },
+      echoedValue: '123456789'
+    },
+    {
+      scenario: 'masks a bare token from a custom authorization scheme',
+      extraHeaders: { Authorization: 'Token abcdef123456' },
+      echoedValue: 'abcdef123456'
+    },
+    {
+      scenario: 'masks a partially echoed header',
+      extraHeaders: { Cookie: 'sid=private-id; session=private-session' },
+      echoedValue: 'sid=private-id'
+    },
+    {
+      scenario: 'masks an echoed cookie value without its name',
+      extraHeaders: { Cookie: 'sid=private-id; theme=dark' },
+      echoedValue: 'private-id'
+    },
+    {
+      scenario: 'preserves ordinary prose that shares a word with a descriptive header',
+      extraHeaders: { 'X-Title': 'Cherry Studio' },
+      echoedValue: 'Studio model is unavailable',
+      preserveEcho: true
+    }
+  ])('$scenario in the failed verification row', async ({ extraHeaders, echoedValue, preserveEcho }) => {
+    const user = userEvent.setup()
+    provider.settings = { extraHeaders }
+    const message = preserveEcho ? echoedValue : `Gateway rejected ${echoedValue}`
+    checkApiMock.mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, {
+        name: 'AI_APICallError',
+        message,
+        stack: null,
+        statusCode: 403,
+        responseBody: null,
+        data: null
+      })
+    )
+
+    render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
+
+    await screen.findAllByText('alpha')
+    await user.click(screen.getAllByLabelText('settings.provider.api_setup.select_model')[0])
+    await user.click(screen.getByRole('button', { name: 'settings.provider.api_setup.progress.add_models' }))
+
+    const failedRow = await screen.findByRole('listitem', {
+      name: 'settings.provider.api_setup.progress.check_model_named:alpha settings.models.check.failed'
+    })
+    if (preserveEcho) {
+      expect(failedRow).toHaveTextContent(echoedValue)
+    } else {
+      expect(failedRow).not.toHaveTextContent(echoedValue)
+      expect(failedRow).toHaveTextContent('Gateway rejected ••••')
+    }
+  })
 
   it('waits for manual retry after failures and reuses a successful check when enabling fails', async () => {
     const user = userEvent.setup()

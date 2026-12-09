@@ -71,16 +71,24 @@ export function getProviderSetupErrorDetails(error: unknown, secrets: Iterable<s
   const serializedError = serializeHealthCheckError(error)
   const classification = classifyError(serializedError)
   const statusCode = getErrorHttpStatus(serializedError)
+  const maskValues = [...secrets]
+    .map((secret) => secret.trim())
+    .filter((secret) => secret.length >= 4)
+    .sort((a, b) => b.length - a.length)
   let summary =
     statusCode === undefined
       ? healthCheckErrorToDisplayString(serializedError)
       : providerErrorText(serializedError).trim()
-  if (statusCode !== undefined && !/^HTTP \d{3}\b/i.test(summary)) {
-    summary = summary ? `HTTP ${statusCode}: ${summary}` : `HTTP ${statusCode}`
+  // Truncation may have cut a credential before it can be matched.
+  if (maskValues.length > 0 && summary.endsWith('…')) {
+    summary = ''
+  } else {
+    for (const value of maskValues) {
+      summary = summary.replaceAll(value, '••••')
+    }
   }
-  for (const secret of secrets) {
-    const normalizedSecret = secret.trim()
-    if (normalizedSecret) summary = summary.replaceAll(normalizedSecret, '••••')
+  if (statusCode !== undefined && /^HTTP (\d{3})\b/i.exec(summary)?.[1] !== String(statusCode)) {
+    summary = summary ? `HTTP ${statusCode}: ${summary}` : `HTTP ${statusCode}`
   }
   return {
     i18nKey: classification.category === 'unknown' ? null : classification.i18nKey,
