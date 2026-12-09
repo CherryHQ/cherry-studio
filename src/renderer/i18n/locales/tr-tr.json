@@ -3851,6 +3851,7 @@
   "paintings.inference_steps": "Çıkarım Adımları",
   "paintings.inference_steps_tip": "Uygulanacak çıkarım adımı sayısı ({{min}}-{{max}}). Daha fazla adım daha yüksek kalite sağlar ancak daha uzun sürer",
   "paintings.input_image_limit_exceeded": "Seçilen model için çok fazla referans görsel var. Bazı görselleri kaldırıp tekrar deneyin.",
+  "paintings.input_image_pixel_limit_exceeded": "Girdi görseli 100.000.000 piksel sınırını aşıyor. Lütfen görselin boyutlarını küçültüp tekrar deneyin.",
   "paintings.magic_prompt_option": "Sihirli İstem",
   "paintings.mask.active": "Maske uygulandı",
   "paintings.mask.apply": "Maskeyi uygula",
