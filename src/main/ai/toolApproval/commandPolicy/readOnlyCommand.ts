@@ -135,24 +135,18 @@ const GIT_READ_ONLY_SUBCOMMANDS = new Set([
   'version'
 ])
 
-const GIT_BRANCH_WRITE_OPTIONS = new Set([
-  '-d',
-  '-D',
-  '-m',
-  '-M',
-  '-c',
-  '-C',
-  '-f',
+const GIT_BRANCH_WRITE_SHORT_OPTIONS = new Set(['-d', '-D', '-m', '-M', '-c', '-C', '-f', '-u'])
+
+const GIT_BRANCH_WRITE_LONG_OPTIONS = [
   '--force',
   '--delete',
   '--move',
   '--copy',
   '--edit-description',
   '--set-upstream-to',
-  '-u',
   '--unset-upstream',
   '--create-reflog'
-])
+]
 
 const GIT_GREP_PAGER_OPTION = '--open-files-in-pager'
 
@@ -193,6 +187,15 @@ function opensGrepPager(command: CommandSemantics): boolean {
   )
 }
 
+// git accepts bundled/attached short options (e.g. `-uorigin/main`) and unambiguous long prefixes (e.g. `--ed`).
+function hasBranchWriteOption(command: CommandSemantics): boolean {
+  return [...command.options.keys()].some(
+    (option) =>
+      GIT_BRANCH_WRITE_SHORT_OPTIONS.has(option) ||
+      (option.length >= 3 && GIT_BRANCH_WRITE_LONG_OPTIONS.some((writeOption) => writeOption.startsWith(option)))
+  )
+}
+
 function isReadOnlyGitCommand(command: CommandSemantics): boolean {
   if (
     command.gitGlobalOptions.has('--exec-path') ||
@@ -215,7 +218,9 @@ function isReadOnlyGitCommand(command: CommandSemantics): boolean {
   if (GIT_READ_ONLY_SUBCOMMANDS.has(subcommand)) return true
   if (subcommand === 'branch') {
     return (
-      command.operands.length === 0 && !rawArgs(command).some((arg) => GIT_BRANCH_WRITE_OPTIONS.has(arg.split('=')[0]))
+      command.operands.length === 0 &&
+      command.args.every((arg) => arg.value !== undefined) &&
+      !hasBranchWriteOption(command)
     )
   }
   if (subcommand === 'remote') {
