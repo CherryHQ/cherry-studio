@@ -18,7 +18,8 @@ import {
   assertSandboxSettingsUnchanged,
   checkClaudeCodeSandboxAvailability,
   sandboxEscapeGuidance,
-  toClaudeCodeSandboxSettings
+  toClaudeCodeSandboxSettings,
+  withSandboxedEnvDenied
 } from '../sandboxSettings'
 
 // Each case starts the native CLI and runs one Bash turn.
@@ -231,22 +232,24 @@ describe.runIf(availability?.available === true)('Claude Code shell sandbox', { 
     const approvals: Record<string, unknown>[] = []
     try {
       const policy = await sandboxPolicy()
+      const env = {
+        PATH: sessionPath(),
+        HOME: process.env.HOME,
+        TMPDIR: process.env.TMPDIR,
+        CLAUDE_CONFIG_DIR: path.join(root, 'config'),
+        ANTHROPIC_BASE_URL: model.url,
+        ANTHROPIC_API_KEY: 'sandbox-test',
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+        GITHUB_TOKEN: 'login-shell-token'
+      }
       const sdk = query({
         prompt: 'run the command',
         options: {
           cwd: path.join(root, 'work'),
           additionalDirectories: [path.join(root, 'data')],
-          env: {
-            PATH: sessionPath(),
-            HOME: process.env.HOME,
-            TMPDIR: process.env.TMPDIR,
-            CLAUDE_CONFIG_DIR: path.join(root, 'config'),
-            ANTHROPIC_BASE_URL: model.url,
-            ANTHROPIC_API_KEY: 'sandbox-test',
-            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
-          },
+          env,
           settingSources: [],
-          sandbox: toClaudeCodeSandboxSettings(policy, home),
+          sandbox: withSandboxedEnvDenied(toClaudeCodeSandboxSettings(policy, home), env),
           ...(spawnClaudeCodeProcess ? { spawnClaudeCodeProcess } : {}),
           permissionMode,
           allowDangerouslySkipPermissions: true,
@@ -415,6 +418,25 @@ describe.runIf(availability?.available === true)('Claude Code shell sandbox', { 
     expect(() => assertSandboxSettingsUnchanged(unrelated)).not.toThrow()
     expect(() => assertSandboxSettingsUnchanged(changed)).toThrow('policySettings: sandbox')
     expect(() => assertSandboxSettingsUnchanged(helper)).toThrow('policySettings: policyHelpers')
+  })
+
+  // Catches a contained command printing the provider key or a login-shell token to the model without a card.
+  it('hides secrets from contained commands but not from an approved escape', async () => {
+    const command = 'env'
+    const contained = await runBash({ command, description: 'env probe' }, 'acceptEdits')
+    expect(contained.approvals).toEqual([])
+    expect(contained.toolResult).toContain(`HOME=${process.env.HOME}`)
+    expect(contained.toolResult).not.toContain('ANTHROPIC_API_KEY=')
+    expect(contained.toolResult).not.toContain('GITHUB_TOKEN=')
+
+    const escaped = await runBash(
+      { command, description: 'env probe', dangerouslyDisableSandbox: true },
+      'acceptEdits',
+      undefined,
+      true
+    )
+    expect(escaped.approvals).toHaveLength(1)
+    expect(escaped.toolResult).toContain('GITHUB_TOKEN=login-shell-token')
   })
 
   it('lets an approved escape read files under home outside the granted paths', async () => {

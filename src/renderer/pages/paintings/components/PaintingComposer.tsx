@@ -317,6 +317,9 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
     : undefined
   const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model)
   const hasMask = !!painting.maskDataUrl
+  const isSvgOutput =
+    typeof painting.params?.outputFormat === 'string' && painting.params.outputFormat.toLowerCase() === 'svg'
+  const maskSvgConflict = maskEditable && hasMask && isSvgOutput
   const [maskEditorOpen, setMaskEditorOpen] = useState(false)
   const previousFirstImageIdRef = useRef(firstImageId)
   useEffect(() => {
@@ -388,12 +391,19 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         leadingContent={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
         placeholder={placeholder}
         sendDisabled={
-          generating || submitting || !model || (text.trim().length === 0 && files.length === 0) || missingRequiredImage
+          generating ||
+          submitting ||
+          !model ||
+          (text.trim().length === 0 && files.length === 0) ||
+          missingRequiredImage ||
+          maskSvgConflict
         }
         sendBlockedReason={
           missingRequiredImage
             ? t(upscaleActive ? 'paintings.upscale.image_required' : 'paintings.edit.image_required')
-            : undefined
+            : maskSvgConflict
+              ? t('paintings.mask.svg_conflict')
+              : undefined
         }
         isLoading={generating}
         onSendDraft={handleSendDraft}

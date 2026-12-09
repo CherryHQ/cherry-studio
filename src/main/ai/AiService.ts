@@ -60,6 +60,7 @@ import { type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data
 import type { Provider } from '@shared/data/types/provider'
 import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
 import {
+  getRawModelId,
   isEmbeddingModel,
   isFunctionCallingModel,
   isGenerateImageModel,
@@ -1272,7 +1273,6 @@ export class AiService extends BaseService {
     // WireProfile engine forwards.
     const params = this.#applySeedream5xGate(request.paramValues, model, provider)
     const { structured, vendorBag } = splitParamValues(params)
-    const inputImages = request.inputImages ? await normalizeImageEditInputs(request.inputImages, signal) : undefined
 
     // Async custom-provider transports (ppio / dashscope / modelscope /
     // dmxapi-bespoke) run the submit/poll loop on the job system so it survives
@@ -1288,7 +1288,16 @@ export class AiService extends BaseService {
     // `uniqueModelId` — fall back to the assistant's model so transport providers
     // keep their native routing instead of dropping to the generic image path.
     const effectiveUniqueModelId = request.uniqueModelId ?? assistant?.modelId
-    if (effectiveUniqueModelId && hasImageTransport(transportProviderId, model.apiModelId ?? model.id)) {
+    const useJobTransport = Boolean(
+      effectiveUniqueModelId && hasImageTransport(transportProviderId, model.apiModelId ?? model.id)
+    )
+    const flattenBaseImageAlpha =
+      !useJobTransport && Boolean(request.mask) && isNanoBanana3ModelId(getRawModelId(model))
+    const inputImages = request.inputImages
+      ? await normalizeImageEditInputs(request.inputImages, signal, flattenBaseImageAlpha)
+      : undefined
+
+    if (useJobTransport && effectiveUniqueModelId) {
       return await this.generateImageViaJob(
         { ...request, uniqueModelId: effectiveUniqueModelId, inputImages },
         structured,
@@ -1317,8 +1326,9 @@ export class AiService extends BaseService {
     // OpenAI-compatible models read providerOptions[actualProviderId], not the adapter id.
     const deliveryKey = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerOptionsKey : wireProviderId
     const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
+    const isNanoBanana3 = isNanoBanana3ModelId(sdkConfig.modelId)
     if (
-      isNanoBanana3ModelId(sdkConfig.modelId) &&
+      isNanoBanana3 &&
       request.mask &&
       inputImages?.length &&
       isNanoBanana3MaskedEditUnsupportedSize(resolveEffectiveNanoBanana3ImageSize(wireProviderId, imageProviderOptions))
@@ -1329,7 +1339,13 @@ export class AiService extends BaseService {
     }
 
     // Nano Banana 3 upscale is a source-image-only task: no text prompt, no aspectRatio.
-    const isNanoBanana3Upscale = request.mode === 'upscale' && isNanoBanana3ModelId(sdkConfig.modelId)
+    const isNanoBanana3Upscale = request.mode === 'upscale' && isNanoBanana3
+    const isSvgOutput = params.outputFormat?.toLowerCase() === 'svg'
+    if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && isSvgOutput) {
+      throw createPaintingGenerateError('REMOTE_ERROR', {
+        message: `${t('paintings.generate_failed')} (MASK + SVG_LAYERING)`
+      })
+    }
     const callProviderOptions = isNanoBanana3Upscale
       ? withNanoBanana3UpscaleTask(imageProviderOptions, registration.key === 'vertex' ? ['vertex'] : [])
       : imageProviderOptions

@@ -92,7 +92,7 @@ export async function readPiApprovalFacts(
   const guard =
     ctx.builtinRole || ctx.sandboxed
       ? await evaluateToolGuards([SANDBOX_ESCAPE_GUARD_RULE, ...BUILTIN_AGENT_TOOL_GUARD_RULES], {
-          toolName: name === 'bash' || name === 'powershell' ? 'Bash' : name,
+          toolName: name === 'bash' ? 'Bash' : name === 'powershell' ? 'PowerShell' : name,
           input,
           permissionMode: mode,
           builtinRole: ctx.builtinRole,

@@ -678,6 +678,41 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
     expect(onConfigChange).toHaveBeenCalledWith({ maskDataUrl: undefined })
   })
 
+  it.each(['svg', 'SVG'])('blocks masked edits with %s output and allows either recovery', (outputFormat) => {
+    composerState.files = [imageAttachment('base')]
+    const onConfigChange = vi.fn()
+    const painting = makePainting({
+      providerId: 'gemini',
+      model: 'gemini-nano-banana-3',
+      prompt: 'make layers',
+      maskDataUrl,
+      params: { outputFormat }
+    })
+    const { onGenerate, rerenderPainting } = renderComposer({ painting, onConfigChange })
+    const send = screen.getByRole('button', { name: 'send' })
+
+    expect.soft(send).toBeDisabled()
+    expect.soft(captured.surfaceProps?.sendDisabled).toBe(true)
+    expect.soft(captured.surfaceProps?.sendBlockedReason).toBe('paintings.mask.svg_conflict')
+    fireEvent.click(send)
+    expect.soft(onGenerate).not.toHaveBeenCalled()
+    expect.soft(onConfigChange).not.toHaveBeenCalled()
+    onGenerate.mockClear()
+
+    rerenderPainting({ ...painting, maskDataUrl: undefined, params: { outputFormat: 'svg' } })
+    expect(send).not.toBeDisabled()
+    expect(captured.surfaceProps?.sendBlockedReason).toBeUndefined()
+    fireEvent.click(send)
+    expect(onGenerate).toHaveBeenCalledOnce()
+    onGenerate.mockClear()
+
+    rerenderPainting({ ...painting, params: { outputFormat: 'auto' } })
+    expect(send).not.toBeDisabled()
+    expect(captured.surfaceProps?.sendBlockedReason).toBeUndefined()
+    fireEvent.click(send)
+    expect(onGenerate).toHaveBeenCalledOnce()
+  })
+
   it('drops the mask once its base image is replaced or removed', () => {
     composerState.files = [imageAttachment('base')]
     const onConfigChange = vi.fn()
