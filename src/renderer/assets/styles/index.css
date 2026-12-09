@@ -201,6 +201,50 @@
     align-self: self-end;
   }
 
+  /* Message chrome display options (#12917): an explicit background choice
+     overrides the style-derived fill. When the preference is null the
+     data-chrome-background attribute is absent and these rules do not apply,
+     so the style's own rendering (and custom CSS) is untouched. Fill only:
+     layout, padding and alignment never change. */
+  .message-user[data-chrome-background='on'] .message-content-container {
+    background-color: var(--chat-user);
+  }
+
+  .message-assistant[data-chrome-background='on'] .message-content-container {
+    background-color: var(--chat-assistant);
+  }
+
+  .message-user[data-chrome-background='off'] .message-content-container,
+  .message-assistant[data-chrome-background='off'] .message-content-container {
+    background-color: transparent;
+  }
+
+  /* Same overrides inside the bubble context need the extra specificity of the
+     bubble selectors above to win over its user fill. */
+  :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode)
+    .message-user[data-chrome-background='on']
+    .message-content-container {
+    background-color: var(--chat-user);
+  }
+
+  :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode)
+    .message-user[data-chrome-background='off']
+    .message-content-container {
+    background-color: transparent;
+  }
+
+  :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode)
+    .message-assistant[data-chrome-background='on']
+    .message-content-container {
+    background-color: var(--chat-assistant);
+  }
+
+  :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode)
+    .message-assistant[data-chrome-background='off']
+    .message-content-container {
+    background-color: transparent;
+  }
+
   :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode)
     .message-assistant
     .message-content-container {

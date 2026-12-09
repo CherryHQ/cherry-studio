@@ -299,6 +299,15 @@ export interface MessageRenderConfig {
   mathEnableSingleDollar: boolean
   showMessageOutline: boolean
   showEstimatedTokens: boolean
+  /** Message chrome display options (Refs #12917). */
+  showUserAvatar: boolean
+  showAssistantAvatar: boolean
+  showProviderName: boolean
+  /** null follows the message style; true/false explicitly shows/removes fill. */
+  userBackground: boolean | null
+  assistantBackground: boolean | null
+  showUserTimestamp: boolean
+  showAssistantTimestamp: boolean
   multiModelMessageStyle: MultiModelMessageStyle
   multiModelFoldDisplayMode: MultiModelFoldDisplayMode
   multiModelGridColumns: number
@@ -322,6 +331,13 @@ export const defaultMessageRenderConfig: MessageRenderConfig = {
   mathEnableSingleDollar: false,
   showMessageOutline: false,
   showEstimatedTokens: false,
+  showUserAvatar: true,
+  showAssistantAvatar: true,
+  showProviderName: false,
+  userBackground: null,
+  assistantBackground: null,
+  showUserTimestamp: true,
+  showAssistantTimestamp: true,
   multiModelMessageStyle: 'horizontal',
   multiModelFoldDisplayMode: 'expanded',
   multiModelGridColumns: 2,

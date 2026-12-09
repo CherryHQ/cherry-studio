@@ -120,6 +120,7 @@ export const CHERRY_PRODUCT_VARIABLE_TOKENS = [
   'chat-message-well',
   'chat-message-well-solid',
   'chat-user',
+  'chat-assistant',
   'composer-surface',
   'resource-list-row-hover',
   'resource-list-row-active',

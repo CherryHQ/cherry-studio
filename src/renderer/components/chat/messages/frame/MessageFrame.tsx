@@ -31,6 +31,7 @@ import {
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import MessageAttachments from './MessageAttachments'
+import { messageBackgroundAttribute } from './messageChrome'
 import MessageContent from './MessageContent'
 import MessageErrorBoundary from './MessageErrorBoundary'
 import MessageHeader, { AgentSessionDeliveryBadge } from './MessageHeader'
@@ -114,6 +115,11 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   )
 
   const isLastMessage = index === 0 || !!isGrouped
+  const chromeBackground = messageBackgroundAttribute(
+    isAssistantMessage ? renderConfig.assistantBackground : renderConfig.userBackground,
+    messageStyle,
+    isAssistantMessage ? 'assistant' : 'user'
+  )
 
   const activityState = useMessageListItemActivityState(message)
   const isProcessing = activityState.isProcessing
@@ -314,6 +320,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         })
       )}
       aria-disabled={isEditing ? true : undefined}
+      data-chrome-background={chromeBackground}
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
       {isUserBubbleMessage ? (
@@ -405,6 +412,7 @@ const UserBubbleMessage = ({
   fontSize: number
   isEditing: boolean
 }) => {
+  const config = useMessageRenderConfig() ?? defaultMessageRenderConfig
   const messageParts = useMessageParts(message.id)
   const { openFile, previewFile, previewInputFile } = useMessageListActions()
   const hoistNonImageFiles = !!(previewInputFile || previewFile || openFile)
@@ -451,9 +459,15 @@ const UserBubbleMessage = ({
         <UserMessageNotice message={message} />
       </MessageUserLayout>
       {!isEditing && (
-        <div className="MessageFooter relative mt-1 mr-[30px] flex min-h-6.5 w-[calc(100%-30px)] max-w-full items-center justify-end text-xs leading-none text-foreground-tertiary">
+        <div
+          className={cn(
+            'MessageFooter relative mt-1 flex min-h-6.5 max-w-full items-center justify-end text-xs leading-none text-foreground-tertiary',
+            config.showUserAvatar ? 'mr-[30px] w-[calc(100%-30px)]' : 'w-full'
+          )}>
           <div className={cn(USER_MESSAGE_FOOTER_ACTIONS_CLASS, 'justify-end')}>
-            <span className="shrink-0">{dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>
+            {config.showUserTimestamp && (
+              <span className="shrink-0">{dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>
+            )}
             <MessageMenuBar
               message={message}
               isLastMessage={isLastMessage}
