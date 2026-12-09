@@ -3958,6 +3958,7 @@
   "paintings.upscale.detail": "Details",
   "paintings.upscale.image_required": "Bitte laden Sie zuerst ein Bild zum Hochskalieren hoch",
   "paintings.upscale.prompt_placeholder": "Laden Sie ein Bild zum Hochskalieren hoch. Textprompts werden beim Hochskalieren ignoriert.",
+  "paintings.upscale.requires_2k_for_8k": "Für die Hochskalierung auf 8K ist ein Eingabebild mit mindestens 2K (oder einer längsten Seite von ≥ 4096 px) erforderlich. Skaliere das Bild zuerst auf 2K hoch.",
   "paintings.upscale.resemblance": "Ähnlichkeit",
   "paintings.watermark": "Wasserzeichen hinzufügen",
   "paintings.zhipu.custom_size_divisible": "Benutzerdefinierte Größe muss durch 16 teilbar sein",
