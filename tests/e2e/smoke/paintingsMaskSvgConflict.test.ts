@@ -147,6 +147,8 @@ test('blocks Send for a mask with Layered SVG and restores it with Auto', async 
     const alert = page.getByRole('alert').filter({ hasText: message })
     const title = alert.getByTitle(message, { exact: true })
     await expect(title).toBeVisible()
+    // Hover pauses auto-dismiss so a slow screenshot cannot outlast the toast.
+    await alert.hover()
     const text = await title.innerText()
     const geometry = await title.evaluate((el) => {
       const { textOverflow, whiteSpace } = window.getComputedStyle(el)
