@@ -31,7 +31,8 @@ Pi 或 Pi Durable Agent 工作时，用户看到的是一串工具行，标题�
 4. **渲染端。** `ToolBlockGroupContent` 把非空的 `intent` 显示为调用行上方的一行正文，`getToolGroupSemanticTitle` 在组
    运行中把它用作组标题。工具行保持猜出的标题。没有 intent 的调用和之前显示得一样。
 5. **Agent 会话显示每一步。** Agent 消息列表设置 `expandToolSteps`，在回合进行中和结束后都默认展开嵌套的工具组和已完成
-   的处理组。用户手动收起的组保持收起。普通聊天保持默认收起。
+   的处理组。用户手动收起的组在偏好不变时保持收起；切换思考可见性偏好会重新同步外层折叠，以便显示所请求的 Thought 行。
+   普通聊天保持默认收起。
 6. **折叠重复，保留思考可见。** 在同一串调用中，相邻、带 intent 且猜出的标题相同的调用折叠到这个标题下，默认收起。
    调用带 intent 的工具组仍把它们之间的思考块显示为可折叠的 Thought 行，与直播流一致；模型推理时，组标题仍会显示正在思考。
 
@@ -63,5 +64,5 @@ intent（两次 PR 审阅分别为 18/18 和 36/36）。其他模型的 schema �
 - AC2 — `pnpm exec vitest run packages/agent-runtime-pi/tests/session.test.ts`：DeepSeek 会话在每个工具和系统提示词中声明 `intent`，闸门与执行看到的参数不含它，对话记录保留它；其他模型的会话两者都不声明，带着它的调用仍能运行。
 - AC3 — `pnpm exec vitest run packages/agent-runtime-pi-durable/tests/toolIntent.test.ts`：DeepSeek Agent 声明 `intent`，闸门、校验和执行都不含它，对话记录保留它；其他 Agent 两者都不声明，这样的调用仍无错误地运行。
 - AC4 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx`：intent 显示为紧挨其调用行上方的一行文字并作为组标题，没有 intent 的调用没有这行文字。
-- AC5 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx`：开启 `expandToolSteps` 时，运行中的回合列出每一步，结束的回合保持展开直到用户收起；默认展开的组被用户收起后保持收起。
+- AC5 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx`：开启 `expandToolSteps` 时，运行中的回合列出每一步，结束的回合保持展开直到用户收起；默认展开的组被用户收起后在偏好不变时保持收起，而切换思考可见性偏好会重新同步外层折叠以显示保留的思考块。
 - AC6 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx`：相邻、带 intent 的同类调用折叠并收起在共同标题下，其他调用照常列出；无论调用是否带 intent，组内思考块都保留显示。

@@ -1669,6 +1669,12 @@ function CompletedProcessHistory({
   options: RenderGroupedEntryOptions
 }) {
   const { expandToolSteps, thoughtAutoCollapse } = useMessageRenderConfig()
+  // Manual outer fold persists across re-renders: MessageProcessGroup only
+  // re-syncs when this target changes. Toggling Thought auto-collapse is an
+  // explicit request for visible reasoning, so it re-opens a manually closed
+  // history to surface the retained Thought rows (same contract as non-intent
+  // reasoning groups). Intent-bearing histories now participate because their
+  // Thought rows stay rendered in completed history.
   const reasoningSyncTarget = hasVisibleReasoningInCompletedHistory(entries) ? !thoughtAutoCollapse : undefined
   const renderHistory = (isExpanded: boolean) =>
     isExpanded
