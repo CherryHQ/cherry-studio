@@ -3864,6 +3864,7 @@
   "paintings.mask.description": "Tô lên những vùng bạn muốn thay đổi. Các vùng không tô sẽ giữ nguyên.",
   "paintings.mask.edit": "Chỉnh sửa mặt nạ",
   "paintings.mask.eraser": "Tẩy",
+  "paintings.mask.svg_conflict": "SVG nhiều lớp: không mặt nạ. Chọn Tự động.",
   "paintings.mask.title": "Trình chỉnh sửa mặt nạ",
   "paintings.mask.tool": "Công cụ mặt nạ",
   "paintings.mode.edit": "Chỉnh sửa",

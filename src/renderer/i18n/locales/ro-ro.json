@@ -3868,6 +3868,7 @@
   "paintings.mask.description": "Pictează zonele pe care vrei să le modifici. Zonele nepictate rămân neschimbate.",
   "paintings.mask.edit": "Editează masca",
   "paintings.mask.eraser": "Radieră",
+  "paintings.mask.svg_conflict": "SVG pe straturi fără măști. Alege Automat.",
   "paintings.mask.title": "Editor de mască",
   "paintings.mask.tool": "Instrument mască",
   "paintings.mode.edit": "Editează",

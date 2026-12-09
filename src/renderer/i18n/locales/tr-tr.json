@@ -3864,6 +3864,7 @@
   "paintings.mask.description": "Değiştirmek istediğiniz alanları boyayın. Boyanmayan alanlar olduğu gibi kalır.",
   "paintings.mask.edit": "Maskeyi düzenle",
   "paintings.mask.eraser": "Silgi",
+  "paintings.mask.svg_conflict": "Katmanlı SVG maske desteklemez. Otomatik seç.",
   "paintings.mask.title": "Maske düzenleyici",
   "paintings.mask.tool": "Maske aracı",
   "paintings.mode.edit": "Düzenle",

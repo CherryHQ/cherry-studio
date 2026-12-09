@@ -1301,8 +1301,15 @@ export class AiService extends BaseService {
     // OpenAI-compatible models read providerOptions[actualProviderId], not the adapter id.
     const deliveryKey = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerOptionsKey : wireProviderId
     const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
+    const isNanoBanana3 = isNanoBanana3ModelId(sdkConfig.modelId)
     // Nano Banana 3 upscale is a source-image-only task: no text prompt, no aspectRatio.
-    const isNanoBanana3Upscale = request.mode === 'upscale' && isNanoBanana3ModelId(sdkConfig.modelId)
+    const isNanoBanana3Upscale = request.mode === 'upscale' && isNanoBanana3
+    const isSvgOutput = params.outputFormat?.toLowerCase() === 'svg'
+    if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && isSvgOutput) {
+      throw createPaintingGenerateError('REMOTE_ERROR', {
+        message: `${t('paintings.generate_failed')} (MASK + SVG_LAYERING)`
+      })
+    }
     const callProviderOptions = isNanoBanana3Upscale
       ? withNanoBanana3UpscaleTask(imageProviderOptions, registration.key === 'vertex' ? ['vertex'] : [])
       : imageProviderOptions
