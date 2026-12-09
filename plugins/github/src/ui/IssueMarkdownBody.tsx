@@ -1,6 +1,6 @@
 import { type ComponentProps, type MouseEvent, useId, useMemo } from 'react'
 
-import { Markdown } from '@cherrystudio/ui'
+import { Checkbox, Markdown } from '@cherrystudio/ui'
 
 interface HastNode {
   readonly type: string
@@ -58,11 +58,12 @@ export function IssueMarkdownBody({
         const taskIndex = Number((rest as Record<string, unknown>)['data-task-index'])
         const interactive = Boolean(onToggleTask) && Number.isInteger(taskIndex)
         return (
-          <input
-            {...rest}
+          <Checkbox
+            size="sm"
+            checked={Boolean(rest.checked)}
             disabled={!interactive}
-            className={interactive ? 'cursor-pointer' : undefined}
-            onChange={interactive ? (event) => onToggleTask?.(taskIndex, event.target.checked) : undefined}
+            className="me-1.5 align-[-2px] disabled:cursor-default disabled:opacity-100"
+            onCheckedChange={interactive ? (checked) => onToggleTask?.(taskIndex, checked === true) : undefined}
           />
         )
       }
