@@ -319,6 +319,21 @@
       },
       "default": "./dist/providers/serpkite.mjs"
     },
+    "./providers/autom": {
+      "react-native": {
+        "types": "./dist/providers/autom.d.mts",
+        "default": "./dist/providers/autom.mjs"
+      },
+      "import": {
+        "types": "./dist/providers/autom.d.mts",
+        "default": "./dist/providers/autom.mjs"
+      },
+      "require": {
+        "types": "./dist/providers/autom.d.cts",
+        "default": "./dist/providers/autom.cjs"
+      },
+      "default": "./dist/providers/autom.mjs"
+    },
     "./tools/config": {
       "react-native": {
         "types": "./dist/tools/config.d.mts",

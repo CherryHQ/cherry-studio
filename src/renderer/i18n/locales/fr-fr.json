@@ -6697,6 +6697,7 @@
   "settings.tool.websearch.fetch_urls_provider": "Fournisseur de récupération d'URL",
   "settings.tool.websearch.model_tools_preferred.description": "Privilégie la recherche web et la récupération d’URL natives du modèle pour la recherche web dans le chat, avec basculement automatique vers les services ci-dessus lorsque ces fonctions sont indisponibles. Les conversations avec les agents utilisent toujours les services ci-dessus.",
   "settings.tool.websearch.model_tools_preferred.label": "Privilégier les outils web natifs du modèle",
+  "settings.tool.websearch.provider_description.autom": "API SERP Autom renvoyant les résultats Google, Bing, Brave, DuckDuckGo ou Yahoo en JSON structuré avec une seule clé.",
   "settings.tool.websearch.provider_description.bocha": "API de recherche IA chinoise avec résultats web en temps réel et structurés.",
   "settings.tool.websearch.provider_description.crawl4ai": "Utilisez Crawl4AI Cloud avec une clé API, ou saisissez l’adresse d’une instance Crawl4AI auto-hébergée avec un jeton facultatif.",
   "settings.tool.websearch.provider_description.deepseek": "API officielles Search et Fetch de DeepSeek, avec des résultats web classés et le contenu des pages en Markdown.",
