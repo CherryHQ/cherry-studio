@@ -1,7 +1,7 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, QrCode, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, QrCode, RefreshCw, Unlink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { FC } from 'react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -9,12 +9,9 @@ import { directEndpointUrl } from '@cherrystudio/remote-protocol'
 import type { PairingQr, RemoteCapability } from '@cherrystudio/remote-protocol'
 import {
   Alert,
-  Accordion,
-  AccordionItem,
-  AccordionTrigger,
-  AccordionContent,
   Button,
   Checkbox,
+  ConfirmDialog,
   ControlRow,
   Dialog,
   DialogContent,
@@ -39,6 +36,7 @@ import { usePreference } from '@data/hooks/usePreference'
 import {
   SettingDivider,
   SettingGroup,
+  SettingRow,
   SettingsContentColumn,
   SettingsPageHeader,
   SettingTitle
@@ -46,6 +44,12 @@ import {
 import { useApiGateway } from '@renderer/hooks/useApiGateway'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatGroupClassName,
+  settingsSelectContentClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
@@ -71,6 +75,7 @@ type PairingClaim = OutputFor<'api_gateway.remote.list_claims'>[number]
 const DeviceConnectionsSettings: FC = () => {
   const { theme } = useTheme()
   const { t } = useTranslation()
+  const lanDescriptionId = useId()
   const [step, setStep] = usePersistCache('settings.device_connections.step')
   const { apiGatewayConfig, apiGatewayRunning, apiGatewayLoading, startApiGateway } = useApiGateway()
   const [advertisedEndpoint, setAdvertisedEndpoint] = usePreference(
@@ -191,7 +196,7 @@ const DeviceConnectionsSettings: FC = () => {
   const [decidingClaimId, setDecidingClaimId] = useState<string>()
   const [isCreatingInvitation, setIsCreatingInvitation] = useState(false)
   const [isUpdatingLan, setIsUpdatingLan] = useState(false)
-  const [revokingId, setRevokingId] = useState<string>()
+  const [revokeTarget, setRevokeTarget] = useState<{ id: string; name: string }>()
   const invitationRequestId = useRef(0)
   const claimRequestId = useRef(0)
 
@@ -288,15 +293,14 @@ const DeviceConnectionsSettings: FC = () => {
 
   const revokeDevice = useCallback(
     async (id: string) => {
-      if (isRevoking) return
-      setRevokingId(id)
+      if (isRevoking) return false
       try {
         await deleteDevice({ params: { id } })
         toast.success(t('deviceConnections.devices.revoked'))
+        return true
       } catch {
         toast.error(t('common.delete_failed'))
-      } finally {
-        setRevokingId(undefined)
+        return false
       }
     },
     [deleteDevice, isRevoking, t]
@@ -360,11 +364,13 @@ const DeviceConnectionsSettings: FC = () => {
     : selectedAddress !== 'auto'
       ? selectedAddress
       : null
+  const AddressRow = isOnboardingComplete ? SettingRow : Field
+  const addressControlClassName = isOnboardingComplete ? cn('ml-auto', settingsControlClasses.field) : 'w-full'
   const addressControls = (
     <>
-      <Field className="w-full gap-1.5">
+      <AddressRow className={isOnboardingComplete ? undefined : 'gap-1.5'}>
         <FieldLabel htmlFor="pairing-address-options">{t('deviceConnections.pairing.address')}</FieldLabel>
-        <div className="flex w-full items-start gap-2">
+        <div className={cn('flex items-center gap-2', addressControlClassName)}>
           <Select
             value={isEditingEndpoint ? 'manual' : advertisedEndpoint ? 'configured' : selectedAddress}
             onValueChange={(value) => {
@@ -387,10 +393,17 @@ const DeviceConnectionsSettings: FC = () => {
             <SelectTrigger
               ref={addressSelector}
               id="pairing-address-options"
-              className="h-auto min-h-9 w-full min-w-0 [&_[data-slot=select-value]]:line-clamp-none [&_[data-slot=select-value]]:whitespace-normal [&_[data-slot=select-value]]:break-all">
+              size={isOnboardingComplete ? 'sm' : 'default'}
+              className="min-w-0 flex-1"
+              title={
+                advertisedEndpoint ? (advertisedEndpoint.inputUrl ?? directEndpointUrl(advertisedEndpoint)) : undefined
+              }>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="max-h-80 max-w-[calc(100vw-2rem)]">
+            <SelectContent
+              align="start"
+              position="popper"
+              className={cn('max-h-80 max-w-[calc(100vw-2rem)]', settingsSelectContentClassName)}>
               <SelectGroup>
                 <SelectItem value="auto">{t('deviceConnections.pairing.automatic')}</SelectItem>
                 {advertisedEndpoint && (
@@ -412,10 +425,11 @@ const DeviceConnectionsSettings: FC = () => {
               </SelectGroup>
             </SelectContent>
           </Select>
-          <Tooltip content={t('deviceConnections.pairing.refreshAddresses')}>
+          <Tooltip content={t('deviceConnections.pairing.refreshAddresses')} asChild>
             <Button
-              variant="outline"
-              size="icon"
+              variant="ghost"
+              size="icon-sm"
+              className={cn('shrink-0 text-muted-foreground hover:text-foreground', isOnboardingComplete && 'size-8')}
               loading={isRefreshingAddresses}
               loadingIcon={<RefreshCw className="motion-safe:animate-spin" />}
               aria-label={t('deviceConnections.pairing.refreshAddresses')}
@@ -424,9 +438,10 @@ const DeviceConnectionsSettings: FC = () => {
             </Button>
           </Tooltip>
         </div>
-      </Field>
+      </AddressRow>
       {isEditingEndpoint && (
         <RemoteEndpointSettings
+          className={addressControlClassName}
           onClose={() => {
             setIsEditingEndpoint(false)
             addressSelector.current?.focus()
@@ -445,47 +460,56 @@ const DeviceConnectionsSettings: FC = () => {
       )}
     </>
   )
+  const lanDescription = t(
+    isGatewayAvailable && isLanEnabled
+      ? 'deviceConnections.pairing.requiresRunning'
+      : 'deviceConnections.toggle.description'
+  )
   const directSettings = (
-    <section aria-label={t('deviceConnections.lan.title')} className="flex flex-col items-start gap-3">
-      {!isDirectReady && (
-        <p className="text-sm text-muted-foreground">
-          {t(
-            isGatewayAvailable && isLanEnabled
-              ? 'deviceConnections.pairing.requiresRunning'
-              : 'deviceConnections.toggle.description'
+    <section aria-label={t('deviceConnections.lan.title')} className="flex min-w-0 flex-col gap-2">
+      <SettingRow>
+        {!isDirectReady && (
+          <p
+            id={lanDescriptionId}
+            className="min-w-0 flex-auto basis-48 text-xs leading-5 text-pretty text-muted-foreground">
+            {lanDescription}
+          </p>
+        )}
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+          {!isDirectReady && (
+            <Button
+              aria-describedby={lanDescriptionId}
+              size="lg"
+              loading={apiGatewayLoading || isUpdatingLan}
+              onClick={() => void setLanAccess(true)}>
+              {t(isGatewayAvailable && isLanEnabled ? 'common.retry' : 'deviceConnections.lan.enable')}
+            </Button>
           )}
-        </p>
-      )}
+          {isLanEnabled && isGatewayAvailable && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={apiGatewayLoading || isUpdatingLan}
+              onClick={() => void setLanAccess(false)}>
+              {t('deviceConnections.lan.disable')}
+            </Button>
+          )}
+        </div>
+      </SettingRow>
       {isDirectReady && discoveryStatus === 'unavailable' && (
         <p className="text-xs text-warning">{t('deviceConnections.discovery.unavailable')}</p>
       )}
       {isDirectReady && addressControls}
-      <div className="flex flex-wrap items-center gap-2">
-        {isDirectReady ? (
-          !isOnboardingComplete && (
-            <Button size="lg" disabled={isEditingEndpoint || !hasSelectedAddress} onClick={beginScan}>
-              {t('deviceConnections.setup.scan_action')}
-              <ArrowRight />
-            </Button>
-          )
-        ) : (
-          <Button
-            size={isOnboardingComplete ? 'sm' : 'lg'}
-            loading={apiGatewayLoading || isUpdatingLan}
-            onClick={() => void setLanAccess(true)}>
-            {t(isGatewayAvailable && isLanEnabled ? 'common.retry' : 'deviceConnections.lan.enable')}
-          </Button>
-        )}
-        {isLanEnabled && isGatewayAvailable && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={apiGatewayLoading || isUpdatingLan}
-            onClick={() => void setLanAccess(false)}>
-            {t('deviceConnections.lan.disable')}
-          </Button>
-        )}
-      </div>
+      {isDirectReady && (
+        <Button
+          size="lg"
+          className="self-start"
+          disabled={isEditingEndpoint || !hasSelectedAddress}
+          onClick={beginScan}>
+          {t('deviceConnections.setup.scan_action')}
+          <ArrowRight />
+        </Button>
+      )}
     </section>
   )
 
@@ -499,8 +523,8 @@ const DeviceConnectionsSettings: FC = () => {
   const downloadLink = (
     <Button
       size="sm"
-      variant="link"
-      className="gap-1 px-0 font-normal text-muted-foreground"
+      variant="ghost"
+      className="min-h-8 gap-1 font-normal text-muted-foreground hover:text-foreground"
       onClick={isOnboardingComplete ? undefined : () => setStep('download')}>
       {t('deviceConnections.downloadMobile')}
       <ArrowUpRight className="size-3.5 rtl:-rotate-90" />
@@ -631,44 +655,37 @@ const DeviceConnectionsSettings: FC = () => {
       {t('common.loading')}
     </div>
   ) : (
-    <Accordion type="single" collapsible>
-      {devices.map((device) => (
-        <AccordionItem key={device.id} value={device.id} className="border-0 first:border-0">
-          <AccordionTrigger className="py-2">
-            <span className="min-w-0">
-              <span className="block truncate font-medium text-sm">{device.name}</span>
-              <span className="block text-muted-foreground font-normal text-xs">
-                {device.platform} ·{' '}
-                {t('deviceConnections.devices.paired_on', {
-                  date: new Date(device.createdAt).toLocaleDateString()
-                })}
-              </span>
-            </span>
-          </AccordionTrigger>
-          <AccordionContent className="flex items-center justify-between gap-2">
-            {device.remoteAccess && (
-              <div className="mt-1 flex flex-wrap gap-1">
-                {device.remoteAccess.capabilities.map((capability) => (
-                  <span key={capability} className="text-xs font-normal text-muted-foreground">
-                    {t(CAPABILITY_LABEL[capability])}
-                  </span>
-                ))}
-              </div>
-            )}
-            <Tooltip content={t('deviceConnections.devices.revoke')}>
+    <div role="list">
+      {devices.map((device) => {
+        const details = [
+          device.platform,
+          t('deviceConnections.devices.paired_on', { date: new Date(device.createdAt).toLocaleDateString() }),
+          ...(device.remoteAccess?.capabilities.map((capability) => t(CAPABILITY_LABEL[capability])) ?? [])
+        ].join(' · ')
+        return (
+          <SettingRow
+            key={device.id}
+            role="listitem"
+            className="flex-nowrap gap-3 border-b border-border/70 py-2 last:border-b-0">
+            <div className="min-w-0">
+              <div className="truncate text-sm font-medium">{device.name}</div>
+              <div className="text-xs leading-4 text-muted-foreground">{details}</div>
+            </div>
+            <Tooltip content={t('deviceConnections.devices.revoke')} asChild>
               <Button
                 variant="ghost"
-                size="icon"
-                loading={revokingId === device.id}
+                size="icon-sm"
+                className="ml-auto size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                disabled={isRevoking}
                 aria-label={t('deviceConnections.devices.revoke')}
-                onClick={() => void revokeDevice(device.id)}>
-                {revokingId !== device.id && <Trash2 size={14} />}
+                onClick={() => setRevokeTarget({ id: device.id, name: device.name })}>
+                <Unlink />
               </Button>
             </Tooltip>
-          </AccordionContent>
-        </AccordionItem>
-      ))}
-    </Accordion>
+          </SettingRow>
+        )
+      })}
+    </div>
   )
 
   return (
@@ -680,16 +697,19 @@ const DeviceConnectionsSettings: FC = () => {
       innerClassName="flex min-h-full flex-col">
       <SettingsPageHeader
         title={t('deviceConnections.title')}
-        description={t('deviceConnections.description')}
+        description={isOnboardingComplete ? undefined : t('deviceConnections.description')}
+        help={isOnboardingComplete ? t('deviceConnections.description') : undefined}
+        actionLayout={isOnboardingComplete ? 'toolbar' : undefined}
         action={isOnboardingComplete ? downloadDialog : undefined}
       />
 
       {isOnboardingComplete ? (
         <>
-          <SettingGroup>
+          <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
             <SettingTitle role="heading" aria-level={2}>
               {t('deviceConnections.setup.connection')}
             </SettingTitle>
+            <SettingDivider className={settingsFlatDividerClassName} />
             <RemoteConnectionSettings
               preferences={relayPreferences}
               draft={relayDraft}
@@ -703,9 +723,10 @@ const DeviceConnectionsSettings: FC = () => {
               discoveryUnavailable={discoveryStatus === 'unavailable'}
               addressControls={addressControls}
             />
+            <SettingDivider className={settingsFlatDividerClassName} />
           </SettingGroup>
-          <SettingGroup>
-            <SettingTitle>
+          <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+            <SettingTitle className="flex-wrap gap-2">
               <span role="heading" aria-level={2}>
                 {t('deviceConnections.devices.title')}
               </span>
@@ -713,6 +734,7 @@ const DeviceConnectionsSettings: FC = () => {
                 <Button
                   size="sm"
                   variant={devices.length === 0 ? 'default' : 'outline'}
+                  className="ml-auto min-h-8"
                   disabled={!canBeginScan}
                   onClick={beginScan}>
                   <QrCode className="size-3.5" />
@@ -720,6 +742,7 @@ const DeviceConnectionsSettings: FC = () => {
                 </Button>
               )}
             </SettingTitle>
+            <SettingDivider className={settingsFlatDividerClassName} />
             {!canBeginScan && !isShowingScan && (
               <p className="mb-2 text-xs text-muted-foreground">{t('deviceConnections.pairing.enableChannelHint')}</p>
             )}
@@ -763,7 +786,9 @@ const DeviceConnectionsSettings: FC = () => {
                   </div>
                 )}
                 {pairingContent}
-                {(devicesError || isLoadingDevices || devices.length > 0) && <SettingDivider />}
+                {(devicesError || isLoadingDevices || devices.length > 0) && (
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                )}
               </div>
             )}
             {devicesError || isLoadingDevices || devices.length > 0 ? (
@@ -771,7 +796,18 @@ const DeviceConnectionsSettings: FC = () => {
             ) : !isShowingScan ? (
               <p className="py-2 text-sm text-muted-foreground">{t('deviceConnections.devices.empty')}</p>
             ) : null}
+            <SettingDivider className={settingsFlatDividerClassName} />
           </SettingGroup>
+          <ConfirmDialog
+            open={!!revokeTarget}
+            onOpenChange={(open) => !open && setRevokeTarget(undefined)}
+            title={t('deviceConnections.devices.revoke')}
+            description={revokeTarget?.name}
+            cancelText={t('common.cancel')}
+            confirmText={t('deviceConnections.devices.revoke')}
+            destructive
+            onConfirm={() => revokeTarget && revokeDevice(revokeTarget.id)}
+          />
         </>
       ) : (
         <div className="grid w-full min-w-0 grid-cols-1 items-start gap-6 @lg:grid-cols-[minmax(0,1fr)_minmax(8rem,30%)] @lg:gap-8">
@@ -800,6 +836,7 @@ const DeviceConnectionsSettings: FC = () => {
                     </SettingTitle>
                     {downloadLink}
                   </div>
+                  <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
                   <ol aria-label={t('deviceConnections.pairing.title')} className="mb-2 flex items-center gap-3">
                     {(['deviceConnections.setup.connection', 'deviceConnections.setup.scan'] as const).map(
                       (label, i) => {
@@ -859,13 +896,16 @@ const DeviceConnectionsSettings: FC = () => {
                       </Button>
                     </>
                   )}
+                  <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
                 </section>
                 {(devicesError || isLoadingDevices) && (
-                  <SettingGroup>
+                  <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
                     <SettingTitle role="heading" aria-level={2}>
                       {t('deviceConnections.devices.title')}
                     </SettingTitle>
+                    <SettingDivider className={settingsFlatDividerClassName} />
                     {pairedDevicesBody}
+                    <SettingDivider className={settingsFlatDividerClassName} />
                   </SettingGroup>
                 )}
               </div>

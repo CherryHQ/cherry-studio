@@ -1,19 +1,22 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUiModule from '@cherrystudio/ui'
-import type { AvailableChannel } from '@renderer/components/channel/channelTypes'
+import enUS from '@renderer/i18n/locales/en-us.json'
 
-import ChannelDetail from '../ChannelDetail'
+import ChannelsSettings from '../ChannelsSettings'
 
 const channelMocks = vi.hoisted(() => ({
   channels: [] as Array<Record<string, unknown>>,
   createChannel: vi.fn(),
   updateChannel: vi.fn(),
   deleteChannel: vi.fn(),
-  mutate: vi.fn()
+  mutate: vi.fn(),
+  refetch: vi.fn(),
+  error: undefined as Error | undefined
 }))
 
 const agentMocks = vi.hoisted(() => ({
@@ -42,6 +45,8 @@ vi.mock('@renderer/components/SettingsPrimitives', () => ({
   SettingGroup: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
     <section {...props}>{children}</section>
   ),
+  SettingDivider: () => <hr />,
+  SettingRow: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => <div {...props}>{children}</div>,
   SettingsContentColumn: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   SettingsPageHeader: ({
     title,
@@ -73,6 +78,8 @@ vi.mock('@renderer/hooks/agent/useChannels', () => ({
   useChannels: () => ({
     channels: channelMocks.channels,
     isLoading: false,
+    error: channelMocks.error,
+    refetch: channelMocks.refetch,
     mutate: channelMocks.mutate,
     createChannel: channelMocks.createChannel,
     updateChannel: channelMocks.updateChannel,
@@ -88,7 +95,8 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },
   useTranslation: () => ({
     i18n: { language: 'en-US' },
-    t: (key: string) => key
+    t: (key: keyof typeof enUS, options?: Record<string, string>) =>
+      (enUS[key] ?? key).replace(/\{\{(\w+)\}\}/g, (_, parameter) => options?.[parameter] ?? '')
   })
 }))
 
@@ -115,12 +123,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 
   return {
     ...actual,
-    Badge: passthrough('span'),
-    Button: ({ children, onClick, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-      <button type="button" onClick={onClick} {...props}>
-        {children}
-      </button>
-    ),
     ConfirmDialog: ({
       open,
       onConfirm,
@@ -155,7 +157,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     DialogDescription: passthrough('p'),
     DialogHeader: passthrough('div'),
     DialogTitle: passthrough('h2'),
-    EmptyState: ({ description }: { description?: React.ReactNode }) => <div>{description}</div>,
     Input: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
     Label: passthrough('label'),
     NormalTooltip: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
@@ -191,58 +192,31 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         {...props}
       />
     ),
-    Tooltip: ({ children, title }: { children?: React.ReactNode; title?: React.ReactNode }) => (
-      <div data-testid="tooltip">
-        {children}
-        {title && <span>{title}</span>}
-      </div>
-    )
+    Tooltip: ({ children }: { children?: React.ReactNode }) => <>{children}</>
   }
 })
 
-describe('ChannelDetail', () => {
-  const channelDef: AvailableChannel = {
-    type: 'telegram',
-    name: 'Telegram',
-    titleKey: 'agent.channels.telegram.title',
-    description: 'agent.channels.telegram.description',
-    available: true,
-    defaultConfig: { bot_token: '', allowed_chat_ids: [] }
+async function selectChannelAction(user: ReturnType<typeof userEvent.setup>, channel: string, action: string) {
+  await user.click(screen.getByRole('button', { name: `${enUS['common.more']} ${channel}` }))
+  await user.click(await screen.findByRole('menuitem', { name: action }))
+}
+
+describe('ChannelsSettings', () => {
+  const telegramConfig = { bot_token: '', allowed_chat_ids: [] }
+  const feishuConfig = {
+    app_id: '',
+    app_secret: '',
+    encrypt_key: '',
+    verification_token: '',
+    allowed_chat_ids: [],
+    domain: 'feishu'
   }
-  const feishuChannelDef: AvailableChannel = {
-    type: 'feishu',
-    name: 'Feishu',
-    titleKey: 'agent.channels.feishu.title',
-    description: 'agent.channels.feishu.description',
-    available: true,
-    defaultConfig: {
-      app_id: '',
-      app_secret: '',
-      encrypt_key: '',
-      verification_token: '',
-      allowed_chat_ids: [],
-      domain: 'feishu'
-    }
-  }
-  const wechatChannelDef: AvailableChannel = {
-    type: 'wechat',
-    name: 'WeChat',
-    titleKey: 'agent.channels.wechat.title',
-    description: 'agent.channels.wechat.description',
-    available: true,
-    defaultConfig: { token_path: '', allowed_chat_ids: [] }
-  }
-  const qqChannelDef: AvailableChannel = {
-    type: 'qq',
-    name: 'QQ',
-    titleKey: 'agent.channels.qq.title',
-    description: 'agent.channels.qq.description',
-    available: true,
-    defaultConfig: { app_id: '', client_secret: '', allowed_chat_ids: [] }
-  }
+  const wechatConfig = { token_path: '', allowed_chat_ids: [] }
 
   beforeEach(() => {
     vi.clearAllMocks()
+    MockUseCacheUtils.resetMocks()
+    channelMocks.error = undefined
     HTMLElement.prototype.scrollIntoView = vi.fn()
     agentMocks.agents = [{ id: 'agent-1', name: 'Agent One', type: 'claude-code', configuration: {} }]
     channelMocks.channels = [
@@ -271,34 +245,148 @@ describe('ChannelDetail', () => {
     } as never
   })
 
-  it('creates new channels inactive so empty default credentials pass server validation', async () => {
-    channelMocks.createChannel.mockResolvedValue({ id: 'channel-2' })
-    render(<ChannelDetail channelDef={channelDef} />)
+  it('adds another instance of the selected platform with its own credentials and sequence', async () => {
+    const user = userEvent.setup()
+    channelMocks.channels = [...channelMocks.channels, { ...channelMocks.channels[0], id: 'qq-existing', type: 'qq' }]
+    channelMocks.createChannel.mockImplementationOnce(async (input) => {
+      const created = { ...input, id: 'channel-2' }
+      channelMocks.channels = [...channelMocks.channels, created]
+      return created
+    })
+    render(<ChannelsSettings />)
 
-    fireEvent.click(screen.getByText('agent.channels.add'))
+    await user.click(screen.getByRole('button', { name: enUS['common.add'] }))
+    const platforms = await screen.findByRole('menu', { name: enUS['common.add'] })
+    await user.click(within(platforms).getByRole('menuitem', { name: 'Telegram' }))
 
     await waitFor(() => {
       expect(channelMocks.createChannel).toHaveBeenCalledWith(
         expect.objectContaining({
           type: 'telegram',
-          config: channelDef.defaultConfig,
+          name: 'Telegram 2',
+          config: telegramConfig,
           isActive: false
         })
       )
     })
+    expect(await screen.findByRole('textbox', { name: enUS['common.name'] })).toHaveValue('Telegram 2')
+    expect(screen.getByPlaceholderText(enUS['agent.channels.telegram.botTokenPlaceholder'])).toBeVisible()
+  })
+
+  it('groups channels by platform and keeps status, toggles and actions tied to each channel', async () => {
+    const user = userEvent.setup()
+    channelMocks.channels.push(
+      {
+        ...channelMocks.channels[0],
+        id: 'feishu-1',
+        type: 'feishu',
+        name: 'Feishu channel',
+        config: feishuConfig,
+        agentId: null,
+        isActive: false
+      },
+      { ...channelMocks.channels[0], id: 'telegram-2', name: 'Telegram alerts', isActive: false }
+    )
+    MockUseCacheUtils.setSharedCacheValue('channel.status.channel-1', { channelId: 'channel-1', connected: true })
+
+    render(<ChannelsSettings />)
+    const rows = within(screen.getByRole('list', { name: enUS['chat.profile_pane.channels.added'] }))
+    expect(rows.getAllByRole('switch').map((control) => control.getAttribute('aria-label'))).toEqual([
+      'Feishu channel',
+      'Telegram channel',
+      'Telegram alerts'
+    ])
+    const telegram = rows.getAllByRole('listitem').find((row) => within(row).queryByText('Telegram channel'))!
+    const feishu = rows.getAllByRole('listitem').find((row) => within(row).queryByText('Feishu channel'))!
+    expect(within(telegram).getByText('Telegram · Agent One')).toBeVisible()
+    expect(within(telegram).getByText(enUS['agent.channels.connected'])).toBeVisible()
+    expect(within(feishu).getByText(enUS['common.disabled'])).toBeVisible()
+
+    await user.click(within(telegram).getByRole('switch', { name: 'Telegram channel' }))
+    expect(channelMocks.updateChannel).toHaveBeenCalledWith('channel-1', { isActive: false })
+    await selectChannelAction(user, 'Feishu channel', enUS['common.delete'])
+    expect(channelMocks.deleteChannel).not.toHaveBeenCalled()
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: enUS['common.confirm'] }))
+    expect(channelMocks.deleteChannel).toHaveBeenCalledWith('feishu-1')
+  })
+
+  it('keeps channel drafts when another platform records a new chat', async () => {
+    const user = userEvent.setup()
+    const [telegram] = channelMocks.channels
+    const qq = {
+      ...telegram,
+      id: 'qq-1',
+      type: 'qq',
+      name: 'QQ channel',
+      config: { app_id: 'saved-id', client_secret: 'saved-secret', allowed_chat_ids: [] }
+    }
+    channelMocks.channels = [telegram, qq]
+    const { rerender } = render(<ChannelsSettings />)
+    await selectChannelAction(user, 'QQ channel', enUS['common.edit'])
+    const name = screen.getByRole('textbox', { name: enUS['common.name'] })
+    const appId = screen.getByLabelText(enUS['agent.channels.qq.appId'])
+    const chatIds = screen.getByLabelText(enUS['agent.channels.qq.chatIds'])
+    fireEvent.change(name, { target: { value: 'New QQ name' } })
+    fireEvent.change(appId, { target: { value: 'new-qq-id' } })
+
+    fireEvent.change(chatIds, { target: { value: 'qq-chat' } })
+    channelMocks.channels = [
+      { ...telegram, activeChatIds: ['new-chat'] },
+      { ...qq, config: { ...qq.config, allowed_chat_ids: [] } }
+    ]
+    rerender(<ChannelsSettings />)
+
+    expect(name).toHaveValue('New QQ name')
+    expect(appId).toHaveValue('new-qq-id')
+    expect(chatIds).toHaveValue('qq-chat')
+  })
+
+  it('distinguishes same-name Feishu and Lark channels in the list and their controls', () => {
+    const [telegram] = channelMocks.channels
+    const feishu = {
+      ...telegram,
+      id: 'domestic',
+      type: 'feishu',
+      name: 'Notifications',
+      config: { ...feishuConfig, app_id: 'cli_domestic_example', app_secret: 'domestic-secret' }
+    }
+    channelMocks.channels = [
+      feishu,
+      {
+        ...feishu,
+        id: 'international',
+        config: { ...feishu.config, domain: 'lark', app_id: 'cli_international_example' }
+      }
+    ]
+
+    render(<ChannelsSettings />)
+    expect(screen.getByRole('switch', { name: /Notifications.*Feishu \(China\)/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /More Notifications.*Lark \(International\)/ })).toBeVisible()
+    expect(screen.queryByText(/domestic-secret/)).not.toBeInTheDocument()
+  })
+
+  it('offers to retry when loading channels fails rather than starting setup as if none exist', async () => {
+    const user = userEvent.setup()
+    channelMocks.channels = []
+    channelMocks.error = new Error('Unable to load channels')
+    render(<ChannelsSettings />)
+
+    expect(screen.getByRole('alert')).toHaveTextContent(enUS['chat.profile_pane.channels.load_failed'])
+    expect(screen.queryByRole('button', { name: 'Feishu' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: enUS['common.retry'] }))
+    expect(channelMocks.refetch).toHaveBeenCalled()
   })
 
   it('passes independent WeCom field patches through the settings save boundary', async () => {
     const config = { bot_id: 'old-bot', secret: 'old-secret', allowed_chat_ids: [], allowed_user_ids: [] }
     channelMocks.channels = [{ ...channelMocks.channels[0], type: 'wecom', config, isActive: false }]
-    render(<ChannelDetail channelDef={{ ...channelDef, type: 'wecom', name: 'WeCom', defaultConfig: config }} />)
-    const tooltip = await screen.findByText('common.edit')
-    fireEvent.click(within(tooltip.closest('[data-testid="tooltip"]') as HTMLElement).getByRole('button'))
+    render(<ChannelsSettings />)
+    await selectChannelAction(userEvent.setup(), 'Telegram channel', enUS['common.edit'])
     for (const [key, value] of [
-      ['botId', 'new-bot'],
-      ['secret', ' secret ']
-    ]) {
-      const input = await screen.findByLabelText(`agent.channels.wecom.${key}`)
+      ['agent.channels.wecom.botId', 'new-bot'],
+      ['agent.channels.wecom.secret', ' secret ']
+    ] as const) {
+      const input = await screen.findByLabelText(enUS[key])
       fireEvent.change(input, { target: { value } })
       fireEvent.blur(input)
     }
@@ -311,21 +399,19 @@ describe('ChannelDetail', () => {
   it('holds a Full Access channel override behind a scope confirmation', async () => {
     const user = userEvent.setup()
     channelMocks.channels = [{ ...channelMocks.channels[0], permissionMode: 'default' }]
-    render(<ChannelDetail channelDef={channelDef} />)
+    render(<ChannelsSettings />)
 
-    const editTooltip = await screen.findByText('common.edit')
-    const editButton = within(editTooltip.closest('[data-testid="tooltip"]') as HTMLElement).getByRole('button')
-    await user.click(editButton)
+    await selectChannelAction(user, 'Telegram channel', enUS['common.edit'])
 
     await screen.findByDisplayValue('Telegram channel')
-    await user.click(screen.getByText('agent.settings.tooling.permissionMode.bypassPermissions.title'))
+    await user.click(screen.getByText(enUS['agent.settings.tooling.permissionMode.bypassPermissions.title']))
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(channelMocks.updateChannel).not.toHaveBeenCalledWith('channel-1', {
       permissionMode: 'bypassPermissions'
     })
 
-    await user.click(screen.getByText('agent.settings.tooling.permissionMode.fullAccessConfirm.confirm'))
+    await user.click(screen.getByText(enUS['agent.settings.tooling.permissionMode.fullAccessConfirm.confirm']))
 
     expect(channelMocks.updateChannel).toHaveBeenCalledWith('channel-1', {
       permissionMode: 'bypassPermissions'
@@ -335,18 +421,16 @@ describe('ChannelDetail', () => {
   it('drops a pending Full Access confirmation when another window changes the mode', async () => {
     const user = userEvent.setup()
     channelMocks.channels = [{ ...channelMocks.channels[0], permissionMode: 'default' }]
-    const { rerender } = render(<ChannelDetail channelDef={channelDef} />)
+    const { rerender } = render(<ChannelsSettings />)
 
-    const editTooltip = await screen.findByText('common.edit')
-    const editButton = within(editTooltip.closest('[data-testid="tooltip"]') as HTMLElement).getByRole('button')
-    await user.click(editButton)
+    await selectChannelAction(user, 'Telegram channel', enUS['common.edit'])
 
     await screen.findByDisplayValue('Telegram channel')
-    await user.click(screen.getByText('agent.settings.tooling.permissionMode.bypassPermissions.title'))
+    await user.click(screen.getByText(enUS['agent.settings.tooling.permissionMode.bypassPermissions.title']))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
 
     channelMocks.channels = [{ ...channelMocks.channels[0], permissionMode: 'plan' }]
-    rerender(<ChannelDetail channelDef={channelDef} />)
+    rerender(<ChannelsSettings />)
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(channelMocks.updateChannel).not.toHaveBeenCalledWith('channel-1', {
@@ -357,17 +441,15 @@ describe('ChannelDetail', () => {
   it('drops a pending Full Access confirmation when another mode is chosen', async () => {
     const user = userEvent.setup()
     channelMocks.channels = [{ ...channelMocks.channels[0], permissionMode: 'default' }]
-    render(<ChannelDetail channelDef={channelDef} />)
+    render(<ChannelsSettings />)
 
-    const editTooltip = await screen.findByText('common.edit')
-    const editButton = within(editTooltip.closest('[data-testid="tooltip"]') as HTMLElement).getByRole('button')
-    await user.click(editButton)
+    await selectChannelAction(user, 'Telegram channel', enUS['common.edit'])
 
     await screen.findByDisplayValue('Telegram channel')
-    await user.click(screen.getByText('agent.settings.tooling.permissionMode.bypassPermissions.title'))
+    await user.click(screen.getByText(enUS['agent.settings.tooling.permissionMode.bypassPermissions.title']))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
 
-    await user.click(screen.getByText('agent.settings.tooling.permissionMode.auto.title'))
+    await user.click(screen.getByText(enUS['agent.settings.tooling.permissionMode.auto.title']))
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(channelMocks.updateChannel).not.toHaveBeenCalledWith('channel-1', {
@@ -390,10 +472,10 @@ describe('ChannelDetail', () => {
       ...channelMocks.channels[0],
       config: { ...config, ...patch.configPatch }
     }))
-    const { rerender } = render(<ChannelDetail channelDef={feishuChannelDef} />)
-    await user.click(await screen.findByRole('button', { name: 'common.edit' }))
+    const { rerender } = render(<ChannelsSettings />)
+    await selectChannelAction(user, 'Telegram channel', enUS['common.edit'])
 
-    const mentionSwitch = await screen.findByRole('switch', { name: 'agent.channels.feishu.mentionOnlyLabel' })
+    const mentionSwitch = await screen.findByRole('switch', { name: enUS['agent.channels.feishu.mentionOnlyLabel'] })
     expect(mentionSwitch).toHaveAttribute('aria-checked', 'true')
     await user.click(mentionSwitch)
     await waitFor(() => {
@@ -404,8 +486,8 @@ describe('ChannelDetail', () => {
 
     const savedChannel = await channelMocks.updateChannel.mock.results.at(-1)!.value
     channelMocks.channels = [savedChannel]
-    rerender(<ChannelDetail channelDef={feishuChannelDef} />)
-    const reloadedSwitch = screen.getByRole('switch', { name: 'agent.channels.feishu.mentionOnlyLabel' })
+    rerender(<ChannelsSettings />)
+    const reloadedSwitch = screen.getByRole('switch', { name: enUS['agent.channels.feishu.mentionOnlyLabel'] })
     expect(reloadedSwitch).toHaveAttribute('aria-checked', 'false')
     await user.click(reloadedSwitch)
     await waitFor(() => {
@@ -429,11 +511,11 @@ describe('ChannelDetail', () => {
         ...channelMocks.channels[0],
         config: { ...config, app_secret: 'new-secret', mention_only: false }
       })
-    render(<ChannelDetail channelDef={feishuChannelDef} />)
-    await user.click(await screen.findByRole('button', { name: 'common.edit' }))
+    render(<ChannelsSettings />)
+    await selectChannelAction(user, 'Telegram channel', enUS['common.edit'])
 
     try {
-      const secretInput = screen.getByPlaceholderText('agent.channels.feishu.appSecretPlaceholder')
+      const secretInput = screen.getByPlaceholderText(enUS['agent.channels.feishu.appSecretPlaceholder'])
       await user.clear(secretInput)
       await user.type(secretInput, 'new-secret')
       await user.tab()
@@ -441,7 +523,7 @@ describe('ChannelDetail', () => {
         configPatch: { app_secret: 'new-secret' }
       })
 
-      await user.click(screen.getByRole('switch', { name: 'agent.channels.feishu.mentionOnlyLabel' }))
+      await user.click(screen.getByRole('switch', { name: enUS['agent.channels.feishu.mentionOnlyLabel'] }))
 
       expect(channelMocks.updateChannel.mock.calls.at(-1)).toEqual([
         'channel-1',
@@ -459,6 +541,16 @@ describe('ChannelDetail', () => {
     }
   })
 
+  it('associates the QQ credentials with their labels', async () => {
+    const user = userEvent.setup()
+    channelMocks.channels = [{ ...channelMocks.channels[0], type: 'qq' }]
+    render(<ChannelsSettings />)
+    await selectChannelAction(user, 'Telegram channel', enUS['common.edit'])
+
+    expect(screen.getByRole('textbox', { name: enUS['agent.channels.qq.appId'] })).toBeInTheDocument()
+    expect(screen.getByLabelText(enUS['agent.channels.qq.clientSecret'])).toHaveAttribute('type', 'password')
+  })
+
   it('preserves a QQ allowlist saved just before changing mention-only in the same stale dialog', async () => {
     const user = userEvent.setup()
     let saved = { app_id: 'app-id', client_secret: 'secret', allowed_chat_ids: [] as string[], mention_only: true }
@@ -471,11 +563,11 @@ describe('ChannelDetail', () => {
       return { ...channelMocks.channels[0], config: saved }
     }
     channelMocks.updateChannel.mockImplementationOnce(applyUpdate).mockImplementationOnce(applyUpdate)
-    render(<ChannelDetail channelDef={qqChannelDef} />)
-    await user.click(await screen.findByRole('button', { name: 'common.edit' }))
+    render(<ChannelsSettings />)
+    await selectChannelAction(user, 'Telegram channel', enUS['common.edit'])
 
-    await user.type(screen.getByPlaceholderText('agent.channels.qq.chatIdsPlaceholder'), 'chat-1')
-    await user.click(screen.getByRole('switch', { name: 'agent.channels.qq.mentionOnlyLabel' }))
+    await user.type(screen.getByPlaceholderText(enUS['agent.channels.qq.chatIdsPlaceholder']), 'chat-1')
+    await user.click(screen.getByRole('switch', { name: enUS['agent.channels.qq.mentionOnlyLabel'] }))
 
     await waitFor(() => expect(saved).toMatchObject({ allowed_chat_ids: ['chat-1'], mention_only: false }))
   })
@@ -489,16 +581,16 @@ describe('ChannelDetail', () => {
       finishSave = resolve
     })
     channelMocks.updateChannel.mockImplementationOnce(() => pendingSave)
-    render(<ChannelDetail channelDef={feishuChannelDef} />)
-    await user.click(await screen.findByRole('button', { name: 'common.edit' }))
+    render(<ChannelsSettings />)
+    await selectChannelAction(user, 'Telegram channel', enUS['common.edit'])
 
     try {
-      await user.click(screen.getByRole('switch', { name: 'agent.channels.feishu.mentionOnlyLabel' }))
+      await user.click(screen.getByRole('switch', { name: enUS['agent.channels.feishu.mentionOnlyLabel'] }))
       expect(channelMocks.updateChannel).toHaveBeenLastCalledWith('channel-1', {
         configPatch: { mention_only: false }
       })
 
-      const secretInput = screen.getByPlaceholderText('agent.channels.feishu.appSecretPlaceholder')
+      const secretInput = screen.getByPlaceholderText(enUS['agent.channels.feishu.appSecretPlaceholder'])
       await user.clear(secretInput)
       await user.type(secretInput, 'new-secret')
       await user.tab()
@@ -511,12 +603,12 @@ describe('ChannelDetail', () => {
       expect(payload).not.toHaveProperty('mention_only')
       expect(payload.configPatch).not.toHaveProperty('mention_only')
 
-      await user.click(screen.getByRole('button', { name: 'agent.channels.feishu.domainLark' }))
+      await user.click(screen.getByRole('button', { name: enUS['agent.channels.feishu.domainLark'] }))
       expect(channelMocks.updateChannel).toHaveBeenLastCalledWith('channel-1', {
         configPatch: { domain: 'lark' }
       })
 
-      const chatIdsInput = screen.getByPlaceholderText('agent.channels.feishu.chatIdsPlaceholder')
+      const chatIdsInput = screen.getByPlaceholderText(enUS['agent.channels.feishu.chatIdsPlaceholder'])
       await user.type(chatIdsInput, ' chat-1, chat-2 ')
       await user.tab()
       expect(channelMocks.updateChannel).toHaveBeenLastCalledWith('channel-1', {
@@ -534,28 +626,32 @@ describe('ChannelDetail', () => {
   it('offers only the permission modes the bound Agent runtime can run', async () => {
     agentMocks.agents = [{ id: 'agent-1', name: 'Agent One', type: 'pi-durable', configuration: {} }]
     channelMocks.channels = [{ ...channelMocks.channels[0], permissionMode: 'default' }]
-    render(<ChannelDetail channelDef={channelDef} />)
+    render(<ChannelsSettings />)
 
-    const editTooltip = await screen.findByText('common.edit')
-    fireEvent.click(within(editTooltip.closest('[data-testid="tooltip"]') as HTMLElement).getByRole('button'))
+    await selectChannelAction(userEvent.setup(), 'Telegram channel', enUS['common.edit'])
     await screen.findByDisplayValue('Telegram channel')
 
-    expect(screen.getByText('agent.settings.tooling.permissionMode.acceptEdits.title')).toBeInTheDocument()
-    expect(screen.queryByText('agent.settings.tooling.permissionMode.plan.title')).not.toBeInTheDocument()
+    expect(screen.getByText(enUS['agent.settings.tooling.permissionMode.acceptEdits.title'])).toBeInTheDocument()
+    expect(screen.queryByText(enUS['agent.settings.tooling.permissionMode.plan.title'])).not.toBeInTheDocument()
   })
 
   it('sends null permissionMode when clearing an existing override to inherit', async () => {
-    render(<ChannelDetail channelDef={channelDef} />)
+    render(<ChannelsSettings />)
 
-    const editTooltip = await screen.findByText('common.edit')
-    const editButton = within(editTooltip.closest('[data-testid="tooltip"]') as HTMLElement).getByRole('button')
-    fireEvent.click(editButton)
+    await selectChannelAction(userEvent.setup(), 'Telegram channel', enUS['common.edit'])
 
     const nameInput = await screen.findByDisplayValue<HTMLInputElement>('Telegram channel')
     expect(nameInput).toHaveFocus()
     expect(nameInput.selectionStart).toBe(nameInput.selectionEnd)
 
-    fireEvent.click(screen.getByText('agent.channels.security.inheritFromAgentMode'))
+    fireEvent.click(
+      screen.getByText(
+        enUS['agent.channels.security.inheritFromAgentMode'].replace(
+          '{{mode}}',
+          enUS['agent.settings.tooling.permissionMode.default.title']
+        )
+      )
+    )
 
     await waitFor(() => {
       expect(channelMocks.updateChannel).toHaveBeenCalledWith('channel-1', { permissionMode: null })
@@ -568,18 +664,18 @@ describe('ChannelDetail', () => {
       id: 'new-feishu-channel',
       type: 'feishu',
       name: 'Feishu 1',
-      config: feishuChannelDef.defaultConfig,
+      config: feishuConfig,
       isActive: true
     })
-    render(<ChannelDetail channelDef={feishuChannelDef} />)
+    render(<ChannelsSettings />)
 
-    fireEvent.click(screen.getByText('agent.channels.add'))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Feishu' }))
 
     await waitFor(() => {
       expect(channelMocks.createChannel).toHaveBeenCalledWith(
         expect.objectContaining({
           type: 'feishu',
-          config: feishuChannelDef.defaultConfig,
+          config: feishuConfig,
           isActive: true
         })
       )
@@ -617,8 +713,8 @@ describe('ChannelDetail', () => {
     })
 
     it('keeps live log entries that arrive while the history request is in flight', async () => {
-      render(<ChannelDetail channelDef={channelDef} />)
-      fireEvent.click(screen.getByRole('button', { name: 'agent.channels.logs' }))
+      render(<ChannelsSettings />)
+      await selectChannelAction(userEvent.setup(), 'Telegram channel', enUS['agent.channels.logs'])
       await waitFor(() => expect(pendingLogs.has('channel-1')).toBe(true))
 
       act(() => listeners.get('channel.log')?.(logEntry('channel-1', 2, 'live entry')))
@@ -633,13 +729,12 @@ describe('ChannelDetail', () => {
         channelMocks.channels[0],
         { ...channelMocks.channels[0], id: 'channel-2', name: 'Second channel' }
       ]
-      render(<ChannelDetail channelDef={channelDef} />)
-      const [firstLogs, secondLogs] = screen.getAllByRole('button', { name: 'agent.channels.logs' })
-
-      fireEvent.click(firstLogs)
+      render(<ChannelsSettings />)
+      const user = userEvent.setup()
+      await selectChannelAction(user, 'Telegram channel', enUS['agent.channels.logs'])
       await waitFor(() => expect(pendingLogs.has('channel-1')).toBe(true))
       fireEvent.click(screen.getByRole('button', { name: 'close dialog' }))
-      fireEvent.click(secondLogs)
+      await selectChannelAction(user, 'Second channel', enUS['agent.channels.logs'])
       await waitFor(() => expect(pendingLogs.has('channel-2')).toBe(true))
 
       await act(async () => pendingLogs.get('channel-2')?.([logEntry('channel-2', 2, 'second channel entry')]))
@@ -650,24 +745,53 @@ describe('ChannelDetail', () => {
     })
   })
 
+  it('shows WeChat account details on demand without changing the channel', async () => {
+    const user = userEvent.setup()
+    const userId = 'sample-account@im.wechat'
+    channelMocks.channels = [
+      { ...channelMocks.channels[0], type: 'wechat', name: 'Support WeChat', config: wechatConfig }
+    ]
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => ({
+      ok: true,
+      data: route === 'channel.wechat.has_credentials' ? { exists: true, userId } : undefined
+    }))
+    render(<ChannelsSettings />)
+    await selectChannelAction(user, 'Support WeChat', enUS['common.edit'])
+
+    const login = await screen.findByRole('button', { name: enUS['agent.channels.wechat.connected'] })
+    expect(screen.queryByText(userId)).not.toBeInTheDocument()
+    expect(screen.getByText(enUS['agent.channels.chatIdsEmptyHint'])).toBeVisible()
+    await user.click(login)
+    expect(screen.getByText(userId)).toBeVisible()
+    expect(channelMocks.updateChannel).not.toHaveBeenCalled()
+
+    await user.keyboard('{Escape}')
+    const chatIds = screen.getByRole('textbox', { name: enUS['agent.channels.wechat.chatIds'] })
+    await user.type(chatIds, 'chat-1, chat-2')
+    await user.tab()
+    expect(channelMocks.updateChannel).toHaveBeenCalledWith('channel-1', {
+      configPatch: { allowed_chat_ids: ['chat-1', 'chat-2'] }
+    })
+  })
+
   it('creates WeChat channels active so binding an agent can start QR login', async () => {
     channelMocks.channels = []
     channelMocks.createChannel.mockResolvedValue({
       id: 'new-wechat-channel',
       type: 'wechat',
       name: 'WeChat',
-      config: wechatChannelDef.defaultConfig,
+      config: wechatConfig,
       isActive: true
     })
-    render(<ChannelDetail channelDef={wechatChannelDef} />)
+    render(<ChannelsSettings />)
 
-    fireEvent.click(screen.getByText('agent.channels.add'))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'WeChat' }))
 
     await waitFor(() => {
       expect(channelMocks.createChannel).toHaveBeenCalledWith(
         expect.objectContaining({
           type: 'wechat',
-          config: wechatChannelDef.defaultConfig,
+          config: wechatConfig,
           isActive: true
         })
       )

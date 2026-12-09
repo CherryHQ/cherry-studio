@@ -316,7 +316,7 @@ describe('processing settings pages', () => {
         defaultImageProcessor: 'mistral'
       })
     })
-    expect(screen.getByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder')).toBeInTheDocument()
+    expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toBeInTheDocument()
   })
 
   it('selects a document processor and makes it the document-to-markdown default', async () => {
@@ -343,7 +343,6 @@ describe('processing settings pages', () => {
     const ocrSettings = render(<OcrSettings />)
 
     expect(await screen.findByText('settings.tool.file_processing.features.image_to_text.title')).toBeInTheDocument()
-    expect(screen.getByText('settings.tool.file_processing.features.image_to_text.tooltip')).toBeInTheDocument()
     expect(
       screen.queryByText('settings.tool.file_processing.features.document_to_markdown.title')
     ).not.toBeInTheDocument()
@@ -360,7 +359,6 @@ describe('processing settings pages', () => {
     expect(
       await screen.findByText('settings.tool.file_processing.features.document_to_markdown.title')
     ).toBeInTheDocument()
-    expect(screen.getByText('settings.tool.file_processing.features.document_to_markdown.tooltip')).toBeInTheDocument()
     expect(screen.queryByText('settings.tool.file_processing.features.image_to_text.title')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /settings.tool.file_processing.processors.system.name/ })
@@ -551,7 +549,7 @@ describe('processing settings pages', () => {
       await screen.findByRole('button', { name: /settings.tool.file_processing.processors.mistral.name/ })
     )
     expect(screen.queryByText('settings.tool.file_processing.fields.model_id')).not.toBeInTheDocument()
-    const apiKeysInput = await screen.findByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder')
+    const apiKeysInput = await screen.findByLabelText('settings.tool.file_processing.fields.api_key')
     await user.type(apiKeysInput, ' key-1, key-2 ')
     await user.tab()
 
@@ -576,10 +574,10 @@ describe('processing settings pages', () => {
     fireEvent.change(apiHostInput, {
       target: { value: 'https://draft.example.com' }
     })
-    fireEvent.change(screen.getByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder'), {
+    fireEvent.change(screen.getByLabelText('settings.tool.file_processing.fields.api_key'), {
       target: { value: 'key-1' }
     })
-    fireEvent.blur(screen.getByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder'))
+    fireEvent.blur(screen.getByLabelText('settings.tool.file_processing.fields.api_key'))
 
     await waitFor(() => {
       expect(setOverridesMock).toHaveBeenCalledWith({
@@ -675,10 +673,7 @@ describe('processing settings pages', () => {
     await user.click(
       await screen.findByRole('button', { name: /settings.tool.file_processing.processors.mistral.name/ })
     )
-    await user.type(
-      await screen.findByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder'),
-      ' key-1, key-2 '
-    )
+    await user.type(await screen.findByLabelText('settings.tool.file_processing.fields.api_key'), ' key-1, key-2 ')
     await user.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
 
     // The real popup mounts under PopupHost: it carries the mistral-scoped title and lists the
@@ -730,9 +725,7 @@ describe('processing settings pages', () => {
 
     // The API key field now reflects the saved keys with the comma escaped.
     await waitFor(() => {
-      expect(screen.getByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder')).toHaveValue(
-        'key\\,1, key2'
-      )
+      expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toHaveValue('key\\,1, key2')
     })
 
     // Close the popup so single-flight resets, then let the exit phase remove the entry.
