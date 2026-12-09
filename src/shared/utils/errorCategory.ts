@@ -4,6 +4,9 @@ import { isContextOverflowMessage } from '@cherrystudio/ai-core/contextOverflow'
 // classifies provider responses; both must agree on precedence (region before 403, quota
 // before 429, feature timeouts before generic network).
 
+const LOCAL_MEMORY_EXHAUSTION_RE =
+  /too large for the available (?:vram|ram|resources)\b|\b(?:not enough|insufficient)\s+(?:vram|memory to (?:load|fit|run))\b|\bout of video memory\b|\b(?:cuda|vulkan|metal|hip|rocm|ggml|gpu)\s+out of memory\b|\b(?:vk::outofdevicememoryerror|error_out_of_device_memory|cudaerrormemoryallocation)\b|\bfailed to allocate\b.{0,60}\b(?:buffer|memory|vram|kv cache)\b/
+
 export const ERROR_CATEGORIES = [
   'auth',
   'bad_request',
@@ -223,11 +226,12 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'rate_limit'
   }
 
-  // oMLX can reject prefill within the model's context window when the memory budget is exhausted.
+  // oMLX and local runtimes (node-llama-cpp / llama.cpp) can fail when available VRAM or RAM is exhausted.
   if (
     (status === undefined || status === 400) &&
     (msg.includes('omlx prefill memory guard rejected this prompt:') ||
-      /(?:^|\n|"(?:code|omlx_code)"\s*:\s*")prefill_memory_exceeded(?=\n|$|")/.test(msg))
+      /(?:^|\n|"(?:code|omlx_code)"\s*:\s*")prefill_memory_exceeded(?=\n|$|")/.test(msg) ||
+      LOCAL_MEMORY_EXHAUSTION_RE.test(msg))
   ) {
     return 'prefill_memory'
   }

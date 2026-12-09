@@ -1,6 +1,7 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
@@ -313,7 +314,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   }
   if (nestedRecovery) return nestedRecovery
 
-  if (category === 'unknown' && error.streamStage === 'response-stream' && !error.i18nKey) {
+  const effectiveProviderId = providerId ?? (typeof errorBag.providerId === 'string' ? errorBag.providerId : undefined)
+  if (
+    category === 'unknown' &&
+    error.streamStage === 'response-stream' &&
+    !error.i18nKey &&
+    effectiveProviderId !== LOCAL_LLM_PROVIDER_ID
+  ) {
     return classify('stream')
   }
 
