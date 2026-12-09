@@ -91,11 +91,13 @@ describe('Chart pie legend keyboard operation (#26925)', () => {
     expect(screen.getByRole('button', { name: 'Housing' }).getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('reselects every category when the chart is regenerated with new data', () => {
+  it('keeps a category deselected across timeline frames while new categories default to selected', () => {
+    // ECharts keeps legend selection across timeline frames and option
+    // updates, so the buttons must keep it too (#26925).
     const { rerender } = render(<Chart type="pie" ariaLabel="Spending" data={data} />)
     act(() => echartsProps?.onLegendSelectionChange?.({ Housing: true, Food: false, Transport: true }))
     rerender(<Chart type="pie" ariaLabel="Spending" data={[...data, { name: 'Other', value: 90 }]} />)
-    expect(screen.getByRole('button', { name: 'Food' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Food' }).getAttribute('aria-pressed')).toBe('false')
     expect(screen.getByRole('button', { name: 'Other' }).getAttribute('aria-pressed')).toBe('true')
   })
 })

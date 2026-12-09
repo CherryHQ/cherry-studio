@@ -336,6 +336,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
               ariaLabel={ariaLabel}
               className={className}
               data={props.categories.map((name, index) => ({ name, value: props.series[0]?.values[index] ?? 0 }))}
+              legendLabel={props.legendLabel}
             />
           )
       } else {

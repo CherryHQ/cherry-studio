@@ -281,6 +281,7 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
                   ariaLabel={t(CHART_TYPE_LABEL_KEYS.pie)}
                   className="h-80"
                   data={chartSeries.map((item, index) => ({ name: names[index], value: item.total }))}
+                  legendLabel={t('common.chart_legend')}
                   onDataPointClick={chartClickHandler}
                   option={{ tooltip, legend: {} }}
                 />
@@ -325,6 +326,7 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
             ariaLabel={t(CHART_TYPE_LABEL_KEYS.pie)}
             className="h-80"
             data={frames[activePieIndex]?.data ?? []}
+            legendLabel={t('common.chart_legend')}
             loading={exploreTimelineLoading}
             loadingLabel={t('settings.usage.explore.loading')}
             onDataPointClick={chartClickHandler}

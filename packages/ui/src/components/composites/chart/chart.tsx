@@ -31,9 +31,13 @@ export function Chart(props: ChartProps) {
   const instanceRef = useRef<EChartsType | null>(null)
   const [legendSelection, setLegendSelection] = useState<Record<string, boolean>>({})
   useEffect(() => {
-    // A rebuilt option replaces the legend, which reselects every category.
+    // ECharts keeps legend selection across timeline frames and option
+    // updates, so keep each category's state by name and only default new
+    // categories to selected.
     if (props.type === 'pie') {
-      setLegendSelection(Object.fromEntries(props.data.map((datum) => [datum.name, true])))
+      setLegendSelection((prev) =>
+        Object.fromEntries(props.data.map((datum) => [datum.name, prev[datum.name] ?? true]))
+      )
     }
   }, [option, props])
 
