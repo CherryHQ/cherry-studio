@@ -45,14 +45,14 @@ import { hasV1CustomCssMarker } from '@shared/utils/customCssMigration'
 
 import ThemeColorPicker from './components/ThemeColorPicker'
 
-const DEFAULT_COLOR_PRIMARY = '#ba4b61'
+const DEFAULT_COLOR_PRIMARY = '#00b96b'
 const DEFAULT_ZOOM_FACTOR = 1
 const THEME_COLOR_PRESETS = [
-  DEFAULT_COLOR_PRIMARY, // Muted Cherry
-  '#247a61', // Pine
-  '#3b66b8', // Slate Blue
-  '#525cc4', // Slate Indigo
-  '#b57624' // Warm Amber
+  DEFAULT_COLOR_PRIMARY,
+  '#EF4444', // Red
+  '#F59E0B', // Amber
+  '#3B82F6', // Blue
+  '#8B5CF6' // Purple
 ]
 
 type TFunction = (key: string) => string

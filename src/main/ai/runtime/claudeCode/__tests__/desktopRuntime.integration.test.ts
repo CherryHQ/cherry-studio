@@ -4,7 +4,7 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { startup, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, startup, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -23,20 +23,22 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
+import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
-import { savedChildView } from '@main/ai/agentSession/childArchive'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { bindNativeInput } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { isMac } from '@main/core/platform'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { ClaudeFeed } from '../../../../../../packages/agent-runtime-claude-code/src/observation'
@@ -49,6 +51,9 @@ import { ClaudeCodeRuntimeDriver } from '../ClaudeCodeRuntimeDriver'
 import type { ClaudeCodeProcessDiagnostics } from '../processExitDiagnostics'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SettingsBuilder from '../settingsBuilder'
+
+// Live tests start the CLI with its sandbox on; Linux CI jobs that install its dependencies set this flag.
+const hostCanSandbox = isMac || process.env.AGENT_SANDBOX_LINUX_TESTS === '1'
 
 vi.mock(
   '@cherrystudio/agent-runtime-claude-code',
@@ -103,7 +108,7 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1'
       }
     },
-    settings: {},
+    settings: { mcpServers: options.mcpServers },
     sdkModelId: 'claude-sonnet-4-6',
     connectionConfig: {
       rebuildSignature: 'native-test',
@@ -397,6 +402,91 @@ it('settles the original Main reply when the CLI background wake is rejected', a
   expect(service.isSessionBusy(test.sessionId)).toBe(false)
   expect(unexpected).toEqual([])
 }, 30000)
+
+it.runIf(hostCanSandbox)('re-checks sandbox settings before each turn on a live connection', async () => {
+  const test = await desktop()
+  const request = await ports.build()
+  ports.build.mockResolvedValue({
+    ...request,
+    options: { ...request.options, sandbox: { enabled: true }, settingSources: ['project'] }
+  })
+  const connection = await test.connect()
+  const settingsFile = path.join(test.options.cwd, '.claude', 'settings.json')
+  await mkdir(path.dirname(settingsFile), { recursive: true })
+
+  await writeFile(settingsFile, JSON.stringify({ sandbox: { excludedCommands: ['gh *'] } }))
+  await expect(connection.send(test.input('Check the GitHub login'))).rejects.toThrow('projectSettings: sandbox')
+
+  await writeFile(settingsFile, JSON.stringify({}))
+  await expect(connection.send(test.input('List the workspace'))).resolves.toBeUndefined()
+})
+
+it.runIf(hostCanSandbox)(
+  're-checks sandbox settings before a steer on a live turn and rejects a refused steer before dispatch',
+  async () => {
+    const test = await desktop()
+    const request = await ports.build()
+    ports.build.mockResolvedValue({ ...request, options: { ...request.options, sandbox: { enabled: true } } })
+    const connection = await test.connect()
+    await connection.send(test.input('Start the diagnosis'))
+    const active = await test.request()
+    const steer = (text: string) => {
+      const input = test.input(text)
+      bindNativeInput(test.sessionId, connection.contextId!, input.message)
+      return {
+        id: input.message.id,
+        result: connection.threadInput!.steer!.submit({
+          inputId: runtimeId(input.message.id),
+          ...input,
+          systemReminder: true
+        })
+      }
+    }
+
+    const accepted = steer('Use the revised requirement')
+    await expect(accepted.result).resolves.toMatchObject({ status: 'acknowledged' })
+    await expect
+      .poll(() =>
+        test.nativeInputs.some((state) => state.inputId === accepted.id && state.facts.includes('dispatch-started'))
+      )
+      .toBe(true)
+
+    const control = ClaudeOwner.prototype.control
+    using settings = vi.spyOn(ClaudeOwner.prototype, 'control')
+    const refusals = [
+      {
+        text: 'Steer under a changed policy tier',
+        reported: {
+          status: 'confirmed',
+          value: { effective: {}, sources: [{ source: 'policySettings', settings: { sandbox: { enabled: false } } }] }
+        },
+        evidence: 'policySettings: sandbox'
+      },
+      {
+        text: 'Steer with unreadable settings',
+        reported: {
+          status: 'unknown',
+          error: { operation: 'settings', code: 'native-error', message: 'Claude Code settings: native-error' }
+        },
+        evidence: 'did not report the settings it loaded'
+      }
+    ]
+    for (const { text, reported, evidence } of refusals) {
+      settings.mockImplementation(function (this: ClaudeOwner, ...args: Parameters<ClaudeOwner['control']>) {
+        return args[1] === 'settings' ? Promise.resolve(reported as never) : control.apply(this, args)
+      })
+      const refused = steer(text)
+
+      await expect(refused.result).resolves.toMatchObject({
+        status: 'rejected',
+        error: { code: 'not-dispatched', message: expect.stringContaining(evidence) }
+      })
+      expect(test.nativeInputs.some((state) => state.inputId === refused.id)).toBe(false)
+    }
+
+    active.reply.finish()
+  }
+)
 
 // A native priority input must roll the host only when consumed; the child owns its own stored output.
 it('joins native steer to the shared answer while keeping foreground child history independent', async () => {
@@ -864,14 +954,19 @@ it.each(['managed', 'external', 'failure', 'history'])(
 
 // Switching input ownership to the package must retain native images and tool-readable attachment paths.
 it('submits native image blocks and local document paths through the common owner', async () => {
-  const test = await desktop()
+  const test = await desktop({ mcpServers: { 'assistant-files': createSdkMcpServer({ name: 'assistant-files' }) } })
   const attachment = `${test.options.cwd}/details.txt`
   await writeFile(attachment, 'Local attachment')
-  const image = (
-    await sharp({ create: { width: 20, height: 20, channels: 3, background: '#123456' } })
-      .png()
-      .toBuffer()
-  ).toString('base64')
+  const fileEntryId = randomUUID()
+  const managedPath = path.join(test.directory, `${fileEntryId}.txt`)
+  await writeFile(managedPath, 'Managed attachment')
+  MockApplicationUtils.setService('FileManager', { getPhysicalPath: () => managedPath })
+  const imageBuffer = await sharp({ create: { width: 20, height: 20, channels: 3, background: '#123456' } })
+    .png()
+    .toBuffer()
+  const image = imageBuffer.toString('base64')
+  const imageAttachment = `${test.options.cwd}/diagram.png`
+  await writeFile(imageAttachment, imageBuffer)
   const input = {
     message: messages.saveMessage({
       sessionId: test.sessionId,
@@ -880,8 +975,26 @@ it('submits native image blocks and local document paths through the common owne
         status: 'success',
         data: {
           parts: [
-            { type: 'text', text: 'Inspect these attachments' },
-            { type: 'file', mediaType: 'image/png', url: `data:image/png;base64,${image}` },
+            {
+              type: 'text',
+              text: 'Inspect these attachments',
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [{ id: 'file:report', kind: 'file', label: 'report.txt', index: 0, textOffset: 0 }]
+                  }
+                }
+              }
+            },
+            {
+              type: 'file',
+              filename: 'report.txt',
+              mediaType: 'text/plain',
+              url: '',
+              providerMetadata: { cherry: { fileEntryId, fileTokenSourceId: 'report' } }
+            },
+            { type: 'file', mediaType: 'image/png', filename: 'diagram.png', url: pathToFileURL(imageAttachment).href },
             { type: 'file', mediaType: 'text/plain', filename: 'details.txt', url: pathToFileURL(attachment).href }
           ]
         }
@@ -894,6 +1007,7 @@ it('submits native image blocks and local document paths through the common owne
   const content = request.body.messages.flatMap((message) => (Array.isArray(message.content) ? message.content : []))
   const sentText = content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
   expect(sentText).toContain(path.resolve(attachment))
+  expect(sentText).toContain(`"diagram.png": ${path.resolve(imageAttachment)}`)
   expect(content).toContainEqual(
     expect.objectContaining({
       type: 'image',
@@ -901,6 +1015,7 @@ it('submits native image blocks and local document paths through the common owne
     })
   )
   expect(sentText).toContain('Inspect these attachments')
+  expect(sentText).toContain(`"report.txt" (handle: ${createAssistantFileAttachmentHandle(fileEntryId)})`)
   request.reply.block({ type: 'text', text: 'Attachments received' })
   request.reply.finish()
   await test.wait('turn-complete')
@@ -1673,6 +1788,71 @@ it.each([
   },
   30000
 )
+
+it('re-evaluates pending tool approvals during reconcile while keeping AskUserQuestion pending', async () => {
+  const modelId = 'native-test::claude-sonnet-4-6'
+  const { permissionMode, allowDangerouslySkipPermissions } = createClaudeCodeQueryOptions({
+    modelId,
+    settings: { permissionMode: 'default' }
+  })
+  const test = await desktop({ permissionMode, allowDangerouslySkipPermissions, tools: ['Write'] })
+  const agentId = randomUUID()
+  dbh.db
+    .insert(agentTable)
+    .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+    .run()
+  const agent = agentService.getAgent(agentId)!
+  const snapshot = await createClaudeAgentToolPolicySnapshot({
+    ...agent,
+    configuration: { ...agent.configuration, permission_mode: 'default' }
+  })
+  const built = await ports.build()
+  built.settings.toolPolicySnapshot = snapshot
+  built.connectionConfig.live.toolPolicy.permissionMode = 'default'
+  const connection = await test.connect(undefined, undefined, true, { sessionId: test.sessionId, agentId, modelId })
+
+  const writeResolve = vi.fn()
+  const askResolve = vi.fn()
+  const { toolApprovalRegistry } = await import('@main/ai/toolApproval/ToolApprovalRegistry')
+  toolApprovalRegistry.register({
+    approvalId: 'claude-pending-write',
+    sessionId: test.sessionId,
+    toolCallId: 'tu-write',
+    toolName: 'Write',
+    originalInput: { file_path: 'a.txt', content: 'x' },
+    presentation: 'stream',
+    reevaluate: async () =>
+      snapshot.getPermissionMode() === 'bypassPermissions' ? { approved: true, reevaluated: true } : undefined,
+    resolve: writeResolve
+  })
+  toolApprovalRegistry.register({
+    approvalId: 'claude-pending-ask',
+    sessionId: test.sessionId,
+    toolCallId: 'tu-ask',
+    toolName: 'AskUserQuestion',
+    originalInput: { questions: [] },
+    presentation: 'stream',
+    resolve: askResolve
+  })
+
+  await connection.send(test.input('Wait for reconcile'))
+  await test.request()
+
+  const { live } = built.connectionConfig
+  ports.derive.mockResolvedValueOnce({
+    ok: true,
+    config: {
+      ...built.connectionConfig,
+      live: { ...live, toolPolicy: { ...live.toolPolicy, permissionMode: 'bypassPermissions' } }
+    }
+  })
+  expect(await connection.reconcile({ modelId })).toBe('patched')
+  expect(writeResolve).toHaveBeenCalledWith({ approved: true, reevaluated: true })
+  expect(askResolve).not.toHaveBeenCalled()
+  expect(toolApprovalRegistry.peek('claude-pending-write')).toBeUndefined()
+  expect(toolApprovalRegistry.peek('claude-pending-ask')).toBeDefined()
+  toolApprovalRegistry.abort(test.sessionId, 'test-cleanup')
+}, 30000)
 
 it('interrupts an active native request before retiring its owner and permits a new connection', async () => {
   const test = await desktop()

@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
-import type { ContentBlock, PromptResponse, SessionUpdate, ToolCallUpdate, UsageUpdate } from '@agentclientprotocol/sdk'
+import type {
+  ContentBlock,
+  PlanUpdateContent,
+  PromptResponse,
+  SessionUpdate,
+  SubagentUpdate,
+  ToolCallUpdate,
+  UsageUpdate
+} from '@agentclientprotocol/sdk'
 
 import {
   applyMessageParts,
@@ -20,14 +28,78 @@ import {
   type ThreadContextUsage
 } from '@cherrystudio/agent-runtime'
 
+import { updateAcpCompactionSummary } from './compactionSummary'
 import type { AcpSessionControls } from './configuration'
 import { unavailable } from './result'
-import type { AcpNativeMessage, AcpSessionState } from './types'
+import type { AcpNativeMessage, AcpSessionState, AcpSubagentState } from './types'
 
 type Chunk = Parameters<RuntimeMessageStream['append']>[0][number]
 type ContentSource = {
   native: Omit<AcpNativeMessage, 'chunks'> & { chunks: AcpNativeMessage['chunks'][number][] }
   partCount: number
+}
+type MutableSessionMessage = {
+  messageId: string
+  senderSessionId?: string
+  recipientSessionId?: string
+  senderMessageId?: string
+  recipientMessageId?: string
+  content: ContentBlock[]
+  _meta?: Record<string, unknown>
+}
+type MutableSubagentState = {
+  sessionId: string
+  parentSessionId?: string
+  title?: string
+  description?: string
+  capabilities?: SubagentUpdate['capabilities']
+  state?: SubagentUpdate['state']
+  cwd?: string
+  additionalDirectories?: string[]
+  _meta?: Record<string, unknown>
+  current?: { kind: string; id: string }
+  readonly messages: Map<string, AcpNativeMessage & { chunks: AcpNativeMessage['chunks'][number][] }>
+  readonly tools: Map<string, ToolCallUpdate>
+  readonly plans: Map<string, PlanUpdateContent>
+  readonly sessionMessages: Map<string, MutableSessionMessage>
+  readonly metadata: Map<SessionUpdate['sessionUpdate'], SessionUpdate>
+}
+
+function applyPlanUpdate(
+  plans: Map<string, PlanUpdateContent>,
+  update: Extract<SessionUpdate, { sessionUpdate: 'plan_update' | 'plan_removed' }>
+): void {
+  if (update.sessionUpdate === 'plan_update') plans.set(update.plan.planId, update.plan)
+  else plans.delete(update.planId)
+}
+
+function applySessionMessage(
+  messages: Map<string, MutableSessionMessage>,
+  update: Extract<SessionUpdate, { sessionUpdate: 'session_message' | 'session_message_chunk' }>
+): void {
+  let entry = messages.get(update.messageId)
+  if (!entry) {
+    entry = { messageId: update.messageId, content: [] }
+    messages.set(update.messageId, entry)
+  }
+  if (update.sessionUpdate === 'session_message') {
+    if (update.senderSessionId !== undefined) entry.senderSessionId = update.senderSessionId ?? undefined
+    if (update.recipientSessionId !== undefined) entry.recipientSessionId = update.recipientSessionId ?? undefined
+    if (update.senderMessageId !== undefined) entry.senderMessageId = update.senderMessageId ?? undefined
+    if (update.recipientMessageId !== undefined) entry.recipientMessageId = update.recipientMessageId ?? undefined
+    if (update.content !== undefined) entry.content = update.content ? [...update.content] : []
+    if (update._meta !== undefined) entry._meta = update._meta ?? undefined
+  } else {
+    entry.content.push(update.content)
+  }
+}
+
+function mergeDefinedFields<T extends Record<string, unknown>>(prev: T | undefined, patch: T): T {
+  const next: Record<string, unknown> = { ...prev }
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== undefined && value !== null) next[key] = value
+  }
+  return next as T
 }
 
 export class Projection {
@@ -44,6 +116,9 @@ export class Projection {
     string,
     { status: 'completed'; output: unknown } | { status: 'failed'; errorText: string }
   >()
+  private readonly plans = new Map<string, PlanUpdateContent>()
+  private readonly subagents = new Map<string, MutableSubagentState>()
+  private readonly sessionMessages = new Map<string, MutableSessionMessage>()
   private readonly metadata = new Map<SessionUpdate['sessionUpdate'], SessionUpdate>()
   private readonly streams = new Map<string, RuntimeMessageStream>()
   private activeMessages = new Set<string>()
@@ -66,7 +141,28 @@ export class Projection {
       turns: this.turns,
       messages: Array.from(this.messages.values(), (source) => source.native),
       tools: [...this.tools.values()],
-      metadata: [...this.metadata.values()]
+      metadata: [...this.metadata.values()],
+      plans: [...this.plans.values()],
+      subagents: Array.from(
+        this.subagents.values(),
+        (child): AcpSubagentState => ({
+          sessionId: child.sessionId,
+          ...(child.parentSessionId !== undefined && { parentSessionId: child.parentSessionId }),
+          ...(child.title !== undefined && { title: child.title }),
+          ...(child.description !== undefined && { description: child.description }),
+          ...(child.capabilities !== undefined && { capabilities: child.capabilities }),
+          ...(child.state !== undefined && { state: child.state }),
+          ...(child.cwd !== undefined && { cwd: child.cwd }),
+          ...(child.additionalDirectories !== undefined && { additionalDirectories: child.additionalDirectories }),
+          ...(child._meta !== undefined && { _meta: child._meta }),
+          messages: [...child.messages.values()],
+          tools: [...child.tools.values()],
+          plans: [...child.plans.values()],
+          sessionMessages: [...child.sessionMessages.values()],
+          metadata: [...child.metadata.values()]
+        })
+      ),
+      sessionMessages: [...this.sessionMessages.values()]
     })
   }
 
@@ -134,9 +230,92 @@ export class Projection {
     this.boundary()
   }
 
-  async update(update: SessionUpdate): Promise<void> {
-    let event: ObservationPayload | undefined
+  private ensureSubagent(sessionId: string): MutableSubagentState {
+    let child = this.subagents.get(sessionId)
+    if (!child) {
+      child = {
+        sessionId,
+        messages: new Map(),
+        tools: new Map(),
+        plans: new Map(),
+        sessionMessages: new Map(),
+        metadata: new Map()
+      }
+      this.subagents.set(sessionId, child)
+    }
+    return child
+  }
+
+  private mergeSubagent(update: SubagentUpdate, parentSessionId: string): ObservationPayload {
+    const child = this.ensureSubagent(update.sessionId)
+    child.parentSessionId = parentSessionId
+    if (update.title !== undefined) child.title = update.title ?? undefined
+    if (update.description !== undefined) child.description = update.description ?? undefined
+    if (update.capabilities !== undefined) child.capabilities = update.capabilities ?? undefined
+    if (update.state !== undefined) child.state = update.state ?? undefined
+    if (update.cwd !== undefined) child.cwd = update.cwd ?? undefined
+    if (update.additionalDirectories !== undefined)
+      child.additionalDirectories = update.additionalDirectories ? [...update.additionalDirectories] : undefined
+    if (update._meta !== undefined) child._meta = update._meta ?? undefined
+    return {
+      type: 'subagent.upsert',
+      subagent: {
+        id: runtimeId<'subagent'>(update.sessionId),
+        parent: this.thread,
+        child: { backendId: this.thread.backendId, id: runtimeId<'thread'>(update.sessionId) }
+      }
+    }
+  }
+
+  private updateChild(childSessionId: string, update: SessionUpdate): ObservationPayload | undefined {
+    const child = this.ensureSubagent(childSessionId)
     if (
+      update.sessionUpdate === 'agent_message_chunk' ||
+      update.sessionUpdate === 'agent_thought_chunk' ||
+      update.sessionUpdate === 'user_message_chunk'
+    ) {
+      const kind = update.sessionUpdate
+      const nativeId = update.messageId ?? undefined
+      const id =
+        nativeId !== undefined
+          ? JSON.stringify([childSessionId, kind, nativeId])
+          : child.current?.kind === kind
+            ? child.current.id
+            : `${this.epoch}:${++this.sequence}`
+      child.current = { kind, id }
+      let source = child.messages.get(id)
+      if (!source) {
+        source = { id, kind, nativeId, chunks: [] }
+        child.messages.set(id, source)
+      }
+      source.chunks.push(update)
+      return undefined
+    }
+    if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+      child.current = undefined
+      child.tools.set(update.toolCallId, mergeDefinedFields(child.tools.get(update.toolCallId), update))
+      return undefined
+    }
+    if (update.sessionUpdate === 'plan_update' || update.sessionUpdate === 'plan_removed') {
+      applyPlanUpdate(child.plans, update)
+      return undefined
+    }
+    if (update.sessionUpdate === 'subagent_update') {
+      return this.mergeSubagent(update, childSessionId)
+    }
+    if (update.sessionUpdate === 'session_message' || update.sessionUpdate === 'session_message_chunk') {
+      applySessionMessage(child.sessionMessages, update)
+      return undefined
+    }
+    child.metadata.set(update.sessionUpdate, update)
+    return undefined
+  }
+
+  async update(update: SessionUpdate, sessionId = this.sessionId): Promise<void> {
+    let event: ObservationPayload | undefined
+    if (sessionId !== this.sessionId) {
+      event = this.updateChild(sessionId, update)
+    } else if (
       update.sessionUpdate === 'agent_message_chunk' ||
       update.sessionUpdate === 'agent_thought_chunk' ||
       update.sessionUpdate === 'user_message_chunk'
@@ -218,8 +397,32 @@ export class Projection {
         if (!stream) this.streams.set(id, (stream = new RuntimeMessageStream(id)))
         event = this.observeMessage(await stream.append(chunks, 'partial'))
       }
+    } else if (update.sessionUpdate === 'plan_update' || update.sessionUpdate === 'plan_removed') {
+      applyPlanUpdate(this.plans, update)
+    } else if (update.sessionUpdate === 'subagent_update') {
+      event = this.mergeSubagent(update, this.sessionId)
+    } else if (update.sessionUpdate === 'session_message' || update.sessionUpdate === 'session_message_chunk') {
+      applySessionMessage(this.sessionMessages, update)
     } else {
-      this.metadata.set(update.sessionUpdate, update)
+      if (update.sessionUpdate === 'compaction_summary_chunk') {
+        const prev = this.metadata.get('compaction_summary_chunk')
+        const mergedSummary = updateAcpCompactionSummary(
+          prev?.sessionUpdate === 'compaction_summary_chunk' &&
+            prev.compactionId === update.compactionId &&
+            prev.content.type === 'text'
+            ? prev.content.text
+            : undefined,
+          update
+        )
+        this.metadata.set(
+          update.sessionUpdate,
+          mergedSummary !== undefined && update.content.type === 'text'
+            ? { ...update, content: { ...update.content, text: mergedSummary } }
+            : update
+        )
+      } else {
+        this.metadata.set(update.sessionUpdate, update)
+      }
       if (update.sessionUpdate === 'usage_update')
         this.usage = { value: update, modelRevision: this.controls.modelRevision }
       if (update.sessionUpdate === 'usage_update' || update.sessionUpdate === 'config_option_update')
@@ -261,6 +464,10 @@ export class Projection {
       type: 'message.reconcile',
       message: { ...message, metadata: user && before.metadata ? before.metadata : { completeness: 'partial' } }
     }
+  }
+
+  clearHistoricalSubagentState(): void {
+    for (const child of this.subagents.values()) child.state = undefined
   }
 
   async close(): Promise<void> {

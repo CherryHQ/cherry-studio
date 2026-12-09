@@ -21,6 +21,7 @@ import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
+import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -30,7 +31,7 @@ import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/util
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY } from '@shared/ai/composerFollowups'
-import { getAcpHostPermissionModeSelection, type LocalAgentSelection } from '@shared/ai/localAgent'
+import type { LocalAgentSelection } from '@shared/ai/localAgent'
 import type { AgentConfiguration } from '@shared/data/api/schemas/agents'
 import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
@@ -1028,6 +1029,29 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.markdownLivePreview).toBe(enabled)
   })
 
+  it('refreshes the idle placeholder in both language directions with a stable translator', () => {
+    const key = 'agent.input.placeholder'
+    let catalog = enUs
+    mocks.translate = (translationKey) => (translationKey === key ? catalog[key] : translationKey)
+    const props = {
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      sendMessage: mocks.sendMessage,
+      stop: mocks.stop,
+      isStreaming: false
+    }
+    const { rerender } = render(<AgentComposer {...props} />)
+    expect(mocks.surfaceProps?.placeholder).toBe(enUs[key])
+
+    catalog = zhCn
+    rerender(<AgentComposer {...props} />)
+    expect(mocks.surfaceProps?.placeholder).toBe(zhCn[key])
+
+    catalog = enUs
+    rerender(<AgentComposer {...props} />)
+    expect(mocks.surfaceProps?.placeholder).toBe(enUs[key])
+  })
+
   it('blocks sending and shows the quota notice while the current model is out of quota', () => {
     mocks.quotaExhaustion = { reason: 'quota_exhausted', isFreeModel: true, isSubscribed: false }
 
@@ -1718,8 +1742,22 @@ describe('AgentComposer', () => {
     mocks.toolLaunchers = [
       { id: 'permission-mode', kind: 'group', sources: ['popover'], label: 'Permission Mode', icon: null, submenu: [] }
     ]
+    const hostPermission: LocalAgentSelection = {
+      id: 'cherry:host-permissions',
+      currentValue: mode.currentValue === 'plan' ? 'plan' : 'default',
+      application: 'session',
+      hostManaged: true,
+      options: [
+        { value: 'default', name: 'Ask Before Acting', permissionMode: 'default' },
+        { value: 'acceptEdits', name: 'Auto-accept Edits', permissionMode: 'acceptEdits' },
+        { value: 'bypassPermissions', name: 'Full Access', permissionMode: 'bypassPermissions' },
+        ...(mode.options.some(({ permissionMode }) => permissionMode === 'plan')
+          ? [{ value: 'plan', name: 'Plan', permissionMode: 'plan' as const }]
+          : [])
+      ]
+    }
     mocks.ipcApiRequest.mockResolvedValue({
-      info: { models: [], images: true, resume: true, mode, hostPermission: getAcpHostPermissionModeSelection(mode) }
+      info: { models: [], images: true, resume: true, mode, hostPermission }
     })
     render(
       <AgentComposer
@@ -1957,21 +1995,21 @@ describe('AgentComposer', () => {
     expect(accessory.queryByLabelText(/context_usage/)).not.toBeInTheDocument()
   })
 
-  it('allows arbitrary workspace files for local agents while honoring ACP image/audio capability exclusions', async () => {
+  it('allows arbitrary workspace files including images and audio for local agents even when ACP capabilities are false', async () => {
     mocks.ipcApiRequest.mockImplementation(async (route) =>
       route === 'ai.local_agents.session_info'
         ? { info: { models: [], images: false, audio: false, resume: false, supportsEmbeddedContext: false } }
         : null
     )
 
-    const { rerender } = render(
+    const renderComposer = (props: { sessionId: string; agentId: string; presetId: string }) => (
       <AgentComposer
-        sessionId="session-acp-caps"
-        agentId="agent-acp"
+        sessionId={props.sessionId}
+        agentId={props.agentId}
         resolvedAgent={{
           ...createControlledAgent(),
           type: 'local',
-          localRuntime: { presetId: 'pi-acp', enabled: true } as any
+          localRuntime: { presetId: props.presetId, enabled: true } as any
         }}
         resolvedModel={undefined}
         sendMessage={mocks.sendMessage}
@@ -1980,14 +2018,21 @@ describe('AgentComposer', () => {
       />
     )
 
-    await waitFor(() => expect(mocks.derivedToolState?.couldAddImageFile).toBe(false))
+    const { rerender } = render(
+      renderComposer({ sessionId: 'session-acp-caps', agentId: 'agent-acp', presetId: 'pi-acp' })
+    )
+
+    await waitFor(() =>
+      expect(mocks.ipcApiRequest).toHaveBeenCalledWith('ai.local_agents.session_info', expect.anything())
+    )
+    expect(mocks.derivedToolState?.couldAddImageFile).toBe(true)
     const acpExts = mocks.surfaceProps?.supportedExts ?? []
     expect(acpExts).toContain(anyFileExt)
     expect(isSupportedExtension('.sqlite', acpExts)).toBe(true)
-    expect(isSupportedExtension('.png', acpExts)).toBe(false)
-    expect(isSupportedExtension('.mp3', acpExts)).toBe(false)
+    expect(isSupportedExtension('.png', acpExts)).toBe(true)
+    expect(isSupportedExtension('.mp3', acpExts)).toBe(true)
 
-    // File-pane attach respects ACP image exclusion instead of letting unsupported files reach send.
+    // File-pane attach allows images and audio for local agents (transport degrades to local paths).
     await act(async () => {
       await EventEmitter.emit(EVENT_NAMES.ATTACH_AGENT_COMPOSER_PATH, {
         topicId: 'agent-session:session-acp-caps',
@@ -1995,27 +2040,25 @@ describe('AgentComposer', () => {
         kind: 'file'
       })
     })
-    expect(mocks.files).toEqual([])
-    expect(toast.info).toHaveBeenCalledWith('chat.input.file_not_supported')
+    rerender(renderComposer({ sessionId: 'session-acp-caps', agentId: 'agent-acp', presetId: 'pi-acp' }))
+    await act(async () => {
+      await EventEmitter.emit(EVENT_NAMES.ATTACH_AGENT_COMPOSER_PATH, {
+        topicId: 'agent-session:session-acp-caps',
+        path: '/ws/voice.mp3',
+        kind: 'file'
+      })
+    })
+    expect(mocks.files).toEqual([
+      expect.objectContaining({ path: '/ws/photo.png' }),
+      expect.objectContaining({ path: '/ws/voice.mp3' })
+    ])
+    expect(toast.info).not.toHaveBeenCalledWith('chat.input.file_not_supported')
 
-    // Native protocols (Claude/Codex) attach arbitrary files including audio by path.
-    rerender(
-      <AgentComposer
-        sessionId="session-claude-files"
-        agentId="agent-claude"
-        resolvedAgent={{
-          ...createControlledAgent(),
-          type: 'local',
-          localRuntime: { presetId: 'claude', enabled: true } as any
-        }}
-        resolvedModel={undefined}
-        sendMessage={mocks.sendMessage}
-        stop={mocks.stop}
-        isStreaming={false}
-      />
-    )
+    // Native protocols (Claude/Codex) attach arbitrary files including images and audio by path.
+    rerender(renderComposer({ sessionId: 'session-claude-files', agentId: 'agent-claude', presetId: 'claude' }))
     const claudeExts = mocks.surfaceProps?.supportedExts ?? []
     expect(claudeExts).toContain(anyFileExt)
+    expect(isSupportedExtension('.png', claudeExts)).toBe(true)
     expect(isSupportedExtension('.mp3', claudeExts)).toBe(true)
     expect(isSupportedExtension('.sqlite', claudeExts)).toBe(true)
   })

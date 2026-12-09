@@ -277,6 +277,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: '^fugu-(?:max|ultra(?:-v2)?)$', effort: ['high', 'xhigh', 'max'] },
   { pattern: '^namazu$', effort: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] },
   // stepfun
+  { pattern: '^step-5$', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { pattern: '^step-5-preview$', effort: ['low', 'medium', 'high'] },
   { pattern: 'step-3' },
   { pattern: 'step-r1-v-mini' },

@@ -151,6 +151,31 @@ describe('managed local Agent details', () => {
     expect(missing).toEqual([])
   })
 
+  it('lets the user stop an owned OpenClaw gateway after its health probe fails', async () => {
+    const tool = CodeCli.OPENCLAW
+    MockUseCacheUtils.setSharedCacheValue('feature.openclaw.gateway_owned', true)
+    MockUseCacheUtils.setSharedCacheValue('feature.openclaw.gateway_status', 'stopped')
+
+    render(
+      <ManagedLocalAgentDetails
+        tool={tool}
+        preset={LOCAL_AGENT_PRESETS.find((preset) => preset.id === tool)}
+        detection={{ presetId: tool, path: '/usr/local/bin/openclaw', source: 'system' }}
+        installing={false}
+        onInstall={vi.fn()}
+        onNavigate={vi.fn()}
+        onCancelNavigation={vi.fn()}
+        onSaved={vi.fn()}
+      />
+    )
+
+    const stop = screen.getByRole('button', { name: '停止服务' })
+    expect(stop).toBeEnabled()
+    expect(screen.queryByRole('button', { name: '打开 WebUI' })).not.toBeInTheDocument()
+    await userEvent.click(stop)
+    expect(ipcApi.request).toHaveBeenCalledWith('openclaw.stop_gateway')
+  })
+
   it('groups gateway models by provider', async () => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(320)
     const tool = CodeCli.DEEPSEEK_HARNESS

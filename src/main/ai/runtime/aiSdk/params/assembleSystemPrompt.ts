@@ -4,6 +4,7 @@
 
 import type { ToolSet } from 'ai'
 
+import { buildGenUiGuidance, GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
 import { getEffectiveAssistantLanguage } from '@main/ai/utils/agentLanguage'
 import { replacePromptVariables } from '@main/utils/prompt'
 import type { Assistant } from '@shared/data/types/assistant'
@@ -52,6 +53,10 @@ export async function assembleSystemPrompt(input: AssembleSystemPromptInput): Pr
 
   if (hasCitableTools) {
     sections.push(CITATIONS_SYSTEM_PROMPT)
+  }
+
+  if (tools && GEN_UI_TOOL_NAME in tools) {
+    sections.push(buildGenUiGuidance(`\`${GEN_UI_TOOL_NAME}\``))
   }
 
   if (webSearchEnabled) {

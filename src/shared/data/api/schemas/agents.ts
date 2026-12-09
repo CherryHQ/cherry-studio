@@ -49,6 +49,9 @@ export type AgentPermissionMode = z.infer<typeof AgentPermissionModeSchema>
 export const AGENT_TYPES = ['claude-code', 'pi-durable', 'local'] as const
 export const AgentTypeSchema = z.enum(AGENT_TYPES)
 export type AgentType = z.infer<typeof AgentTypeSchema>
+export const AGENT_SUBAGENT_CONTEXTS = ['clean', 'inherit'] as const
+export const AgentSubagentContextSchema = z.enum(AGENT_SUBAGENT_CONTEXTS)
+export type AgentSubagentContext = z.infer<typeof AgentSubagentContextSchema>
 export const AgentSchedulerTypeSchema = z.enum(['cron', 'interval', 'one-time'])
 
 const LocalAgentBindingInputSchema = LocalAgentConfigurationSchema.extend({
@@ -88,6 +91,8 @@ export const AgentConfigurationSchema = z
       .optional(),
     language: AgentLanguageSchema.nullable().optional(),
     claude_code_native_prompt_enabled: z.boolean().optional(),
+    /** Whether non-forked Pi Durable subagents start clean (default) or inherit the parent prompt and desktop context. */
+    subagent_context: AgentSubagentContextSchema.optional(),
     /** The Agent's own text for editable blocks of its System Prompt. */
     prompt_overrides: AgentPromptOverridesSchema.optional()
   })

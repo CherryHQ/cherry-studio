@@ -6,6 +6,7 @@ import {
   Button,
   Checkbox,
   type ComboboxOption,
+  ControlRow,
   Input,
   Select,
   SelectContent,
@@ -378,15 +379,21 @@ export function ProcessorPanel({
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingRow className="items-center gap-4 py-0">
-            <Checkbox
-              checked={doc2xCapability.mergeCrossPageForms ?? false}
-              disabled={doc2xCapability.modelId !== 'v3-2026'}
-              onCheckedChange={(checked) => void setDoc2xOptionAndPersist('mergeCrossPageForms', checked === true)}
-            />
-            <SettingRowTitle>
-              {t('settings.tool.file_processing.processors.doc2x.fields.merge_cross_page_forms')}
-            </SettingRowTitle>
+          <SettingRow className="py-0">
+            <ControlRow
+              as="div"
+              className="gap-4 text-[13.5px] leading-5"
+              control={
+                <Checkbox
+                  checked={doc2xCapability.mergeCrossPageForms ?? false}
+                  disabled={doc2xCapability.modelId !== 'v3-2026'}
+                  onCheckedChange={(checked) => void setDoc2xOptionAndPersist('mergeCrossPageForms', checked === true)}
+                />
+              }>
+              <SettingRowTitle>
+                {t('settings.tool.file_processing.processors.doc2x.fields.merge_cross_page_forms')}
+              </SettingRowTitle>
+            </ControlRow>
           </SettingRow>
         </div>
       ) : null}

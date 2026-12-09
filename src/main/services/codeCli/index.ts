@@ -1,4 +1,4 @@
-export { authenticateViaCli, resolveCliAuthCommand } from './cliAuth'
+export { authenticateViaCli, type CliAuthCommandSpec, resolveCliAuthCommand } from './cliAuth'
 export { CodeCliService } from './CodeCliService'
 export { getHermesHome } from './hermesHome'
 export { readCliAccount } from './localAgentAuthStatus'

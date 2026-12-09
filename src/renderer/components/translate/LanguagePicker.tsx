@@ -52,10 +52,7 @@ const LanguagePicker: FC<Props> = ({ value, onChange, disabled, className }) => 
           />
         </button>
       </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        sideOffset={4}
-        className="w-(--radix-popover-trigger-width) rounded-md border border-border bg-popover p-1 shadow-xl">
+      <PopoverContent align="start" sideOffset={4} className="w-(--radix-popover-trigger-width) p-1">
         <ScrollArea className="max-h-60" scrollHideDelay={1000} viewportProps={{ role: 'listbox' }}>
           {options.map((lang) => {
             const isSelected = lang.langCode === value

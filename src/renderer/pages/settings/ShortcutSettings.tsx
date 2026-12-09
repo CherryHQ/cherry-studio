@@ -26,6 +26,7 @@ import { SettingGroup, SettingsContentColumn, SettingsPageHeader } from '@render
 import {
   getAllShortcutDefaultPreferences,
   type ShortcutSettingsGroup,
+  useCommandShortcutPreferences,
   useCommandShortcuts
 } from '@renderer/hooks/command'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -113,6 +114,7 @@ const ShortcutSettings: FC = () => {
   const { t } = useTranslation()
   const { theme } = useTheme()
   const { shortcuts, updatePreference } = useCommandShortcuts()
+  const savedShortcutPreferences = useCommandShortcutPreferences()
   const [savingNumberMode, setSavingNumberMode] = useState(false)
   const listedShortcuts = useMemo(
     () => shortcuts.filter((shortcut) => !isNumberShortcut(shortcut.command)),
@@ -197,11 +199,14 @@ const ShortcutSettings: FC = () => {
 
   const shortcutPreferences = useMemo(
     () =>
-      shortcuts.reduce<Partial<Record<CommandId, PreferenceShortcutType>>>((acc, shortcut) => {
-        acc[shortcut.command] = shortcut.preference
-        return acc
-      }, {}),
-    [shortcuts]
+      shortcuts.reduce<Partial<Record<CommandId, PreferenceShortcutType>>>(
+        (acc, shortcut) => {
+          acc[shortcut.command] = shortcut.preference
+          return acc
+        },
+        { ...savedShortcutPreferences }
+      ),
+    [shortcuts, savedShortcutPreferences]
   )
 
   const clearEditingState = () => {
