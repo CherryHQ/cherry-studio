@@ -4002,6 +4002,7 @@
   "paintings.upscale.detail": "Детали",
   "paintings.upscale.image_required": "Сначала загрузите изображение для увеличения",
   "paintings.upscale.prompt_placeholder": "Загрузите изображение для увеличения. При увеличении текстовый запрос игнорируется.",
+  "paintings.upscale.requires_2k_for_8k": "Для увеличения до 8K нужно исходное изображение с разрешением не ниже 2K (или с длинной стороной ≥ 4096 пикселей). Сначала увеличьте изображение до 2K.",
   "paintings.upscale.resemblance": "Сходство",
   "paintings.watermark": "Добавить водяной знак",
   "paintings.zhipu.custom_size_divisible": "Пользовательский размер должен быть кратен 16",
