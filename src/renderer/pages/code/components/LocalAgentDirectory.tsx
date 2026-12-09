@@ -36,6 +36,7 @@ import {
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
 import {} from '@renderer/components/icons/CliIcon'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
@@ -178,7 +179,11 @@ export function LocalAgentDirectory({
   const [agentOrder, setAgentOrder] = usePreference('feature.code_cli.agent_order')
   const [lastSelectedId, setLastSelectedId] = usePreference('feature.code_cli.selected_agent')
   const { agents, refetch, isLoading: agentsLoading } = useAgents({ includeDisabledLocal: true })
-  const { data: archivedAgents, refetch: refetchArchivedAgents } = useQuery('/agents', {
+  const {
+    data: archivedAgents,
+    isLoading: archivedAgentsLoading,
+    refetch: refetchArchivedAgents
+  } = useQuery('/agents', {
     query: { inTrash: true, limit: AGENTS_MAX_LIMIT }
   })
   useDataChange('/agents', () => void refetchArchivedAgents())
@@ -223,14 +228,16 @@ export function LocalAgentDirectory({
     setPendingSelection(undefined)
     void navigate({ to: '/settings/local-agents', search: { id: selected }, replace: true })
   }, [navigate, selected])
-  // The persisted selection loads async on the first visit of a session; apply it once it
-  // arrives, unless the route requested an entry or the user already picked one (#27014).
+  // The persisted selection loads async on the first visit of a session; apply it once the
+  // preference cache reports it ready, unless the route requested an entry or the user
+  // already picked one (#27014).
+  const selectedAgentPrefReady = preferenceService.isCached('feature.code_cli.selected_agent')
   const appliedPersistedSelection = useRef(false)
   useEffect(() => {
-    if (appliedPersistedSelection.current || requestedId || !lastSelectedId) return
+    if (appliedPersistedSelection.current || requestedId || !selectedAgentPrefReady) return
     appliedPersistedSelection.current = true
-    setSelected((current) => (current === DEFAULT_SELECTED_AGENT_ID ? lastSelectedId : current))
-  }, [requestedId, lastSelectedId])
+    if (lastSelectedId) setSelected((current) => (current === DEFAULT_SELECTED_AGENT_ID ? lastSelectedId : current))
+  }, [requestedId, lastSelectedId, selectedAgentPrefReady])
   const detectionRequest = useRef(0)
   const refresh = useCallback(async (manual = false) => {
     const request = ++detectionRequest.current
@@ -313,21 +320,27 @@ export function LocalAgentDirectory({
   useEffect(() => {
     if (requestedId) syncRequestedSelection(requestedId)
   }, [requestedId])
-  // Remember the viewed entry so re-entering the page restores it (#27014).
+  // Remember the viewed entry so re-entering the page restores it (#27014). Keyed on the
+  // stable entry id so unrelated renders send no redundant preference writes, and gated on
+  // preference readiness so a provisional mount selection never overwrites a saved one.
+  const selectedEntryId = entry?.id
   useEffect(() => {
-    if (entry) void setLastSelectedId(entry.id)
-  }, [entry, setLastSelectedId])
+    if (!selectedAgentPrefReady) return
+    if (selectedEntryId && selectedEntryId !== lastSelectedId) void setLastSelectedId(selectedEntryId)
+  }, [selectedAgentPrefReady, selectedEntryId, lastSelectedId, setLastSelectedId])
   // The persisted selection can outlive its entry (e.g. a custom agent deleted outside
   // this page); fall back to the user's top listed entry rather than render a blank
   // detail pane. Archived agents still resolve here on purpose: the page shows their
   // details when deep-linked, so they count as existing.
   useEffect(() => {
     // A route-requested entry may load late; the page waits for it, so never reset it.
-    if (requestedId || agentsLoading || selected === 'custom-new') return
+    // Archived agents resolve through their own query, so wait for both before concluding
+    // a selection is stale.
+    if (requestedId || agentsLoading || archivedAgentsLoading || selected === 'custom-new') return
     if (selectionExists(selected, entries)) return
     const fallback = fallbackSelectedId(listedEntries)
     if (fallback) setSelected(fallback)
-  }, [requestedId, agentsLoading, entries, listedEntries, selected])
+  }, [requestedId, agentsLoading, archivedAgentsLoading, entries, listedEntries, selected])
   useEffect(() => {
     if (pendingSelection && entry?.id.startsWith('cli:')) navigateToSelection()
   }, [pendingSelection, entry?.id, navigateToSelection])
