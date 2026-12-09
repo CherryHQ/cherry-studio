@@ -152,7 +152,7 @@
   "issues.filter.repo_heading": "仓库",
   "issues.filter.scope_heading": "范围",
   "issues.filter_button": "筛选条件",
-  "issues.group_count": "{{count}} 个 issue",
+  "issues.group_count": "{{count}} 个 Issue",
   "issues.opened_at": "{{time}} 打开",
   "issues.scope.assigned": "分配给我的",
   "issues.scope.authored": "我创建的",
