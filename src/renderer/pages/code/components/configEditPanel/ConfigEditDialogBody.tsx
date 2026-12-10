@@ -1,4 +1,4 @@
-import { ExternalLink } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
 import type { ComponentProps, FC, ReactNode } from 'react'
 import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -115,7 +115,7 @@ export const ConfigEditDialogBody: FC<ConfigEditDialogBodyProps> = ({
                 onClose()
                 openSettingsTab(providerSettingsPath)
               }}>
-              <ExternalLink className="size-3.5" />
+              <ArrowUpRight className="size-3.5" />
             </Button>
           </DialogTitle>
         </DialogHeader>

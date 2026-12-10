@@ -1,20 +1,9 @@
-import { FolderOpen, FolderOutput, SaveIcon } from 'lucide-react'
+import { FolderOpen, SaveIcon } from 'lucide-react'
 import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  Button,
-  RowFlex,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Switch,
-  Tooltip,
-  HelpTooltip
-} from '@cherrystudio/ui'
+import { Button, RowFlex, Switch, HelpTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
@@ -27,7 +16,7 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
-import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
@@ -39,6 +28,8 @@ import type { UserDataRelocationValidationReason } from '@shared/types/userDataR
 
 import BackupPopup from './BackupPopup'
 import ClearCachePopup from './ClearCachePopup'
+import { DataSettingsSelect } from './DataSettingsSelect'
+import { dataSettingsActionsClassName, dataSettingsFirstGroupClassName } from './dataSettingsStyles'
 import {
   beginLegacyV1Cleanup,
   clearLegacyV1BrowserData,
@@ -289,98 +280,127 @@ const BasicDataSettings: React.FC = () => {
 
   return (
     <>
-      <SettingsPageHeader title={t('settings.data.data.title')} />
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.data.title')}</SettingTitle>
-        <SettingDivider />
+      <SettingsPageHeader className="mb-5" title={t('settings.data.data.title')} />
+      <SettingGroup theme={theme} variant="plain" className={dataSettingsFirstGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.data.data.backup_restore')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-backup-restore" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.general.backup.title')}</SettingRowTitle>
-          <RowFlex className="justify-between gap-1.25">
-            <Button onClick={() => BackupPopup.show()} variant="outline">
+          <RowFlex className={dataSettingsActionsClassName}>
+            <Button className="h-8" onClick={() => BackupPopup.show()} variant="outline">
               <SaveIcon size={14} />
               {t('settings.general.backup.button')}
             </Button>
-            <Button onClick={() => RestorePopup.show()} variant="outline">
+            <Button className="h-8" onClick={() => RestorePopup.show()} variant="outline">
               <FolderOpen size={14} />
               {t('settings.general.restore.button')}
             </Button>
           </RowFlex>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-skip-file-data" className="scroll-mt-6">
           <SettingRowTitle className="flex items-center gap-1.5">
             {t('settings.data.backup.skip_file_data_title')}{' '}
             <HelpTooltip content={t('settings.data.backup.skip_file_data_help')} />
           </SettingRowTitle>
-          <Switch checked={skipBackupFile} onCheckedChange={(value) => void setSkipBackupFile(value)} />
+          <Switch
+            className="ml-auto"
+            checked={skipBackupFile}
+            onCheckedChange={(value) => void setSkipBackupFile(value)}
+          />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.data.data.title')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.data.data.directories_logs')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-app-data" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.data.app_data.label')}</SettingRowTitle>
-          <PathRow>
-            <PathText
-              style={{ color: DATA_SETTINGS_SUBTLE_TEXT_COLOR }}
-              onClick={() => handleOpenPath(appInfo?.appDataPath)}>
-              {appInfo?.appDataPath}
-            </PathText>
-            <Tooltip title={t('settings.data.app_data.select')}>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t('settings.data.app_data.select')}
-                onClick={handleSelectAppDataPath}>
-                <FolderOutput size={16} />
-              </Button>
-            </Tooltip>
-            <RowFlex className="ml-2 gap-1.25">
-              <Button onClick={() => handleOpenPath(appInfo?.appDataPath)} variant="outline">
-                {t('settings.data.app_data.open')}
-              </Button>
-            </RowFlex>
-          </PathRow>
+          <div className="flex min-w-0 flex-1 basis-48 items-baseline gap-3">
+            <SettingRowTitle id="data-management-app-data-label" className="shrink-0 whitespace-nowrap">
+              {t('settings.data.app_data.label')}
+            </SettingRowTitle>
+            {appInfo?.appDataPath && (
+              <DirectoryPath path={appInfo.appDataPath} homePath={appInfo.homePath} onOpen={handleOpenPath} />
+            )}
+          </div>
+          <RowFlex className={dataSettingsActionsClassName}>
+            <Button className="h-8" variant="ghost" disabled={!appInfo?.appDataPath} onClick={handleSelectAppDataPath}>
+              {t('settings.data.app_data.select')}
+            </Button>
+            <Button
+              className="h-8"
+              aria-describedby="data-management-app-data-label"
+              onClick={() => handleOpenPath(appInfo?.appDataPath)}
+              disabled={!appInfo?.appDataPath}
+              variant="outline">
+              {t('common.open')}
+            </Button>
+          </RowFlex>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-app-logs" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.data.app_logs.label')}</SettingRowTitle>
-          <PathRow>
-            <PathText
-              style={{ color: DATA_SETTINGS_SUBTLE_TEXT_COLOR }}
-              onClick={() => handleOpenPath(appInfo?.logsPath)}>
-              {appInfo?.logsPath}
-            </PathText>
-            <RowFlex className="ml-2 gap-1.25">
-              <Button onClick={() => handleOpenPath(appInfo?.logsPath)} variant="outline">
-                {t('settings.data.app_logs.button')}
-              </Button>
-            </RowFlex>
-          </PathRow>
+          <div className="flex min-w-0 flex-1 basis-48 items-baseline gap-3">
+            <SettingRowTitle id="data-management-app-logs-label" className="shrink-0 whitespace-nowrap">
+              {t('settings.data.app_logs.label')}
+            </SettingRowTitle>
+            {appInfo?.logsPath && (
+              <DirectoryPath path={appInfo.logsPath} homePath={appInfo.homePath} onOpen={handleOpenPath} />
+            )}
+          </div>
+          <RowFlex className={dataSettingsActionsClassName}>
+            <Button
+              className="h-8"
+              aria-describedby="data-management-app-logs-label"
+              onClick={() => handleOpenPath(appInfo?.logsPath)}
+              disabled={!appInfo?.logsPath}
+              variant="outline">
+              {t('common.open')}
+            </Button>
+          </RowFlex>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-log-retention" className="scroll-mt-6">
           <SettingRowTitle className="flex items-center gap-1.5">
             {t('settings.data.log_retention.label')} <HelpTooltip content={t('settings.data.log_retention.help')} />
           </SettingRowTitle>
-          <Select value={String(logRetentionDays)} onValueChange={(value) => void setLogRetentionDays(Number(value))}>
-            <SelectTrigger
-              variant="ghost"
-              size="sm"
-              className={settingsControlClasses.select}
-              aria-label={t('settings.data.log_retention.label')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {LOG_RETENTION_DAYS.map((days) => (
-                <SelectItem key={days} value={String(days)}>
-                  {t('settings.data.log_retention.days', { days })}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <DataSettingsSelect
+            label={t('settings.data.log_retention.label')}
+            value={logRetentionDays}
+            onChange={(value) => void setLogRetentionDays(value)}
+            options={LOG_RETENTION_DAYS.map((days) => ({
+              value: days,
+              label: t('settings.data.log_retention.days', { days })
+            }))}
+          />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.privacy.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-data-data-privacy-mode" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.privacy.enable_privacy_mode')}</SettingRowTitle>
+          <Switch
+            className="ml-auto"
+            checked={enableDataCollection}
+            onCheckedChange={(v) => {
+              void setEnableDataCollection(v)
+            }}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.data.data.maintenance')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-clear-cache" className="scroll-mt-6">
           <SettingRowTitle>
             {t('settings.data.clear_cache.title')}
@@ -400,34 +420,21 @@ const BasicDataSettings: React.FC = () => {
               </CacheText>
             )}
           </SettingRowTitle>
-          <RowFlex className="gap-1.25">
-            <Button onClick={handleClearCache} variant="outline" loading={clearingCache}>
-              {t('settings.data.clear_cache.button')}
-            </Button>
-          </RowFlex>
+          <Button className="ml-auto h-8" onClick={handleClearCache} variant="outline" loading={clearingCache}>
+            {t('common.clear')}
+          </Button>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-reset" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.data_reset.title')}</SettingRowTitle>
-          <RowFlex className="gap-1.25">
-            <Button onClick={handleDataReset} variant="destructive">
-              {t('settings.data.data_reset.button')}
-            </Button>
-          </RowFlex>
+          <Button
+            className="ml-auto h-8 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:border-destructive"
+            onClick={handleDataReset}
+            variant="outline">
+            {t('settings.data.data_reset.button')}
+          </Button>
         </SettingRow>
-      </SettingGroup>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.privacy.title')}</SettingTitle>
-        <SettingDivider />
-        <SettingRow id="setting-data-data-privacy-mode" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.privacy.enable_privacy_mode')}</SettingRowTitle>
-          <Switch
-            checked={enableDataCollection}
-            onCheckedChange={(v) => {
-              void setEnableDataCollection(v)
-            }}
-          />
-        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
     </>
   )
@@ -440,16 +447,28 @@ const CacheText = ({ className, ...props }: React.ComponentPropsWithoutRef<'span
   />
 )
 
-const PathText = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (
-  <span
-    className={cn('ml-1.25 inline-block min-w-0 flex-1 cursor-pointer truncate text-right align-middle', className)}
-    {...props}
-  />
-)
+function DirectoryPath({
+  path,
+  homePath,
+  onOpen
+}: {
+  path: string
+  homePath?: string
+  onOpen: (path: string) => void
+}) {
+  const relativePath = homePath && path.startsWith(homePath) ? path.slice(homePath.length) : ''
+  const displayPath = relativePath.startsWith('/') || relativePath.startsWith('\\') ? `~${relativePath}` : path
 
-const PathRow = ({ className, ...props }: React.ComponentPropsWithoutRef<typeof RowFlex>) => (
-  <RowFlex className={cn('w-0 min-w-0 flex-1 items-center gap-1.25', className)} {...props} />
-)
+  return (
+    <button
+      type="button"
+      className="min-w-0 cursor-pointer truncate text-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-ring"
+      title={path}
+      onClick={() => onOpen(path)}>
+      {displayPath}
+    </button>
+  )
+}
 
 const MigrationModalContent = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
   <div className={cn('flex flex-col py-5 pb-2.5', className)} {...props} />

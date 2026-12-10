@@ -331,6 +331,7 @@
   "paintings.generate_failed": "画像の生成に失敗しました",
   "paintings.image_download_failed": "画像は生成されましたが、ダウンロードできませんでした。",
   "paintings.image_mix_failed": "画像の混合に失敗しました",
+  "paintings.mask.resolution_unsupported": "マスク編集では 4K と 8K に対応していません。1K または 2K を選択するか、マスクを削除してください。",
   "paintings.upscale.requires_2k_for_8k": "8K にアップスケールするには、2K 以上（または長辺が 4096 px 以上）の入力画像が必要です。先に 2K にアップスケールしてください。",
   "paintings.upscale.unverifiable_size_for_8k": "8K へのアップスケールに必要な入力画像のサイズを確認できませんでした。2K 以上（または長辺が 4096 px 以上）のローカル画像を使用するか、先に 2K にアップスケールしてください。",
   "remote.interaction.accept": "承諾",

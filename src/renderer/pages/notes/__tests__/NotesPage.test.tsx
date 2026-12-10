@@ -7,6 +7,7 @@ import {
   addDirInDirectory,
   addNote,
   addNoteInDirectory,
+  delNode,
   HiddenNoteNameError
 } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
@@ -28,6 +29,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     renameNote: undefined as RenameNote | undefined,
+    deleteNode: undefined as ((nodeId: string) => Promise<void>) | undefined,
     moveNote: undefined as ((source: string, target: string, position: 'inside') => Promise<void>) | undefined,
     finishMutation: vi.fn(),
     prepareMutation: vi.fn(),
@@ -387,6 +389,7 @@ vi.mock('../NotesSidebar', () => ({
     onCreateNote,
     onSelectNode,
     onRenameNode,
+    onDeleteNode,
     onMoveNode,
     onLocateNoteLine
   }: {
@@ -396,10 +399,12 @@ vi.mock('../NotesSidebar', () => ({
     onCreateNote: (name: string) => void
     onSelectNode: (node: NotesTreeNode) => void
     onRenameNode: RenameNote
+    onDeleteNode: NonNullable<typeof mocks.deleteNode>
     onMoveNode: NonNullable<typeof mocks.moveNote>
     onLocateNoteLine: (noteId: string, match: { lineNumber: number; lineContent: string }) => void
   }) => {
     mocks.renameNote = onRenameNode
+    mocks.deleteNode = onDeleteNode
     mocks.moveNote = onMoveNode
     return (
       <>
@@ -471,11 +476,14 @@ describe('NotesPage print payloads', () => {
     vi.mocked(addDir).mockReset()
     vi.mocked(addDirInDirectory).mockReset()
     vi.mocked(addNoteInDirectory).mockReset()
+    vi.mocked(delNode).mockReset().mockResolvedValue(undefined)
     mocks.finishMutation.mockReset().mockResolvedValue(undefined)
     mocks.prepareMutation.mockReset().mockImplementation(async () => ({ finish: mocks.finishMutation }))
     mocks.renameEntry.mockReset().mockResolvedValue({ path: '/notes/Roadmap.md', name: 'Roadmap' })
     mocks.rewritePath.mockReset().mockResolvedValue(undefined)
+    mocks.removePath.mockReset().mockResolvedValue(undefined)
     mocks.renameNote = undefined
+    mocks.deleteNode = undefined
     mocks.moveNote = undefined
     mocks.sessionStatus = 'ready'
     mocks.sessionIsDirty = false
@@ -894,7 +902,7 @@ describe('NotesPage print payloads', () => {
   async function selectProjectsFolder() {
     mocks.showWorkspace = true
     mocks.projectedNodes = [mocks.noteNode, projectsFolder]
-    mocks.noteByPath.set(projectsFolder.externalPath, { isExpanded: true })
+    mocks.noteByPath.set(projectsFolder.externalPath, { path: projectsFolder.externalPath, isExpanded: true })
     mocks.patchNode.mockResolvedValue(undefined)
     vi.mocked(addNote).mockResolvedValue({ path: '/notes/Untitled Note.md', name: 'Untitled Note' })
     const user = userEvent.setup()
@@ -1019,6 +1027,97 @@ describe('NotesPage print payloads', () => {
 
     expect(toast.error).toHaveBeenCalledWith('notes.create_folder_failed')
     expect(addDirInDirectory).not.toHaveBeenCalled()
+    expect(addDir).not.toHaveBeenCalled()
+  })
+
+  it('creates a root folder after renaming the selected folder until the renamed folder is selected', async () => {
+    const archiveFolder = {
+      ...projectsFolder,
+      id: '/notes/Archive',
+      name: 'Archive',
+      treePath: '/Archive',
+      externalPath: '/notes/Archive'
+    }
+    mocks.renameEntry.mockResolvedValueOnce({ path: archiveFolder.externalPath, name: archiveFolder.name })
+    const { user, rerender } = await selectProjectsFolder()
+
+    await act(async () => {
+      expect(await mocks.renameNote!(projectsFolder.id, archiveFolder.name)).toEqual({ ok: true, name: 'Archive' })
+    })
+    mocks.projectedNodes = [mocks.noteNode, archiveFolder]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+
+    const newFolderButton = screen.getByRole('button', { name: 'sidebar new folder' })
+    await user.click(newFolderButton)
+
+    expect.soft(addDir).toHaveBeenCalledWith('notes.untitled_folder', '/notes')
+    expect(addDirInDirectory).not.toHaveBeenCalled()
+    expect.soft(toast.error).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Archive' }))
+    await user.click(newFolderButton)
+
+    expect(addDirInDirectory).toHaveBeenCalledWith('notes.untitled_folder', archiveFolder.externalPath)
+  })
+
+  it('creates a root folder after deleting the selected folder before the tree refreshes', async () => {
+    const { user, folderButton } = await selectProjectsFolder()
+
+    await act(async () => {
+      await mocks.deleteNode!(projectsFolder.id)
+    })
+    expect(delNode).toHaveBeenCalledWith(expect.objectContaining({ id: projectsFolder.id }))
+    expect(folderButton).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'sidebar new folder' }))
+
+    expect.soft(addDir).toHaveBeenCalledWith('notes.untitled_folder', '/notes')
+    expect.soft(addDirInDirectory).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('preserves the selected folder after a rename conflict and successful sibling mutations', async () => {
+    const siblingFolder = {
+      ...projectsFolder,
+      id: '/notes/Projects2',
+      name: 'Projects2',
+      treePath: '/Projects2',
+      externalPath: '/notes/Projects2'
+    }
+    const { user, rerender, folderButton } = await selectProjectsFolder()
+    mocks.projectedNodes = [mocks.noteNode, projectsFolder, siblingFolder]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+
+    mocks.renameEntry.mockRejectedValueOnce(new Error('Target name already exists'))
+    await act(async () => {
+      expect(await mocks.renameNote!(projectsFolder.id, siblingFolder.name)).toEqual({ ok: false, reason: 'exists' })
+    })
+    const renamedSibling = {
+      ...siblingFolder,
+      id: '/notes/Projects3',
+      name: 'Projects3',
+      treePath: '/Projects3',
+      externalPath: '/notes/Projects3'
+    }
+    mocks.renameEntry.mockResolvedValueOnce({ path: renamedSibling.externalPath, name: renamedSibling.name })
+    await act(async () => {
+      expect(await mocks.renameNote!(siblingFolder.id, renamedSibling.name)).toEqual({ ok: true, name: 'Projects3' })
+    })
+    mocks.projectedNodes = [mocks.noteNode, projectsFolder, renamedSibling]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+
+    await act(async () => {
+      await mocks.deleteNode!(renamedSibling.id)
+    })
+    expect(delNode).toHaveBeenCalledWith(expect.objectContaining({ id: renamedSibling.id }))
+    expect(folderButton).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'sidebar new folder' }))
+
+    expect(addDirInDirectory).toHaveBeenCalledWith('notes.untitled_folder', projectsFolder.externalPath)
     expect(addDir).not.toHaveBeenCalled()
   })
 

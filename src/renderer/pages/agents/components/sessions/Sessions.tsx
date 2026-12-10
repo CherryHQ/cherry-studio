@@ -558,12 +558,22 @@ const Sessions = ({
       )
       const deletedSession = allSessions.find((session) => session.id === id)
 
+      const deletedAgentId = deletedSession?.agentId
       const deletedGroupId = deletedSession ? groupBy(deletedSession)?.id : undefined
-      const sameGroupSessions = deletedGroupId
-        ? listedSessions.filter((session) => groupBy(session)?.id === deletedGroupId)
-        : listedSessions
-      const sameGroupNext = pickNeighbourAfterRemoval(sameGroupSessions, id)
-      const replacement = sameGroupNext ?? findLatestActive(allSessions.filter((candidate) => candidate.id !== id))
+      const sameScopeSessions = listedSessions.filter(
+        (session) =>
+          (!deletedGroupId || groupBy(session)?.id === deletedGroupId) &&
+          (!deletedAgentId || session.agentId === deletedAgentId)
+      )
+      const sameGroupNext = pickNeighbourAfterRemoval(sameScopeSessions, id)
+      const replacement =
+        sameGroupNext ??
+        (deletedAgentId
+          ? findLatestActive(
+              allSessions.filter((candidate) => candidate.id !== id && candidate.agentId === deletedAgentId)
+            )
+          : undefined) ??
+        findLatestActive(allSessions.filter((candidate) => candidate.id !== id))
       const wasActive = activeSessionIdRef.current === id
       const activeSession = allSessions.find((session) => session.id === activeSessionIdRef.current)
       const preservesFileWorkspace = Boolean(

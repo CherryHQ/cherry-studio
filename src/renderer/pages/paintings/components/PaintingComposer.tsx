@@ -172,10 +172,11 @@ export interface PaintingComposerProps {
 /** Bottom-toolbar popover hosting the image-generation parameter list. */
 const PaintingParamsButton: FC<{
   painting: PaintingData
+  iconOnly: boolean
   upscale8kDisabled: boolean
   onConfigChange: (updates: Partial<PaintingData>) => void
   onGenerateRandomSeed?: (key: string) => void
-}> = ({ painting, upscale8kDisabled, onConfigChange, onGenerateRandomSeed }) => {
+}> = ({ painting, iconOnly, upscale8kDisabled, onConfigChange, onGenerateRandomSeed }) => {
   const { t } = useTranslation()
   const { files } = useComposerToolState()
   const imageCount = files.filter((file) => file.type === FILE_TYPE.IMAGE).length
@@ -197,10 +198,14 @@ const PaintingParamsButton: FC<{
           type="button"
           variant="ghost"
           size="sm"
-          className={cn(COMPOSER_SELECTOR_BUTTON_CLASS, 'text-muted-foreground')}
+          className={cn(
+            COMPOSER_SELECTOR_BUTTON_CLASS,
+            'text-muted-foreground',
+            iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS
+          )}
           aria-label={summary ? `${t('common.settings')}: ${summary}` : t('common.settings')}>
           <Settings2 className="size-4" />
-          {summary && (
+          {summary && !iconOnly && (
             <span className="max-w-55 truncate" title={summary}>
               {summary}
             </span>
@@ -422,7 +427,6 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
             />
           ) : undefined
         }
-        leadingContent={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
         placeholder={placeholder}
         sendDisabled={
           generating ||
@@ -463,6 +467,8 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
           <ComposerToolbarControls
             inputAdapter={inputAdapter}
             unifiedPanelControl={unifiedPanelControl}
+            leading={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
+            showToolMenu={!couldAddImageFile}
             renderContextControls={({ iconOnly }) => (
               <>
                 <PaintingModelSelector
@@ -485,6 +491,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
                 )}
                 <PaintingParamsButton
                   painting={painting}
+                  iconOnly={iconOnly}
                   upscale8kDisabled={upscale8kInputTooSmall}
                   onConfigChange={onConfigChange}
                   onGenerateRandomSeed={onGenerateRandomSeed}

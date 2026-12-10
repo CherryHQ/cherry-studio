@@ -331,6 +331,7 @@
   "paintings.generate_failed": "Görüntü oluşturulamadı",
   "paintings.image_download_failed": "Görsel oluşturuldu ancak indirilemedi.",
   "paintings.image_mix_failed": "Görüntüler harmanlanamadı",
+  "paintings.mask.resolution_unsupported": "Maskeli düzenleme 4K veya 8K çözünürlüğü desteklemez. 1K ya da 2K çözünürlüğü seçin veya maskeyi kaldırın.",
   "paintings.upscale.requires_2k_for_8k": "8K’ya yükseltmek için en az 2K çözünürlüğünde veya en uzun kenarı ≥ 4096 piksel olan bir giriş görseli gerekir. Görseli önce 2K’ya yükseltin.",
   "paintings.upscale.unverifiable_size_for_8k": "8K’ya yükseltme için giriş görselinin boyutu doğrulanamadı. En az 2K çözünürlüğünde veya en uzun kenarı ≥ 4096 piksel olan yerel bir görsel kullanın ya da görseli önce 2K’ya yükseltin.",
   "remote.interaction.accept": "Kabul et",

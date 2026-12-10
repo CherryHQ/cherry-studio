@@ -124,6 +124,7 @@ import type {
 } from './types'
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
+import { withMaskedGoogleInlineLimit } from './utils/maskedGoogleInlineLimit'
 import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
 import { routeToEndpoint } from './utils/provider'
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from './utils/usageCapture'
@@ -396,6 +397,31 @@ export interface AiImageResult {
   files: FileEntry[]
 }
 
+function resolveEffectiveNanoBanana3ImageSize(
+  wireProviderId: string,
+  providerOptions: Record<string, Record<string, JSONValue>>
+): string | undefined {
+  if (wireProviderId === 'google' || wireProviderId === 'dmxapi') {
+    const imageConfig = providerOptions.google?.imageConfig as Record<string, JSONValue> | undefined
+    const value = imageConfig?.imageSize
+    return typeof value === 'string' ? value : undefined
+  }
+  if (wireProviderId === 'cherryin' || wireProviderId === 'cherryin-chat' || wireProviderId === 'aihubmix') {
+    const bag = providerOptions[wireProviderId === 'cherryin-chat' ? 'cherryin' : wireProviderId]
+    const value = bag?.imageResolution ?? bag?.imageSize ?? bag?.image_size ?? bag?.resolution
+    return typeof value === 'string' ? value : undefined
+  }
+  if (wireProviderId === 'gateway') {
+    const value = providerOptions.gateway?.imageResolution
+    return typeof value === 'string' && value !== 'auto' ? value : undefined
+  }
+  return undefined
+}
+
+function isNanoBanana3MaskedEditUnsupportedSize(value: string | undefined): boolean {
+  return typeof value === 'string' && /^(?:4K|8K)$/i.test(value.trim())
+}
+
 /** Set `imageConfig.task = 'UPSCALE'` (and drop `aspectRatio`) under `google` plus
  *  any extra keys the image model reads, e.g. `vertex`. */
 function withNanoBanana3UpscaleTask(
@@ -588,6 +614,14 @@ export class AiService extends BaseService {
         })
       )
     logger.info('AiService initialized')
+  }
+
+  protected onStop(): void {
+    const controllers = [...this.requests.values()]
+    this.requests.clear()
+    for (const controller of controllers) {
+      controller.abort()
+    }
   }
 
   /**
@@ -1349,6 +1383,17 @@ export class AiService extends BaseService {
     const deliveryKey = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerOptionsKey : wireProviderId
     const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
     const isNanoBanana3 = isNanoBanana3ModelId(sdkConfig.modelId)
+    if (
+      isNanoBanana3 &&
+      request.mask &&
+      normalizedInputImages?.length &&
+      isNanoBanana3MaskedEditUnsupportedSize(resolveEffectiveNanoBanana3ImageSize(wireProviderId, imageProviderOptions))
+    ) {
+      throw createPaintingGenerateError('REMOTE_ERROR', {
+        message: t('paintings.mask.resolution_unsupported')
+      })
+    }
+
     // Nano Banana 3 upscale is a source-image-only task: no text prompt, no aspectRatio.
     const isNanoBanana3Upscale = request.mode === 'upscale' && isNanoBanana3
     const isSvgOutput = params.outputFormat?.toLowerCase() === 'svg'
@@ -1377,6 +1422,11 @@ export class AiService extends BaseService {
         ? ''
         : { ...promptParam, text: '' }
       : promptParam
+    if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && Boolean(inputImages?.length)) {
+      sdkConfig.providerSettings.fetch = withMaskedGoogleInlineLimit(
+        sdkConfig.providerSettings.fetch ?? globalThis.fetch
+      )
+    }
 
     // `structured.aspectRatio` is already normalized to `X:Y` by the aspectRatio
     // native binding's `map` (in `splitParamValues`).

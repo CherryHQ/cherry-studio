@@ -19,7 +19,6 @@ vi.mock('@renderer/components/LocalBackupModals', () => ({
     showBackupModal: vi.fn()
   })
 }))
-vi.mock('@renderer/components/Selector', () => ({ default: () => null }))
 
 import LocalBackupSettings from '../LocalBackupSettings'
 
