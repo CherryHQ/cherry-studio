@@ -2446,6 +2446,275 @@ describe('Sessions', () => {
     expect(setActiveSessionId).not.toHaveBeenCalledWith('session-a2-first', expect.anything())
   })
 
+  it('stays inside the same agent when archiving the active session in time grouping', async () => {
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
+        { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } }
+      ],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-a-now',
+          name: 'A Now session',
+          agentId: 'agent-a',
+          lastActivityAt: CURRENT_SESSION_ISO,
+          orderKey: 'a'
+        }),
+        createSession({
+          id: 'session-b-now',
+          name: 'B Now session',
+          agentId: 'agent-b',
+          lastActivityAt: CURRENT_SESSION_ISO,
+          orderKey: 'b'
+        }),
+        createSession({
+          id: 'session-a-old',
+          name: 'A Old session',
+          agentId: 'agent-a',
+          lastActivityAt: EARLIER_SESSION_ISO,
+          orderKey: 'c'
+        })
+      ]
+    })
+    const setActiveSessionId = vi.fn()
+
+    render(<SessionsForTest activeSessionId="session-a-now" setActiveSessionId={setActiveSessionId} />)
+
+    const sessionRow = screen.getByText('A Now session').closest('[role="option"]')
+    deleteSessionRow(sessionRow as HTMLElement)
+
+    await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a-now'))
+    expect(setActiveSessionId).toHaveBeenCalledWith('session-a-old', expect.objectContaining({ id: 'session-a-old' }))
+    expect(setActiveSessionId).not.toHaveBeenCalledWith('session-b-now', expect.anything())
+  })
+
+  it.each(['agent', 'time', 'workdir'] as const)(
+    'stays inside the same agent when archiving a pinned active session in %s mode',
+    async (mode) => {
+      preferenceMocks.values.set('agent.session.display_mode', mode)
+      agentDataMocks.useAgents.mockReturnValue({
+        agents: [
+          { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
+          { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } }
+        ],
+        isLoading: false,
+        error: undefined
+      })
+      setupSessions({
+        sessions: [
+          createSession({
+            id: 'pin-a',
+            name: 'A Pinned session',
+            agentId: 'agent-a',
+            workspaceId: 'ws-a',
+            workspace: makeWorkspace('/Users/jd/project-a', { id: 'ws-a' }),
+            orderKey: 'a'
+          }),
+          createSession({
+            id: 'pin-b',
+            name: 'B Pinned session',
+            agentId: 'agent-b',
+            workspaceId: 'ws-b',
+            workspace: makeWorkspace('/Users/jd/project-b', { id: 'ws-b' }),
+            orderKey: 'b'
+          }),
+          createSession({
+            id: 'plain-a',
+            name: 'A Plain session',
+            agentId: 'agent-a',
+            workspaceId: 'ws-a',
+            workspace: makeWorkspace('/Users/jd/project-a', { id: 'ws-a' }),
+            orderKey: 'c'
+          })
+        ],
+        pinIdBySessionId: new Map([
+          ['pin-a', 'pin-1'],
+          ['pin-b', 'pin-2']
+        ])
+      })
+      const setActiveSessionId = vi.fn()
+
+      render(<SessionsForTest activeSessionId="pin-a" setActiveSessionId={setActiveSessionId} />)
+
+      const sessionRow = screen.getByText('A Pinned session').closest('[role="option"]')
+      deleteSessionRow(sessionRow as HTMLElement)
+
+      await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('pin-a'))
+      expect(setActiveSessionId).toHaveBeenCalledWith('plain-a', expect.objectContaining({ id: 'plain-a' }))
+      expect(setActiveSessionId).not.toHaveBeenCalledWith('pin-b', expect.anything())
+    }
+  )
+
+  it('selects the same-agent display-order neighbour inside the same time bucket when other agents sit between them', async () => {
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    preferenceMocks.values.set('agent.session.sort', { by: 'orderKey' })
+    const todayStart = new Date()
+    todayStart.setHours(0, 0, 0, 0)
+    const todayEarlyIso = new Date(todayStart.getTime() + 60_000).toISOString()
+    const todayMidIso = new Date(todayStart.getTime() + 120_000).toISOString()
+    const todayLateIso = new Date(todayStart.getTime() + 180_000).toISOString()
+
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
+        { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } }
+      ],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-a-1',
+          name: 'A First today',
+          agentId: 'agent-a',
+          lastActivityAt: todayMidIso,
+          orderKey: 'a'
+        }),
+        createSession({
+          id: 'session-b-1',
+          name: 'B Middle today',
+          agentId: 'agent-b',
+          lastActivityAt: todayLateIso,
+          orderKey: 'b'
+        }),
+        createSession({
+          id: 'session-a-2',
+          name: 'A Second today',
+          agentId: 'agent-a',
+          lastActivityAt: todayEarlyIso,
+          orderKey: 'c'
+        }),
+        createSession({
+          id: 'session-a-3',
+          name: 'A Latest today',
+          agentId: 'agent-a',
+          lastActivityAt: todayLateIso,
+          orderKey: 'd'
+        })
+      ]
+    })
+    const setActiveSessionId = vi.fn()
+
+    render(<SessionsForTest activeSessionId="session-a-1" setActiveSessionId={setActiveSessionId} />)
+
+    const sessionRow = screen.getByText('A First today').closest('[role="option"]')
+    deleteSessionRow(sessionRow as HTMLElement)
+
+    await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a-1'))
+    expect(setActiveSessionId).toHaveBeenCalledWith('session-a-2', expect.objectContaining({ id: 'session-a-2' }))
+    expect(setActiveSessionId).not.toHaveBeenCalledWith('session-b-1', expect.anything())
+    expect(setActiveSessionId).not.toHaveBeenCalledWith('session-a-3', expect.anything())
+  })
+
+  it('stays inside the same agent when archiving the only session in a time bucket in the right panel', async () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
+        { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } }
+      ],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-a-now',
+          name: 'A Now panel',
+          agentId: 'agent-a',
+          lastActivityAt: CURRENT_SESSION_ISO,
+          orderKey: 'a'
+        }),
+        createSession({
+          id: 'session-a-old',
+          name: 'A Old panel',
+          agentId: 'agent-a',
+          lastActivityAt: EARLIER_SESSION_ISO,
+          orderKey: 'b'
+        }),
+        createSession({
+          id: 'session-b-now',
+          name: 'B Now panel',
+          agentId: 'agent-b',
+          lastActivityAt: CURRENT_SESSION_ISO,
+          orderKey: 'c'
+        })
+      ]
+    })
+    const setActiveSessionId = vi.fn()
+
+    render(
+      <SessionsForTest
+        agentIdFilter="agent-a"
+        presentation="right-panel"
+        activeSessionId="session-a-now"
+        setActiveSessionId={setActiveSessionId}
+      />
+    )
+
+    const sessionRow = screen.getByText('A Now panel').closest('[role="option"]')
+    deleteSessionRow(sessionRow as HTMLElement)
+
+    await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a-now'))
+    expect(setActiveSessionId).toHaveBeenCalledWith('session-a-old', expect.objectContaining({ id: 'session-a-old' }))
+    expect(setActiveSessionId).not.toHaveBeenCalledWith('session-b-now', expect.anything())
+  })
+
+  it('stays inside the same agent when archiving the active session in a mixed-agent workdir group', async () => {
+    preferenceMocks.values.set('agent.session.display_mode', 'workdir')
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
+        { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } }
+      ],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-a-ws-a',
+          name: 'A Workspace A',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/Users/jd/project-a', { id: 'ws-a' }),
+          orderKey: 'a'
+        }),
+        createSession({
+          id: 'session-b-ws-a',
+          name: 'B Workspace A',
+          agentId: 'agent-b',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/Users/jd/project-a', { id: 'ws-a' }),
+          orderKey: 'b'
+        }),
+        createSession({
+          id: 'session-a-ws-b',
+          name: 'A Workspace B',
+          agentId: 'agent-a',
+          workspaceId: 'ws-b',
+          workspace: makeWorkspace('/Users/jd/project-b', { id: 'ws-b' }),
+          orderKey: 'c'
+        })
+      ]
+    })
+    const setActiveSessionId = vi.fn()
+
+    render(<SessionsForTest activeSessionId="session-a-ws-a" setActiveSessionId={setActiveSessionId} />)
+
+    const sessionRow = screen.getByText('A Workspace A').closest('[role="option"]')
+    deleteSessionRow(sessionRow as HTMLElement)
+
+    await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a-ws-a'))
+    expect(setActiveSessionId).toHaveBeenCalledWith('session-a-ws-b', expect.objectContaining({ id: 'session-a-ws-b' }))
+    expect(setActiveSessionId).not.toHaveBeenCalledWith('session-b-ws-a', expect.anything())
+  })
+
   it('switches to the neighbour before deleting the active session so the by-id 404 never binds the route', async () => {
     // Regression: deleting the active session used to switch to the neighbour only AFTER awaiting
     // deleteSession, so the just-deleted id was still the URL-bound active session when its by-id
