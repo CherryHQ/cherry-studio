@@ -331,6 +331,13 @@ export const REGRESSION_CASES = [
     phase: 'topics',
     capabilities: []
   },
+  {
+    id: 'MP-45',
+    title: 'Topic list grouping and display mode',
+    tasks: ['topics', 'daily-20261210'],
+    phase: 'topics',
+    capabilities: []
+  },
   { id: 'MP-46', title: 'Bulk delete and move topics', tasks: ['topics'], phase: 'topics', capabilities: [] },
   {
     id: 'MP-47',
