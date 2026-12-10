@@ -1035,6 +1035,7 @@
   "chat.list.custom_groups.delete": "Удалить группу",
   "chat.list.custom_groups.delete_confirm_description": "Беседы в группе «{{name}}» сохранятся и вернутся в группу по умолчанию.",
   "chat.list.custom_groups.delete_confirm_title": "Удалить группу",
+  "chat.list.custom_groups.error.assign_failed_after_create": "Группа «{{name}}» создана, но переместить диалог не удалось. Вы можете повторить перемещение через меню.",
   "chat.list.custom_groups.error.delete_failed": "Не удалось удалить группу",
   "chat.list.custom_groups.error.rename_failed": "Не удалось переименовать группу",
   "chat.list.custom_groups.move_to": "Переместить в группу",

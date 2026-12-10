@@ -1,6 +1,9 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
+vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -15,6 +18,10 @@ const GROUP_ID_MISSING = '11111111-1111-4111-8111-111111111111'
 
 describe('GroupService', () => {
   const dbh = setupTestDatabase()
+
+  beforeEach(() => {
+    notifyDataApiDataChangeMock.mockClear()
+  })
 
   describe('create', () => {
     it('should create a group with an auto-assigned orderKey', async () => {
@@ -273,6 +280,25 @@ describe('GroupService', () => {
         .from(topicTable)
         .where(eq(topicTable.id, 'topic-grouped-1'))
       expect(topic).toEqual({ id: 'topic-grouped-1', groupId: null })
+      expect(notifyDataApiDataChangeMock).toHaveBeenLastCalledWith([
+        { endpoint: '/groups', kind: 'membership', entityIds: [group.id] },
+        { endpoint: '/groups/:id', entityIds: [group.id] },
+        { endpoint: '/topics', kind: 'projection', entityIds: ['topic-grouped-1'] },
+        { endpoint: '/topics/:id', entityIds: ['topic-grouped-1'] }
+      ])
+    })
+
+    it('publishes list projection without empty by-id effects when deleting an empty topic group', () => {
+      const group = groupService.create({ entityType: 'topic', name: 'Empty Topic Group' })
+      notifyDataApiDataChangeMock.mockClear()
+
+      groupService.delete(group.id)
+
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+        { endpoint: '/groups', kind: 'membership', entityIds: [group.id] },
+        { endpoint: '/groups/:id', entityIds: [group.id] },
+        { endpoint: '/topics', kind: 'projection' }
+      ])
     })
 
     it('should clear the groupId of referenced agent sessions without deleting them', async () => {
@@ -298,6 +324,12 @@ describe('GroupService', () => {
         .from(agentSessionTable)
         .where(eq(agentSessionTable.id, 'session-grouped-1'))
       expect(session).toEqual({ id: 'session-grouped-1', groupId: null })
+      expect(notifyDataApiDataChangeMock).toHaveBeenLastCalledWith([
+        { endpoint: '/groups', kind: 'membership', entityIds: [group.id] },
+        { endpoint: '/groups/:id', entityIds: [group.id] },
+        { endpoint: '/agent-sessions', kind: 'projection', entityIds: ['session-grouped-1'] },
+        { endpoint: '/agent-sessions/:sessionId', entityIds: ['session-grouped-1'] }
+      ])
     })
 
     it('should not change orderKeys of sibling groups after a deletion', async () => {

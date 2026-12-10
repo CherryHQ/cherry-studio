@@ -1021,6 +1021,7 @@
   "chat.list.custom_groups.delete": "Xóa nhóm",
   "chat.list.custom_groups.delete_confirm_description": "Các cuộc trò chuyện trong \"{{name}}\" sẽ được giữ lại và trở về nhóm mặc định.",
   "chat.list.custom_groups.delete_confirm_title": "Xóa nhóm",
+  "chat.list.custom_groups.error.assign_failed_after_create": "Đã tạo nhóm \"{{name}}\", nhưng không thể chuyển cuộc trò chuyện. Bạn có thể chuyển lại từ menu.",
   "chat.list.custom_groups.error.delete_failed": "Xóa nhóm thất bại",
   "chat.list.custom_groups.error.rename_failed": "Đổi tên nhóm thất bại",
   "chat.list.custom_groups.move_to": "Di chuyển vào nhóm",

@@ -33,6 +33,7 @@ interface UseSessionGroupStructureOptions {
   displayMode: AgentSessionDisplayMode
   filteredGroupedSessions: readonly SessionListItem[]
   hasPinnedSessions?: boolean
+  isRightPanel?: boolean
   workdirDisplay: SessionWorkdirDisplayMaps
   workspaceRowsForDisplay: readonly AgentWorkspaceEntity[]
 }
@@ -51,6 +52,7 @@ export function useSessionGroupStructure({
   displayMode,
   filteredGroupedSessions,
   hasPinnedSessions = false,
+  isRightPanel = false,
   workdirDisplay,
   workspaceRowsForDisplay
 }: UseSessionGroupStructureOptions) {
@@ -79,18 +81,20 @@ export function useSessionGroupStructure({
   }, [displayMode, getSessionGroupSection, sessionGroupBy])
 
   const sessionGroupSeeds = useMemo<ResourceListGroupSeed[]>(() => {
+    const includeEmptyCustomGroups = !isRightPanel || filteredGroupedSessions.length > 0
+    const visibleCustomGroups = includeEmptyCustomGroups ? customGroups : []
     const groupSeeds: ResourceListGroupSeed[] = []
     if (displayMode === 'time') {
       if (hasPinnedSessions) {
         groupSeeds.push({ id: SESSION_PINNED_GROUP_ID, label: t('selector.common.pinned_title') })
       }
-      for (const group of customGroups) {
+      for (const group of visibleCustomGroups) {
         groupSeeds.push({ id: getSessionCustomGroupId(group.id), label: group.name })
       }
       return groupSeeds
     }
 
-    for (const group of customGroups) {
+    for (const group of visibleCustomGroups) {
       const id = getSessionCustomGroupId(group.id)
       groupSeeds.push({ id, label: group.name, section: getSessionGroupSection(id) })
     }
@@ -122,6 +126,7 @@ export function useSessionGroupStructure({
     filteredGroupedSessions,
     getSessionGroupSection,
     hasPinnedSessions,
+    isRightPanel,
     sessionGroupBy,
     t,
     workdirDisplay,

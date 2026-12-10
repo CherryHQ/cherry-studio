@@ -1021,6 +1021,7 @@
   "chat.list.custom_groups.delete": "Gruppe löschen",
   "chat.list.custom_groups.delete_confirm_description": "Unterhaltungen in „{{name}}“ bleiben erhalten und kehren in ihre Standardgruppe zurück.",
   "chat.list.custom_groups.delete_confirm_title": "Gruppe löschen",
+  "chat.list.custom_groups.error.assign_failed_after_create": "Die Gruppe „{{name}}“ wurde erstellt, aber das Verschieben der Konversation ist fehlgeschlagen. Sie können sie erneut über das Menü verschieben.",
   "chat.list.custom_groups.error.delete_failed": "Gruppe konnte nicht gelöscht werden",
   "chat.list.custom_groups.error.rename_failed": "Gruppe konnte nicht umbenannt werden",
   "chat.list.custom_groups.move_to": "In Gruppe verschieben",

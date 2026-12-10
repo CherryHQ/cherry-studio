@@ -258,7 +258,8 @@ const Sessions = ({
   const {
     groups: sessionGroups,
     isLoading: isSessionGroupsLoading,
-    error: sessionGroupsError
+    error: sessionGroupsError,
+    refetch: refetchSessionGroups
   } = useGroups('session', { enabled: dataEnabled })
   const {
     createGroup: createSessionGroup,
@@ -621,6 +622,7 @@ const Sessions = ({
     displayMode,
     filteredGroupedSessions,
     hasPinnedSessions: visibleHasPinnedSessions,
+    isRightPanel,
     workdirDisplay,
     workspaceRowsForDisplay
   })
@@ -816,7 +818,11 @@ const Sessions = ({
       const targetSessionId = pendingGroupSessionId
       setPendingGroupSessionId(null)
       if (targetSessionId) {
-        await updateSession({ id: targetSessionId, groupId: created.id }, { showSuccessToast: false })
+        const updated = await updateSession({ id: targetSessionId, groupId: created.id }, { showSuccessToast: false })
+        if (!updated) {
+          toast.warning(t('chat.list.custom_groups.error.assign_failed_after_create', { name: created.name }))
+          return created
+        }
       }
       toast.success(t('common.saved'))
       return created
@@ -1240,7 +1246,7 @@ const Sessions = ({
       }
 
       if (isSessionCustomGroupId(sourceGroupId)) {
-        return modeDragReady
+        return modeDragReady && sessionGroupBy({ ...activeItem, groupId: null })?.id === targetGroupId
       }
 
       return (
@@ -1248,7 +1254,7 @@ const Sessions = ({
         canDropSessionItemInDisplayGroup({ mode: displayMode, manualOrder: true, sourceGroupId, targetGroupId })
       )
     },
-    [displayMode, modeDragReady, regularItemDragReady, sessionGroupById]
+    [displayMode, modeDragReady, regularItemDragReady, sessionGroupBy, sessionGroupById]
   )
 
   const canDragSessionGroup = useCallback(
@@ -1503,6 +1509,13 @@ const Sessions = ({
         }
       }
       if (targetCustomGroupId && !sessionGroupById.has(targetCustomGroupId)) return
+      if (
+        sourceCustomGroupId &&
+        !targetCustomGroupId &&
+        sessionGroupBy({ ...session, groupId: null })?.id !== payload.targetGroupId
+      ) {
+        return
+      }
 
       const nextCustomGroupId: string | null | undefined = targetCustomGroupId
         ? targetCustomGroupId
@@ -1544,6 +1557,7 @@ const Sessions = ({
       reorderSession,
       reorderSessionGroup,
       reorderWorkspace,
+      sessionGroupBy,
       sessionGroupById,
       sessionItems,
       t,
@@ -1558,11 +1572,8 @@ const Sessions = ({
   }, [headerCreateSessionSeed, requestCreateSessionFromSeed])
 
   const handleRetry = useCallback(async () => {
-    await reload()
-    if (displayMode === 'workdir') {
-      await refetchWorkspaces()
-    }
-  }, [displayMode, refetchWorkspaces, reload])
+    await Promise.all([reload(), refetchSessionGroups(), ...(displayMode === 'workdir' ? [refetchWorkspaces()] : [])])
+  }, [displayMode, refetchSessionGroups, refetchWorkspaces, reload])
 
   const openAgentEditor = useCallback((agentId: string) => {
     setEditDialogTarget({ kind: 'agent', id: agentId })
@@ -1965,9 +1976,7 @@ const Sessions = ({
   )
 
   const listError =
-    error ??
-    sessionGroupsError ??
-    (displayMode === 'agent' ? agentsError : displayMode === 'workdir' ? workspacesError : undefined)
+    error ?? (displayMode === 'agent' ? agentsError : displayMode === 'workdir' ? workspacesError : undefined)
   const historyLoading = isLoadingAll || !isFullyLoaded
   const metadataLoading =
     isSessionPinsLoading ||
@@ -2093,7 +2102,9 @@ const Sessions = ({
           </>
         )}
       </ResourceList.Header>
-      {refreshError && <ResourceRefreshErrorBanner onRetry={handleRetry} retrying={listValidating} />}
+      {(refreshError || sessionGroupsError) && (
+        <ResourceRefreshErrorBanner onRetry={handleRetry} retrying={listValidating || isSessionGroupsLoading} />
+      )}
       <SessionHoverPreviewGroup enabled={dataEnabled}>
         <SessionListBody
           activeSessionId={activeSessionId}

@@ -1021,6 +1021,7 @@
   "chat.list.custom_groups.delete": "그룹 삭제",
   "chat.list.custom_groups.delete_confirm_description": "\"{{name}}\"의 대화는 유지되며 기본 그룹으로 돌아갑니다.",
   "chat.list.custom_groups.delete_confirm_title": "그룹 삭제",
+  "chat.list.custom_groups.error.assign_failed_after_create": "\"{{name}}\" 그룹을 만들었지만 대화를 이동하지 못했습니다. 메뉴에서 다시 이동할 수 있습니다.",
   "chat.list.custom_groups.error.delete_failed": "그룹 삭제에 실패했습니다",
   "chat.list.custom_groups.error.rename_failed": "그룹 이름 변경에 실패했습니다",
   "chat.list.custom_groups.move_to": "그룹으로 이동",

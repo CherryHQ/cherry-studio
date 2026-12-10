@@ -389,6 +389,8 @@ vi.mock('react-i18next', () => ({
         if (key === 'chat.list.custom_groups.delete_confirm_title') return 'Delete Group?'
         if (key === 'chat.list.custom_groups.delete_confirm_description')
           return 'Conversations in this group will not be deleted.'
+        if (key === 'chat.list.custom_groups.error.assign_failed_after_create')
+          return `Group "${options?.name ?? ''}" created, assign failed`
         if (key === 'common.group.create') return 'New Group'
         if (key === 'common.add') return 'Add'
         if (key === 'assistants.groups.create') return 'New Group'
@@ -4949,8 +4951,15 @@ describe('Topics', () => {
                 id: 'topic-reg',
                 name: 'Regular Topic',
                 assistantId: 'assistant-1',
-                lastActivityAt: earlierIso,
+                lastActivityAt: nowIso,
                 orderKey: 'a2'
+              }),
+              createApiTopic({
+                id: 'topic-earlier-sep',
+                name: 'Earlier Sep',
+                assistantId: 'assistant-1',
+                lastActivityAt: earlierIso,
+                orderKey: 'a3'
               })
             ]
           }
@@ -5035,8 +5044,15 @@ describe('Topics', () => {
                 id: 'topic-reg',
                 name: 'Regular Topic',
                 assistantId: 'assistant-1',
-                lastActivityAt: earlierIso,
+                lastActivityAt: nowIso,
                 orderKey: 'a2'
+              }),
+              createApiTopic({
+                id: 'topic-earlier-sep',
+                name: 'Earlier Sep',
+                assistantId: 'assistant-1',
+                lastActivityAt: earlierIso,
+                orderKey: 'a3'
               })
             ]
           }
@@ -5079,6 +5095,237 @@ describe('Topics', () => {
           body: { after: 'pin-2' }
         })
       )
+    })
+
+    it('preserves collapsed custom group state when switching from time back to assistant view', async () => {
+      const user = userEvent.setup()
+      MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
+      groupReorderMocks.topicGroups = [TOPIC_GROUP_A]
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [
+          {
+            items: [
+              createApiTopic({
+                id: 'topic-a1',
+                name: 'Custom A1',
+                assistantId: 'assistant-1',
+                groupId: TOPIC_GROUP_A.id,
+                orderKey: 'a0'
+              }),
+              createApiTopic({
+                id: 'topic-reg',
+                name: 'Regular Topic',
+                assistantId: 'assistant-1',
+                orderKey: 'a1'
+              })
+            ]
+          }
+        ],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+
+      renderTopicList({
+        activeTopic: createRendererTopic({ id: 'topic-reg', name: 'Regular Topic', assistantId: 'assistant-1' })
+      })
+
+      const focusBtn = screen.getByRole('button', { name: 'Focus Group' })
+      expect(focusBtn).toHaveAttribute('aria-expanded', 'true')
+      fireEvent.click(focusBtn)
+      expect(getTopicGroupExpansionCache().assistant).toContain(`topic:custom:${TOPIC_GROUP_A.id}`)
+
+      await user.click(screen.getByRole('button', { name: 'List options' }))
+      await user.hover(await screen.findByRole('menuitem', { name: /Group by/ }))
+      fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Time' }))
+
+      await user.click(screen.getByRole('button', { name: 'List options' }))
+      await user.hover(await screen.findByRole('menuitem', { name: /Group by/ }))
+      fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Assistant' }))
+
+      expect(getTopicGroupExpansionCache().assistant).toContain(`topic:custom:${TOPIC_GROUP_A.id}`)
+    })
+
+    it('rejects dropping a custom-group topic into a mismatched time bucket while allowing its own resolved bucket', async () => {
+      MockUsePreferenceUtils.setMultiplePreferenceValues({
+        'topic.tab.display_mode': 'time',
+        'chat.topics.sort': { by: 'lastActivityAt', direction: 'desc' }
+      })
+      groupReorderMocks.topicGroups = [TOPIC_GROUP_A]
+      const nowIso = new Date().toISOString()
+      const earlierIso = new Date(2025, 1, 1, 10).toISOString()
+
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [
+          {
+            items: [
+              createApiTopic({
+                id: 'topic-today-custom',
+                name: 'Today Custom',
+                assistantId: 'assistant-1',
+                groupId: TOPIC_GROUP_A.id,
+                lastActivityAt: nowIso,
+                orderKey: 'a0'
+              }),
+              createApiTopic({
+                id: 'topic-today-reg',
+                name: 'Today Regular',
+                assistantId: 'assistant-1',
+                lastActivityAt: nowIso,
+                orderKey: 'a1'
+              }),
+              createApiTopic({
+                id: 'topic-earlier-reg',
+                name: 'Earlier Regular',
+                assistantId: 'assistant-1',
+                lastActivityAt: earlierIso,
+                orderKey: 'a2'
+              })
+            ]
+          }
+        ],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+
+      renderTopicList()
+
+      await dragRow({
+        source: 'item:topic-today-custom',
+        target: 'item:topic-earlier-reg',
+        side: 'before'
+      })
+      expect(topicDataMocks.moveTopic).not.toHaveBeenCalled()
+
+      await dragRow({
+        source: 'item:topic-today-custom',
+        target: 'item:topic-today-reg',
+        side: 'after'
+      })
+      await waitFor(() =>
+        expect(topicDataMocks.moveTopic).toHaveBeenCalledWith('topic-today-custom', {
+          assistantId: undefined,
+          groupId: null,
+          anchor: { after: 'topic-today-reg' }
+        })
+      )
+    })
+
+    it('keeps topics visible when the custom groups query errors and retries groups on Retry', () => {
+      MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
+      const refetchGroups = vi.fn().mockResolvedValue(undefined)
+      const baseQueryImpl = mockUseQuery.getMockImplementation()
+      mockUseQuery.mockImplementation((path, options) => {
+        if (path === '/groups' && options?.query?.entityType === 'topic') {
+          return {
+            data: [],
+            isLoading: false,
+            isRefreshing: false,
+            error: new Error('groups failed'),
+            refetch: refetchGroups,
+            mutate: vi.fn().mockResolvedValue(undefined)
+          }
+        }
+        return baseQueryImpl!(path, options)
+      })
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [{ items: [createApiTopic({ id: 'topic-1', name: 'Visible Topic', assistantId: 'assistant-1' })] }],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+
+      renderTopicList()
+
+      expect(getByRowText('Visible Topic')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+      expect(refetchGroups).toHaveBeenCalled()
+    })
+
+    it('omits empty custom group headers in an empty filtered right panel', () => {
+      groupReorderMocks.topicGroups = [TOPIC_GROUP_A]
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [
+          {
+            items: [
+              createApiTopic({
+                id: 'topic-1',
+                name: 'Assistant 1 Custom',
+                assistantId: 'assistant-1',
+                groupId: TOPIC_GROUP_A.id
+              })
+            ]
+          }
+        ],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+
+      renderTopicList({ assistantIdFilter: 'assistant-2', presentation: 'right-panel' })
+
+      expect(screen.queryByRole('button', { name: 'Focus Group' })).not.toBeInTheDocument()
+      expect(screen.getByText('No conversations')).toBeInTheDocument()
+    })
+
+    it('warns instead of showing Saved when New Group creates the group but topic assignment fails', async () => {
+      const user = userEvent.setup()
+      MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [
+          { items: [createApiTopic({ id: 'topic-regular', name: 'Regular topic', assistantId: 'assistant-1' })] }
+        ],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+      groupReorderMocks.createGroup.mockResolvedValueOnce({
+        ...TOPIC_GROUP_B,
+        id: 'created-topic-group',
+        name: 'Sprint Group'
+      })
+      topicDataMocks.updateTopic.mockRejectedValueOnce(new Error('assign failed'))
+
+      renderTopicList()
+
+      fireEvent.contextMenu(getByRowText('Regular topic'))
+      const menuContent = getByRowText('Regular topic')
+        .closest('[data-testid="context-menu"]')
+        ?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+      fireEvent.click(within(menuContent).getByText('New Group'))
+      const dialog = await screen.findByRole('dialog')
+      const input = within(dialog).getByRole('textbox')
+      await user.type(input, 'Sprint Group')
+      fireEvent.submit(input.closest('form')!)
+
+      await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('Group "Sprint Group" created, assign failed'))
+      expect(toast.success).not.toHaveBeenCalledWith('Saved')
     })
   })
 })

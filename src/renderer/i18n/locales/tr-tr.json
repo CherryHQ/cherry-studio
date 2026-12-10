@@ -1021,6 +1021,7 @@
   "chat.list.custom_groups.delete": "Grubu Sil",
   "chat.list.custom_groups.delete_confirm_description": "\"{{name}}\" içindeki sohbetler korunacak ve varsayılan gruplarına döndürülecektir.",
   "chat.list.custom_groups.delete_confirm_title": "Grubu Sil",
+  "chat.list.custom_groups.error.assign_failed_after_create": "\"{{name}}\" grubu oluşturuldu, ancak görüşme taşınamadı. Menüden tekrar taşıyabilirsiniz.",
   "chat.list.custom_groups.error.delete_failed": "Grup silinemedi",
   "chat.list.custom_groups.error.rename_failed": "Grup yeniden adlandırılamadı",
   "chat.list.custom_groups.move_to": "Gruba Taşı",

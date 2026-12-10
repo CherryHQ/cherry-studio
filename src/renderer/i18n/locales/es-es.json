@@ -1021,6 +1021,7 @@
   "chat.list.custom_groups.delete": "Eliminar grupo",
   "chat.list.custom_groups.delete_confirm_description": "Las conversaciones en \"{{name}}\" se conservarán y volverán a su grupo predeterminado.",
   "chat.list.custom_groups.delete_confirm_title": "Eliminar grupo",
+  "chat.list.custom_groups.error.assign_failed_after_create": "Se creó el grupo \"{{name}}\", pero no se pudo mover la conversación. Puedes moverla de nuevo desde el menú.",
   "chat.list.custom_groups.error.delete_failed": "Error al eliminar el grupo",
   "chat.list.custom_groups.error.rename_failed": "Error al cambiar el nombre del grupo",
   "chat.list.custom_groups.move_to": "Mover al grupo",

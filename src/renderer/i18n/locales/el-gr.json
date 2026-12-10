@@ -1021,6 +1021,7 @@
   "chat.list.custom_groups.delete": "Διαγραφή ομάδας",
   "chat.list.custom_groups.delete_confirm_description": "Οι συνομιλίες στην ομάδα «{{name}}» θα διατηρηθούν και θα επιστρέψουν στην προεπιλεγμένη ομάδα.",
   "chat.list.custom_groups.delete_confirm_title": "Διαγραφή ομάδας",
+  "chat.list.custom_groups.error.assign_failed_after_create": "Η ομάδα \"{{name}}\" δημιουργήθηκε, αλλά η μετακίνηση της συνομιλίας απέτυχε. Μπορείτε να τη μετακινήσετε ξανά από το μενού.",
   "chat.list.custom_groups.error.delete_failed": "Αποτυχία διαγραφής ομάδας",
   "chat.list.custom_groups.error.rename_failed": "Αποτυχία μετονομασίας ομάδας",
   "chat.list.custom_groups.move_to": "Μετακίνηση σε ομάδα",

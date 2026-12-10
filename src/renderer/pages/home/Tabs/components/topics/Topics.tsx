@@ -356,7 +356,8 @@ export function Topics({
   const {
     groups: topicGroups,
     isLoading: isTopicGroupsLoading,
-    error: topicGroupsError
+    error: topicGroupsError,
+    refetch: refetchTopicGroups
   } = useGroups('topic', { enabled: dataEnabled })
   const {
     createGroup: createTopicGroup,
@@ -628,7 +629,7 @@ export function Topics({
           }
         } catch (err) {
           logger.error('Failed to assign topic to newly created group', { err, groupId: created.id, targetTopicId })
-          toast.error(formatErrorMessageWithPrefix(err, t('common.error')))
+          toast.warning(t('chat.list.custom_groups.error.assign_failed_after_create', { name: created.name }))
           return created
         }
       }
@@ -920,14 +921,17 @@ export function Topics({
     return groupedTopics.filter((topic) => matchesAssistantFilter(topic, assistantIdFilter))
   }, [assistantIdFilter, groupedTopics, isRightPanel])
   const hasPinnedTopics = useMemo(() => filteredTopics.some((topic) => topic.pinned === true), [filteredTopics])
+  const showEmptyCustomGroups = !isRightPanel || filteredTopics.length > 0
   const topicGroupSeeds = useMemo<ResourceListGroupSeed[]>(() => {
-    const customSeeds = orderedTopicGroups.map((group) => ({
-      id: getTopicCustomGroupId(group.id),
-      label: group.name,
-      ...(isAssistantDisplayMode
-        ? { section: { id: TOPIC_CUSTOM_SECTION_ID, label: t('chat.list.custom_groups.section_title') } }
-        : {})
-    }))
+    const customSeeds = showEmptyCustomGroups
+      ? orderedTopicGroups.map((group) => ({
+          id: getTopicCustomGroupId(group.id),
+          label: group.name,
+          ...(isAssistantDisplayMode
+            ? { section: { id: TOPIC_CUSTOM_SECTION_ID, label: t('chat.list.custom_groups.section_title') } }
+            : {})
+        }))
+      : []
 
     if (!isAssistantDisplayMode) {
       return [
@@ -971,6 +975,7 @@ export function Topics({
     isAssistantDisplayMode,
     isGroupGrouping,
     orderedTopicGroups,
+    showEmptyCustomGroups,
     t
   ])
   // Time mode only: "Earlier" above a list with nothing newer restates the list itself.
@@ -1019,7 +1024,6 @@ export function Topics({
   )
   const listError =
     error ||
-    topicGroupsError ||
     (isAssistantDisplayMode ? (assistantsError ?? (isGroupGrouping ? assistantGroupsError : undefined)) : undefined)
   const historyLoading = isLoadingAll || !isFullyLoaded
   const metadataLoading =
@@ -1584,23 +1588,42 @@ export function Topics({
     },
     [isAssistantDisplayMode, isRightPanel, setTopicExpansionAssistant, setTopicExpansionTime]
   )
+  const handleRetryTopics = useCallback(async () => {
+    const tasks: Promise<unknown>[] = []
+    if (refreshError || error || !topicGroupsError) tasks.push(refetchTopics())
+    if (topicGroupsError) tasks.push(refetchTopicGroups())
+    await Promise.all(tasks)
+  }, [error, refetchTopicGroups, refetchTopics, refreshError, topicGroupsError])
+
   const handleTopicDisplayModeChange = useCallback(
     (nextMode: TopicDisplayMode) => {
       if (nextMode === 'assistant') {
         const activeAssistantGroupId = activeTopic ? getTopicAssistantDisplayGroupId(activeTopic) : undefined
+        const preservedCustomGroupIds = (topicExpansionAssistant ?? []).filter((groupId) => {
+          const customGroupId = getCustomGroupIdFromTopicGroupId(groupId)
+          return customGroupId ? topicGroupById.has(customGroupId) : false
+        })
         const collapsedAssistantGroupIds = Array.from(
-          new Set(
-            filteredTopics
+          new Set([
+            ...preservedCustomGroupIds,
+            ...filteredTopics
               .filter((topic) => !topic.pinned && !(topic.groupId && topicGroupById.has(topic.groupId)))
               .map(getTopicAssistantDisplayGroupId)
               .filter((groupId) => groupId !== activeAssistantGroupId)
-          )
+          ])
         )
         setTopicExpansionAssistant(collapsedAssistantGroupIds)
       }
       void setTopicDisplayMode(nextMode)
     },
-    [activeTopic, filteredTopics, setTopicDisplayMode, setTopicExpansionAssistant, topicGroupById]
+    [
+      activeTopic,
+      filteredTopics,
+      setTopicDisplayMode,
+      setTopicExpansionAssistant,
+      topicExpansionAssistant,
+      topicGroupById
+    ]
   )
   const canDragTopicItem = useCallback(
     ({ group, item }: { group: { id: string }; item: Topic }) =>
@@ -1638,7 +1661,9 @@ export function Topics({
 
       const sourceCustomGroupId = getCustomGroupIdFromTopicGroupId(sourceGroupId)
       if (sourceCustomGroupId) {
-        if (!isAssistantDisplayMode) return true
+        if (!isAssistantDisplayMode) {
+          return topicGroupBy({ ...activeItem, groupId: undefined })?.id === targetGroupId
+        }
         if (targetGroupId === TOPIC_UNLINKED_ASSISTANT_GROUP_ID) {
           return !activeItem.assistantId
         }
@@ -1654,7 +1679,7 @@ export function Topics({
         resolveAssistantIdForTopicGroup(targetGroupId, assistantById) !== undefined
       )
     },
-    [assistantById, isAssistantDisplayMode, topicGroupById, topicSort.by]
+    [assistantById, isAssistantDisplayMode, topicGroupBy, topicGroupById, topicSort.by]
   )
 
   const canDragTopicGroup = useCallback(
@@ -1877,6 +1902,14 @@ export function Topics({
       if (!targetCustomGroupId && payload.targetGroupId === TOPIC_UNLINKED_ASSISTANT_GROUP_ID && !sourceCustomGroupId) {
         return
       }
+      if (
+        sourceCustomGroupId &&
+        !targetCustomGroupId &&
+        !isAssistantDisplayMode &&
+        topicGroupBy({ ...topic, groupId: undefined })?.id !== payload.targetGroupId
+      ) {
+        return
+      }
 
       const nextGroupId: string | null | undefined = targetCustomGroupId
         ? targetCustomGroupId
@@ -1933,6 +1966,7 @@ export function Topics({
       reorderGroupOrder,
       reorderTopicPin,
       t,
+      topicGroupBy,
       topicGroupById,
       topicPinIdByEntityId,
       topicSort.by,
@@ -2052,7 +2086,9 @@ export function Topics({
           )}
         </ResourceList.Header>
 
-        {refreshError && <ResourceRefreshErrorBanner onRetry={refetchTopics} retrying={isRefreshing} />}
+        {(refreshError || topicGroupsError) && (
+          <ResourceRefreshErrorBanner onRetry={handleRetryTopics} retrying={isRefreshing || isTopicGroupsLoading} />
+        )}
         <SessionHoverPreviewGroup enabled={dataEnabled}>
           <TopicListBody
             activeTopic={activeTopic}

@@ -1021,6 +1021,7 @@
   "chat.list.custom_groups.delete": "Smazat skupinu",
   "chat.list.custom_groups.delete_confirm_description": "Konverzace ve skupině „{{name}}“ zůstanou zachovány a vrátí se do výchozí skupiny.",
   "chat.list.custom_groups.delete_confirm_title": "Smazat skupinu",
+  "chat.list.custom_groups.error.assign_failed_after_create": "Skupina „{{name}}“ byla vytvořena, ale přesunutí konverzace se nezdařilo. Můžete ji znovu přesunout z nabídky.",
   "chat.list.custom_groups.error.delete_failed": "Nepodařilo se smazat skupinu",
   "chat.list.custom_groups.error.rename_failed": "Nepodařilo se přejmenovat skupinu",
   "chat.list.custom_groups.move_to": "Přesunout do skupiny",

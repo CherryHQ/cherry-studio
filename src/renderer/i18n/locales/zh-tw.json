@@ -1021,6 +1021,7 @@
   "chat.list.custom_groups.delete": "刪除分組",
   "chat.list.custom_groups.delete_confirm_description": "刪除分組「{{name}}」後，其中的對話將保留並回到預設分組。",
   "chat.list.custom_groups.delete_confirm_title": "確認刪除分組",
+  "chat.list.custom_groups.error.assign_failed_after_create": "已建立分組「{{name}}」，但移入對話失敗，可稍後從選單重試移動。",
   "chat.list.custom_groups.error.delete_failed": "刪除分組失敗",
   "chat.list.custom_groups.error.rename_failed": "重新命名分組失敗",
   "chat.list.custom_groups.move_to": "移動到分組",

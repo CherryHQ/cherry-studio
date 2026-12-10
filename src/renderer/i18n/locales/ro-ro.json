@@ -1021,6 +1021,7 @@
   "chat.list.custom_groups.delete": "Șterge grupul",
   "chat.list.custom_groups.delete_confirm_description": "Conversațiile din „{{name}}” vor fi păstrate și vor reveni în grupul implicit.",
   "chat.list.custom_groups.delete_confirm_title": "Șterge grupul",
+  "chat.list.custom_groups.error.assign_failed_after_create": "Grupul „{{name}}” a fost creat, dar mutarea conversației a eșuat. O puteți muta din nou din meniu.",
   "chat.list.custom_groups.error.delete_failed": "Ștergerea grupului a eșuat",
   "chat.list.custom_groups.error.rename_failed": "Redenumirea grupului a eșuat",
   "chat.list.custom_groups.move_to": "Mută în grup",

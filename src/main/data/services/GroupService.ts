@@ -56,7 +56,8 @@ function notifyGroupChange(
   entityType: EntityType | undefined,
   groupIds: readonly string[],
   kind: 'membership' | 'projection' | 'order',
-  deleted = false
+  deleted = false,
+  affectedMemberIds: readonly string[] = []
 ): void {
   if (groupIds.length === 0) return
 
@@ -69,10 +70,25 @@ function notifyGroupChange(
   ]
 
   if (deleted) {
+    const memberIds = [...new Set(affectedMemberIds)]
     if (entityType === 'topic') {
-      effects.push({ endpoint: '/topics', kind: 'projection' })
+      effects.push(
+        memberIds.length > 0
+          ? { endpoint: '/topics', kind: 'projection', entityIds: memberIds }
+          : { endpoint: '/topics', kind: 'projection' }
+      )
+      if (memberIds.length > 0) {
+        effects.push({ endpoint: '/topics/:id', entityIds: memberIds })
+      }
     } else if (entityType === 'session') {
-      effects.push({ endpoint: '/agent-sessions', kind: 'projection' })
+      effects.push(
+        memberIds.length > 0
+          ? { endpoint: '/agent-sessions', kind: 'projection', entityIds: memberIds }
+          : { endpoint: '/agent-sessions', kind: 'projection' }
+      )
+      if (memberIds.length > 0) {
+        effects.push({ endpoint: '/agent-sessions/:sessionId', entityIds: memberIds })
+      }
     } else if (entityType === 'assistant') {
       effects.push({ endpoint: '/assistants', kind: 'projection' })
     }
@@ -213,22 +229,35 @@ export class GroupService {
    * Delete a group.
    */
   delete(id: string): void {
-    const group = application.get('DbService').withWriteTx((tx) => {
+    const { group, affectedMemberIds } = application.get('DbService').withWriteTx((tx) => {
       const existing = this.findByIdTx(tx, id)
       if (!existing) throw DataApiErrorFactory.notFound('Group', id)
+      let memberIds: string[] = []
       if (existing.entityType === 'knowledge') {
         getDataService('KnowledgeBaseService').ungroupTx(tx, id)
       } else if (existing.entityType === 'topic') {
         // Explicit clear satisfies the ALTER TABLE FK constraint and ungroups all topics cleanly.
-        tx.update(topicTable).set({ groupId: null }).where(eq(topicTable.groupId, id)).run()
+        memberIds = tx
+          .update(topicTable)
+          .set({ groupId: null })
+          .where(eq(topicTable.groupId, id))
+          .returning({ id: topicTable.id })
+          .all()
+          .map((row) => row.id)
       } else if (existing.entityType === 'session') {
-        tx.update(agentSessionTable).set({ groupId: null }).where(eq(agentSessionTable.groupId, id)).run()
+        memberIds = tx
+          .update(agentSessionTable)
+          .set({ groupId: null })
+          .where(eq(agentSessionTable.groupId, id))
+          .returning({ id: agentSessionTable.id })
+          .all()
+          .map((row) => row.id)
       }
       tx.delete(groupTable).where(eq(groupTable.id, id)).run()
-      return existing
+      return { group: existing, affectedMemberIds: memberIds }
     })
 
-    notifyGroupChange(group.entityType, [id], 'membership', true)
+    notifyGroupChange(group.entityType, [id], 'membership', true, affectedMemberIds)
     logger.info('Deleted group', { id })
   }
 

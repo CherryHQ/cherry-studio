@@ -1021,6 +1021,7 @@
   "chat.list.custom_groups.delete": "ลบกลุ่ม",
   "chat.list.custom_groups.delete_confirm_description": "การสนทนาใน \"{{name}}\" จะยังคงอยู่และกลับไปยังกลุ่มเริ่มต้น",
   "chat.list.custom_groups.delete_confirm_title": "ลบกลุ่ม",
+  "chat.list.custom_groups.error.assign_failed_after_create": "สร้างกลุ่ม \"{{name}}\" แล้ว แต่ย้ายบทสนทนาไม่สำเร็จ คุณสามารถย้ายอีกครั้งได้จากเมนู",
   "chat.list.custom_groups.error.delete_failed": "ลบกลุ่มไม่สำเร็จ",
   "chat.list.custom_groups.error.rename_failed": "เปลี่ยนชื่อกลุ่มไม่สำเร็จ",
   "chat.list.custom_groups.move_to": "ย้ายไปยังกลุ่ม",
