@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "ยืนยันการล้างไม่สำเร็จ",
   "tray.quit": "ออก",
   "tray.show_quick_assistant": "ผู้ช่วยด่วน",
-  "tray.show_window": "แสดงหน้าต่าง"
+  "tray.show_window": "แสดงหน้าต่าง",
+  "voice.realtime.interrupted_suffix": " (ถูกขัดจังหวะ)",
+  "voice.realtime.speaker_assistant": "ผู้ช่วย",
+  "voice.realtime.speaker_user": "คุณ",
+  "voice.realtime.transcript_summary": "การสนทนาด้วยเสียง ({{duration}})"
 }

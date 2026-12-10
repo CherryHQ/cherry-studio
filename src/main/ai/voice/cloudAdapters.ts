@@ -55,7 +55,7 @@ const transport: { fetch: typeof customFetch } = {
   fetch: (input, init) => customFetch(input, { ...init, redirect: 'error' })
 }
 
-function resolveCloudModel(id: string) {
+export function resolveCloudModel(id: string) {
   if (!isCloudVoiceModelId(id)) throw new VoiceRuntimeError('unsupported')
   const { providerId, modelId } = parseUniqueModelId(id)
   try {
@@ -92,7 +92,7 @@ function allowsAnonymousOpenAiCompatible(provider: CloudModel['provider'], baseU
   }
 }
 
-function mapCloudError(error: unknown, signal?: AbortSignal): VoiceRuntimeError {
+export function mapCloudError(error: unknown, signal?: AbortSignal): VoiceRuntimeError {
   if (
     isTimeoutError(signal?.reason) ||
     isTimeoutError(error) ||
@@ -140,7 +140,7 @@ function resolveConnection({ provider, vendorId, apiModelId, model }: CloudModel
   return { baseUrl, ...(appId ? { appId } : {}), resourceId, headers }
 }
 
-function resolveCredential(target: CloudModel, endpoint?: EndpointType): VoiceCredential {
+export function resolveCredential(target: CloudModel, endpoint?: EndpointType): VoiceCredential {
   const { headers, ...connection } = resolveConnection(target, endpoint)
   const apiKey = providerService.getRotatedApiKey(target.provider.id).trim()
   const allowAnonymous =

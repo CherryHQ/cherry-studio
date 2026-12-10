@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "Cleanup unconfirmed",
   "tray.quit": "Quit",
   "tray.show_quick_assistant": "Quick Assistant",
-  "tray.show_window": "Show Window"
+  "tray.show_window": "Show Window",
+  "voice.realtime.interrupted_suffix": " (interrupted)",
+  "voice.realtime.speaker_assistant": "Assistant",
+  "voice.realtime.speaker_user": "You",
+  "voice.realtime.transcript_summary": "Voice conversation ({{duration}})"
 }

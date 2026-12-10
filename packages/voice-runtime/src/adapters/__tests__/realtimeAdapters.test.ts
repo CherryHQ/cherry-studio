@@ -94,6 +94,29 @@ describe('Realtime S2S adapters', () => {
     })
   })
 
+  it('truncates an OpenAI WS item once when interrupt(audioEndMs) follows server speech_started', async () => {
+    const { sockets, createWebSocket } = createMockWsFactory()
+    const session = createOpenAiRealtimeSession({ credential: { apiKey: 'sk-test' } }, { createWebSocket })
+    const events: RealtimeVoiceEvent[] = []
+    session.subscribe((event) => events.push(event))
+
+    await session.connect()
+    const ws = sockets[0]!
+    ws.emitMessage(JSON.stringify({ type: 'response.created' }))
+    ws.emitMessage(JSON.stringify({ type: 'response.audio.delta', item_id: 'item-1', delta: 'AQID' }))
+    ws.emitMessage(JSON.stringify({ type: 'input_audio_buffer.speech_started' }))
+    const sentBeforeInterrupt = ws.sent.length
+    session.interrupt(320)
+    session.interrupt(640)
+
+    const sentPayloads = ws.sent.slice(sentBeforeInterrupt).map((entry) => JSON.parse(entry as string))
+    expect(sentPayloads).toEqual([
+      { type: 'conversation.item.truncate', item_id: 'item-1', content_index: 0, audio_end_ms: 320 }
+    ])
+    expect(events.filter((e) => e.type === 'barge_in')).toHaveLength(1)
+    await session.close()
+  })
+
   it('supports Gemini Live BidiGenerateContent flow', async () => {
     const { sockets, createWebSocket } = createMockWsFactory()
     const session = createGeminiLiveSession(

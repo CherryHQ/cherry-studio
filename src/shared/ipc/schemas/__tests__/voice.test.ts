@@ -86,3 +86,66 @@ describe('cloud model identities in the voice IPC boundary', () => {
     ).toBe(false)
   })
 })
+
+describe('Realtime IPC boundary', () => {
+  const sessionId = '5f0507e3-c033-4b54-812c-68ae5b654d4e'
+
+  it('accepts only capped binary mic PCM batches', () => {
+    const audio = voiceRequestSchemas['ai.voice.realtime.audio'].input
+    expect(audio.safeParse({ sessionId, pcm16: new Uint8Array(3200) }).success).toBe(true)
+    expect(audio.safeParse({ sessionId, pcm16: new Uint8Array(3) }).success).toBe(false)
+    expect(audio.safeParse({ sessionId, pcm16: new Uint8Array(3202) }).success).toBe(false)
+  })
+
+  it('rejects credentials and legacy chat topicIds while accepting agent-session realtime routes', () => {
+    const start = voiceRequestSchemas['ai.voice.realtime.start'].input
+    const end = voiceRequestSchemas['ai.voice.realtime.end'].input
+    const call = { sessionId, modelId: 'openai::gpt-realtime' }
+    expect(start.safeParse(call).success).toBe(true)
+    expect(start.safeParse({ ...call, apiKey: 'forged-key' }).success).toBe(false)
+    expect(start.safeParse({ ...call, topicId: sessionId }).success).toBe(false)
+    expect(start.safeParse({ ...call, topicId: `agent-session:${sessionId}` }).success).toBe(true)
+    expect(start.safeParse({ ...call, topicId: `agent-session:${sessionId}/context/sub-1` }).success).toBe(false)
+    expect(end.safeParse({ sessionId }).success).toBe(true)
+    expect(
+      end.safeParse({
+        sessionId,
+        turns: [{ id: 'turn-1', role: 'user', text: 'Run tests', timestamp: 1 }]
+      }).success
+    ).toBe(true)
+    expect(
+      end.safeParse({
+        sessionId,
+        turns: [{ id: 'turn-1', role: 'user', text: '', timestamp: 1 }]
+      }).success
+    ).toBe(false)
+    expect(end.safeParse({ sessionId, topicId: sessionId }).success).toBe(false)
+
+    const endOutput = voiceRequestSchemas['ai.voice.realtime.end'].output
+    expect(endOutput.safeParse({}).success).toBe(true)
+    expect(endOutput.safeParse({ persistedMessageId: 'msg-1', syncedToNative: true }).success).toBe(true)
+    expect(endOutput.safeParse({ persistFailed: true }).success).toBe(true)
+
+    const turnInput = voiceRequestSchemas['ai.voice.realtime.turn'].input
+    expect(
+      turnInput.safeParse({
+        sessionId,
+        turn: { id: 'turn-1', role: 'user', text: 'Incremental turn', timestamp: 1 }
+      }).success
+    ).toBe(true)
+    expect(
+      turnInput.safeParse({
+        sessionId,
+        turn: { id: 'turn-1', role: 'user', text: '', timestamp: 1 }
+      }).success
+    ).toBe(false)
+
+    const work = voiceRequestSchemas['ai.voice.realtime.work'].input
+    expect(work.safeParse({ sessionId, action: 'submit', instruction: 'Run unit tests', mode: 'steer' }).success).toBe(
+      true
+    )
+    expect(work.safeParse({ sessionId, action: 'status' }).success).toBe(true)
+    expect(work.safeParse({ sessionId, action: 'stop' }).success).toBe(true)
+    expect(work.safeParse({ sessionId, action: 'submit', instruction: '   ' }).success).toBe(false)
+  })
+})
