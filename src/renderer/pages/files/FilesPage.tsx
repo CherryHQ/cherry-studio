@@ -124,7 +124,8 @@ function formatDateTime(timestamp: number): string {
 }
 
 function displayNameOf(entry: FileEntry): string {
-  return entry.ext ? `${entry.name}.${entry.ext}` : entry.name
+  if (!entry.ext || stripCurrentExtension(entry.name, entry.ext) !== entry.name) return entry.name
+  return `${entry.name}.${entry.ext}`
 }
 
 function stripCurrentExtension(name: string, format: string): string {

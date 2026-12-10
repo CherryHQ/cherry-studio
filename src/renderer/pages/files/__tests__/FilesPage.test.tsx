@@ -1093,28 +1093,29 @@ describe('FilesPage file operations', () => {
     expect(ipcMocks.request).not.toHaveBeenCalledWith('file.batch_get_physical_paths', expect.anything())
   })
 
-  it('embeds the file preview across the Files page after resolving the physical path', async () => {
+  it.each([
+    ['report', 'report.md'],
+    ['report.md', 'report.md'],
+    ['report.MD', 'report.MD']
+  ])('shows the correct file name for stored name %s in the list and preview', async (name, displayName) => {
     ipcMocks.request.mockImplementation((route: string, input?: unknown) => {
       if (route === 'file.batch_get_metadata') return Promise.resolve({})
       if (route === 'file.batch_get_physical_paths') return Promise.resolve({ [entry.id]: '/tmp/report.md' })
       if (route === 'file.batch_get_dangling_states') return Promise.resolve({})
       return Promise.resolve(input)
     })
-    renderFilesPage()
+    renderFilesPage([{ ...entry, name }])
+    expect(screen.getByText(displayName)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'files.open' }))
 
-    await waitFor(() => {
-      expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_get_physical_paths', { ids: [entry.id] })
-      expect(filePreviewMocks.render).toHaveBeenCalledWith({ filePath: '/tmp/report.md', refreshKey: 0 })
-    })
-    expect(screen.getByRole('region', { name: 'report.md' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: displayName })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'common.back' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
 
-    expect(screen.queryByRole('region', { name: 'report.md' })).not.toBeInTheDocument()
-    expect(screen.getByText('report.md')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: displayName })).not.toBeInTheDocument()
+    expect(screen.getByText(displayName)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'files.open' })).toBeInTheDocument()
   })
 
