@@ -974,6 +974,33 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     ])
   })
 
+  it('2i. hard-ceiling verification ignores the pre-trim usage anchor when summarization fails (#25897)', async () => {
+    // Window 4000 → trigger 3200, hard ceiling max(3200, 3600) = 3600.
+    // a2 is tiny but carries contextTokens = 5000 measured against the FULL
+    // history, so the anchored estimate is 5000 + u3 (~1000) = ~6000. The
+    // tokenx-fitting window [u2, a2, u3] (~2000) must still be served: the
+    // anchor describes the dropped prefix, not the candidate.
+    const BIG = 'word '.repeat(1000)
+    const path = [
+      fakeMsg('u1', 'user', BIG),
+      fakeMsg('a1', 'assistant', BIG),
+      fakeMsg('u2', 'user', BIG),
+      fakeMsgWithContextTokens('a2', 'assistant', 'ok', 5000),
+      fakeMsg('u3', 'user', BIG)
+    ]
+    mockGetPathToNode.mockReturnValue(path)
+    compressionOn()
+    mockSummarizeModelMessages.mockRejectedValueOnce(new Error('compressor unavailable'))
+
+    const { messages } = await makeHistory('u3')
+
+    expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+    // The anchored estimate (~6000) exceeds the ceiling, but the flat total
+    // of the trimmed candidate (~2000) fits — so the window is served
+    // instead of the original over-window history.
+    expect(messages.map((m) => m.id)).toEqual(['u2', 'a2', 'u3'])
+  })
+
   it('3. existing marker, under budget → apply marker, no new summarization', async () => {
     // a1 has a compactionSummary → applyDeepestMarker replaces [u1,a1] with [summary(a1)].
     // Resulting effective = [summary(a1), u2, a2, u3] — well under 3200 token threshold.
