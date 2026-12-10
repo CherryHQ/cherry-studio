@@ -47,3 +47,34 @@ describe('buildPieChart legend text wrapping', () => {
     expect(baseOption.legend?.textStyle?.overflow).toBe('break')
   })
 })
+
+describe('buildPieChart legend pagination', () => {
+  it('updates the legend page immediately while pie animation is enabled (#27055)', () => {
+    const option = buildPieChart({ data }, true, theme)
+    const legend = option.legend as { animationDurationUpdate?: number }
+
+    expect(legend.animationDurationUpdate).toBe(0)
+    expect(option.animation).toBe(true)
+  })
+
+  it('updates the timeline legend page immediately while pie animation is enabled (#27055)', () => {
+    const option = buildPieChart(
+      {
+        data,
+        timeline: {
+          currentIndex: 1,
+          frames: [
+            { label: '2024', data },
+            { label: '2025', data }
+          ]
+        }
+      },
+      true,
+      theme
+    )
+    const baseOption = option.baseOption as { animation?: boolean; legend?: { animationDurationUpdate?: number } }
+
+    expect(baseOption.legend?.animationDurationUpdate).toBe(0)
+    expect(baseOption.animation).toBe(true)
+  })
+})
