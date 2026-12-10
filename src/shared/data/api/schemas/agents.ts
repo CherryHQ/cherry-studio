@@ -15,7 +15,6 @@ import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRunti
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
 import {
   AssistantReplyLanguageSchema,
-  type AssistantSettings,
   MAX_TOOL_CALLS,
   McpModeSchema,
   MIN_TOOL_CALLS
@@ -155,32 +154,6 @@ export function sanitizeAgentConfiguration(raw: unknown): {
     data: reparsed.success ? reparsed.data : {},
     invalidKeys
   }
-}
-
-export const LIGHT_CHAT_DEFAULT_DISABLED_TOOLS = ['bash', 'powershell', 'codemode'] as const
-
-/** Map legacy AssistantSettings fields onto unified AgentConfiguration keys. */
-export function assistantSettingsToAgentConfiguration(settings: AssistantSettings): Partial<AgentConfiguration> {
-  const config: Partial<AgentConfiguration> = {}
-  if (settings.temperature !== undefined) config.temperature = settings.temperature
-  if (settings.enableTemperature !== undefined) config.enable_temperature = settings.enableTemperature
-  if (settings.topP !== undefined) config.top_p = settings.topP
-  if (settings.enableTopP !== undefined) config.enable_top_p = settings.enableTopP
-  if (settings.maxTokens !== undefined) config.max_tokens = settings.maxTokens
-  if (settings.enableMaxTokens !== undefined) config.enable_max_tokens = settings.enableMaxTokens
-  if (settings.streamOutput !== undefined) config.stream_output = settings.streamOutput
-  if (settings.reasoning_effort !== undefined) config.reasoning_effort = settings.reasoning_effort
-  if (settings.reasoning_summary !== undefined) config.reasoning_summary = settings.reasoning_summary
-  if (settings.service_tier !== undefined) config.service_tier = settings.service_tier
-  if (settings.mcpMode !== undefined) config.mcp_mode = settings.mcpMode
-  if (settings.enableBrowser !== undefined) config.enable_browser = settings.enableBrowser
-  if (settings.maxToolCalls !== undefined) config.max_tool_calls = settings.maxToolCalls
-  if (settings.enableMaxToolCalls !== undefined) config.enable_max_tool_calls = settings.enableMaxToolCalls
-  if (settings.enableWebSearch !== undefined) config.enable_web_search = settings.enableWebSearch
-  if (settings.enableGenerateImage !== undefined) config.enable_generate_image = settings.enableGenerateImage
-  if (settings.replyLanguage !== undefined) config.reply_language = settings.replyLanguage
-  if (settings.contextSettings !== undefined) config.context_settings = settings.contextSettings
-  return config
 }
 
 // ============================================================================
