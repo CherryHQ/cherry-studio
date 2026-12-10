@@ -33,4 +33,5 @@ Status: implemented
 
 - Regression — `pnpm test:renderer src/renderer/components/__tests__/Selector.focus.test.tsx`：在修复前的文件上失败（正向 Tab 落到 `[data-radix-focus-guard]`、焦点未回到触发器），修复后通过；覆盖正向 Tab、反向 Shift+Tab，以及 Escape 只关闭列表。
 - Regression — `pnpm test:renderer src/renderer/components/__tests__/Selector.test.tsx`：既有 7 个用例，覆盖选项渲染、多选切换、禁用态、ArrowDown 与方向键焦点移动、重渲染后的焦点保持。
-- Regression — 真实 Chromium 探针（Playwright、100 ms 退出动画、选择器分别位于模态对话框的首位/中间/末位）：基线在 9 次记录按键中有 4 次逃出对话框；修复后的文件 15 次记录按键全部留在对话框内。探针脚手架与原始日志放在仓库之外，因此这些数字无法从仓库重放；同一序列的可复现证据是上面那次 Electron 实测。
+- Regression — Electron 端到端（用本分支本地构建的 app：`electron-vite build`，再 `electron . --remote-debugging-port=<port> --user-data-dir=<tmp>`，macOS）：Launchpad → Notes → `More` → `More Settings`，聚焦 `Default View` 选择器，按 ArrowDown 再连按三次 Tab，同时读取 `document.activeElement`。修复前的文件上，第一次 Tab 落到对话框外的 `span[data-radix-focus-guard]`，第三次落到遮罩后的页面控件；修复后每次按键都留在对话框内，最终停在 combobox 上。两次用的是同一个构建，只在 `origin/main` 版本与本分支版本之间替换了 `Selector.tsx`。
+- Regression — 真实 Chromium 探针（Playwright、100 ms 退出动画、选择器分别位于模态对话框的首位/中间/末位）：基线在 9 次记录按键中有 4 次逃出对话框；修复后的文件 15 次记录按键全部留在对话框内。探针脚手架与原始日志放在仓库之外，因此这些数字无法从仓库重放；同一按键序列已由上面那次 Electron 实测覆盖。
