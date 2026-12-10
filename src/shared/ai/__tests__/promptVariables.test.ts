@@ -15,6 +15,20 @@ const sources = (overrides: Partial<PromptVariableSources> = {}): PromptVariable
 })
 
 describe('replacePromptVariables', () => {
+  it('writes the local datetime in year-month-day order with an explicit offset', async () => {
+    const localTime = new Date(2026, 11, 8, 5, 6, 7)
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(localTime)
+      const timestamp = await replacePromptVariables('{{datetime}}', undefined, sources())
+
+      expect(timestamp).toMatch(/^2026-12-08T05:06:07[+-][0-9]{2}:[0-9]{2}$/)
+      expect(Date.parse(timestamp)).toBe(localTime.getTime())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('fills every sourced variable and the model name', async () => {
     const result = await replacePromptVariables(
       '{{username}} on {{system}}/{{arch}} speaks {{language}} to {{model_name}}',
