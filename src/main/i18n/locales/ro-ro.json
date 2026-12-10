@@ -84,6 +84,7 @@
   "apiGateway.docs.tags.gemini": "Endpoint-uri compatibile cu Gemini, servite sub `/v1beta`, ca în API-ul original.",
   "apiGateway.docs.tags.openai": "Endpoint-uri compatibile cu OpenAI. Îndreaptă URL-ul de bază al unui SDK OpenAI către acest gateway pentru a le folosi.",
   "api_gateway.errors.internal_bind_permission_denied": "Sistemul de operare a refuzat gateway-ului unificat intern ascultarea la {{address}}, port TCP solicitat {{port}} (EACCES). Reîncercați cererea. Dacă eșuează din nou, cereți administratorului de sistem să verifice restricțiile de ascultare pe interfața loopback.",
+  "api_gateway.errors.public_bind_address_in_use": "Portul TCP {{port}} de la {{address}} este deja folosit de alt program sau de altă instanță a gateway-ului (EADDRINUSE). În Setări → Gateway Unificat, alegeți alt Port, părăsiți câmpul pentru a salva, apoi apăsați Pornește. Actualizați adresa în clienți.",
   "api_gateway.errors.public_bind_permission_denied": "Sistemul de operare a refuzat gateway-ului unificat ascultarea la {{address}}, port TCP {{port}} (EACCES). În Setări → Gateway Unificat, alegeți alt Port, părăsiți câmpul pentru a salva, apoi apăsați Pornește. Actualizați adresa în clienți.",
   "appMenu.about": "Despre",
   "appMenu.close": "Închide fereastra",
