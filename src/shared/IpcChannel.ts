@@ -10,7 +10,6 @@ export enum IpcChannel {
   App_ResolvePath = 'app:resolve-path',
   App_IsPathInside = 'app:is-path-inside',
   App_LogToMain = 'app:log-to-main',
-  App_QuoteToMain = 'app:quote-to-main',
 
   // Python: main→renderer(pyodide)→main reverse RPC
   Python_ExecutionRequest = 'python:execution-request',

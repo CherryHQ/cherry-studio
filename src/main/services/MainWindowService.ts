@@ -29,8 +29,7 @@ import {
 } from '@main/utils/agentWebviewRequest'
 import { isAllowedHtmlArtifactRequest } from '@main/utils/htmlArtifactRequest'
 import { getWindowsBackgroundMaterial, replaceDevtoolsFont } from '@main/utils/windowUtil'
-import type { InputFor } from '@shared/ipc/types'
-import { IpcChannel } from '@shared/IpcChannel'
+import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { MainWindowInitData } from '@shared/types/mainWindow'
 import { normalizeBrowserEntryUrl, normalizeBrowserUrl } from '@shared/utils/browserUrl'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
@@ -133,7 +132,6 @@ export class MainWindowService extends BaseService {
 
     this.registerWindowShortcuts()
     this.registerContextMenu()
-    this.registerIpcHandlers()
   }
 
   private registerWindowShortcuts() {
@@ -187,12 +185,6 @@ export class MainWindowService extends BaseService {
       throw new Error('Main window does not exist or has been destroyed')
     }
     return mainWindow
-  }
-
-  private registerIpcHandlers() {
-    this.ipcHandle(IpcChannel.App_QuoteToMain, (event, text: string) => {
-      this.quoteToMainWindow(text, event.sender)
-    })
   }
 
   /** Set the main window's minimum size (window.main.set_minimum_size). */
@@ -1005,40 +997,37 @@ export class MainWindowService extends BaseService {
   /**
    * Quote text into the window that asked for it, or into the main window.
    * @param text Raw, unformatted text
-   * @param sourceWebContents The IPC caller. When it belongs to a window with its own composer
+   * @param sourceWindowId The IPC caller's window. When that window has its own composer
    *   (a detached SubWindow or a selection agent window), the quote lands in that composer;
    *   every other caller (main window, selection toolbar, …) quotes into the main window.
    */
-  public quoteToMainWindow(text: string, sourceWebContents?: Electron.WebContents): void {
+  public quoteToMainWindow(text: string, sourceWindowId?: WindowId | null): void {
     // Track the intended landing spot so a failure log names the right window:
     // quotes either go to a detached SubWindow (identified by id) or fall back
     // to the main window — debugging them requires telling the two paths apart.
     let quoteTarget = 'main window'
     try {
-      const sourceWindow = this.resolveQuoteSourceWindow(sourceWebContents)
-      if (sourceWindow) {
-        quoteTarget = `source window ${sourceWindow.id}`
-        // The source window already has a composer mounted with the same App_QuoteToMain
-        // listener, so sending here inserts the quote into that window.
+      const ipcApi = application.get('IpcApiService')
+      const composerWindowId = this.resolveQuoteSourceWindowId(sourceWindowId)
+      if (composerWindowId) {
+        quoteTarget = `source window ${composerWindowId}`
+        // The source window already has a composer mounted with the same
+        // `window.quote_received` listener, so sending here inserts the quote into that window.
         // Deliberately no Dock-visibility side effects: quoting into a detached
         // window must not undo the user's close-to-tray choice (macOS keeps the
         // Dock icon hidden while Main stays hidden; the tray still shows the app).
-        sourceWindow.webContents.send(IpcChannel.App_QuoteToMain, text)
+        ipcApi.send(composerWindowId, 'window.quote_received', text)
         return
       }
 
       this.showMainWindow()
 
       const mainWindow = this.mainWindow
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        setTimeout(() => {
-          // Re-check at fire time: the window can be destroyed during the 100ms
-          // gap (e.g. user quits via tray), and sending to destroyed webContents
-          // would throw outside the enclosing try/catch.
-          if (!mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(IpcChannel.App_QuoteToMain, text)
-          }
-        }, 100)
+      const mainWindowId = mainWindow && application.get('WindowManager').getWindowId(mainWindow)
+      if (mainWindowId) {
+        // `send` re-checks at fire time: the window can be destroyed during the 100ms
+        // gap (e.g. user quits via tray), and it skips a gone or destroyed window.
+        setTimeout(() => ipcApi.send(mainWindowId, 'window.quote_received', text), 100)
       }
     } catch (error) {
       logger.error(`Failed to quote to ${quoteTarget}:`, error as Error)
@@ -1046,18 +1035,16 @@ export class MainWindowService extends BaseService {
   }
 
   /**
-   * Resolve the BrowserWindow that hosts a quote IPC sender, when it is a window with its own
+   * Resolve the id of the window that sent a quote request, when it is a window with its own
    * composer. Returns null otherwise — including when that window is already destroyed — so
    * callers need no further liveness check on the result.
    */
-  private resolveQuoteSourceWindow(sourceWebContents?: Electron.WebContents): BrowserWindow | null {
-    if (!sourceWebContents) return null
-    const windowManager = application.get('WindowManager')
-    const sourceWindowId = windowManager.getWindowIdByWebContents(sourceWebContents)
+  private resolveQuoteSourceWindowId(sourceWindowId?: WindowId | null): WindowId | null {
     if (!sourceWindowId) return null
+    const windowManager = application.get('WindowManager')
     const sourceWindowType = windowManager.getWindowType(sourceWindowId)
     if (sourceWindowType !== WindowType.SubWindow && sourceWindowType !== WindowType.SelectionAgent) return null
     const sourceWindow = windowManager.getWindow(sourceWindowId)
-    return sourceWindow && !sourceWindow.isDestroyed() ? sourceWindow : null
+    return sourceWindow && !sourceWindow.isDestroyed() ? sourceWindowId : null
   }
 }
