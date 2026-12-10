@@ -7344,5 +7344,14 @@
   "webview.tabs.empty": "Bu konuşmada bir web sayfası açın",
   "webview.tabs.label": "Tarayıcı sekmeleri",
   "webview.tabs.new": "Yeni sekme",
-  "webview.tabs.view": "Görüntüle"
+  "webview.tabs.view": "Görüntüle",
+  "settings.plugins.chooseDirectory": "Klasör seç",
+  "settings.plugins.clearCacheDescription": "Bu eklenti tarafından depolanan geçici önbellek verilerini temizle.",
+  "settings.plugins.clearDataDescription": "Bu eklenti için kayıtlı tüm tercihleri, özel verileri ve önbellek dosyalarını kaldır.",
+  "settings.plugins.description": "Yerleşik ve eklenti modüllerini yönetin ve ayarlarını yapılandırın.",
+  "settings.plugins.disabled": "Devre dışı",
+  "settings.plugins.enabled": "Etkin",
+  "settings.plugins.faultedBadge": "Hatalı",
+  "settings.plugins.resetField": "Varsayılana sıfırla",
+  "settings.plugins.storageSectionTitle": "Depolama ve Bakım"
 }

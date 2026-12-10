@@ -7344,5 +7344,14 @@
   "webview.tabs.empty": "Ouvrir une page web dans cette conversation",
   "webview.tabs.label": "Onglets du navigateur",
   "webview.tabs.new": "Nouvel onglet",
-  "webview.tabs.view": "Afficher"
+  "webview.tabs.view": "Afficher",
+  "settings.plugins.chooseDirectory": "Choisir un dossier",
+  "settings.plugins.clearCacheDescription": "Effacer les données de cache temporaires stockées par ce plugin.",
+  "settings.plugins.clearDataDescription": "Supprimer tous les paramètres enregistrés, données privées et fichiers de cache de ce plugin.",
+  "settings.plugins.description": "Gérer les plugins intégrés et d’extension ainsi que leurs paramètres.",
+  "settings.plugins.disabled": "Désactivé",
+  "settings.plugins.enabled": "Activé",
+  "settings.plugins.faultedBadge": "En erreur",
+  "settings.plugins.resetField": "Réinitialiser",
+  "settings.plugins.storageSectionTitle": "Stockage et maintenance"
 }

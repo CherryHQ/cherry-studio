@@ -78,7 +78,19 @@ export type VcsFileDiffDto = z.infer<typeof VcsFileDiffSchema>
 const WorkspacePathInput = z.object({ workspacePath: z.string().min(1) })
 const OkOutput = z.object({ ok: z.literal(true) })
 
+export const VcsEnvStatusSchema = z.object({
+  installed: z.boolean(),
+  reason: z.enum(['not_found', 'macos_clt_missing']).optional(),
+  binaryPath: z.string().nullable(),
+  version: z.string().nullable(),
+  worktreesRoot: z.string()
+})
+export type VcsEnvStatus = z.infer<typeof VcsEnvStatusSchema>
+
 export const vcsRpcContract = {
+  env: {
+    status: oc.input(z.object({})).output(VcsEnvStatusSchema)
+  },
   worktree: {
     listRefs: oc
       .input(

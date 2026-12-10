@@ -7344,5 +7344,14 @@
   "webview.tabs.empty": "เปิดหน้าเว็บในการสนทนานี้",
   "webview.tabs.label": "แท็บเบราว์เซอร์",
   "webview.tabs.new": "แท็บใหม่",
-  "webview.tabs.view": "ดู"
+  "webview.tabs.view": "ดู",
+  "settings.plugins.chooseDirectory": "เลือกโฟลเดอร์",
+  "settings.plugins.clearCacheDescription": "ล้างข้อมูลแคชชั่วคราวที่ปลั๊กอินนี้จัดเก็บไว้",
+  "settings.plugins.clearDataDescription": "ลบการตั้งค่าที่บันทึกไว้ ข้อมูลส่วนตัว และไฟล์แคชทั้งหมดของปลั๊กอินนี้",
+  "settings.plugins.description": "จัดการปลั๊กอินในตัวและส่วนเสริม พร้อมปรับแต่งการตั้งค่า",
+  "settings.plugins.disabled": "ปิดใช้งาน",
+  "settings.plugins.enabled": "เปิดใช้งาน",
+  "settings.plugins.faultedBadge": "ผิดพลาด",
+  "settings.plugins.resetField": "รีเซ็ตเป็นค่าเริ่มต้น",
+  "settings.plugins.storageSectionTitle": "พื้นที่จัดเก็บและการบำรุงรักษา"
 }

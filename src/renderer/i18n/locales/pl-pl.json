@@ -7448,5 +7448,14 @@
   "webview.tabs.empty": "Otwórz stronę internetową w tej rozmowie",
   "webview.tabs.label": "Karty przeglądarki",
   "webview.tabs.new": "Nowa karta",
-  "webview.tabs.view": "Pokaż"
+  "webview.tabs.view": "Pokaż",
+  "settings.plugins.chooseDirectory": "Wybierz folder",
+  "settings.plugins.clearCacheDescription": "Wyczyść tymczasowe dane pamięci podręcznej zapisane przez tę wtyczkę.",
+  "settings.plugins.clearDataDescription": "Usuń wszystkie zapisane ustawienia, dane prywatne i pliki pamięci podręcznej tej wtyczki.",
+  "settings.plugins.description": "Zarządzaj wbudowanymi i dodatkowymi wtyczkami oraz ich ustawieniami.",
+  "settings.plugins.disabled": "Wyłączona",
+  "settings.plugins.enabled": "Włączona",
+  "settings.plugins.faultedBadge": "Błąd",
+  "settings.plugins.resetField": "Przywróć domyślne",
+  "settings.plugins.storageSectionTitle": "Pamięć i konserwacja"
 }

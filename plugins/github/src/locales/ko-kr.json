@@ -351,6 +351,8 @@
   "settings.host.placeholder": "github.com",
   "settings.inject_context.description": "활성 Pull Request 상태, CI 실패 및 리뷰 스레드를 Agent 컨텍스트에 포함합니다.",
   "settings.inject_context.label": "Agent에 PR 컨텍스트 주입",
+  "settings.section.connection": "CLI 및 호스트 연결",
+  "settings.section.workflow": "Pull Request 및 Agent 워크플로",
   "settings.status.account_label": "계정",
   "settings.status.binary_label": "실행 파일",
   "settings.status.connected": "연결됨",

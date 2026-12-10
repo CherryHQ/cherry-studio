@@ -7348,5 +7348,14 @@
   "webview.tabs.empty": "Otevřete webovou stránku v této konverzaci",
   "webview.tabs.label": "Karty prohlížeče",
   "webview.tabs.new": "Nová karta",
-  "webview.tabs.view": "Zobrazit"
+  "webview.tabs.view": "Zobrazit",
+  "settings.plugins.chooseDirectory": "Vybrat složku",
+  "settings.plugins.clearCacheDescription": "Vymazat dočasná data mezipaměti uložená tímto pluginem.",
+  "settings.plugins.clearDataDescription": "Odstranit všechna uložená nastavení, soukromá data a soubory mezipaměti tohoto pluginu.",
+  "settings.plugins.description": "Spravujte vestavěné a rozšiřující pluginy a jejich nastavení.",
+  "settings.plugins.disabled": "Zakázáno",
+  "settings.plugins.enabled": "Povoleno",
+  "settings.plugins.faultedBadge": "Chyba",
+  "settings.plugins.resetField": "Obnovit výchozí",
+  "settings.plugins.storageSectionTitle": "Úložiště a údržba"
 }

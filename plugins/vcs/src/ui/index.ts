@@ -1,4 +1,4 @@
-import { FileDiff, GitBranch } from 'lucide-react'
+import { FileDiff } from 'lucide-react'
 
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import {
@@ -11,6 +11,8 @@ import {
 import { GitBranchStatusPill } from './GitBranchStatusPill'
 import { GitChangesSection, VCS_CHANGES_PANEL_ID } from './GitChangesSection'
 import { GitDiffPanel } from './GitDiffPanel'
+import { GitLogoIcon } from './GitLogoIcon'
+import { VcsSettingsCard } from './VcsSettingsCard'
 import { WorktreeBaseRefPicker } from './WorktreeBaseRefPicker'
 
 const localeLoaders = Object.fromEntries(
@@ -28,11 +30,15 @@ export const vcsUiPlugin = defineUiPlugin({
   settings: {
     titleKey: 'plugin.title',
     descriptionKey: 'plugin.description',
-    icon: GitBranch,
+    icon: GitLogoIcon,
+    component: VcsSettingsCard,
+    componentPlacement: 'top',
     schema: [
       {
         key: 'worktree.branchPrefix',
         type: 'string',
+        sectionKey: 'settings.section.worktree',
+        inputKind: 'code',
         labelKey: 'settings.worktree.branch_prefix.label',
         descriptionKey: 'settings.worktree.branch_prefix.description',
         placeholderKey: 'settings.worktree.branch_prefix.placeholder',
@@ -41,6 +47,8 @@ export const vcsUiPlugin = defineUiPlugin({
       {
         key: 'worktree.rootDir',
         type: 'string',
+        sectionKey: 'settings.section.worktree',
+        inputKind: 'directory',
         labelKey: 'settings.worktree.root_dir.label',
         descriptionKey: 'settings.worktree.root_dir.description',
         placeholderKey: 'settings.worktree.root_dir.placeholder',
@@ -49,6 +57,7 @@ export const vcsUiPlugin = defineUiPlugin({
       {
         key: 'worktree.deleteBranchDefault',
         type: 'select',
+        sectionKey: 'settings.section.worktree',
         labelKey: 'settings.worktree.delete_branch.label',
         descriptionKey: 'settings.worktree.delete_branch.description',
         defaultValue: 'when-safe',
@@ -61,6 +70,7 @@ export const vcsUiPlugin = defineUiPlugin({
       {
         key: 'git.injectAgentContext',
         type: 'boolean',
+        sectionKey: 'settings.section.git',
         labelKey: 'settings.git.inject_agent_context.label',
         descriptionKey: 'settings.git.inject_agent_context.description',
         defaultValue: true
@@ -68,6 +78,8 @@ export const vcsUiPlugin = defineUiPlugin({
       {
         key: 'git.executablePath',
         type: 'string',
+        sectionKey: 'settings.section.git',
+        inputKind: 'path',
         labelKey: 'settings.git.executable_path.label',
         descriptionKey: 'settings.git.executable_path.description',
         placeholderKey: 'settings.git.executable_path.placeholder',

@@ -7344,5 +7344,14 @@
   "webview.tabs.empty": "Abre una página web en esta conversación",
   "webview.tabs.label": "Pestañas del navegador",
   "webview.tabs.new": "Nueva pestaña",
-  "webview.tabs.view": "Ver"
+  "webview.tabs.view": "Ver",
+  "settings.plugins.chooseDirectory": "Elegir carpeta",
+  "settings.plugins.clearCacheDescription": "Borrar los datos de caché temporales almacenados por este plugin.",
+  "settings.plugins.clearDataDescription": "Eliminar todas las preferencias guardadas, datos privados y archivos en caché de este plugin.",
+  "settings.plugins.description": "Administra los plugins integrados y de extensión y configura sus ajustes.",
+  "settings.plugins.disabled": "Desactivado",
+  "settings.plugins.enabled": "Activado",
+  "settings.plugins.faultedBadge": "Con fallo",
+  "settings.plugins.resetField": "Restablecer predeterminado",
+  "settings.plugins.storageSectionTitle": "Almacenamiento y mantenimiento"
 }

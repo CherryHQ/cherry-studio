@@ -351,6 +351,8 @@
   "settings.host.placeholder": "github.com",
   "settings.inject_context.description": "Dołączaj do kontekstu Agenta stan aktywnego pull requesta, błędy CI i wątki przeglądów.",
   "settings.inject_context.label": "Wstrzykuj kontekst PR dla Agenta",
+  "settings.section.connection": "Połączenie CLI i hosta",
+  "settings.section.workflow": "Pull Requesty i przepływ pracy Agent",
   "settings.status.account_label": "Konto",
   "settings.status.binary_label": "Plik wykonywalny",
   "settings.status.connected": "Połączono",

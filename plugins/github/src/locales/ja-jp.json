@@ -351,6 +351,8 @@
   "settings.host.placeholder": "github.com",
   "settings.inject_context.description": "アクティブな Pull Request の状態、CI の失敗、レビュースレッドを Agent のコンテキストに含めます。",
   "settings.inject_context.label": "Agent に PR コンテキストを注入",
+  "settings.section.connection": "CLI とホスト接続",
+  "settings.section.workflow": "Pull Request と Agent ワークフロー",
   "settings.status.account_label": "アカウント",
   "settings.status.binary_label": "実行ファイル",
   "settings.status.connected": "接続済み",

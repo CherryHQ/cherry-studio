@@ -7344,5 +7344,14 @@
   "webview.tabs.empty": "在当前会话中打开网页",
   "webview.tabs.label": "浏览器标签页",
   "webview.tabs.new": "新建标签页",
-  "webview.tabs.view": "查看"
+  "webview.tabs.view": "查看",
+  "settings.plugins.chooseDirectory": "选择目录",
+  "settings.plugins.clearCacheDescription": "清除此插件存储的临时缓存数据。",
+  "settings.plugins.clearDataDescription": "删除此插件所有已保存的偏好设置、私有数据和缓存文件。",
+  "settings.plugins.description": "管理内置与扩展插件，启用状态及个性化配置。",
+  "settings.plugins.disabled": "已禁用",
+  "settings.plugins.enabled": "已启用",
+  "settings.plugins.faultedBadge": "异常",
+  "settings.plugins.resetField": "恢复默认",
+  "settings.plugins.storageSectionTitle": "存储与维护"
 }

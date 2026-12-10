@@ -7344,5 +7344,14 @@
   "webview.tabs.empty": "Abrir uma página Web nesta conversa",
   "webview.tabs.label": "Separadores do navegador",
   "webview.tabs.new": "Novo separador",
-  "webview.tabs.view": "Ver"
+  "webview.tabs.view": "Ver",
+  "settings.plugins.chooseDirectory": "Escolher pasta",
+  "settings.plugins.clearCacheDescription": "Limpar os dados temporários em cache armazenados por este plugin.",
+  "settings.plugins.clearDataDescription": "Remover todas as preferências guardadas, dados privados e ficheiros de cache deste plugin.",
+  "settings.plugins.description": "Gerir plugins integrados e de extensão e configurar as suas definições.",
+  "settings.plugins.disabled": "Desativado",
+  "settings.plugins.enabled": "Ativado",
+  "settings.plugins.faultedBadge": "Com falha",
+  "settings.plugins.resetField": "Repor predefinição",
+  "settings.plugins.storageSectionTitle": "Armazenamento e manutenção"
 }

@@ -7344,5 +7344,14 @@
   "webview.tabs.empty": "この会話でウェブページを開く",
   "webview.tabs.label": "ブラウザーのタブ",
   "webview.tabs.new": "新しいタブ",
-  "webview.tabs.view": "表示"
+  "webview.tabs.view": "表示",
+  "settings.plugins.chooseDirectory": "フォルダを選択",
+  "settings.plugins.clearCacheDescription": "このプラグインが保存している一時キャッシュデータを削除します。",
+  "settings.plugins.clearDataDescription": "このプラグインの保存済み設定、プライベートデータ、キャッシュファイルをすべて削除します。",
+  "settings.plugins.description": "組み込みプラグインや拡張プラグインの有効化と設定を管理します。",
+  "settings.plugins.disabled": "無効",
+  "settings.plugins.enabled": "有効",
+  "settings.plugins.faultedBadge": "エラー",
+  "settings.plugins.resetField": "デフォルトに戻す",
+  "settings.plugins.storageSectionTitle": "ストレージとメンテナンス"
 }

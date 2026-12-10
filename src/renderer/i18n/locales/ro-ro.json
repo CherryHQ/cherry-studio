@@ -7348,5 +7348,14 @@
   "webview.tabs.empty": "Deschide o pagină web în această conversație",
   "webview.tabs.label": "Filele browserului",
   "webview.tabs.new": "Filă nouă",
-  "webview.tabs.view": "Afișează"
+  "webview.tabs.view": "Afișează",
+  "settings.plugins.chooseDirectory": "Alege dosarul",
+  "settings.plugins.clearCacheDescription": "Șterge datele temporare din cache stocate de acest plugin.",
+  "settings.plugins.clearDataDescription": "Elimină toate preferințele salvate, datele private și fișierele cache ale acestui plugin.",
+  "settings.plugins.description": "Gestionează pluginurile integrate și extensiile și configurează setările acestora.",
+  "settings.plugins.disabled": "Dezactivat",
+  "settings.plugins.enabled": "Activat",
+  "settings.plugins.faultedBadge": "Eroare",
+  "settings.plugins.resetField": "Resetează la implicit",
+  "settings.plugins.storageSectionTitle": "Stocare și mentenanță"
 }

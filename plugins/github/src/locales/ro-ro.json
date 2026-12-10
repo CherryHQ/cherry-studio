@@ -351,6 +351,8 @@
   "settings.host.placeholder": "github.com",
   "settings.inject_context.description": "Include starea pull requestului activ, eșecurile CI și firele de revizuire în contextul Agent.",
   "settings.inject_context.label": "Injectează contextul PR pentru Agent",
+  "settings.section.connection": "Conexiune CLI și gazdă",
+  "settings.section.workflow": "Flux Pull Request și Agent",
   "settings.status.account_label": "Cont",
   "settings.status.binary_label": "Executabil",
   "settings.status.connected": "Conectat",

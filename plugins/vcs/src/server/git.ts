@@ -44,11 +44,20 @@ export interface GitExecOptions {
   readonly env?: Readonly<Record<string, string>>
 }
 
+export interface GitEnvironmentStatus {
+  readonly installed: boolean
+  readonly reason?: GitUnavailableReason
+  readonly binaryPath: string | null
+  readonly version: string | null
+}
+
 export interface Git {
   /** Runs `git` non-interactively and returns stdout; throws `GitCommandError` on a non-zero exit. */
   run(args: readonly string[], options: GitExecOptions): Promise<string>
   /** Like `run`, but returns `false` instead of throwing when git exits non-zero. */
   succeeds(args: readonly string[], options: GitExecOptions): Promise<boolean>
+  /** Inspects the resolved git executable and its version without mutating any repository. */
+  getEnvironmentStatus(signal?: AbortSignal): Promise<GitEnvironmentStatus>
 }
 
 type System = ServerPluginContext['system']
@@ -136,7 +145,47 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     }
   }
 
-  return { run, succeeds }
+  async function getEnvironmentStatus(signal?: AbortSignal): Promise<GitEnvironmentStatus> {
+    signal?.throwIfAborted()
+    const override = (await opts?.getExecutableOverride?.())?.trim()
+    let executable: string
+    try {
+      executable = override
+        ? await guardMacOsShim(override, signal)
+        : await (resolved ??= resolveExecutable(signal).catch((error: unknown) => {
+            resolved = null
+            throw error
+          }))
+    } catch (error) {
+      if (signal?.aborted) throw error
+      if (error instanceof GitUnavailableError) {
+        return { installed: false, reason: error.reason, binaryPath: null, version: null }
+      }
+      return { installed: false, reason: 'not_found', binaryPath: override || null, version: null }
+    }
+
+    try {
+      const shellEnv = await system.shellEnv(signal)
+      const { stdout } = await execFileAsync(executable, ['--version'], {
+        env: { ...shellEnv, LC_ALL: 'C' },
+        timeout: 5000,
+        signal,
+        windowsHide: true,
+        encoding: 'utf8'
+      })
+      const match = /git version\s+([^\s]+)/i.exec(stdout)
+      return {
+        installed: true,
+        binaryPath: executable,
+        version: match?.[1] ?? (stdout.trim() || null)
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error
+      return { installed: false, reason: 'not_found', binaryPath: executable, version: null }
+    }
+  }
+
+  return { run, succeeds, getEnvironmentStatus }
 }
 
 async function isMacOsShim(executable: string): Promise<boolean> {

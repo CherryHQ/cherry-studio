@@ -7344,5 +7344,14 @@
   "webview.tabs.empty": "이 대화에서 웹 페이지를 여세요",
   "webview.tabs.label": "브라우저 탭",
   "webview.tabs.new": "새 탭",
-  "webview.tabs.view": "보기"
+  "webview.tabs.view": "보기",
+  "settings.plugins.chooseDirectory": "폴더 선택",
+  "settings.plugins.clearCacheDescription": "이 플러그인이 저장한 임시 캐시 데이터를 지웁니다.",
+  "settings.plugins.clearDataDescription": "이 플러그인의 저장된 설정, 비공개 데이터 및 캐시 파일을 모두 제거합니다.",
+  "settings.plugins.description": "내장 및 확장 플러그인의 활성화 상태와 세부 설정을 관리합니다.",
+  "settings.plugins.disabled": "비활성화됨",
+  "settings.plugins.enabled": "활성화됨",
+  "settings.plugins.faultedBadge": "오류",
+  "settings.plugins.resetField": "기본값으로 재설정",
+  "settings.plugins.storageSectionTitle": "저장소 및 유지 관리"
 }

@@ -7448,5 +7448,14 @@
   "webview.tabs.empty": "Откройте веб-страницу в этом разговоре",
   "webview.tabs.label": "Вкладки браузера",
   "webview.tabs.new": "Новая вкладка",
-  "webview.tabs.view": "Показать"
+  "webview.tabs.view": "Показать",
+  "settings.plugins.chooseDirectory": "Выбрать папку",
+  "settings.plugins.clearCacheDescription": "Очистить временные данные кэша, сохранённые этим плагином.",
+  "settings.plugins.clearDataDescription": "Удалить все сохранённые настройки, приватные данные и файлы кэша этого плагина.",
+  "settings.plugins.description": "Управляйте встроенными и дополнительными плагинами и их параметрами.",
+  "settings.plugins.disabled": "Отключён",
+  "settings.plugins.enabled": "Включён",
+  "settings.plugins.faultedBadge": "Сбой",
+  "settings.plugins.resetField": "Сбросить по умолчанию",
+  "settings.plugins.storageSectionTitle": "Хранилище и обслуживание"
 }

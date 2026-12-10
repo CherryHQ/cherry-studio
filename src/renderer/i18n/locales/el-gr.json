@@ -7344,5 +7344,14 @@
   "webview.tabs.empty": "Ανοίξτε μια ιστοσελίδα σε αυτή τη συνομιλία",
   "webview.tabs.label": "Καρτέλες προγράμματος περιήγησης",
   "webview.tabs.new": "Νέα καρτέλα",
-  "webview.tabs.view": "Προβολή"
+  "webview.tabs.view": "Προβολή",
+  "settings.plugins.chooseDirectory": "Επιλογή φακέλου",
+  "settings.plugins.clearCacheDescription": "Εκκαθάριση προσωρινών δεδομένων cache που αποθηκεύονται από αυτό το πρόσθετο.",
+  "settings.plugins.clearDataDescription": "Αφαίρεση όλων των αποθηκευμένων προτιμήσεων, ιδιωτικών δεδομένων και αρχείων cache για αυτό το πρόσθετο.",
+  "settings.plugins.description": "Διαχειριστείτε τα ενσωματωμένα και επεκτάσιμα πρόσθετα και διαμορφώστε τις ρυθμίσεις τους.",
+  "settings.plugins.disabled": "Ανενεργό",
+  "settings.plugins.enabled": "Ενεργό",
+  "settings.plugins.faultedBadge": "Σφάλμα",
+  "settings.plugins.resetField": "Επαναφορά προεπιλογής",
+  "settings.plugins.storageSectionTitle": "Αποθήκευση και συντήρηση"
 }

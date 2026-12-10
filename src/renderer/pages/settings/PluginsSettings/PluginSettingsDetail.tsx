@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowLeft, ChevronRight, ExternalLink, Trash2 } from 'lucide-react'
+import { AlertCircle, ArrowLeft, ChevronRight, ExternalLink, FolderOpen, RotateCcw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -17,12 +17,17 @@ import {
   ConfirmDialog,
   EmptyState,
   Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Switch
+  Switch,
+  Tooltip
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
@@ -48,8 +53,30 @@ import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const INITIAL_VISIBLE_SKILLS = 6
+
+interface SchemaSection {
+  readonly sectionKey: string
+  readonly fields: readonly SettingsFieldSchema[]
+}
+
+function groupSchemaFields(schema: readonly SettingsFieldSchema[]): readonly SchemaSection[] {
+  const sections: { sectionKey: string; fields: SettingsFieldSchema[] }[] = []
+  const byKey = new Map<string, { sectionKey: string; fields: SettingsFieldSchema[] }>()
+  for (const field of schema) {
+    const key = field.sectionKey ?? ''
+    let section = byKey.get(key)
+    if (!section) {
+      section = { sectionKey: key, fields: [] }
+      byKey.set(key, section)
+      sections.push(section)
+    }
+    section.fields.push(field)
+  }
+  return sections
+}
 
 interface PluginSchemaFieldRowProps {
   readonly pluginId: string
@@ -59,6 +86,7 @@ interface PluginSchemaFieldRowProps {
 }
 
 function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchemaFieldRowProps) {
+  const { t: tApp } = useTranslation()
   const { t } = usePluginNamespaceTranslation(pluginId)
   const resolvedValue = value !== undefined ? value : field.defaultValue
   const [draft, setDraft] = useState<string>(() =>
@@ -117,6 +145,49 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
     }, 250)
   }
 
+  const handleReset = () => {
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current)
+      pendingTimerRef.current = null
+    }
+    if (field.type === 'number') {
+      setDraft(typeof field.defaultValue === 'number' ? String(field.defaultValue) : '')
+    } else if (field.type === 'string') {
+      setDraft(typeof field.defaultValue === 'string' ? field.defaultValue : '')
+    }
+    latestOnChangeRef.current(field.defaultValue)
+  }
+
+  const handlePickDirectory = async () => {
+    try {
+      const parsedPath = AbsoluteFilePathSchema.safeParse(draft.trim())
+      const selected = await ipcApi.request(
+        'file.select_folder',
+        parsedPath.success ? { defaultPath: parsedPath.data } : {}
+      )
+      if (selected) {
+        if (pendingTimerRef.current !== null) {
+          window.clearTimeout(pendingTimerRef.current)
+          pendingTimerRef.current = null
+        }
+        setDraft(selected)
+        if (selected !== resolvedValue) latestOnChangeRef.current(selected)
+      }
+    } catch {
+      // Ignore native folder dialog errors or cancellations.
+    }
+  }
+
+  const isDefault =
+    field.type === 'number'
+      ? Number(resolvedValue) === Number(field.defaultValue)
+      : field.type === 'string'
+        ? (typeof resolvedValue === 'string' ? resolvedValue : '') ===
+          (typeof field.defaultValue === 'string' ? field.defaultValue : '')
+        : resolvedValue === field.defaultValue
+  const canReset = field.type !== 'boolean' && !isDefault
+  const isMono = field.inputKind === 'code' || field.inputKind === 'path'
+
   return (
     <SettingRow>
       <div className="min-w-0 flex-1">
@@ -125,13 +196,46 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
           <p className="mt-0.5 text-xs leading-4 text-muted-foreground">{t(field.descriptionKey)}</p>
         )}
       </div>
-      <div className="shrink-0">
+      <div className="flex shrink-0 items-center justify-end gap-1.5">
+        {canReset && (
+          <Tooltip content={tApp('settings.plugins.resetField')} asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-7 text-muted-foreground hover:text-foreground"
+              aria-label={tApp('settings.plugins.resetField')}
+              onClick={handleReset}>
+              <RotateCcw className="size-3.5" />
+            </Button>
+          </Tooltip>
+        )}
         {field.type === 'boolean' && (
           <Switch size="sm" checked={Boolean(resolvedValue)} onCheckedChange={(checked) => onChange(checked)} />
         )}
-        {field.type === 'string' && (
+        {field.type === 'string' && field.inputKind === 'directory' && (
+          <InputGroup className={cn('h-8 bg-transparent dark:bg-input/30', settingsControlClasses.field)}>
+            <InputGroupInput
+              className="font-mono text-xs"
+              placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
+              value={draft}
+              onChange={(event) => scheduleCommitText(event.target.value)}
+              onBlur={() => commitText(draft)}
+            />
+            <InputGroupAddon align="inline-end">
+              <Tooltip content={tApp('settings.plugins.chooseDirectory')} asChild>
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label={tApp('settings.plugins.chooseDirectory')}
+                  onClick={() => void handlePickDirectory()}>
+                  <FolderOpen className="size-3.5" />
+                </InputGroupButton>
+              </Tooltip>
+            </InputGroupAddon>
+          </InputGroup>
+        )}
+        {field.type === 'string' && field.inputKind !== 'directory' && (
           <Input
-            className={cn('h-8 text-sm', settingsControlClasses.field)}
+            className={cn('h-8', settingsControlClasses.field, isMono ? 'font-mono text-xs' : 'text-sm')}
             placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
             value={draft}
             onChange={(event) => scheduleCommitText(event.target.value)}
@@ -186,6 +290,7 @@ export function PluginSettingsDetail({
   readonly registry?: UiPluginRegistry
 }) {
   const { t } = useTranslation()
+  const { t: tPlugin } = usePluginNamespaceTranslation(pluginId)
   const navigate = useNavigate()
   const snapshot = useUiPluginRegistrySnapshot(registry)
   void snapshot.version
@@ -199,6 +304,7 @@ export function PluginSettingsDetail({
   const [confirmUninstallOpen, setConfirmUninstallOpen] = useState(false)
   const [showAllSkills, setShowAllSkills] = useState(false)
   const [settingsValues, setSettingsValues] = useState<Record<string, unknown>>({})
+  const [settingsRevision, setSettingsRevision] = useState(0)
 
   const entry = registry.getSettingsPage(pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
@@ -219,9 +325,10 @@ export function PluginSettingsDetail({
       )
     : undefined
   const CustomComponent = entry?.contribution.component
+  const componentPlacement = entry?.contribution.componentPlacement ?? 'bottom'
+  const schemaSections = entry?.contribution.schema ? groupSchemaFields(entry.contribution.schema) : []
   const hasContent = Boolean(entry || catalogItem)
   const notFound = !loading && !hasContent
-  const hasSchema = Boolean(entry?.contribution.schema && entry.contribution.schema.length > 0)
 
   const reloadCatalogItem = useCallback(async () => {
     try {
@@ -248,6 +355,7 @@ export function PluginSettingsDetail({
     setLoading(true)
     setCatalogItem(null)
     setSettingsValues({})
+    setSettingsRevision(0)
     setShowAllSkills(false)
     void ipcApi
       .request('plugin.settings.get', { pluginId })
@@ -276,6 +384,7 @@ export function PluginSettingsDetail({
   useIpcOn('plugin.storage_cleared', ({ pluginId: clearedPluginId, scope }) => {
     if (clearedPluginId === pluginId && scope === 'data') {
       clearPluginUiPersistCache(pluginId)
+      setSettingsRevision((rev) => rev + 1)
       void reloadSettings()
     }
   })
@@ -311,6 +420,7 @@ export function PluginSettingsDetail({
       })
       try {
         await ipcApi.request('plugin.settings.set', { pluginId, key, value: nextValue })
+        setSettingsRevision((rev) => rev + 1)
       } catch {
         setSettingsValues((prev) => {
           const restored = { ...prev }
@@ -336,7 +446,7 @@ export function PluginSettingsDetail({
     setToggling(true)
     try {
       const updated = await ipcApi.request('plugin.set_enabled', { pluginId, enabled: nextEnabled })
-      setCatalogItem((prev) => (prev ? { ...prev, ...updated } : prev))
+      if (updated) setCatalogItem((prev) => (prev ? { ...prev, ...updated } : prev))
       if (nextEnabled) registry.enablePlugin(pluginId)
       else registry.disablePlugin(pluginId)
     } catch {
@@ -365,6 +475,7 @@ export function PluginSettingsDetail({
       await ipcApi.request('plugin.clear_data', { pluginId })
       clearPluginUiPersistCache(pluginId)
       await reloadSettings()
+      setSettingsRevision((rev) => rev + 1)
       setConfirmClearDataOpen(false)
       toast.success({ title: t('settings.plugins.clearDataSuccess', { name: title }) })
     } catch {
@@ -398,6 +509,15 @@ export function PluginSettingsDetail({
   const isBusy = clearingCache || clearingData || uninstalling
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
+  const customCard = CustomComponent ? (
+    <div className="mt-8 px-4 first:mt-6">
+      <ErrorBoundary>
+        <PluginScopeProvider pluginId={pluginId}>
+          <CustomComponent pluginId={pluginId} enabled={isEnabled} settingsRevision={settingsRevision} />
+        </PluginScopeProvider>
+      </ErrorBoundary>
+    </div>
+  ) : null
 
   const infoRows: Array<{ readonly label: string; readonly value?: string; readonly href?: string }> = []
   if (isExternalPackage && catalogItem && display) {
@@ -519,6 +639,15 @@ export function PluginSettingsDetail({
         <EmptyState compact title={t('settings.plugins.notFound')} className="py-16" />
       ) : (
         <div>
+          {catalogItem?.runtimeState === 'faulted' && catalogItem.lastError && (
+            <div className="mt-6 flex items-start gap-2.5 px-4 text-xs text-error">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <div className="min-w-0 break-all">{catalogItem.lastError}</div>
+            </div>
+          )}
+
+          {componentPlacement === 'top' && customCard}
+
           {display?.starterPrompts && display.starterPrompts.length > 0 && (
             <SettingGroup variant="plain" className="mt-6 border-t-0 px-4 pt-0">
               <SettingTitle>{t('settings.plugins.starterPrompts')}</SettingTitle>
@@ -680,9 +809,14 @@ export function PluginSettingsDetail({
             </SettingGroup>
           )}
 
-          {hasSchema && entry?.contribution.schema && (
-            <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
-              {entry.contribution.schema.map((field) => (
+          {schemaSections.map((section) => (
+            <SettingGroup
+              key={section.sectionKey || '__default'}
+              variant="plain"
+              className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
+              {section.sectionKey && <SettingTitle>{tPlugin(section.sectionKey)}</SettingTitle>}
+              <SettingDivider className={settingsFlatDividerClassName} />
+              {section.fields.map((field) => (
                 <div key={field.key}>
                   <PluginSchemaFieldRow
                     pluginId={pluginId}
@@ -694,17 +828,9 @@ export function PluginSettingsDetail({
                 </div>
               ))}
             </SettingGroup>
-          )}
+          ))}
 
-          {CustomComponent && (
-            <div className="mt-8 px-4 first:mt-6">
-              <ErrorBoundary>
-                <PluginScopeProvider pluginId={pluginId}>
-                  <CustomComponent pluginId={pluginId} />
-                </PluginScopeProvider>
-              </ErrorBoundary>
-            </div>
-          )}
+          {componentPlacement === 'bottom' && customCard}
         </div>
       )}
 

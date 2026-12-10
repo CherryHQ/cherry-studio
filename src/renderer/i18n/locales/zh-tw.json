@@ -7344,5 +7344,14 @@
   "webview.tabs.empty": "在目前對話中開啟網頁",
   "webview.tabs.label": "瀏覽器分頁",
   "webview.tabs.new": "新增分頁",
-  "webview.tabs.view": "檢視"
+  "webview.tabs.view": "檢視",
+  "settings.plugins.chooseDirectory": "選擇目錄",
+  "settings.plugins.clearCacheDescription": "清除此插件儲存的暫存快取資料。",
+  "settings.plugins.clearDataDescription": "移除此插件所有已儲存的偏好設定、私有資料與快取檔案。",
+  "settings.plugins.description": "管理內建與擴充插件，切換啟用狀態並調整設定。",
+  "settings.plugins.disabled": "已停用",
+  "settings.plugins.enabled": "已啟用",
+  "settings.plugins.faultedBadge": "異常",
+  "settings.plugins.resetField": "重設為預設值",
+  "settings.plugins.storageSectionTitle": "儲存與維護"
 }

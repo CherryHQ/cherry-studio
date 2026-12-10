@@ -7344,5 +7344,14 @@
   "webview.tabs.empty": "Open a web page in this conversation",
   "webview.tabs.label": "Browser tabs",
   "webview.tabs.new": "New tab",
-  "webview.tabs.view": "View"
+  "webview.tabs.view": "View",
+  "settings.plugins.chooseDirectory": "Choose folder",
+  "settings.plugins.clearCacheDescription": "Clear temporary cached data stored by this plugin.",
+  "settings.plugins.clearDataDescription": "Remove all saved preferences, private data, and cached files for this plugin.",
+  "settings.plugins.description": "Manage built-in and extension plugins and configure their settings.",
+  "settings.plugins.disabled": "Disabled",
+  "settings.plugins.enabled": "Enabled",
+  "settings.plugins.faultedBadge": "Faulted",
+  "settings.plugins.resetField": "Reset to default",
+  "settings.plugins.storageSectionTitle": "Storage & Maintenance"
 }

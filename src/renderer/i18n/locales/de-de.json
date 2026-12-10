@@ -7344,5 +7344,14 @@
   "webview.tabs.empty": "Eine Webseite in dieser Unterhaltung öffnen",
   "webview.tabs.label": "Browser-Tabs",
   "webview.tabs.new": "Neuer Tab",
-  "webview.tabs.view": "Anzeigen"
+  "webview.tabs.view": "Anzeigen",
+  "settings.plugins.chooseDirectory": "Ordner auswählen",
+  "settings.plugins.clearCacheDescription": "Von diesem Plugin gespeicherte temporäre Cache-Daten löschen.",
+  "settings.plugins.clearDataDescription": "Alle gespeicherten Einstellungen, privaten Daten und Cache-Dateien dieses Plugins entfernen.",
+  "settings.plugins.description": "Integrierte und erweiterte Plugins sowie deren Einstellungen verwalten.",
+  "settings.plugins.disabled": "Deaktiviert",
+  "settings.plugins.enabled": "Aktiviert",
+  "settings.plugins.faultedBadge": "Fehlerhaft",
+  "settings.plugins.resetField": "Auf Standard zurücksetzen",
+  "settings.plugins.storageSectionTitle": "Speicher & Wartung"
 }

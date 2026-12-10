@@ -351,6 +351,8 @@
   "settings.host.placeholder": "github.com",
   "settings.inject_context.description": "Đưa trạng thái pull request hiện tại, lỗi CI và luồng đánh giá vào ngữ cảnh của Agent.",
   "settings.inject_context.label": "Đưa ngữ cảnh PR vào Agent",
+  "settings.section.connection": "Kết nối CLI & Máy chủ",
+  "settings.section.workflow": "Quy trình Pull Request & Agent",
   "settings.status.account_label": "Tài khoản",
   "settings.status.binary_label": "Tệp thực thi",
   "settings.status.connected": "Đã kết nối",
