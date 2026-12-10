@@ -130,8 +130,7 @@ describe('Pi Durable subagent system prompt isolation', () => {
     vi.mocked(application.getPath).mockImplementation((key, file) => {
       if (key === 'feature.agents.builtin') return join(process.cwd(), 'resources/builtin-agents', file ?? '')
       const dir = join(directory, key)
-      if (key !== 'external.pi.settings_file' && key !== 'feature.agents.pi.sessions')
-        mkdirSync(dir, { recursive: true })
+      if (key !== 'feature.agents.pi.sessions') mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
 

@@ -568,7 +568,7 @@ export class CherryCloudService extends BaseService {
         this.clearPendingAuthorization(pending)
         return null
       }
-      this.failAuthorization(pending, error)
+      this.failAuthorization(pending, cloudSignInError(error))
       return null
     }
     try {
