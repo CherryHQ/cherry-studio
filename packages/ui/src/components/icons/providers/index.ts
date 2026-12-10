@@ -4,7 +4,7 @@
  * Do not edit manually
  *
  * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Total icons: 177
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -133,6 +133,7 @@ export { PerplexityIcon as Perplexity } from './perplexity'
 export { Ph8Icon as Ph8 } from './ph8'
 export { PoeIcon as Poe } from './poe'
 export { PpioIcon as Ppio } from './ppio'
+export { ProxystacksIcon as Proxystacks } from './proxystacks/proxystacks'
 export { PulseIcon as Pulse } from './pulse'
 export { QiniuIcon as Qiniu } from './qiniu'
 export { QueritIcon as Querit } from './querit'
