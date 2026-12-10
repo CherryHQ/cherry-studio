@@ -115,8 +115,8 @@ const api = {
       ipcRenderer.invoke(IpcChannel.File_ListDirectory, dirPath, options),
     listDirectoryEntries: (dirPath: string, options?: DirectoryListOptions): Promise<DirectoryEntry[]> =>
       ipcRenderer.invoke(IpcChannel.File_ListDirectoryEntries, dirPath, options),
-    checkFileName: (dirPath: string, fileName: string, isFile: boolean) =>
-      ipcRenderer.invoke(IpcChannel.File_CheckFileName, dirPath, fileName, isFile),
+    checkFileName: (dirPath: string, fileName: string, isFile: boolean, currentPath?: string) =>
+      ipcRenderer.invoke(IpcChannel.File_CheckFileName, dirPath, fileName, isFile, currentPath),
     validateNotesDirectory: (dirPath: string) => ipcRenderer.invoke(IpcChannel.File_ValidateNotesDirectory, dirPath),
     // Legacy file-watcher bindings (`startFileWatcher` / `stopFileWatcher`
     // / `pauseFileWatcher` / `resumeFileWatcher` / `onFileChange`) and

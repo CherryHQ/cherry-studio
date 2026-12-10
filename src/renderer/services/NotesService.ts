@@ -224,7 +224,7 @@ export class HiddenNoteNameError extends Error {}
 export async function renameNode(node: NotesTreeNode, newName: string): Promise<{ path: string; name: string }> {
   const isFile = node.type === 'file'
   const parentDir = normalizePath(getFileDirectory(node.externalPath))
-  const { safeName, exists } = await window.api.file.checkFileName(parentDir, newName, isFile)
+  const { safeName, exists } = await window.api.file.checkFileName(parentDir, newName, isFile, node.externalPath)
 
   if (safeName.startsWith('.')) {
     throw new HiddenNoteNameError(`Notes hides names starting with a dot: ${safeName}`)

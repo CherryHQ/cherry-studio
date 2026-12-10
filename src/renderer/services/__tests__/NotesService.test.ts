@@ -34,6 +34,51 @@ let resolveNotesPath: (parentPath: string) => Promise<ResolvedNotesPath>
 describe('renameNode', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  function stubRename(type: 'file' | 'folder', safeName: string, exists: boolean) {
+    const externalPath = type === 'file' ? '/notes/zeta.md' : '/notes/zeta'
+    const node = {
+      type,
+      externalPath,
+      id: externalPath,
+      name: 'zeta',
+      treePath: '/zeta',
+      createdAt: '',
+      updatedAt: ''
+    }
+    const file = {
+      checkFileName: vi.fn().mockResolvedValue({ safeName, exists }),
+      rename: vi.fn(),
+      renameDir: vi.fn()
+    }
+    vi.stubGlobal('api', { file })
+    return { node, file }
+  }
+
+  it.each(['file', 'folder'] as const)('forwards the source path when renaming a %s', async (type) => {
+    const { renameNode } = await import('../NotesService')
+    const { node, file } = stubRename(type, 'Zeta', false)
+    const isFile = type === 'file'
+    const write = isFile ? file.rename : file.renameDir
+    const unusedWrite = isFile ? file.renameDir : file.rename
+
+    await expect(renameNode(node, 'Zeta')).resolves.toEqual({
+      path: isFile ? '/notes/Zeta.md' : '/notes/Zeta',
+      name: 'Zeta'
+    })
+    expect(file.checkFileName).toHaveBeenCalledExactlyOnceWith('/notes', 'Zeta', isFile, node.externalPath)
+    expect(write).toHaveBeenCalledExactlyOnceWith(node.externalPath, 'Zeta')
+    expect(unusedWrite).not.toHaveBeenCalled()
+  })
+
+  it.each(['file', 'folder'] as const)('reports a name collision before renaming a %s', async (type) => {
+    const { renameNode } = await import('../NotesService')
+    const { node, file } = stubRename(type, 'Zeta1', true)
+
+    await expect(renameNode(node, 'Zeta')).rejects.toThrow(new Error('Target name already exists: Zeta1'))
+    expect(file.rename).not.toHaveBeenCalled()
+    expect(file.renameDir).not.toHaveBeenCalled()
+  })
+
   it.each(['file', 'folder'] as const)(
     'keeps a %s at its current path when the new name would hide it',
     async (type) => {

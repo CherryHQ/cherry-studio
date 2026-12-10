@@ -365,6 +365,195 @@ describe('FileStorage', () => {
       await expect(fileStorage.binaryImage(event, `${uniqueId()}.png`)).rejects.toMatchObject({ code: 'ENOENT' })
     })
   })
+
+  describe('rename targets', () => {
+    const entryTypes = [
+      { kind: 'file', suffix: '.md', child: '', isFile: true, rename: fileStorage.renameFile },
+      { kind: 'directory', suffix: '', child: 'child.md', isFile: false, rename: fileStorage.renameDir }
+    ]
+    let tmpDir: string
+
+    beforeEach(() => {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'filestorage-rename-'))
+    })
+
+    afterEach(() => {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    })
+
+    function createEntry(name: string, child: string, content: string) {
+      const entryPath = path.join(tmpDir, name)
+      if (child) fs.mkdirSync(entryPath)
+      fs.writeFileSync(path.join(entryPath, child), content, { flag: 'wx' })
+      return entryPath
+    }
+
+    async function withCaseAlias(source: string, target: string, run: () => Promise<void>) {
+      const { existsSync, lstatSync } = fs
+      const exists = vi
+        .spyOn(fs, 'existsSync')
+        .mockImplementation((file) => existsSync(file === target ? source : file))
+      const lstat = vi
+        .spyOn(fs, 'lstatSync')
+        .mockImplementation((file, options) => lstatSync(file === target ? source : file, options))
+      try {
+        await run()
+      } finally {
+        exists.mockRestore()
+        lstat.mockRestore()
+      }
+    }
+
+    it.each(entryTypes)('allows case-only preflight for a $kind without adding a suffix', async (entry) => {
+      const source = createEntry(`zeta${entry.suffix}`, entry.child, 'original')
+      const target = path.join(tmpDir, `Zeta${entry.suffix}`)
+      await withCaseAlias(source, target, async () => {
+        await expect(fileStorage.fileNameGuard(event, tmpDir, 'Zeta', entry.isFile)).resolves.toEqual({
+          safeName: 'Zeta1',
+          exists: true
+        })
+        await expect(fileStorage.fileNameGuard(event, tmpDir, 'Zeta', entry.isFile, source)).resolves.toEqual({
+          safeName: 'Zeta',
+          exists: false
+        })
+      })
+    })
+
+    it.each(entryTypes)('applies case-only rename to a $kind on disk', async (entry) => {
+      const source = createEntry(`zeta${entry.suffix}`, entry.child, 'original')
+      const targetName = `Zeta${entry.suffix}`
+      const target = path.join(tmpDir, targetName)
+      await withCaseAlias(source, target, () => entry.rename(event, source, 'Zeta'))
+
+      expect(fs.readdirSync(tmpDir)).toEqual([targetName])
+      expect(fs.readFileSync(path.join(target, entry.child), 'utf8')).toBe('original')
+    })
+
+    it.each(entryTypes)('renames a $kind using the native filesystem', async (entry) => {
+      const source = createEntry(`zeta${entry.suffix}`, entry.child, 'original')
+      const targetName = `Zeta${entry.suffix}`
+      await expect(fileStorage.fileNameGuard(event, tmpDir, 'Zeta', entry.isFile, source)).resolves.toEqual({
+        safeName: 'Zeta',
+        exists: false
+      })
+      await entry.rename(event, source, 'Zeta')
+
+      expect(fs.readdirSync(tmpDir)).toEqual([targetName])
+      expect(fs.readFileSync(path.join(tmpDir, targetName, entry.child), 'utf8')).toBe('original')
+    })
+
+    it.each(entryTypes)('keeps both entries when a rename target is occupied ($kind)', async (entry) => {
+      const source = createEntry(`zeta${entry.suffix}`, entry.child, 'original')
+      const name = fs.existsSync(path.join(tmpDir, `Zeta${entry.suffix}`)) ? 'other' : 'Zeta'
+      const target = createEntry(`${name}${entry.suffix}`, entry.child, 'existing target')
+
+      await expect(fileStorage.fileNameGuard(event, tmpDir, name, entry.isFile, source)).resolves.toEqual({
+        safeName: `${name}1`,
+        exists: true
+      })
+      await expect(entry.rename(event, source, name)).rejects.toThrow(
+        new Error(`Target ${entry.kind} already exists: ${target}`)
+      )
+      expect(fs.readFileSync(path.join(source, entry.child), 'utf8')).toBe('original')
+      expect(fs.readFileSync(path.join(target, entry.child), 'utf8')).toBe('existing target')
+    })
+
+    it('rejects a name sanitized back to the source path', async () => {
+      const source = createEntry('zeta.md', '', 'original')
+      await expect(fileStorage.fileNameGuard(event, tmpDir, 'zeta.', true, source)).resolves.toEqual({
+        safeName: 'zeta1',
+        exists: true
+      })
+      await expect(fileStorage.renameFile(event, source, 'zeta')).rejects.toThrow(
+        new Error(`Target file already exists: ${source}`)
+      )
+      expect(fs.readFileSync(source, 'utf8')).toBe('original')
+    })
+
+    it('preserves an existing hard-link target', async () => {
+      const source = createEntry('zeta.md', '', 'original')
+      const target = path.join(tmpDir, 'other.md')
+      fs.linkSync(source, target)
+
+      await expect(fileStorage.renameFile(event, source, 'other')).rejects.toThrow(
+        new Error(`Target file already exists: ${target}`)
+      )
+      await expect(fileStorage.fileNameGuard(event, tmpDir, 'other', true, source)).resolves.toEqual({
+        safeName: 'other1',
+        exists: true
+      })
+      expect(fs.readdirSync(tmpDir).sort()).toEqual(['other.md', 'zeta.md'])
+      expect(fs.lstatSync(target, { bigint: true }).ino).toBe(fs.lstatSync(source, { bigint: true }).ino)
+    })
+
+    it('rejects a case alias of a multiply linked note but permits a fresh name', async () => {
+      const source = createEntry('zeta.md', '', 'original')
+      const linkDir = path.join(tmpDir, 'links')
+      fs.mkdirSync(linkDir)
+      const otherLink = path.join(linkDir, 'other.md')
+      fs.linkSync(source, otherLink)
+      const target = path.join(tmpDir, 'Zeta.md')
+
+      await withCaseAlias(source, target, async () => {
+        await expect(fileStorage.fileNameGuard(event, tmpDir, 'Zeta', true, source)).resolves.toEqual({
+          safeName: 'Zeta1',
+          exists: true
+        })
+        await expect(fileStorage.renameFile(event, source, 'Zeta')).rejects.toThrow(
+          new Error(`Target file already exists: ${target}`)
+        )
+      })
+      await fileStorage.renameFile(event, source, 'fresh')
+
+      expect(fs.readdirSync(tmpDir).sort()).toEqual(['fresh.md', 'links'])
+      expect(fs.readFileSync(path.join(tmpDir, 'fresh.md'), 'utf8')).toBe('original')
+      expect(fs.readFileSync(otherLink, 'utf8')).toBe('original')
+    })
+
+    it.for([
+      { link: 'zeta.md', safeName: 'other1' },
+      { link: 'missing.md', safeName: 'other' }
+    ])('preserves a symlink target when renaming a note ($link)', async ({ link, safeName }, context) => {
+      const source = createEntry('zeta.md', '', 'original')
+      const target = path.join(tmpDir, 'other.md')
+      try {
+        fs.symlinkSync(link, target, 'file')
+      } catch (error) {
+        if (process.platform === 'win32' && error instanceof Error && 'code' in error && error.code === 'EPERM') {
+          context.skip('Windows denied permission to create a file symlink')
+          return
+        }
+        throw error
+      }
+
+      await expect(fileStorage.fileNameGuard(event, tmpDir, 'other', true, source)).resolves.toEqual({
+        safeName,
+        exists: true
+      })
+      await expect(fileStorage.renameFile(event, source, 'other')).rejects.toThrow(
+        new Error(`Target file already exists: ${target}`)
+      )
+      expect(fs.readlinkSync(target)).toBe(link)
+      expect(fs.readdirSync(tmpDir).sort()).toEqual(['other.md', 'zeta.md'])
+      expect(fs.readFileSync(source, 'utf8')).toBe('original')
+    })
+
+    it('propagates a target lookup error without renaming', async () => {
+      const source = createEntry('zeta.md', '', 'original')
+      const target = path.join(tmpDir, 'Zeta.md')
+      const error = Object.assign(new Error('Target lookup denied'), { code: 'EACCES' })
+      const { lstatSync } = fs
+      vi.spyOn(fs, 'lstatSync').mockImplementation((file, options) => {
+        if (file === target) throw error
+        return lstatSync(file, options)
+      })
+
+      await expect(fileStorage.fileNameGuard(event, tmpDir, 'Zeta', true, source)).rejects.toBe(error)
+      await expect(fileStorage.renameFile(event, source, 'Zeta')).rejects.toBe(error)
+      expect(fs.readdirSync(tmpDir)).toEqual(['zeta.md'])
+      expect(fs.readFileSync(source, 'utf8')).toBe('original')
+    })
+  })
 })
 
 function uniqueId(): string {
