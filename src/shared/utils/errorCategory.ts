@@ -107,7 +107,13 @@ export function isQuotaErrorMessage(message: string): boolean {
 export function isMcpErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
 
-  return (
+  // Tool-schema normalization errors mention MCP tool ids (mcp__server__tool) but are
+  // request-validation failures, not connection failures (#26754).
+  if (msg.includes('cannot be removed safely') || msg.includes('has an invalid maxlength')) {
+    return false
+  }
+
+  if (
     msg.includes('mcp server') ||
     msg.includes('mcp connection') ||
     msg.includes('mcp error') ||
@@ -115,8 +121,26 @@ export function isMcpErrorMessage(message: string): boolean {
     msg.includes('mcp transport') ||
     msg.includes('mcp client') ||
     msg.startsWith('mcp:') ||
-    msg.startsWith('[mcp]') ||
-    msg.includes('mcp_')
+    msg.startsWith('[mcp]')
+  ) {
+    return true
+  }
+
+  // Bare tool ids appear in unrelated errors; require failure semantics.
+  if (!msg.includes('mcp_')) return false
+  return (
+    msg.includes('fail') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('connection') ||
+    msg.includes('transport') ||
+    msg.includes('unavailable') ||
+    msg.includes('disconnected') ||
+    msg.includes('refused') ||
+    msg.includes('reset') ||
+    msg.includes('closed') ||
+    msg.includes('not connected') ||
+    msg.includes('error')
   )
 }
 
