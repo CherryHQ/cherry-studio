@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
@@ -29,6 +30,7 @@ import type { createRetryableWrap } from '../runtime/aiSdk/retry/createRetryable
 import type { readRetryPolicy } from '../runtime/aiSdk/retry/retryPolicy'
 import type { AiStreamRequest } from '../types/requests'
 import type * as CustomFetchModule from '../utils/customFetch'
+import { normalizeImageEditInputs } from '../utils/normalizeImageEditInputs'
 import { makeModel } from './fixtures/model'
 import { makeProvider } from './fixtures/provider'
 
@@ -1289,6 +1291,51 @@ describe('AiService', () => {
       )
     }
 
+    function setupRecordedGoogleRequest() {
+      const fetch = vi.fn<FetchFunction>(async (input, init) => {
+        expect(typeof init?.body).toBe('string')
+        const body = init?.body as string
+        recordedBytes.push(Buffer.byteLength(body, 'utf8'))
+        requests.push({ url: String(input), method: init?.method, body: JSON.parse(body) })
+        return Response.json({
+          candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }] } }]
+        })
+      })
+      const recordedBytes: number[] = []
+      const modelId = 'gemini-nano-banana-3'
+      const { generate, resolveTransport } = setupImageModel(modelId)
+      resolveTransport.mockImplementation(async () => ({
+        sdkConfig: { providerId: 'google', providerOptionsKey: 'google', providerSettings: { fetch }, modelId }
+      }))
+      mockGenerateImage.mockImplementation(
+        (
+          _provider,
+          settings: { fetch: FetchFunction },
+          options: Omit<Parameters<typeof generateImage>[0], 'model'> & { model: string }
+        ) =>
+          generateImage({
+            ...options,
+            model: createGoogleGenerativeAI({ apiKey: 'test-key', fetch: settings.fetch }).image(options.model)
+          })
+      )
+      return { generate, fetch, recordedBytes }
+    }
+
+    function noisyImage(width: number, channels: 3 | 4) {
+      const pixels = Buffer.alloc(width * width * channels)
+      let state = 54321
+      for (let offset = 0; offset < pixels.length; offset += channels) {
+        state ^= state << 13
+        state ^= state >>> 17
+        state ^= state << 5
+        pixels[offset] = state & 255
+        pixels[offset + 1] = (state >>> 8) & 255
+        pixels[offset + 2] = (state >>> 16) & 255
+        if (channels === 4) pixels[offset + 3] = 224
+      }
+      return sharp(pixels, { raw: { width, height: width, channels } })
+    }
+
     function setupImageModel(modelId: string, providerId = 'google', providerOptionsKey = providerId) {
       const uniqueModelId = createUniqueModelId(providerId, modelId)
       mockModelGetByKey.mockReturnValue(makeModel({ id: uniqueModelId, providerId, apiModelId: modelId }))
@@ -1429,6 +1476,78 @@ describe('AiService', () => {
       ]).toContainEqual([...outputPixels.subarray(editable * 3, editable * 3 + 3)])
     })
 
+    it('sends the 2800×2800 masked WebP edit within the Google inline request cap', async ({ annotate }) => {
+      const base = (await noisyImage(2800, 4).webp({ quality: 95 }).toBuffer()).toString('base64')
+      const mask = (
+        await sharp(Buffer.alloc(2800 * 2800, 255).fill(0, 0, 2800 * 1400), {
+          raw: { width: 2800, height: 2800, channels: 1 }
+        })
+          .png()
+          .toBuffer()
+      ).toString('base64')
+      const { generate, recordedBytes } = setupRecordedGoogleRequest()
+
+      const result = await generate({
+        inputImages: [`data:image/webp;base64,${base}`, dataUrl],
+        mask: `data:image/png;base64,${mask}`
+      })
+
+      expect(result.files).toEqual([fileEntry])
+      expect(requests).toHaveLength(1)
+      expect(requests[0]).toMatchObject({ method: 'POST', url: expect.stringMatching(/:generateContent(?:$|\?)/) })
+      await annotate(`Google POST body: ${recordedBytes[0]} UTF-8 bytes`)
+      expect(recordedBytes[0]).toBeLessThanOrEqual(20_000_000)
+      const parts: ImagePart[] = requests[0].body.contents[0].parts
+      const basePart = parts.find((part) => part.imageMetadata?.referenceType === 'BASE_IMAGE')
+      expect(basePart?.inlineData?.mimeType).toBe('image/jpeg')
+      expect(await sharp(Buffer.from(basePart?.inlineData?.data ?? '', 'base64')).metadata()).toMatchObject({
+        format: 'jpeg',
+        width: 2800,
+        height: 2800,
+        channels: 3,
+        hasAlpha: false
+      })
+      expect(parts.find((part) => part.inlineData && !part.imageMetadata)?.inlineData?.data).toBe(pngBase64)
+      expect(parts.find((part) => part.imageMetadata?.referenceType === 'MASK')?.inlineData?.data).toBe(mask)
+    }, 30_000)
+
+    it('counts HDR and PNG references together with the escaped multibyte prompt', async () => {
+      const base = (await noisyImage(2000, 3).png().toBuffer()).toString('base64')
+      const reference = (await noisyImage(950, 3).png().toBuffer()).toString('base64')
+      const hdr = `data:image/jpeg;base64,${readFileSync(new URL('../utils/__tests__/fixtures/hdr.jpg', import.meta.url)).toString('base64')}`
+      const [normalizedHdr] = await normalizeImageEditInputs([hdr])
+      const prompt = '蒙版"\\\n'.repeat(40_000)
+      const { generate, recordedBytes } = setupRecordedGoogleRequest()
+      const inputImages = [`data:image/png;base64,${base}`, `data:image/png;base64,${reference}`, hdr]
+      expect(Buffer.byteLength(base, 'utf8')).toBeLessThan(20_000_000)
+
+      await generate({ ...maskedEdit, inputImages })
+      expect(recordedBytes[0]).toBeLessThanOrEqual(20_000_000)
+      const parts: ImagePart[] = requests[0].body.contents[0].parts
+      expect(parts.find((part) => part.imageMetadata?.referenceType === 'BASE_IMAGE')?.inlineData?.data).toBe(base)
+      await generate({ ...maskedEdit, inputImages, prompt })
+      expect(recordedBytes[1]).toBeLessThanOrEqual(20_000_000)
+      expect(requests[1].body.contents[0].parts).toContainEqual({ text: prompt })
+      const promptParts: ImagePart[] = requests[1].body.contents[0].parts
+      expect(promptParts.find((part) => part.imageMetadata?.referenceType === 'BASE_IMAGE')?.inlineData?.mimeType).toBe(
+        'image/jpeg'
+      )
+      expect(
+        promptParts.filter((part) => part.inlineData && !part.imageMetadata).map((part) => part.inlineData?.data)
+      ).toEqual([reference, normalizedHdr.split(',')[1]])
+      expect(promptParts.find((part) => part.imageMetadata?.referenceType === 'MASK')?.inlineData?.data).toBe(pngBase64)
+    }, 30_000)
+
+    it('rejects locally when sibling image bytes leave no room for the base image', async () => {
+      const reference = (await noisyImage(2300, 3).png().toBuffer()).toString('base64')
+      const { generate, fetch } = setupRecordedGoogleRequest()
+
+      await expect(
+        generate({ ...maskedEdit, inputImages: [dataUrl, `data:image/png;base64,${reference}`] })
+      ).rejects.toThrow(t('paintings.generate_failed'))
+      expect(fetch).not.toHaveBeenCalled()
+    }, 30_000)
+
     it('preserves the transparent NB3 input when no mask is supplied', async () => {
       const base = (await transparentPng(32, 32)).toString('base64')
       useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
@@ -1557,7 +1676,7 @@ describe('AiService', () => {
 
       expect(mockGenerateImage).toHaveBeenCalledExactlyOnceWith(
         providerId,
-        {},
+        { fetch: expect.any(Function) },
         expect.objectContaining({ prompt: { text: 'a banana', images: [dataUrl], mask: dataUrl } })
       )
     })
