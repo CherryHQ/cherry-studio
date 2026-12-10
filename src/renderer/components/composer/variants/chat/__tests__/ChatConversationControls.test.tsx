@@ -7,7 +7,12 @@ vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', () => ({
   CherryCloudModelSelector: ({ trigger }: { trigger: React.ReactNode }) => trigger
 }))
 
-const renderControls = (props: { assistantEmoji?: string; assistantAvatarSrc?: string; onAvatarClick?: () => void }) =>
+const renderControls = (props: {
+  assistantEmoji?: string
+  assistantAvatarSrc?: string
+  onAvatarClick?: () => void
+  showModelControl?: boolean
+}) =>
   render(
     <ChatConversationControls
       assistantId="assistant-1"
@@ -58,5 +63,12 @@ describe('ChatConversationControls', () => {
     const trigger = screen.getByRole('button', { name: /Translator/ })
     expect(trigger.querySelector('img')).toBeNull()
     expect(trigger).toHaveTextContent('📧')
+  })
+
+  it('omits the model trigger when showModelControl is false', () => {
+    renderControls({ showModelControl: false })
+
+    expect(screen.getByRole('button', { name: /Translator/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Select model' })).not.toBeInTheDocument()
   })
 })

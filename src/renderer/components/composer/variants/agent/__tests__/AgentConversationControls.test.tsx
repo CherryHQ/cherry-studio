@@ -17,7 +17,8 @@ const workspace = { id: 'workspace-1', type: 'user', name: 'My workspace', path:
 function renderControls(
   workspace: AgentConversationControlsProps['workspace'],
   agent?: AgentConversationControlsProps['agent'],
-  onAvatarClick?: AgentConversationControlsProps['onAvatarClick']
+  onAvatarClick?: AgentConversationControlsProps['onAvatarClick'],
+  extraProps?: Partial<AgentConversationControlsProps>
 ) {
   return render(
     <SWRConfig value={{ provider: () => new Map() }}>
@@ -35,6 +36,7 @@ function renderControls(
         onAgentChange={vi.fn()}
         onModelSelect={vi.fn()}
         onAvatarClick={onAvatarClick}
+        {...extraProps}
       />
     </SWRConfig>
   )
@@ -134,5 +136,27 @@ describe('locked conversation workspace', () => {
     expect(avatar.querySelector('[data-slot="cli-icon"] svg')).toBeInTheDocument()
     await userEvent.click(avatar)
     expect(openProfile).toHaveBeenCalledOnce()
+  })
+
+  it('omits the model trigger while keeping agent and workspace when showModelControl is false', () => {
+    renderControls(
+      workspace,
+      {
+        id: 'agent-1',
+        name: 'Researcher',
+        type: 'claude-code',
+        model: null,
+        modelName: null,
+        orderKey: 'a0',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z'
+      },
+      undefined,
+      { showModelControl: false }
+    )
+
+    expect(screen.getByRole('button', { name: /Researcher/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'My workspace' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Select model' })).not.toBeInTheDocument()
   })
 })

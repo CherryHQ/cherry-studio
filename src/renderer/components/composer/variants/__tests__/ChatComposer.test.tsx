@@ -379,6 +379,18 @@ vi.mock('@renderer/components/ModelSpeedControl', async (importOriginal) => {
     }) => {
       mocks.speedControlProps = props
       return <div data-testid="chat-speed-control" />
+    },
+    ModelSpeedControlPanel: (props: {
+      model: Model
+      reasoningEffort: string
+      serviceTier: string
+      fastMode: boolean
+      onReasoningEffortChange: (effort: string) => void
+      onServiceTierChange: (tier: 'standard' | 'auto' | 'fast' | 'flex') => void
+      onFastModeChange: (enabled: boolean) => void
+    }) => {
+      mocks.speedControlProps = props
+      return <div data-testid="chat-speed-control" />
     }
   }
 })
@@ -393,6 +405,7 @@ vi.mock('../SelectedModelsTrigger', () => ({
     providers,
     assistantModel,
     fallbackLabel,
+    statusLabel,
     iconOnly,
     className,
     disabled,
@@ -405,6 +418,7 @@ vi.mock('../SelectedModelsTrigger', () => ({
       className={className}
       data-assistant-model-id={assistantModel?.id ?? ''}
       data-model-count={String(models.length)}
+      data-status-label={statusLabel ?? ''}
       data-disabled={String(Boolean(disabled))}
       data-suppress-selection-popover={String(Boolean(suppressSelectionPopover))}>
       <span className={iconOnly ? 'sr-only' : undefined}>
@@ -412,6 +426,7 @@ vi.mock('../SelectedModelsTrigger', () => ({
           ? fallbackLabel
           : `${models[0].name} | ${providers.find((provider: Provider) => provider.id === models[0].providerId)?.name}`}
       </span>
+      {statusLabel ? <span data-testid="selected-models-trigger-status">{statusLabel}</span> : null}
       <button
         type="button"
         onClick={() => onModelsChange(models.filter((currentModel: Model) => currentModel.id !== modelB.id))}>
@@ -477,6 +492,12 @@ vi.mock('@renderer/components/ModelSelector', () => ({
           }}>
           select model 2
         </button>
+        <button type="button" onClick={() => props.reasoning?.onSelect(modelB, 'high')}>
+          select model 2 with high reasoning
+        </button>
+        <button type="button" onClick={() => props.reasoning?.onSelect(model, 'low')}>
+          select model 1 with low reasoning
+        </button>
         {multiple ? (
           <>
             <button type="button" onClick={() => onMultiSelectModeChange?.(!multiSelectMode)}>
@@ -490,6 +511,7 @@ vi.mock('@renderer/components/ModelSelector', () => ({
             </button>
           </>
         ) : null}
+        {props.footerContent}
       </div>
     )
   }
@@ -1921,7 +1943,7 @@ describe('ChatComposer', () => {
     view.rerender(<ChatHomeComposer topic={unlinkedTopic} onSend={onSend} />)
 
     await waitFor(() => {
-      expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B')
+      expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B')
     })
     await mocks.surfaceProps?.onSendDraft({ text: 'hello', tokens: [] })
 
@@ -3514,7 +3536,7 @@ describe('ChatComposer', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
-      expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B')
+      expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B')
     })
     expect(mocks.setMentionedModels).not.toHaveBeenCalledWith([modelB])
     expect(onDraftAssistantChange).toHaveBeenCalledWith('assistant-2')
@@ -3532,7 +3554,7 @@ describe('ChatComposer', () => {
 
     expect(mocks.setMentionedModels).toHaveBeenCalledWith([modelB])
     expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
-    expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B')
+    expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B')
     expect(mocks.setModel).toHaveBeenCalledWith(modelB, {})
 
     mocks.model = undefined
@@ -3541,7 +3563,7 @@ describe('ChatComposer', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
-      expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B')
+      expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B')
     })
   })
 
@@ -3551,7 +3573,7 @@ describe('ChatComposer', () => {
     render(
       <ChatHomeComposer topic={{ ...topic, assistantId: undefined }} onSend={onSend} lastUsedModelId={modelB.id} />
     )
-    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
     await mocks.surfaceProps?.onSendDraft({ text: 'restored model', tokens: [] })
     expect(onSend).toHaveBeenCalledWith('restored model', expect.objectContaining({ mentionedModels: [modelB.id] }))
   })
@@ -3561,10 +3583,10 @@ describe('ChatComposer', () => {
     const onSend = vi.fn().mockResolvedValue(undefined)
     const unlinked = { ...topic, assistantId: undefined }
     const view = render(<ChatHomeComposer topic={unlinked} onSend={onSend} lastUsedModelId={modelB.id} />)
-    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
     // Clearing messages drops the last-used model while the picker keeps showing B.
     view.rerender(<ChatHomeComposer topic={unlinked} onSend={onSend} lastUsedModelId={null} />)
-    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
     await mocks.surfaceProps?.onSendDraft({ text: 'after clear', tokens: [] })
     expect(onSend).toHaveBeenCalledWith('after clear', expect.objectContaining({ mentionedModels: [modelB.id] }))
   })
@@ -3583,7 +3605,7 @@ describe('ChatComposer', () => {
     const view = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelPending />)
     fireEvent.click(screen.getByText('select model 2'))
     view.rerender(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={model.id} />)
-    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
   })
 
   it('preserves explicit multi-select mode through pending history', async () => {
@@ -3618,9 +3640,9 @@ describe('ChatComposer', () => {
     )
     const onSend = vi.fn().mockResolvedValue(undefined)
     const view = render(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelPending />)
-    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
     view.rerender(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={model.id} />)
-    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
     await mocks.surfaceProps?.onSendDraft({ text: 'saved', tokens: [] })
     expect(onSend).toHaveBeenCalledWith('saved', expect.objectContaining({ mentionedModels: [modelB.id] }))
   })
@@ -3630,7 +3652,7 @@ describe('ChatComposer', () => {
     mocks.modelMissing = true
     const onSend = vi.fn().mockResolvedValue(undefined)
     render(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={modelB.id} />)
-    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
     act(() => mocks.surfaceProps?.onTextChange('restored model message'))
     expect(mocks.surfaceProps?.sendDisabled).toBe(false)
     expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
@@ -3676,7 +3698,7 @@ describe('ChatComposer', () => {
 
   it('passes the restored effective submitted model to the tool runtime', async () => {
     render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
-    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
     expect(mocks.toolRuntimeModel?.id).toBe(modelB.id)
   })
 
@@ -3694,7 +3716,7 @@ describe('ChatComposer', () => {
         : undefined
     )
     render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
-    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
     expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'false')
   })
 
@@ -3710,7 +3732,7 @@ describe('ChatComposer', () => {
     view.rerender(<ChatHomeComposer topic={topic} onSend={onSend} />)
 
     await waitFor(() => {
-      expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B')
+      expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B')
       expect(mocks.mentionedModels).toEqual([])
     })
 
@@ -3727,7 +3749,7 @@ describe('ChatComposer', () => {
     render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
 
     expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
-    expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model A')
+    expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model A')
   })
 
   it('does not hydrate the docked model selector from mentioned-model cache', () => {
@@ -5343,7 +5365,7 @@ describe('ChatComposer', () => {
     view.rerender(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
 
     expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '0')
-    expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('button.select_model')
+    expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('button.select_model')
     expect(mocks.surfaceProps?.sendDisabled).toBe(true)
     expect(mocks.surfaceProps?.sendBlockedReason).toBe('code.model_required')
   })
@@ -5358,7 +5380,7 @@ describe('ChatComposer', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
-      expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model A')
+      expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model A')
     })
   })
 
@@ -6594,5 +6616,61 @@ describe('ChatComposer', () => {
       expect(screen.getByRole('textbox')).toBeVisible()
       expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
     })
+  })
+
+  it('persists model and reasoning effort atomically from the composer model selector', async () => {
+    const user = userEvent.setup()
+    mocks.model = {
+      ...model,
+      capabilities: ['reasoning'],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high'] }],
+        selectableEfforts: ['low', 'high']
+      }
+    }
+    const modelBWithReasoning: Model = {
+      ...modelB,
+      capabilities: ['reasoning'],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high'] }],
+        selectableEfforts: ['low', 'high']
+      }
+    }
+    mocks.updateAssistantSettings.mockResolvedValue(undefined)
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+
+    await user.click(screen.getByText('select model 1 with low reasoning'))
+    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'low' })
+    expect(mocks.setModel).not.toHaveBeenCalled()
+
+    const latestModelSelector = mocks.modelSelectorProps.at(-1)
+    act(() => {
+      latestModelSelector?.reasoning?.onSelect(modelBWithReasoning, 'high')
+    })
+    expect(mocks.setModel).toHaveBeenCalledWith(modelBWithReasoning, { reasoning_effort: 'high' })
+  })
+
+  it('merges reasoning status into the composer model trigger without a standalone speed button', () => {
+    mocks.model = {
+      ...model,
+      capabilities: ['reasoning'],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high'] }],
+        selectableEfforts: ['low', 'high']
+      }
+    }
+    mocks.assistant = {
+      ...mocks.assistant,
+      settings: { ...mocks.assistant.settings, reasoning_effort: 'high' }
+    }
+
+    render(<ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector />)
+
+    expect(screen.queryByRole('button', { name: 'agent.speed.title' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('selected-models-trigger')).toHaveAttribute(
+      'data-status-label',
+      'assistants.settings.reasoning_effort.high'
+    )
+    expect(screen.getByTestId('chat-speed-control')).toBeInTheDocument()
   })
 })

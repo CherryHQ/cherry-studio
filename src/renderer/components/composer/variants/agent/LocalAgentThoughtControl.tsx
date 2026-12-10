@@ -8,26 +8,36 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { reasoningEffortLabel } from '@renderer/utils/reasoning'
 
-export function LocalAgentThoughtControl({
-  sessionId,
-  selection,
-  disabled,
-  side = 'top'
-}: {
+export interface LocalAgentThoughtControlConfig {
   sessionId: string
   selection: RuntimeEffortControl
   disabled: boolean
-  side?: ComponentProps<typeof PopoverContent>['side']
-}) {
+}
+
+export interface LocalAgentThoughtControlState {
+  options: ReasoningEffortControlOption[]
+  currentValue: string
+  currentLabel: string
+  disabled: boolean
+  readOnlyNotice: string
+  onChange: (value: string) => void
+}
+
+export function useLocalAgentThoughtControl(
+  config?: LocalAgentThoughtControlConfig
+): LocalAgentThoughtControlState | null {
   const { t } = useTranslation()
-  const selectionKey = JSON.stringify([sessionId, selection.id, selection.modelId])
+  const sessionId = config?.sessionId
+  const selection = config?.selection
+  const disabled = config?.disabled ?? false
+  const selectionKey = selection ? JSON.stringify([sessionId, selection.id, selection.modelId]) : ''
   const [pending, setPending] = useState<{ selectionKey: string; value: string } | null>(null)
-  const inFlightRef = useRef(false)
+  const inFlightKeyRef = useRef<string | null>(null)
   const queuedValueRef = useRef<string | null>(null)
   const activeKeyRef = useRef(selectionKey)
   activeKeyRef.current = selectionKey
-  const latestCurrentValueRef = useRef(selection.currentValue)
-  latestCurrentValueRef.current = selection.currentValue
+  const latestCurrentValueRef = useRef(selection?.currentValue ?? '')
+  latestCurrentValueRef.current = selection?.currentValue ?? ''
 
   useEffect(() => {
     queuedValueRef.current = null
@@ -35,24 +45,29 @@ export function LocalAgentThoughtControl({
   }, [selectionKey])
 
   useEffect(() => {
-    if (!inFlightRef.current && queuedValueRef.current === null) {
+    if (!selection) return
+    if (inFlightKeyRef.current !== selectionKey && queuedValueRef.current === null) {
       setPending((current) =>
         current?.selectionKey === selectionKey && current.value === selection.currentValue ? null : current
       )
     }
-  }, [selection.currentValue, selectionKey])
+  }, [selection, selectionKey])
 
   const options = useMemo<ReasoningEffortControlOption[]>(
     () =>
-      selection.options.map((option) => ({
+      selection?.options.map((option) => ({
         value: option.value,
         label: reasoningEffortLabel(option.value, t, option.name),
         tier: option.value.trim().toLowerCase()
-      })),
-    [selection.options, t]
+      })) ?? [],
+    [selection?.options, t]
   )
 
+  if (!config || !selection || !sessionId || options.length <= 1) return null
+
   const currentValue = pending?.selectionKey === selectionKey ? pending.value : selection.currentValue
+  const currentOption = options.find((option) => option.value === currentValue)
+  const currentLabel = currentOption?.label ?? currentValue
 
   const dispatchSelection = async (value: string) => {
     await ipcApi.request('ai.local_agents.set_thought_level', {
@@ -67,9 +82,9 @@ export function LocalAgentThoughtControl({
     if (disabled || nextValue === currentValue) return
     setPending({ selectionKey, value: nextValue })
     queuedValueRef.current = nextValue
-    if (inFlightRef.current) return
+    if (inFlightKeyRef.current === selectionKey) return
 
-    inFlightRef.current = true
+    inFlightKeyRef.current = selectionKey
     const runKey = selectionKey
     void (async () => {
       try {
@@ -89,25 +104,51 @@ export function LocalAgentThoughtControl({
           setPending((current) => (current?.selectionKey === runKey ? null : current))
         }
       } catch (error) {
-        queuedValueRef.current = null
         if (activeKeyRef.current === runKey) {
+          queuedValueRef.current = null
           setPending((current) => (current?.selectionKey === runKey ? null : current))
         }
         toast.error(String(error))
       } finally {
-        inFlightRef.current = false
+        if (inFlightKeyRef.current === runKey) {
+          inFlightKeyRef.current = null
+        }
       }
     })()
   }
 
+  return {
+    options,
+    currentValue,
+    currentLabel,
+    disabled,
+    readOnlyNotice: t('local_agents.configuration_read_only'),
+    onChange: handleChange
+  }
+}
+
+export function LocalAgentThoughtControl({
+  sessionId,
+  selection,
+  disabled,
+  side = 'top'
+}: {
+  sessionId: string
+  selection: RuntimeEffortControl
+  disabled: boolean
+  side?: ComponentProps<typeof PopoverContent>['side']
+}) {
+  const state = useLocalAgentThoughtControl({ sessionId, selection, disabled })
+  if (!state) return null
+
   return (
     <ReasoningEffortControl
-      options={options}
-      currentValue={currentValue}
-      disabled={disabled}
-      readOnlyNotice={t('local_agents.configuration_read_only')}
+      options={state.options}
+      currentValue={state.currentValue}
+      disabled={state.disabled}
+      readOnlyNotice={state.readOnlyNotice}
       side={side}
-      onChange={handleChange}
+      onChange={state.onChange}
     />
   )
 }

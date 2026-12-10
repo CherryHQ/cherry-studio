@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { LocalAgentModelAvatar } from '@renderer/components/localAgent/LocalAgentModelAvatar'
 import { LocalAgentModelSelector } from '@renderer/components/LocalAgentModelSelector'
+import { ReasoningEffortPanel } from '@renderer/components/ModelSpeedControl'
 import { useLocalAgentModelCatalog } from '@renderer/hooks/agent/useLocalAgentModelCatalog'
 import { useLocalAgentModelSelection } from '@renderer/hooks/agent/useLocalAgentModelSelection'
 import { ipcApi } from '@renderer/ipc'
@@ -26,6 +27,7 @@ import {
   COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
   COMPOSER_SELECTOR_BUTTON_CLASS
 } from '../shared/ComposerControlScaffolding'
+import { type LocalAgentThoughtControlConfig, useLocalAgentThoughtControl } from './LocalAgentThoughtControl'
 
 type LocalAgentModelControlProps = {
   agent: AgentEntity
@@ -34,7 +36,10 @@ type LocalAgentModelControlProps = {
   sessionId?: string
   disabled: boolean
   side: 'top' | 'bottom'
+  align?: 'start' | 'center' | 'end'
+  compact?: boolean
   iconOnly?: boolean
+  thoughtControl?: LocalAgentThoughtControlConfig
 } & Pick<LocalAgentSessionView, 'providerId' | 'presetId'>
 export function LocalAgentModelControl({
   agent,
@@ -45,10 +50,14 @@ export function LocalAgentModelControl({
   sessionId,
   disabled,
   side,
-  iconOnly = false
+  align = 'start',
+  compact = false,
+  iconOnly = false,
+  thoughtControl
 }: LocalAgentModelControlProps) {
   const { t } = useTranslation()
   const [saving, setSaving] = useState(false)
+  const thoughtState = useLocalAgentThoughtControl(thoughtControl)
   const separateProvider = !!providerId && providerId !== agent.localRuntime?.providerId
   const config = separateProvider ? undefined : agent.localRuntime
   const presetId = providerId ? sessionPresetId : config?.presetId
@@ -155,17 +164,33 @@ export function LocalAgentModelControl({
       error={sessionPicker || awaitingSession ? undefined : refreshError}
       onOpenSettings={() => openRoute('/settings/local-agents', { id: agent.localRuntime?.presetId ?? agent.id })}
       side={side}
+      align={align}
       onLoad={() => refresh().catch(() => {})}
       onSelect={selectModel}
       footer={footer && <p className="text-xs text-muted-foreground">{footer}</p>}
+      footerContent={
+        thoughtState ? (
+          <ReasoningEffortPanel
+            options={thoughtState.options}
+            currentValue={thoughtState.currentValue}
+            disabled={thoughtState.disabled}
+            readOnlyNotice={thoughtState.readOnlyNotice}
+            compact
+            onChange={thoughtState.onChange}
+            className="border-border-subtle border-t bg-popover px-3 py-2 text-xs"
+          />
+        ) : undefined
+      }
       trigger={
         <ModelControlButton
           model={selectedModel ?? (value ? { id: value, name: label } : undefined)}
           presetId={presetId}
           label={label}
+          statusLabel={thoughtState?.currentLabel}
           saving={saving}
           disabled={disabled || saving}
           side={side}
+          compact={compact}
           iconOnly={iconOnly}
         />
       }
@@ -177,9 +202,11 @@ function ModelControlButton({
   model,
   presetId,
   label,
+  statusLabel,
   saving,
   disabled,
   side,
+  compact,
   iconOnly,
   className,
   ...buttonProps
@@ -187,9 +214,11 @@ function ModelControlButton({
   model?: ComponentProps<typeof LocalAgentModelAvatar>['model']
   presetId?: string
   label: string
+  statusLabel?: string
   saving: boolean
   disabled: boolean
   side: 'top' | 'bottom'
+  compact: boolean
   iconOnly: boolean
 }) {
   const { t } = useTranslation()
@@ -201,18 +230,30 @@ function ModelControlButton({
       disabled={disabled}
       aria-label={t('button.select_model')}
       className={cn(
-        side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS,
+        compact
+          ? 'h-7 shrink-0 gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground'
+          : side === 'bottom'
+            ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS
+            : COMPOSER_SELECTOR_BUTTON_CLASS,
         iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
         className
       )}>
       {saving ? (
         <Loader2 className="size-4 animate-spin" />
       ) : (
-        <LocalAgentModelAvatar model={model} presetId={presetId} size={20} />
+        <LocalAgentModelAvatar model={model} presetId={presetId} size={compact ? 16 : 20} />
       )}
       <span title={label} className={cn('max-w-40 truncate text-xs', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
         {label}
       </span>
+      {statusLabel && !iconOnly ? (
+        <span
+          data-testid="model-control-status"
+          className="inline-flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
+          <span aria-hidden="true">·</span>
+          <span>{statusLabel}</span>
+        </span>
+      ) : null}
       <ChevronDown size={14} className={cn('text-muted-foreground', iconOnly && 'hidden')} />
     </Button>
   )
