@@ -2076,6 +2076,152 @@ describe('buildClaudeCodeSessionSettings', () => {
       await expect(askRulePending).resolves.toMatchObject({ behavior: 'deny' })
     })
 
+    it('auto-allows guard-cleared PowerShell calls via PreToolUse in auto mode only', async () => {
+      let currentMode = 'auto'
+      const disabled = new Set<string>()
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn(() => undefined),
+        isDisabled: vi.fn((name: string) => disabled.has(name)),
+        getPermissionMode: vi.fn(() => currentMode),
+        update: vi.fn(),
+        setPermissionMode: vi.fn((next: string) => {
+          currentMode = next
+        })
+      })
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      const hooks = settings.hooks?.PreToolUse?.[0]?.hooks ?? []
+      const runPreToolUse = (toolInput: Record<string, unknown>) =>
+        Promise.all(
+          hooks.map((hook) =>
+            hook(
+              { hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: toolInput } as never,
+              'tu-ps',
+              {} as never
+            )
+          )
+        )
+      const decisionsOf = async (toolInput: Record<string, unknown>) =>
+        (await runPreToolUse(toolInput)).map(
+          (output) =>
+            (output as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput?.permissionDecision
+        )
+
+      await expect(decisionsOf({ command: 'Get-ChildItem' })).resolves.toContain('allow')
+
+      await expect(decisionsOf({ command: 'Remove-Item -Recurse .\\output' })).resolves.toContain('ask')
+      await expect(decisionsOf({ command: 'Remove-Item -Recurse .\\output' })).resolves.not.toContain('allow')
+      await expect(decisionsOf({ command: 'npm install -g left-pad' })).resolves.toContain('ask')
+      await expect(decisionsOf({ command: 'npm install -g left-pad' })).resolves.not.toContain('allow')
+
+      currentMode = 'default'
+      await expect(decisionsOf({ command: 'Get-ChildItem' })).resolves.not.toContain('allow')
+
+      currentMode = 'auto'
+      disabled.add('PowerShell')
+      await expect(decisionsOf({ command: 'Get-ChildItem' })).resolves.toContain('deny')
+      await expect(decisionsOf({ command: 'Get-ChildItem' })).resolves.not.toContain('allow')
+    })
+
+    it('allows safe PowerShell in auto mode and settles parked PowerShell on switch to auto while preserving holds', async () => {
+      let currentMode = 'default'
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn(() => undefined),
+        isDisabled: vi.fn(() => false),
+        getPermissionMode: vi.fn(() => currentMode),
+        update: vi.fn(),
+        setPermissionMode: vi.fn((next: string) => {
+          currentMode = next
+        })
+      })
+      const originalGet = mocks.applicationGet.getMockImplementation()!
+      mocks.applicationGet.mockImplementation((name: string) =>
+        name === 'AgentSessionRuntimeService'
+          ? { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
+          : originalGet(name)
+      )
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+
+      // 1. Safe PowerShell parked in default -> settles when switching to auto.
+      const safeInput = { command: 'Get-ChildItem' }
+      const safePending = settings.canUseTool!('PowerShell', safeInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-safe-ps',
+        requestId: 'req-safe-ps',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const safeReg = mocks.approvalRegister.mock.lastCall![0]
+      currentMode = 'auto'
+      const safeDecision = await safeReg.reevaluate!()
+      expect(safeDecision).toEqual({ approved: true, reevaluated: true, updatedInput: safeInput })
+      if (!safeDecision) throw new Error('Expected safeDecision')
+      safeReg.resolve(safeDecision)
+      await expect(safePending).resolves.toEqual({ behavior: 'allow', updatedInput: safeInput })
+
+      // 2. Direct safe PowerShell in auto mode -> allows without registering an approval.
+      mocks.approvalRegister.mockClear()
+      await expect(
+        settings.canUseTool!('PowerShell', safeInput, {
+          signal: new AbortController().signal,
+          toolUseID: 'tu-direct-ps',
+          requestId: 'req-direct-ps',
+          matchedAskRule: undefined
+        })
+      ).resolves.toEqual({ behavior: 'allow', updatedInput: safeInput })
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+
+      // 3. Risky PowerShell, global install PowerShell, and explicit matchedAskRule stay pending in auto.
+      for (const [toolUseID, toolInput, matchedAskRule] of [
+        ['tu-risky-ps', { command: 'Remove-Item -Recurse .\\output' }, undefined],
+        ['tu-install-ps', { command: 'npm install -g left-pad' }, undefined],
+        ['tu-ask-rule-ps', safeInput, 'PowerShell(Get-ChildItem *)']
+      ] as const) {
+        currentMode = 'default'
+        mocks.approvalRegister.mockClear()
+        const pending = settings.canUseTool!('PowerShell', toolInput, {
+          signal: new AbortController().signal,
+          toolUseID,
+          requestId: `req-${toolUseID}`,
+          matchedAskRule: matchedAskRule as never
+        })
+        await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+        const reg = mocks.approvalRegister.mock.lastCall![0]
+        currentMode = 'auto'
+        await expect(reg.reevaluate!()).resolves.toBeUndefined()
+        reg.resolve({ approved: false })
+        await expect(pending).resolves.toMatchObject({ behavior: 'deny' })
+      }
+
+      // 4. Malformed PowerShell call without string command does not auto-allow in auto.
+      currentMode = 'auto'
+      mocks.approvalRegister.mockClear()
+      const malformedInput = {}
+      const malformedPending = settings.canUseTool!('PowerShell', malformedInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-malformed-ps',
+        requestId: 'req-malformed-ps',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      mocks.approvalRegister.mock.lastCall![0].resolve({ approved: false })
+      await expect(malformedPending).resolves.toMatchObject({ behavior: 'deny' })
+    })
+
     it('denies parked Write on mode-switch reevaluation when Write has been disabled', async () => {
       let currentMode = 'default'
       const disabled = new Set<string>()
