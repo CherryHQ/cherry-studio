@@ -38,7 +38,6 @@ import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { FileUIPart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
-import { IpcChannel } from '@shared/IpcChannel'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 
@@ -119,7 +118,7 @@ const mocks = vi.hoisted(() => ({
   shortcutOptions: new Map<string, Record<string, unknown> | undefined>(),
   topicFulfilled: false,
   markTopicSeen: vi.fn(),
-  ipcListeners: new Map<string, (_event: unknown, payload: unknown) => void>(),
+  ipcListeners: new Map<string, (payload: unknown) => void>(),
   ipcOn: vi.fn(),
   sessionLayout: undefined as string | undefined,
   runtimeHostProps: undefined as
@@ -332,7 +331,7 @@ vi.mock('@renderer/ipc', () => ({
   },
   ipcApi: {
     request: (route: string, input: unknown) => mocks.ipcApiRequest(route, input),
-    on: vi.fn(() => () => {})
+    on: (event: string, listener: (payload: unknown) => void) => mocks.ipcOn(event, listener)
   }
 }))
 
@@ -991,7 +990,7 @@ describe('AgentComposer', () => {
     mocks.shortcutOptions.clear()
     mocks.ipcListeners.clear()
     mocks.ipcOn.mockReset()
-    mocks.ipcOn.mockImplementation((channel: string, listener: (_event: unknown, payload: unknown) => void) => {
+    mocks.ipcOn.mockImplementation((channel: string, listener: (payload: unknown) => void) => {
       mocks.ipcListeners.set(channel, listener)
       return () => mocks.ipcListeners.delete(channel)
     })
@@ -6569,11 +6568,11 @@ describe('AgentComposer', () => {
     )
 
     await waitFor(() => {
-      expect(mocks.ipcOn).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, expect.any(Function))
+      expect(mocks.ipcOn).toHaveBeenCalledWith('window.quote_received', expect.any(Function))
     })
 
     act(() => {
-      mocks.ipcListeners.get(IpcChannel.App_QuoteToMain)?.({}, 'Selected message text')
+      mocks.ipcListeners.get('window.quote_received')?.('Selected message text')
     })
 
     expect(mocks.insertToken).toHaveBeenCalledWith(
