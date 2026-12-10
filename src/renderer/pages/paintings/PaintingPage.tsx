@@ -8,6 +8,7 @@ import { loggerService } from '@logger'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import { useIsActiveTab, useTabInputFocus } from '@renderer/hooks/tab'
 import { useModels } from '@renderer/hooks/useModel'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
 import type { FileEntry } from '@shared/data/types/file'
@@ -82,7 +83,7 @@ const PaintingPage: FC = () => {
         try {
           const physicalPath = file.path
           if (!physicalPath) throw new Error('missing physical path for iterate input')
-          entry = await window.api.file.createInternalEntry({
+          entry = await ipcApi.request('file.create_internal_entry', {
             source: 'path',
             path: AbsoluteFilePathSchema.parse(physicalPath),
             cleanupPolicy: 'delete_when_unreferenced'

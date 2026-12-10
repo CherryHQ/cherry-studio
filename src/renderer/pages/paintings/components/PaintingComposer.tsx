@@ -32,12 +32,12 @@ import { fileToComposerToken } from '@renderer/components/composer/variants/shar
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useModels } from '@renderer/hooks/useModel'
-import type { FileEntry } from '@shared/data/types/file'
 import {
   isNanoBanana3ModelId,
   isNanoBanana3Upscale8kTier,
   meetsNanoBanana3Upscale8kInputSize
 } from '@shared/ai/nanoBanana3Upscale'
+import type { FileEntry } from '@shared/data/types/file'
 import type { Model } from '@shared/data/types/model'
 import { FILE_TYPE } from '@shared/types/file'
 import { imageExts, toSafeFileUrl } from '@shared/utils/file'

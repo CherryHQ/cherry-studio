@@ -707,7 +707,7 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
                   </ArtboardToolButton>
                 </>
               )}
-              {onIterateAsInput && currentFile && (
+              {onIterateAsInput && currentFile && !currentIsSvg && (
                 <>
                   <span className="my-0.5 h-px w-4 bg-border-subtle" aria-hidden />
                   <ArtboardToolButton

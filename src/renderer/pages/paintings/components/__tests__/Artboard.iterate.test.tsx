@@ -101,4 +101,27 @@ describe('Artboard iterate action (#25593)', () => {
     )
     expect(screen.queryByRole('button', { name: 'paintings.iterate_as_input' })).not.toBeInTheDocument()
   })
+
+  it('hides the iterate action for SVG outputs that cannot be sent as image input', () => {
+    const binaryImage = vi.fn().mockResolvedValue({
+      data: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+      mime: 'image/svg'
+    })
+    ;(window as unknown as { api: unknown }).api = { file: { binaryImage } }
+    const onIterateAsInput = vi.fn()
+    render(
+      <Artboard
+        painting={{
+          id: 'p1',
+          providerId: 'openai',
+          mode: 'generate',
+          prompt: 'a cat',
+          files: [{ ...makeFile('out-svg'), ext: '.svg', name: 'out-svg.svg', origin_name: 'out-svg.svg' }]
+        }}
+        isLoading={false}
+        onIterateAsInput={onIterateAsInput}
+      />
+    )
+    expect(screen.queryByRole('button', { name: 'paintings.iterate_as_input' })).not.toBeInTheDocument()
+  })
 })

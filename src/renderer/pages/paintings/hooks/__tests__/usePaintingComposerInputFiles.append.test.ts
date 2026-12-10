@@ -12,13 +12,18 @@ const makeEntry = (id: string): FileEntry =>
   ({ id, name: `${id}.png`, ext: 'png', size: 100, origin: 'internal' }) as unknown as FileEntry
 
 describe('usePaintingComposerInputFiles appendSignal (iterate #25593)', () => {
+  const getPhysicalPath = vi.fn<(...args: any[]) => any>()
+  const createInternalEntry = vi.fn<(...args: any[]) => any>()
   beforeEach(() => {
-    const getPhysicalPath = vi.fn(async ({ id }: { id: string }) => `/p/${id}.png` as AbsoluteFilePath)
-    const createInternalEntry = vi.fn(async () => makeEntry('fe-new'))
-    window.api = {
-      ...window.api,
-      file: { ...window.api.file, getPhysicalPath, createInternalEntry }
-    }
+    getPhysicalPath
+      .mockReset()
+      .mockImplementation(async (params: { id: string }) => `/p/${params.id}.png` as AbsoluteFilePath)
+    createInternalEntry.mockReset().mockImplementation(async () => makeEntry('fe-new'))
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, input) => {
+      if (route === 'file.get_physical_path') return { ok: true, data: await getPhysicalPath(input) }
+      if (route === 'file.create_internal_entry') return { ok: true, data: await createInternalEntry(input) }
+      return undefined
+    })
   })
 
   it('appends an iterate entry as a chip without wiping existing draft attachments', async () => {

@@ -256,7 +256,7 @@ export function usePaintingComposerInputFiles({
         return
       }
       try {
-        const path = await window.api.file.getPhysicalPath({ id: entry.id })
+        const path = await ipcApi.request('file.get_physical_path', { id: entry.id })
         if (draftEpochRef.current !== epoch) {
           // A model-switch clear superseded this append: invalidate the
           // retained signal so a dock remount does not replay it.
