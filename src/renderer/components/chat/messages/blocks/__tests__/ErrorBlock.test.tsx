@@ -167,6 +167,26 @@ describe('ErrorBlock', () => {
     }
   )
 
+  it.each([undefined, 524, 404])('shows the upstream error diagnosis with status %s', (statusCode) => {
+    const reason = 'Upstream model provider is temporarily unavailable. Please try again in a moment.'
+    const failure =
+      statusCode === undefined
+        ? new Error(reason)
+        : new APICallError({
+            message: reason,
+            url: 'https://relay.example/v1/chat/completions',
+            requestBodyValues: {},
+            statusCode,
+            responseBody: JSON.stringify({ error: { message: reason, type: 'server_error', code: 'internal_error' } })
+          })
+    const error = JSON.parse(JSON.stringify(serializeError(failure)))
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(
+      screen.getByText(statusCode === 404 ? 'error.diagnosis.model' : 'error.diagnosis.server')
+    ).toBeInTheDocument()
+  })
+
   it.each([false, true])('gates model requests on privacy and a user click (data collection: %s)', async (enabled) => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', enabled)
