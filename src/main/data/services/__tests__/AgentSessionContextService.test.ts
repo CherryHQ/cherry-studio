@@ -222,8 +222,8 @@ describe('Claude Code replay state', () => {
     expect(contexts.context(context.id)).toMatchObject({ projectionState: { referenceHistory: true }, updatedAt: 1 })
   })
 
-  it('reads every requested key when a transcript carries more keys than one IN list holds', () => {
-    const keys = Array.from({ length: 1_201 }, (_, index) => `block-${index}`)
+  it('reads every requested key when a transcript carries more keys than SQLite binds in one statement', () => {
+    const keys = Array.from({ length: 40_000 }, (_, index) => `block-${index}`)
     contexts.saveClaudeCodeReplay(
       'session',
       keys.map((key) => [key, null])
