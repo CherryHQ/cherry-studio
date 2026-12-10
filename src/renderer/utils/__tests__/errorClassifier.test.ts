@@ -164,6 +164,63 @@ describe('classifyError', () => {
     })
   })
 
+  // #26937: a Work turn ended with HTTP 409 "Tool continuation mismatch or expired" and was shown
+  // as "Response interrupted, check network stability or retry"; the diagnosis must name it instead.
+  it.each([
+    ['message', makeError({ name: 'StreamError', message: 'Tool continuation mismatch or expired', statusCode: 409 })],
+    [
+      'response body',
+      makeError({
+        name: 'StreamError',
+        message: null,
+        statusCode: 409,
+        responseBody:
+          '{"error":{"message":"Tool continuation mismatch or expired","type":"api_error","param":"","code":null}}'
+      })
+    ],
+    // Second signature: no phrase in the message, upper-case phrase only in the body.
+    [
+      'uppercase response body',
+      makeError({
+        name: 'StreamError',
+        message: 'http 409',
+        statusCode: 409,
+        responseBody: 'TOOL CONTINUATION MISMATCH OR EXPIRED'
+      })
+    ],
+    [
+      'retry wrapper',
+      makeCopiedRetry(
+        'Tool continuation mismatch or expired',
+        Array.from({ length: 4 }, () =>
+          makeApiCallAttempt({ statusCode: 409, message: 'Tool continuation mismatch or expired' })
+        )
+      )
+    ]
+  ] as const)(
+    'diagnoses a 409 tool continuation rejection read from the %s, not a stream interruption',
+    (_source, error) => {
+      expect(classifyError({ ...error, streamStage: 'response-stream' }, 'custom')).toEqual({
+        category: 'tool_continuation',
+        i18nKey: 'error.diagnosis.tool_continuation',
+        navTarget: null
+      })
+    }
+  )
+
+  it('keeps an unrelated HTTP 409 in the response stream as a stream interruption', () => {
+    expect(
+      classifyError(
+        makeError({
+          name: 'StreamError',
+          message: '{"type":"invalid_request_error","message":"Conflict"}',
+          statusCode: 409,
+          streamStage: 'response-stream'
+        })
+      )
+    ).toEqual({ category: 'stream', i18nKey: 'error.diagnosis.stream', navTarget: null })
+  })
+
   it('leaves app-owned guidance in control of a marked unknown error', () => {
     const error = makeError({ i18nKey: 'missing_finish_reason', streamStage: 'response-stream' })
     expect(classifyError(error).category).toBe('unknown')

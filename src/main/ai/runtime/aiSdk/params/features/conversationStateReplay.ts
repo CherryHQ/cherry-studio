@@ -1,13 +1,34 @@
+import type { LanguageModelMiddleware } from 'ai'
+
 import { definePlugin } from '@cherrystudio/ai-core'
 import { hasSignedGeminiWhitespace, omitSignedGeminiWhitespace } from '@main/ai/messages/geminiTextSignature'
 import { isGeminiCompatibleChat, resolveReplayContract } from '@main/ai/replay/contracts'
 import { createReplayMiddleware } from '@main/ai/replay/middleware'
 import { getReplayEndpoint } from '@main/ai/replay/routePolicy'
+import type { ReplayContract } from '@main/ai/replay/types'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import type { RequestFeature } from '../feature'
 import { geminiCompatibleToolSignatures } from './geminiHistorySignatureReplay'
+
+/** A tool-continuation recovery (#26937) resends the full history without the contract's opaque state. */
+function omitReplayOpaqueState(omit: NonNullable<ReplayContract['omitOpaqueState']>): LanguageModelMiddleware {
+  return {
+    specificationVersion: 'v3',
+    transformParams: async ({ params }) => {
+      if (params.providerOptions?.cherry?.omitReplayOpaqueState !== true) return params
+      return {
+        ...params,
+        prompt: params.prompt.map((message) =>
+          message.role !== 'assistant'
+            ? message
+            : { ...message, content: message.content.map((part) => (part.type === 'reasoning' ? part : omit(part))) }
+        )
+      }
+    }
+  }
+}
 
 export const conversationStateReplayFeature: RequestFeature = {
   name: 'conversation-state-replay',
@@ -42,7 +63,12 @@ export const conversationStateReplayFeature: RequestFeature = {
               })
             })
           }
-          if (contract) context.middlewares.push(createReplayMiddleware(replayRouteId, contract))
+          if (contract) {
+            context.middlewares.push(createReplayMiddleware(replayRouteId, contract))
+            if (contract.omitOpaqueState) {
+              context.middlewares.push(omitReplayOpaqueState(contract.omitOpaqueState))
+            }
+          }
           if (compatibleGemini) context.middlewares.push(geminiCompatibleToolSignatures)
         }
       })

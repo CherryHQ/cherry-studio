@@ -38,6 +38,7 @@ import { outputTokenRetry } from './outputTokenRetry'
 import { responsesDeveloperRoleRetry } from './responsesDeveloperRoleRetry'
 import { createModelRetryEvents } from './retryEvents'
 import type { RetryPolicy } from './retryPolicy'
+import { isToolContinuationMismatch, toolContinuationRetry } from './toolContinuationRetry'
 
 const logger = loggerService.withContext('ModelRetry')
 
@@ -134,7 +135,8 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         chatStreamOptionsRetry(options.requestRepairRetries),
         ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
         outputTokenRetry(options.requestRepairRetries),
-        insufficientCreditRetry(options.requestRepairRetries)
+        insufficientCreditRetry(options.requestRepairRetries),
+        toolContinuationRetry
       ]
     : []
   if (
@@ -156,6 +158,8 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   const backoffEnabled = options.retryPolicy.backoffEnabled
   const transientRetry = and(
     error((cause) => options.shouldRetryError?.(cause) !== false),
+    // A continuation mismatch is deterministic for the same opaque state; only its repair may resend it.
+    not(error(isToolContinuationMismatch)),
     error.isRetryable(true),
     ...(apiKeyFallbacks.length > 0 ? [not(error.statusCode(401, 429))] : [])
   ).retry({
