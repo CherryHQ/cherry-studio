@@ -1,0 +1,43 @@
+export interface DataUrlParts {
+  /** The media type (e.g., 'image/png', 'text/plain') */
+  mediaType?: string
+  /** Whether the data is base64 encoded */
+  isBase64: boolean
+  /** The data portion (everything after the comma). This is the raw string, not decoded. */
+  data: string
+}
+
+/**
+ * Parses a data URL into its component parts without using regex on the data portion.
+ * Uses indexOf instead of regex so large payloads remain memory-safe across engines.
+ */
+export function parseDataUrl(url: string): DataUrlParts | null {
+  if (url.slice(0, 5).toLowerCase() !== 'data:') {
+    return null
+  }
+
+  const commaIndex = url.indexOf(',')
+  if (commaIndex === -1) {
+    return null
+  }
+
+  const header = url.slice(5, commaIndex)
+  const [rawMediaType, ...parameters] = header.split(';')
+
+  const isBase64 = parameters.some((parameter) => parameter.trim().toLowerCase() === 'base64')
+  const mediaType = rawMediaType.trim().toLowerCase() || undefined
+  const data = url.slice(commaIndex + 1)
+
+  return { mediaType, isBase64, data }
+}
+
+/** Checks if a string is a data URL. */
+export function isDataUrl(url: string): boolean {
+  return url.slice(0, 5).toLowerCase() === 'data:' && url.includes(',')
+}
+
+/** Checks if a data URL contains base64-encoded image data. */
+export function isBase64ImageDataUrl(url: string): boolean {
+  const parsed = parseDataUrl(url)
+  return parsed?.mediaType?.startsWith('image/') === true && parsed.isBase64
+}

@@ -1,5 +1,1 @@
-export function buildGeminiGenerateImageParams(): Record<string, any> {
-  return {
-    responseModalities: ['TEXT', 'IMAGE']
-  }
-}
+export { buildGeminiGenerateImageParams } from '@cherrystudio/model-runtime/image'

@@ -8,12 +8,42 @@ export {
 export { hasAnthropicThinkingCredential, omitCompactedAnthropicThinking } from './wire/anthropicThinking'
 export { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './wire/ark'
 export {
+  formatApiHost,
+  getTrailingApiVersion,
+  hasApiVersion,
+  isWithTrailingSharp,
+  withoutTrailingApiVersion,
+  withoutTrailingSharp,
+  withoutTrailingSlash
+} from './wire/apiUrl'
+export {
   buildCodexRequestHeaders,
   type CodexCredentials,
   coerceCodexRequestBody,
   coerceCodexRequestJson
 } from './wire/codex'
+export {
+  COPILOT_DEFAULT_HEADERS,
+  COPILOT_EDITOR_VERSION,
+  COPILOT_INTEGRATION_ID,
+  COPILOT_PLUGIN_VERSION,
+  COPILOT_USER_AGENT,
+  TOKEN_DANCE_APP_URL
+} from './wire/constants'
+export { appendDashScopeWebExtractor } from './wire/dashscopeWebExtractor'
+export { type DataUrlParts, isBase64ImageDataUrl, isDataUrl, parseDataUrl } from './wire/dataUrl'
 export { deepEqual } from './wire/deepEqual'
+export {
+  type AihubmixChatFamily,
+  type DmxapiChatFamily,
+  type GatewayModelRoute,
+  resolveAihubmixChatFamily,
+  resolveAihubmixChatRoute,
+  resolveAihubmixEndpointType,
+  resolveDmxapiChatFamily,
+  resolveDmxapiChatRoute,
+  resolveDmxapiEndpointType
+} from './wire/gatewayChatRouting'
 export {
   compatibleGeminiContent,
   geminiSignatures,
@@ -24,6 +54,14 @@ export {
   omitSignedGeminiWhitespace
 } from './wire/geminiTextSignature'
 export { defaultAppHeaders, mergeHeaders } from './wire/http'
+export {
+  AI_SDK_NATIVE_BINDINGS,
+  type NativeBinding,
+  nativeBindingFor,
+  normalizeAspectRatio,
+  normalizeImageSize,
+  normalizePixelSize
+} from './wire/imageSize'
 export { transformLmStudioRequestBody } from './wire/lmstudio'
 export {
   type ActiveToolStep,
@@ -40,3 +78,4 @@ export {
 } from './wire/replayTypes'
 export { sha256Hex } from './wire/sha256'
 export { utf8ByteLength } from './wire/utf8'
+export { transformZhipuRequestBody } from './wire/zhipuWebSearch'

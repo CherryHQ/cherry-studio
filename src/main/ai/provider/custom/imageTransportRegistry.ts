@@ -1,35 +1,8 @@
+import { createImageTransportRegistry, type ImageTransportRegistration } from '@cherrystudio/model-runtime/image'
+
 import { dmxapiUsesCustomTransport } from './dmxapi/dmxapiImageRouting'
-import type { ImageGenerationTransport } from './imageGenerationModel'
 
-interface TransportRegistration {
-  supports: (modelId: string) => boolean
-  load: (providerSettings: unknown) => Promise<ImageGenerationTransport>
-  poll?: boolean
-  cancel?: boolean
-}
-
-function createLazyTransport(registration: TransportRegistration, providerSettings: unknown): ImageGenerationTransport {
-  let transportPromise: Promise<ImageGenerationTransport> | undefined
-  const load = () => (transportPromise ??= registration.load(providerSettings))
-
-  return {
-    submit: async (input) => (await load()).submit(input),
-    ...(registration.poll && {
-      poll: async (...args: Parameters<NonNullable<ImageGenerationTransport['poll']>>) => {
-        const transport = await load()
-        if (!transport.poll) throw new Error('Image transport does not implement polling')
-        return transport.poll(...args)
-      }
-    }),
-    ...(registration.cancel && {
-      cancel: async (taskId: string) => {
-        await (await load()).cancel?.(taskId)
-      }
-    })
-  }
-}
-
-const TRANSPORTS: Record<string, TransportRegistration> = {
+const TRANSPORTS: Record<string, ImageTransportRegistration> = {
   ppio: {
     supports: () => true,
     poll: true,
@@ -47,9 +20,6 @@ const TRANSPORTS: Record<string, TransportRegistration> = {
       return buildDashScopeTransport(settings as Parameters<typeof buildDashScopeTransport>[0])
     }
   },
-  // QwenCloud (international) serves the same DashScope AIGC endpoints under
-  // its own origin — the transport is identical, only the origin differs
-  // (derived into `imageBaseURL` by the provider config builder).
   qwencloud: {
     supports: () => true,
     poll: true,
@@ -74,9 +44,7 @@ const TRANSPORTS: Record<string, TransportRegistration> = {
       return buildDmxapiTransport(settings as Parameters<typeof buildDmxapiTransport>[0])
     }
   },
-  // ComfyUI owns the whole generation lifecycle: `/prompt` returns a task id, the job
-  // polls `/history/{id}` until the graph reports outputs, and cancel is id-scoped.
-  // Declaring `poll` + `cancel` here is what lets a running generation be aborted.
+  // ComfyUI stays Desktop-only while sharing the registry contract.
   comfyui: {
     supports: () => true,
     poll: true,
@@ -96,15 +64,6 @@ const TRANSPORTS: Record<string, TransportRegistration> = {
   }
 }
 
-export function hasImageTransport(providerId: string, modelId: string): boolean {
-  return TRANSPORTS[providerId]?.supports(modelId) ?? false
-}
+const desktopRegistry = createImageTransportRegistry(TRANSPORTS)
 
-export function resolveImageTransport(
-  aiSdkProviderId: string,
-  modelId: string,
-  providerSettings: unknown
-): ImageGenerationTransport | null {
-  const registration = TRANSPORTS[aiSdkProviderId]
-  return registration?.supports(modelId) ? createLazyTransport(registration, providerSettings) : null
-}
+export const { hasImageTransport, resolveImageTransport } = desktopRegistry

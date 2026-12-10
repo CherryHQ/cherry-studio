@@ -2751,15 +2751,42 @@ importers:
 
   packages/model-runtime:
     dependencies:
+      '@ai-sdk/anthropic':
+        specifier: 3.0.125
+        version: 3.0.125(patch_hash=cc908f295d7011f21ee5a0781ace85c81fb9e11041ceb406b26152bfa495118c)(zod@4.6.6)
+      '@ai-sdk/gateway':
+        specifier: ^3.0.104
+        version: 3.0.116(zod@4.6.6)
+      '@ai-sdk/google':
+        specifier: 3.0.146
+        version: 3.0.146(patch_hash=73b7a033087691b4e830869748477ddf483a4a316d49b624b614a03e9ea9fa06)(zod@4.6.6)
+      '@ai-sdk/openai':
+        specifier: 3.0.137
+        version: 3.0.137(patch_hash=f49e614071663727b55c2418fcd32d2a9013fc8f51e67c94f0898f8b42faf636)(zod@4.6.6)
+      '@ai-sdk/openai-compatible':
+        specifier: ^2.0.72
+        version: 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
       '@ai-sdk/provider':
         specifier: 3.0.19
         version: 3.0.19
       '@ai-sdk/provider-utils':
         specifier: 4.0.64
         version: 4.0.64(zod@4.6.6)
+      '@cherrystudio/ai-sdk-provider':
+        specifier: workspace:*
+        version: link:../ai-sdk-provider
+      '@cherrystudio/provider-registry':
+        specifier: workspace:*
+        version: link:../provider-registry
+      ollama-ai-provider-v2:
+        specifier: 3.3.1
+        version: 3.3.1(patch_hash=cdb5584635d0af18825b289f32f904dd939cca73d2a799115ee5737e651e1ff2)(ai@6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6))(zod@4.6.6)
       tokenx:
         specifier: ^1.1.0
         version: 1.2.1
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@types/node':
         specifier: ^24.10.4
