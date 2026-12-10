@@ -33,6 +33,7 @@ import { forkClaudeSession } from './claudeFork'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { classifyClaudeFailure } from './failureFacts'
 import { ClaudeForkCheckpointSchema } from './forkCheckpoint'
+import { haveMcpInstructionsChanged } from './mcpInstructionFingerprints'
 import { assertSandboxSettingsUnchanged } from './sandboxSettings'
 import {
   AgentSessionWorkspaceError,
@@ -123,13 +124,20 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       key: request.key,
       options,
       initializeTimeoutMs: request.initializeTimeoutMs,
-      connectionRebuildSignature: request.connectionConfig?.rebuildSignature,
+      connectionRebuildSignature: request.connectionConfig.rebuildSignature,
+      mcpInstructionFingerprints: request.connectionConfig.mcpInstructionFingerprints,
       credentialsFingerprint: request.credentialsFingerprint,
       usageCapture: request.usageCapture,
       knowledgeBaseIds: request.knowledgeBaseIds,
       notificationContext: request.notificationContext
     })
     this.parkedQuery = consumedWarmQuery
+    if (consumedWarmQuery) {
+      this.connectionConfig = {
+        ...request.connectionConfig,
+        mcpInstructionFingerprints: consumedWarmQuery.mcpInstructionFingerprints
+      }
+    }
 
     // A matching warm process may have selected a different rotated key when
     // it was started. Its receipt, not the freshly materialized request's,
@@ -214,15 +222,23 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       patched = true
     }
 
-    if (baseline.rebuildSignature !== fresh.rebuildSignature) {
+    const instructionsChanged = haveMcpInstructionsChanged(
+      baseline.mcpInstructionFingerprints,
+      fresh.mcpInstructionFingerprints
+    )
+    if (baseline.rebuildSignature !== fresh.rebuildSignature || instructionsChanged) {
+      const changedFacts =
+        baseline.rebuildSignature === fresh.rebuildSignature ? [] : getChangedRebuildFacts(baseline, fresh)
+      if (instructionsChanged) changedFacts.push('mcpInstructions')
       logger.info('Connection configuration requires rebuild', {
         sessionId: this.input.sessionId,
-        changedFacts: getChangedRebuildFacts(baseline, fresh),
+        changedFacts,
         baselineSignature: baseline.rebuildSignature.slice(0, 12),
         freshSignature: fresh.rebuildSignature.slice(0, 12)
       })
       return 'rebuild'
     }
+
     return patched ? 'patched' : 'current'
   }
 

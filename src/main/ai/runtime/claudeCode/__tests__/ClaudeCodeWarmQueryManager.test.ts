@@ -397,6 +397,50 @@ describe('ClaudeCodeWarmQueryManager', () => {
     expect(warm.close).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    [undefined, 'available', true],
+    ['available', undefined, true],
+    ['available', 'available', true],
+    ['old', 'new', false]
+  ])('compares MCP instructions when consuming a warm query (%s → %s)', async (parked, current, reuse) => {
+    const manager = new ClaudeCodeWarmQueryManager()
+    const warm = warmQuery()
+    startupMock.mockResolvedValueOnce(warm)
+    const request = { key: 'session-1', options: { model: 'sonnet' } }
+
+    await manager.prewarm({
+      ...request,
+      mcpInstructionFingerprints: parked ? { server: parked } : {}
+    })
+    const consumed = await manager.consume({
+      ...request,
+      mcpInstructionFingerprints: current ? { server: current } : {}
+    })
+
+    if (reuse) {
+      expect(consumed?.warmQuery).toBe(warm)
+      expect(consumed?.mcpInstructionFingerprints).toEqual(parked ? { server: parked } : {})
+    } else {
+      expect(consumed).toBeUndefined()
+      await Promise.resolve()
+      expect(warm.close).toHaveBeenCalledOnce()
+    }
+  })
+
+  it('keeps a warm query’s empty instruction snapshot across repeated prewarm requests', async () => {
+    const manager = new ClaudeCodeWarmQueryManager()
+    const warm = warmQuery()
+    startupMock.mockResolvedValueOnce(warm)
+    const request = { key: 'session-1', options: { model: 'sonnet' } }
+
+    await manager.prewarm(request)
+    await manager.prewarm({ ...request, mcpInstructionFingerprints: { server: 'first' } })
+    const consumed = await manager.consume({ ...request, mcpInstructionFingerprints: { server: 'later' } })
+
+    expect(consumed?.warmQuery).toBe(warm)
+    expect(consumed?.mcpInstructionFingerprints).toBeUndefined()
+  })
+
   it('discards a warm query when knowledge bindings change between park and consume', async () => {
     const manager = new ClaudeCodeWarmQueryManager()
     const warm = warmQuery()

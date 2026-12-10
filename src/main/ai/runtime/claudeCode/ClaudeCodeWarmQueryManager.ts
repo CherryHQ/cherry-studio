@@ -18,6 +18,7 @@ import {
   createSpawnClaudeCodeProcess,
   spawnClaudeCodeProcess
 } from './ClaudeCodeProcessManager'
+import { haveMcpInstructionsChanged } from './mcpInstructionFingerprints'
 import type { ClaudeCodeProcessDiagnostics } from './processExitDiagnostics'
 import { resolveClaudeConfigDirectory } from './queryOptions'
 
@@ -26,6 +27,7 @@ const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
 
 type WarmQueryEntry = {
   signature: string
+  mcpInstructionFingerprints?: Readonly<Record<string, string>>
   promise: Promise<WarmQuery | undefined>
   closePromise?: Promise<void>
   usageCapture?: AgentSessionUsageCapture
@@ -39,6 +41,7 @@ export interface WarmQueryRequest {
   initializeTimeoutMs?: number
   /** Spawn-frozen connection identity used to reject stale warm processes. */
   connectionRebuildSignature?: string
+  mcpInstructionFingerprints?: Readonly<Record<string, string>>
   /**
    * Rotation-insensitive identity of the auth/header material the options were built with (e.g. a
    * hash of the provider's enabled key SET and custom headers). The raw rotated key is stripped from
@@ -62,6 +65,7 @@ export interface WarmQueryRequest {
 
 export interface ConsumedWarmQuery {
   warmQuery: WarmQuery
+  mcpInstructionFingerprints?: Readonly<Record<string, string>>
   usageCapture?: AgentSessionUsageCapture
   processDiagnostics: ClaudeCodeProcessDiagnostics
 }
@@ -248,7 +252,10 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
     )
     const existing = this.entries.get(request.key)
 
-    if (existing?.signature === signature) {
+    if (
+      existing?.signature === signature &&
+      !haveMcpInstructionsChanged(existing.mcpInstructionFingerprints, request.mcpInstructionFingerprints)
+    ) {
       this.refreshIdleTimer(request.key, existing)
       return
     }
@@ -269,7 +276,13 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
       return undefined
     })
 
-    const entry: WarmQueryEntry = { signature, promise, usageCapture: request.usageCapture, processDiagnostics }
+    const entry: WarmQueryEntry = {
+      signature,
+      promise,
+      mcpInstructionFingerprints: request.mcpInstructionFingerprints,
+      usageCapture: request.usageCapture,
+      processDiagnostics
+    }
     this.entries.set(request.key, entry)
     this.refreshIdleTimer(request.key, entry)
   }
@@ -289,14 +302,22 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
     this.entries.delete(request.key)
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
 
-    if (entry.signature !== signature) {
+    if (
+      entry.signature !== signature ||
+      haveMcpInstructionsChanged(entry.mcpInstructionFingerprints, request.mcpInstructionFingerprints)
+    ) {
       this.closeDetached(request.key, entry)
       return undefined
     }
 
     const warmQuery = await entry.promise
     if (!warmQuery) return undefined
-    return { warmQuery, usageCapture: entry.usageCapture, processDiagnostics: entry.processDiagnostics }
+    return {
+      warmQuery,
+      mcpInstructionFingerprints: entry.mcpInstructionFingerprints,
+      usageCapture: entry.usageCapture,
+      processDiagnostics: entry.processDiagnostics
+    }
   }
 
   async close(key: string): Promise<void> {

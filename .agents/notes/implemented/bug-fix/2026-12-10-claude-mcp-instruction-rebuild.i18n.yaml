@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-10-claude-mcp-instruction-rebuild.md
+2026-12-10-claude-mcp-instruction-rebuild.md: 9e2566c88733fa81f2ae42df6acb78c115da8656
+2026-12-10-claude-mcp-instruction-rebuild.zh.md: 9f44ba9f8d6a15a0961c0e758cc3a1bacd34d350
