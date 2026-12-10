@@ -1402,6 +1402,125 @@ else process.exit(1);
     expect(result).toMatchObject({ ok: true, reused: false, path: '/managed/dsh' })
   })
 
+  it('rejects a latest-tagged managed DSH repair when the managed version cannot be verified (#19313)', async () => {
+    // If the post-repair snapshot loses version evidence while a shadowing
+    // system copy wins detection, the installer must fail verification
+    // instead of reporting success for the unchanged executable.
+    state.name = 'dsh'
+    state.target = path.join(state.root, 'node_modules')
+    const directory = path.join(state.target, '@deepseek-ai', 'dsh')
+    await mkdir(directory, { recursive: true })
+    await writeFile(
+      path.join(directory, 'package.json'),
+      JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.0', bin: { dsh: 'bin.js' } })
+    )
+    await writeFile(path.join(directory, 'bin.js'), 'installed')
+    await symlink(path.join(directory, 'bin.js'), path.join(state.root, 'dsh'))
+    const binaryManager = application.get('BinaryManager') as any
+    let repaired = false
+    const installByName = vi.fn(async ({ name, targetVersion }: { name: string; targetVersion?: string }) => {
+      expect(name).toBe('dsh')
+      expect(targetVersion).toBe('latest')
+      repaired = true
+      state.managed.dsh = '/managed/dsh'
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        if (!repaired) {
+          // Broken managed tree with nothing usable: the `latest` upgrade
+          // request reaches the managed repair (no system copy detected yet).
+          return {
+            ...base,
+            dsh: { name: 'dsh', availability: { source: 'none' }, application: { status: 'broken' } }
+          }
+        }
+        // Repair succeeded but the follow-up lookup loses version evidence
+        // while a shadowing system copy wins detection.
+        return {
+          ...base,
+          dsh: {
+            name: 'dsh',
+            availability: { source: 'system', path: path.join(state.root, 'dsh') },
+            application: { status: 'applied' }
+          }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const service = new LocalAgentInstallService()
+    const result = await service.install('deepseek-harness', 'latest')
+    expect(installByName).toHaveBeenCalledWith({ name: 'dsh', targetVersion: 'latest' })
+    expect(result).toMatchObject({ ok: false, reason: 'unsupported' })
+  })
+
+  it('settles the latest-tagged version lookup as stopping when quitting during verification (#19313)', async () => {
+    // After the managed repair settles, a slow managed-version lookup must not
+    // hold onStop past the 5s budget: the lookup races the service abort and
+    // settles as typed stopping.
+    const repairedVersion = '0.2.1'
+    const binaryManager = application.get('BinaryManager') as any
+    let releaseLookup!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseLookup = resolve
+    })
+    let repaired = false
+    let postRepairSnapshots = 0
+    const installByName = vi.fn(async ({ name, targetVersion }: { name: string; targetVersion?: string }) => {
+      expect(name).toBe('dsh')
+      expect(targetVersion).toBe('latest')
+      repaired = true
+      state.managed.dsh = '/managed/dsh'
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        if (!repaired) {
+          return {
+            ...base,
+            dsh: { name: 'dsh', availability: { source: 'none' }, application: { status: 'broken' } }
+          }
+        }
+        postRepairSnapshots += 1
+        if (postRepairSnapshots > 1) {
+          // Post-repair discovery already ran; the verification lookup hangs
+          // until released.
+          await gate
+        }
+        return {
+          ...base,
+          dsh: {
+            name: 'dsh',
+            availability: { source: 'mise', path: '/managed/dsh', version: repairedVersion },
+            application: { status: 'applied', version: repairedVersion }
+          }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const service = new LocalAgentInstallService()
+    ;(service as any).onInit()
+    const installing = service.install('deepseek-harness', 'latest')
+    await vi.waitFor(() => expect(installByName).toHaveBeenCalled())
+    // Wait until the verification lookup is pending (preflight, pre-repair
+    // detection, post-repair discovery, then the version lookup).
+    await vi.waitFor(() => {
+      const calls = getToolSnapshots.mock.calls.filter(([names]) => names.includes('dsh')).length
+      expect(calls).toBeGreaterThanOrEqual(4)
+    })
+    const stopping = (service as any).onStop()
+    const timeout = (ms: number, message: string) =>
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(message)), ms))
+    await expect(Promise.race([stopping, timeout(2000, 'stop timed out')])).resolves.toBeUndefined()
+    await expect(Promise.race([installing, timeout(2000, 'install did not settle on abort')])).resolves.toMatchObject({
+      ok: false,
+      reason: 'stopping'
+    })
+    releaseLookup()
+  })
+
   it('settles post-repair discovery as stopping when quitting during the follow-up (#19313)', async () => {
     // After the managed repair settles, a slow shell refresh/detection must
     // not hold onStop past the 5s budget: the follow-up races the service

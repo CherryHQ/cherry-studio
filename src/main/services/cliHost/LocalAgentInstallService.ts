@@ -899,6 +899,40 @@ export class LocalAgentInstallService extends BaseService {
   }
 
   /**
+   * Abort-aware managed-DSH version lookup for post-repair verification of a
+   * non-semver (`latest`) request. Quitting while the snapshot is pending must
+   * settle as typed `stopping` instead of holding `onStop` past the 5s
+   * service stop budget (#19313).
+   */
+  private async getManagedDshVersionAbortAware(): Promise<string | undefined> {
+    const abortSignal = this.abort.signal
+    abortSignal.throwIfAborted()
+    const pending = application.get('BinaryManager').getToolSnapshots(['dsh'])
+    // The snapshot query receives no abort signal and keeps running; avoid
+    // an unhandled rejection when the abort race below wins first.
+    void pending.catch(() => undefined)
+    let onAbort: (() => void) | undefined
+    try {
+      const snapshots = await Promise.race([
+        pending,
+        new Promise<never>((_, reject) => {
+          if (abortSignal.aborted) {
+            reject(abortSignal.reason ?? new Error('Aborted'))
+            return
+          }
+          onAbort = () => reject(abortSignal.reason ?? new Error('Aborted'))
+          abortSignal.addEventListener('abort', onAbort, { once: true })
+        })
+      ])
+      abortSignal.throwIfAborted()
+      const snapshot = snapshots['dsh']
+      return snapshot?.application?.status === 'applied' ? snapshot.application.version : undefined
+    } finally {
+      if (onAbort) abortSignal.removeEventListener('abort', onAbort)
+    }
+  }
+
+  /**
    * Repair a truncated managed DSH install through BinaryManager. The Code page
    * Install button owns this action only when a broken managed tree exists, so
    * it must execute the managed repair (30-min budget, peer-gated clean
@@ -996,12 +1030,15 @@ export class LocalAgentInstallService extends BaseService {
       if (valid(targetVersion) === null) {
         let managedVersion: string | undefined
         try {
-          const snapshot = (await application.get('BinaryManager').getToolSnapshots(['dsh']))['dsh']
-          managedVersion = snapshot?.application?.status === 'applied' ? snapshot.application.version : undefined
+          managedVersion = await this.getManagedDshVersionAbortAware()
         } catch {
+          if (abortSignal.aborted) return { ok: false, reason: 'stopping' }
           managedVersion = undefined
         }
-        if (managedVersion !== undefined && normalize(detectedVersion) !== normalize(managedVersion)) {
+        // Without managed version evidence the selected executable cannot be
+        // proven to be the repaired copy rather than a shadowing system
+        // install, so fail verification instead of reporting success (#19313).
+        if (managedVersion === undefined || normalize(detectedVersion) !== normalize(managedVersion)) {
           return { ok: false, reason: 'unsupported' }
         }
       } else if (normalize(detectedVersion) !== normalize(targetVersion)) {
