@@ -72,11 +72,14 @@ Decided per file part in `prepareChatMessages`
   encoding confidence). Binary bytes or ambiguous legacy encodings get a short
   unsupported note instead of being decoded into mojibake.
 - A non-vision image only degrades to OCR text when OCR actually finds text.
-  Otherwise (empty OCR result, unconfigured or failed OCR) attachment routing
-  raises a localized error before opening the provider request. A gateway-backed
-  model that accepts images must have **Vision** enabled under Provider Settings
-  → model input modalities; that user override takes precedence over the catalog
-  and sends the native image without running OCR.
+  An empty OCR result is a normal outcome: the image is omitted with a
+  model-visible note so a historical picture cannot make every later text-only
+  turn unsendable. An unconfigured or failed OCR path still raises a localized
+  error before opening the provider request, since that is actionable and
+  reproducible with any image. A gateway-backed model that accepts images must
+  have **Vision** enabled under Provider Settings → model input modalities;
+  that user override takes precedence over the catalog and sends the native
+  image without running OCR.
 - Any other per-file failure (missing entry, parse error, failed materialization)
   degrades to a `[could not read this file].` note rather than dropping the
   file or failing the request.
