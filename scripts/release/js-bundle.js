@@ -12,15 +12,7 @@ const {
 } = require('./js-bundle-cache')
 const { writeReleaseMetadata } = require('./release-metadata')
 
-const KNOWN_UNIT_DIRS = new Set([
-  'main',
-  'main-domains',
-  'preload',
-  'renderer',
-  'ui-icons',
-  'utility-process',
-  'pi-acp'
-])
+const KNOWN_UNIT_DIRS = new Set(['main', 'preload', 'renderer', 'ui-icons', 'utility-process', 'pi-acp'])
 
 function parseBundleManifest(value) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -312,8 +304,7 @@ function getUnitBuildCommand(unit) {
         args: ['exec', 'electron-vite', 'build'],
         env: {
           ...customEnv,
-          CHERRY_BUILD_TARGETS: 'main',
-          CHERRY_EXTERNAL_MAIN_DOMAINS: 'true'
+          CHERRY_BUILD_TARGETS: 'main'
         }
       }
     case 'preload':
@@ -335,17 +326,6 @@ function getUnitBuildCommand(unit) {
         env: customEnv
       }
     default:
-      if (unit.domainName) {
-        return {
-          command: 'pnpm',
-          args: ['run', 'build:main-domain'],
-          env: {
-            ...customEnv,
-            CHERRY_MAIN_DOMAIN: unit.domainName,
-            CHERRY_BUILD_OUT_DIR: workDir
-          }
-        }
-      }
       throw new Error(`Unknown bundle unit: ${unit.name}`)
   }
 }
@@ -420,9 +400,7 @@ async function buildCommand() {
 
   const mergeStart = Date.now()
   const rendererUnits = BUNDLE_UNITS.filter((unit) => unit.mergeInto === 'out/renderer')
-  const mainDomainUnits = BUNDLE_UNITS.filter((unit) => unit.mergeInto === 'out/main-domains')
   mergeStagedUnits(rendererUnits, 'out/renderer')
-  mergeStagedUnits(mainDomainUnits, 'out/main-domains')
   const mergeMs = Date.now() - mergeStart
 
   const metadataStart = Date.now()

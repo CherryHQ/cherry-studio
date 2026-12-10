@@ -98,14 +98,11 @@ function createBundleRepoFixture(version = '2.2.6') {
   writeFixtureFile(root, '.node-version', '24.21.0\n')
   writeFixtureFile(root, 'electron.vite.config.ts', 'export default {}\n')
   writeFixtureFile(root, 'electron.vite.entries.config.ts', 'export default {}\n')
-  writeFixtureFile(root, 'electron.vite.main-domains.config.ts', 'export default {}\n')
   writeFixtureFile(root, 'electron.vite.pi.config.ts', 'export default {}\n')
   writeFixtureFile(root, 'vite.ui-icons.config.ts', 'export default {}\n')
   writeFixtureFile(root, 'tsconfig.json', '{}\n')
   writeFixtureFile(root, 'tsconfig.node.json', '{}\n')
   writeFixtureFile(root, 'tsconfig.web.json', '{}\n')
-  writeFixtureFile(root, 'scripts/mainDomainGuard.ts', 'export {}\n')
-  writeFixtureFile(root, 'scripts/release/main-domains.js', 'module.exports = {}\n')
   writeFixtureFile(root, 'src/main/main.ts', 'export const main = 1\n')
   writeFixtureFile(root, 'src/main/features/fileProcessing/index.ts', 'export const fp = 1\n')
   writeFixtureFile(root, 'src/main/features/knowledge/index.ts', 'export const k = 1\n')
@@ -224,7 +221,7 @@ describe('release metadata script', () => {
 })
 
 describe('unit cache key isolation', () => {
-  it('keeps all 11 unit keys invariant on version bumps, releaseNotes edits, SENTRY_AUTH_TOKEN, tests, and docs', () => {
+  it('keeps all 7 unit keys invariant on version bumps, releaseNotes edits, SENTRY_AUTH_TOKEN, tests, and docs', () => {
     const root = createBundleRepoFixture('2.2.6')
     const baseEnv = {
       MAIN_VITE_CHERRYAI_CLIENT_SECRET: 'main-sec',
@@ -235,7 +232,7 @@ describe('unit cache key isolation', () => {
       SENTRY_PROJECT: 'desktop'
     }
     const baseKeys = computeAllUnitCacheKeys({ rootDir: root, env: baseEnv })
-    expect(Object.keys(baseKeys)).toHaveLength(11)
+    expect(Object.keys(baseKeys)).toHaveLength(7)
 
     writeFixtureFile(
       root,
@@ -266,7 +263,7 @@ describe('unit cache key isolation', () => {
     )
   })
 
-  it('isolates main domain, renderer-main, renderer-aux, ui-icons, env, and lockfile changes', () => {
+  it('isolates main, renderer-main, renderer-aux, ui-icons, env, and lockfile changes', () => {
     const root = createBundleRepoFixture('2.2.6')
     const baseEnv = {
       MAIN_VITE_CHERRYAI_CLIENT_SECRET: 'main-1',
@@ -277,18 +274,16 @@ describe('unit cache key isolation', () => {
     }
     const baseKeys = computeAllUnitCacheKeys({ rootDir: root, env: baseEnv })
 
-    // 1. Edit src/main/features/knowledge/* -> only main-domain-knowledge & utility-process change
+    // 1. Edit src/main/features/knowledge/* -> only main & utility-process change
     writeFixtureFile(root, 'src/main/features/knowledge/index.ts', 'export const k = 2\n')
     const afterKnowledge = computeAllUnitCacheKeys({ rootDir: root, env: baseEnv })
-    expect(afterKnowledge['main-domain-knowledge']).not.toBe(baseKeys['main-domain-knowledge'])
+    expect(afterKnowledge.main).not.toBe(baseKeys.main)
     expect(afterKnowledge['utility-process']).not.toBe(baseKeys['utility-process'])
-    expect(afterKnowledge.main).toBe(baseKeys.main)
-    expect(afterKnowledge['main-domain-browser']).toBe(baseKeys['main-domain-browser'])
-    expect(afterKnowledge['main-domain-file-processing']).toBe(baseKeys['main-domain-file-processing'])
-    expect(afterKnowledge['main-domain-local-model']).toBe(baseKeys['main-domain-local-model'])
     expect(afterKnowledge['renderer-main']).toBe(baseKeys['renderer-main'])
     expect(afterKnowledge['renderer-aux']).toBe(baseKeys['renderer-aux'])
     expect(afterKnowledge['ui-icons']).toBe(baseKeys['ui-icons'])
+    expect(afterKnowledge.preload).toBe(baseKeys.preload)
+    expect(afterKnowledge['pi-acp']).toBe(baseKeys['pi-acp'])
 
     // 2. Edit src/renderer/windows/main/* -> only renderer-main changes
     writeFixtureFile(root, 'src/renderer/windows/main/index.html', '<html><body>main</body></html>\n')
@@ -318,7 +313,7 @@ describe('unit cache key isolation', () => {
       env: { ...baseEnv, MAIN_VITE_CHERRYAI_CLIENT_SECRET: 'main-2' }
     })
     expect(afterMainEnv.main).not.toBe(afterIcon.main)
-    expect(afterMainEnv['main-domain-knowledge']).toBe(afterIcon['main-domain-knowledge'])
+    expect(afterMainEnv.preload).toBe(afterIcon.preload)
     expect(afterMainEnv['renderer-main']).toBe(afterIcon['renderer-main'])
 
     // 6. Change RENDERER_VITE_* -> only renderer-main and renderer-aux change
@@ -331,7 +326,7 @@ describe('unit cache key isolation', () => {
     expect(afterRendEnv['ui-icons']).toBe(afterIcon['ui-icons'])
     expect(afterRendEnv.main).toBe(afterIcon.main)
 
-    // 7. Change pnpm-lock.yaml -> all 11 units invalidate
+    // 7. Change pnpm-lock.yaml -> all 7 units invalidate
     writeFixtureFile(root, 'pnpm-lock.yaml', 'lockfileVersion: 9.1\n')
     const afterLock = computeAllUnitCacheKeys({ rootDir: root, env: baseEnv })
     for (const unit of Object.keys(afterIcon)) {
@@ -480,7 +475,7 @@ if (cmd === 'cache-restore') {
     execFileSync('git', ['commit', '-m', 'init'], { cwd: root, stdio: 'pipe' })
   }
 
-  it('skips build commands on full 11-unit cache hit, merges staged dirs, and regenerates metadata', () => {
+  it('skips build commands on full 7-unit cache hit, merges staged dirs, and regenerates metadata', () => {
     const root = createBundleRepoFixture('2.2.6')
     initGitRepo(root)
     const { storePath, helperPath } = setupMockCacheHelper(root)
@@ -536,9 +531,6 @@ if (cmd === 'cache-restore') {
     execFileSync(process.execPath, [jsBundleScript, 'build'], { cwd: root, env, stdio: 'pipe' })
     expect(readFileSync(path.join(root, 'out/renderer/renderer-main.js'), 'utf8')).toBe('cached-renderer-main')
     expect(readFileSync(path.join(root, 'out/renderer/renderer-aux.js'), 'utf8')).toBe('cached-renderer-aux')
-    expect(readFileSync(path.join(root, 'out/main-domains/main-domain-knowledge.js'), 'utf8')).toBe(
-      'cached-main-domain-knowledge'
-    )
     expect(readFileSync(path.join(root, 'out/ui-icons/ui-icons.js'), 'utf8')).toBe('cached-ui-icons')
     expect(readFileSync(path.join(root, 'out/renderer/release-metadata.js'), 'utf8')).toContain('"2.2.7"')
     execFileSync(process.execPath, [jsBundleScript, 'verify'], { cwd: root, env, stdio: 'pipe' })
@@ -569,9 +561,6 @@ if (args.includes('build:agent-runtimes')) {
 } else if (args.includes('build:ui-icons')) {
   unit = 'ui-icons'
   outDir = process.env.CHERRY_BUILD_OUT_DIR
-} else if (args.includes('build:main-domain')) {
-  unit = 'main-domain-' + process.env.CHERRY_MAIN_DOMAIN
-  outDir = process.env.CHERRY_BUILD_OUT_DIR
 } else if (args.includes('electron.vite.entries.config.ts')) {
   unit = 'utility-process'
   outDir = path.join(process.cwd(), 'out/utility-process')
@@ -601,10 +590,10 @@ if (outDir) {
       chmodSync(path.join(fakeBin, 'pnpm'), 0o755)
 
       const keys = computeAllUnitCacheKeys({ rootDir: root, env: {} })
-      // Seed all except `main` and `main-domain-browser`
+      // Seed all except `main` and `preload`
       const seededStore: Record<string, Record<string, string>> = {}
       for (const unit of BUNDLE_UNITS) {
-        if (unit.name === 'main' || unit.name === 'main-domain-browser') continue
+        if (unit.name === 'main' || unit.name === 'preload') continue
         seededStore[`${unit.name}:${keys[unit.name]}`] = { [`${unit.name}.js`]: `cached-${unit.name}` }
       }
       writeFileSync(storePath, JSON.stringify(seededStore))
@@ -626,26 +615,22 @@ if (outDir) {
 
       execFileSync(process.execPath, [jsBundleScript, 'restore-cache'], { cwd: root, env, stdio: 'pipe' })
       expect(readFileSync(ghOutput, 'utf8')).toContain('all-hit=false')
-      expect(readFileSync(ghOutput, 'utf8')).toContain('missing-units=main,main-domain-browser')
+      expect(readFileSync(ghOutput, 'utf8')).toContain('missing-units=main,preload')
 
       execFileSync(process.execPath, [jsBundleScript, 'build'], { cwd: root, env, stdio: 'pipe' })
       const invocations = readInvocations()
-      expect(invocations.map((item) => item.unit).sort()).toEqual(['agent-runtimes', 'main', 'main-domain-browser'])
+      expect(invocations.map((item) => item.unit).sort()).toEqual(['agent-runtimes', 'main', 'preload'])
       expect(readFileSync(path.join(root, 'out/renderer/renderer-main.js'), 'utf8')).toBe('cached-renderer-main')
       expect(readFileSync(path.join(root, 'out/main/main.js'), 'utf8')).toBe('built-main')
-      expect(readFileSync(path.join(root, 'out/main-domains/main-domain-browser.js'), 'utf8')).toBe(
-        'built-main-domain-browser'
-      )
+      expect(readFileSync(path.join(root, 'out/preload/preload.js'), 'utf8')).toBe('built-preload')
       expect(existsSync(path.join(root, 'out/renderer/release-metadata.js'))).toBe(true)
 
       execFileSync(process.execPath, [jsBundleScript, 'save-cache'], { cwd: root, env, stdio: 'pipe' })
       const updatedStore = JSON.parse(readFileSync(storePath, 'utf8'))
       expect(updatedStore[`main:${keys.main}`]).toEqual({ 'main.js': 'built-main' })
-      expect(updatedStore[`main-domain-browser:${keys['main-domain-browser']}`]).toEqual({
-        'main-domain-browser.js': 'built-main-domain-browser'
-      })
+      expect(updatedStore[`preload:${keys.preload}`]).toEqual({ 'preload.js': 'built-preload' })
 
-      // Force rebuild with CHERRY_REBUILD_BUNDLE=true -> rebuilds all 11 units
+      // Force rebuild with CHERRY_REBUILD_BUNDLE=true -> rebuilds all 7 units
       writeFileSync(invocationsPath, '', 'utf8')
       writeFileSync(ghOutput, '')
       execFileSync(process.execPath, [jsBundleScript, 'restore-cache'], {

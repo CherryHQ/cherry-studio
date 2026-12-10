@@ -257,10 +257,35 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     return rebuilt
   }
 
-  private connectBranch(input: AgentRuntimeConnectInput, context: AgentSessionContextRow) {
+  private async connectBranch(input: AgentRuntimeConnectInput, context: AgentSessionContextRow) {
     const storeId = context.durableStoreId
     if (!storeId) throw new Error('Pi Durable context requires durableStoreId')
-    return this.operations.queue(storeId, () => this.open(this.slot(storeId), input, context))
+    for (;;) {
+      const opened = await this.operations.queue(
+        storeId,
+        async (): Promise<
+          | PiDurableRuntimeConnection
+          | ReturnType<typeof unavailableNativeContext>
+          | { retryClose: PiDurableRuntimeConnection }
+        > => {
+          const slot = this.slot(storeId)
+          const existing = slot.connections.get(context.id)
+          // A release that stopped the owner and then failed keeps its connection and that owner in the slot.
+          const retryClose = existing?.isClosing
+            ? existing
+            : slot.owner?.isStopping
+              ? [...slot.connections.values()].find((connection) => connection.isClosing)
+              : undefined
+          return retryClose ? { retryClose } : this.open(slot, input, context)
+        }
+      )
+      if (!('retryClose' in opened)) return opened
+      const { retryClose } = opened
+      const close = () => (input.retryClose ? input.retryClose(retryClose, retryClose.sessionId) : retryClose.close())
+      // Release queues on this store, so retry outside it. The first call can join the release that just
+      // failed; the second one is the retry.
+      await close().catch(() => close())
+    }
   }
 
   private async open(
@@ -270,6 +295,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     recovery?: DurableRecoveryWork
   ) {
     const existing = slot.connections.get(context.id)
+    if (existing?.isClosing) throw new Error('Durable connection is still closing')
     if (existing) return existing
     const current = contexts.context(context.id)
     if (current.status === 'reclaimable' || !current.durableStoreId) {

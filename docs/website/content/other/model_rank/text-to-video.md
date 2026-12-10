@@ -4,7 +4,7 @@
 
 本榜单评测文生视频模型根据文本提示生成视频的能力。
 
-> **数据更新时间**: 2026-12-04 16:44:51 UTC / 2026-12-05 00:44:51 CST (北京时间)
+> **数据更新时间**: 2026-12-09 23:14:59 UTC / 2026-12-10 07:14:59 CST (北京时间)
 
 {% hint style="info" %}
 排行榜反映特定评测和用户投票偏好，不等同于模型在你的任务中一定更好。选择模型时还要考虑价格、速度、上下文、工具调用、隐私和地区可用性。
@@ -16,7 +16,7 @@
 |-----:|:-------|:------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------|--------:|
 |    1 | 1-1    | Gemini Omni 1.2 Flash [<sup>1</sup>](https://blog.google/innovation-and-ai/technology/developers-tools/introducing-gemini-omni-1-2-flash/)            | 1541 (±8)  |  32,626 |
 |    2 | 2-5    | Gemini Omni 1.1 Flash [<sup>1</sup>](https://blog.google/innovation-and-ai/technology/developers-tools/build-with-gemini-omni-1-1-flash/)             | 1514 (±15) |   1,786 |
-|    3 | 2-5    | gemini-omni-flash [<sup>1</sup>](https://deepmind.google/models/gemini-omni/)                                                                         | 1511 (±8)  |  57,873 |
+|    3 | 2-5    | Gemini Omni Flash [<sup>1</sup>](https://deepmind.google/models/gemini-omni/)                                                                         | 1511 (±8)  |  57,873 |
 |    4 | 2-6    | kling-4.0-20261103 [<sup>1</sup>](https://kling.ai/release-note/release-notes/Kling_4)                                                                | 1505 (±16) |   1,366 |
 |    5 | 2-10   | Grok Imagine Video 1.5 [<sup>1</sup>](https://x.com/grok/status/2096298105213952178)                                                                  | 1487 (±19) |   1,248 |
 |    6 | 4-8    | Dreamina Seedance 2.5 (720p) [<sup>1</sup>](https://seed.bytedance.com/en/seedance2_5)                                                                | 1487 (±7)  |  35,571 |

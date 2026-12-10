@@ -1897,7 +1897,10 @@ describe('local protocol processes', () => {
   })
 
   it.each(['acp', 'codex'] as const)('%s denies outstanding approvals on close', async (protocol) => {
-    const { connection, events, drained } = create(protocol, 'permission')
+    const { connection, events, drained } = create(
+      protocol,
+      protocol === 'acp' ? 'slow-permission-close' : 'permission'
+    )
     await connection.start(cwd)
     const sending = connection.send(input)
     await vi.waitFor(() => expect(events.some((event) => event.type === 'tool-approval-request')).toBe(true))

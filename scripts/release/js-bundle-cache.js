@@ -2,8 +2,6 @@ const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 
-const { MAIN_DOMAINS } = require('./main-domains')
-
 const BUNDLE_CACHE_VERSION = 2
 
 const EXTERNAL_ICON_EXCLUDE_PATHS = [
@@ -54,28 +52,6 @@ const RENDERER_ENV_KEYS = [
   'SENTRY_PROJECT'
 ]
 
-const MAIN_DOMAIN_UNITS = [...MAIN_DOMAINS]
-  .sort((a, b) => Number(b.requiresAgentRuntimes) - Number(a.requiresAgentRuntimes))
-  .map((domain) => ({
-    name: domain.unitName,
-    domainName: domain.name,
-    stageDir: domain.unitName,
-    mergeInto: 'out/main-domains',
-    requiresAgentRuntimes: domain.requiresAgentRuntimes,
-    hasSecrets: false,
-    excludeFromCache: [],
-    inputPaths: [
-      ...SHARED_BUILD_INPUTS,
-      'electron.vite.main-domains.config.ts',
-      'scripts/mainDomainGuard.ts',
-      'scripts/release/main-domains.js',
-      'tsconfig.node.json',
-      ...domain.inputPaths
-    ],
-    excludeInputPaths: domain.excludePaths,
-    envKeys: ['SENTRY_SOURCE_MAP_UPLOAD', 'SENTRY_ORG', 'SENTRY_PROJECT']
-  }))
-
 const BUNDLE_UNITS = [
   {
     name: 'renderer-main',
@@ -119,11 +95,10 @@ const BUNDLE_UNITS = [
       'packages/remote-protocol',
       'packages/remote-transport',
       'packages/sandbox',
-      'scripts/release/main-domains.js',
       'native/selection-panel/build.js',
       'native/external-app/build.cjs'
     ],
-    excludeInputPaths: MAIN_DOMAINS.map((domain) => domain.dir),
+    excludeInputPaths: [],
     envKeys: [
       'MAIN_VITE_CHERRYAI_CLIENT_SECRET',
       'MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET',
@@ -195,7 +170,6 @@ const BUNDLE_UNITS = [
     excludeInputPaths: [],
     envKeys: ['SENTRY_SOURCE_MAP_UPLOAD', 'SENTRY_ORG', 'SENTRY_PROJECT']
   },
-  ...MAIN_DOMAIN_UNITS,
   {
     name: 'preload',
     outDir: 'out/preload',

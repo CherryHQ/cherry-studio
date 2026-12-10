@@ -75,6 +75,10 @@ export class DurableBackend {
 
   private constructor(private readonly registry: Registry) {}
 
+  get isStopping(): boolean {
+    return this.stopping
+  }
+
   static async restoredInput(context: AgentSessionContextRow, storage: Storage): Promise<AgentRuntimeConnectInput> {
     const session = agentSessionService.getById(context.sessionId)
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined

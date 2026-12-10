@@ -11,6 +11,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { groupTable } from '@data/db/schemas/group'
 import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -2259,6 +2260,55 @@ describe('AgentSessionService', () => {
 
     const rows = await dbh.db.select().from(agentWorkspaceTable)
     expect(rows).toHaveLength(0)
+  })
+
+  describe('custom groups', () => {
+    const SESSION_GROUP_A = '11111111-1111-4111-8111-111111111201'
+    const SESSION_GROUP_B = '11111111-1111-4111-8111-111111111202'
+    const TOPIC_GROUP = '11111111-1111-4111-8111-111111111203'
+    const MISSING_GROUP = '11111111-1111-4111-8111-111111111299'
+
+    it('updates, validates, and moves sessions across custom groups', async () => {
+      await dbh.db.insert(groupTable).values([
+        { id: SESSION_GROUP_A, entityType: 'session', name: 'Session Group A', orderKey: 'a0' },
+        { id: SESSION_GROUP_B, entityType: 'session', name: 'Session Group B', orderKey: 'a1' },
+        { id: TOPIC_GROUP, entityType: 'topic', name: 'Topic Only Group', orderKey: 'a0' }
+      ])
+
+      const workspace = await createWorkspace('group-move')
+      const sessionA = await createSession('Session A', workspace.id)
+      const sessionB1 = await createSession('Session B1', workspace.id)
+      const sessionB2 = await createSession('Session B2', workspace.id)
+      const [firstB, secondB] = [sessionB1, sessionB2].sort((a, b) =>
+        a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0
+      )
+
+      const updated = agentSessionService.update(sessionA.id, { groupId: SESSION_GROUP_A })
+      expect(updated.groupId).toBe(SESSION_GROUP_A)
+      agentSessionService.update(firstB.id, { groupId: SESSION_GROUP_B })
+      agentSessionService.update(secondB.id, { groupId: SESSION_GROUP_B })
+
+      expect(captureError(() => agentSessionService.update(sessionA.id, { groupId: MISSING_GROUP }))).toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR
+      })
+      expect(captureError(() => agentSessionService.update(sessionA.id, { groupId: TOPIC_GROUP }))).toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR
+      })
+
+      const moved = agentSessionService.move(sessionA.id, {
+        groupId: SESSION_GROUP_B,
+        order: { before: secondB.id }
+      })
+      expect(moved.groupId).toBe(SESSION_GROUP_B)
+      expect(moved.orderKey > firstB.orderKey).toBe(true)
+      expect(moved.orderKey < secondB.orderKey).toBe(true)
+
+      const cleared = agentSessionService.move(sessionA.id, {
+        groupId: null,
+        order: { position: 'first' }
+      })
+      expect(cleared.groupId).toBeNull()
+    })
   })
 })
 

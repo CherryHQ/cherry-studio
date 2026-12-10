@@ -368,8 +368,15 @@
     {
       "idx": 52,
       "version": "6",
-      "when": 1796644043547,
-      "tag": "0052_add_user_model_preferred_endpoint_type",
+      "when": 1796739756981,
+      "tag": "0052_silky_nighthawk",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1796901621970,
+      "tag": "0053_add_user_model_preferred_endpoint_type",
       "breakpoints": true
     }
   ],

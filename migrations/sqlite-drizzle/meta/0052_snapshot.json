@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "df49ff7a-ef65-46a3-bc71-c923bc78e49a",
+  "id": "66aed307-960c-4d7f-bf1f-26ab448a7e80",
   "prevId": "46a18f24-28c1-40c9-9558-c0043ffd8b51",
   "tables": {
     "agent": {
@@ -892,6 +892,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "group_id": {
+          "name": "group_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "model": {
           "name": "model",
           "type": "text",
@@ -1052,6 +1059,13 @@
             "updated_at"
           ],
           "isUnique": false
+        },
+        "agent_session_group_id_idx": {
+          "name": "agent_session_group_id_idx",
+          "columns": [
+            "group_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -1074,6 +1088,19 @@
           "tableTo": "agent",
           "columnsFrom": [
             "agent_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "agent_session_group_id_group_id_fk": {
+          "name": "agent_session_group_id_group_id_fk",
+          "tableFrom": "agent_session",
+          "tableTo": "group",
+          "columnsFrom": [
+            "group_id"
           ],
           "columnsTo": [
             "id"
@@ -7134,6 +7161,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "group_id": {
+          "name": "group_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "active_node_id": {
           "name": "active_node_id",
           "type": "text",
@@ -7212,6 +7246,13 @@
             "assistant_id"
           ],
           "isUnique": false
+        },
+        "topic_group_id_idx": {
+          "name": "topic_group_id_idx",
+          "columns": [
+            "group_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -7221,6 +7262,19 @@
           "tableTo": "assistant",
           "columnsFrom": [
             "assistant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "topic_group_id_group_id_fk": {
+          "name": "topic_group_id_group_id_fk",
+          "tableFrom": "topic",
+          "tableTo": "group",
+          "columnsFrom": [
+            "group_id"
           ],
           "columnsTo": [
             "id"
@@ -7479,13 +7533,6 @@
         },
         "endpoint_types": {
           "name": "endpoint_types",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "preferred_endpoint_type": {
-          "name": "preferred_endpoint_type",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

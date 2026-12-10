@@ -499,8 +499,8 @@ importers:
         specifier: 2.0.72
         version: 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
       '@ai-sdk/perplexity':
-        specifier: ^3.0.29
-        version: 3.0.29(zod@4.6.6)
+        specifier: ^3.1.15
+        version: 3.1.15(zod@4.6.6)
       '@ai-sdk/provider':
         specifier: 3.0.19
         version: 3.0.19
@@ -537,6 +537,9 @@ importers:
       '@changesets/read':
         specifier: ^1.0.1
         version: 1.0.1
+      '@cherryinternal/accounts-portal':
+        specifier: 0.3.0
+        version: 0.3.0
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:packages/agent-runtime
@@ -3319,8 +3322,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/perplexity@3.0.29':
-    resolution: {integrity: sha512-9UfV7ywpnxNLPI/hdheFPHXDdLG9vLqNoPSdRTPV+nPAX117zMtBmqD5KSvmXTjeF7IXpObUZ9bWzwMR/ewL1g==}
+  '@ai-sdk/perplexity@3.1.15':
+    resolution: {integrity: sha512-IZn6d8uNvEmb5U8tC8fri9VZx/Yk3L5I679r4GTE7FmmU4IiqpZ5TT/B5Rp23K6+4NMKa/c4jymuJ6YqSlSa9g==}
     engines: {node: '>=18'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -3914,6 +3917,17 @@ packages:
   '@changesets/write@1.0.1':
     resolution: {integrity: sha512-q/ThtP9gcnEP6xlv7LrY26C2mHqdGBti/MmOVngt/M/oIGYkssmQGxPK9WzBNt2juVcH/vml2WQ+ra8LXYOTaA==}
     engines: {node: ^22.11 || ^24 || >=26}
+
+  '@cherryinternal/accounts-portal@0.3.0':
+    resolution: {integrity: sha512-GdIuHzs38YzZjdoRKcV7/Zct95CDjj2EKCqSFBEBYkFjaa0caCbyDqeQVe981IkHEeXS+rtOSFGuOAG5Mf179w==}
+    peerDependencies:
+      expo-localization: '*'
+      react-native-localize: '*'
+    peerDependenciesMeta:
+      expo-localization:
+        optional: true
+      react-native-localize:
+        optional: true
 
   '@cherrystudio/analytics-client@1.4.0':
     resolution: {integrity: sha512-67Tg76o6Gl5upLqigZjpY5xMscf6WA1F6bQMD3JcuoeZmcl+qTNCjZC8XC10OdTdE5l1D6TWXuiEqVv1NnB31A==}
@@ -17453,7 +17467,7 @@ snapshots:
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
       zod: 4.6.6
 
-  '@ai-sdk/perplexity@3.0.29(zod@4.6.6)':
+  '@ai-sdk/perplexity@3.1.15(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
@@ -18557,6 +18571,8 @@ snapshots:
       '@changesets/format': 0.1.2
       '@changesets/types': 7.0.0
       human-id: 4.2.2
+
+  '@cherryinternal/accounts-portal@0.3.0': {}
 
   '@cherrystudio/analytics-client@1.4.0(typescript@5.9.3)':
     optionalDependencies:

@@ -224,6 +224,7 @@ Runtime adapters own only native mechanics:
 | Current workspace guarantee | Each driver supplies cwd/workspace context through its native base or the common custom-base compensation block. |
 | Coding/runtime handbook and native tool snippets | Owned by each runtime's native base, never copied into the common materializer. |
 | Per-call `intent` (why a tool is called, shown above the tool row) | For a DeepSeek model (`offersToolIntent`), Pi and Pi Durable apply `@cherrystudio/agent-behavior`'s `createToolIntent()` to every tool and carry `TOOL_INTENT_GUIDE` with it (Pi appends it to the system prompt; Durable renders a `tool_intent` section). Other models narrate between calls themselves and are not offered the argument; their calls still have a stray `intent` removed. The guide never enters the common materializer, because only runtimes that offer the argument may ask for it. |
+| Bash sandbox limits and the `dangerouslyDisableSandbox` escape | A sandboxed Claude Code session appends `SANDBOX_PROMPT_GUIDANCE` after the common append, because the CLI reports a blocked file access only as the command's error. Pi Durable states the same limits in its sandboxed tool description. Neither enters the common materializer, because only a sandboxed session may run with them. See [Tool Approval](./tool-approval.md). |
 
 Claude Code uses its bundled `agents-md@builtin` plugin to load workspace instructions. Nested `AGENTS.md` files follow the native text `Read` behavior; Cherry does not inject them before `Edit`, `Write`, or other tools. Sealed sessions retain `settingSources: []` and do not automatically load workspace instruction files.
 
@@ -1036,9 +1037,8 @@ old policy.
 ## pi driver resource boundary
 
 pi runs in-process through the SDK, but Cherry still owns the runtime boundary.
-The driver must not import the user's standalone pi setup from `~/.pi/agent`
-(apart from the Windows `shellPath` field below), and must not silently trust
-executable or prompt resources from a workspace.
+The driver uses Cherry's own Pi home. Workspace discovery is limited to text
+context files.
 
 Allowed in v1:
 
@@ -1085,13 +1085,8 @@ Allowed in v1:
   Context files are workspace **text**, a different trust class than executable
   extensions (which stay off). This is the only project-discovered resource pi
   loads; everything else below is still disabled.
-- On Windows, the top-level `shellPath` from the user's global pi
-  `settings.json` — read as a single field, validated to name an available
-  `bash.exe`, and passed to the in-memory settings manager and the managed Bash
-  tool. Without it pi resolves `bash` from PATH and silently lands in the WSL
-  shim. An invalid configured path fails startup rather than switching
-  execution environments behind the user's back; an absent one falls back to
-  Cherry's own Git Bash discovery.
+- On Windows, Cherry passes a Git Bash executable to Pi Durable's execution
+  environment when discovery finds one.
 
 On Windows, Pi and Pi Durable also expose the native `powershell` tool. Pi searches
 for `pwsh.exe` before Windows PowerShell; Durable tries `pwsh`, then `powershell`
@@ -1105,9 +1100,8 @@ different shell.
 
 Disallowed in v1 unless Cherry adds an explicit trust/import flow:
 
-- User-global pi resources under the standalone pi home (`~/.pi/agent`) other
-  than the `shellPath` field above, or user skill folders such as
-  `~/.agents/skills`.
+- User-global pi resources under the standalone pi home (`~/.pi/agent`),
+  including `settings.json`, and user skill folders such as `~/.agents/skills`.
 - Disk prompts from any pi home, including Cherry-owned `SYSTEM.md` and
   `APPEND_SYSTEM.md`; Cherry's `PromptBuilder` is the only persona source.
 - Workspace project resources: `.pi/extensions`, `.pi/skills`, `.pi/prompts`,
