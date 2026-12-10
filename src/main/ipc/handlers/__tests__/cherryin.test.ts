@@ -12,7 +12,8 @@ const { cherryInOAuthService, runtimeService } = vi.hoisted(() => ({
 vi.mock('@main/services/oauth/CherryInOAuthService', () => ({ cherryInOAuthService }))
 
 import { application } from '@application'
-import { OAuthSignInCancelledError } from '@main/services/oauth/errors'
+import { CherryInOAuthServiceError } from '@main/services/oauth/CherryInOAuthConfig'
+import { OAuthAuthenticationRequiredError, OAuthSignInCancelledError } from '@main/services/oauth/errors'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 
@@ -79,6 +80,20 @@ describe('cherryinHandlers', () => {
       cherryinHandlers['cherryin.get_balance']({ apiHost: 'https://open.cherryin.ai' }, { senderId: 'w1' })
     ).resolves.toEqual({ balance: 1, profile: null })
     expect(cherryInOAuthService.getBalance).toHaveBeenCalledWith('https://open.cherryin.ai')
+  })
+
+  it('preserves the authentication requirement across the balance IPC boundary', async () => {
+    const expired = new OAuthAuthenticationRequiredError('cherryin')
+    cherryInOAuthService.getBalance.mockRejectedValueOnce(
+      new CherryInOAuthServiceError('Failed to get balance', expired)
+    )
+
+    const error = await cherryinHandlers['cherryin.get_balance'](
+      { apiHost: 'https://open.cherryin.ai' },
+      { senderId: 'w1' }
+    ).catch((caught: unknown) => caught)
+
+    expect(IpcError.from(error).toJSON()).toMatchObject({ code: oauthErrorCodes.AUTHENTICATION_REQUIRED })
   })
 
   it('dispatches logout to the service', async () => {

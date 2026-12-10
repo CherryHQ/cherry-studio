@@ -45,11 +45,13 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const [isCancellingLogin, setIsCancellingLogin] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [isLoadingData, setIsLoadingData] = useState(false)
+  const [sessionExpired, setSessionExpired] = useState(false)
   const [balanceInfo, setBalanceInfo] = useState<CherryInBalance | null>(null)
   const [oauthTokenOverride, setOauthTokenOverride] = useState<boolean | null>(null)
   // `oauth.has_token` returns only a boolean — the access/refresh tokens stay in
   // the main process and never reach the renderer (null = status not loaded yet).
   const [remoteHasOAuthToken, setRemoteHasOAuthToken] = useState<boolean | null>(null)
+  const balanceRequestId = useRef(0)
   const topupInProgressRef = useRef(false)
   const signInRequestIdRef = useRef<string | null>(null)
 
@@ -70,15 +72,23 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const hasOAuthToken = oauthTokenOverride ?? remoteHasOAuthToken ?? false
 
   const fetchData = useCallback(async () => {
+    const requestId = ++balanceRequestId.current
     setIsLoadingData(true)
     try {
       const balance = await ipcApi.request('cherryin.get_balance', { apiHost: CHERRYIN_OAUTH_SERVER })
+      if (requestId !== balanceRequestId.current) return
       setBalanceInfo(balance)
+      setSessionExpired(false)
     } catch (error) {
-      logger.warn('Failed to fetch balance:', error as Error)
+      if (requestId !== balanceRequestId.current) return
+      if (error instanceof IpcError && error.code === oauthErrorCodes.AUTHENTICATION_REQUIRED) {
+        setSessionExpired(true)
+      } else {
+        logger.warn('Failed to fetch balance:', error as Error)
+      }
       setBalanceInfo(null)
     } finally {
-      setIsLoadingData(false)
+      if (requestId === balanceRequestId.current) setIsLoadingData(false)
     }
   }, [])
 
@@ -131,6 +141,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
           requestId
         }
       )
+      setSessionExpired(false)
       setOauthTokenOverride(true)
       void refreshHasToken()
       if (hasOAuthToken) void fetchData()
@@ -175,6 +186,9 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
 
     try {
       await ipcApi.request('cherryin.logout', { apiHost: CHERRYIN_OAUTH_SERVER })
+      balanceRequestId.current++
+      setIsLoadingData(false)
+      setSessionExpired(false)
       setOauthTokenOverride(false)
       setBalanceInfo(null)
 
@@ -222,7 +236,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const authorizeActions = (
     <div className="flex flex-wrap items-center gap-2">
       <Button
-        variant={hasOAuthToken ? 'outline' : 'emphasis'}
+        variant={hasOAuthToken && !sessionExpired ? 'outline' : 'emphasis'}
         onClick={handleOAuthLogin}
         disabled={isLoggingIn || isLoggingOut}>
         {isLoggingIn ? <RefreshCw className="size-4 animate-spin" aria-hidden /> : null}
@@ -236,7 +250,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
     </div>
   )
 
-  if (!hasOAuthToken) {
+  if (!hasOAuthToken || sessionExpired) {
     return (
       <div className={oauthCardClasses.container}>
         <div className={oauthCardClasses.shell}>
@@ -245,10 +259,14 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
               <Cherryin.Avatar shape="circle" size={40} />
               <div className={oauthCardClasses.nameBlock}>
                 <div className={oauthCardClasses.loggedInName}>
-                  {t('settings.provider.oauth.cherryIn.not_logged_in')}
+                  {sessionExpired
+                    ? t('settings.provider.oauth.cherryIn.session_expired')
+                    : t('settings.provider.oauth.cherryIn.not_logged_in')}
                 </div>
                 <div className={cn(oauthCardClasses.loggedInEmail, 'text-muted-foreground')}>
-                  {t('settings.provider.oauth.cherryIn.tagline')}
+                  {hasKeys
+                    ? t('settings.provider.oauth.cherryIn.saved_keys_hint')
+                    : t('settings.provider.oauth.cherryIn.tagline')}
                 </div>
               </div>
             </div>
