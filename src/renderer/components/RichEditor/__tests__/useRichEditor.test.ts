@@ -1,8 +1,10 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { Editor } from '@tiptap/core'
 import { Selection, TextSelection } from '@tiptap/pm/state'
+import { t } from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { toast } from '@renderer/services/toast'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 vi.mock('@renderer/hooks/useCodeStyle', () => ({
@@ -55,6 +57,25 @@ const pasteImage = (editor: Editor, text = '') => {
     }
   })
   editor.view.dom.dispatchEvent(event)
+  return event
+}
+
+const pasteFiles = (
+  editor: Editor,
+  {
+    types = ['Files'],
+    items = [],
+    files,
+    text = ''
+  }: { types?: string[]; items?: Pick<DataTransferItem, 'kind' | 'type' | 'getAsFile'>[]; files: File[]; text?: string }
+) => {
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', {
+    value: { types, items, files, getData: (type: string) => (type === 'text/plain' ? text : '') }
+  })
+  act(() => {
+    editor.view.dom.dispatchEvent(event)
+  })
   return event
 }
 
@@ -153,6 +174,131 @@ describe('useRichEditor autoFocus', () => {
 })
 
 describe('useRichEditor markdown paste', () => {
+  const jpgBytes = new Uint8Array([255, 216, 255, 224])
+  const pngBytes = new Uint8Array([137, 80, 78, 71])
+  const jpgFile = new File([jpgBytes], 'photo.JPG', { type: '' })
+  const pngFile = new File([pngBytes], 'clip_test.png', { type: 'image/png' })
+  const jpgItem = { kind: 'file', type: '', getAsFile: () => jpgFile }
+
+  it.each([
+    { shape: 'A: an empty-MIME item and a JPEG file', items: [jpgItem], files: [jpgFile], jpg: true },
+    { shape: 'B: a PNG file without items', items: [], files: [pngFile], jpg: false },
+    { shape: 'C: an empty-MIME JPEG item without files', items: [jpgItem], files: [], jpg: true }
+  ])('inserts one managed image from $shape', async ({ items, files, jpg }) => {
+    const ext = jpg ? 'jpg' : 'png'
+    const entry = { id: `entry-${ext}`, name: 'Pasted Image', ext }
+    const path = `/tmp/notes/${entry.id}.${ext}`
+    const url = `file://${path}`
+    vi.mocked(window.api.file.createInternalEntry).mockResolvedValue(entry as never)
+    vi.mocked(window.api.file.getPhysicalPath).mockResolvedValue(AbsoluteFilePathSchema.parse(path))
+
+    const onChange = vi.fn<(markdown: string) => void>()
+    const { result } = renderHook(() => useRichEditor({ initialContent: '', autoFocus: false, onChange }))
+    const editor = getEditor(result)
+    act(() => {
+      editor.view.dom.dispatchEvent(new FocusEvent('focus'))
+    })
+    const event = pasteFiles(editor, { items, files })
+
+    expect(event.defaultPrevented).toBe(true)
+    await waitFor(() => expect(onChange.mock.lastCall?.[0]).toContain(url))
+    expect(window.api.file.createInternalEntry).toHaveBeenCalledTimes(1)
+    expect(window.api.file.createInternalEntry).toHaveBeenCalledWith({
+      source: 'bytes',
+      data: jpg ? jpgBytes : pngBytes,
+      name: 'Pasted Image',
+      ext,
+      cleanupPolicy: 'manual'
+    })
+    expect(window.api.file.getPhysicalPath).toHaveBeenCalledWith({ id: entry.id })
+    expect(countImageNodes(editor)).toBe(1)
+    expect(editor.getJSON().content).toContainEqual(
+      expect.objectContaining({ type: 'image', attrs: expect.objectContaining({ src: url }) })
+    )
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('shows an error and inserts no image when saving a pasted image fails', async () => {
+    vi.mocked(window.api.file.createInternalEntry).mockRejectedValueOnce(new Error('disk full'))
+    const { result } = renderHook(() => useRichEditor({ initialContent: '', autoFocus: false }))
+    const editor = getEditor(result)
+    let event: Event | undefined
+    act(() => {
+      event = pasteImage(editor)
+    })
+
+    expect(event?.defaultPrevented).toBe(true)
+    await waitFor(() => expect(window.api.file.createInternalEntry).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledExactlyOnceWith(t('richEditor.imageUploader.uploadError')))
+    expect(countImageNodes(editor)).toBe(0)
+  })
+
+  it('pastes Markdown with a bold caption alongside an empty-MIME image file', () => {
+    const { result } = renderHook(() => useRichEditor({ initialContent: '', autoFocus: false }))
+    const editor = getEditor(result)
+    pasteFiles(editor, { types: ['text/plain', 'Files'], items: [jpgItem], files: [jpgFile], text: '**caption**' })
+
+    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(countImageNodes(editor)).toBe(0)
+    expect(editor.getMarkdown()).toBe('**caption**')
+    expect(editor.getJSON().content?.[0]?.content).toContainEqual({
+      type: 'text',
+      text: 'caption',
+      marks: [{ type: 'bold' }]
+    })
+  })
+
+  it('ignores a JPEG filename when the clipboard file declares PDF MIME', () => {
+    const { result } = renderHook(() => useRichEditor({ initialContent: '', autoFocus: false }))
+    const editor = getEditor(result)
+    const pdfFile = new File([new Uint8Array([37, 80, 68, 70])], 'photo.jpg', { type: 'application/pdf' })
+    const event = pasteFiles(editor, { files: [pdfFile] })
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(countImageNodes(editor)).toBe(0)
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.info).not.toHaveBeenCalled()
+  })
+
+  it('ignores a bare image file pasted into a code block', () => {
+    const { result } = renderHook(() => useRichEditor({ initialContent: '```js\nconst a = 1\n```', autoFocus: false }))
+    const editor = getEditor(result)
+    act(() => {
+      editor.commands.setTextSelection(2)
+    })
+    expect(editor.state.selection.$from.parent.type.name).toBe('codeBlock')
+    const beforePaste = editor.getJSON()
+    const event = pasteFiles(editor, { files: [pngFile] })
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(countImageNodes(editor)).toBe(0)
+    expect(editor.getText({ blockSeparator: '' })).toBe('const a = 1')
+    expect(editor.getJSON()).toEqual(beforePaste)
+  })
+
+  it('preserves the selection when a bare image file is pasted with images disabled', () => {
+    const { result } = renderHook(() =>
+      useRichEditor({ initialContent: 'hello world', autoFocus: false, enableImageInsertion: false })
+    )
+    const editor = getEditor(result)
+    act(() => {
+      const { state } = editor.view
+      editor.view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, 1, 6)))
+    })
+    const event = pasteFiles(editor, { files: [pngFile] })
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(editor.state.selection.from).toBe(1)
+    expect(editor.state.selection.to).toBe(6)
+    expect(editor.getText()).toBe('hello world')
+    expect(countImageNodes(editor)).toBe(0)
+    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.info).not.toHaveBeenCalled()
+  })
+
   it('renders block markdown with carriage-return line endings pasted into an existing paragraph', async () => {
     const { result } = renderHook(() => useRichEditor({ initialContent: 'before', autoFocus: false }))
     await act(async () => {
