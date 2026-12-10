@@ -5515,7 +5515,7 @@ describe('AgentSessionRuntimeService', () => {
       expect(mocks.cacheSetShared).not.toHaveBeenCalled()
     })
 
-    it('publishes unavailable state instead of retaining a previous reading', async () => {
+    it('publishes unavailable state when no confirmed reading exists yet', async () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
       const entry = getEntry(service)
@@ -5533,6 +5533,55 @@ describe('AgentSessionRuntimeService', () => {
         result: unavailable
       })
     })
+
+    it('retains a confirmed reading when a transient unknown arrives mid-turn (#26743)', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const confirmed = reading(42)
+      mocks.cacheGetShared.mockImplementation((key: string) =>
+        key === 'agent.session.context_usage.session-1'
+          ? { modelId: baseTurnInput.modelId, result: confirmed }
+          : undefined
+      )
+      const unavailable = {
+        status: 'unknown',
+        error: {
+          operation: 'contextUsage',
+          code: 'missing-native-context-or-model',
+          message: 'Waiting for native usage'
+        }
+      }
+      entry.connection = { getContextUsage: vi.fn().mockResolvedValue(unavailable) } as any
+
+      ;(service as any).refreshContextUsage(entry)
+      await vi.waitFor(() => expect(entry.contextUsageRefresh).toBeUndefined())
+      expect(mocks.cacheSetShared).not.toHaveBeenCalled()
+    })
+
+    it.each([{ status: 'unsupported' }, { status: 'rejected' }] as const)(
+      'retains a confirmed reading on transient %s (#26743)',
+      async ({ status }) => {
+        const service = new AgentSessionRuntimeService()
+        service.beginTurn(baseTurnInput)
+        const entry = getEntry(service)
+        const confirmed = reading(42)
+        mocks.cacheGetShared.mockImplementation((key: string) =>
+          key === 'agent.session.context_usage.session-1'
+            ? { modelId: baseTurnInput.modelId, result: confirmed }
+            : undefined
+        )
+        const transient = {
+          status,
+          error: { operation: 'contextUsage', code: 'transient', message: 'transient' }
+        }
+        entry.connection = { getContextUsage: vi.fn().mockResolvedValue(transient) } as any
+
+        ;(service as any).refreshContextUsage(entry)
+        await vi.waitFor(() => expect(entry.contextUsageRefresh).toBeUndefined())
+        expect(mocks.cacheSetShared).not.toHaveBeenCalled()
+      }
+    )
   })
 
   it('enters native OpenCode Plan and returns to Build through the shared permission menu', async () => {

@@ -633,8 +633,10 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
         isBusy={isCompacting}
         // The cached reading is only refreshed when a turn settles, so it goes stale mid-turn. Main
         // throttles this and answers on the shared-cache key; a session with no live connection
-        // keeps showing its last reading.
+        // keeps showing its last reading. Skip the refresh while a confirmed reading is already
+        // visible so hovering the ring never replaces it with an unknown value (#26743).
         onPointerEnter={() => {
+          if (percentage !== null && usage) return
           void ipcApi.request('ai.agent.session.refresh_context_usage', { sessionId })
         }}
       />
