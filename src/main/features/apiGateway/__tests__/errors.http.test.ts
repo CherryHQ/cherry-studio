@@ -930,6 +930,13 @@ it.each([
     overflow: true,
     counts: '41234 tokens > 32768 maximum'
   },
+  {
+    message: "The input (586107 tokens) is longer than the model's context length (262144 tokens).",
+    code: 'invalid_request_error',
+    status: 400,
+    overflow: true,
+    counts: '586107 tokens > 262144 maximum'
+  },
   { message: 'The request cannot be processed.', code: 'context_length_exceeded', status: 400, overflow: true },
   {
     message: 'prompt is too long: 100 tokens > 90 maximum',
