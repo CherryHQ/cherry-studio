@@ -12,7 +12,10 @@ import NavbarIcon from '@renderer/components/NavbarIcon'
 import { getSettingsSectionTitleKey } from '@renderer/components/settingsMenu'
 import { WindowControls } from '@renderer/components/WindowControls'
 import { useTabs } from '@renderer/hooks/tab'
-import { useMacWindowControlsWidth } from '@renderer/hooks/useLeadingWindowControlsOverlay'
+import {
+  useLeadingWindowControlsOverlay,
+  useMacWindowControlsWidth
+} from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { SidebarAvailableContext } from '@renderer/hooks/useSidebarAvailable'
@@ -40,6 +43,7 @@ export function MainWindowShell() {
   }
   const [launchpadOpen, setLaunchpadOpen] = useState(false)
   const fullscreen = useNativeFullscreen()
+  const hasLeadingWindowControls = useLeadingWindowControlsOverlay()
   const windowControlsWidth = useMacWindowControlsWidth()
   const sidebarToolbarActions = (
     <>
@@ -70,7 +74,15 @@ export function MainWindowShell() {
         isWin && 'h-[env(titlebar-area-height,var(--app-top-chrome-height))]',
         isHome && 'gap-0 transition-[padding-left] duration-300 ease-in-out motion-reduce:transition-none'
       )}
-      style={isMac && !fullscreen && !sidebarOpen ? { paddingLeft: `max(80px, ${windowControlsWidth})` } : undefined}>
+      style={
+        !fullscreen && !sidebarOpen
+          ? isMac
+            ? { paddingLeft: `max(80px, ${windowControlsWidth})` }
+            : hasLeadingWindowControls
+              ? { paddingLeft: `calc(${windowControlsWidth} + 8px)` }
+              : undefined
+          : undefined
+      }>
       {!isHome && (
         <>
           <BackButton

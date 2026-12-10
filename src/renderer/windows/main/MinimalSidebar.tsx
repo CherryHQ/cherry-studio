@@ -12,7 +12,10 @@ import NavbarIcon from '@renderer/components/NavbarIcon'
 import { UserAvatar } from '@renderer/components/Sidebar'
 import { UserAccountPanel } from '@renderer/components/UserAccountPanel'
 import useAvatar from '@renderer/hooks/useAvatar'
-import { useMacWindowControlsWidth } from '@renderer/hooks/useLeadingWindowControlsOverlay'
+import {
+  useLeadingWindowControlsOverlay,
+  useMacWindowControlsWidth
+} from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { isMac, isWin } from '@renderer/utils/platform'
@@ -29,6 +32,7 @@ export function MinimalSidebarToggle({
   onSidebarToggle?: () => void
 }) {
   const fullscreen = useNativeFullscreen()
+  const hasLeadingWindowControls = useLeadingWindowControlsOverlay()
   const controlsWidth = useMacWindowControlsWidth()
   return (
     <div
@@ -37,7 +41,15 @@ export function MinimalSidebarToggle({
         isMac && !fullscreen && 'top-5.75',
         isWin && 'top-[calc(env(titlebar-area-height,var(--app-top-chrome-height))/2)]'
       )}
-      style={isMac && !fullscreen ? { left: `max(80px, ${controlsWidth})` } : undefined}>
+      style={
+        fullscreen
+          ? undefined
+          : isMac
+            ? { left: `max(80px, ${controlsWidth})` }
+            : hasLeadingWindowControls
+              ? { left: `calc(${controlsWidth} + 8px)` }
+              : undefined
+      }>
       <ConversationSidebarToggleButton
         className="text-foreground"
         sidebarOpen={sidebarOpen}
@@ -57,12 +69,14 @@ export function MinimalSidebarHeader({
 }) {
   const { t } = useTranslation()
   const fullscreen = useNativeFullscreen()
+  const hasLeadingWindowControls = useLeadingWindowControlsOverlay()
   return (
     <div
       className={cn(
         'flex h-14 shrink-0 items-center px-3 [-webkit-app-region:drag]',
         isMac && !fullscreen && 'h-11.5 pl-[max(80px,env(titlebar-area-x))]',
-        isWin && 'h-[env(titlebar-area-height,var(--app-top-chrome-height))]'
+        isWin && 'h-[env(titlebar-area-height,var(--app-top-chrome-height))]',
+        hasLeadingWindowControls && !fullscreen && 'h-22 items-end pb-1'
       )}>
       <div className="size-[30px] shrink-0 [-webkit-app-region:no-drag]" />
       <div className="flex-1" />
