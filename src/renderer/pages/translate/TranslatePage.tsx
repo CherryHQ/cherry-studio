@@ -19,6 +19,7 @@ import { detectLanguageOrUnknown, useDetectLang, useTranslate, useTranslateHisto
 import { useDrag } from '@renderer/hooks/useDrag'
 import { useFileProcessingTask } from '@renderer/hooks/useFileProcessingTask'
 import { useFiles } from '@renderer/hooks/useFiles'
+import { useLatest } from '@renderer/hooks/useLatest'
 import { useModels } from '@renderer/hooks/useModel'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { useSmoothStream } from '@renderer/hooks/useSmoothStream'
@@ -45,9 +46,15 @@ import {
   BABELDOC_TOOL_NAME,
   getBabelDocInstallationStatus
 } from '@shared/data/presets/binaryTools'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { BUILTIN_LANGUAGE } from '@shared/data/presets/translateLanguages'
 import type { FileProcessingTaskId } from '@shared/data/types/fileProcessing'
-import { isUniqueModelId, type Model as SelectorModel, type UniqueModelId } from '@shared/data/types/model'
+import {
+  isUniqueModelId,
+  type Model as SelectorModel,
+  parseUniqueModelId,
+  type UniqueModelId
+} from '@shared/data/types/model'
 import type { TranslateHistory } from '@shared/data/types/translate'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { MB } from '@shared/utils/constants'
@@ -225,13 +232,40 @@ const TranslatePage: FC = () => {
   const [translateOutput, setTranslateOutput] = useCache('translate.output')
   const [isDetecting, setIsDetecting] = useCache('translate.detecting')
 
+  const selectedModelId = useMemo(
+    () => (translateModelId && isUniqueModelId(translateModelId) ? translateModelId : undefined),
+    [translateModelId]
+  )
+  const selectedModelIdRef = useLatest(selectedModelId)
+  const requestModelIdRef = useRef<UniqueModelId | undefined>(undefined)
+  const [failedModelId, setFailedModelId] = useState<UniqueModelId>()
+  if (failedModelId && failedModelId !== selectedModelId) {
+    setFailedModelId(undefined)
+  }
+
   const {
     translate: runTranslate,
     isTranslating,
     cancel
   } = useTranslate({
     loggerContext: 'TranslatePage',
-    onResponse: (text, isComplete) => smoothUpdate(text, isComplete)
+    onResponse: (text, isComplete) => smoothUpdate(text, isComplete),
+    onError: (error) => {
+      const modelId = requestModelIdRef.current
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'name' in error &&
+        error.name === 'ModelUnavailableError' &&
+        modelId &&
+        modelId === selectedModelIdRef.current &&
+        isManagedCherryCloudModel(parseUniqueModelId(modelId).providerId)
+      ) {
+        setFailedModelId(modelId)
+        return true
+      }
+      return false
+    }
   })
 
   const { reset: resetOutputStream, update: smoothUpdate } = useSmoothStream({
@@ -264,6 +298,7 @@ const TranslatePage: FC = () => {
   const [isPdfTextExtracting, setIsPdfTextExtracting] = useState(false)
   const isOcrRunning = ocrTaskId !== null
   const isPdfMode = pdfFile !== null
+  const showModelFailure = !isPdfMode && !!failedModelId && failedModelId === selectedModelId
   const isTranslationRunning = isTranslating || pdfStatus.running
   const babelDoc = useBabelDoc(isPdfMode)
 
@@ -277,13 +312,11 @@ const TranslatePage: FC = () => {
   const pdfTextFallbackStartedRef = useRef(false)
   const prePdfOutputRef = useRef<string | null>(null)
 
-  const selectedModelId = useMemo(
-    () => (translateModelId && isUniqueModelId(translateModelId) ? translateModelId : undefined),
-    [translateModelId]
-  )
-
   const modelsById = useMemo(() => new Map(models.map((model) => [model.id, model])), [models])
   const selectedModel = selectedModelId ? modelsById.get(selectedModelId) : undefined
+  const modelTriggerLabel = showModelFailure
+    ? t('chat.input.quota_notice.switch_model')
+    : (selectedModel?.name ?? t('translate.settings.model_placeholder'))
   const isSelectedPdfModelRoutable = !!selectedModel && isGatewayRoutableModel(selectedModel)
   const selectedModelIcon = useIcon(selectedModel ? getModelLogoRef(selectedModel) : undefined)
 
@@ -373,11 +406,13 @@ const TranslatePage: FC = () => {
     async (
       rawText: string,
       actualSourceLanguage: TranslateLangCode | null,
-      actualTargetLanguage: TranslateLangCode
+      actualTargetLanguage: TranslateLangCode,
+      isTextTranslation: boolean
     ): Promise<TranslateHistory | undefined> => {
       if (isTranslating) return
 
       smoothReset('')
+      requestModelIdRef.current = isTextTranslation ? selectedModelIdRef.current : undefined
       const translated = await runTranslate(rawText, actualTargetLanguage)
       if (!translated) {
         return
@@ -407,7 +442,17 @@ const TranslatePage: FC = () => {
         targetLanguage: actualTargetLanguage
       })
     },
-    [addHistory, autoCopy, isTranslating, runTranslate, setOutputCopied, setTimeoutTimer, smoothReset, t]
+    [
+      addHistory,
+      autoCopy,
+      isTranslating,
+      runTranslate,
+      selectedModelIdRef,
+      setOutputCopied,
+      setTimeoutTimer,
+      smoothReset,
+      t
+    ]
   )
 
   // Off the translation critical path: a failed detection or patch just leaves
@@ -435,7 +480,7 @@ const TranslatePage: FC = () => {
 
       if (allowBidirectional && !isBidirectional) {
         setDetectedLanguage(null)
-        const history = await translate(rawText, null, targetLanguage)
+        const history = await translate(rawText, null, targetLanguage, true)
         if (history) backfillHistorySourceLanguage(history.id, rawText)
         return
       }
@@ -472,7 +517,7 @@ const TranslatePage: FC = () => {
         return
       }
 
-      await translate(rawText, actualSourceLanguage, targetResult.language)
+      await translate(rawText, actualSourceLanguage, targetResult.language, allowBidirectional)
     },
     [
       backfillHistorySourceLanguage,
@@ -549,6 +594,7 @@ const TranslatePage: FC = () => {
       return
     }
 
+    setFailedModelId(undefined)
     const requestId = ++textRequestIdRef.current
     await translateTextContent(translateInput, true, () => textRequestIdRef.current === requestId)
   }, [
@@ -944,6 +990,11 @@ const TranslatePage: FC = () => {
           )}
           <span className="flex-1" />
           <div className="flex items-center gap-1">
+            {showModelFailure && (
+              <span role="alert" className="text-destructive text-xs">
+                {t('settings.doctor.error_category.model')}
+              </span>
+            )}
             <ModelSelector
               multiple={false}
               selectionType="id"
@@ -959,11 +1010,13 @@ const TranslatePage: FC = () => {
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon"
-                  aria-label={selectedModel?.name ?? t('translate.settings.model_placeholder')}
-                  title={selectedModel?.name ?? t('translate.settings.model_placeholder')}
-                  className="size-8 rounded-full p-0 shadow-none hover:bg-accent">
-                  {selectedModel ? (
+                  size={showModelFailure ? 'sm' : 'icon'}
+                  aria-label={modelTriggerLabel}
+                  title={modelTriggerLabel}
+                  className={showModelFailure ? undefined : 'size-8 rounded-full p-0 shadow-none hover:bg-accent'}>
+                  {showModelFailure ? (
+                    modelTriggerLabel
+                  ) : selectedModel ? (
                     selectedModelIcon ? (
                       <span className="flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full">
                         <selectedModelIcon.Avatar size={24} />
