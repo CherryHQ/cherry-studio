@@ -41,3 +41,48 @@ describe('streaming dictation IPC boundary', () => {
     ).toBe(false)
   })
 })
+
+describe('cloud model identities in the voice IPC boundary', () => {
+  const identity = {
+    sessionId: '5f0507e3-c033-4b54-812c-68ae5b654d4e',
+    requestId: '6b4303a9-c950-4401-ab8b-0ca3be75d60c'
+  }
+
+  it('accepts cloud model ids for configuration, status, voices and generation', () => {
+    const speech = { modelId: 'elevenlabs::eleven_flash_v2_5' }
+    const recognition = { modelId: 'custom::whisper-1' }
+    expect(voiceRequestSchemas['ai.voice.speech.resolve'].input.parse(speech)).toEqual(speech)
+    expect(voiceRequestSchemas['ai.voice.model.status'].input.parse(speech)).toEqual(speech)
+    expect(voiceRequestSchemas['ai.speech.voices.list'].input.parse(speech)).toEqual(speech)
+    expect(
+      voiceRequestSchemas['ai.speech.generate'].input.parse({
+        ...identity,
+        ...speech,
+        text: 'Hello',
+        voice: 'exact'
+      })
+    ).toMatchObject(speech)
+    expect(voiceRequestSchemas['ai.voice.transcription.resolve'].input.parse(recognition)).toEqual(recognition)
+    expect(
+      voiceRequestSchemas['ai.voice.transcription.start'].input.parse({
+        ...identity,
+        ...recognition,
+        format: { channels: 1, sampleRate: 16000 }
+      })
+    ).toMatchObject(recognition)
+  })
+
+  it('keeps the local namespace task-specific and local resource operations local-only', () => {
+    const asr = voiceRequestSchemas['ai.voice.transcription.resolve'].input
+    expect(asr.safeParse({ modelId: KOKORO_TTS_MODEL_ID }).success).toBe(false)
+    expect(asr.safeParse({ modelId: 'local-voice::unknown' }).success).toBe(false)
+    expect(asr.safeParse({ modelId: 'custom::' }).success).toBe(false)
+    expect(asr.safeParse({ modelId: '::whisper-1' }).success).toBe(false)
+    expect(asr.safeParse({ modelId: 'custom::whisper#1' }).success).toBe(false)
+    expect(
+      voiceRequestSchemas['ai.voice.model.download'].input.safeParse({
+        modelId: 'openai::gpt-4o-mini-tts'
+      }).success
+    ).toBe(false)
+  })
+})

@@ -1,4 +1,5 @@
-import type { VoiceCapabilityKind } from '../contracts/vendors'
+import { getVoiceVendor } from '../catalog/vendors'
+import type { VoiceCapabilityKind, VoiceVendorId } from '../contracts/vendors'
 
 export function classifyOpenAiVoiceModel(modelId: string): VoiceCapabilityKind[] {
   const id = modelId.trim().toLowerCase()
@@ -33,4 +34,17 @@ export function classifyGeminiVoiceModel(
     capabilities.add('realtime-s2s')
   }
   return [...capabilities]
+}
+
+export function classifyVoiceModel(
+  vendorId: VoiceVendorId,
+  modelId: string,
+  supportedGenerationMethods?: readonly string[]
+): readonly VoiceCapabilityKind[] {
+  const id = modelId.trim().toLowerCase()
+  if (vendorId === 'gemini') return classifyGeminiVoiceModel(id, supportedGenerationMethods)
+  const builtin = getVoiceVendor(vendorId).builtinModels.find((model) => model.id === id)
+  if (builtin) return builtin.capabilities
+  if (vendorId === 'openai' || vendorId === 'openai-compatible') return classifyOpenAiVoiceModel(id)
+  return []
 }

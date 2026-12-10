@@ -130,6 +130,17 @@ describe('modelListDerivedState', () => {
     ])
   })
 
+  it('keeps Realtime visible in All and outside the Text filter', () => {
+    const realtime = {
+      ...models[0],
+      id: 'openai::gpt-realtime',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      capabilities: [MODEL_CAPABILITY.REALTIME]
+    }
+    expect(applyModelFilters([realtime], '', 'all')).toEqual([realtime])
+    expect(applyModelFilters([realtime], '', 'text')).toEqual([])
+  })
+
   it('separates generated audio from text-to-speech via the TTS endpoint', () => {
     const audioModels = [
       {

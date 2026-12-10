@@ -45,6 +45,7 @@ export const MODEL_CAPABILITY = {
   EMBEDDING: 'embedding',
   RERANK: 'rerank',
   AUDIO_TRANSCRIPT: 'audio-transcript',
+  REALTIME: 'realtime',
   VIDEO_RECOGNITION: 'video-recognition',
   VIDEO_GENERATION: 'video-generation',
   STRUCTURED_OUTPUT: 'structured-output',

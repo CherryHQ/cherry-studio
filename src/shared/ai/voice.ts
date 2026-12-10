@@ -1,3 +1,41 @@
+import type { VoiceVendorId } from '@cherrystudio/voice-runtime/contracts'
+import { type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
+import { isRealtimeModel, isSpeechToTextModel, isTextToSpeechModel } from '@shared/utils/model'
+import { isGeminiProvider, matchesPreset } from '@shared/utils/provider'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
+
+export function isCloudVoiceModelId(modelId: string): modelId is UniqueModelId {
+  return !modelId.startsWith('local-voice::') && UniqueModelIdSchema.safeParse(modelId).success
+}
+
+export function resolveCloudVoiceVendor(provider: Provider): VoiceVendorId {
+  if (matchesPreset(provider, SystemProviderIds.openai)) return 'openai'
+  if (isGeminiProvider(provider)) return 'gemini'
+  if (matchesPreset(provider, SystemProviderIds['volcengine-speech'])) return 'volcengine'
+  if (matchesPreset(provider, SystemProviderIds.elevenlabs)) return 'elevenlabs'
+  if (
+    matchesPreset(provider, SystemProviderIds.minimax) ||
+    matchesPreset(provider, SystemProviderIds['minimax-global'])
+  )
+    return 'minimax'
+  return 'openai-compatible'
+}
+
+export function supportsCloudSpeech(model: Model, vendorId: VoiceVendorId): boolean {
+  return isTextToSpeechModel(model) && !isRealtimeModel(model) && vendorId !== 'gemini'
+}
+
+export function supportsCloudTranscription(model: Model, vendorId: VoiceVendorId): boolean {
+  return (
+    (vendorId === 'openai' || vendorId === 'openai-compatible') && isSpeechToTextModel(model) && !isRealtimeModel(model)
+  )
+}
+
+export function supportsCloudRealtime(model: Model, vendorId: VoiceVendorId): boolean {
+  return isRealtimeModel(model) && (vendorId === 'openai' || vendorId === 'gemini' || vendorId === 'volcengine')
+}
+
 export const SpeechInputKind = { Text: 'text', TextStream: 'text-stream' } as const
 export type SpeechInputKind = (typeof SpeechInputKind)[keyof typeof SpeechInputKind]
 

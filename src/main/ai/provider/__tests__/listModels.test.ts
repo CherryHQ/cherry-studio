@@ -717,8 +717,7 @@ describe('listModels — geminiFetcher API key transport', () => {
         models: [
           { name: 'models/answer-only', supportedGenerationMethods: ['generateAnswer'] },
           { name: 'models/tokens-only', supportedGenerationMethods: ['countTokens'] },
-          { name: 'models/music', supportedGenerationMethods: ['bidiGenerateMusic'] },
-          { name: 'models/live', supportedGenerationMethods: ['generateContent', 'bidiGenerateContent'] }
+          { name: 'models/music', supportedGenerationMethods: ['bidiGenerateMusic'] }
         ]
       }
     })
@@ -745,7 +744,7 @@ describe('listModels — geminiFetcher API key transport', () => {
     }
   )
 
-  it('drops audio and video generation models, keeping chat, image, and embedding models', async () => {
+  it('classifies batch speech and bidirectional audio alongside chat, image, and embedding', async () => {
     aiSdkGetFromApiMock.mockResolvedValue({
       value: {
         models: [
@@ -794,12 +793,19 @@ describe('listModels — geminiFetcher API key transport', () => {
       'gemini-2.0-flash',
       'gemini-2.5-flash-image',
       'imagen-4.0-generate-001',
-      'gemini-embedding-001'
+      'gemini-embedding-001',
+      'gemini-2.5-flash-native-audio-dialog'
     ])
+    expect(models[4]).toMatchObject({
+      capabilities: [MODEL_CAPABILITY.REALTIME],
+      endpointTypes: [],
+      inputModalities: [MODALITY.TEXT, MODALITY.AUDIO],
+      outputModalities: [MODALITY.TEXT, MODALITY.AUDIO]
+    })
   })
 })
 
-describe('listModels — openAIFetcher (official OpenAI provider, audio/video filtering)', () => {
+describe('listModels — openAIFetcher (official OpenAI provider)', () => {
   function makeOpenAIProvider() {
     return makeProvider({
       id: 'openai',
@@ -810,7 +816,7 @@ describe('listModels — openAIFetcher (official OpenAI provider, audio/video fi
     })
   }
 
-  it('drops audio/video models (tts/whisper/transcribe/audio/realtime/sora), keeping chat, image, embedding, and moderation', async () => {
+  it('retains and classifies speech and Realtime models while keeping unsupported audio previews and Sora out', async () => {
     aiSdkGetFromApiMock.mockResolvedValue({
       value: {
         data: [
@@ -839,11 +845,30 @@ describe('listModels — openAIFetcher (official OpenAI provider, audio/video fi
       'gpt-image-1',
       'dall-e-3',
       'text-embedding-3-large',
-      'omni-moderation-latest'
+      'omni-moderation-latest',
+      'tts-1',
+      'gpt-4o-mini-tts',
+      'whisper-1',
+      'gpt-4o-transcribe',
+      'gpt-4o-realtime-preview'
     ])
+    expect(models[6]).toMatchObject({
+      capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH],
+      inputModalities: [MODALITY.TEXT],
+      outputModalities: [MODALITY.AUDIO]
+    })
+    expect(models[8]).toMatchObject({
+      capabilities: [MODEL_CAPABILITY.AUDIO_TRANSCRIPT],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_AUDIO_TRANSCRIPTION],
+      inputModalities: [MODALITY.AUDIO],
+      outputModalities: [MODALITY.TEXT],
+      supportsStreaming: false
+    })
+    expect(models[10]).toMatchObject({ capabilities: [MODEL_CAPABILITY.REALTIME], endpointTypes: [] })
   })
 
-  it('applies the audio/video filter to copied OpenAI providers that keep presetProviderId but get a uuid id (REGRESSION)', async () => {
+  it('applies voice discovery and the Sora filter to copied OpenAI providers that keep presetProviderId but get a uuid id (REGRESSION)', async () => {
     const copiedOpenAIProvider = makeProvider({
       id: '550e8400-e29b-41d4-a716-446655440000',
       presetProviderId: 'openai',
@@ -860,7 +885,84 @@ describe('listModels — openAIFetcher (official OpenAI provider, audio/video fi
 
     const { models } = await listModels(copiedOpenAIProvider)
 
-    expect(models.map((m) => m.apiModelId)).toEqual(['gpt-4o'])
+    expect(models.map((m) => m.apiModelId)).toEqual(['gpt-4o', 'tts-1', 'whisper-1'])
+  })
+})
+
+describe('listModels — cloud voice providers', () => {
+  it('pulls ElevenLabs speech models with xi-api-key and honors the returned task flags', async () => {
+    const provider = makeProvider({
+      id: 'cloned-elevenlabs',
+      presetProviderId: 'elevenlabs',
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH]: { baseUrl: 'https://api.elevenlabs.io/v1' } }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: [
+        { model_id: 'new-speech-model', can_do_text_to_speech: true, name: 'New Speech' },
+        { model_id: 'scribe_v2', can_do_text_to_speech: false },
+        { model_id: 'eleven_turbo_v2_5', can_do_text_to_speech: false },
+        { model_id: 'eleven_english_sts_v2', can_do_text_to_speech: false }
+      ]
+    })
+    const { models } = await listModels(provider)
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://api.elevenlabs.io/v1/models',
+        headers: { 'xi-api-key': 'AIza-secret-key' }
+      })
+    )
+    expect(models).toEqual([
+      expect.objectContaining({
+        id: 'cloned-elevenlabs::new-speech-model',
+        name: 'New Speech',
+        capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH]
+      })
+    ])
+  })
+
+  it('lists curated Volcengine speech and Realtime models without calling a chat list endpoint', async () => {
+    const { models } = await listModels(makeProvider({ id: 'volcengine-speech' }))
+    expect(models).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ apiModelId: 'seed-tts-2.0', endpointTypes: [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH] }),
+        expect.objectContaining({ apiModelId: 'seed-tts-1.1', capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION] }),
+        expect.objectContaining({ apiModelId: 'doubao-realtime', capabilities: [MODEL_CAPABILITY.REALTIME] })
+      ])
+    )
+    expect(aiSdkGetFromApiMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['minimax', 'minimax-global'])('supplements %s chat discovery with speech offers', async (id) => {
+    aiSdkGetFromApiMock.mockResolvedValue({ value: { data: [{ id: 'MiniMax-M4' }] } })
+    const provider = makeProvider({
+      id,
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://minimax.example/v1' } }
+    })
+    const { models } = await listModels(provider)
+    for (const apiModelId of ['speech-2.8-hd', 'speech-2.8-turbo', 'speech-2.6-hd', 'speech-2.6-turbo']) {
+      expect(models.find((model) => model.apiModelId === apiModelId)).toMatchObject({
+        capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH]
+      })
+    }
+    expect(models[0]).toMatchObject({ apiModelId: 'MiniMax-M4', capabilities: [] })
+  })
+
+  it('classifies voice models from an OpenAI-compatible relay without changing chat entries', async () => {
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: { data: [{ id: 'relay/whisper-1' }, { id: 'relay/kokoro' }, { id: 'relay/chat-model' }] }
+    })
+    const { models } = await listModels(
+      makeProvider({
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example/v1' } }
+      })
+    )
+    expect(models).toMatchObject([
+      { apiModelId: 'relay/whisper-1', capabilities: [MODEL_CAPABILITY.AUDIO_TRANSCRIPT] },
+      { apiModelId: 'relay/kokoro', capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION] },
+      { apiModelId: 'relay/chat-model', capabilities: [] }
+    ])
   })
 })
 
