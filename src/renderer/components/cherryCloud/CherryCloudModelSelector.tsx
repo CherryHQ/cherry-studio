@@ -76,6 +76,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
   const { t } = useTranslation()
   const {
     modelFilter,
+    visibilityFilter,
     getModelPresentation,
     availability,
     prioritizedProviderIds,
@@ -317,6 +318,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
       open={open}
       onOpenChange={onOpenChange}
       filter={modelFilter}
+      visibilityFilter={visibilityFilter}
       prioritizedProviderIds={prioritizedProviderIds}
       composition={composition}
     />
