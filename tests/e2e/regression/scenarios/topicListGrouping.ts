@@ -20,7 +20,7 @@ import {
 import { revealVirtualized } from '../helpers/virtualList'
 import type { RegressionApp } from '../RegressionApp'
 
-const DATE_HEADINGS = ['Today', 'Yesterday', 'Earlier']
+const DATE_HEADINGS = ['Today', 'Yesterday', 'This week', 'Earlier']
 const UNLINKED_HEADING = 'Unlinked Assistant'
 
 type ListRow = { heading: string } | { topic: string }
@@ -123,6 +123,9 @@ export async function topicListGrouping(app: RegressionApp, page: Page, testInfo
   }))
   let assistantId: string | undefined
   let unlinkedTopicId: string | undefined
+  let failed = false
+  let failure: unknown
+  const cleanupErrors: unknown[] = []
 
   const chat = () => page.locator('[data-ui~="chat.view"]:visible').first()
   const scroller = () => chat().locator('[data-ui~="chat.topic-list"]:visible [role="listbox"]').first()
@@ -181,9 +184,11 @@ export async function topicListGrouping(app: RegressionApp, page: Page, testInfo
       window.api.preference.setMultiple({
         'topic.naming.enabled': false,
         'menu.presentation_mode': 'cherry',
+        'topic.tab.display_mode': 'assistant',
         'chat.topics.sort': { by: 'lastActivityAt', direction: 'desc' }
       })
     )
+    await expect.poll(displayMode).toBe('assistant')
     const provider = await page.evaluate(
       ({ providerId, baseUrl }) =>
         window.api.dataApi.request({
@@ -236,8 +241,7 @@ export async function topicListGrouping(app: RegressionApp, page: Page, testInfo
     expect(assistant.status).toBe(201)
     assistantId = AssistantSchema.parse(assistant.data).id
 
-    // Seeded history reaches the date buckets a chat started today cannot: one topic per
-    // bucket, and one without an assistant for the product's unlinked group.
+    // Seed history outside today's chats, plus an unlinked topic for assistant grouping.
     const seeds = [
       { name: unlinkedName, assistantId: undefined, at: new Date() },
       { name: yesterdayName, assistantId, at: daysAgoAtNoon(1) },
@@ -326,6 +330,43 @@ export async function topicListGrouping(app: RegressionApp, page: Page, testInfo
     for (const turn of turns) {
       expect(storedByChat.find(({ name }) => name === turn.prompt)?.assistantId, turn.prompt).toBe(assistantId)
     }
+    const caseTopics = ownedNames.map((name) => {
+      const topic = storedByChat.find((topic) => topic.name === name)
+      expect(topic, `${name} has a stored activity timestamp`).toBeDefined()
+      return { name, lastActivityAt: topic!.lastActivityAt }
+    })
+    const expectedTimeGroups = () =>
+      page.evaluate(
+        ({ topics, headings }) => {
+          const today = new Date()
+          today.setHours(0, 0, 0, 0)
+          const rows: Record<string, string[]> = Object.fromEntries(headings.map((heading) => [heading, []]))
+          const buckets: Record<string, string> = {}
+          for (const topic of [...topics].sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt))) {
+            const date = new Date(topic.lastActivityAt)
+            date.setHours(0, 0, 0, 0)
+            // Rounding calendar-day distance also handles the 23/25-hour days around DST.
+            const days = Math.round((today.getTime() - date.getTime()) / 86_400_000)
+            const bucket =
+              days === 0 ? 'Today' : days === 1 ? 'Yesterday' : days <= today.getDay() ? 'This week' : 'Earlier'
+            rows[bucket].push(topic.name)
+            buckets[topic.name] = bucket
+          }
+          return { dayStart: today.getTime(), rows, buckets }
+        },
+        { topics: caseTopics, headings: DATE_HEADINGS }
+      )
+    const timeMembership = (groups: TopicGroups) =>
+      Object.fromEntries(DATE_HEADINGS.map((heading) => [heading, owned(groups.rows.get(heading))]))
+    const assertTimeGroups = async (groups: TopicGroups) => {
+      const expected = await expectedTimeGroups()
+      expect(groups.headings.filter((heading) => DATE_HEADINGS.includes(heading))).toEqual(
+        DATE_HEADINGS.filter((heading) => groups.headings.includes(heading))
+      )
+      expect(timeMembership(groups)).toEqual(expected.rows)
+      expect([...listed(groups)].sort()).toEqual([...ownedNames].sort())
+      return expected
+    }
 
     // Date grouping: every heading is listed in order and every conversation sits under its date.
     await selectConversationListOption(chat(), 'Group by', 'Time')
@@ -335,35 +376,41 @@ export async function topicListGrouping(app: RegressionApp, page: Page, testInfo
     await expect(groupHeader('Earlier')).toBeVisible()
     const timeGroups = await readTopicGroups(page, scroller())
     await attachGroups('MP-45 conversations grouped by time', timeGroups)
-    expect(timeGroups.headings.filter((heading) => DATE_HEADINGS.includes(heading))).toEqual(DATE_HEADINGS)
-    expect(owned(timeGroups.rows.get('Today'))).toEqual([
-      turns[2].prompt,
-      turns[1].prompt,
-      turns[0].prompt,
-      unlinkedName
-    ])
-    expect(owned(timeGroups.rows.get('Yesterday'))).toEqual([yesterdayName])
-    expect(owned(timeGroups.rows.get('Earlier'))).toEqual([earlierName])
-    expect([...listed(timeGroups)].sort()).toEqual([...ownedNames].sort())
+    const expectedTime = await assertTimeGroups(timeGroups)
     await screenshot('MP-45 conversations grouped by time')
 
-    const today = groupHeader('Today')
-    const todayToggle = today.getByRole('button', { name: 'Today', exact: true })
-    await revealVirtualized(page, scroller(), today)
-    await expect(todayToggle).toHaveAttribute('aria-expanded', 'true')
-    await todayToggle.click()
-    await expect(todayToggle).toHaveAttribute('aria-expanded', 'false')
-    await expect(today).toBeVisible()
+    const currentHeading = expectedTime.buckets[turns[2].prompt]
+    const currentGroup = groupHeader(currentHeading)
+    const currentToggle = currentGroup.getByRole('button', { name: currentHeading, exact: true })
+    const siblingHeadings = timeGroups.headings.filter(
+      (heading) => DATE_HEADINGS.includes(heading) && heading !== currentHeading
+    )
+    await revealVirtualized(page, scroller(), currentGroup)
+    await expect(currentToggle).toHaveAttribute('aria-expanded', 'true')
+    await currentToggle.click()
+    await expect(currentToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(currentGroup).toBeVisible()
     const collapsed = await readTopicGroups(page, scroller())
-    await attachGroups('MP-45 Today group collapsed', collapsed)
-    expect(collapsed.headings).toContain('Today')
-    expect(collapsed.rows.get('Today') ?? [], 'No conversation row stays under a collapsed heading').toEqual([])
-    expect(owned(collapsed.rows.get('Earlier'))).toEqual([earlierName])
-    await screenshot('MP-45 Today group collapsed')
-    await todayToggle.click()
-    await expect(todayToggle).toHaveAttribute('aria-expanded', 'true')
+    await attachGroups(`MP-45 ${currentHeading} group collapsed`, collapsed)
+    expect(collapsed.headings).toContain(currentHeading)
+    expect(collapsed.rows.get(currentHeading) ?? [], 'No conversation row stays under a collapsed heading').toEqual([])
+    for (const heading of siblingHeadings) {
+      expect(collapsed.headings).toContain(heading)
+      expect(owned(collapsed.rows.get(heading)), `${heading} survives sibling collapse`).toEqual(
+        owned(timeGroups.rows.get(heading))
+      )
+    }
+    await screenshot(`MP-45 ${currentHeading} group collapsed`)
+    await revealVirtualized(page, scroller(), currentGroup)
+    await currentToggle.click()
+    await expect(currentToggle).toHaveAttribute('aria-expanded', 'true')
     const expanded = await readTopicGroups(page, scroller())
-    expect(owned(expanded.rows.get('Today'))).toEqual([turns[2].prompt, turns[1].prompt, turns[0].prompt, unlinkedName])
+    for (const heading of [currentHeading, ...siblingHeadings]) {
+      expect(expanded.headings).toContain(heading)
+      expect(owned(expanded.rows.get(heading)), `${heading} survives re-expansion`).toEqual(
+        owned(timeGroups.rows.get(heading))
+      )
+    }
 
     // Assistant grouping: the same conversations move under their assistant and the unlinked one
     // under the product's own heading for conversations without an assistant.
@@ -387,62 +434,107 @@ export async function topicListGrouping(app: RegressionApp, page: Page, testInfo
     expect([...listed(assistantGroups)].sort()).toEqual([...ownedNames].sort())
     await screenshot('MP-45 conversations grouped by assistant')
 
-    page = await app.restart()
+    await selectConversationListOption(chat(), 'Group by', 'Time')
+    await expect.poll(displayMode).toBe('time')
+    await assertGroupBySelection('Time')
+    const beforeRestart = await readTopicGroups(page, scroller())
+    const expectedBeforeRestart = await assertTimeGroups(beforeRestart)
+    await attachGroups('MP-45 time grouping before restart', beforeRestart)
+    try {
+      page = await app.restart()
+    } catch (error) {
+      try {
+        page = await app.mainWindow()
+      } catch (recoveryError) {
+        cleanupErrors.push(recoveryError)
+        try {
+          page = await app.window('/windows/')
+        } catch (apiPageError) {
+          cleanupErrors.push(apiPageError)
+        }
+      }
+      throw error
+    }
     await openTopics()
-    expect(await displayMode()).toBe('assistant')
-    await assertGroupBySelection('Assistant')
-    await expandGroup(assistantName)
-    await expandGroup(UNLINKED_HEADING)
+    expect(await displayMode()).toBe('time')
+    await assertGroupBySelection('Time')
     const restoredGroups = await readTopicGroups(page, scroller())
-    await attachGroups('MP-45 assistant grouping after restart', restoredGroups)
-    expect(owned(restoredGroups.rows.get(assistantName))).toEqual([
-      turns[2].prompt,
-      turns[1].prompt,
-      turns[0].prompt,
-      yesterdayName,
-      earlierName
-    ])
-    expect(owned(restoredGroups.rows.get(UNLINKED_HEADING))).toEqual([unlinkedName])
-    expect([...listed(restoredGroups)].sort()).toEqual([...ownedNames].sort())
-    await screenshot('MP-45 assistant grouping after restart')
-  } finally {
-    await server.close()
-    await page.evaluate(
-      async ({ assistantId, unlinkedTopicId, providerId, preferences }) => {
-        await window.api.preference.setMultiple({
-          'topic.naming.enabled': preferences.namingEnabled,
-          'menu.presentation_mode': preferences.menuMode,
-          'topic.tab.display_mode': preferences.displayMode,
-          'chat.topics.sort': preferences.topicSort
-        })
-        if (unlinkedTopicId) {
-          const deleted = (await window.api.ipcApi.request('trash.topic.delete_permanently', {
-            topicIds: [unlinkedTopicId]
-          })) as IpcResult<{ deletedCount: number }>
-          if (!deleted.ok) {
-            const purge = await window.api.dataApi.request({
-              id: 'mp45-unlinked-purge',
-              method: 'DELETE',
-              path: `/topics/${unlinkedTopicId}`,
-              params: { permanent: true }
-            })
-            if (purge.status !== 204 && purge.status !== 404) throw new Error('cleanup left the unlinked topic')
-          }
-        }
-        if (assistantId) {
-          const removed = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!removed.ok || !removed.data.deleted) throw new Error('cleanup left the case assistant in the trash')
-        }
-        await window.api.dataApi.request({
-          id: `${providerId}-delete`,
-          method: 'DELETE',
-          path: `/providers/${providerId}`
-        })
-      },
-      { assistantId, unlinkedTopicId, providerId, preferences }
+    const expectedRestored = await assertTimeGroups(restoredGroups)
+    await attachGroups('MP-45 time grouping after restart', restoredGroups)
+    // A restart spanning midnight legitimately moves rows; otherwise membership must be identical.
+    expect(timeMembership(restoredGroups)).toEqual(
+      expectedRestored.dayStart === expectedBeforeRestart.dayStart
+        ? timeMembership(beforeRestart)
+        : expectedRestored.rows
     )
+    await screenshot('MP-45 time grouping after restart')
+  } catch (error) {
+    failed = true
+    failure = error
+    throw error
+  } finally {
+    const cleanup = (cleanupPage: Page) =>
+      cleanupPage.evaluate(
+        async ({ assistantId, unlinkedTopicId, providerId, preferences }) => {
+          await window.api.preference.setMultiple({
+            'topic.naming.enabled': preferences.namingEnabled,
+            'menu.presentation_mode': preferences.menuMode,
+            'topic.tab.display_mode': preferences.displayMode,
+            'chat.topics.sort': preferences.topicSort
+          })
+          if (unlinkedTopicId) {
+            const deleted = (await window.api.ipcApi.request('trash.topic.delete_permanently', {
+              topicIds: [unlinkedTopicId]
+            })) as IpcResult<{ deletedCount: number }>
+            if (!deleted.ok) {
+              const purge = await window.api.dataApi.request({
+                id: 'mp45-unlinked-purge',
+                method: 'DELETE',
+                path: `/topics/${unlinkedTopicId}`,
+                params: { permanent: true }
+              })
+              if (purge.status !== 204 && purge.status !== 404) throw new Error('cleanup left the unlinked topic')
+            }
+          }
+          if (assistantId) {
+            const removed = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
+              assistantId,
+              deleteTopics: true
+            })) as IpcResult<{ deleted: boolean }>
+            if (!removed.ok || !removed.data.deleted) throw new Error('cleanup left the case assistant in the trash')
+          }
+          await window.api.dataApi.request({
+            id: `${providerId}-delete`,
+            method: 'DELETE',
+            path: `/providers/${providerId}`
+          })
+        },
+        { assistantId, unlinkedTopicId, providerId, preferences }
+      )
+    const results = await Promise.allSettled([
+      server.close(),
+      (async () => {
+        for (const candidate of new Set([page, ...page.context().pages()])) {
+          const reachable = await candidate.evaluate(() => Boolean(window.api?.preference)).catch(() => false)
+          if (reachable) return cleanup(candidate)
+        }
+        throw new Error('MP-45 cleanup could not reach an API page')
+      })()
+    ])
+    for (const result of results) {
+      if (result.status === 'rejected') cleanupErrors.push(result.reason)
+    }
+    if (cleanupErrors.length > 0) {
+      const cleanupFailure = new AggregateError(cleanupErrors, 'MP-45 recovery or cleanup failed')
+      if (!failed) throw cleanupFailure
+      if (failure instanceof Error) {
+        failure.cause =
+          failure.cause === undefined
+            ? cleanupFailure
+            : new AggregateError([failure.cause, cleanupFailure], 'MP-45 failure details')
+      } else {
+        testInfo.annotations.push({ type: 'cleanup-error', description: String(cleanupFailure) })
+      }
+    }
   }
 }
