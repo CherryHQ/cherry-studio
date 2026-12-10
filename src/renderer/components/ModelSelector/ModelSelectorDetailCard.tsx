@@ -1,10 +1,14 @@
 import type { TFunction } from 'i18next'
-import type { ComponentPropsWithoutRef, ReactNode } from 'react'
-import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { Check } from 'lucide-react'
+import type { ComponentPropsWithoutRef, ReactNode, RefObject } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@cherrystudio/ui'
+import { FloatingSurface, HoverCard, HoverCardContent, HoverCardTrigger, ScrollArea } from '@cherrystudio/ui'
+import { cn } from '@cherrystudio/ui/lib/utils'
 import { getModelDisplayTags, ModelTag, type ModelDisplayTag } from '@renderer/components/tags/Model'
+import type { ThinkingOption } from '@renderer/types/reasoning'
+import { reasoningEffortLabel } from '@renderer/utils/reasoning'
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -22,6 +26,15 @@ const DETAIL_CARD_TARGET_WIDTH = 336
 const DETAIL_CARD_SIDE_OFFSET = 8
 const DETAIL_CARD_COLLISION_PADDING = 12
 const DETAIL_CARD_OPEN_DELAY = 1500
+const SIDE_PANEL_TARGET_WIDTH = 304
+const SIDE_PANEL_MIN_WIDTH = 240
+
+export interface ModelSelectorDetailReasoningSelection {
+  options: readonly ThinkingOption[]
+  currentValue?: ThinkingOption
+  isModelSelected: boolean
+  onSelect: (effort: ThinkingOption) => void
+}
 
 const REASONING_EFFORT_LABEL_KEYS: Record<string, string> = {
   auto: 'assistants.settings.reasoning_effort.auto',
@@ -131,7 +144,9 @@ export function ModelSelectorDetailCardContent({
   providerName,
   tags,
   model,
-  description
+  description,
+  layout = 'popover',
+  reasoningSelection
 }: {
   name: string
   modelIdentifier: string
@@ -139,20 +154,25 @@ export function ModelSelectorDetailCardContent({
   tags: readonly ModelDisplayTag[]
   model?: Model
   description?: ReactNode
+  layout?: 'popover' | 'panel'
+  reasoningSelection?: ModelSelectorDetailReasoningSelection
 }) {
   const { t } = useTranslation()
-  const reasoningEfforts = formatReasoningEfforts(
-    (model ? deriveThinkingOptions(model) : undefined)?.filter((option) => option !== 'default'),
-    t
-  )
+  const hasInteractiveReasoning = Boolean(reasoningSelection && reasoningSelection.options.length > 1)
+  const reasoningEfforts = hasInteractiveReasoning
+    ? undefined
+    : formatReasoningEfforts(
+        (model ? deriveThinkingOptions(model) : undefined)?.filter((option) => option !== 'default'),
+        t
+      )
   const imageModes = model ? formatImageGenerationModes(model, t) : undefined
   const hasTokenDetails =
     model && (model.contextWindow != null || model.maxInputTokens != null || model.maxOutputTokens != null)
   const hasCapabilityDetails = Boolean(reasoningEfforts || imageModes)
   const hasDescription = description != null && description !== '' && typeof description !== 'boolean'
 
-  return (
-    <div className="max-h-[min(420px,70vh,var(--radix-hover-card-content-available-height,70vh))] overflow-auto p-3">
+  const metadataBody = (
+    <>
       <div className="min-w-0 space-y-1">
         <div className="break-words text-sm font-medium text-foreground">{name}</div>
         {hasDescription ? <div className="text-muted-foreground text-xs">{description}</div> : null}
@@ -192,6 +212,254 @@ export function ModelSelectorDetailCardContent({
           <DetailRow label={t('models.detail.image_modes')} value={imageModes} />
         </dl>
       ) : null}
+    </>
+  )
+
+  const interactiveReasoningSection =
+    hasInteractiveReasoning && reasoningSelection ? (
+      <div
+        data-testid="model-selector-detail-reasoning"
+        className={cn(
+          layout === 'panel' ? 'shrink-0 border-t border-border bg-muted/20 p-3' : 'mt-3 border-t border-border pt-3'
+        )}>
+        <div className="font-medium text-[11px] text-muted-foreground">
+          {t('assistants.settings.reasoning_effort.label')}
+        </div>
+        <div
+          role="radiogroup"
+          aria-label={t('assistants.settings.reasoning_effort.label')}
+          className="mt-2 flex flex-wrap gap-1.5">
+          {reasoningSelection.options.map((option) => {
+            const optionSelected = reasoningSelection.isModelSelected && reasoningSelection.currentValue === option
+            return (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={optionSelected}
+                data-testid={`model-selector-detail-reasoning-option-${option}`}
+                className={cn(
+                  'inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs transition-colors',
+                  optionSelected
+                    ? 'bg-primary/12 font-medium text-primary ring-1 ring-primary/30'
+                    : 'bg-muted/70 text-foreground hover:bg-accent hover:text-accent-foreground'
+                )}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  reasoningSelection.onSelect(option)
+                }}>
+                <span>{reasoningEffortLabel(option, t)}</span>
+                {optionSelected ? <Check className="size-3 shrink-0" aria-hidden="true" /> : null}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    ) : null
+
+  if (layout === 'panel') {
+    return (
+      <div className="flex max-h-full min-h-0 flex-col">
+        <ScrollArea
+          className="min-h-0 flex-1"
+          viewportProps={{ className: 'max-h-[340px] overflow-x-hidden' }}
+          contentProps={{ className: 'p-3' }}>
+          {metadataBody}
+        </ScrollArea>
+        {interactiveReasoningSection}
+      </div>
+    )
+  }
+
+  return (
+    <div className="max-h-[min(420px,70vh,var(--radix-hover-card-content-available-height,70vh))] overflow-auto p-3">
+      {metadataBody}
+      {interactiveReasoningSection}
+    </div>
+  )
+}
+
+interface SidePanelPlacement {
+  visible: boolean
+  side: HorizontalHoverCardSide
+  width: number
+  top: number
+}
+
+function getSidePanelPlacement(
+  anchorElement: HTMLElement | null,
+  targetElement?: HTMLElement | null,
+  cardHeight = 0
+): SidePanelPlacement {
+  if (!anchorElement) {
+    return { visible: true, side: 'right', width: SIDE_PANEL_TARGET_WIDTH, top: 0 }
+  }
+
+  const anchorRect = anchorElement.getBoundingClientRect()
+  if (anchorRect.width === 0) {
+    // JSDOM returns zero rects; default cleanly so unit tests exercise the rendered side panel.
+    return { visible: true, side: 'right', width: SIDE_PANEL_TARGET_WIDTH, top: 0 }
+  }
+
+  const viewport = getViewportSize()
+  const rightSpace = viewport.width - anchorRect.right - DETAIL_CARD_SIDE_OFFSET - DETAIL_CARD_COLLISION_PADDING
+  const leftSpace = anchorRect.left - DETAIL_CARD_SIDE_OFFSET - DETAIL_CARD_COLLISION_PADDING
+
+  let side: HorizontalHoverCardSide
+  let width: number
+  if (rightSpace >= SIDE_PANEL_TARGET_WIDTH) {
+    side = 'right'
+    width = SIDE_PANEL_TARGET_WIDTH
+  } else if (leftSpace >= SIDE_PANEL_TARGET_WIDTH) {
+    side = 'left'
+    width = SIDE_PANEL_TARGET_WIDTH
+  } else {
+    side = rightSpace >= leftSpace ? 'right' : 'left'
+    const maxSpace = Math.floor(side === 'right' ? rightSpace : leftSpace)
+    if (maxSpace < SIDE_PANEL_MIN_WIDTH) {
+      return { visible: false, side, width: SIDE_PANEL_TARGET_WIDTH, top: 0 }
+    }
+    width = maxSpace
+  }
+
+  const desiredTop = targetElement ? targetElement.getBoundingClientRect().top - anchorRect.top : 0
+  const minTop = Math.max(0, DETAIL_CARD_COLLISION_PADDING - anchorRect.top)
+  const bottomLimit = Math.min(anchorRect.height, viewport.height - DETAIL_CARD_COLLISION_PADDING - anchorRect.top)
+  const effectiveCardHeight = cardHeight > 0 ? Math.min(cardHeight, Math.max(0, bottomLimit - minTop)) : 0
+  const maxTop = Math.max(minTop, bottomLimit - effectiveCardHeight)
+  const top = Math.round(Math.min(Math.max(desiredTop, minTop), maxTop))
+
+  return { visible: true, side, width, top }
+}
+
+export function ModelSelectorDetailSidePanel({
+  anchorElement,
+  targetElement,
+  open,
+  panelRef,
+  onPointerEnter,
+  onPointerLeave,
+  children
+}: {
+  anchorElement: HTMLElement | null
+  targetElement?: HTMLElement | null
+  open: boolean
+  panelRef?: RefObject<HTMLDivElement | null>
+  onPointerEnter?: () => void
+  onPointerLeave?: () => void
+  children: ReactNode
+}) {
+  const cardContainerRef = useRef<HTMLDivElement | null>(null)
+  const wasOpenRef = useRef(false)
+  const [animateTop, setAnimateTop] = useState(false)
+  const [placement, setPlacement] = useState<SidePanelPlacement>(() =>
+    getSidePanelPlacement(anchorElement, targetElement)
+  )
+
+  const setCardRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      cardContainerRef.current = element
+      if (panelRef) {
+        panelRef.current = element
+      }
+    },
+    [panelRef]
+  )
+
+  useLayoutEffect(() => {
+    if (!open) {
+      wasOpenRef.current = false
+      setAnimateTop(false)
+      return undefined
+    }
+
+    const measureCardHeight = () => {
+      const cardEl = cardContainerRef.current
+      if (!cardEl) return 0
+      return cardEl.getBoundingClientRect().height || cardEl.offsetHeight
+    }
+
+    const updatePlacement = () => {
+      const next = getSidePanelPlacement(anchorElement, targetElement, measureCardHeight())
+      setPlacement((prev) =>
+        prev.visible === next.visible && prev.side === next.side && prev.width === next.width && prev.top === next.top
+          ? prev
+          : next
+      )
+    }
+
+    updatePlacement()
+    window.addEventListener('resize', updatePlacement)
+
+    let resizeObserver: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(updatePlacement)
+      if (anchorElement) resizeObserver.observe(anchorElement)
+      if (cardContainerRef.current) resizeObserver.observe(cardContainerRef.current)
+    }
+
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true
+      setAnimateTop(false)
+      // Wait one frame after initial snap before animating row-to-row vertical alignment changes.
+      const rafId = window.requestAnimationFrame(() => {
+        setAnimateTop(true)
+      })
+      return () => {
+        window.cancelAnimationFrame(rafId)
+        window.removeEventListener('resize', updatePlacement)
+        resizeObserver?.disconnect()
+      }
+    }
+
+    return () => {
+      window.removeEventListener('resize', updatePlacement)
+      resizeObserver?.disconnect()
+    }
+  }, [anchorElement, open, targetElement])
+
+  if (!open || !placement.visible) {
+    return null
+  }
+
+  return (
+    <div
+      data-side={placement.side}
+      className={cn(
+        'pointer-events-none absolute top-0 z-10 h-full',
+        placement.side === 'right' ? 'left-[calc(100%+8px)]' : 'right-[calc(100%+8px)]'
+      )}
+      style={{ width: `${placement.width}px` }}>
+      {/* Invisible bridge covers the 8px gap so diagonal pointer travel stays within hover bounds. */}
+      <span
+        aria-hidden="true"
+        data-selector-shell-side-panel="true"
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
+        className={cn(
+          'pointer-events-auto absolute inset-y-0 w-2',
+          placement.side === 'right' ? '-left-2' : '-right-2'
+        )}
+      />
+      <div
+        ref={setCardRef}
+        data-selector-shell-side-panel="true"
+        data-testid="model-selector-detail-panel"
+        data-side={placement.side}
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
+        onClick={(event) => event.stopPropagation()}
+        className={cn(
+          'pointer-events-auto max-h-full will-change-transform',
+          animateTop
+            ? 'transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none'
+            : 'transition-none'
+        )}
+        style={{ transform: `translateY(${placement.top}px)` }}>
+        <FloatingSurface className="max-h-full overflow-hidden animate-in fade-in-0 zoom-in-95 duration-150">
+          {children}
+        </FloatingSurface>
+      </div>
     </div>
   )
 }
@@ -202,6 +470,7 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   portalContainer,
   description,
   tags,
+  disabled = false,
   children
 }: {
   item: ModelSelectorModelItem
@@ -209,6 +478,7 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   portalContainer?: HoverCardPortalContainer | null
   description?: ReactNode
   tags?: readonly ModelDisplayTag[]
+  disabled?: boolean
   children: ReactNode
 }) {
   const resolvedTags = useMemo(
@@ -218,6 +488,7 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   return (
     <ModelSelectorHoverCard
       portalContainer={portalContainer}
+      disabled={disabled}
       content={
         <ModelSelectorDetailCardContent
           name={item.model.name}
@@ -236,10 +507,12 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
 export function ModelSelectorHoverCard({
   children,
   portalContainer,
+  disabled = false,
   content
 }: {
   children: ReactNode
   portalContainer?: HoverCardPortalContainer | null
+  disabled?: boolean
   content: ReactNode
 }) {
   const triggerRef = useRef<HTMLElement | null>(null)
@@ -256,6 +529,10 @@ export function ModelSelectorHoverCard({
 
     setSide(getDetailCardSide(triggerRef.current))
   }, [])
+
+  if (disabled) {
+    return <>{children}</>
+  }
 
   return (
     <HoverCard openDelay={DETAIL_CARD_OPEN_DELAY} closeDelay={100} onOpenChange={(open) => open && updateSide()}>

@@ -56,6 +56,8 @@ vi.mock('@renderer/utils/platform', () => ({
 }))
 
 vi.mock('@cherrystudio/ui/icons', () => ({
+  getProviderIconAssetMetrics: () => ({ canvasScale: 1, kind: 'glyph' }),
+  resolveProviderIconRef: () => undefined,
   useIcon: () => undefined
 }))
 
@@ -68,15 +70,6 @@ vi.mock('@renderer/components/tags/Model', async (importOriginal) => ({
   ...(await importOriginal<typeof ModelTags>()),
   getModelDisplayTags: () => mocks.displayTags,
   ModelTag: ({ tag }: { tag: string }) => <span data-testid={`model-tag-${tag}`} />
-}))
-
-vi.mock('../ModelSelectorDetailCard', () => ({
-  ModelSelectorDetailCard: ({ children, description }: { children: ReactNode; description?: ReactNode }) => (
-    <>
-      {children}
-      {description}
-    </>
-  )
 }))
 
 vi.mock('@renderer/components/VirtualList', async () => {
@@ -125,6 +118,8 @@ vi.mock('@renderer/components/SelectorShell', () => ({
     search,
     filterContent,
     multiSelect,
+    footerContent,
+    sideContent,
     bottomAction,
     children,
     'data-testid': dataTestId
@@ -139,6 +134,7 @@ vi.mock('@renderer/components/SelectorShell', () => ({
     const actions = Array.isArray(bottomAction) ? bottomAction : bottomAction ? [bottomAction] : []
     mocks.bottomActions = actions
     const content = typeof children === 'function' ? children({ availableListHeight: undefined }) : children
+    const resolvedSideContent = typeof sideContent === 'function' ? sideContent({ contentElement: null }) : sideContent
 
     return (
       <>
@@ -166,6 +162,8 @@ vi.mock('@renderer/components/SelectorShell', () => ({
               />
             ) : null}
             {content}
+            {footerContent ? <div data-selector-shell-chrome="footer-content">{footerContent}</div> : null}
+            {resolvedSideContent}
             {actions.map((action) => (
               <button type="button" key={String(action.label)} disabled={action.disabled} onClick={action.onClick}>
                 {action.label}
@@ -623,5 +621,251 @@ describe('ModelSelector', () => {
     render(<ModelSelector open multiple={false} trigger={<button type="button">open</button>} onSelect={vi.fn()} />)
 
     expect(screen.getByText('models.no_matches')).toBeInTheDocument()
+  })
+
+  it('filters by provider group in the two-column sidebar and resets to All on search', async () => {
+    const user = userEvent.setup()
+    const anthropicProvider: Provider = { ...provider, id: 'anthropic', name: 'Anthropic' }
+    const pinnedGpt = makeModelItem('openai::gpt-4', {
+      groupKind: 'pinned',
+      isPinned: true,
+      key: 'openai::gpt-4_pinned'
+    })
+    const openAiItem = makeModelItem('openai::gpt-3.5')
+    const claudeModel = { ...makeModel('anthropic::claude-4'), providerId: 'anthropic' }
+    const claudeItem = {
+      ...makeModelItem('anthropic::claude-4'),
+      model: claudeModel,
+      provider: anthropicProvider
+    }
+    const listItems: FlatListItem[] = [
+      { key: 'pinned-group', type: 'group', groupKind: 'pinned' },
+      pinnedGpt,
+      { key: 'provider-openai', type: 'group', groupKind: 'provider', provider },
+      openAiItem,
+      { key: 'provider-anthropic', type: 'group', groupKind: 'provider', provider: anthropicProvider },
+      claudeItem
+    ]
+    mocks.useModelSelectorData.mockImplementation(({ searchText }) => {
+      const normalized = searchText.trim().toLowerCase()
+      const filteredItems = normalized
+        ? listItems.filter((item) => item.type !== 'model' || item.model.name.toLowerCase().includes(normalized))
+        : listItems
+      return makeData({
+        listItems: filteredItems,
+        modelItems: filteredItems.filter((item): item is ModelSelectorModelItem => item.type === 'model'),
+        sortedProviders: [provider, anthropicProvider]
+      })
+    })
+
+    render(<ModelSelector open multiple={false} trigger={<button type="button">open</button>} onSelect={vi.fn()} />)
+
+    const sidebar = screen.getByTestId('model-selector-group-sidebar')
+    expect(sidebar).toHaveAttribute('data-slot', 'scroll-area')
+    const indicator = within(sidebar).getByTestId('model-selector-group-indicator')
+    const backdrop = within(sidebar).getByTestId('model-selector-group-active-backdrop')
+    const initialIndicatorTransform = indicator.style.transform
+    const initialBackdropTransform = backdrop.style.transform
+    expect(initialIndicatorTransform).toMatch(/^translateY\(/)
+    expect(initialBackdropTransform).toMatch(/^translateY\(/)
+
+    const allButton = within(sidebar).getByTestId('model-selector-group-all')
+    const pinnedButton = within(sidebar).getByTestId('model-selector-group-pinned-group')
+    const openAiButton = within(sidebar).getByTestId('model-selector-group-provider-openai')
+    const anthropicButton = within(sidebar).getByTestId('model-selector-group-provider-anthropic')
+    expect(allButton).toHaveAttribute('aria-pressed', 'true')
+    expect(allButton).toHaveAttribute('aria-label', 'models.all')
+    expect(pinnedButton).toHaveAttribute('aria-label', 'models.pinned')
+    expect(openAiButton).toHaveAttribute('aria-label', 'OpenAI')
+    expect(anthropicButton).toHaveAttribute('aria-label', 'Anthropic')
+    expect(
+      within(sidebar)
+        .getAllByTestId('tooltip-content')
+        .map((el) => el.textContent)
+    ).toEqual(['models.all3', 'models.pinned1', 'OpenAI1', 'Anthropic1'])
+
+    await user.click(within(sidebar).getByTestId('model-selector-group-provider-anthropic'))
+    expect(within(sidebar).getByTestId('model-selector-group-indicator')).toBe(indicator)
+    expect(within(sidebar).getByTestId('model-selector-group-active-backdrop')).toBe(backdrop)
+    expect(indicator).toHaveClass('transition-transform')
+    expect(backdrop).toHaveClass('transition-transform')
+    expect(indicator.style.transform).not.toBe(initialIndicatorTransform)
+    expect(backdrop.style.transform).not.toBe(initialBackdropTransform)
+    expect(screen.getByRole('option', { name: /claude-4$/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /gpt-3\.5$/ })).not.toBeInTheDocument()
+
+    await user.click(within(sidebar).getByTestId('model-selector-group-all'))
+    expect(indicator.style.transform).toBe(initialIndicatorTransform)
+    expect(backdrop.style.transform).toBe(initialBackdropTransform)
+    expect(screen.getByRole('option', { name: /gpt-3\.5$/ })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /claude-4$/ })).toBeInTheDocument()
+
+    await user.click(within(sidebar).getByTestId('model-selector-group-provider-openai'))
+    expect(screen.queryByRole('option', { name: /claude-4$/ })).not.toBeInTheDocument()
+
+    await user.type(screen.getByRole('textbox', { name: 'models.search.placeholder' }), 'claude')
+    expect(within(sidebar).getByTestId('model-selector-group-all')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('option', { name: /claude-4$/ })).toBeInTheDocument()
+  })
+
+  it('opens the merged detail hover card on row hover and selects model + reasoning effort without inline row triggers', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const onReasoningSelect = vi.fn()
+    const reasoningModel: Model = {
+      ...makeModel('openai::o3'),
+      capabilities: ['reasoning'],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }],
+        selectableEfforts: ['low', 'medium', 'high']
+      }
+    }
+    const plainModel = makeModel('openai::gpt-4o')
+    const reasoningItem = makeModelItem('openai::o3', { model: reasoningModel })
+    const plainItem = makeModelItem('openai::gpt-4o', { model: plainModel })
+    const listItems: FlatListItem[] = [
+      { key: 'provider-openai', type: 'group', groupKind: 'provider', provider },
+      reasoningItem,
+      plainItem
+    ]
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        listItems,
+        modelItems: [reasoningItem, plainItem],
+        visibleSelectedModelIdSet: new Set([reasoningModel.id])
+      })
+    )
+
+    const { rerender } = render(
+      <ModelSelector
+        multiple
+        multiSelectMode={false}
+        defaultMultiSelectMode={false}
+        open
+        value={[reasoningModel]}
+        onSelect={onSelect}
+        onOpenChange={vi.fn()}
+        reasoning={{ value: 'medium', onSelect: onReasoningSelect }}
+        trigger={<button type="button">open</button>}
+      />
+    )
+
+    expect(screen.queryByTestId(`model-selector-reasoning-trigger-${reasoningModel.id}`)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('model-selector-reasoning-spacer')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument()
+
+    await user.hover(screen.getByRole('option', { name: /o3$/ }))
+    const detailPanel = await screen.findByTestId('model-selector-detail-panel')
+    const reasoningSection = within(detailPanel).getByTestId('model-selector-detail-reasoning')
+    expect(
+      within(reasoningSection).getByRole('radio', { name: 'assistants.settings.reasoning_effort.medium' })
+    ).toHaveAttribute('aria-checked', 'true')
+
+    rerender(
+      <ModelSelector
+        multiple
+        multiSelectMode
+        open
+        value={[reasoningModel]}
+        onSelect={onSelect}
+        onOpenChange={vi.fn()}
+        reasoning={{ value: 'medium', onSelect: onReasoningSelect }}
+        trigger={<button type="button">open</button>}
+      />
+    )
+    expect(within(detailPanel).queryByTestId('model-selector-detail-reasoning')).not.toBeInTheDocument()
+
+    rerender(
+      <ModelSelector
+        multiple
+        multiSelectMode={false}
+        defaultMultiSelectMode={false}
+        open
+        value={[reasoningModel]}
+        onSelect={onSelect}
+        onOpenChange={vi.fn()}
+        reasoning={{ value: 'medium', onSelect: onReasoningSelect }}
+        trigger={<button type="button">open</button>}
+      />
+    )
+    const restoredReasoningSection = within(detailPanel).getByTestId('model-selector-detail-reasoning')
+    await user.click(
+      within(restoredReasoningSection).getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' })
+    )
+
+    expect(onReasoningSelect).toHaveBeenCalledExactlyOnceWith(reasoningModel, 'high')
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('keeps the hover detail panel node stable across rows, closes when pointer leaves, and preserves footer controls', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const onSliderKeyDown = vi.fn()
+    const reasoningModel: Model = {
+      ...makeModel('openai::o3'),
+      capabilities: ['reasoning'],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high'] }],
+        selectableEfforts: ['low', 'high']
+      }
+    }
+    const plainModel = makeModel('openai::gpt-4o')
+    const reasoningItem = makeModelItem('openai::o3', { model: reasoningModel })
+    const plainItem = makeModelItem('openai::gpt-4o', { model: plainModel })
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        listItems: [
+          { key: 'provider-openai', type: 'group', groupKind: 'provider', provider },
+          reasoningItem,
+          plainItem
+        ],
+        modelItems: [reasoningItem, plainItem],
+        visibleSelectedModelIdSet: new Set([reasoningModel.id])
+      })
+    )
+
+    render(
+      <ModelSelector
+        multiple={false}
+        open
+        value={reasoningModel}
+        onSelect={onSelect}
+        onOpenChange={vi.fn()}
+        reasoning={{ value: 'high', onSelect: vi.fn() }}
+        footerContent={
+          <div>
+            <span>Active model speed controls</span>
+            <input type="range" role="slider" aria-label="Thinking Effort" onKeyDown={onSliderKeyDown} />
+          </div>
+        }
+        trigger={<button type="button">open</button>}
+      />
+    )
+
+    expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument()
+
+    await user.hover(screen.getByRole('option', { name: /o3$/ }))
+    const panel = await screen.findByTestId('model-selector-detail-panel')
+    expect(within(panel).getAllByText(reasoningModel.name).length).toBeGreaterThan(0)
+    expect(within(panel).getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+
+    await user.hover(screen.getByRole('option', { name: /gpt-4o$/ }))
+    expect(screen.getByTestId('model-selector-detail-panel')).toBe(panel)
+    expect(within(panel).getAllByText(plainModel.name).length).toBeGreaterThan(0)
+    expect(within(panel).queryByTestId('model-selector-detail-reasoning')).not.toBeInTheDocument()
+
+    fireEvent(window, new Event('blur'))
+    expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument()
+
+    expect(screen.getByText('Active model speed controls')).toBeInTheDocument()
+    const slider = screen.getByRole('slider', { name: 'Thinking Effort' })
+    slider.focus()
+    await user.keyboard('{ArrowDown}')
+
+    expect(onSliderKeyDown).toHaveBeenCalled()
+    expect(onSelect).not.toHaveBeenCalled()
   })
 })

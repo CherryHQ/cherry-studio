@@ -18,6 +18,21 @@ function isButtonEventTarget(target: EventTarget | null) {
   return target instanceof HTMLElement && Boolean(target.closest('button'))
 }
 
+function isInteractiveControlTarget(target: EventTarget | null) {
+  return (
+    target instanceof HTMLElement &&
+    Boolean(
+      target.closest(
+        '[data-selector-shell-chrome="footer-content"], [data-selector-shell-side-panel], [data-selector-shell-submenu], [role="slider"], [role="radiogroup"], [role="menu"]'
+      )
+    )
+  )
+}
+
+function isSubmenuTarget(target: EventTarget | null) {
+  return target instanceof HTMLElement && Boolean(target.closest('[data-selector-shell-submenu], [role="menu"]'))
+}
+
 export function useModelListKeyboardNav<TItem extends KeyboardNavigableItem>({
   open,
   focusedItemKey,
@@ -42,6 +57,14 @@ export function useModelListKeyboardNav<TItem extends KeyboardNavigableItem>({
       }
 
       if (event.key === 'Enter' && isButtonEventTarget(event.target)) {
+        return
+      }
+
+      if (event.key !== 'Escape' && isInteractiveControlTarget(event.target)) {
+        return
+      }
+
+      if (event.key === 'Escape' && isSubmenuTarget(event.target)) {
         return
       }
 

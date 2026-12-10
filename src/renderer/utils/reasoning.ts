@@ -1,6 +1,26 @@
 import type { TFunction } from 'i18next'
 
 import type { ThinkingOption } from '@renderer/types/reasoning'
+import { deriveThinkingOptions } from '@shared/ai/reasoning'
+import type { Model } from '@shared/data/types/model'
+
+export const REASONING_EFFORT_ORDER: readonly ThinkingOption[] = [
+  'default',
+  'none',
+  'auto',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra'
+]
+
+export function getOrderedThinkingOptions(model: Model): ThinkingOption[] {
+  const declaredEfforts = new Set(deriveThinkingOptions(model) ?? [])
+  return REASONING_EFFORT_ORDER.filter((effort) => declaredEfforts.has(effort))
+}
 
 const EFFORT_LABEL_KEYS: Record<ThinkingOption, string> = {
   default: 'assistants.settings.reasoning_effort.default',

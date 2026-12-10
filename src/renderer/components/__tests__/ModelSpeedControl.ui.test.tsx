@@ -6,7 +6,13 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ThinkingOption } from '@renderer/types/reasoning'
 import { type Model, MODEL_CAPABILITY, type ServiceTierSelection } from '@shared/data/types/model'
 
-import { ModelSpeedControl, resolveSupportedReasoningEffort, resolveSupportedServiceTier } from '../ModelSpeedControl'
+import {
+  ModelSpeedControl,
+  ModelSpeedControlPanel,
+  ReasoningEffortPanel,
+  resolveSupportedReasoningEffort,
+  resolveSupportedServiceTier
+} from '../ModelSpeedControl'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -94,7 +100,8 @@ vi.mock('@cherrystudio/ui', () => ({
         select maximum
       </button>
     </div>
-  )
+  ),
+  ScrollArea: ({ children }: { children: ReactNode }) => <div data-slot="scroll-area">{children}</div>
 }))
 
 const codexModel = {
@@ -481,5 +488,125 @@ describe('ModelSpeedControl service tiers', () => {
   it('omits the Details toggle when the endpoint carries no provider terms', () => {
     render(<ControlledServiceTier model={groqModel} initialTier="standard" />)
     expect(screen.queryByRole('button', { name: 'agent.speed.service_tier.details' })).not.toBeInTheDocument()
+  })
+
+  it('renders compact ModelSpeedControlPanel as a single-row segmented radiogroup without slider or faster/smarter labels', async () => {
+    const user = userEvent.setup()
+    const onEffortChange = vi.fn()
+
+    render(
+      <ModelSpeedControlPanel
+        model={codexModel}
+        reasoningEffort="high"
+        compact
+        onReasoningEffortChange={onEffortChange}
+      />
+    )
+
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument()
+    expect(screen.queryByText('agent.speed.faster')).not.toBeInTheDocument()
+    expect(screen.queryByText('agent.speed.smarter')).not.toBeInTheDocument()
+
+    const radiogroup = screen.getByRole('radiogroup', { name: 'agent.speed.effort' })
+    expect(radiogroup).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.default' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.off' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+
+    await user.click(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.max' }))
+    expect(onEffortChange).toHaveBeenCalledWith('max')
+  })
+
+  it('renders compact ReasoningEffortPanel as a single-row segmented radiogroup', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+
+    render(
+      <ReasoningEffortPanel
+        options={[
+          { value: 'low', label: 'Low' },
+          { value: 'medium', label: 'Medium' },
+          { value: 'high', label: 'High' }
+        ]}
+        currentValue="medium"
+        compact
+        onChange={onChange}
+      />
+    )
+
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument()
+    expect(screen.queryByText('agent.speed.faster')).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Medium' })).toHaveAttribute('aria-checked', 'true')
+
+    await user.click(screen.getByRole('radio', { name: 'High' }))
+    expect(onChange).toHaveBeenCalledWith('high')
+  })
+
+  it('slides a persistent CSS grid pill indicator horizontally when compact reasoning effort changes', () => {
+    const onEffortChange = vi.fn()
+    const { rerender } = render(
+      <ModelSpeedControlPanel
+        model={codexModel}
+        reasoningEffort="default"
+        compact
+        onReasoningEffortChange={onEffortChange}
+      />
+    )
+
+    const radiogroup = screen.getByRole('radiogroup', { name: 'agent.speed.effort' })
+    const indicator = radiogroup.querySelector<HTMLElement>('[data-testid="compact-reasoning-effort-indicator"]')
+    expect(indicator).not.toBeNull()
+    expect(indicator).toHaveClass('transition-transform')
+    expect(indicator!.style.transform).toBe('translateX(0%)')
+    expect(indicator!.style.width).toMatch(/%$/)
+
+    rerender(
+      <ModelSpeedControlPanel
+        model={codexModel}
+        reasoningEffort="high"
+        compact
+        onReasoningEffortChange={onEffortChange}
+      />
+    )
+
+    expect(radiogroup.querySelector('[data-testid="compact-reasoning-effort-indicator"]')).toBe(indicator)
+    expect(indicator).toHaveClass('transition-transform')
+    expect(indicator!.style.transform).toMatch(/^translateX\([1-9]\d*%/)
+
+    rerender(
+      <ModelSpeedControlPanel
+        model={codexModel}
+        reasoningEffort="high"
+        compact
+        onReasoningEffortChange={onEffortChange}
+      />
+    )
+
+    expect(indicator).toHaveClass('transition-transform')
+    expect(indicator).not.toHaveClass('transition-none')
+
+    // Switching to a model with a different effort option set remounts the indicator cleanly at the new percentage width.
+    const smallerModel: Model = {
+      ...codexModel,
+      id: 'openai::smaller-reasoning',
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high'] }],
+        selectableEfforts: ['low', 'high']
+      }
+    }
+    rerender(
+      <ModelSpeedControlPanel
+        model={smallerModel}
+        reasoningEffort="high"
+        compact
+        onReasoningEffortChange={onEffortChange}
+      />
+    )
+    const nextIndicator = radiogroup.querySelector<HTMLElement>('[data-testid="compact-reasoning-effort-indicator"]')
+    expect(nextIndicator).not.toBeNull()
+    expect(nextIndicator).not.toBe(indicator)
   })
 })

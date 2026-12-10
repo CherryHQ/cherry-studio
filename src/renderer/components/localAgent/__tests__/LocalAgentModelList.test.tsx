@@ -387,4 +387,34 @@ describe('local agent model search', () => {
     expect(screen.getByRole('option', { name: 'DeepSeek R1' })).toBeVisible()
     expect(screen.getByRole('option', { name: 'Kimi VL' })).toBeVisible()
   })
+
+  it('filters local agent models by group in the two-column sidebar and resets to All on search', async () => {
+    const user = userEvent.setup()
+    render(
+      <LocalAgentModelSelector
+        trigger={<button type="button">Models</button>}
+        models={[
+          { id: 'native', name: 'Native Alpha', source: 'native' },
+          { id: 'gw-a', name: 'Gateway A', source: 'gateway', group: 'Provider A' },
+          { id: 'gw-b', name: 'Gateway B', source: 'gateway', group: 'Provider B' }
+        ]}
+        loaded
+        onLoad={async () => {}}
+        onSelect={async () => true}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Models' }))
+    const sidebar = screen.getByTestId('local-agent-model-selector-group-sidebar')
+    expect(within(sidebar).getByTestId('local-agent-model-selector-group-all')).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(within(sidebar).getByTestId('local-agent-model-selector-group-provider:Provider B'))
+    expect(screen.getByRole('option', { name: 'Gateway B' })).toBeVisible()
+    expect(screen.queryByRole('option', { name: 'Gateway A' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Native Alpha' })).not.toBeInTheDocument()
+
+    await user.type(screen.getByRole('textbox'), 'Alpha')
+    expect(within(sidebar).getByTestId('local-agent-model-selector-group-all')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('option', { name: 'Native Alpha' })).toBeVisible()
+  })
 })

@@ -7,29 +7,28 @@
  */
 
 import './ModelSpeedControl.css'
+import type { TFunction } from 'i18next'
 import { ChevronDown, Gauge, Zap } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Popover, PopoverContent, PopoverTrigger, RadioGroup, RadioGroupItem, Slider } from '@cherrystudio/ui'
+import {
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  RadioGroup,
+  RadioGroupItem,
+  ScrollArea,
+  Slider
+} from '@cherrystudio/ui'
 import type { ThinkingOption } from '@renderer/types/reasoning'
-import { reasoningEffortLabel } from '@renderer/utils/reasoning'
+import { getOrderedThinkingOptions, REASONING_EFFORT_ORDER, reasoningEffortLabel } from '@renderer/utils/reasoning'
 import { cn } from '@renderer/utils/style'
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import type { Model, ReasoningSummary, ServiceTierSelection } from '@shared/data/types/model'
 
-const SLIDER_EFFORT_ORDER: readonly ThinkingOption[] = [
-  'default',
-  'none',
-  'auto',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max',
-  'ultra'
-]
+const SLIDER_EFFORT_ORDER = REASONING_EFFORT_ORDER
 
 const SUMMARY_LABEL_KEYS: Record<ReasoningSummary, string> = {
   auto: 'agent.speed.summary.auto',
@@ -57,7 +56,7 @@ const SERVICE_TIER_ORDER: readonly ServiceTierSelection[] = ['standard', 'auto',
 const WHEEL_STEP_THRESHOLD = 40
 const WHEEL_IDLE_RESET_MS = 120
 
-interface ModelSpeedControlProps {
+export interface ModelSpeedControlProps {
   model: Model
   reasoningEffort: ThinkingOption
   serviceTier?: ServiceTierSelection
@@ -71,6 +70,28 @@ interface ModelSpeedControlProps {
   onServiceTierChange?: (tier: ServiceTierSelection) => void
   /** Omitting the handler hides the fast toggle — a surface with nowhere to persist it. */
   onFastModeChange?: (enabled: boolean) => void
+}
+
+export interface ModelSpeedSummary {
+  supportsReasoning: boolean
+  supportsServiceTier: boolean
+  supportsFast: boolean
+  hasControls: boolean
+  label: string
+}
+
+export type ModelSpeedControlPanelProps = Omit<ModelSpeedControlProps, 'side'> & {
+  className?: string
+  scrollClassName?: string
+  contentClassName?: string
+  compact?: boolean
+  resetSignal?: number
+}
+
+export type ReasoningEffortPanelProps = Omit<ReasoningEffortControlProps, 'side'> & {
+  className?: string
+  compact?: boolean
+  resetSignal?: number
 }
 
 export interface ReasoningEffortControlOption {
@@ -220,6 +241,102 @@ export function resolveSupportedServiceTier(model: Model, tier: ServiceTierSelec
   const control = model.requestControls?.serviceTier
   if (!control) return 'standard'
   return control.options.includes(tier) ? tier : control.default
+}
+
+interface CompactReasoningEffortRowProps {
+  supportsReasoning: boolean
+  effortControlLabel: string
+  headerFallbackLabel?: string
+  options: readonly { value: string; label: string }[]
+  currentValue?: string
+  headerExtra?: ReactNode
+  disabled?: boolean
+  readOnlyNotice?: string
+  onSelect: (value: string) => void
+}
+
+function CompactReasoningEffortRow({
+  supportsReasoning,
+  effortControlLabel,
+  headerFallbackLabel,
+  options,
+  currentValue,
+  headerExtra,
+  disabled = false,
+  readOnlyNotice,
+  onSelect
+}: CompactReasoningEffortRowProps) {
+  const optionCount = options.length
+  const activeIndex = currentValue ? options.findIndex((option) => option.value === currentValue) : -1
+  const optionsKey = options.map((option) => option.value).join('\0')
+
+  return (
+    <>
+      {readOnlyNotice ? (
+        <p role="status" className="mb-1.5 text-[11px] text-muted-foreground">
+          {readOnlyNotice}
+        </p>
+      ) : null}
+      <div className="flex items-center gap-2">
+        {supportsReasoning || headerFallbackLabel ? (
+          <span className="shrink-0 font-medium text-[11px] text-muted-foreground">
+            {supportsReasoning ? effortControlLabel : headerFallbackLabel}
+          </span>
+        ) : null}
+        {supportsReasoning ? (
+          <div
+            role="radiogroup"
+            aria-label={effortControlLabel}
+            className="min-w-0 flex-1 rounded-lg bg-muted/70 p-0.5">
+            <div
+              className="relative grid items-center"
+              style={{ gridTemplateColumns: `repeat(${Math.max(optionCount, 1)}, minmax(0, 1fr))` }}>
+              {activeIndex >= 0 && optionCount > 0 ? (
+                <span
+                  key={optionsKey}
+                  aria-hidden="true"
+                  data-testid="compact-reasoning-effort-indicator"
+                  className={cn(
+                    'pointer-events-none absolute inset-y-0 left-0 z-0 rounded-md bg-background shadow-xs will-change-transform',
+                    'transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                    disabled && 'opacity-50'
+                  )}
+                  style={{
+                    width: `${100 / optionCount}%`,
+                    transform: `translateX(${activeIndex * 100}%)`
+                  }}
+                />
+              ) : null}
+              {options.map((option) => {
+                const selected = option.value === currentValue
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={disabled}
+                    title={option.label}
+                    onClick={() => {
+                      if (!disabled && option.value !== currentValue) onSelect(option.value)
+                    }}
+                    className={cn(
+                      'relative z-10 h-6 min-w-0 cursor-pointer truncate rounded-md px-1.5 text-[11px] transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50',
+                      selected
+                        ? 'font-medium text-foreground'
+                        : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
+                    )}>
+                    {option.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
+        {headerExtra ? <div className={cn('shrink-0', !supportsReasoning && 'ml-auto')}>{headerExtra}</div> : null}
+      </div>
+    </>
+  )
 }
 
 interface ReasoningEffortSectionProps {
@@ -405,24 +522,21 @@ function ReasoningEffortSection({
   )
 }
 
-export function ModelSpeedControl({
-  model,
-  reasoningEffort,
-  reasoningSummary,
-  serviceTier = 'standard',
-  fastMode = false,
-  side = 'top',
-  onReasoningEffortChange,
-  onReasoningSummaryChange,
-  onServiceTierChange,
-  onFastModeChange
-}: ModelSpeedControlProps) {
-  const { t } = useTranslation()
-  const [peakBurst, setPeakBurst] = useState(0)
-  const reasoningOptions = useMemo(() => {
-    const declaredEfforts = new Set(deriveThinkingOptions(model) ?? [])
-    return SLIDER_EFFORT_ORDER.filter((effort) => declaredEfforts.has(effort))
-  }, [model])
+function computeModelSpeedState(
+  {
+    model,
+    reasoningEffort,
+    serviceTier = 'standard',
+    fastMode = false,
+    onServiceTierChange,
+    onFastModeChange
+  }: Pick<
+    ModelSpeedControlProps,
+    'model' | 'reasoningEffort' | 'serviceTier' | 'fastMode' | 'onServiceTierChange' | 'onFastModeChange'
+  >,
+  t: TFunction
+) {
+  const reasoningOptions = getOrderedThinkingOptions(model)
   const supportsReasoning = reasoningOptions.length > 1
   const supportsFast = onFastModeChange !== undefined && model.supportsFastMode === true
   const serviceTierOptions = onServiceTierChange ? (model.requestControls?.serviceTier?.options ?? []) : []
@@ -433,12 +547,6 @@ export function ModelSpeedControl({
   const displayedServiceTiers = serviceTierOptions.includes(storedServiceTier)
     ? serviceTierOptions
     : SERVICE_TIER_ORDER.filter((tier) => serviceTierOptions.includes(tier) || tier === storedServiceTier)
-  const [showServiceTierDetails, setShowServiceTierDetails] = useState(false)
-  // Only endpoints whose wire carries a summary knob project these; the wire's own default is 'auto'.
-  const summaryOptions = onReasoningSummaryChange ? (model.reasoning?.summaryOptions ?? []) : []
-  const selectedSummary: ReasoningSummary = reasoningSummary ?? 'auto'
-
-  if (!supportsReasoning && !supportsServiceTier && !supportsFast) return null
 
   const sliderEfforts = reasoningOptions.filter((effort) => effort !== 'default')
   const supportsDisableThinking = sliderEfforts.includes('none')
@@ -460,39 +568,175 @@ export function ModelSpeedControl({
   const isPeakEffort = effectiveReasoningEffort !== 'default' && currentIndex === sliderEfforts.length - 1
   const displayedEffort = showEffortSlider ? effectiveReasoningEffort : selectedOption
   const effortLabel = displayedEffort ? reasoningEffortLabel(displayedEffort, t) : ''
-  const effortControlLabel = t('agent.speed.effort')
-  const serviceTierControlLabel = t('agent.speed.service_tier.label')
   const effectiveServiceTier = resolveSupportedServiceTier(model, serviceTier)
   const serviceTierDiffers = storedServiceTier !== effectiveServiceTier
   const serviceTierLabel = serviceTierDiffers
     ? `${t(SERVICE_TIER_LABEL_KEYS[storedServiceTier])} → ${t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])}`
     : t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])
   const triggerLabel = fastMode ? t('agent.speed.fast') : t('agent.speed.label')
+  const hasControls = supportsReasoning || supportsServiceTier || supportsFast
+  const label = !hasControls
+    ? ''
+    : supportsReasoning
+      ? fastMode && supportsFast
+        ? `${effortLabel} · ${t('agent.speed.fast')}`
+        : effortLabel
+      : supportsServiceTier
+        ? serviceTierLabel
+        : triggerLabel
+
+  return {
+    reasoningOptions,
+    supportsReasoning,
+    supportsFast,
+    serviceTierOptions,
+    supportsServiceTier,
+    storedServiceTier,
+    serviceTierValues,
+    displayedServiceTiers,
+    sliderEfforts,
+    supportsDisableThinking,
+    showEffortSlider,
+    effectiveReasoningEffort,
+    currentIndex,
+    isPeakEffort,
+    displayedEffort,
+    effortLabel,
+    effectiveServiceTier,
+    serviceTierDiffers,
+    serviceTierLabel,
+    hasControls,
+    label
+  }
+}
+
+export function getModelSpeedSummary(
+  params: Pick<
+    ModelSpeedControlProps,
+    'model' | 'reasoningEffort' | 'serviceTier' | 'fastMode' | 'onServiceTierChange' | 'onFastModeChange'
+  >,
+  t: TFunction
+): ModelSpeedSummary {
+  const state = computeModelSpeedState(params, t)
+  return {
+    supportsReasoning: state.supportsReasoning,
+    supportsServiceTier: state.supportsServiceTier,
+    supportsFast: state.supportsFast,
+    hasControls: state.hasControls,
+    label: state.label
+  }
+}
+
+export function ModelSpeedControlPanel({
+  model,
+  reasoningEffort,
+  reasoningSummary,
+  serviceTier = 'standard',
+  fastMode = false,
+  onReasoningEffortChange,
+  onReasoningSummaryChange,
+  onServiceTierChange,
+  onFastModeChange,
+  className,
+  scrollClassName,
+  contentClassName,
+  compact = false,
+  resetSignal = 0
+}: ModelSpeedControlPanelProps) {
+  const { t } = useTranslation()
+  const [peakBurstState, setPeakBurstState] = useState<{ resetSignal: number; count: number }>({
+    resetSignal,
+    count: 0
+  })
+  const peakBurst = peakBurstState.resetSignal === resetSignal ? peakBurstState.count : 0
+  const [showServiceTierDetails, setShowServiceTierDetails] = useState(false)
+  const state = useMemo(
+    () =>
+      computeModelSpeedState(
+        {
+          model,
+          reasoningEffort,
+          serviceTier,
+          fastMode,
+          onServiceTierChange,
+          onFastModeChange
+        },
+        t
+      ),
+    [fastMode, model, onFastModeChange, onServiceTierChange, reasoningEffort, serviceTier, t]
+  )
+  // Only endpoints whose wire carries a summary knob project these; the wire's own default is 'auto'.
+  const summaryOptions = onReasoningSummaryChange ? (model.reasoning?.summaryOptions ?? []) : []
+  const selectedSummary: ReasoningSummary = reasoningSummary ?? 'auto'
+
+  if (!state.hasControls) return null
+
+  const {
+    reasoningOptions,
+    supportsReasoning,
+    supportsFast,
+    supportsServiceTier,
+    storedServiceTier,
+    serviceTierValues,
+    displayedServiceTiers,
+    sliderEfforts,
+    supportsDisableThinking,
+    showEffortSlider,
+    effectiveReasoningEffort,
+    currentIndex,
+    isPeakEffort,
+    displayedEffort,
+    effortLabel,
+    effectiveServiceTier,
+    serviceTierDiffers
+  } = state
+  const effortControlLabel = t('agent.speed.effort')
+  const serviceTierControlLabel = t('agent.speed.service_tier.label')
   const handleSliderValueChange = (index: number) => {
     const effort = sliderEfforts[index]
     if (effort) {
-      if (index === sliderEfforts.length - 1 && !isPeakEffort) setPeakBurst((burst) => burst + 1)
+      if (index === sliderEfforts.length - 1 && !isPeakEffort) {
+        setPeakBurstState((prev) => ({
+          resetSignal,
+          count: prev.resetSignal === resetSignal ? prev.count + 1 : 1
+        }))
+      }
       onReasoningEffortChange(effort)
     }
   }
 
-  return (
-    <Popover onOpenChange={() => setPeakBurst(0)}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
-          aria-label={t('agent.speed.title')}>
-          <Gauge size={14} className="shrink-0" />
-          <span>{supportsReasoning ? effortLabel : supportsServiceTier ? serviceTierLabel : triggerLabel}</span>
-          {supportsReasoning && fastMode && supportsFast ? <span>· {t('agent.speed.fast')}</span> : null}
-          <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
-        {supportsReasoning || supportsFast ? (
+  const fastToggle = supportsFast ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      className={cn('rounded-full', compact && 'size-6', fastMode && 'text-primary hover:text-primary')}
+      aria-label={t('agent.speed.fast')}
+      aria-pressed={fastMode}
+      onClick={() => onFastModeChange?.(!fastMode)}>
+      <Zap size={compact ? 13 : 14} fill={fastMode ? 'currentColor' : 'none'} />
+    </Button>
+  ) : null
+
+  const compactEffortOptions = reasoningOptions.map((effort) => ({
+    value: effort,
+    label: reasoningEffortLabel(effort, t)
+  }))
+
+  const panelContent = (
+    <>
+      {supportsReasoning || supportsFast ? (
+        compact ? (
+          <CompactReasoningEffortRow
+            supportsReasoning={supportsReasoning}
+            effortControlLabel={effortControlLabel}
+            headerFallbackLabel={t('agent.speed.label')}
+            options={compactEffortOptions}
+            currentValue={effectiveReasoningEffort}
+            headerExtra={fastToggle}
+            onSelect={(effort) => onReasoningEffortChange(effort as ThinkingOption)}
+          />
+        ) : (
           <ReasoningEffortSection
             supportsReasoning={supportsReasoning}
             showEffortSlider={showEffortSlider}
@@ -509,135 +753,209 @@ export function ModelSpeedControl({
                 ? { label: reasoningEffortLabel('none', t), onClick: () => onReasoningEffortChange('none') }
                 : undefined
             }
-            headerExtra={
-              supportsFast ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className={cn('rounded-full', fastMode && 'text-primary hover:text-primary')}
-                  aria-label={t('agent.speed.fast')}
-                  aria-pressed={fastMode}
-                  onClick={() => onFastModeChange?.(!fastMode)}>
-                  <Zap size={14} fill={fastMode ? 'currentColor' : 'none'} />
-                </Button>
-              ) : null
-            }
+            headerExtra={fastToggle}
             sliderOptions={sliderEfforts.map((effort) => ({ value: effort, label: reasoningEffortLabel(effort, t) }))}
             currentIndex={currentIndex}
             isPeakEffort={isPeakEffort}
             peakBurst={peakBurst}
             onSliderValueChange={handleSliderValueChange}
             radioValue={displayedEffort}
-            radioOptions={reasoningOptions.map((effort) => ({ value: effort, label: reasoningEffortLabel(effort, t) }))}
+            radioOptions={compactEffortOptions}
             onRadioValueChange={(effort) => onReasoningEffortChange(effort as ThinkingOption)}
           />
-        ) : null}
-        {summaryOptions.length > 0 ? (
-          <div className="mt-3 border-frame-border border-t pt-3">
-            <span className="mb-2 block font-medium text-[11px] text-muted-foreground leading-none">
-              {t('agent.speed.summary.label')}
-            </span>
-            <div
-              role="group"
-              aria-label={t('agent.speed.summary.label')}
-              className="grid grid-cols-3 gap-1 rounded-lg bg-muted/70 p-1">
-              {summaryOptions.map((summary) => (
-                <Button
-                  key={summary}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className={cn(
-                    'h-8 min-w-0 rounded-md px-2 text-muted-foreground text-xs transition-colors',
-                    selectedSummary === summary
-                      ? 'bg-background text-foreground shadow-sm hover:bg-background hover:text-foreground'
-                      : 'hover:bg-background/60 hover:text-foreground'
-                  )}
-                  aria-pressed={selectedSummary === summary}
-                  onClick={() => onReasoningSummaryChange?.(summary)}>
-                  {t(SUMMARY_LABEL_KEYS[summary])}
-                </Button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-        {supportsServiceTier ? (
+        )
+      ) : null}
+      {summaryOptions.length > 0 ? (
+        <div className={cn('border-frame-border border-t', compact ? 'mt-2 pt-2' : 'mt-3 pt-3')}>
+          <span className="mb-2 block font-medium text-[11px] text-muted-foreground leading-none">
+            {t('agent.speed.summary.label')}
+          </span>
           <div
-            className={cn(
-              (supportsReasoning || summaryOptions.length > 0) && 'mt-3 border-frame-border border-t pt-3'
-            )}>
-            <div className="mb-2 flex items-center justify-between leading-none">
-              <span className="font-medium text-[11px] text-muted-foreground">{serviceTierControlLabel}</span>
-              {serviceTierValues && Object.values(serviceTierValues).some(Boolean) ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-expanded={showServiceTierDetails}
-                  className="h-5 px-1 text-[11px] text-muted-foreground hover:text-foreground"
-                  onClick={() => setShowServiceTierDetails((shown) => !shown)}>
-                  {t('agent.speed.service_tier.details')}
-                </Button>
-              ) : null}
-            </div>
-            <RadioGroup
-              value={storedServiceTier}
-              aria-label={serviceTierControlLabel}
-              className="gap-0"
-              onValueChange={(tier) => onServiceTierChange?.(tier as ServiceTierSelection)}>
-              {displayedServiceTiers.map((tier) => {
-                const isUnsupportedStoredTier = tier === storedServiceTier && serviceTierDiffers
-                return (
-                  <label
-                    key={tier}
-                    className={cn(
-                      'flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors',
-                      isUnsupportedStoredTier ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-accent'
-                    )}>
-                    <RadioGroupItem
-                      value={tier}
-                      size="sm"
-                      disabled={isUnsupportedStoredTier}
-                      aria-label={t(SERVICE_TIER_LABEL_KEYS[tier])}
-                    />
-                    <span className="flex min-w-0 flex-col">
-                      <span>{t(SERVICE_TIER_LABEL_KEYS[tier])}</span>
-                      <span className="text-muted-foreground">{t(SERVICE_TIER_DESCRIPTION_KEYS[tier])}</span>
-                      {isUnsupportedStoredTier ? (
-                        <span className="text-muted-foreground">
-                          {t('agent.speed.service_tier.unsupported', {
-                            effective: t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])
-                          })}
-                        </span>
-                      ) : null}
-                      {showServiceTierDetails && serviceTierValues?.[tier] ? (
-                        <span className="text-muted-foreground">
-                          {t('agent.speed.service_tier.provider_value', { value: serviceTierValues[tier] })}
-                        </span>
-                      ) : null}
-                    </span>
-                  </label>
-                )
-              })}
-            </RadioGroup>
+            role="group"
+            aria-label={t('agent.speed.summary.label')}
+            className="grid grid-cols-3 gap-1 rounded-lg bg-muted/70 p-1">
+            {summaryOptions.map((summary) => (
+              <Button
+                key={summary}
+                type="button"
+                variant="ghost"
+                size="sm"
+                className={cn(
+                  'min-w-0 rounded-md px-2 text-muted-foreground transition-colors',
+                  compact ? 'h-6 text-[11px]' : 'h-8 text-xs',
+                  selectedSummary === summary
+                    ? 'bg-background text-foreground shadow-sm hover:bg-background hover:text-foreground'
+                    : 'hover:bg-background/60 hover:text-foreground'
+                )}
+                aria-pressed={selectedSummary === summary}
+                onClick={() => onReasoningSummaryChange?.(summary)}>
+                {t(SUMMARY_LABEL_KEYS[summary])}
+              </Button>
+            ))}
           </div>
-        ) : null}
+        </div>
+      ) : null}
+      {supportsServiceTier ? (
+        <div
+          className={cn(
+            (supportsReasoning || supportsFast || summaryOptions.length > 0) &&
+              cn('border-frame-border border-t', compact ? 'mt-2 pt-2' : 'mt-3 pt-3')
+          )}>
+          <div className="mb-2 flex items-center justify-between leading-none">
+            <span className="font-medium text-[11px] text-muted-foreground">{serviceTierControlLabel}</span>
+            {serviceTierValues && Object.values(serviceTierValues).some(Boolean) ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={showServiceTierDetails}
+                className="h-5 px-1 text-[11px] text-muted-foreground hover:text-foreground"
+                onClick={() => setShowServiceTierDetails((shown) => !shown)}>
+                {t('agent.speed.service_tier.details')}
+              </Button>
+            ) : null}
+          </div>
+          <RadioGroup
+            value={storedServiceTier}
+            aria-label={serviceTierControlLabel}
+            className="gap-0"
+            onValueChange={(tier) => onServiceTierChange?.(tier as ServiceTierSelection)}>
+            {displayedServiceTiers.map((tier) => {
+              const isUnsupportedStoredTier = tier === storedServiceTier && serviceTierDiffers
+              return (
+                <label
+                  key={tier}
+                  className={cn(
+                    'flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors',
+                    isUnsupportedStoredTier ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-accent'
+                  )}>
+                  <RadioGroupItem
+                    value={tier}
+                    size="sm"
+                    disabled={isUnsupportedStoredTier}
+                    aria-label={t(SERVICE_TIER_LABEL_KEYS[tier])}
+                  />
+                  <span className="flex min-w-0 flex-col">
+                    <span>{t(SERVICE_TIER_LABEL_KEYS[tier])}</span>
+                    <span className="text-muted-foreground">{t(SERVICE_TIER_DESCRIPTION_KEYS[tier])}</span>
+                    {isUnsupportedStoredTier ? (
+                      <span className="text-muted-foreground">
+                        {t('agent.speed.service_tier.unsupported', {
+                          effective: t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])
+                        })}
+                      </span>
+                    ) : null}
+                    {showServiceTierDetails && serviceTierValues?.[tier] ? (
+                      <span className="text-muted-foreground">
+                        {t('agent.speed.service_tier.provider_value', { value: serviceTierValues[tier] })}
+                      </span>
+                    ) : null}
+                  </span>
+                </label>
+              )
+            })}
+          </RadioGroup>
+        </div>
+      ) : null}
+    </>
+  )
+
+  return (
+    <div className={className}>
+      {scrollClassName ? (
+        <ScrollArea
+          className={scrollClassName}
+          viewportProps={{ className: cn(scrollClassName, 'overflow-x-hidden') }}
+          contentProps={contentClassName ? { className: contentClassName } : undefined}>
+          {panelContent}
+        </ScrollArea>
+      ) : (
+        panelContent
+      )}
+    </div>
+  )
+}
+
+export function ModelSpeedControl({
+  model,
+  reasoningEffort,
+  reasoningSummary,
+  serviceTier = 'standard',
+  fastMode = false,
+  side = 'top',
+  onReasoningEffortChange,
+  onReasoningSummaryChange,
+  onServiceTierChange,
+  onFastModeChange
+}: ModelSpeedControlProps) {
+  const { t } = useTranslation()
+  const [resetSignal, setResetSignal] = useState(0)
+  const summary = useMemo(
+    () =>
+      getModelSpeedSummary(
+        {
+          model,
+          reasoningEffort,
+          serviceTier,
+          fastMode,
+          onServiceTierChange,
+          onFastModeChange
+        },
+        t
+      ),
+    [fastMode, model, onFastModeChange, onServiceTierChange, reasoningEffort, serviceTier, t]
+  )
+
+  if (!summary.hasControls) return null
+
+  return (
+    <Popover onOpenChange={() => setResetSignal((signal) => signal + 1)}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
+          aria-label={t('agent.speed.title')}>
+          <Gauge size={14} className="shrink-0" />
+          <span>{summary.label}</span>
+          <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
+        <ModelSpeedControlPanel
+          model={model}
+          reasoningEffort={reasoningEffort}
+          reasoningSummary={reasoningSummary}
+          serviceTier={serviceTier}
+          fastMode={fastMode}
+          resetSignal={resetSignal}
+          onReasoningEffortChange={onReasoningEffortChange}
+          onReasoningSummaryChange={onReasoningSummaryChange}
+          onServiceTierChange={onServiceTierChange}
+          onFastModeChange={onFastModeChange}
+        />
       </PopoverContent>
     </Popover>
   )
 }
 
-export function ReasoningEffortControl({
+export function ReasoningEffortPanel({
   options,
   currentValue,
   disabled = false,
   readOnlyNotice,
-  side = 'top',
-  onChange
-}: ReasoningEffortControlProps) {
+  onChange,
+  className,
+  compact = false,
+  resetSignal = 0
+}: ReasoningEffortPanelProps) {
   const { t } = useTranslation()
-  const [peakBurst, setPeakBurst] = useState(0)
+  const [peakBurstState, setPeakBurstState] = useState<{ resetSignal: number; count: number }>({
+    resetSignal,
+    count: 0
+  })
+  const peakBurst = peakBurstState.resetSignal === resetSignal ? peakBurstState.count : 0
   const orderedOptions = useMemo(() => sortEffortOptions(options), [options])
 
   if (orderedOptions.length <= 1) return null
@@ -667,25 +985,28 @@ export function ReasoningEffortControl({
     if (disabled) return
     const nextOption = sliderOptions[index]
     if (!nextOption || nextOption.value === currentValue) return
-    if (index === sliderOptions.length - 1 && !isPeakEffort) setPeakBurst((burst) => burst + 1)
+    if (index === sliderOptions.length - 1 && !isPeakEffort) {
+      setPeakBurstState((prev) => ({
+        resetSignal,
+        count: prev.resetSignal === resetSignal ? prev.count + 1 : 1
+      }))
+    }
     onChange(nextOption.value)
   }
 
   return (
-    <Popover onOpenChange={() => setPeakBurst(0)}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
-          aria-label={t('agent.speed.title')}>
-          <Gauge size={14} className="shrink-0" />
-          <span>{effortLabel}</span>
-          <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
+    <div className={className}>
+      {compact ? (
+        <CompactReasoningEffortRow
+          supportsReasoning
+          effortControlLabel={effortControlLabel}
+          options={orderedOptions}
+          currentValue={currentValue}
+          disabled={disabled}
+          readOnlyNotice={disabled ? readOnlyNotice : undefined}
+          onSelect={selectValue}
+        />
+      ) : (
         <ReasoningEffortSection
           supportsReasoning
           showEffortSlider={showEffortSlider}
@@ -711,6 +1032,51 @@ export function ReasoningEffortControl({
           onRadioValueChange={selectValue}
           disabled={disabled}
           readOnlyNotice={disabled ? readOnlyNotice : undefined}
+        />
+      )}
+    </div>
+  )
+}
+
+export function ReasoningEffortControl({
+  options,
+  currentValue,
+  disabled = false,
+  readOnlyNotice,
+  side = 'top',
+  onChange
+}: ReasoningEffortControlProps) {
+  const { t } = useTranslation()
+  const [resetSignal, setResetSignal] = useState(0)
+  const orderedOptions = useMemo(() => sortEffortOptions(options), [options])
+
+  if (orderedOptions.length <= 1) return null
+
+  const currentOption = orderedOptions.find((option) => option.value === currentValue)
+  const effortLabel = currentOption?.label ?? currentValue
+
+  return (
+    <Popover onOpenChange={() => setResetSignal((signal) => signal + 1)}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
+          aria-label={t('agent.speed.title')}>
+          <Gauge size={14} className="shrink-0" />
+          <span>{effortLabel}</span>
+          <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
+        <ReasoningEffortPanel
+          options={orderedOptions}
+          currentValue={currentValue}
+          disabled={disabled}
+          readOnlyNotice={readOnlyNotice}
+          resetSignal={resetSignal}
+          onChange={onChange}
         />
       </PopoverContent>
     </Popover>
