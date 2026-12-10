@@ -497,11 +497,17 @@ export function filterCommands(options: CommandFilterOptions = {}): Command[] {
   // Filter by search query
   if (query) {
     const locale = i18n.resolvedLanguage || i18n.language || defaultLanguage
-    const localizedQuery = query.toLocaleLowerCase(locale).trim()
+    // Locale-agnostic lowercasing of `İ` emits `i + U+0307`, which `toLocaleLowerCase('tr')` preserves.
+    const stripCombiningDotAfterI = /^tr(?:-|$)/i.test(locale)
+    const normalizeLocalized = (value: string) => {
+      const lower = value.toLocaleLowerCase(locale)
+      return stripCombiningDotAfterI ? lower.replaceAll('i\u0307', 'i') : lower
+    }
+    const localizedQuery = normalizeLocalized(query).trim()
     const searchTerm = query.toLowerCase().trim()
     const matches = filtered.flatMap((cmd) => {
-      const localizedTitle = getLocalizedCommandText(cmd, 'title').toLocaleLowerCase(locale)
-      const localizedDescription = getLocalizedCommandText(cmd, 'description').toLocaleLowerCase(locale)
+      const localizedTitle = normalizeLocalized(getLocalizedCommandText(cmd, 'title'))
+      const localizedDescription = normalizeLocalized(getLocalizedCommandText(cmd, 'description'))
       const englishTitle = cmd.title.toLowerCase()
       const englishText = [englishTitle, cmd.description, ...cmd.keywords].join(' ').toLowerCase()
       if (!`${localizedTitle} ${localizedDescription}`.includes(localizedQuery) && !englishText.includes(searchTerm))
