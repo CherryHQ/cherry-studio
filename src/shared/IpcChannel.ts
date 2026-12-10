@@ -61,11 +61,6 @@ export enum IpcChannel {
   File_CheckFileName = 'file:checkFileName',
   File_ValidateNotesDirectory = 'file:validateNotesDirectory',
   File_BatchUploadMarkdown = 'file:batchUploadMarkdown',
-  // FileManager v2 surface (Phase 2)
-  File_CreateInternalEntry = 'file:createInternalEntry',
-  File_EnsureExternalEntry = 'file:ensureExternalEntry',
-  File_GetPhysicalPath = 'file:getPhysicalPath',
-  File_RunSweep = 'file:runSweep',
 
   // backup
   Backup_Backup = 'backup:backup',

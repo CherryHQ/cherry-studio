@@ -330,7 +330,11 @@ vi.mock('@renderer/ipc', () => ({
     }, [event, callback])
   },
   ipcApi: {
-    request: (route: string, input: unknown) => mocks.ipcApiRequest(route, input),
+    request: (route: string, input: unknown) => {
+      if (route === 'file.create_internal_entry') return mocks.createInternalEntry(input)
+      if (route === 'file.get_physical_path') return mocks.getPhysicalPath(input)
+      return mocks.ipcApiRequest(route, input)
+    },
     on: (event: string, listener: (payload: unknown) => void) => mocks.ipcOn(event, listener)
   }
 }))
@@ -936,9 +940,7 @@ describe('AgentComposer', () => {
       file: {
         ...window.api.file,
         listDirectory: mocks.listDirectory,
-        listDirectoryEntries: mocks.listDirectoryEntries,
-        createInternalEntry: mocks.createInternalEntry,
-        getPhysicalPath: mocks.getPhysicalPath
+        listDirectoryEntries: mocks.listDirectoryEntries
       }
     }
     mocks.updateModel.mockReset()
