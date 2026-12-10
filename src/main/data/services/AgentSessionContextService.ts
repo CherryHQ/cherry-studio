@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
-import { chunk } from 'es-toolkit'
 import { v4 as uuid } from 'uuid'
 
 import { application } from '@application'
@@ -24,8 +23,6 @@ import type { DbOrTx } from '@data/db/types'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from './agentSessionForkContract'
 import { getAgentSessionHead } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
-
-const SQLITE_INARRAY_CHUNK = 500
 
 export interface RootProjectionCheckpoint {
   contextId: string
@@ -455,16 +452,17 @@ class AgentSessionContextService {
   }
 
   private claudeCodeReplayStatesTx(tx: DbOrTx, sessionId: string, keys: readonly string[]) {
-    const states = new Map<string, ClaudeCodeReplayEntry>()
-    for (const keyChunk of chunk([...new Set(keys)], SQLITE_INARRAY_CHUNK)) {
-      const rows = tx
-        .select({ key: claudeCodeReplay.key, state: claudeCodeReplay.state })
-        .from(claudeCodeReplay)
-        .where(and(eq(claudeCodeReplay.sessionId, sessionId), inArray(claudeCodeReplay.key, keyChunk)))
-        .all()
-      for (const row of rows) states.set(row.key, row.state)
-    }
-    return states
+    const rows = tx
+      .select({ key: claudeCodeReplay.key, state: claudeCodeReplay.state })
+      .from(claudeCodeReplay)
+      .where(
+        and(
+          eq(claudeCodeReplay.sessionId, sessionId),
+          sql`${claudeCodeReplay.key} IN (SELECT value FROM json_each(${JSON.stringify(keys)}))`
+        )
+      )
+      .all()
+    return new Map(rows.map((row) => [row.key, row.state]))
   }
 
   saveClaudeCodeReplay(
