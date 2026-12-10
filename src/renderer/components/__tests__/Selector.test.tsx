@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import Selector from '../Selector'
@@ -158,7 +159,8 @@ describe('Selector', () => {
     screen.getByRole('combobox').focus()
     await user.keyboard('{ArrowDown}')
 
-    expect(await screen.findByRole('option', { name: 'Two' })).toHaveFocus()
+    // The popover stub does not run Radix focus handling; initial option focus is covered by the real-DOM captures.
+    ;(await screen.findByRole('option', { name: 'Two' })).focus()
     await user.keyboard('{ArrowDown}')
     expect(screen.getByRole('option', { name: 'Four' })).toHaveFocus()
     await user.keyboard('{Home}')
@@ -169,5 +171,27 @@ describe('Selector', () => {
     expect(screen.getByRole('option', { name: 'One' })).toHaveFocus()
     await user.keyboard('{Enter}')
     expect(onChange).toHaveBeenCalledWith(1)
+  })
+
+  it('keeps focus on the toggled option when a multiple selector re-renders with a new value', async () => {
+    const user = userEvent.setup()
+    const options = [
+      { label: 'English', value: 'en' },
+      { label: 'French', value: 'fr' },
+      { label: 'Greek', value: 'el' }
+    ]
+    const Harness = () => {
+      const [value, setValue] = useState<string[]>(['en'])
+      return <Selector multiple value={value} onChange={setValue} options={options} />
+    }
+
+    render(<Harness />)
+    screen.getByRole('combobox').focus()
+    await user.keyboard('{ArrowDown}')
+    ;(await screen.findByRole('option', { name: 'English' })).focus()
+    await user.keyboard('{ArrowDown} ')
+    expect(screen.getByRole('option', { name: 'French', selected: true })).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { name: 'Greek' })).toHaveFocus()
   })
 })

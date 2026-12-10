@@ -1,6 +1,6 @@
 import { Check, ChevronDown } from 'lucide-react'
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea } from '@cherrystudio/ui'
@@ -123,17 +123,25 @@ const Selector = <V extends string | number>({
     }
   }
 
-  const getEnabledOptions = () =>
-    Array.from(listboxRef.current?.querySelectorAll<HTMLElement>('[role="option"]:not(:disabled)') ?? [])
+  const getEnabledOptions = useCallback(
+    () => Array.from(listboxRef.current?.querySelectorAll<HTMLElement>('[role="option"]:not(:disabled)') ?? []),
+    []
+  )
 
-  // Attaches when the popover content mounts, before its own focus handling, so the selected (or first) option wins focus.
-  const setListboxNode = (node: HTMLDivElement | null) => {
-    listboxRef.current = node
-    if (!node) return
-    const enabled = getEnabledOptions()
-    const target = enabled.find((el) => el.getAttribute('aria-selected') === 'true') ?? enabled[0]
-    target?.focus({ preventScroll: true })
-  }
+  // Stable callback ref: it runs once when the popover content mounts (not on every re-render), before the popover's
+  // own focus handling, so the selected (or first) option takes focus and is scrolled into view.
+  const setListboxNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      listboxRef.current = node
+      if (!node) return
+      const enabled = getEnabledOptions()
+      const target = enabled.find((el) => el.getAttribute('aria-selected') === 'true') ?? enabled[0]
+      target?.focus({ preventScroll: true })
+      // The popover is still being positioned on mount, so reveal the row once layout has settled.
+      requestAnimationFrame(() => target?.scrollIntoView?.({ block: 'nearest' }))
+    },
+    [getEnabledOptions]
+  )
 
   const handleListboxKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const enabled = getEnabledOptions()
