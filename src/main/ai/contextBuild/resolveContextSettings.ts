@@ -15,7 +15,7 @@
  * silently inherit a finite global instead.
  */
 import type { ContextSettingsOverride, EffectiveContextSettings } from '@shared/data/types/contextSettings'
-import { clampThresholdPercent, resolveMaxMessages } from '@shared/utils/contextSettings'
+import { resolveEffectiveContextSettings } from '@shared/utils/contextSettings'
 
 export interface ResolveContextSettingsInput {
   /** Resolved global defaults (from `chat.context_settings.*` prefs). */
@@ -25,24 +25,5 @@ export interface ResolveContextSettingsInput {
 }
 
 export function resolveContextSettings(input: ResolveContextSettingsInput): EffectiveContextSettings {
-  const { globals, assistant } = input
-
-  return {
-    enabled: assistant?.enabled ?? globals.enabled,
-    truncateThreshold: assistant?.truncateThreshold ?? globals.truncateThreshold,
-    maxMessages: resolveMaxMessages(assistant, globals.maxMessages),
-    compress: {
-      enabled: assistant?.compress?.enabled ?? globals.compress.enabled,
-      // `??` treats null/undefined alike: users disable compression via
-      // `compress.enabled = false`, never by nulling the modelId.
-      modelId: assistant?.compress?.modelId ?? globals.compress.modelId,
-      // Clamped at the MERGE, not on the globals alone: the assistant layer is
-      // a JSON column that production never `.parse()`s, so a stored 0 would
-      // otherwise reach the trigger and fold on every step.
-      thresholdPercent:
-        assistant?.compress?.thresholdPercent === undefined
-          ? globals.compress.thresholdPercent
-          : clampThresholdPercent(assistant.compress.thresholdPercent)
-    }
-  }
+  return resolveEffectiveContextSettings(input.globals, input.assistant)
 }

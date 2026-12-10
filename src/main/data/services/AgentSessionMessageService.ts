@@ -219,7 +219,7 @@ function storedToolOutput(partId?: string): SQL {
 }
 
 function agentSessionMessageEntityJsonBytes(): SQL<number> {
-  return sql<number>`length(cast(json_object(
+  const baseEntityJson = sql`json_object(
     'id', ${sessionMessagesTable.id},
     'sessionId', ${sessionMessagesTable.sessionId},
     'role', ${sessionMessagesTable.role},
@@ -252,7 +252,18 @@ function agentSessionMessageEntityJsonBytes(): SQL<number> {
     end),
     'createdAt', strftime('%Y-%m-%dT%H:%M:%fZ', ${sessionMessagesTable.createdAt} / 1000.0, 'unixepoch'),
     'updatedAt', strftime('%Y-%m-%dT%H:%M:%fZ', ${sessionMessagesTable.updatedAt} / 1000.0, 'unixepoch')
-  ) as blob)) + coalesce((
+  )`
+  const withSiblingsGroupId = sql`case
+    when ${sessionMessagesTable.siblingsGroupId} != 0
+    then json_set(${baseEntityJson}, '$.siblingsGroupId', ${sessionMessagesTable.siblingsGroupId})
+    else ${baseEntityJson}
+  end`
+  const withOptionalFields = sql`case
+    when ${sessionMessagesTable.compactionSummary} is not null
+    then json_set(${withSiblingsGroupId}, '$.compactionSummary', ${sessionMessagesTable.compactionSummary})
+    else ${withSiblingsGroupId}
+  end`
+  return sql<number>`length(cast(${withOptionalFields} as blob)) + coalesce((
     select sum(
       case json_extract(part.payload, '$.state')
         when 'output-available' then case
@@ -3108,6 +3119,8 @@ export class AgentSessionMessageService {
       stats: row.stats,
       pos: row.pos,
       replyId: row.replyId,
+      ...(row.siblingsGroupId ? { siblingsGroupId: row.siblingsGroupId } : {}),
+      ...(row.compactionSummary != null ? { compactionSummary: row.compactionSummary } : {}),
       delivery:
         row.delivery && row.deliveryStatus
           ? {
@@ -3285,6 +3298,8 @@ export class AgentSessionMessageService {
       const messageSnapshot =
         message.messageSnapshot === undefined ? existingRow.messageSnapshot : message.messageSnapshot
       const stats = mergeMessageRuntimeStats(existingRow.stats, runtimeStats) ?? null
+      const siblingsGroupId =
+        message.siblingsGroupId === undefined ? existingRow.siblingsGroupId : message.siblingsGroupId
       const delivery = message.delivery === undefined ? existingRow.delivery : message.delivery
       const deliveryStatus = message.deliveryStatus === undefined ? existingRow.deliveryStatus : message.deliveryStatus
       const deliveryTurnRef =
@@ -3316,6 +3331,7 @@ export class AgentSessionMessageService {
               modelId,
               messageSnapshot,
               stats,
+              siblingsGroupId,
               delivery,
               deliveryStatus,
               deliveryTurnRef,
@@ -3352,6 +3368,7 @@ export class AgentSessionMessageService {
           modelId,
           messageSnapshot,
           stats,
+          siblingsGroupId,
           delivery,
           deliveryStatus,
           deliveryTurnRef,
@@ -3379,6 +3396,7 @@ export class AgentSessionMessageService {
       role: message.role,
       contextId: resolvedContextId,
       status,
+      ...(message.siblingsGroupId !== undefined ? { siblingsGroupId: message.siblingsGroupId } : {}),
       data: params.stageFollowup ? { ...stored.data, stagedFollowup: true } : stored.data,
       modelId: message.modelId,
       messageSnapshot: message.messageSnapshot,

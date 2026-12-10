@@ -190,7 +190,7 @@ function applyAgentConfigurationPatch(
       }
       if (Object.keys(overrides).length) next.prompt_overrides = overrides
       else delete next.prompt_overrides
-    } else if (value === undefined) {
+    } else if (value === undefined || (key === 'context_settings' && value === null)) {
       delete next[key]
     } else {
       next[key] = value
@@ -439,6 +439,8 @@ export class AgentService {
       model: req.model,
       planModel: req.planModel,
       smallModel: req.smallModel,
+      groupId: req.groupId,
+      emoji: req.emoji,
       disabledTools: req.disabledTools,
       configuration
     }
