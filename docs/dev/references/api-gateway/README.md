@@ -359,14 +359,18 @@ The OpenAI, Anthropic, and Gemini generation routes call
    - `extractProviderOptions(provider, params)` → reasoning/thinking options
      (the `Provider` is loaded best-effort from `ProviderService`).
 
-   For authenticated internal requests, `pruneHistoryImages`
-   (`utils/imageHistoryBudget.ts`) then bounds the replayed inline images. Once they
-   exceed 20 MiB, the oldest images outside the current turn become a text
-   placeholder until at most 12 MiB remain. The current turn is every message
+   For authenticated internal requests, `utils/imageHistoryBudget.ts` then bounds
+   the inline images against the upstream's request body limit
+   (`upstreamBodyLimit`: 5 MiB for Radeon Cloud, 32 MiB otherwise).
+   `compactInlineImages` first re-encodes any image larger than 1/8 of the limit
+   as JPEG at the same pixel dimensions, so click coordinates on screenshots stay
+   valid. `pruneHistoryImages` then turns the oldest images outside the current
+   turn into a text placeholder once they exceed 5/8 of the limit, until at most
+   3/8 remain (20 and 12 MiB for 32 MiB). The current turn is every message
    after the last assistant message, or the last user message when an assistant
    message ends the history. The budget runs before the synthetic continuation
    is appended. The amount removed is rounded up to
-   4 MiB steps, so the cached prefix rarely moves. Only this request changes; the
+   steps of 1/8 of the limit, so the cached prefix rarely moves. Only this request changes; the
    caller's stored history and external callers' requests are unchanged.
 4. **Assemble overrides.** Sampling + tools + provider options are merged into a
    single `CallOverrides` object — the gateway is **assistant-agnostic**, so

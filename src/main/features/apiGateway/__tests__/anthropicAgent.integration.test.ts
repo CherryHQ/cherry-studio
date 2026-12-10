@@ -1118,7 +1118,13 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
   })
 
   describe('request image budget', () => {
-    type SentBlock = { type: string; text?: string; content?: SentBlock[] }
+    type SentBlock = { type: string; text?: string; source?: { media_type?: string }; content?: SentBlock[] }
+    const noisePng = (width: number, height: number) =>
+      sharp({
+        create: { width, height, channels: 3, background: '#000', noise: { type: 'gaussian', mean: 128, sigma: 80 } }
+      })
+        .png()
+        .toBuffer()
     let sentBlocks: SentBlock[] = []
     let data = ''
 
@@ -1144,20 +1150,10 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
           .flatMap((block) => [block, ...(block.content ?? [])])
         return anthropicResponse(false)
       })
-      // A decodable ~5 MiB screenshot: five of them exceed the 20 MiB budget.
-      const png = await sharp({
-        create: {
-          width: 1300,
-          height: 1000,
-          channels: 3,
-          background: '#000',
-          noise: { type: 'gaussian', mean: 128, sigma: 80 }
-        }
-      })
-        .png()
-        .toBuffer()
-      data = png.toString('base64')
-      expect(data.length * 5).toBeGreaterThan(20 * 1024 * 1024)
+      // A decodable ~3.7 MiB screenshot, under the 4 MiB re-encode cap: six of them exceed the 20 MiB budget.
+      data = (await noisePng(1000, 1000)).toString('base64')
+      expect(data.length).toBeLessThan(4 * 1024 * 1024)
+      expect(data.length * 6).toBeGreaterThan(20 * 1024 * 1024)
     })
 
     const image = () => ({
@@ -1171,11 +1167,11 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
 
     it.each([
       { internal: true, keptImages: 2 },
-      { internal: false, keptImages: 5 }
+      { internal: false, keptImages: 6 }
     ])('bounds replayed tool images only for internal Agent requests (internal: $internal)', async (scenario) => {
       mocks.internal = scenario.internal
       const history: MessageParam[] = [{ role: 'user', content: 'Inspect the screenshots' }]
-      for (let index = 0; index < 5; index++) {
+      for (let index = 0; index < 6; index++) {
         const id = `read-${index}`
         history.push(
           { role: 'assistant', content: [{ type: 'tool_use', id, name: 'echo', input: { value: index } }] },
@@ -1186,19 +1182,49 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       await send(history)
 
       expect(sentImages()).toHaveLength(scenario.keptImages)
-      expect(placeholders()).toHaveLength(5 - scenario.keptImages)
+      expect(placeholders()).toHaveLength(6 - scenario.keptImages)
     })
+
+    it.each([
+      { internal: true, mediaType: 'image/jpeg' },
+      { internal: false, mediaType: 'image/png' }
+    ])(
+      're-encodes an oversized current tool image only for internal Agent requests (internal: $internal)',
+      async (scenario) => {
+        mocks.internal = scenario.internal
+        const large = (await noisePng(1300, 1000)).toString('base64')
+        expect(large.length).toBeGreaterThan(4 * 1024 * 1024)
+
+        await send([
+          { role: 'user', content: 'Look at the cover' },
+          { role: 'assistant', content: [{ type: 'tool_use', id: 'view', name: 'echo', input: { value: 1 } }] },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'view',
+                content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: large } }]
+              }
+            ]
+          }
+        ])
+
+        expect(sentImages().map((block) => block.source?.media_type)).toEqual([scenario.mediaType])
+        expect(placeholders()).toHaveLength(0)
+      }
+    )
 
     it('keeps the current attachments when an assistant text tail gets a synthetic continuation', async () => {
       await send([
         {
           role: 'user',
-          content: [{ type: 'text', text: 'Compare these' }, image(), image(), image(), image(), image()]
+          content: [{ type: 'text', text: 'Compare these' }, ...Array.from({ length: 6 }, image)]
         },
         { role: 'assistant', content: [{ type: 'text', text: 'Looking at them now.' }] }
       ])
 
-      expect(sentImages()).toHaveLength(5)
+      expect(sentImages()).toHaveLength(6)
       expect(placeholders()).toHaveLength(0)
       expect(sentBlocks.at(-1)?.text).toBe(AGENT_CONTINUATION_TEXT)
     })
@@ -1238,13 +1264,11 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
           model: 'wire:vision-chat',
           max_tokens: 2048,
           messages: [
-            { role: 'user', content: 'Capture the five screens' },
+            { role: 'user', content: 'Capture the six screens' },
             { role: 'assistant', content: [{ type: 'tool_use', id: 'capture', name: 'echo', input: { value: 1 } }] },
             {
               role: 'user',
-              content: [
-                { type: 'tool_result', tool_use_id: 'capture', content: [image(), image(), image(), image(), image()] }
-              ]
+              content: [{ type: 'tool_result', tool_use_id: 'capture', content: Array.from({ length: 6 }, image) }]
             },
             // Claude Code's mid-conversation runtime notice; Chat Completions receives it as a trailing user message.
             { role: 'system', content: 'MCP server fixture connected.' }
@@ -1259,7 +1283,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       expect(response.status).toBe(200)
       expect(sent.at(-1)).toMatchObject({ role: 'user' })
       const parts = sent.flatMap((message) => (Array.isArray(message.content) ? (message.content as SentBlock[]) : []))
-      expect(parts.filter((part) => part.type === 'image_url')).toHaveLength(5)
+      expect(parts.filter((part) => part.type === 'image_url')).toHaveLength(6)
       expect(parts.filter((part) => part.text === OMITTED_HISTORY_IMAGE_TEXT)).toHaveLength(0)
     })
   })

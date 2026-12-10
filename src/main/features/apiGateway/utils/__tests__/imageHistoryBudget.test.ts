@@ -1,12 +1,21 @@
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages'
 import type { FileUIPart } from 'ai'
+import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 
 import { toModelMessages } from '@main/ai/messages/messageRules'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 import { AnthropicMessageConverter } from '../../adapters/converters/AnthropicMessageConverter'
-import { AGENT_IMAGE_HISTORY_BUDGET, OMITTED_HISTORY_IMAGE_TEXT, pruneHistoryImages } from '../imageHistoryBudget'
+import {
+  AGENT_IMAGE_HISTORY_BUDGET,
+  compactInlineImages,
+  imageHistoryBudgetFor,
+  maxInlineImageBytesFor,
+  OMITTED_HISTORY_IMAGE_TEXT,
+  pruneHistoryImages,
+  upstreamBodyLimit
+} from '../imageHistoryBudget'
 
 const MiB = 1024 * 1024
 
@@ -148,5 +157,98 @@ describe('pruneHistoryImages', () => {
     ]
 
     expect(pruneHistoryImages(messages).messages).toBe(messages)
+  })
+})
+
+/** A photo-like PNG (noisy gradient): large as PNG, small as JPEG, like a generated cover or screenshot. */
+async function photoLikePngDataUrl(width: number, height: number): Promise<string> {
+  const raw = Buffer.alloc(width * height * 3)
+  let seed = 12345
+  for (let pixel = 0; pixel < width * height; pixel++) {
+    const base = [((pixel % width) * 255) / width, (Math.floor(pixel / width) * 255) / height, 128]
+    for (let channel = 0; channel < 3; channel++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff
+      raw[pixel * 3 + channel] = Math.max(0, Math.min(255, base[channel] + ((seed >> 16) % 24) - 12))
+    }
+  }
+  const png = await sharp(raw, { raw: { width, height, channels: 3 } })
+    .png()
+    .toBuffer()
+  return `data:image/png;base64,${png.toString('base64')}`
+}
+
+/** An Agent history whose tool results carry the given data URLs, newest last. */
+function agentHistoryWithImages(dataUrls: string[]): CherryUIMessage[] {
+  return toUIMessages(
+    agentHistory(dataUrls.map((url) => url.length)).map((message) => {
+      if (message.role !== 'user' || typeof message.content === 'string') return message
+      return {
+        ...message,
+        content: message.content.map((block) => {
+          if (block.type !== 'tool_result' || !Array.isArray(block.content)) return block
+          const index = Number(block.tool_use_id.slice('call_'.length))
+          const [, data] = dataUrls[index].split(',')
+          return {
+            ...block,
+            content: block.content.map((item) =>
+              item.type === 'image' ? { ...item, source: { ...item.source, data } } : item
+            )
+          }
+        })
+      }
+    })
+  )
+}
+
+describe('upstream body limit', () => {
+  it('uses 5 MiB for Radeon Cloud, including providers derived from its preset, and 32 MiB otherwise', () => {
+    expect(upstreamBodyLimit({ id: 'radeon-cloud', presetProviderId: 'radeon-cloud' })).toBe(5 * MiB)
+    expect(upstreamBodyLimit({ id: 'my-radeon', presetProviderId: 'radeon-cloud' })).toBe(5 * MiB)
+    expect(upstreamBodyLimit({ id: 'openai', presetProviderId: 'openai' })).toBe(32 * MiB)
+    expect(AGENT_IMAGE_HISTORY_BUDGET).toEqual({ high: 20 * MiB, target: 12 * MiB, step: 4 * MiB })
+  })
+})
+
+describe('compactInlineImages', () => {
+  it('re-encodes an oversized current-turn PNG as a smaller JPEG with the same dimensions', async () => {
+    const png = await photoLikePngDataUrl(1200, 1200)
+    const messages = agentHistoryWithImages([png])
+    expect(png.length).toBeGreaterThan(4 * MiB)
+
+    const result = await compactInlineImages(messages, maxInlineImageBytesFor(5 * MiB))
+
+    const [image] = inlineImages(result.messages)
+    expect(result.reencodedCount).toBe(1)
+    expect(image.mediaType).toBe('image/jpeg')
+    expect(image.url.length).toBeLessThan(1 * MiB)
+    const meta = await sharp(Buffer.from(image.url.split(',')[1], 'base64')).metadata()
+    expect([meta.format, meta.width, meta.height]).toEqual(['jpeg', 1200, 1200])
+    expect(inlineImages(messages)[0].url).toBe(png)
+  })
+
+  it('leaves images under the cap and undecodable images unchanged', async () => {
+    const messages = toUIMessages(agentHistory([256 * 1024, 2 * MiB]))
+
+    const result = await compactInlineImages(messages, maxInlineImageBytesFor(5 * MiB))
+
+    expect(result.messages).toBe(messages)
+    expect(result.reencodedCount).toBe(0)
+  })
+
+  it('keeps a Radeon Cloud session under its 5 MiB body after a large view_image', async () => {
+    // Two earlier reads, then a ~5 MiB PNG: the shape that left a session stuck at 7.7 MB.
+    const older = [1.6 * MiB, 1.6 * MiB].map((size, index) => `data:image/png;base64,${base64Of(size, 'AB'[index])}`)
+    const messages = agentHistoryWithImages([...older, await photoLikePngDataUrl(1200, 1200)])
+    const bodyLimit = upstreamBodyLimit({ id: 'radeon-cloud', presetProviderId: 'radeon-cloud' })
+    expect(imageBytes(messages)).toBeGreaterThan(bodyLimit)
+
+    const compacted = await compactInlineImages(messages, maxInlineImageBytesFor(bodyLimit))
+    const result = pruneHistoryImages(compacted.messages, imageHistoryBudgetFor(bodyLimit))
+
+    expect(omittedAnchors(result.messages)).toEqual(
+      [0, 1].map((index) => `[tool-result attachment call_id="call_${index}" image=1]`)
+    )
+    expect(inlineImages(result.messages).map((part) => part.mediaType)).toEqual(['image/jpeg'])
+    expect(imageBytes(result.messages)).toBeLessThanOrEqual(imageHistoryBudgetFor(bodyLimit).target)
   })
 })

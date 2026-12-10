@@ -1,7 +1,7 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 
-import { clampImageForModel, cropPng, transcodeToEntityWebp } from '../image'
+import { clampImageForModel, cropPng, reencodeAsJpeg, transcodeToEntityWebp } from '../image'
 
 /** A valid 1×1 PNG. */
 const PNG_1X1 = Buffer.from(
@@ -78,5 +78,25 @@ describe('cropPng', () => {
     // Pins the contract so nobody adds a silent clamp here: callers compute the
     // region from a scaled selection, and a clamp would hide their coordinate bug.
     await expect(cropPng(await makeTwoTonePng(), { x: 30, y: 0, width: 20, height: 20 })).rejects.toThrow()
+  })
+})
+
+describe('reencodeAsJpeg', () => {
+  it('keeps the pixel dimensions and flattens transparency onto white', async () => {
+    const transparent = await sharp({
+      create: { width: 30, height: 12, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
+    })
+      .png()
+      .toBuffer()
+
+    const out = await reencodeAsJpeg(transparent)
+
+    const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true })
+    expect([info.width, info.height, info.channels]).toEqual([30, 12, 3])
+    expect(Math.min(...data)).toBeGreaterThan(250)
+  })
+
+  it('throws on undecodable input', async () => {
+    await expect(reencodeAsJpeg(new Uint8Array([1, 2, 3]))).rejects.toThrow()
   })
 })

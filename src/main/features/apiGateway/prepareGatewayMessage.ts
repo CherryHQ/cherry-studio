@@ -20,7 +20,13 @@ import { GATEWAY_STREAM_IDLE_TIMEOUT_MS } from './streamLifecycle'
 import { appendInternalAgentContinuation } from './utils/agentContinuation'
 import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
 import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
-import { pruneHistoryImages } from './utils/imageHistoryBudget'
+import {
+  compactInlineImages,
+  imageHistoryBudgetFor,
+  maxInlineImageBytesFor,
+  pruneHistoryImages,
+  upstreamBodyLimit
+} from './utils/imageHistoryBudget'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
 import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
@@ -147,7 +153,18 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   )
   // Agent runtimes replay every earlier tool image; bound them so the session cannot outgrow the upstream body limit.
   // Runs before the synthetic continuation so the real latest user message keeps its images.
-  const imageBudget = internal ? pruneHistoryImages(positionedMessages) : undefined
+  const bodyLimit = upstreamBodyLimit(provider)
+  const compacted = internal
+    ? await compactInlineImages(positionedMessages, maxInlineImageBytesFor(bodyLimit))
+    : undefined
+  if (compacted?.reencodedCount) {
+    logger.info('Re-encoded oversized inline images as JPEG', {
+      ...logContext,
+      reencodedCount: compacted.reencodedCount,
+      savedBytes: compacted.savedBytes
+    })
+  }
+  const imageBudget = compacted ? pruneHistoryImages(compacted.messages, imageHistoryBudgetFor(bodyLimit)) : undefined
   if (imageBudget?.omittedCount) {
     logger.info('Omitted history images over the request image budget', {
       ...logContext,

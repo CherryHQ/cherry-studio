@@ -59,6 +59,15 @@ export async function clampImageForModel(
 }
 
 /**
+ * Re-encode image bytes as JPEG at the same pixel dimensions, flattening any alpha onto white.
+ * Keeping the geometry leaves coordinates read off a screenshot valid. Throws on undecodable input.
+ */
+export async function reencodeAsJpeg(bytes: Uint8Array, quality = 80): Promise<Buffer> {
+  const sharp = (await import('sharp')).default
+  return sharp(bytes, { failOn: 'none' }).flatten({ background: '#ffffff' }).jpeg({ quality }).toBuffer()
+}
+
+/**
  * Crop a region out of PNG bytes, in the source image's own pixel space.
  * Used to hand the OCR engine just the selected region instead of a full display.
  * Rejects a region reaching past the image rather than silently shrinking it, so a
