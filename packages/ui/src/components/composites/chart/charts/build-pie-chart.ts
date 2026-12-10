@@ -24,7 +24,7 @@ registerEchartsModules([EchartsPieChart, LegendComponent, TimelineComponent, Too
 // simulation and the renderer share one set of metrics on every platform.
 const LEGEND_FONT_SIZE = 12
 export const LEGEND_FONT_FAMILY =
-  typeof navigator !== 'undefined' && /^Win/.test(navigator.platform || '') ? 'Microsoft YaHei' : 'sans-serif'
+  typeof navigator !== 'undefined' && (navigator.platform || '').startsWith('Win') ? 'Microsoft YaHei' : 'sans-serif'
 export const LEGEND_FONT = `${LEGEND_FONT_SIZE}px ${LEGEND_FONT_FAMILY}`
 const LEGEND_LINE_WIDTH = 240
 const LEGEND_MAX_LINES = 2
