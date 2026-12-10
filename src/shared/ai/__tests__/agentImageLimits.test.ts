@@ -511,4 +511,29 @@ describe('runtime-specific replay gates (#20030 follow-up)', () => {
       expect.objectContaining({ limit: 1, count: 2 })
     )
   })
+
+  it('prefers the file URL over the display name for conflicting generic MIME (inv_0294378d26d614eb)', () => {
+    // A readable `file:///…/capture.webp` labeled `capture.bmp` with generic
+    // MIME materializes to WebP and must count as native, not path-only.
+    expect(
+      canBeClaudeNativeImagePart({
+        type: 'file',
+        mediaType: 'application/octet-stream',
+        filename: 'capture.bmp',
+        url: 'file:///workspace/capture.webp'
+      })
+    ).toBe(true)
+    // The reverse — a `.webp` label on an actual BMP file — stays path-only.
+    expect(
+      canBeClaudeNativeImagePart({
+        type: 'file',
+        mediaType: 'application/octet-stream',
+        filename: 'capture.webp',
+        url: 'file:///workspace/capture.bmp'
+      })
+    ).toBe(false)
+    expect(isAgentImagePart({ type: 'file', filename: 'capture.bmp', url: 'file:///workspace/capture.webp' })).toBe(
+      true
+    )
+  })
 })
