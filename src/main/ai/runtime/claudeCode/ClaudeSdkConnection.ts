@@ -1381,9 +1381,12 @@ function canBeClaudeImage(part: FileUIPart): boolean {
     // a known image extension that is not natively supported (BMP, TIFF,
     // AVIF, HEIC…) takes the local-path fallback and must not count toward
     // the native cap. Unknown extensions defer to materialization and count.
+    // Conflicting generic-MIME metadata resolves from the actual file URL.
     const filename = part.filename?.toLowerCase()
     const url = part.url && !part.url.startsWith('data:') ? part.url.toLowerCase().split(/[?#]/, 1)[0] : undefined
-    const knownExt = AGENT_IMAGE_EXTS.find((extension) => filename?.endsWith(extension) || url?.endsWith(extension))
+    const urlExt = url ? AGENT_IMAGE_EXTS.find((extension) => url.endsWith(extension)) : undefined
+    const nameExt = AGENT_IMAGE_EXTS.find((extension) => filename?.endsWith(extension))
+    const knownExt = urlExt ?? nameExt
     if (knownExt) return (CLAUDE_NATIVE_EXTS as readonly string[]).includes(knownExt)
     return true
   }
@@ -1391,9 +1394,11 @@ function canBeClaudeImage(part: FileUIPart): boolean {
 
   const filename = part.filename?.toLowerCase()
   const url = part.url && !part.url.startsWith('data:') ? part.url.toLowerCase().split(/[?#]/, 1)[0] : undefined
-  return (CLAUDE_NATIVE_EXTS as readonly string[]).some(
-    (extension) => filename?.endsWith(extension) || url?.endsWith(extension)
-  )
+  const resolvedExt =
+    AGENT_IMAGE_EXTS.find((extension) => url?.endsWith(extension)) ??
+    AGENT_IMAGE_EXTS.find((extension) => filename?.endsWith(extension))
+  if (!resolvedExt) return false
+  return (CLAUDE_NATIVE_EXTS as readonly string[]).includes(resolvedExt)
 }
 
 const CLAUDE_NATIVE_EXTS = ['.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.gif', '.webp'] as const
