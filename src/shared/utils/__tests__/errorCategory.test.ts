@@ -405,6 +405,103 @@ describe('classifyErrorCategory server failures', () => {
   )
 })
 
+describe('classifyErrorCategory Work runtime failures (#27154)', () => {
+  const outage = 'Upstream model provider is temporarily unavailable. Please try again in a moment.'
+  const outageBody = JSON.stringify({ error: { message: outage, type: 'server_error', code: 'internal_error' } })
+  const missingModel = 'The model `mock-chat` does not exist or you do not have access to it.'
+  const gateway = 'cherry-gateway/0123456789abcdef'
+
+  it.each([
+    outage,
+    outageBody,
+    `500: ${outageBody}`,
+    `  524: ${outageBody}`,
+    `OpenAI API error (524): ${outageBody}`,
+    `  API Error: 524 ${outageBody}`,
+    `${gateway} API error (524): ${outageBody}`,
+    `${gateway} API error (524): model_not_found`,
+    `${gateway} API error (524): A timeout occurred`,
+    '524: A timeout occurred',
+    '502: model_not_found'
+  ])('diagnoses the upstream failure as server: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('server')
+  })
+
+  it.each([
+    [missingModel, 'model'],
+    ['Invalid API key', 'auth'],
+    ['Cannot connect to API: net::ERR_CERT_AUTHORITY_INVALID', 'proxy'],
+    ['Something went wrong', 'server']
+  ] as const)('diagnoses a synthesized 500 with message %s as %s', (message, category) => {
+    const body = JSON.stringify({ error: { message, type: 'server_error', code: 'internal_error' } })
+    expect(classifyErrorCategory({ text: `500: ${body}` })).toBe(category)
+    expect(classifyErrorCategory({ text: `${gateway} API error (500): ${body}` })).toBe(category)
+  })
+
+  it.each([
+    `${gateway} API error (500): Internal failure`,
+    '500: <html><title>500</title></html>',
+    'API Error: 500 Invalid JSON response'
+  ])('falls back to server for a 500 without a higher-priority diagnosis: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('server')
+  })
+
+  it.each([
+    '404: Not Found',
+    `404: ${outageBody}`,
+    'OpenAI API error (404): Not Found',
+    'API Error: 404 Not Found',
+    `${gateway} API error (404): Not Found`,
+    'cherry-gateway/session-1/uuid-2 API error (404): Not Found',
+    missingModel,
+    `model_not_found: ${outage}`,
+    "Upstream model provider returned: model 'gpt-test' not found",
+    "Model 'gpt-test' does not exist",
+    "Model 'gpt-test': no access for this account",
+    "Model 'gpt-test' is unavailable for this account"
+  ])('diagnoses a missing or inaccessible model: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('model')
+  })
+
+  it.each([
+    'The service is temporarily unavailable',
+    'Service temporarily unavailable',
+    'The backend is currently temporarily unavailable',
+    'Upstream model is temporarily unavailable'
+  ])('diagnoses a temporary infrastructure outage as server: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('server')
+  })
+
+  it.each([
+    'Upstream model provider is unavailable',
+    'The model is temporarily unavailable',
+    "Model 'gpt-test' is temporarily unavailable for this account",
+    'The export is temporarily unavailable',
+    'The service tier is temporarily unavailable',
+    'Upstream model provider returned: export is temporarily unavailable',
+    'Provider unavailable',
+    'server_error',
+    'The tool output mentioned HTTP 503 during a previous request',
+    'The tool output mentioned OpenAI API error (503): during a previous request',
+    'Tool output\nOpenAI API error (503): Not Found'
+  ])('leaves unrelated text unclassified: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
+
+  it('keeps structured status and finish reason ahead of the runtime envelope', () => {
+    expect(classifyErrorCategory({ status: 404, text: `524: ${outageBody}` })).toBe('model')
+    expect(classifyErrorCategory({ status: 500, text: missingModel })).toBe('server')
+    expect(classifyErrorCategory({ status: 524, text: '404: Not Found' })).toBe('server')
+    expect(classifyErrorCategory({ finishReason: 'safety', text: `524: ${outageBody}` })).toBe('content')
+  })
+
+  it('preserves the truncated tool input diagnosis when the payload mentions HTTP 503', () => {
+    expect(
+      classifyErrorCategory({ text: 'Invalid input for tool AskUserQuestion: JSON parsing failed: {"text":"HTTP 503' })
+    ).toBe('parse')
+  })
+})
+
 // Client-refusal gateways reject third-party clients with auth-flavored wording that names the
 // CLIENT, not the key ("unauthorized client detected, contact support" — #21376). Filing that
 // under auth claims the key is invalid and sends users off regenerating working keys; it is a

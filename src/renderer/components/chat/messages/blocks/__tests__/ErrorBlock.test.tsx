@@ -152,6 +152,38 @@ describe('ErrorBlock', () => {
     vi.clearAllMocks()
   })
 
+  it('shows retry guidance and provider detail for a serialized Work 524 failure', () => {
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.server', enUS['error.diagnosis.server'])
+    mocks.translations.set('error.diagnosis.model', enUS['error.diagnosis.model'])
+    const detail = 'Upstream model provider is temporarily unavailable. Please try again in a moment.'
+    const body = JSON.stringify({ error: { message: detail, type: 'server_error', code: 'internal_error' } })
+    const error = serializeError(Object.assign(new Error(`524: ${body}`), { reason: 'model_error' }))
+
+    render(<ErrorBlock partId="work-524" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.server'])).toBeVisible()
+    expect(screen.getByText(detail)).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.model'])).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
+  it('offers provider settings for a serialized Work 404 failure', async () => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations.set('error.diagnosis.server', enUS['error.diagnosis.server'])
+    mocks.translations.set('error.diagnosis.model', enUS['error.diagnosis.model'])
+    const error = serializeError(Object.assign(new Error('404: Not Found'), { reason: 'model_error' }))
+
+    render(<ErrorBlock partId="work-404" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.model'])).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.server'])).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+  })
+
   it.each(['[SQLITE_BUSY] database is locked', 'operation timed out'])(
     'shows the serialized local initialization cause without network guidance (%s)',
     (cause) => {

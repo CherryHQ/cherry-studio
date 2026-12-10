@@ -190,6 +190,15 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'parse'
   }
 
+  // Work runtimes can report HTTP errors as a leading envelope in plain error text.
+  const runtimeEnvelope =
+    status === undefined
+      ? /^\s*(?:(404|5\d{2}):|[a-z0-9_/-]+ api error \((404|5\d{2})\):|api error:[ \t]*(404|5\d{2})(?=\s|$))/.exec(msg)
+      : null
+  const runtimeStatus = runtimeEnvelope?.[1] ?? runtimeEnvelope?.[2] ?? runtimeEnvelope?.[3]
+  // The gateway can synthesize 500 for statusless errors with a more specific diagnosis.
+  if (runtimeStatus?.startsWith('5') && runtimeStatus !== '500') return 'server'
+
   // Geo-block responses often use HTTP 403, so region signals must win over auth.
   if (
     msg.includes('unsupported_country') ||
@@ -245,8 +254,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   // Model or local provider not found (404 / local DataApiError without HTTP status)
   if (
     status === 404 ||
+    runtimeStatus === '404' ||
     msg.includes('model_not_found') ||
-    /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg) ||
+    /model\b.{0,80}(?:not found|does not exist|no access)/.test(msg) ||
+    /model\b(?!\s+(?:provider|service|server|backend|gateway)\b).{0,80}(?<!\btemporarily\s+)unavailable/.test(msg) ||
     (status === undefined && /\bprovider with id '.+?' not found\b/s.test(msg))
   ) {
     return 'model'
@@ -428,10 +439,15 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
 
   // Server errors (5xx / overloaded)
   if (
+    runtimeStatus === '500' ||
     msg.includes('overloaded') ||
     msg.includes('overload') ||
     msg.includes('service unavailable') ||
-    msg.includes('internal server error')
+    msg.includes('internal server error') ||
+    (status === undefined &&
+      /\b(?:upstream(?:\s+(?:model|api|endpoint))?|provider|service|server|backend)(?:\s+(?:is|was|are|currently)){0,2}\s+temporarily\s+unavailable\b/.test(
+        msg
+      ))
   ) {
     return 'server'
   }
