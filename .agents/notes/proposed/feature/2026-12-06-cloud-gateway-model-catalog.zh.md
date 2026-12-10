@@ -14,6 +14,8 @@ Cherry Cloud 提供 `GET /v1/gateway/models`，列出当前环境向网关开放
 
 只有账号有权益且网关目录列出的 Cloud 模型才能通过网关调用。规则适用于公共 `/v1/models` 列表、公共请求，以及 Cherry 为 Code 工具签发的凭据：CLI 启动绑定、ACP 启动、OpenClaw 和 DeepSeek Harness。这些限定范围凭据带有 `cloudGatewayCatalog`，请求读取阶段据此设置解析选项。Code 页面和本地智能体的网关模型选择器使用同一规则。Work 智能体、PDF 翻译和其他内部调用方仍可使用所有有权益的模型。网关目录无法读取时，网关不开放任何 Cloud 模型。
 
+本提案部分替代[通过公共网关调用 CherryAI 订阅](../../implemented/feature/2026-11-11-subscription-public-gateway.md)。只改变其中 Cloud 模型“仅按权益判断”的规则；已保存选择标为不可用、网关鉴权、provider 发送前的权益检查和服务端额度限制仍以该笔记为准。
+
 ## 考虑过的替代方案
 
 - 像现在处理托管默认模型一样，在客户端写死免费模型 ID：每次调整策略都要发版。
