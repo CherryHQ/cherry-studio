@@ -17,6 +17,11 @@ registerEchartsModules([EchartsPieChart, LegendComponent, TimelineComponent, Too
 // width: a name that wraps onto the two lines stays intact, and only one
 // that needs a third is cut with an explicit ellipsis (the ECharts legend
 // ignores lineOverflow). The legend tooltip carries the full name on hover.
+// The legend sets no textStyle font, so ECharts wraps and renders its text
+// with zrender's DEFAULT_FONT: 12px sans-serif (the canvas resolves
+// 'sans-serif' to the platform family, Arial/Microsoft YaHei on Windows).
+// The cap below measures with that exact resolved font, so the simulation
+// and the renderer share one set of metrics on every platform.
 const LEGEND_FONT_SIZE = 12
 const LEGEND_FONT = `${LEGEND_FONT_SIZE}px sans-serif`
 const LEGEND_LINE_WIDTH = 240
@@ -28,13 +33,17 @@ const LEGEND_MAX_LINES = 2
 // fallback in unit tests). Per zrender's wrapText, characters are measured
 // individually: ASCII at their own width and every wider-script glyph at one
 // shared wide-char width.
-let wideCharWidth: number | undefined
+const wideCharWidths = new Map<string, number>()
 
-function legendCharWidth(ch: string): number {
+function legendCharWidth(ch: string, font: string): number {
   const code = ch.charCodeAt(0)
-  if (code <= 127) return measureText(ch, LEGEND_FONT).width
-  wideCharWidth ??= measureText('\u56fd', LEGEND_FONT).width
-  return wideCharWidth
+  if (code <= 127) return measureText(ch, font).width
+  let wide = wideCharWidths.get(font)
+  if (wide === undefined) {
+    wide = measureText('\u56fd', font).width
+    wideCharWidths.set(font, wide)
+  }
+  return wide
 }
 
 // zrender breaks words after these alphabetic characters; characters outside
@@ -56,7 +65,7 @@ function isWordChar(ch: string): boolean {
  * overflow: 'break' (isBreakAll false, lastAccumWidth 0). Exported so tests
  * can assert the line count a formatted name lands on.
  */
-export function wrapLegendLines(name: string): string[] {
+export function wrapLegendLines(name: string, font: string = LEGEND_FONT): string[] {
   const lines: string[] = []
   let line = ''
   let word = ''
@@ -72,7 +81,7 @@ export function wrapLegendLines(name: string): string[] {
       accumWidth = 0
       continue
     }
-    const chWidth = legendCharWidth(ch)
+    const chWidth = legendCharWidth(ch, font)
     const inWord = isWordChar(ch)
     if (accumWidth + chWidth > LEGEND_LINE_WIDTH) {
       if (accumWidth === 0) {
@@ -122,14 +131,19 @@ export function wrapLegendLines(name: string): string[] {
   return lines
 }
 
-function formatLegendName(name: string): string {
-  if (wrapLegendLines(name).length <= LEGEND_MAX_LINES) return name
+/**
+ * Caps a legend name at LEGEND_MAX_LINES wrapped lines, cutting with an
+ * ellipsis only when wrapping alone cannot keep it on two lines. Exported so
+ * tests can assert the cap under metric stubs for other platforms.
+ */
+export function formatLegendName(name: string, font: string = LEGEND_FONT): string {
+  if (wrapLegendLines(name, font).length <= LEGEND_MAX_LINES) return name
   // Longest prefix that still wraps onto the two lines once the ellipsis is added.
   let low = 0
   let high = name.length - 1
   while (low < high) {
     const mid = Math.ceil((low + high) / 2)
-    if (wrapLegendLines(`${name.slice(0, mid)}…`).length <= LEGEND_MAX_LINES) {
+    if (wrapLegendLines(`${name.slice(0, mid)}…`, font).length <= LEGEND_MAX_LINES) {
       low = mid
     } else {
       high = mid - 1
