@@ -5,6 +5,7 @@ import { reviewDraftStore } from '../prReviewDraftStore'
 import {
   applyReactionToggle,
   buildConversation,
+  countUnresolvedThreadsByFile,
   groupChecks,
   resolvePrimaryAction,
   selectionToDraftAnchor,
@@ -182,5 +183,34 @@ describe('reviewDraftStore', () => {
 
     expect(reviewDraftStore.get('o/r#1').comments.map((c) => c.body)).toEqual(['two'])
     expect(reviewDraftStore.get('o/r#2').comments.map((c) => c.body)).toEqual(['other'])
+  })
+})
+
+describe('countUnresolvedThreadsByFile', () => {
+  const thread = (id: string, path: string, isResolved: boolean) => ({
+    id,
+    path,
+    line: 10,
+    side: 'RIGHT' as const,
+    isResolved,
+    comments: []
+  })
+
+  it('counts only unresolved threads per non-empty file path', () => {
+    const counts = countUnresolvedThreadsByFile([
+      thread('t1', 'src/a.ts', false),
+      thread('t2', 'src/a.ts', true),
+      thread('t3', 'src/a.ts', false),
+      thread('t4', 'src/b.ts', false),
+      thread('t5', '', false)
+    ])
+
+    expect(counts.get('src/a.ts')).toBe(2)
+    expect(counts.get('src/b.ts')).toBe(1)
+    expect(counts.has('')).toBe(false)
+  })
+
+  it('returns an empty map when every thread is resolved', () => {
+    expect(countUnresolvedThreadsByFile([thread('t1', 'src/a.ts', true)]).size).toBe(0)
   })
 })
