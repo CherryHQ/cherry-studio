@@ -10,6 +10,7 @@ import notesIcon from '@renderer/assets/images/apps/launchpad-notes.svg'
 import paintingsIcon from '@renderer/assets/images/apps/launchpad-paintings.svg'
 import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled-tasks.svg'
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
+import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
 
 export const LAUNCHPAD_APP_ICONS: Record<SidebarAppId, string> = {
@@ -24,5 +25,6 @@ export const LAUNCHPAD_APP_ICONS: Record<SidebarAppId, string> = {
   files: filesIcon,
   code_tools: codeToolsIcon,
   notes: notesIcon,
-  api_gateway: apiGatewayIcon
+  api_gateway: apiGatewayIcon,
+  usage: usageIcon
 }

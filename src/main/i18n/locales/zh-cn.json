@@ -331,6 +331,7 @@
   "paintings.generate_failed": "生成图像失败",
   "paintings.image_download_failed": "图像已生成，但下载失败。",
   "paintings.image_mix_failed": "图像混合失败",
+  "paintings.mask.resolution_unsupported": "蒙版编辑不支持 4K 或 8K 分辨率，请选择 1K 或 2K，或移除蒙版。",
   "paintings.upscale.requires_2k_for_8k": "8K 放大需要至少 2K（或最长边 ≥ 4096px）的输入图片，请先放大到 2K 再放大到 8K。",
   "paintings.upscale.unverifiable_size_for_8k": "无法核验 8K 放大的输入图片尺寸，请使用至少 2K（或最长边 ≥ 4096px）的本地图片，或先放大到 2K 再放大到 8K。",
   "remote.interaction.accept": "接受",

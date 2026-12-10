@@ -369,6 +369,7 @@ const ExpandedToolResponseContent: FC<{
   isStreaming: boolean
   response?: unknown
 }> = ({ args, isStreaming, response }) => {
+  const { t } = useTranslation()
   const { highlightCode } = useCodeStyle()
   const [showArgs, setShowArgs] = useState(false)
   const [showResponse, setShowResponse] = useState(false)
@@ -470,7 +471,7 @@ const ExpandedToolResponseContent: FC<{
     if (entries.length === 0) return null
     return (
       <ArgsSection>
-        <ArgsSectionTitle>Arguments</ArgsSectionTitle>
+        <ArgsSectionTitle>{t('message.tools.sections.args')}</ArgsSectionTitle>
         <ArgsTable>
           <tbody>
             {entries.map(([key, value]) => (
@@ -505,14 +506,19 @@ const ExpandedToolResponseContent: FC<{
         response !== null &&
         (highlightedResponse || responseImages.length > 0 || responseLinks.length > 0) && (
           <ResponseSection>
-            <ArgsSectionTitle>Response</ArgsSectionTitle>
+            <ArgsSectionTitle>{t('message.tools.sections.response')}</ArgsSectionTitle>
             {highlightedResponse && (
               <MarkdownContainer className="markdown" dangerouslySetInnerHTML={{ __html: highlightedResponse }} />
             )}
             {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
             <ToolResultLinkList links={responseLinks} />
             {responseImages.map((img, idx) => (
-              <img key={idx} src={img.src} alt="Tool output" style={{ maxWidth: 300, borderRadius: 4, marginTop: 8 }} />
+              <img
+                key={idx}
+                src={img.src}
+                alt={t('message.tools.output_image_alt')}
+                style={{ maxWidth: 300, borderRadius: 4, marginTop: 8 }}
+              />
             ))}
           </ResponseSection>
         )}

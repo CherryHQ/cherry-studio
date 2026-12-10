@@ -331,6 +331,7 @@
   "paintings.generate_failed": "Error al generar la imagen",
   "paintings.image_download_failed": "La imagen se generó, pero no se pudo descargar.",
   "paintings.image_mix_failed": "Error al mezclar imágenes",
+  "paintings.mask.resolution_unsupported": "La edición con máscara no admite resoluciones de 4K ni 8K. Elige 1K o 2K, o quita la máscara.",
   "paintings.upscale.requires_2k_for_8k": "El escalado a 8K requiere una imagen de entrada de al menos 2K (o cuyo lado más largo mida ≥ 4096 px). Escala primero la imagen a 2K.",
   "paintings.upscale.unverifiable_size_for_8k": "No se pudo verificar el tamaño de la imagen de entrada para escalar a 8K. Usa una imagen local de al menos 2K (o cuyo lado más largo mida ≥ 4096 px) o escala primero la imagen a 2K.",
   "remote.interaction.accept": "Aceptar",
