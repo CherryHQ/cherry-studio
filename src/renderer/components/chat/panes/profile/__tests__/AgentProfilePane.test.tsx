@@ -141,7 +141,7 @@ describe('AgentProfilePane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Channels' }))
     const platforms = within(screen.getByRole('region', { name: 'Available platforms' }))
-    for (const platform of ['WeChat', 'Feishu', 'WeCom', 'DingTalk', 'QQ', 'Telegram', 'Discord', 'Slack']) {
+    for (const platform of ['WeChat', 'Feishu', 'WeCom', 'DingTalk', 'QQ', 'Telegram', 'Discord', 'Slack', 'Matrix']) {
       expect(platforms.getByRole('button', { name: `Connect ${platform}` })).toBeInTheDocument()
     }
     expect(screen.queryByRole('region', { name: 'Suggestions' })).not.toBeInTheDocument()

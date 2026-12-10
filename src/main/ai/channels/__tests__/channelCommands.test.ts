@@ -1,7 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   createChannel: vi.fn(),
+  getChannel: vi.fn(),
+  getPath: vi.fn(),
+  fetch: vi.fn(),
   updateChannel: vi.fn(),
   deleteChannel: vi.fn(),
   requestReconcile: vi.fn(),
@@ -13,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: {
     createChannel: mocks.createChannel,
+    getChannel: mocks.getChannel,
     updateChannel: mocks.updateChannel,
     deleteChannel: mocks.deleteChannel
   }
@@ -20,6 +28,7 @@ vi.mock('@data/services/AgentChannelService', () => ({
 
 vi.mock('@application', () => ({
   application: {
+    getPath: mocks.getPath,
     get: (name: string) => {
       if (name !== 'ChannelManager') throw new Error(`Unexpected service: ${name}`)
       return {
@@ -32,6 +41,18 @@ vi.mock('@application', () => ({
   }
 }))
 
+vi.mock('electron', () => ({
+  net: { fetch: mocks.fetch },
+  safeStorage: {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'gnome_libsecret',
+    decryptString: (data: Buffer) => Buffer.from(data).reverse().toString('utf8'),
+    encryptString: (text: string) => Buffer.from(text).reverse()
+  }
+}))
+vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
+
+import { matrixCredentialStore } from '../adapters/matrix/MatrixCredentialStore'
 import {
   createAgentChannel,
   createAgentChannelAndWaitForQr,
@@ -58,6 +79,7 @@ const channel = {
 describe('channelCommands', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.getChannel.mockReturnValue(channel)
     mocks.createChannel.mockReturnValue(channel)
     mocks.updateChannel.mockReturnValue(channel)
     mocks.deleteChannel.mockReturnValue(true)
@@ -94,5 +116,53 @@ describe('channelCommands', () => {
     expect(mocks.waitForQrAndReconcile).toHaveBeenCalledWith('agent-1', 'ch-1', 10)
     expect(mocks.deleteChannel).toHaveBeenCalledWith('ch-1')
     expect(mocks.removeChannel).toHaveBeenCalledWith('ch-1')
+  })
+})
+
+describe('Matrix channel deletion', () => {
+  const id = 'matrix-1'
+  const homeserverUrl = 'https://matrix.example'
+  const userId = '@cherry:example'
+  const accessToken = 'fixture-session'
+  let dir: string
+  let file: string
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    dir = await mkdtemp(join(tmpdir(), 'matrix-delete-'))
+    file = join(dir, `matrix_cred_${id}.enc`)
+    mocks.getPath.mockReturnValue(file)
+    mocks.getChannel.mockReturnValue({ id, type: 'matrix', isActive: true })
+    mocks.deleteChannel.mockReturnValue(true)
+    mocks.removeChannel.mockResolvedValue(undefined)
+  })
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it.each(['owned', 'pasted', 'unreadable'])('removes local %s credentials even when offline', async (kind) => {
+    if (kind === 'unreadable') await writeFile(file, Buffer.from([0, 0xff, 4]))
+    else await matrixCredentialStore.save(id, { homeserverUrl, userId, accessToken, ownedSession: kind === 'owned' })
+    mocks.fetch.mockRejectedValue(new Error('offline'))
+
+    await expect(deleteAgentChannel(id)).resolves.toBe(true)
+    expect(mocks.updateChannel).toHaveBeenCalledWith(id, { isActive: false })
+    expect(mocks.removeChannel.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.deleteChannel.mock.invocationCallOrder[0]
+    )
+    if (kind === 'owned') {
+      expect(mocks.fetch).toHaveBeenCalledExactlyOnceWith(
+        `${homeserverUrl}/_matrix/client/v3/logout`,
+        expect.objectContaining({
+          method: 'POST',
+          headers: new Headers({ Authorization: `Bearer ${accessToken}` })
+        })
+      )
+      expect(mocks.removeChannel.mock.invocationCallOrder[0]).toBeLessThan(mocks.fetch.mock.invocationCallOrder[0])
+    } else {
+      expect(mocks.fetch).not.toHaveBeenCalled()
+    }
+    await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

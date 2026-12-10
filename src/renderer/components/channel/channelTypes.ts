@@ -2,7 +2,7 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 
 export type AvailableChannel = {
-  type: 'telegram' | 'feishu' | 'qq' | 'wechat' | 'wecom' | 'dingtalk' | 'discord' | 'slack'
+  type: 'telegram' | 'feishu' | 'qq' | 'wechat' | 'wecom' | 'dingtalk' | 'discord' | 'slack' | 'matrix'
   name: string
   titleKey: string
   description: string
@@ -88,12 +88,20 @@ export const AVAILABLE_CHANNELS: AvailableChannel[] = [
     description: 'agent.channels.slack.description',
     available: true,
     defaultConfig: { bot_token: '', app_token: '', allowed_channel_ids: [] }
+  },
+  {
+    type: 'matrix',
+    name: 'Matrix',
+    titleKey: 'agent.channels.matrix.title',
+    description: 'agent.channels.matrix.description',
+    available: true,
+    defaultConfig: { homeserver_url: '' }
   }
 ]
 
 /** The add-channel menus lead with the platforms most users connect first. */
 export const CHANNEL_MENU_PLATFORMS: AvailableChannel[] = (
-  ['wechat', 'feishu', 'wecom', 'dingtalk', 'qq', 'telegram', 'discord', 'slack'] as const
+  ['wechat', 'feishu', 'wecom', 'dingtalk', 'qq', 'telegram', 'discord', 'slack', 'matrix'] as const
 ).flatMap((type) => AVAILABLE_CHANNELS.filter((platform) => platform.type === type))
 
 export type ChannelData = {

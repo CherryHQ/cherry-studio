@@ -299,7 +299,8 @@ const channelPublicIdFields: Partial<Record<ChannelData['type'], string>> = {
   feishu: 'app_id',
   qq: 'app_id',
   dingtalk: 'client_id',
-  wecom: 'bot_id'
+  wecom: 'bot_id',
+  matrix: 'user_id'
 }
 
 const ChannelInstanceRow: FC<{

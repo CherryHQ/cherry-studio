@@ -34,6 +34,7 @@ import { cn } from '@renderer/utils/style'
 import { ChannelPermissionMode } from './ChannelPermissionMode'
 import type { ChannelFormProps } from './channelTypes'
 import { DingTalkForm } from './DingTalkForm'
+import { MatrixForm } from './MatrixForm'
 import { WeComForm } from './WeComForm'
 
 // --------------- Form types ---------------
@@ -671,6 +672,8 @@ export const getFormForType = (type: string) => {
       return WeComForm
     case 'wechat':
       return WeChatForm
+    case 'matrix':
+      return MatrixForm
     default:
       return null
   }

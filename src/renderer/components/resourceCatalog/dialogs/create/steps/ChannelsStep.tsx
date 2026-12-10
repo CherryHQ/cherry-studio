@@ -114,6 +114,7 @@ export function ChannelsStep({ form, portalContainer }: ChannelsStepProps) {
         <div className="flex min-w-0 flex-col gap-1.5">
           {channels.map((channel) => {
             const qrPending = isQrLoginChannel(channel)
+            const matrixDraft = channel.type === 'matrix'
             const valid = toAgentChannelDraft(channel, channels) !== null
             return (
               <div
@@ -163,8 +164,8 @@ export function ChannelsStep({ form, portalContainer }: ChannelsStepProps) {
                   size="sm"
                   aria-label={`${t('common.enabled')} ${channel.name}`}
                   // QR-login channels start inactive; their login runs after the Agent is created.
-                  checked={!qrPending && channel.isActive}
-                  disabled={qrPending}
+                  checked={!qrPending && !matrixDraft && channel.isActive}
+                  disabled={qrPending || matrixDraft}
                   onCheckedChange={(isActive) => update(channel.id, { isActive })}
                 />
               </div>

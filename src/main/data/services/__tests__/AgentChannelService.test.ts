@@ -74,6 +74,44 @@ describe('AgentChannelService', () => {
     expect(agentChannelService.getChannel(channel.id)?.config).toMatchObject({ bot_id: 'new', secret: ' secret ' })
   })
 
+  it('persists only public Matrix config and requires complete configuration before enabling it', () => {
+    const draft = agentChannelService.createChannel({
+      type: 'matrix',
+      name: 'Matrix',
+      workspace: SYSTEM_WORKSPACE,
+      isActive: false,
+      config: { homeserver_url: '' }
+    })
+    expect(draft.config).toEqual({ homeserver_url: '' })
+    expect(() => agentChannelService.updateChannel(draft.id, { isActive: true })).toThrow(
+      expect.objectContaining({ code: ErrorCode.VALIDATION_ERROR })
+    )
+    const complete = {
+      homeserver_url: 'https://matrix.example/prefix',
+      user_id: '@cherry:example',
+      room_id: '!room:example'
+    }
+    for (const config of [
+      { ...complete, homeserver_url: 'http://matrix.example' },
+      { ...complete, user_id: '' },
+      { ...complete, room_id: '#alias:example' }
+    ]) {
+      expect(() => agentChannelService.updateChannel(draft.id, { isActive: true, config })).toThrow(
+        expect.objectContaining({ code: ErrorCode.VALIDATION_ERROR })
+      )
+    }
+    const configured = agentChannelService.updateChannel(draft.id, { isActive: true, config: complete })
+    expect(configured?.isActive).toBe(true)
+    expect(() =>
+      agentChannelService.updateChannel(draft.id, { config: { ...complete, password: 'forbidden' } })
+    ).toThrow(expect.objectContaining({ code: ErrorCode.VALIDATION_ERROR }))
+    expect(() => agentChannelService.updateChannel(draft.id, { configPatch: { access_token: 'forbidden' } })).toThrow(
+      expect.objectContaining({ code: ErrorCode.VALIDATION_ERROR })
+    )
+    const [row] = dbh.db.select().from(agentChannelTable).where(eq(agentChannelTable.id, draft.id)).all()
+    expect(row.config).toEqual(complete)
+  })
+
   describe('createChannel', () => {
     it('creates a channel and returns the entity', async () => {
       const channel = agentChannelService.createChannel({

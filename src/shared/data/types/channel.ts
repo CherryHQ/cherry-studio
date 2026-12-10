@@ -106,6 +106,33 @@ export const SlackChannelConfigSchema = z.object({
 
 export type SlackChannelConfig = z.infer<typeof SlackChannelConfigSchema>
 
+export function normalizeMatrixHomeserverUrl(raw: string): string | null {
+  const url = URL.parse(raw.trim())
+  if (!url?.hostname || url.username || url.password || url.search || url.hash || /[?#]/.test(raw.trim())) {
+    return null
+  }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase())
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return null
+  return url.origin + url.pathname.replace(/\/+$/, '')
+}
+
+export const MatrixRoomIdSchema = z
+  .string()
+  .trim()
+  .regex(/^!\S+$/)
+
+export const MatrixChannelConfigSchema = z.strictObject({
+  type: z.literal('matrix'),
+  homeserver_url: z
+    .string()
+    .trim()
+    .refine((value) => value === '' || normalizeMatrixHomeserverUrl(value) !== null, {
+      message: 'Invalid Matrix homeserver URL'
+    }),
+  user_id: z.string().trim().min(1).optional(),
+  room_id: MatrixRoomIdSchema.optional()
+})
+
 // ---- Discriminated union ----
 
 export const ChannelConfigSchema = z.discriminatedUnion('type', [
@@ -116,12 +143,23 @@ export const ChannelConfigSchema = z.discriminatedUnion('type', [
   WeComChannelConfigSchema,
   DingTalkChannelConfigSchema,
   DiscordChannelConfigSchema,
-  SlackChannelConfigSchema
+  SlackChannelConfigSchema,
+  MatrixChannelConfigSchema
 ])
 
 export type ChannelConfig = z.infer<typeof ChannelConfigSchema>
 
-export const CHANNEL_TYPES = ['telegram', 'feishu', 'qq', 'wechat', 'wecom', 'dingtalk', 'discord', 'slack'] as const
+export const CHANNEL_TYPES = [
+  'telegram',
+  'feishu',
+  'qq',
+  'wechat',
+  'wecom',
+  'dingtalk',
+  'discord',
+  'slack',
+  'matrix'
+] as const
 export type ChannelType = (typeof CHANNEL_TYPES)[number]
 
 export interface ChannelStatus {

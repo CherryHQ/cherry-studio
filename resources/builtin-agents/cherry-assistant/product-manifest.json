@@ -1285,7 +1285,8 @@
       "wecom",
       "dingtalk",
       "discord",
-      "slack"
+      "slack",
+      "matrix"
     ],
     "scheduleTriggerKinds": [
       "cron",

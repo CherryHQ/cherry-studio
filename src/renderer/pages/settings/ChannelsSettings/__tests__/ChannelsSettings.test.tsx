@@ -273,6 +273,39 @@ describe('ChannelsSettings', () => {
     expect(screen.getByPlaceholderText(enUS['agent.channels.telegram.botTokenPlaceholder'])).toBeVisible()
   })
 
+  it('adds Matrix after the existing platforms and opens setup for an inactive channel', async () => {
+    const user = userEvent.setup()
+    channelMocks.createChannel.mockImplementationOnce(async (input) => {
+      const created = { ...input, id: 'matrix-1' }
+      channelMocks.channels = [...channelMocks.channels, created]
+      return created
+    })
+    render(<ChannelsSettings />)
+
+    await user.click(screen.getByRole('button', { name: enUS['common.add'] }))
+    const platforms = within(await screen.findByRole('menu', { name: enUS['common.add'] }))
+    expect(platforms.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+      'WeChat',
+      'Feishu',
+      'WeCom',
+      'DingTalk',
+      'QQ',
+      'Telegram',
+      'Discord',
+      'Slack',
+      'Matrix'
+    ])
+    await user.click(platforms.getByRole('menuitem', { name: 'Matrix' }))
+    expect(channelMocks.createChannel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'matrix',
+        config: { homeserver_url: '' },
+        isActive: false
+      })
+    )
+    expect(await screen.findByLabelText(enUS['agent.channels.matrix.homeserverUrl'])).toBeVisible()
+  })
+
   it('groups channels by platform and keeps status, toggles and actions tied to each channel', async () => {
     const user = userEvent.setup()
     channelMocks.channels.push(

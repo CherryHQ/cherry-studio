@@ -1,6 +1,12 @@
 import * as z from 'zod'
 
-import { DingTalkChannelConfigSchema, WeComChannelConfigSchema } from '@shared/data/types/channel'
+import {
+  DingTalkChannelConfigSchema,
+  MatrixChannelConfigSchema,
+  MatrixRoomIdSchema,
+  normalizeMatrixHomeserverUrl,
+  WeComChannelConfigSchema
+} from '@shared/data/types/channel'
 
 import { AgentPermissionModeSchema } from './agents'
 import { AgentSessionWorkspaceSourceSchema } from './agentWorkspaces'
@@ -13,7 +19,8 @@ export const AgentChannelTypeSchema = z.enum([
   'wecom',
   'dingtalk',
   'discord',
-  'slack'
+  'slack',
+  'matrix'
 ])
 export type AgentChannelType = z.infer<typeof AgentChannelTypeSchema>
 
@@ -60,6 +67,8 @@ export const SlackAgentChannelConfigSchema = z.strictObject({
   allowed_channel_ids: z.array(z.string()).optional()
 })
 
+export const MatrixAgentChannelConfigSchema = MatrixChannelConfigSchema.omit({ type: true })
+
 export const AgentChannelConfigSchemasByType = {
   telegram: TelegramAgentChannelConfigSchema,
   feishu: FeishuAgentChannelConfigSchema,
@@ -68,7 +77,8 @@ export const AgentChannelConfigSchemasByType = {
   wecom: WeComAgentChannelConfigSchema,
   dingtalk: DingTalkAgentChannelConfigSchema,
   discord: DiscordAgentChannelConfigSchema,
-  slack: SlackAgentChannelConfigSchema
+  slack: SlackAgentChannelConfigSchema,
+  matrix: MatrixAgentChannelConfigSchema
 } as const satisfies Record<AgentChannelType, z.ZodType<Record<string, unknown>>>
 
 export const ActiveAgentChannelConfigSchemasByType = {
@@ -89,6 +99,14 @@ export const ActiveAgentChannelConfigSchemasByType = {
   slack: SlackAgentChannelConfigSchema.extend({
     bot_token: z.string().min(1),
     app_token: z.string().min(1)
+  }),
+  matrix: MatrixAgentChannelConfigSchema.extend({
+    homeserver_url: z
+      .string()
+      .trim()
+      .refine((value) => normalizeMatrixHomeserverUrl(value) !== null),
+    user_id: z.string().trim().min(1),
+    room_id: MatrixRoomIdSchema
   })
 } as const satisfies Record<AgentChannelType, z.ZodType<Record<string, unknown>>>
 
@@ -109,6 +127,7 @@ export type AgentChannelConfig =
   | DingTalkAgentChannelConfig
   | DiscordAgentChannelConfig
   | SlackAgentChannelConfig
+  | z.infer<typeof MatrixAgentChannelConfigSchema>
 
 const AgentChannelBaseFields = {
   id: z.string(),
@@ -172,6 +191,8 @@ export const DiscordAgentChannelEntitySchema = createAgentChannelEntitySchema(
 )
 export const SlackAgentChannelEntitySchema = createAgentChannelEntitySchema('slack', SlackAgentChannelConfigSchema)
 
+export const MatrixAgentChannelEntitySchema = createAgentChannelEntitySchema('matrix', MatrixAgentChannelConfigSchema)
+
 export const AgentChannelEntitySchema = z.discriminatedUnion('type', [
   TelegramAgentChannelEntitySchema,
   FeishuAgentChannelEntitySchema,
@@ -180,7 +201,8 @@ export const AgentChannelEntitySchema = z.discriminatedUnion('type', [
   WeComAgentChannelEntitySchema,
   DingTalkAgentChannelEntitySchema,
   DiscordAgentChannelEntitySchema,
-  SlackAgentChannelEntitySchema
+  SlackAgentChannelEntitySchema,
+  MatrixAgentChannelEntitySchema
 ])
 export type AgentChannelEntity = z.infer<typeof AgentChannelEntitySchema>
 
@@ -202,6 +224,8 @@ export const DiscordCreateAgentChannelSchema = createAgentChannelMutationSchema(
 )
 export const SlackCreateAgentChannelSchema = createAgentChannelMutationSchema('slack', SlackAgentChannelConfigSchema)
 
+export const MatrixCreateAgentChannelSchema = createAgentChannelMutationSchema('matrix', MatrixAgentChannelConfigSchema)
+
 export const CreateAgentChannelSchema = z.discriminatedUnion('type', [
   TelegramCreateAgentChannelSchema,
   FeishuCreateAgentChannelSchema,
@@ -210,7 +234,8 @@ export const CreateAgentChannelSchema = z.discriminatedUnion('type', [
   WeComCreateAgentChannelSchema,
   DingTalkCreateAgentChannelSchema,
   DiscordCreateAgentChannelSchema,
-  SlackCreateAgentChannelSchema
+  SlackCreateAgentChannelSchema,
+  MatrixCreateAgentChannelSchema
 ])
 export type CreateAgentChannelDto = z.infer<typeof CreateAgentChannelSchema>
 
@@ -228,7 +253,8 @@ export const AgentChannelDraftSchema = z.discriminatedUnion('type', [
   WeComCreateAgentChannelSchema.omit(draftOmit),
   DingTalkCreateAgentChannelSchema.omit(draftOmit),
   DiscordCreateAgentChannelSchema.omit(draftOmit),
-  SlackCreateAgentChannelSchema.omit(draftOmit)
+  SlackCreateAgentChannelSchema.omit(draftOmit),
+  MatrixCreateAgentChannelSchema.omit(draftOmit)
 ])
 export type AgentChannelDraft = z.infer<typeof AgentChannelDraftSchema>
 
@@ -253,7 +279,8 @@ export const UpdateAgentChannelSchema = z
         WeComAgentChannelConfigSchema,
         DingTalkAgentChannelConfigSchema,
         DiscordAgentChannelConfigSchema,
-        SlackAgentChannelConfigSchema
+        SlackAgentChannelConfigSchema,
+        MatrixAgentChannelConfigSchema
       ])
       .optional(),
     isActive: z.boolean().optional(),

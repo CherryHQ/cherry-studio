@@ -19,9 +19,13 @@ export function channelSummary(
     channel.type === 'feishu'
       ? t(channel.config.domain === 'lark' ? 'agent.channels.feishu.domainLark' : 'agent.channels.feishu.domainFeishu')
       : null,
-    ids.length
-      ? t('library.config.dialogs.create.channels.chats_count', { count: ids.length })
-      : t('library.config.dialogs.create.channels.chats_all'),
+    channel.type === 'matrix'
+      ? channel.config.room_id
+        ? t('agent.channels.matrix.boundRoom', { roomId: channel.config.room_id })
+        : t('agent.channels.matrix.unboundRoom')
+      : ids.length
+        ? t('library.config.dialogs.create.channels.chats_count', { count: ids.length })
+        : t('library.config.dialogs.create.channels.chats_all'),
     channel.permissionMode
       ? t('library.config.dialogs.create.channels.permission', { mode: modeTitle(channel.permissionMode) })
       : t('library.config.dialogs.create.channels.permission_inherit', { mode: modeTitle(agentPermissionMode) })

@@ -24,6 +24,15 @@ export const loadChannelAdapter: ChannelAdapterLoader = async (channel, agentId)
         channelConfig: channel.config
       })
     }
+    case 'matrix': {
+      const { createMatrixAdapter } = await import('./adapters/matrix/MatrixAdapter')
+      return createMatrixAdapter({
+        channelId: channel.id,
+        channelType: channel.type,
+        agentId,
+        channelConfig: channel.config
+      })
+    }
     case 'qq': {
       const { createQqAdapter } = await import('./adapters/qq/QqAdapter')
       return createQqAdapter({
