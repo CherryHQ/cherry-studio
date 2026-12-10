@@ -393,18 +393,23 @@ export function canBeClaudeNativeImagePart(part: AgentImagePartLike | null | und
     // fallback — exclude it so PNG+TIFF fits a one-image native cap, matching
     // the driver. Unknown extensions (e.g. `.jpe`, which materializes to
     // `image/jpeg`) defer to materialization and count.
-    const knownExt =
-      ext && AGENT_IMAGE_EXTS.includes(ext)
-        ? ext
-        : AGENT_IMAGE_EXTS.find((extension) => filename?.endsWith(extension) || path?.endsWith(extension))
+    // When display name and file URL conflict under a generic MIME, the actual
+    // local file URL wins: a `capture.bmp` label on a readable
+    // `file:///…/capture.webp` materializes to WebP and must count as native.
+    const pathExt = path ? AGENT_IMAGE_EXTS.find((extension) => path.endsWith(extension)) : undefined
+    const nameExt = AGENT_IMAGE_EXTS.find((extension) => filename?.endsWith(extension))
+    const knownExt = ext && AGENT_IMAGE_EXTS.includes(ext) ? ext : (pathExt ?? nameExt)
     if (knownExt) return (CLAUDE_NATIVE_EXTS as readonly string[]).includes(knownExt)
     return true
   }
   if (mediaType.startsWith('image/')) return toClaudeNativeMediaType(mediaType) !== null
   if (ext && (CLAUDE_NATIVE_EXTS as readonly string[]).includes(ext)) return true
-  return (CLAUDE_NATIVE_EXTS as readonly string[]).some(
-    (extension) => filename?.endsWith(extension) || path?.endsWith(extension)
-  )
+  // Prefer the actual file URL over the display name for conflicting metadata.
+  const resolvedExt =
+    AGENT_IMAGE_EXTS.find((extension) => path?.endsWith(extension)) ??
+    AGENT_IMAGE_EXTS.find((extension) => filename?.endsWith(extension))
+  if (!resolvedExt) return false
+  return (CLAUDE_NATIVE_EXTS as readonly string[]).includes(resolvedExt)
 }
 
 /**
