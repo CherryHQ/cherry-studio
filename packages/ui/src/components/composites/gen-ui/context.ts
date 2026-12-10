@@ -8,6 +8,8 @@ export interface GenUiContextValue {
   fields: ReadonlyMap<string, GenUiField>
   /** Accessible name for a Chart node's pie legend toggle group when the node omits one. */
   chartLegendLabel?: string
+  /** Display name for unnamed pie categories. */
+  chartUnnamedCategoryLabel?: string
   /** A field's current value; undefined until the user touches it. */
   valueOf: (name: string) => unknown
   setValue: (name: string, value: unknown) => void

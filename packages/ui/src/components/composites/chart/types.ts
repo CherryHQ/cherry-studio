@@ -89,6 +89,8 @@ export interface PieChartProps extends ChartPropsBase {
   emptyLabel?: string
   /** Accessible name of the keyboard-operable legend toggle group. */
   legendLabel?: string
+  /** Display name for slices whose category name is missing or whitespace-only. */
+  unnamedCategoryLabel?: string
   option?: ChartTooltipOptionExtension & ChartLegendOptionExtension
   timeline?: {
     currentIndex: number

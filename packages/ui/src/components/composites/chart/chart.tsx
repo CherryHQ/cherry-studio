@@ -6,23 +6,10 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { buildCartesianChart } from './charts/build-cartesian-chart'
 import { buildPieChart } from './charts/build-pie-chart'
+import { pieLegendCategories } from './charts/pie-legend-categories'
 import { Echarts } from './runtime/echarts'
 import type { ChartProps } from './types'
 import { useChartTheme } from './use-chart-theme'
-
-// ECharts keeps one legend entry per category name and omits the empty name
-// from legend selection events, so a duplicated name would render two
-// buttons for one legend item and an unnamed slice could expose a control
-// whose state cannot track the live selection. The keyboard controls expose
-// one button per actionable, trackable name; unnamed slices stay toggleable
-// through the canvas legend.
-export function legendCategoryNames<T extends { name: string }>(data: T[]): string[] {
-  const names: string[] = []
-  for (const datum of data) {
-    if (datum.name && !names.includes(datum.name)) names.push(datum.name)
-  }
-  return names
-}
 
 export function Chart(props: ChartProps) {
   const theme = useChartTheme()
@@ -34,6 +21,11 @@ export function Chart(props: ChartProps) {
       props.type === 'pie' ? buildPieChart(props, animation, theme) : buildCartesianChart(props, animation, theme),
     [props, animation, theme]
   )
+  const legendNames = useMemo(() => {
+    if (props.type !== 'pie') return []
+    const { nameFor } = pieLegendCategories(props)
+    return [...new Set(props.data.map(({ name }) => nameFor(name)))]
+  }, [props])
   const [legendAllDeselected, setLegendAllDeselected] = useState(false)
   // A rebuilt option replaces the legend, which reselects every category.
   useEffect(() => setLegendAllDeselected(false), [option])
@@ -54,9 +46,9 @@ export function Chart(props: ChartProps) {
         | undefined
       const liveLegend = Array.isArray(liveOption?.legend) ? liveOption?.legend[0] : liveOption?.legend
       const selected = liveLegend?.selected
-      setLegendSelection(Object.fromEntries(props.data.map((datum) => [datum.name, selected?.[datum.name] ?? true])))
+      setLegendSelection(Object.fromEntries(legendNames.map((name) => [name, selected?.[name] ?? true])))
     }
-  }, [option, props])
+  }, [legendNames, option, props.type])
 
   const chart = (
     <Echarts
@@ -90,7 +82,7 @@ export function Chart(props: ChartProps) {
         </div>
       )}
       <div role="group" aria-label={props.legendLabel ?? 'Chart legend'}>
-        {legendCategoryNames(props.data).map((name) => {
+        {legendNames.map((name) => {
           const selected = legendSelection[name] !== false
           return (
             <button
