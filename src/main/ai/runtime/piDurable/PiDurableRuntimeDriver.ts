@@ -400,13 +400,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       } catch {
         return []
       }
-      if (
-        store.needsRecoveryCheck ||
-        contexts.isDurableStoreClaimed(durableStoreId) ||
-        this.backends.get(durableStoreId)?.owner
-      ) {
-        return []
-      }
+      if (this.isReclaimBlocked(store)) return []
       const filePath = application.getPath('feature.agents.durable.stores', store.fileName)
       for (const suffix of ['-wal', '-shm', '-journal']) {
         try {
@@ -420,23 +414,18 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       try {
         stat = await fs.lstat(filePath)
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-        throw error
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        contexts.deleteUnreferencedDurableStore(durableStoreId)
+        return []
       }
       if (stat.isSymbolicLink() || !stat.isFile()) return []
 
       // Re-check synchronous restore and claim gates after async stat I/O before unlinking.
-      if (
-        hasPendingRestore() ||
-        contexts.durableStore(durableStoreId).needsRecoveryCheck ||
-        contexts.isDurableStoreClaimed(durableStoreId) ||
-        this.backends.get(durableStoreId)?.owner
-      ) {
-        return []
-      }
+      if (hasPendingRestore() || this.isReclaimBlocked(contexts.durableStore(durableStoreId))) return []
 
       try {
         await fs.unlink(filePath)
+        contexts.deleteUnreferencedDurableStore(durableStoreId)
         return [filePath]
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
@@ -447,6 +436,12 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
         throw error
       }
     })
+  }
+
+  private isReclaimBlocked(store: AgentDurableStoreRow): boolean {
+    // Recovery replays work into a Session; a store with no context row has none left to recover into.
+    const awaitsRecovery = store.needsRecoveryCheck && contexts.isDurableStoreReferenced(store.id)
+    return awaitsRecovery || contexts.isDurableStoreClaimed(store.id) || Boolean(this.backends.get(store.id)?.owner)
   }
 
   private async clearIfSettled(durableStoreId: string): Promise<void> {
