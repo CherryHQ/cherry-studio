@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-10-selector-popover-focus-trap.md
-2026-12-10-selector-popover-focus-trap.md: 82f837a85f398c644a05d5af57cbc3150b55f618
-2026-12-10-selector-popover-focus-trap.zh.md: e5891b4bee00c0e036963d87d2d0883b4641f1b6
+2026-12-10-selector-popover-focus-trap.md: ca62b40923c58fde884a5c1311696d8a673394db
+2026-12-10-selector-popover-focus-trap.zh.md: 50ee235df4f37e32531ec838b95a88febff2eb46
