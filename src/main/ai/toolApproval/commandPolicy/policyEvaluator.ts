@@ -10,6 +10,7 @@ import {
   type CommandHeredoc,
   type CommandRange,
   type CommandRedirection,
+  type CommandWord,
   type ExecutableCommand,
   initializeCommandParser,
   MAX_COMMAND_NESTING,
@@ -116,6 +117,7 @@ function appendSource(
   }
   const parsed = parseCommandSyntax(text, dialect, source)
   if (parsed.hasPowerShellAssignment) analysis.hasPowerShellAssignment = true
+  analysis.assignments.push(...parsed.assignments)
   analysis.redirections.push(...parsed.redirections)
   analysis.heredocs.push(...parsed.heredocs)
   analysis.diagnostics.push(...parsed.diagnostics)
@@ -348,16 +350,25 @@ export async function resolveInvocationCommands(
   dialect: CommandDialect
 ): Promise<{
   commands: CommandSemantics[]
+  assignments: CommandWord[]
   redirections: CommandRedirection[]
   heredocs: CommandHeredoc[]
   complete: boolean
   hasPowerShellAssignment: boolean
 }> {
   await initializeCommandParser()
-  const analysis: CommandAnalysis = { sources: [], commands: [], redirections: [], heredocs: [], diagnostics: [] }
+  const analysis: CommandAnalysis = {
+    sources: [],
+    commands: [],
+    assignments: [],
+    redirections: [],
+    heredocs: [],
+    diagnostics: []
+  }
   const commands = appendSource(analysis, command, dialect, 0)
   return {
     commands,
+    assignments: analysis.assignments,
     redirections: analysis.redirections,
     heredocs: analysis.heredocs,
     complete: analysis.diagnostics.length === 0,
@@ -383,7 +394,14 @@ export async function evaluateCommandPolicy(
     return { effect: 'deny', revision, hits: [], reason: t('command_approval.configuration_error') }
   }
   try {
-    const analysis: CommandAnalysis = { sources: [], commands: [], redirections: [], heredocs: [], diagnostics: [] }
+    const analysis: CommandAnalysis = {
+      sources: [],
+      commands: [],
+      assignments: [],
+      redirections: [],
+      heredocs: [],
+      diagnostics: []
+    }
     const commands = appendSource(analysis, input.command, input.dialect, 0)
     for (const command of commands)
       if (hidesSelectedSubcommand(command, rules))
