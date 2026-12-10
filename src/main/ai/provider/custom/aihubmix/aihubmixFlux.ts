@@ -2,7 +2,7 @@ import {
   type AihubmixFluxTransport,
   type AihubmixFluxTransportSettings,
   createAihubmixFluxTransport as createPortableAihubmixFluxTransport
-} from '@cherrystudio/model-runtime/image'
+} from '@cherrystudio/model-runtime/providers'
 import { t } from '@main/i18n'
 
 export type { AihubmixFluxTransport, AihubmixFluxTransportSettings }

@@ -3,4 +3,4 @@ export {
   DEFAULT_OVMS_BASE_URL,
   type OvmsTransport,
   type OvmsTransportSettings
-} from '@cherrystudio/model-runtime/image'
+} from '@cherrystudio/model-runtime/providers'

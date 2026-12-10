@@ -3,7 +3,7 @@ import type { ImageModelV3 } from '@ai-sdk/provider'
 import {
   createAihubmixImageModel as createPortableAihubmixImageModel,
   type CreateAihubmixImageModelOptions
-} from '@cherrystudio/model-runtime/image'
+} from '@cherrystudio/model-runtime/providers'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 

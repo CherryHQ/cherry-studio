@@ -1,4 +1,4 @@
-import { createImageTransportRegistry, type ImageTransportRegistration } from '@cherrystudio/model-runtime/image'
+import { createImageTransportRegistry, type ImageTransportRegistration } from '@cherrystudio/model-runtime/providers'
 
 import { dmxapiUsesCustomTransport } from './dmxapi/dmxapiImageRouting'
 

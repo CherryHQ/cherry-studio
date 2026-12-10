@@ -1,1 +1,1 @@
-export { readErrorMessage } from '@cherrystudio/model-runtime/image'
+export { readErrorMessage } from '@cherrystudio/model-runtime/providers'

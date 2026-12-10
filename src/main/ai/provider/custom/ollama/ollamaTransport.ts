@@ -6,7 +6,7 @@ import {
   OLLAMA_IMAGE_GENERATION_TIMEOUT_MS,
   type OllamaTransport,
   type OllamaTransportSettings
-} from '@cherrystudio/model-runtime/image'
+} from '@cherrystudio/model-runtime/providers'
 
 // Cold-loading multi-GB local image models can exceed undici's default 300s fetch timeout.
 const longRunningDispatcher = new Agent({

@@ -44,7 +44,6 @@
       "@cherrystudio/model-runtime/tools": ["./packages/model-runtime/src/tools.ts"],
       "@cherrystudio/model-runtime/wire": ["./packages/model-runtime/src/wire.ts"],
       "@cherrystudio/model-runtime/middlewares": ["./packages/model-runtime/src/middlewares.ts"],
-      "@cherrystudio/model-runtime/image": ["./packages/model-runtime/src/image.ts"],
       "@cherrystudio/model-runtime/providers": ["./packages/model-runtime/src/providers.ts"],
       "@test-helpers/*": ["./tests/helpers/*"],
       "@test-mocks/*": ["./tests/__mocks__/*"],

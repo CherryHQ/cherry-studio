@@ -13,7 +13,7 @@ import {
   type PpioTaskStatus,
   type PpioTransport,
   type PpioTransportSettings
-} from '@cherrystudio/model-runtime/image'
+} from '@cherrystudio/model-runtime/providers'
 import { DEFAULT_TIMEOUT } from '@main/ai/constants'
 
 const REQUEST_DISPATCHER_TIMEOUT_MS = 15 * 60 * 1000

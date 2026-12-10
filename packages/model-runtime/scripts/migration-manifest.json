@@ -374,17 +374,17 @@
     },
     "src/main/ai/provider/custom/aihubmix/aihubmixFlux.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/image/aihubmixFlux.ts",
+      "target": "packages/model-runtime/src/providers/aihubmix/aihubmixFlux.ts",
       "note": "Injects Desktop i18n paintings.generate_failed fallback message"
     },
     "src/main/ai/provider/custom/aihubmix/aihubmixImageModel.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/image/aihubmixImageModel.ts",
+      "target": "packages/model-runtime/src/providers/aihubmix/aihubmixImageModel.ts",
       "note": "Injects Desktop loggerService and i18n fallback messages"
     },
     "src/main/ai/provider/custom/aihubmix/aihubmixProvider.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/providers/aihubmixProvider.ts",
+      "target": "packages/model-runtime/src/providers/aihubmix/aihubmixProvider.ts",
       "note": "Wires Desktop createAihubmixImageModel with logger and i18n"
     },
     "src/main/ai/provider/custom/comfyui/comfyuiHttp.ts": {
@@ -413,12 +413,12 @@
     },
     "src/main/ai/provider/custom/dashscope/dashscopeProvider.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/providers/dashscopeProvider.ts",
+      "target": "packages/model-runtime/src/providers/dashscope/dashscopeProvider.ts",
       "note": "Wires Desktop undici-backed createDashScopeTransport"
     },
     "src/main/ai/provider/custom/dashscope/dashscopeTransport.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/image/dashscopeTransport.ts",
+      "target": "packages/model-runtime/src/providers/dashscope/dashscopeTransport.ts",
       "note": "Injects Desktop Node undici long-running Agent dispatcher and DEFAULT_TIMEOUT"
     },
     "src/main/ai/provider/custom/dashscope/dashscopeWebExtractor.ts": {
@@ -427,33 +427,33 @@
     },
     "src/main/ai/provider/custom/dmxapi/dmxapiImageRouting.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/image/dmxapiImageRouting.ts"
+      "target": "packages/model-runtime/src/providers/dmxapi/dmxapiImageRouting.ts"
     },
     "src/main/ai/provider/custom/dmxapi/dmxapiProvider.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/providers/dmxapiProvider.ts",
+      "target": "packages/model-runtime/src/providers/dmxapi/dmxapiProvider.ts",
       "note": "Wires Desktop createDmxapiTransport with i18n"
     },
     "src/main/ai/provider/custom/dmxapi/dmxapiTransport.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/image/dmxapiTransport.ts",
+      "target": "packages/model-runtime/src/providers/dmxapi/dmxapiTransport.ts",
       "note": "Injects Desktop i18n paintings.generate_failed fallback message"
     },
     "src/main/ai/provider/custom/gateway/gatewayImageModel.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/image/gatewayImageModel.ts"
+      "target": "packages/model-runtime/src/providers/gateway/gatewayImageModel.ts"
     },
     "src/main/ai/provider/custom/gateway/gatewayProvider.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/providers/gatewayProvider.ts"
+      "target": "packages/model-runtime/src/providers/gateway/gatewayProvider.ts"
     },
     "src/main/ai/provider/custom/imageGenerationModel.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/image/imageGenerationModel.ts"
+      "target": "packages/model-runtime/src/providers/image/imageGenerationModel.ts"
     },
     "src/main/ai/provider/custom/imageTransportRegistry.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/image/imageTransportRegistry.ts",
+      "target": "packages/model-runtime/src/providers/image/imageTransportRegistry.ts",
       "note": "Registers Desktop ComfyUI and Desktop undici transport builders alongside portable registry"
     },
     "src/main/ai/provider/custom/localEmbedding/localEmbeddingProvider.ts": {
@@ -466,20 +466,20 @@
     },
     "src/main/ai/provider/custom/minimax/minimaxImageModel.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/image/minimaxImageModel.ts"
+      "target": "packages/model-runtime/src/providers/minimax/minimaxImageModel.ts"
     },
     "src/main/ai/provider/custom/minimax/minimaxProvider.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/providers/minimaxProvider.ts"
+      "target": "packages/model-runtime/src/providers/minimax/minimaxProvider.ts"
     },
     "src/main/ai/provider/custom/modelscope/modelscopeProvider.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/providers/modelscopeProvider.ts",
+      "target": "packages/model-runtime/src/providers/modelscope/modelscopeProvider.ts",
       "note": "Wires Desktop undici-backed createModelscopeTransport"
     },
     "src/main/ai/provider/custom/modelscope/modelscopeTransport.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/image/modelscopeTransport.ts",
+      "target": "packages/model-runtime/src/providers/modelscope/modelscopeTransport.ts",
       "note": "Injects Desktop Node undici long-running Agent dispatcher and DEFAULT_TIMEOUT"
     },
     "src/main/ai/provider/custom/moonshotProvider.ts": {
@@ -492,43 +492,43 @@
     },
     "src/main/ai/provider/custom/ollama/ollamaProvider.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/providers/ollamaProvider.ts",
+      "target": "packages/model-runtime/src/providers/ollama/ollamaProvider.ts",
       "note": "Wires Desktop undici-backed createOllamaTransport"
     },
     "src/main/ai/provider/custom/ollama/ollamaTransport.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/image/ollamaTransport.ts",
+      "target": "packages/model-runtime/src/providers/ollama/ollamaTransport.ts",
       "note": "Injects Desktop Node undici long-running Agent dispatcher when caller fetch is unset"
     },
     "src/main/ai/provider/custom/ovms/ovmsProvider.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/providers/ovmsProvider.ts"
+      "target": "packages/model-runtime/src/providers/ovms/ovmsProvider.ts"
     },
     "src/main/ai/provider/custom/ovms/ovmsTransport.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/image/ovmsTransport.ts"
+      "target": "packages/model-runtime/src/providers/ovms/ovmsTransport.ts"
     },
     "src/main/ai/provider/custom/ppio/ppioProvider.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/providers/ppioProvider.ts",
+      "target": "packages/model-runtime/src/providers/ppio/ppioProvider.ts",
       "note": "Wires Desktop undici-backed createPpioTransport"
     },
     "src/main/ai/provider/custom/ppio/ppioTransport.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/image/ppioTransport.ts",
+      "target": "packages/model-runtime/src/providers/ppio/ppioTransport.ts",
       "note": "Injects Desktop Node undici long-running Agent dispatcher and DEFAULT_TIMEOUT"
     },
     "src/main/ai/provider/custom/readErrorMessage.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/image/readErrorMessage.ts"
+      "target": "packages/model-runtime/src/providers/image/readErrorMessage.ts"
     },
     "src/main/ai/provider/custom/silicon/SiliconImageModel.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/image/siliconImageModel.ts"
+      "target": "packages/model-runtime/src/providers/silicon/siliconImageModel.ts"
     },
     "src/main/ai/provider/custom/silicon/siliconProvider.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/providers/siliconProvider.ts"
+      "target": "packages/model-runtime/src/providers/silicon/siliconProvider.ts"
     },
     "src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts": {
       "status": "desktop-only",
@@ -540,25 +540,25 @@
     },
     "src/main/ai/provider/custom/tokenhub/tokenhubProvider.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/providers/tokenhubProvider.ts",
+      "target": "packages/model-runtime/src/providers/tokenhub/tokenhubProvider.ts",
       "note": "Wires Desktop undici/i18n-backed createTokenhubTransport"
     },
     "src/main/ai/provider/custom/tokenhub/tokenhubTransport.ts": {
       "status": "adapter",
-      "target": "packages/model-runtime/src/image/tokenhubTransport.ts",
+      "target": "packages/model-runtime/src/providers/tokenhub/tokenhubTransport.ts",
       "note": "Injects Desktop Node undici long-running Agent dispatcher and i18n fallback message"
     },
     "src/main/ai/provider/custom/transportUtils.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/image/transportUtils.ts"
+      "target": "packages/model-runtime/src/providers/image/transportUtils.ts"
     },
     "src/main/ai/provider/custom/wire/buildImageRequest.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/image/buildImageRequest.ts"
+      "target": "packages/model-runtime/src/providers/image/buildImageRequest.ts"
     },
     "src/main/ai/provider/custom/wire/wireProfile.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/image/wireProfile.ts"
+      "target": "packages/model-runtime/src/providers/image/wireProfile.ts"
     },
     "src/main/ai/provider/custom/zhipuProvider.ts": {
       "status": "sunk",
@@ -945,11 +945,11 @@
     },
     "src/main/ai/utils/image.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/image/imageOptions.ts"
+      "target": "packages/model-runtime/src/providers/image/imageOptions.ts"
     },
     "src/main/ai/utils/imageOptions.ts": {
       "status": "sunk",
-      "target": "packages/model-runtime/src/image/imageOptions.ts"
+      "target": "packages/model-runtime/src/providers/image/imageOptions.ts"
     },
     "src/main/ai/utils/knowledgeScope.ts": {
       "status": "desktop-only",

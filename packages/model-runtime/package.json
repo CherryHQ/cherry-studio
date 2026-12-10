@@ -124,21 +124,6 @@
       },
       "default": "./dist/middlewares.mjs"
     },
-    "./image": {
-      "react-native": {
-        "types": "./dist/image.d.mts",
-        "default": "./dist/image.mjs"
-      },
-      "import": {
-        "types": "./dist/image.d.mts",
-        "default": "./dist/image.mjs"
-      },
-      "require": {
-        "types": "./dist/image.d.cts",
-        "default": "./dist/image.cjs"
-      },
-      "default": "./dist/image.mjs"
-    },
     "./providers": {
       "react-native": {
         "types": "./dist/providers.d.mts",

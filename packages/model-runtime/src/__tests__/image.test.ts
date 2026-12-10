@@ -25,7 +25,7 @@ import {
   SiliconImageModel,
   splitParamValues,
   WIRE_REGISTRY
-} from '../image'
+} from '../providers'
 import {
   formatApiHost,
   nativeBindingFor,
@@ -38,7 +38,7 @@ import {
   withoutTrailingApiVersion
 } from '../wire'
 
-describe('@cherrystudio/model-runtime/image', () => {
+describe('@cherrystudio/model-runtime/providers (image & transport)', () => {
   it('parses data URLs and normalizes pixel sizes, aspect ratios, and image options', () => {
     expect(parseDataUrl('data:image/png;base64,QUJD')).toEqual({
       mediaType: 'image/png',

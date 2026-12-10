@@ -10,7 +10,7 @@ import {
   type TokenhubTaskState,
   type TokenhubTransport,
   type TokenhubTransportSettings
-} from '@cherrystudio/model-runtime/image'
+} from '@cherrystudio/model-runtime/providers'
 import { t } from '@main/i18n'
 
 const REQUEST_DISPATCHER_TIMEOUT_MS = 15 * 60 * 1000

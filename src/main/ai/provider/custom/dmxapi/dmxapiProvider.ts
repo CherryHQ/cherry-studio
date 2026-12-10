@@ -1,10 +1,11 @@
-import { dmxapiUsesCustomTransport, type ImageGenerationTransport } from '@cherrystudio/model-runtime/image'
 import {
   buildDmxapiTransport as buildPortableDmxapiTransport,
   createDmxapiProvider as createPortableDmxapiProvider,
   DMXAPI_PROVIDER_NAME,
   type DmxapiProvider,
-  type DmxapiProviderSettings
+  type DmxapiProviderSettings,
+  dmxapiUsesCustomTransport,
+  type ImageGenerationTransport
 } from '@cherrystudio/model-runtime/providers'
 
 import { createDmxapiTransport } from './dmxapiTransport'

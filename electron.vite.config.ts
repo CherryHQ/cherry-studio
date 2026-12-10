@@ -140,7 +140,6 @@ export const mainResolveAlias = {
   '@cherrystudio/model-runtime/tools': resolve('packages/model-runtime/src/tools.ts'),
   '@cherrystudio/model-runtime/wire': resolve('packages/model-runtime/src/wire.ts'),
   '@cherrystudio/model-runtime/middlewares': resolve('packages/model-runtime/src/middlewares.ts'),
-  '@cherrystudio/model-runtime/image': resolve('packages/model-runtime/src/image.ts'),
   '@cherrystudio/model-runtime/providers': resolve('packages/model-runtime/src/providers.ts'),
   '@cherrystudio/model-runtime': resolve('packages/model-runtime/src/index.ts'),
   '@cherrystudio/ai-sdk-provider': resolve('packages/ai-sdk-provider/src'),

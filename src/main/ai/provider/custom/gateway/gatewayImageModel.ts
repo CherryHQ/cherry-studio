@@ -1,1 +1,1 @@
-export { createGatewayGeminiImageModel, isGatewayGeminiImageModel } from '@cherrystudio/model-runtime/image'
+export { createGatewayGeminiImageModel, isGatewayGeminiImageModel } from '@cherrystudio/model-runtime/providers'

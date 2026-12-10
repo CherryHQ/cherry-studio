@@ -1,1 +1,1 @@
-export { buildGeminiGenerateImageParams } from '@cherrystudio/model-runtime/image'
+export { buildGeminiGenerateImageParams } from '@cherrystudio/model-runtime/providers'

@@ -1,7 +1,7 @@
-import type { ImageGenerationTransport } from '@cherrystudio/model-runtime/image'
 import {
   buildTokenhubTransport as buildPortableTokenhubTransport,
   createTokenhubProvider as createPortableTokenhubProvider,
+  type ImageGenerationTransport,
   TOKENHUB_PROVIDER_NAME,
   type TokenhubProvider,
   type TokenhubProviderSettings

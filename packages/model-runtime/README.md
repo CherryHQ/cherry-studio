@@ -11,8 +11,7 @@ Portable pure model and provider request runtime shared across Cherry Studio Des
 - `@cherrystudio/model-runtime/tools`: portable tool JSON Schema root/pattern normalization
 - `@cherrystudio/model-runtime/wire`: portable HTTP header, API host URL normalization (`formatApiHost`), gateway chat routing (`resolveAihubmixChatRoute`/`resolveDmxapiChatRoute`), SHA-256, UTF-8, data-URL, image-size/aspect binding, provider constants, Zhipu/DashScope web tool wire, Ark/Codex/LMStudio, and Anthropic thinking helpers
 - `@cherrystudio/model-runtime/middlewares`: portable AI SDK `LanguageModelMiddleware` wire quirks (schema compat, DSML, caching, reasoning replay, usage normalization, overflow recovery, error boundary)
-- `@cherrystudio/model-runtime/image`: portable `ImageModelV3` wrappers, image wire profiles (`buildImageRequest` / `buildVendorProviderOptions` / `splitParamValues`), transport registry (`createImageTransportRegistry` / `resolveImageTransport`), transport utilities, and HTTP transports (MiniMax, SiliconFlow, Gateway, Ollama, OVMS, DashScope, ModelScope, PPIO, TokenHub, DMXAPI, AiHubMix)
-- `@cherrystudio/model-runtime/providers`: portable custom providers (`moonshot`, `zhipu`, `minimax`, `silicon`, `ovms`, `dashscope`, `modelscope`, `ppio`, `tokenhub`, `ollama`, `gateway`, `newapi`, `aihubmix`, `dmxapi`) and Kimi formula web search tool
+- `@cherrystudio/model-runtime/providers`: portable custom providers (`moonshot`, `zhipu`, `minimax`, `silicon`, `ovms`, `dashscope`, `modelscope`, `ppio`, `tokenhub`, `ollama`, `gateway`, `newapi`, `aihubmix`, `dmxapi`), per-vendor image models/transports, shared image wire profiles (`buildImageRequest` / `buildVendorProviderOptions` / `splitParamValues`), transport registry (`createImageTransportRegistry` / `resolveImageTransport`), and Kimi formula web search tool
 
 ## Boundary rules
 

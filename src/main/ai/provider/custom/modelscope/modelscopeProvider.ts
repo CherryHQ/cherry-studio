@@ -1,7 +1,7 @@
-import type { ImageGenerationTransport } from '@cherrystudio/model-runtime/image'
 import {
   buildModelscopeTransport as buildPortableModelscopeTransport,
   createModelscopeProvider as createPortableModelscopeProvider,
+  type ImageGenerationTransport,
   MODELSCOPE_PROVIDER_NAME,
   type ModelscopeProvider,
   type ModelscopeProviderSettings

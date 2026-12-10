@@ -1,1 +1,1 @@
-export { type SplitImageParams, splitParamValues } from '@cherrystudio/model-runtime/image'
+export { type SplitImageParams, splitParamValues } from '@cherrystudio/model-runtime/providers'

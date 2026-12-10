@@ -1,7 +1,7 @@
-import type { ImageGenerationTransport } from '@cherrystudio/model-runtime/image'
 import {
   buildPpioTransport as buildPortablePpioTransport,
   createPpioProvider as createPortablePpioProvider,
+  type ImageGenerationTransport,
   PPIO_PROVIDER_NAME,
   type PpioProvider,
   type PpioProviderSettings

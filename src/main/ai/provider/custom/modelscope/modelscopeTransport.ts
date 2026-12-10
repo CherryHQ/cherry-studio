@@ -10,7 +10,7 @@ import {
   type ModelscopeTaskStatus,
   type ModelscopeTransport,
   type ModelscopeTransportSettings
-} from '@cherrystudio/model-runtime/image'
+} from '@cherrystudio/model-runtime/providers'
 import { DEFAULT_TIMEOUT } from '@main/ai/constants'
 
 const REQUEST_DISPATCHER_TIMEOUT_MS = 15 * 60 * 1000

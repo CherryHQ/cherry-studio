@@ -5,4 +5,4 @@ export {
   type ImageGenerationSubmitInput,
   type ImageGenerationTransport,
   type ImageTransportDescriptor
-} from '@cherrystudio/model-runtime/image'
+} from '@cherrystudio/model-runtime/providers'

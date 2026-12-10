@@ -3,4 +3,4 @@ export {
   dmxapiUsesCustomTransport,
   resolveDmxapiFamily,
   resolveDmxapiNativeImageFamily
-} from '@cherrystudio/model-runtime/image'
+} from '@cherrystudio/model-runtime/providers'

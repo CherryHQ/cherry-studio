@@ -1,10 +1,10 @@
-import type { ImageGenerationTransport } from '@cherrystudio/model-runtime/image'
 import {
   buildDashScopeTransport as buildPortableDashScopeTransport,
   createDashScopeProvider as createPortableDashScopeProvider,
   DASHSCOPE_PROVIDER_NAME,
   type DashScopeProvider,
-  type DashScopeProviderSettings
+  type DashScopeProviderSettings,
+  type ImageGenerationTransport
 } from '@cherrystudio/model-runtime/providers'
 
 import { createDashScopeTransport } from './dashscopeTransport'

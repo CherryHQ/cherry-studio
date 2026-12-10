@@ -15,4 +15,4 @@ export {
   type WireProfile,
   type WireRegistration,
   type WireRule
-} from '@cherrystudio/model-runtime/image'
+} from '@cherrystudio/model-runtime/providers'

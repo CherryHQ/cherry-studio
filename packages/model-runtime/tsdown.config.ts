@@ -9,7 +9,6 @@ export default defineConfig({
     tools: 'src/tools.ts',
     wire: 'src/wire.ts',
     middlewares: 'src/middlewares.ts',
-    image: 'src/image.ts',
     providers: 'src/providers.ts'
   },
   outDir: 'dist',

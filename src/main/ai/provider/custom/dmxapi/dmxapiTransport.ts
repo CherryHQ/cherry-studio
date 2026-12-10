@@ -5,7 +5,7 @@ import {
   type DmxapiTransport,
   type DmxapiTransportSettings,
   resolveDmxapiFamily
-} from '@cherrystudio/model-runtime/image'
+} from '@cherrystudio/model-runtime/providers'
 import { t } from '@main/i18n'
 
 export {

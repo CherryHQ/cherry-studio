@@ -12,7 +12,7 @@ import {
   type DashScopeTransport,
   type DashScopeTransportSettings,
   DEFAULT_DASHSCOPE_IMAGE_BASE_URL
-} from '@cherrystudio/model-runtime/image'
+} from '@cherrystudio/model-runtime/providers'
 import { DEFAULT_TIMEOUT } from '@main/ai/constants'
 
 // undici abandons response headers after 300s, below a sync image model's submit budget;
