@@ -537,6 +537,9 @@ importers:
       '@changesets/read':
         specifier: ^1.0.1
         version: 1.0.1
+      '@cherryinternal/accounts-portal':
+        specifier: 0.3.0
+        version: 0.3.0
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:packages/agent-runtime
@@ -3914,6 +3917,17 @@ packages:
   '@changesets/write@1.0.1':
     resolution: {integrity: sha512-q/ThtP9gcnEP6xlv7LrY26C2mHqdGBti/MmOVngt/M/oIGYkssmQGxPK9WzBNt2juVcH/vml2WQ+ra8LXYOTaA==}
     engines: {node: ^22.11 || ^24 || >=26}
+
+  '@cherryinternal/accounts-portal@0.3.0':
+    resolution: {integrity: sha512-GdIuHzs38YzZjdoRKcV7/Zct95CDjj2EKCqSFBEBYkFjaa0caCbyDqeQVe981IkHEeXS+rtOSFGuOAG5Mf179w==}
+    peerDependencies:
+      expo-localization: '*'
+      react-native-localize: '*'
+    peerDependenciesMeta:
+      expo-localization:
+        optional: true
+      react-native-localize:
+        optional: true
 
   '@cherrystudio/analytics-client@1.4.0':
     resolution: {integrity: sha512-67Tg76o6Gl5upLqigZjpY5xMscf6WA1F6bQMD3JcuoeZmcl+qTNCjZC8XC10OdTdE5l1D6TWXuiEqVv1NnB31A==}
@@ -18557,6 +18571,8 @@ snapshots:
       '@changesets/format': 0.1.2
       '@changesets/types': 7.0.0
       human-id: 4.2.2
+
+  '@cherryinternal/accounts-portal@0.3.0': {}
 
   '@cherrystudio/analytics-client@1.4.0(typescript@5.9.3)':
     optionalDependencies:
