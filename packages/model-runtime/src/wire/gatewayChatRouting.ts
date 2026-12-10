@@ -1,5 +1,9 @@
 import { ENDPOINT_TYPE, type EndpointType } from '@cherrystudio/provider-registry'
 
+import type { RuntimeModel } from '../types/model'
+import type { RuntimeProvider } from '../types/provider'
+import { SystemProviderIds } from '../types/systemProviderId'
+
 export type AihubmixChatFamily = 'anthropic' | 'gemini' | 'openai-responses' | 'openai-chat' | 'compat'
 export type DmxapiChatFamily = 'openai-compat' | 'openai' | 'anthropic' | 'gemini'
 
@@ -96,4 +100,21 @@ export function resolveDmxapiChatRoute(modelId: string): GatewayModelRoute {
 
 export function resolveDmxapiEndpointType(modelId: string): EndpointType {
   return resolveDmxapiChatRoute(modelId).endpointType
+}
+
+const GATEWAY_MODEL_ROUTERS: Partial<Record<string, (modelId: string) => GatewayModelRoute>> = {
+  [SystemProviderIds.aihubmix]: resolveAihubmixChatRoute,
+  [SystemProviderIds.dmxapi]: resolveDmxapiChatRoute
+}
+
+/** Resolve a gateway's per-model wire route using only declared endpoint configs. */
+export function resolveGatewayChatRoute(
+  provider: Pick<RuntimeProvider, 'id' | 'presetProviderId' | 'endpointConfigs'>,
+  model: Pick<RuntimeModel, 'id' | 'apiModelId'>
+): GatewayModelRoute | undefined {
+  const router =
+    GATEWAY_MODEL_ROUTERS[provider.id] ??
+    (provider.presetProviderId ? GATEWAY_MODEL_ROUTERS[provider.presetProviderId] : undefined)
+  const route = router?.(model.apiModelId ?? model.id)
+  return route && provider.endpointConfigs?.[route.endpointType] ? route : undefined
 }

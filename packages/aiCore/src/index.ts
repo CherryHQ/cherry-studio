@@ -1,11 +1,3 @@
-/**
- * Cherry Studio AI Core Package
- * 基于 Vercel AI SDK 的统一 AI Provider 接口
- */
-
-// 导入内部使用的类和函数
-
-// ==================== 主要用户接口 ====================
 export {
   createAgent,
   createExecutor,
@@ -16,50 +8,48 @@ export {
   rerank,
   resolveLanguageModel,
   streamText,
-  transcribe
+  transcribe,
+  type CreateAgentOptions,
+  type EmbedManyParams,
+  type EmbedManyResult,
+  type RerankParams,
+  type RerankResult,
+  type RuntimeProviderCallEvent,
+  type RuntimeProviderCallHandler,
+  type SpeechOptions,
+  type SpeechResult,
+  type TranscriptionOptions,
+  type TranscriptionResult
 } from './core/runtime'
 
-// ==================== Embedding 类型 ====================
-export type {
-  CreateAgentOptions,
-  EmbedManyParams,
-  EmbedManyResult,
-  RerankParams,
-  RerankResult,
-  RuntimeProviderCallEvent,
-  RuntimeProviderCallHandler
-} from './core/runtime'
-export type { SpeechOptions, SpeechResult, TranscriptionOptions, TranscriptionResult } from './core/runtime'
+export {
+  isV2Model,
+  isV3Model,
+  ModelResolutionError,
+  AiCoreError,
+  ParameterValidationError,
+  PluginEngine,
+  PluginExecutionError,
+  RecursiveDepthError,
+  TemplateLoadError,
+  definePlugin,
+  type AiPlugin,
+  type AiRequestContext,
+  type AiSdkModel,
+  type ExtractToolConfig,
+  type ExtractToolConfigMap,
+  type GenerateTextParams,
+  type GenerateTextResult,
+  type ProviderId,
+  type StreamTextParams,
+  type StreamTextResult,
+  type ToolCapability,
+  type ToolFactory,
+  type ToolFactoryMap,
+  type ToolFactoryPatch,
+  type WebSearchToolConfigMap
+} from '@cherrystudio/model-runtime/runtime'
 
-// ==================== 高级API ====================
-export { isV2Model, isV3Model } from './core/models'
-
-// ==================== 插件系统 ====================
-export type {
-  AiPlugin,
-  AiRequestContext,
-  GenerateTextParams,
-  GenerateTextResult,
-  StreamTextParams,
-  StreamTextResult
-} from './core/plugins'
-export { definePlugin } from './core/plugins'
-export { PluginEngine } from './core/runtime/pluginEngine'
-
-// ==================== 类型工具 ====================
-export type {
-  AiSdkModel,
-  ExtractToolConfig,
-  ExtractToolConfigMap,
-  ProviderId,
-  ToolCapability,
-  ToolFactory,
-  ToolFactoryMap,
-  ToolFactoryPatch,
-  WebSearchToolConfigMap
-} from './core/providers'
-
-// ==================== Context 模块(截断 + 历史压缩) ====================
 export type {
   ContextLogger,
   ContextMessage,
@@ -70,14 +60,14 @@ export type {
   VFSStorageAdapter
 } from './core/context'
 export {
-  compactModelMessages,
   compactHistory,
+  compactModelMessages,
   COMPRESSION_MAX_OUTPUT_TOKENS,
   COMPRESSION_MIN_OUTPUT_TOKENS,
   computeHeadTailExcerpt,
   ContextPrompts,
-  createContextMiddleware,
   createCompressionAdapter,
+  createContextMiddleware,
   fromAISDK,
   getContextTokens,
   groupIntoTurns,
@@ -88,13 +78,3 @@ export {
   summarizeModelMessages,
   toAISDK
 } from './core/context'
-
-// ==================== 错误处理 ====================
-export {
-  AiCoreError,
-  ModelResolutionError,
-  ParameterValidationError,
-  PluginExecutionError,
-  RecursiveDepthError,
-  TemplateLoadError
-} from './core/errors'

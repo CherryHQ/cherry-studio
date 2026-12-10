@@ -9,13 +9,30 @@ export { hasAnthropicThinkingCredential, omitCompactedAnthropicThinking } from '
 export { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './wire/ark'
 export {
   formatApiHost,
+  formatApiKeys,
+  formatOllamaApiHost,
   getTrailingApiVersion,
   hasApiVersion,
+  isBareVertexApiHost,
   isWithTrailingSharp,
+  joinApiKeyString,
+  maskApiKey,
+  splitApiKeyString,
   withoutTrailingApiVersion,
   withoutTrailingSharp,
   withoutTrailingSlash
 } from './wire/apiUrl'
+export {
+  resolveAiSdkProviderId,
+  resolveEffectiveEndpoint,
+  resolveEmbeddingEndpoint,
+  resolveEndpointProviderOptionsKey,
+  type ResolvedEndpoint,
+  resolveGatewayRoute,
+  resolveProviderOptionsKey,
+  resolveProviderVariant,
+  resolveWireModelId
+} from './wire/endpoint'
 export {
   buildCodexRequestHeaders,
   type CodexCredentials,
@@ -42,7 +59,8 @@ export {
   resolveAihubmixEndpointType,
   resolveDmxapiChatFamily,
   resolveDmxapiChatRoute,
-  resolveDmxapiEndpointType
+  resolveDmxapiEndpointType,
+  resolveGatewayChatRoute
 } from './wire/gatewayChatRouting'
 export {
   compatibleGeminiContent,
@@ -88,4 +106,5 @@ export {
 } from './wire/replayTypes'
 export { sha256Hex } from './wire/sha256'
 export { utf8ByteLength } from './wire/utf8'
+export { isVertexMaasModelId, normalizeVertexCredentials } from './wire/vertex'
 export { transformZhipuRequestBody } from './wire/zhipuWebSearch'

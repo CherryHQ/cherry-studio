@@ -1,59 +1,34 @@
-/**
- * Runtime 模块导出
- * 专注于运行时插件化AI调用处理
- */
-import { type AiPlugin } from '../plugins'
+import { createExecutorForRegistry, RuntimeExecutor } from '@cherrystudio/model-runtime/runtime'
+
+import type { AiPlugin } from '../plugins'
 import { extensionRegistry } from '../providers'
-import { type CoreProviderSettingsMap, type StringKeys } from '../providers/types'
-import { RuntimeExecutor } from './executor'
+import type { CoreProviderSettingsMap, StringKeys } from '../providers/types'
 
-// 主要的运行时执行器
-export { RuntimeExecutor } from './executor'
-export { generateSpeech, transcribe } from './voice'
-export type { SpeechOptions, SpeechResult, TranscriptionOptions, TranscriptionResult } from './voice'
+export {
+  generateSpeech,
+  PluginEngine,
+  RuntimeExecutor,
+  transcribe,
+  type EmbedManyParams,
+  type EmbedManyResult,
+  type RerankParams,
+  type RerankResult,
+  type RuntimeConfig,
+  type RuntimeProviderCallEvent,
+  type RuntimeProviderCallHandler,
+  type SpeechOptions,
+  type SpeechResult,
+  type TranscriptionOptions,
+  type TranscriptionResult
+} from '@cherrystudio/model-runtime/runtime'
 
-// 导出类型
-export type {
-  EmbedManyParams,
-  EmbedManyResult,
-  RerankParams,
-  RerankResult,
-  RuntimeConfig,
-  RuntimeProviderCallEvent,
-  RuntimeProviderCallHandler
-} from './types'
-
-// === 便捷工厂函数 ===
-
-/**
- * 创建运行时执行器 - 支持类型安全的已知provider
- * 自动确保 provider 已初始化
- */
 export async function createExecutor<
   TSettingsMap extends Record<string, any> = CoreProviderSettingsMap,
   T extends StringKeys<TSettingsMap> = StringKeys<TSettingsMap>
 >(providerId: T, options: TSettingsMap[T], plugins?: AiPlugin[]): Promise<RuntimeExecutor<TSettingsMap, T>> {
-  if (!extensionRegistry.has(providerId)) {
-    throw new Error(`Provider extension "${providerId}" not registered`)
-  }
-
-  const provider = await extensionRegistry.createProvider(providerId, options || {})
-
-  // Extract model resolver from variant's resolveModel declaration (type-safe at extension level)
-  const resolver = extensionRegistry.getModelResolver(providerId)
-  const modelResolver = resolver ? (modelId: string) => resolver(provider, modelId) : undefined
-
-  return RuntimeExecutor.create<TSettingsMap, T>(providerId, provider, options, plugins, modelResolver)
+  return createExecutorForRegistry<TSettingsMap, T>(extensionRegistry, providerId, options, plugins)
 }
 
-/**
- * Resolves a language model for any provider with its middleware applied.
- *
- * When `plugins` are provided, middleware contributed through
- * `configureContext` is applied to the returned model. This lets independently
- * resolved models, such as retry fallbacks, retain their model-specific
- * adapters.
- */
 export async function resolveLanguageModel<
   TSettingsMap extends Record<string, any> = CoreProviderSettingsMap,
   T extends StringKeys<TSettingsMap> = StringKeys<TSettingsMap>
@@ -62,9 +37,6 @@ export async function resolveLanguageModel<
   return executor.resolveLanguageModel(modelId)
 }
 
-/**
- * 直接流式文本生成
- */
 export async function streamText<
   TSettingsMap extends Record<string, any> = CoreProviderSettingsMap,
   T extends StringKeys<TSettingsMap> = StringKeys<TSettingsMap>
@@ -78,9 +50,6 @@ export async function streamText<
   return executor.streamText(params)
 }
 
-/**
- * 直接生成文本
- */
 export async function generateText<
   TSettingsMap extends Record<string, any> = CoreProviderSettingsMap,
   T extends StringKeys<TSettingsMap> = StringKeys<TSettingsMap>
@@ -94,9 +63,6 @@ export async function generateText<
   return executor.generateText(params)
 }
 
-/**
- * 直接生成图像 - 支持middlewares
- */
 export async function generateImage<
   TSettingsMap extends Record<string, any> = CoreProviderSettingsMap,
   T extends StringKeys<TSettingsMap> = StringKeys<TSettingsMap>
@@ -110,10 +76,6 @@ export async function generateImage<
   return executor.generateImage(params)
 }
 
-/**
- * 直接批量嵌入文本
- * AI SDK v6 只有 embedMany，没有 embed
- */
 export async function embedMany<
   TSettingsMap extends Record<string, any> = CoreProviderSettingsMap,
   T extends StringKeys<TSettingsMap> = StringKeys<TSettingsMap>
@@ -140,17 +102,12 @@ export async function rerank<
   return executor.rerank(params)
 }
 
-/**
- * 创建 OpenAI Compatible 执行器
- */
 export async function createOpenAICompatibleExecutor(
   options: CoreProviderSettingsMap['openai-compatible'],
   plugins?: AiPlugin[]
 ): Promise<RuntimeExecutor<CoreProviderSettingsMap, 'openai-compatible'>> {
   const provider = await extensionRegistry.createProvider('openai-compatible', options)
-
   return RuntimeExecutor.createOpenAICompatible(provider, options, plugins)
 }
 
-// === Agent ===
 export { createAgent, type CreateAgentOptions } from '../agents'

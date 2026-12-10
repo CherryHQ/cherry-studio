@@ -5,6 +5,31 @@ function trimHost(value?: string): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+/** Formats a comma- or newline-delimited API key string into canonical comma separation. */
+export function formatApiKeys(value: string): string {
+  return value.replaceAll('，', ',').replaceAll('\n', ',')
+}
+
+/** Splits a comma-separated API key string into non-empty keys (supporting `\,` escapes). */
+export function splitApiKeyString(keyStr: string): string[] {
+  return keyStr
+    .split(/(?<!\\),/)
+    .map((key) => key.trim())
+    .map((key) => key.replace(/\\,/g, ','))
+    .filter(Boolean)
+}
+
+/** Masks an API key while keeping prefix/suffix characters for identification. */
+export function maskApiKey(key: string): string {
+  if (!key) return ''
+  return key.length > 8 ? `${key.slice(0, 2)}****${key.slice(-4)}` : key
+}
+
+/** Joins API keys into the comma-separated string format accepted by `splitApiKeyString`. */
+export function joinApiKeyString(apiKeys: readonly string[]): string {
+  return apiKeys.map((key) => key.replaceAll(',', '\\,')).join(', ')
+}
+
 /** Determines whether a host or path string contains a version-like segment (e.g. `/v1`, `/v2beta`). */
 export function hasApiVersion(host?: string): boolean {
   if (!host) return false
@@ -60,4 +85,29 @@ export function formatApiHost(host?: string, supportApiVersion: boolean = true, 
     return `${normalizedHost}/${apiVersion}`
   }
   return withoutTrailingSharp(normalizedHost)
+}
+
+/** Whether a host is an official bare Vertex endpoint with no path/port/query/hash override. */
+export function isBareVertexApiHost(host: string): boolean {
+  try {
+    const url = new URL(trimHost(host))
+    return (
+      url.hostname.endsWith('aiplatform.googleapis.com') &&
+      url.pathname === '/' &&
+      !url.port &&
+      !url.search &&
+      !url.hash
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Normalizes an Ollama base URL: strips trailing `/v1`, `/api`, `/chat`, and appends `/api`. */
+export function formatOllamaApiHost(host: string): string {
+  const normalizedHost = withoutTrailingSlash(host)
+    .replace(/\/v1$/, '')
+    .replace(/\/api$/, '')
+    .replace(/\/chat$/, '')
+  return formatApiHost(normalizedHost + '/api', false)
 }
