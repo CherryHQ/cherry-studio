@@ -608,7 +608,17 @@ export interface RipgrepStream {
   result: Promise<RipgrepStreamResult>
 }
 
-export async function streamRipgrep(args: string[], options: { timeoutMs: number }): Promise<RipgrepStream> {
+export interface RipgrepStreamOptions {
+  timeoutMs: number
+  /**
+   * Called synchronously for each decoded stderr line (without trailing LF or CR).
+   * Returning `false` excludes the line from `result.stderr` before charging `RIPGREP_STDERR_LIMIT`.
+   * The limit is measured in JavaScript string code units.
+   */
+  onStderrLine?: (line: string) => boolean | void
+}
+
+export async function streamRipgrep(args: string[], options: RipgrepStreamOptions): Promise<RipgrepStream> {
   const ripgrepBinaryPath = await getRipgrepBinaryPath()
   const child = spawn(ripgrepBinaryPath, args, {
     cwd: process.cwd(),
@@ -624,11 +634,41 @@ export async function streamRipgrep(args: string[], options: { timeoutMs: number
   }, options.timeoutMs)
 
   child.stderr.setEncoding('utf-8')
-  child.stderr.on('data', (chunk: string) => {
+  const appendStderr = (text: string) => {
     if (stderr.length < RIPGREP_STDERR_LIMIT) {
-      stderr += chunk.slice(0, RIPGREP_STDERR_LIMIT - stderr.length)
+      stderr += text.slice(0, RIPGREP_STDERR_LIMIT - stderr.length)
     }
-  })
+  }
+
+  const { onStderrLine } = options
+  if (onStderrLine) {
+    let stderrPending = ''
+    const handleStderrLine = (rawLine: string, terminated: boolean) => {
+      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+      if (onStderrLine(line) !== false) {
+        appendStderr(terminated ? `${line}\n` : line)
+      }
+    }
+    child.stderr.on('data', (chunk: string) => {
+      const lines = chunk.split('\n')
+      lines[0] = stderrPending + lines[0]
+      stderrPending = lines.pop() ?? ''
+      for (const line of lines) {
+        handleStderrLine(line, true)
+      }
+    })
+    child.stderr.on('end', () => {
+      // Drop any half-written fragment after a timeout kill, matching stdout handling below.
+      if (stderrPending && !timedOut) {
+        handleStderrLine(stderrPending, false)
+      }
+      stderrPending = ''
+    })
+  } else {
+    child.stderr.on('data', (chunk: string) => {
+      appendStderr(chunk)
+    })
+  }
 
   const result = new Promise<RipgrepStreamResult>((resolve) => {
     child.on('error', () => {

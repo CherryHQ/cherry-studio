@@ -1,11 +1,32 @@
+import { execFileSync } from 'child_process'
+import { existsSync } from 'fs'
 import fs from 'fs/promises'
+import os from 'os'
 import path from 'path'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { tryTestRipgrepPath } from '@main/services/file/tree/__tests__/ripgrepTestUtils'
 
 import { callBuiltinTool, toolText } from '../../__tests__/builtinMcpClient'
 import { createFileSystemServer } from '../server'
 import * as types from '../types'
+
+vi.mock('@main/utils/binaryResolver', () => ({ getBinaryPath: async () => realRipgrepPath }))
+vi.mock('@main/utils/binaryEnv', () => ({ getBinaryExecutionEnv: () => ({}) }))
+
+function resolveRealRipgrepPath() {
+  const bundled = path.join(
+    process.cwd(),
+    'resources',
+    'binaries',
+    `${process.platform}-${process.arch}`,
+    process.platform === 'win32' ? 'rg.exe' : 'rg'
+  )
+  return existsSync(bundled) ? bundled : tryTestRipgrepPath()
+}
+
+const realRipgrepPath = resolveRealRipgrepPath()
 
 async function grepTool(args: Record<string, unknown>, root: string) {
   const result = await callBuiltinTool(() => createFileSystemServer(root), 'grep', args)
@@ -15,17 +36,23 @@ async function grepTool(args: Record<string, unknown>, root: string) {
 
 const getTextContent = toolText
 
-function mockRipgrep(lines: string[], result: Partial<types.RipgrepStreamResult> = {}) {
+function mockRipgrep(lines: string[], result: Partial<types.RipgrepStreamResult> = {}, stderrLines: string[] = []) {
   const progress = { yielded: 0 }
-  const spy = vi.spyOn(types, 'streamRipgrep').mockImplementation(async () => ({
-    lines: (async function* () {
-      for (const line of lines) {
-        progress.yielded++
-        yield line
-      }
-    })(),
-    result: Promise.resolve({ started: true, exitCode: 0, stderr: '', timedOut: false, ...result })
-  }))
+  const spy = vi.spyOn(types, 'streamRipgrep').mockImplementation(async (_args, options) => {
+    const stderr = stderrLines
+      .map((line) => line.replace(/\r?\n$/, ''))
+      .filter((line) => options.onStderrLine?.(line) !== false)
+      .join('\n')
+    return {
+      lines: (async function* () {
+        for (const line of lines) {
+          progress.yielded++
+          yield line
+        }
+      })(),
+      result: Promise.resolve({ started: true, exitCode: 0, stderr, timedOut: false, ...result })
+    }
+  })
   return { spy, progress }
 }
 
@@ -37,6 +64,15 @@ function matchRecord(file: string, line: number, text: string) {
 }
 
 const summaryRecord = JSON.stringify({ type: 'summary', data: {} })
+
+function oversizeRecord(file: string, size = 52_428_801) {
+  return `rg: DEBUG|ignore::walk|crates/ignore/src/walk.rs:1786: ignoring ${file}: ${size} bytes`
+}
+
+function skipNotice(count: number, files: string[] = []) {
+  const sample = files.length ? `, including ${files.join(', ')}` : ''
+  return `(Skipped ${count} ${count === 1 ? 'file' : 'files'} over 50 MiB${sample}; results may be incomplete. Search a skipped text file directly by path.)`
+}
 
 describe('grep MCP ripgrep integration', () => {
   const tempDirs: string[] = []
@@ -182,6 +218,8 @@ describe('grep MCP ripgrep integration', () => {
 
     expect(rgArgs).toContain('--no-config')
     expect(rgArgs).toContain('--json')
+    expect(rgArgs).not.toContain('--debug')
+    expect(streamRipgrepSpy.mock.calls[0][1].onStderrLine).toBeUndefined()
 
     expect(getTextContent(result)).toContain(matchedFile)
     expect(getTextContent(result)).toContain(`12: ${matchContent}`)
@@ -231,5 +269,243 @@ describe('grep MCP ripgrep integration', () => {
     const result = await grepTool({ pattern: 'needle', path: binaryFile }, workspaceRoot)
 
     expect(getTextContent(result)).not.toContain('needle in the head')
+  })
+})
+
+describe('grep MCP oversized skips', () => {
+  let root: string
+
+  beforeEach(async () => {
+    const tempRoot = path.join(process.cwd(), '.context', 'vitest-temp')
+    await fs.mkdir(tempRoot, { recursive: true })
+    root = await fs.realpath(await fs.mkdtemp(path.join(tempRoot, 'grep-oversize-')))
+  })
+
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    await fs.rm(root, { recursive: true, force: true })
+  })
+
+  it('reports a skipped oversized file when the default directory search has no matches', async () => {
+    const big = path.join(root, 'big.txt')
+    const { spy } = mockRipgrep([summaryRecord], { exitCode: 1 }, [oversizeRecord(big)])
+
+    expect(toolText(await grepTool({ pattern: 'needle' }, root))).toBe(`No matches found\n\n${skipNotice(1, [big])}`)
+    expect(spy).toHaveBeenCalledOnce()
+    expect(spy.mock.calls[0][0].slice(-4)).toEqual(['--debug', '--', 'needle', root])
+  })
+
+  it('returns a grouped match followed by the size notice', async () => {
+    const big = path.join(root, 'big.txt')
+    const small = path.join(root, 'small.txt')
+    await fs.writeFile(small, 'first\nneedle\n')
+    mockRipgrep([matchRecord(small, 2, 'needle'), summaryRecord], {}, [oversizeRecord(big)])
+
+    expect(toolText(await grepTool({ pattern: 'needle', path: root }, root))).toBe(
+      `\n${small}:\n  2: needle\n\n${skipNotice(1, [big])}`
+    )
+  })
+
+  it('counts all seven skipped files but names only the first five', async () => {
+    const files = Array.from({ length: 7 }, (_, index) => path.join(root, `f${index + 1}.txt`))
+    mockRipgrep(
+      [summaryRecord],
+      { exitCode: 1 },
+      files.map((file) => oversizeRecord(file))
+    )
+
+    expect(toolText(await grepTool({ pattern: 'needle' }, root))).toBe(
+      `No matches found\n\n${skipNotice(7, files.slice(0, 5))}`
+    )
+  })
+
+  it('reports only the count when the sampled path is outside the workspace', async () => {
+    const outside = path.join(path.dirname(root), 'outside.txt')
+    mockRipgrep([summaryRecord], { exitCode: 1 }, [oversizeRecord(outside)])
+
+    expect(toolText(await grepTool({ pattern: 'needle' }, root))).toBe(`No matches found\n\n${skipNotice(1)}`)
+  })
+
+  it('counts only files strictly over the byte limit', async () => {
+    const big = path.join(root, 'big.txt')
+    mockRipgrep([summaryRecord], { exitCode: 1 }, [
+      oversizeRecord(path.join(root, 'exact.txt'), 52_428_800),
+      oversizeRecord(big)
+    ])
+
+    expect(toolText(await grepTool({ pattern: 'needle' }, root))).toBe(`No matches found\n\n${skipNotice(1, [big])}`)
+  })
+
+  it('parses Windows CRLF debug records and preserves spaces, colons and Unicode in sample paths', async () => {
+    const filename = '大型 notes: 123 bytes.txt'
+    mockRipgrep([summaryRecord], { exitCode: 1 }, [
+      `rg: DEBUG|ignore::walk|C:\\a\\rg\\crates\\ignore\\src\\walk.rs:1998: ignoring ${filename}: 53477395 bytes\r\n`
+    ])
+
+    expect(toolText(await grepTool({ pattern: 'needle' }, root))).toBe(
+      `No matches found\n\n${skipNotice(1, [path.join(root, filename)])}`
+    )
+  })
+
+  it('preserves only the actual error and its continuation lines', async () => {
+    const errorLines = ['rg: regex could not be compiled', '', 'default regex engine error:', 'error: unclosed group']
+    mockRipgrep([], { exitCode: 2 }, [
+      'rg: DEBUG|rg::flags::hiargs|crates/core/flags/hiargs.rs:380: error building Rust regex in hybrid mode:',
+      'regex parse error:',
+      '    (',
+      '    ^',
+      ...errorLines
+    ])
+
+    await expect(grepTool({ pattern: '(' }, root)).rejects.toThrow(new Error(`grep failed: ${errorLines.join('\n')}`))
+  })
+
+  it.each([
+    {
+      condition: 'truncation',
+      matches: 101,
+      result: { exitCode: null },
+      notice: '(Results truncated to 100 matches. Consider using a more specific pattern or path.)'
+    },
+    {
+      condition: 'timeout',
+      matches: 1,
+      result: { exitCode: null, timedOut: true },
+      notice: '(Search stopped after 30s; results may be incomplete. Narrow the path or include pattern.)'
+    },
+    {
+      condition: 'partial exit 2',
+      matches: 1,
+      result: { exitCode: 2 },
+      notice: '(Some paths could not be searched; results may be incomplete.)'
+    }
+  ])('keeps the $condition notice before any size notice', async ({ matches, result, notice }) => {
+    const small = path.join(root, 'small.txt')
+    const big = path.join(root, 'big.txt')
+    await fs.writeFile(small, 'needle')
+    const records = Array.from({ length: matches }, (_, index) => matchRecord(small, index + 1, 'needle'))
+    const expectedMatches = records.slice(0, 100).map((_, index) => `  ${index + 1}: needle`)
+    const expected = `\n${small}:\n${expectedMatches.join('\n')}\n\n${notice}`
+
+    const { spy } = mockRipgrep(records, result)
+    expect(toolText(await grepTool({ pattern: 'needle' }, root))).toBe(expected)
+    spy.mockRestore()
+    mockRipgrep(records, result, [oversizeRecord(big)])
+    expect(toolText(await grepTool({ pattern: 'needle' }, root))).toBe(`${expected}\n\n${skipNotice(1, [big])}`)
+  })
+})
+
+describe.skipIf(!realRipgrepPath)('grep MCP real ripgrep integration', () => {
+  const marker = 'MARKER_LINE_UNIQUE'
+  const oversizedBytes = 52_428_801
+  const tempDirs: string[] = []
+  let root: string
+
+  async function createTempDir() {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'grep-real-rg-'))
+    tempDirs.push(tempDir)
+    return fs.realpath(tempDir)
+  }
+
+  async function writeTextFixture(file: string, firstLine: string, size: number) {
+    const head = `${firstLine}\n`
+    const chunk = `${'x'.repeat(1023)}\n`.repeat(1024)
+    const handle = await fs.open(file, 'w')
+    try {
+      await handle.writeFile(head)
+      for (let remaining = size - head.length; remaining > 0; remaining -= chunk.length) {
+        await handle.writeFile(chunk.slice(0, remaining))
+      }
+    } finally {
+      await handle.close()
+    }
+    const bytes = (await fs.stat(file)).size
+    console.info(JSON.stringify({ fixture: file, bytes }))
+    expect(bytes).toBe(size)
+  }
+
+  beforeAll(() => {
+    console.info(`RG_PATH: ${realRipgrepPath}`)
+    console.info(execFileSync(realRipgrepPath!, ['--version'], { encoding: 'utf-8' }).trim())
+  })
+
+  beforeEach(async () => {
+    root = await createTempDir()
+  })
+
+  afterEach(async () => {
+    await Promise.all(tempDirs.splice(0).map((tempDir) => fs.rm(tempDir, { recursive: true, force: true })))
+  })
+
+  it('reports the skip twice and finds line 1 when searching the same file directly (issue #26757)', async () => {
+    const big = path.join(root, 'big.txt')
+    await writeTextFixture(big, marker, oversizedBytes)
+    const expected = `No matches found\n\n${skipNotice(1, [big])}`
+
+    for (const [target, text] of [
+      [root, expected],
+      [root, expected],
+      [big, `\n${big}:\n  1: ${marker}`]
+    ]) {
+      const args = { pattern: marker, path: target }
+      const result = await callBuiltinTool(() => createFileSystemServer(root), 'grep', args)
+      console.info(JSON.stringify({ tool: 'grep', args, result }))
+      expect(result.isError).toBeFalsy()
+      expect(toolText(result)).toBe(text)
+    }
+  })
+
+  it('searches a file exactly at the size limit during directory traversal', async () => {
+    const exact = path.join(root, 'exact.txt')
+    await writeTextFixture(exact, 'BOUNDARY_MARKER', 52_428_800)
+
+    expect(toolText(await grepTool({ pattern: 'BOUNDARY_MARKER', path: root }, root))).toBe(
+      `\n${exact}:\n  1: BOUNDARY_MARKER`
+    )
+  })
+
+  it('returns a small-file match alongside the oversized-file skip notice', async () => {
+    const big = path.join(root, 'big.txt')
+    const small = path.join(root, 'small.txt')
+    await writeTextFixture(big, marker, oversizedBytes)
+    await fs.writeFile(small, `first line\n${marker}\n`)
+
+    expect(toolText(await grepTool({ pattern: marker, path: root }, root))).toBe(
+      `\n${small}:\n  2: ${marker}\n\n${skipNotice(1, [big])}`
+    )
+  })
+
+  it('respects gitignore, include precedence, and unfollowed symlinks for oversized skips', async () => {
+    execFileSync('git', ['init', '-q', root])
+    await fs.writeFile(path.join(root, '.gitignore'), 'ignored-big.txt\n')
+    const ignoredBig = path.join(root, 'ignored-big.txt')
+    await writeTextFixture(ignoredBig, marker, oversizedBytes)
+    const outside = path.join(await createTempDir(), 'outside.txt')
+    await writeTextFixture(outside, marker, oversizedBytes)
+    await fs.symlink(outside, path.join(root, 'outside.md'), 'file')
+
+    const args = { pattern: marker, path: root }
+    expect(toolText(await grepTool(args, root))).toBe('No matches found')
+    expect(toolText(await grepTool({ ...args, include: '*.md' }, root))).toBe('No matches found')
+    expect(toolText(await grepTool({ ...args, include: '*.txt' }, root))).toBe(
+      `No matches found\n\n${skipNotice(1, [ignoredBig])}`
+    )
+
+    const excluded = path.join(root, 'excluded.txt')
+    await writeTextFixture(excluded, marker, oversizedBytes)
+    expect(toolText(await grepTool(args, root))).toBe(`No matches found\n\n${skipNotice(1, [excluded])}`)
+    expect(toolText(await grepTool({ ...args, include: '*.md' }, root))).toBe('No matches found')
+  })
+
+  it.each([
+    { name: 'regex', args: { pattern: '(' }, diagnostic: /unclosed group|missing closing parenthesis/ },
+    { name: 'glob', args: { pattern: 'foo', include: '[unclosed' }, diagnostic: /unclosed character class/ }
+  ])('preserves the real $name error without debug lines', async ({ args, diagnostic }) => {
+    const result = await callBuiltinTool(() => createFileSystemServer(root), 'grep', { ...args, path: root })
+    expect(result.isError).toBe(true)
+    const text = toolText(result)
+    expect(text).toMatch(/^grep failed: rg: /)
+    expect(text).toMatch(diagnostic)
+    expect(text).not.toMatch(/rg: DEBUG\||hybrid mode/)
   })
 })
