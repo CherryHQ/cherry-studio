@@ -265,7 +265,7 @@ export function WebviewNavigation({
   const addressDisplay = addressTitle ? `${addressHost} / ${addressTitle}` : addressHost
 
   return (
-    <div className="flex h-8.75 shrink-0 items-center gap-2 border-border-subtle border-b bg-background px-2">
+    <div className="flex h-8.75 shrink-0 items-center gap-2 border-border-subtle border-b bg-background px-2 group-data-[transparent=true]/right-pane:bg-transparent">
       <div className="flex shrink-0 items-center gap-0.5">
         <Tooltip content={t('webview.navigation.back')} placement="bottom">
           <Button
@@ -462,6 +462,6 @@ export function WebviewNavigation({
 }
 
 const navigationButtonClassName = cn(
-  'rounded text-muted-foreground shadow-none active:scale-95',
-  'hover:text-foreground disabled:cursor-default disabled:active:scale-100 disabled:hover:bg-transparent'
+  'rounded text-muted-foreground! shadow-none active:scale-95',
+  'hover:text-foreground! focus-visible:text-foreground! disabled:cursor-default disabled:active:scale-100 disabled:hover:bg-transparent'
 )

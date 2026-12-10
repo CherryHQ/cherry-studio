@@ -14,6 +14,7 @@ import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useSession } from '@renderer/hooks/agent/useSession'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService } from '@renderer/services/aiTransport'
@@ -97,6 +98,7 @@ const AgentSessionMessages = ({
   navigateToForkSource,
   onLocalRestoreChecked
 }: Props) => {
+  const minimalMode = useMinimalMode()
   const { session } = useSession(sessionId)
   useEffect(() => {
     if (!onLocalRestoreChecked) return
@@ -208,6 +210,7 @@ const AgentSessionMessages = ({
     respondToolApproval,
     navigateToForkSource,
     scrollToBottomOnSend: true,
+    presentation: minimalMode?.enabled && minimalMode.isHome ? 'simplified' : 'standard',
     messageNavigation,
     workspacePath: workspacePath ?? session?.workspace?.path,
     messageTail,

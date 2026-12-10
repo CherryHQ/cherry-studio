@@ -76,8 +76,8 @@ export const SettingContainer = ({
 export type SettingsContentWidth = 'form' | 'wide'
 
 const settingsContentWidthClassName: Record<SettingsContentWidth, string> = {
-  form: 'max-w-3xl',
-  wide: 'max-w-5xl'
+  form: 'max-w-[var(--settings-content-max-width,var(--container-3xl))]',
+  wide: 'max-w-[var(--settings-content-max-width,var(--container-5xl))]'
 }
 
 // Shared settings content column; pages with internal split layouts own their containers.

@@ -41,6 +41,7 @@ import { Route as SettingsDeviceConnectionsRouteImport } from './routes/settings
 import { Route as SettingsFileProcessingRouteImport } from './routes/settings/file-processing'
 import { Route as SettingsGenUiRouteImport } from './routes/settings/gen-ui'
 import { Route as SettingsGeneralRouteImport } from './routes/settings/general'
+import { Route as SettingsLabsRouteImport } from './routes/settings/labs'
 import { Route as SettingsLocalAgentsRouteImport } from './routes/settings/local-agents'
 import { Route as SettingsLocalModelsRouteImport } from './routes/settings/local-models'
 import { Route as SettingsMcpRouteImport } from './routes/settings/mcp'
@@ -238,6 +239,11 @@ const SettingsGenUiRoute = SettingsGenUiRouteImport.update({
 const SettingsGeneralRoute = SettingsGeneralRouteImport.update({
   id: '/general',
   path: '/general',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsLabsRoute = SettingsLabsRouteImport.update({
+  id: '/labs',
+  path: '/labs',
   getParentRoute: () => SettingsRoute,
 } as any)
 const SettingsLocalAgentsRoute = SettingsLocalAgentsRouteImport.update({
@@ -462,6 +468,7 @@ export interface FileRoutesByFullPath {
   '/settings/file-processing': typeof SettingsFileProcessingRoute
   '/settings/gen-ui': typeof SettingsGenUiRoute
   '/settings/general': typeof SettingsGeneralRoute
+  '/settings/labs': typeof SettingsLabsRoute
   '/settings/local-agents': typeof SettingsLocalAgentsRoute
   '/settings/local-models': typeof SettingsLocalModelsRoute
   '/settings/mcp': typeof SettingsMcpRouteWithChildren
@@ -532,6 +539,7 @@ export interface FileRoutesByTo {
   '/settings/file-processing': typeof SettingsFileProcessingRoute
   '/settings/gen-ui': typeof SettingsGenUiRoute
   '/settings/general': typeof SettingsGeneralRoute
+  '/settings/labs': typeof SettingsLabsRoute
   '/settings/local-agents': typeof SettingsLocalAgentsRoute
   '/settings/local-models': typeof SettingsLocalModelsRoute
   '/settings/model': typeof SettingsModelRoute
@@ -601,6 +609,7 @@ export interface FileRoutesById {
   '/settings/file-processing': typeof SettingsFileProcessingRoute
   '/settings/gen-ui': typeof SettingsGenUiRoute
   '/settings/general': typeof SettingsGeneralRoute
+  '/settings/labs': typeof SettingsLabsRoute
   '/settings/local-agents': typeof SettingsLocalAgentsRoute
   '/settings/local-models': typeof SettingsLocalModelsRoute
   '/settings/mcp': typeof SettingsMcpRouteWithChildren
@@ -674,6 +683,7 @@ export interface FileRouteTypes {
     | '/settings/file-processing'
     | '/settings/gen-ui'
     | '/settings/general'
+    | '/settings/labs'
     | '/settings/local-agents'
     | '/settings/local-models'
     | '/settings/mcp'
@@ -744,6 +754,7 @@ export interface FileRouteTypes {
     | '/settings/file-processing'
     | '/settings/gen-ui'
     | '/settings/general'
+    | '/settings/labs'
     | '/settings/local-agents'
     | '/settings/local-models'
     | '/settings/model'
@@ -812,6 +823,7 @@ export interface FileRouteTypes {
     | '/settings/file-processing'
     | '/settings/gen-ui'
     | '/settings/general'
+    | '/settings/labs'
     | '/settings/local-agents'
     | '/settings/local-models'
     | '/settings/mcp'
@@ -1081,6 +1093,13 @@ declare module '@tanstack/react-router' {
       path: '/general'
       fullPath: '/settings/general'
       preLoaderRoute: typeof SettingsGeneralRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/labs': {
+      id: '/settings/labs'
+      path: '/labs'
+      fullPath: '/settings/labs'
+      preLoaderRoute: typeof SettingsLabsRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/local-agents': {
@@ -1462,6 +1481,7 @@ interface SettingsRouteChildren {
   SettingsFileProcessingRoute: typeof SettingsFileProcessingRoute
   SettingsGenUiRoute: typeof SettingsGenUiRoute
   SettingsGeneralRoute: typeof SettingsGeneralRoute
+  SettingsLabsRoute: typeof SettingsLabsRoute
   SettingsLocalAgentsRoute: typeof SettingsLocalAgentsRoute
   SettingsLocalModelsRoute: typeof SettingsLocalModelsRoute
   SettingsMcpRoute: typeof SettingsMcpRouteWithChildren
@@ -1501,6 +1521,7 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsFileProcessingRoute: SettingsFileProcessingRoute,
   SettingsGenUiRoute: SettingsGenUiRoute,
   SettingsGeneralRoute: SettingsGeneralRoute,
+  SettingsLabsRoute: SettingsLabsRoute,
   SettingsLocalAgentsRoute: SettingsLocalAgentsRoute,
   SettingsLocalModelsRoute: SettingsLocalModelsRoute,
   SettingsMcpRoute: SettingsMcpRouteWithChildren,

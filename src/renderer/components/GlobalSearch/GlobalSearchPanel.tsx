@@ -340,6 +340,14 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const deferredQuery = useDeferredValue(debouncedQuery)
   const [recentItems, setRecentItems] = usePersistCache('ui.global_search.recent_items')
   const sanitizedRecentItems = useMemo(() => sanitizeGlobalSearchRecentEntries(recentItems ?? []), [recentItems])
+  const [interfaceMode] = usePreference('ui.mode')
+  const displayedRecentItems = useMemo(
+    () =>
+      interfaceMode === 'minimal'
+        ? sanitizedRecentItems.filter((entry) => entry.kind !== 'route')
+        : sanitizedRecentItems,
+    [interfaceMode, sanitizedRecentItems]
+  )
   const [userName] = usePreference('app.user.name')
   const {
     error,
@@ -366,7 +374,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     filter,
     messageSourceFilter,
     panelMode,
-    recentItems: sanitizedRecentItems,
+    recentItems: displayedRecentItems,
     timeFilter
   })
   const { activeItemId, keyboardItems, messageSelectableItems, moveActiveItem, selectableItems, setActiveItemId } =
@@ -411,7 +419,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   // (deps intentionally empty); the functional setRecentItems updater reads the
   // latest snapshot when the fetch resolves, so the effect doesn't re-run.
   useEffect(() => {
-    const display = getDisplayGlobalSearchRecentEntries(sanitizedRecentItems)
+    const display = getDisplayGlobalSearchRecentEntries(displayedRecentItems)
     type Refreshable = Extract<GlobalSearchRecentEntry, { kind: 'topic' | 'session' }>
     const refreshable: Refreshable[] = display.flatMap((entry): Refreshable[] => {
       if (entry.kind === 'route') return []
@@ -476,7 +484,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     return () => {
       cancelled = true
     }
-    // Mount-only: sanitizedRecentItems is read once (closure-captured at mount)
+    // Mount-only: displayedRecentItems is read once (closure-captured at mount)
     // and updates flow through the functional setRecentItems updater.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

@@ -42,8 +42,10 @@ import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspac
 import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import type { Citation } from '@renderer/types/message'
@@ -168,6 +170,7 @@ interface AgentChatProps {
 }
 
 interface AgentChatLayoutProps {
+  onSidebarToggle?: () => void
   activeAgent?: GetAgentResponse
   subscriptionUsageRevision?: string
   /** Active model — the right pane needs it for the context-usage denominator. */
@@ -237,6 +240,7 @@ const AgentChat = ({
   composerLaunchOptions
 }: AgentChatProps) => {
   const { t } = useTranslation()
+  const minimalMode = useMinimalMode()
   const [messageStyle] = usePreference('chat.message.style')
   const [isMultiSelectMode] = useCache('chat.multi_select_mode')
   const [skipModelSwitchConfirmationsForAppRun, setSkipModelSwitchConfirmationsForAppRun] = useSharedCache(
@@ -531,6 +535,7 @@ const AgentChat = ({
           activeAgent ? (
             <AgentTopBarControls
               agent={activeAgent}
+              hideAgentControl={minimalMode?.isHome}
               localSessionId={sessionSnapshot.id}
               localView={localView}
               model={activeModel}
@@ -611,6 +616,7 @@ const AgentChat = ({
     onFileNavigationRequestChange,
     onPaneAutoCollapseChange,
     onPaneCollapse,
+    onSidebarToggle,
     pane,
     paneOpen,
     panePosition,
@@ -721,6 +727,8 @@ const AgentChatSessionCenter = ({
   openDiagnosticReport
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
+  const minimal = useMinimalMode()
+  const profilePane = useProfilePaneToggle()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
   const localRuntime = activeAgent?.type === 'local' ? activeAgent.localRuntime : undefined
   const localCapabilities = localRuntime ? getLocalRuntimeCapabilities(localPresetId) : undefined
@@ -854,8 +862,27 @@ const AgentChatSessionCenter = ({
                 ? getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc)
                 : undefined
             }
-            title={homeWelcomeText ?? ''}
-          />
+            avatarAction={
+              minimal?.enabled && minimal.isHome && activeAgent && profilePane
+                ? { label: t('chat.profile_pane.open', { name: activeAgent.name }), onClick: profilePane.toggle }
+                : undefined
+            }
+            title={homeWelcomeText ?? ''}>
+            {minimal?.enabled &&
+              minimal.isHome &&
+              activeAgent &&
+              !composerPending &&
+              !activeModel &&
+              activeAgent.type !== 'local' && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="pointer-events-auto"
+                  onClick={() => openSettingsTab('/settings')}>
+                  {t('library.config.prompt.open_default_model_settings')}
+                </Button>
+              )}
+          </ConversationGreeting>
         </div>
       )}
       {messageList}
@@ -881,6 +908,7 @@ function AgentChatLayout({
   onFileNavigationRequestChange,
   onPaneAutoCollapseChange,
   onPaneCollapse,
+  onSidebarToggle,
   pane,
   paneOpen,
   panePosition,
@@ -896,6 +924,8 @@ function AgentChatLayout({
   topBar,
   topRightTool
 }: AgentChatLayoutProps) {
+  const minimalContext = useMinimalMode()
+  const minimalMode = minimalContext?.enabled && minimalContext.isHome ? minimalContext : null
   return (
     <AgentRightPane.Scope
       model={model}
@@ -927,6 +957,9 @@ function AgentChatLayout({
       present={!centerSurface}
       revealRequest={resourcePaneRevealRequest}>
       <ConversationShell
+        transparentNavigation={minimalMode?.enabled}
+        navigationToggle={minimalMode?.renderSidebarToggle?.(!!paneOpen, onSidebarToggle)}
+        renderMainHeader={minimalMode?.enabled ? (bar) => minimalMode.renderHomeToolbar?.(!!paneOpen, bar) : undefined}
         className={className}
         pane={pane}
         paneOpen={paneOpen}
@@ -938,13 +971,7 @@ function AgentChatLayout({
         topBar={topBar}
         topRightTool={topRightTool}
         showTopRightToolWhenPaneOpen
-        center={
-          // The layout-mode provider links the message column and the composer so
-          // both yield the same anchor-rail gutter and stay aligned.
-          <AgentRightPane.DetailsLayout>
-            <ChatLayoutModeProvider>{center}</ChatLayoutModeProvider>
-          </AgentRightPane.DetailsLayout>
-        }
+        center={<ChatLayoutModeProvider>{center}</ChatLayoutModeProvider>}
         sidePanel={sidePanel}
         rightPane={<AgentRightPane.Viewport />}
         centerId={centerSurface?.id}

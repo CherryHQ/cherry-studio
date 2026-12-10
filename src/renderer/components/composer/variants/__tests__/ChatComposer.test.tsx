@@ -254,7 +254,9 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => {
         <div data-testid="composer-compact-controls">
           {props.compactWhenSingleLine ? props.renderCompactControls?.(inputAdapter, unifiedPanelControl) : null}
         </div>
-        <div data-testid="composer-send-accessory">{sendAccessory}</div>
+        <div data-testid="composer-send-accessory">
+          <QuickPanelProvider>{sendAccessory}</QuickPanelProvider>
+        </div>
       </div>
     )
   }

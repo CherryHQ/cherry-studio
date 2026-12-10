@@ -46,7 +46,7 @@ const PopupContainer: React.FC<Props> = ({ open, resolve }) => {
         motion="fade-scale"
         showCloseButton={false}
         onOpenAutoFocus={(event) => event.preventDefault()}
-        overlayClassName="z-1001 bg-black/50 data-[state=open]:animation-duration-[45ms]! data-[state=closed]:animate-none!"
+        overlayClassName="z-1001 data-[state=open]:animation-duration-[45ms]! data-[state=closed]:animate-none!"
         className="z-1001 flex h-[80vh] max-h-[80vh] w-[60vw] max-w-[60vw] flex-col gap-0 overflow-hidden rounded-4xl border border-border-subtle p-0 shadow-2xl data-[state=open]:animation-duration-[45ms]! data-[state=closed]:animate-none! sm:max-w-[60vw]">
         <DialogHeader className="sr-only">
           <DialogTitle>{t('globalSearch.open')}</DialogTitle>

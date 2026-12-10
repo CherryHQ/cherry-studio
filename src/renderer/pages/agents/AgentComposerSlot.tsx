@@ -8,6 +8,7 @@ import AgentComposer, {
   type AgentComposerLaunchOptions,
   MissingAgentHomeComposer
 } from '@renderer/components/composer/variants/AgentComposer'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
@@ -73,7 +74,9 @@ function AgentComposerSlot({
   providerQuotaExhausted
 }: AgentComposerSlotProps) {
   const binary = useClaudeCodeBinary(activeAgent?.type === 'claude-code')
-  const compactWhenSingleLine = useRightPanelPresentationMaximized()
+  const maximized = useRightPanelPresentationMaximized()
+  const minimal = useMinimalMode()
+  const compactWhenSingleLine = maximized || !!(minimal?.enabled && minimal.isHome)
   const rightPaneActions = useOptionalAgentRightPaneActions()
   const { t } = useTranslation()
   const [queuedEdit, setQueuedEdit] = useState<{

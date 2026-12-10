@@ -2,8 +2,10 @@ import { ArrowUp } from 'lucide-react'
 import type { FC, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 import { TooltipLabelWithShortcut } from '@renderer/components/command'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { cn } from '@renderer/utils/style'
 
 interface Props {
   label?: string
@@ -16,6 +18,7 @@ interface Props {
 
 const SendMessageButton: FC<Props> = ({ disabled, onDisabledClick, sendMessage, label, shortcutLabel }) => {
   const { t } = useTranslation()
+  const minimalHome = useMinimalMode()?.isHome
   const sendLabel = label ?? t('chat.input.send')
 
   const handleClick = () => {
@@ -38,35 +41,56 @@ const SendMessageButton: FC<Props> = ({ disabled, onDisabledClick, sendMessage, 
     sendMessage()
   }
 
+  const trigger = (
+    <span
+      data-ui="chat.composer.action.send"
+      className={cn(
+        'flex shrink-0 items-center justify-center leading-none',
+        minimalHome ? 'size-7 rounded-full' : 'size-7.5',
+        minimalHome && disabled && 'bg-muted'
+      )}
+      onMouseDown={(event) => {
+        // Pointer submission should keep focus in the composer.
+        if (event.button === 0) event.preventDefault()
+      }}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
+      role="button"
+      aria-label={sendLabel}
+      aria-disabled={disabled}
+      tabIndex={disabled ? -1 : 0}
+      style={{
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        color: disabled ? 'var(--foreground-disabled)' : minimalHome ? undefined : 'var(--primary)',
+        transition: minimalHome ? undefined : 'color 0.2s'
+      }}>
+      {minimalHome ? (
+        <ArrowUp size={16} aria-hidden />
+      ) : (
+        <span className="flex size-5 items-center justify-center rounded-full bg-current" aria-hidden>
+          <ArrowUp className="lucide-custom text-composer-surface" size={16} strokeWidth={2.5} />
+        </span>
+      )}
+    </span>
+  )
+
   return (
-    // `asChild` keeps the send control itself as the trigger; the default wrapper would own the
-    // hover/focus handlers, hiding the shortcut from keyboard and assistive-technology users.
+    // The send control owns tooltip focus and pointer handlers.
     <Tooltip
       asChild
       isDisabled={disabled}
       content={<TooltipLabelWithShortcut label={sendLabel} shortcutLabel={shortcutLabel} />}>
-      <span
-        data-ui="chat.composer.action.send"
-        className="flex size-7.5 shrink-0 items-center justify-center leading-none"
-        onMouseDown={(event) => {
-          // Pointer submission should keep focus in the composer.
-          if (event.button === 0) event.preventDefault()
-        }}
-        onClick={handleClick}
-        onKeyDown={handleKeyDown}
-        role="button"
-        aria-label={sendLabel}
-        aria-disabled={disabled}
-        tabIndex={disabled ? -1 : 0}
-        style={{
-          cursor: disabled ? 'not-allowed' : 'pointer',
-          color: disabled ? 'var(--foreground-disabled)' : 'var(--primary)',
-          transition: 'color 0.2s'
-        }}>
-        <span className="flex size-5 items-center justify-center rounded-full bg-current" aria-hidden>
-          <ArrowUp className="lucide-custom text-composer-surface" size={16} strokeWidth={2.5} />
-        </span>
-      </span>
+      {minimalHome && !disabled ? (
+        <Button
+          asChild
+          variant="emphasis"
+          size="icon-sm"
+          className="rounded-full focus-visible:inset-ring-1 focus-visible:inset-ring-ring">
+          {trigger}
+        </Button>
+      ) : (
+        trigger
+      )}
     </Tooltip>
   )
 }

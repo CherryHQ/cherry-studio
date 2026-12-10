@@ -342,7 +342,13 @@ export function NotificationCenterButton({
   )
 }
 
-export function NotificationCenterProvider({ children }: { children: ReactNode }) {
+export function NotificationCenterProvider({
+  children,
+  hasTabBar = true
+}: {
+  children: ReactNode
+  hasTabBar?: boolean
+}) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [side, setSide] = useState<DrawerSide>('left')
@@ -393,7 +399,7 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
         className="pointer-events-none fixed z-50 overflow-hidden rounded-[12px]"
         style={{
           left: 'var(--notification-left, 0px)',
-          top: 'max(44px, env(titlebar-area-height, 0px))',
+          top: hasTabBar ? 'max(44px, env(titlebar-area-height, 0px))' : '6px',
           bottom: '6px',
           right: '6px'
         }}
@@ -426,7 +432,9 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
               returnFocus.current = false
             }
           }}>
-          <div className="flex shrink-0 items-center gap-2 px-6 pt-3 pb-1">
+          <div
+            className={`flex shrink-0 items-center gap-2 ${hasTabBar ? 'px-6 pt-3 pb-1' : 'h-8 px-4 pt-1'}`}
+            style={!hasTabBar && side === 'left' ? { paddingLeft: 'max(16px, env(titlebar-area-x, 0px))' } : undefined}>
             <DrawerTitle className="mr-auto text-sm font-medium">{t('notification.center.title')}</DrawerTitle>
             <Button
               variant="ghost"

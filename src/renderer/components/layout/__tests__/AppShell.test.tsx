@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { DragEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUI from '@cherrystudio/ui'
 import type * as CommandHooks from '@renderer/hooks/command'
 import { useDrag } from '@renderer/hooks/useDrag'
+import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { MIN_WINDOW_HEIGHT, SECOND_MIN_WINDOW_WIDTH } from '@shared/utils/window'
 
 vi.mock('@cherrystudio/ui', async () => vi.importActual<typeof CherryStudioUI>('@cherrystudio/ui'))
@@ -442,6 +443,103 @@ describe('AppShell', () => {
     expect(mocks.setActiveTab).toHaveBeenCalledWith('tab2')
   })
 
+  it('aligns the notification drawer with the window inset when the tab bar is hidden', () => {
+    const { container, rerender } = render(<AppShell />)
+    const viewport = container.querySelector<HTMLElement>('[data-notification-viewport]')!
+    expect(viewport.style.top).not.toBe(viewport.style.bottom)
+
+    rerender(<AppShell minimalMode={{ isHome: true, returnHome: vi.fn() }} />)
+
+    expect(viewport.style.top).toBe(viewport.style.bottom)
+  })
+
+  it('returns home without closing tabs in minimal mode and restores normal close behavior', () => {
+    const returnHome = vi.fn()
+    mocks.tabs.push({ id: 'files', type: 'route', url: '/app/files', title: 'Files', isDormant: false })
+    mocks.activeTabId = 'files'
+    const { rerender } = render(<AppShell minimalMode={{ isHome: false, returnHome }} />)
+
+    mocks.commandHandlers.get('tab.close')?.handler()
+    expect(returnHome).toHaveBeenCalledTimes(1)
+    expect(mocks.closeTab).not.toHaveBeenCalled()
+    expect(mocks.commandHandlers.get('tab.next')?.options?.enabled).toBe(false)
+    expect(mocks.commandHandlers.get('tab.prev')?.options?.enabled).toBe(false)
+
+    mocks.activeTabId = 'home'
+    rerender(<AppShell minimalMode={{ isHome: true, returnHome }} />)
+    mocks.commandHandlers.get('tab.close')?.handler()
+    expect(returnHome).toHaveBeenCalledTimes(1)
+    expect(mocks.closeTab).not.toHaveBeenCalled()
+
+    rerender(<AppShell />)
+    mocks.commandHandlers.get('tab.close')?.handler()
+    expect(mocks.closeTab).toHaveBeenCalledWith('home')
+    expect(mocks.commandHandlers.get('tab.next')?.options?.enabled).toBe(true)
+  })
+
+  it('returns from a directly opened settings detail to the previous workspace tab', () => {
+    const notes = { id: 'notes', type: 'route' as const, url: '/app/notes', title: 'Notes', isDormant: false }
+    const settings = {
+      id: 'settings',
+      type: 'route' as const,
+      url: '/settings/local-agents',
+      title: 'Settings',
+      isDormant: false
+    }
+    const returnHome = vi.fn()
+    const shell = () => (
+      <AppShell
+        minimalMode={{ isHome: false, returnHome }}
+        minimalToolbar={(_, goBack) => (
+          <button type="button" onClick={goBack}>
+            Back
+          </button>
+        )}
+      />
+    )
+    mocks.tabs = [...mocks.tabs, notes, settings]
+    mocks.activeTabId = notes.id
+    const { rerender } = render(shell())
+    mocks.activeTabId = settings.id
+    rerender(shell())
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(mocks.setActiveTab).toHaveBeenCalledWith(notes.id)
+    expect(returnHome).not.toHaveBeenCalled()
+  })
+
+  it('returns to the settings overview when the detail was opened from there', () => {
+    const settings = { id: 'settings', type: 'route' as const, url: '/settings', title: 'Settings', isDormant: false }
+    const returnHome = vi.fn()
+    const shell = () => (
+      <AppShell
+        minimalMode={{ isHome: false, returnHome }}
+        minimalToolbar={(_, goBack) => (
+          <button type="button" onClick={goBack}>
+            Back
+          </button>
+        )}
+      />
+    )
+    mocks.tabs = [...mocks.tabs, settings]
+    mocks.activeTabId = settings.id
+    const { rerender } = render(shell())
+    mocks.tabs = mocks.tabs.map((tab) => (tab.id === settings.id ? { ...tab, url: '/settings/provider' } : tab))
+    rerender(shell())
+    const opened: string[] = []
+    const trackRoute = (event: Event) => {
+      event.preventDefault()
+      opened.push((event as OpenMainRouteEvent).detail.path)
+    }
+    window.addEventListener(OPEN_MAIN_ROUTE_EVENT, trackRoute)
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+      expect(opened).toEqual(['/settings'])
+      expect(returnHome).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener(OPEN_MAIN_ROUTE_EVENT, trackRoute)
+    }
+  })
+
   it('closes the active tab from the tab-close shortcut', () => {
     mocks.platformState.isMac = true
     mocks.tabs = [...mocks.tabs, { id: 'tab2', isDormant: false, title: 'Tab 2', type: 'route', url: '/app/files' }]
@@ -452,6 +550,16 @@ describe('AppShell', () => {
 
     expect(mocks.closeTab).toHaveBeenCalledWith('tab2')
     expect(mocks.ipcRequest).not.toHaveBeenCalledWith('window.close')
+  })
+
+  it('protects the minimal home when it is the only remaining tab', () => {
+    const returnHome = vi.fn()
+    render(<AppShell minimalMode={{ isHome: true, returnHome }} />)
+    mocks.commandHandlers.get('tab.close')?.handler()
+
+    expect(mocks.closeTab).not.toHaveBeenCalled()
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('window.close')
+    expect(returnHome).not.toHaveBeenCalled()
   })
 
   it('closes the main window from the shortcut when the last tab is open on macOS', () => {
