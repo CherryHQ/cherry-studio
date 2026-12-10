@@ -905,8 +905,8 @@
     }
   ],
   "providers": {
-    "version": "62fc3b9b203e6d18",
-    "count": 69,
+    "version": "88b5fce332e96d18",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -1159,6 +1159,10 @@
       {
         "id": "gateway",
         "name": "Vercel AI Gateway"
+      },
+      {
+        "id": "proxystacks",
+        "name": "ProxyStacks Relay"
       },
       {
         "id": "cerebras",
