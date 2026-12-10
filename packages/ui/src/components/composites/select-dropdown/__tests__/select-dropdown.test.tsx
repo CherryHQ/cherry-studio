@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { SelectDropdown } from '../index'
@@ -142,6 +143,35 @@ describe('SelectDropdown', () => {
       await waitFor(() => expect(screen.getByRole('option', { name: 'Alpha' })).toHaveFocus())
       await user.keyboard('{ArrowDown}')
       expect(screen.getByRole('option', { name: 'Beta' })).toHaveFocus()
+    })
+
+    it('names the listbox and removes the focused option with Delete', async () => {
+      const user = userEvent.setup()
+      const onRemove = vi.fn()
+      render(<SelectDropdown {...defaultProps} onRemove={onRemove} removeLabel="Remove" listboxLabel="Pick one" />)
+      screen.getByRole('button').focus()
+      await user.keyboard('{ArrowDown}')
+      expect(await screen.findByRole('listbox', { name: 'Pick one' })).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('option', { name: 'Alpha' })).toHaveFocus())
+      await user.keyboard('{ArrowDown}{Delete}')
+      expect(onRemove).toHaveBeenCalledWith('2')
+      for (const btn of screen.getAllByRole('button', { name: 'Remove' })) expect(btn).toHaveAttribute('tabindex', '-1')
+    })
+
+    it('focuses the first option when the rows mount after the popup (virtualized lists)', async () => {
+      const user = userEvent.setup()
+      const Late = () => {
+        const [ready, setReady] = useState(false)
+        useEffect(() => {
+          const t = setTimeout(() => setReady(true), 20)
+          return () => clearTimeout(t)
+        }, [])
+        return <SelectDropdown {...defaultProps} items={ready ? items : []} emptyText={undefined} />
+      }
+      render(<Late />)
+      screen.getByRole('button').focus()
+      await user.keyboard('{ArrowDown}')
+      await waitFor(() => expect(screen.getByRole('option', { name: 'Alpha' })).toHaveFocus())
     })
   })
 })
