@@ -1,0 +1,18 @@
+{
+  "sha": "c1312d5d1d2b7e9e967bfd50db946f3a5d53021c",
+  "os": "macOS 27.2.1",
+  "language": "en-US",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "clip": {
+    "x": 423,
+    "y": 664,
+    "width": 753,
+    "height": 96
+  },
+  "reply": "It sends the current draft to the active session.",
+  "suggestion": "Run the composer tests",
+  "label": "Press Tab to accept"
+}
