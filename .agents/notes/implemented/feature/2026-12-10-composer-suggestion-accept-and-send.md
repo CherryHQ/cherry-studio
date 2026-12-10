@@ -16,6 +16,8 @@ The product direction was decided in #27109: add an accept-and-send shortcut and
 
 The branch yields to whichever send, newline or steer shortcut currently owns the combination, so a user who rebound their send key to `CommandOrControl+Enter` keeps that behaviour and an empty composer still does not send a suggestion. It reuses the guards already in the suggestion block (IME composition, read-only surface, empty document, closed quick panel) and the surface's existing blocked-send feedback, and it sends through `onSendDraft({ text, tokens: [] })` rather than writing the editor and calling `submitDraft`.
 
+Active renderer commands bound to the same shortcut take precedence over accept-and-send.
+
 The hint is now one localized sentence (`Press Tab to accept` / `按 Tab 采纳`) rendered as secondary text with no key chip, so it no longer looks interactive. All 18 renderer catalogs carry the sentence; `pnpm i18n:sync` does not retranslate existing values, so each locale was edited rather than synced.
 
 ## Alternatives considered

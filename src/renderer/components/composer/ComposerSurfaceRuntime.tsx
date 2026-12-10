@@ -45,6 +45,7 @@ import { QuickPanelView, useQuickPanel } from '@renderer/components/QuickPanel'
 import { useRichTextEditorKernel } from '@renderer/components/RichEditor/useRichTextEditorKernel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { usePreference } from '@renderer/data/hooks/usePreference'
+import { CommandFocusHostContext } from '@renderer/hooks/command'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
@@ -749,6 +750,7 @@ export default function ComposerSurfaceRuntime({
   deferredIntent,
   showAiDisclaimer = false
 }: ComposerSurfaceProps) {
+  const commandHost = use(CommandFocusHostContext)
   const [editorReady, setEditorReady] = useState(!deferQuickPanel)
   const quickPanelReady = !deferQuickPanel || editorReady
   const [preferredSendMessageShortcut] = usePreference('chat.input.send_message_shortcut')
@@ -1932,6 +1934,7 @@ export default function ComposerSurfaceRuntime({
             !(steerShortcut && matchesComposerShortcut(event, steerShortcut))
           ) {
             event.preventDefault()
+            if (commandHost?.hasKeyEventCommand(event)) return true
             event.stopPropagation()
             if (event.repeat) return true
             if (sendBlockedReasonRef.current) {
@@ -2106,7 +2109,7 @@ export default function ComposerSurfaceRuntime({
         }
       }
     }),
-    [scheduleCompositionEndInputNotify, showBlockedSendReason, submitDraft]
+    [commandHost, scheduleCompositionEndInputNotify, showBlockedSendReason, submitDraft]
   )
 
   const memoizedHandlePaste = useCallback(

@@ -3,6 +3,7 @@ import {
   type ComponentType,
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  use,
   useCallback,
   useEffect,
   useRef,
@@ -16,6 +17,7 @@ import { loggerService } from '@logger'
 import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
+import { CommandFocusHostContext } from '@renderer/hooks/command'
 import { useTabInputFocus } from '@renderer/hooks/tab'
 import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { toast } from '@renderer/services/toast'
@@ -70,6 +72,7 @@ function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
 }
 
 function DeferredComposerSurface(props: ComposerSurfaceProps) {
+  const commandHost = use(CommandFocusHostContext)
   const { t } = useTranslation()
   const edition = useAppEdition()
   const showAiDisclaimer = props.showAiDisclaimer && edition === 'cn'
@@ -459,6 +462,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
                   !(props.steerShortcut && matchesComposerShortcut(event, props.steerShortcut))
                 ) {
                   event.preventDefault()
+                  if (commandHost?.hasKeyEventCommand(event.nativeEvent)) return
                   event.stopPropagation()
                   if (event.repeat) return
                   if (sendBlockedReasonRef.current) {

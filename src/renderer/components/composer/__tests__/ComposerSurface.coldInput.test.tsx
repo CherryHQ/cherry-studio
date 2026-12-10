@@ -6,6 +6,9 @@ import { useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
+import { CommandProvider } from '@renderer/components/command/CommandProvider'
+import { useCommandHandler } from '@renderer/hooks/command'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
@@ -263,6 +266,54 @@ it.each([
   expect(screen.getByRole('textbox', { name: 'Painting prompt' })).toHaveFocus()
 })
 
+async function expectRendererCommandPrecedence(surface: 'cold textarea' | 'mounted Tiptap') {
+  const onNewConversation = vi.fn()
+  const send = vi.fn()
+  MockUsePreferenceUtils.setPreferenceValue('shortcut.topic.create', {
+    binding: ['CommandOrControl', 'Enter'],
+    enabled: true
+  })
+
+  function RegisteredCommand({ enabled }: { enabled: boolean }) {
+    useCommandHandler('topic.create', onNewConversation, { enabled })
+    return null
+  }
+
+  const tree = (enabled: boolean) => (
+    <CommandContextKeyProvider>
+      <CommandProvider>
+        <RegisteredCommand enabled={enabled} />
+        <Harness suggestion={literalSuggestion} onSend={send} />
+      </CommandProvider>
+    </CommandContextKeyProvider>
+  )
+  const { container, rerender } = render(tree(true))
+  const fallback = screen.getByRole('textbox', { name: 'Painting prompt' })
+  await userEvent.setup().click(fallback)
+  let input = fallback
+  if (surface === 'mounted Tiptap') {
+    runtime.resolve()
+    await act(() => vi.dynamicImportSettled())
+    await waitFor(() => expect(fallback).not.toBeInTheDocument())
+    input = container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')!
+  }
+  expect(input).toHaveFocus()
+  const pressShortcut = () => fireEvent.keyDown(input, { ...commandReturn, bubbles: true, cancelable: true })
+  pressShortcut()
+  expect(send).not.toHaveBeenCalled()
+  expect(onNewConversation).toHaveBeenCalledOnce()
+  expect(screen.getByLabelText('Stored draft')).toBeEmptyDOMElement()
+  expect(screen.getByText(literalSuggestion)).toBeVisible()
+
+  rerender(tree(false))
+  pressShortcut()
+  expect(onNewConversation).toHaveBeenCalledOnce()
+  expect(send).toHaveBeenCalledExactlyOnceWith({ text: literalSuggestion, tokens: [] })
+}
+
+it('gives a bound renderer command precedence over accept-and-send in the cold textarea', () =>
+  expectRendererCommandPrecedence('cold textarea'))
+
 it('focuses the real editor before the next frame and retains its first typed character', async () => {
   const user = userEvent.setup()
   const { container } = render(<Harness />)
@@ -284,6 +335,9 @@ it('focuses the real editor before the next frame and retains its first typed ch
     expect(screen.getByLabelText('Stored draft').textContent).toBe('K')
   })
 })
+
+it('gives a bound renderer command precedence over accept-and-send in the mounted Tiptap editor', () =>
+  expectRendererCommandPrecedence('mounted Tiptap'))
 
 it('retains the same first typed character in an already focused real editor', async () => {
   const user = userEvent.setup()
