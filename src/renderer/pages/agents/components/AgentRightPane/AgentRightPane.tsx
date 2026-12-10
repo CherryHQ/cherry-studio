@@ -635,6 +635,7 @@ function AgentSessionPluginBridge({
 }) {
   const panelActions = useRightPanelActions()
   const rightPaneActions = useAgentRightPaneActions()
+  const { dismissPopup } = useAgentSessionDetails()
   const onSendPromptRef = useRef(onSendAgentPrompt)
   useLayoutEffect(() => {
     onSendPromptRef.current = onSendAgentPrompt
@@ -646,14 +647,16 @@ function AgentSessionPluginBridge({
         if (!panelActions.tryOpen(panelId, { userInitiated: true })) {
           panelActions.requestOpen(panelId, { userInitiated: true })
         }
+        dismissPopup()
       },
       openFileInEditor: (filePath: string, line?: number) => {
         rightPaneActions.openArtifactFile(filePath, line !== undefined ? { line } : undefined)
+        dismissPopup()
       },
       sendAgentPrompt: async (prompt: string, opts?: { readonly sessionId?: string }) =>
         (await onSendPromptRef.current?.(prompt, opts)) ?? false
     }),
-    [panelActions, rightPaneActions]
+    [dismissPopup, panelActions, rightPaneActions]
   )
 
   return (
@@ -1157,9 +1160,12 @@ function AgentRightPaneStateProvider({
                 setFileTreeExpandedIds={setFileTreeExpandedIds}
                 setFileTreeSearchKeyword={setFileTreeSearchKeyword}
                 workspaceCurrent={fileWorkspace.key === workspaceKey}>
-                <AgentSessionPluginBridge scope={pluginSessionScope} onSendAgentPrompt={onSendAgentPrompt}>
-                  <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
-                </AgentSessionPluginBridge>
+                <AgentDetailsScope
+                  present={present}
+                  pluginScope={pluginSessionScope}
+                  onSendAgentPrompt={onSendAgentPrompt}>
+                  {children}
+                </AgentDetailsScope>
               </AgentRightPaneActionsProvider>
             </RightPanelProvider>
             <ConfirmDialog
@@ -1767,7 +1773,17 @@ const DesktopControlsContext = createContext<{
   stopApp: DesktopControls['stopApp']
 } | null>(null)
 
-function AgentDetailsScope({ children, present }: { children: ReactNode; present: boolean }) {
+function AgentDetailsScope({
+  children,
+  present,
+  pluginScope,
+  onSendAgentPrompt
+}: {
+  children: ReactNode
+  present: boolean
+  pluginScope: AgentSessionScope | null
+  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean | void>
+}) {
   const meta = useAgentRightPaneMeta()
   const panel = useRightPanelState()
   const desktopControls = useAgentDesktopControls()
@@ -1796,13 +1812,15 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
       <AgentSessionDetailsProvider
         sessionId={meta.sessionId}
         available={present && meta.conversationState === 'ready' && !!meta.sessionId && !panel.presentationMaximized}>
-        <AgentRunTaskStopsProvider>
-          <ProfileDetailsExclusivity />
-          {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
-            <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
-          )}
-          {children}
-        </AgentRunTaskStopsProvider>
+        <AgentSessionPluginBridge scope={pluginScope} onSendAgentPrompt={onSendAgentPrompt}>
+          <AgentRunTaskStopsProvider>
+            <ProfileDetailsExclusivity />
+            {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
+              <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
+            )}
+            {children}
+          </AgentRunTaskStopsProvider>
+        </AgentSessionPluginBridge>
       </AgentSessionDetailsProvider>
     </DesktopControlsContext>
   )

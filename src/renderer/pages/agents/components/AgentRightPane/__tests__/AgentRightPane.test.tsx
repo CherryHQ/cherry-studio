@@ -13,6 +13,7 @@ import type {
 import { cloneElement, isValidElement, useEffect, useState, useSyncExternalStore } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import {
   HoverCard as RealHoverCard,
@@ -832,6 +833,45 @@ describe('AgentRightPane', () => {
       else expect(context).not.toBeInTheDocument()
     }
   )
+
+  it('dismisses the overview popover when a plugin action opens a right panel or file', async () => {
+    const user = userEvent.setup()
+    resolveArtifactPaneFileSelectionMock.mockReturnValue({ workspacePath: '/workspace', filePath: 'source.ts' })
+
+    function PluginPanelTriggers() {
+      const { openRightPanel, openFileInEditor } = useAgentSessionActions()
+      return (
+        <>
+          <button type="button" onClick={() => openRightPanel('files')}>
+            plugin open panel
+          </button>
+          <button type="button" onClick={() => openFileInEditor('source.ts', 12)}>
+            plugin open file
+          </button>
+        </>
+      )
+    }
+
+    render(
+      <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
+        <AgentRightPane.Shortcuts />
+        <PluginPanelTriggers />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    const detailsToggle = () => screen.getByRole('button', { name: 'agent.right_pane.tabs.details' })
+
+    await user.click(detailsToggle())
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
+    await user.click(screen.getByRole('button', { name: 'plugin open panel' }))
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(detailsToggle())
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
+    await user.click(screen.getByRole('button', { name: 'plugin open file' }))
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+  })
 
   it('navigates repeatedly within one file and clears locations for a plain open', async () => {
     resolveArtifactPaneFileSelectionMock.mockImplementation((workspacePath: string, filePath: string) => ({

@@ -445,6 +445,61 @@ describe('createGhCliGitHubAdapter', () => {
     })
   })
 
+  it('re-probes auth status immediately when ghExecutablePath changes', async () => {
+    const { provider } = createMockVcs()
+    let ghExecutablePath = ''
+    let binaryPath: string | null = '/opt/homebrew/bin/gh'
+    const runner: GhCliRunner = {
+      findGh: vi.fn(async () => binaryPath),
+      runGh: vi.fn(async (args) => {
+        if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n', stderr: '' }
+        if (args[0] === 'auth') return { stdout: 'Logged in to github.com account 1lck\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+    }
+
+    const adapter = createGhCliGitHubAdapter(runner, {
+      getVcsProvider: () => provider,
+      getSettings: async () => ({
+        ghExecutablePath,
+        githubHost: 'github.com',
+        prDefaultDraft: false,
+        prDefaultMergeMethod: 'squash',
+        agentInjectContext: true
+      })
+    })
+
+    expect(await adapter.getAuthStatus()).toMatchObject({ installed: true, authenticated: true })
+
+    ghExecutablePath = '/nonexistent/gh-bin'
+    binaryPath = null
+    expect(await adapter.getAuthStatus()).toMatchObject({ installed: false, authenticated: false })
+  })
+
+  it('bypasses auth cache when getAuthStatus is called with force=true', async () => {
+    const { provider } = createMockVcs()
+    let loggedIn = false
+    const { runner } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n' }
+      if (args[0] === 'auth') {
+        if (!loggedIn) return new CliCommandError('gh', args, 1, '', 'not logged in')
+        return { stdout: 'Logged in to github.com account 1lck\n' }
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    expect(await adapter.getAuthStatus()).toMatchObject({ installed: true, authenticated: false })
+
+    loggedIn = true
+    expect(await adapter.getAuthStatus()).toMatchObject({ installed: true, authenticated: false })
+    expect(await adapter.getAuthStatus(undefined, true)).toMatchObject({
+      installed: true,
+      authenticated: true,
+      username: '1lck'
+    })
+  })
+
   it('returns early in getWorkspaceStatus without running gh for non-GitHub repositories', async () => {
     const { provider } = createMockVcs()
     provider.detectRepository = vi.fn(async () => ({

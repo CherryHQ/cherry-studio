@@ -408,7 +408,7 @@ export type StackedActionOutput = z.infer<typeof StackedActionOutputSchema>
 
 export const githubRpcContract = {
   auth: {
-    status: oc.input(z.object({})).output(GhAuthStatusSchema)
+    status: oc.input(z.object({ force: z.boolean().optional() })).output(GhAuthStatusSchema)
   },
   workspace: {
     status: oc

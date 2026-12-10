@@ -213,7 +213,7 @@ function PluginSchemaFieldRow({ pluginId, field, value, disabled = false, onChan
           />
         )}
         {field.type === 'string' && field.inputKind === 'directory' && (
-          <InputGroup className="h-8 w-64 @xl/settings:w-72">
+          <InputGroup className="h-8 w-64 bg-transparent @xl/settings:w-72 dark:bg-input/30">
             <InputGroupInput
               className="font-mono text-xs"
               placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}

@@ -98,7 +98,7 @@ export interface AccountIssuesQuery {
 }
 
 export interface GitHubAdapter {
-  getAuthStatus(signal?: AbortSignal): Promise<GhAuthStatus>
+  getAuthStatus(signal?: AbortSignal, force?: boolean): Promise<GhAuthStatus>
   getWorkspaceStatus(workspacePath: string, signal?: AbortSignal): Promise<WorkspaceGitHubStatus>
   getPullRequestDetail(workspacePath: string, number?: number, signal?: AbortSignal): Promise<PullRequestDetail | null>
   listAccountIssues(input: AccountIssuesQuery, signal?: AbortSignal): Promise<AccountIssueList>
@@ -1906,15 +1906,20 @@ export function createGhCliGitHubAdapter(
     }
   }
 
-  function cachedReadAuthStatus(host: string, signal?: AbortSignal): Promise<GhAuthStatus> {
+  function cachedReadAuthStatus(
+    host: string,
+    ghExecutablePath: string,
+    signal?: AbortSignal,
+    force?: boolean
+  ): Promise<GhAuthStatus> {
     if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
-    const key = normalizeGitHubHost(host) || host
+    const key = `${normalizeGitHubHost(host) || host}\0${ghExecutablePath.trim()}`
     const existing = authCache.get(key)
     const now = Date.now()
-    if (existing?.value && now < existing.expiresAt) {
+    if (!force && existing?.value && now < existing.expiresAt) {
       return Promise.resolve(existing.value)
     }
-    if (existing?.inFlight) {
+    if (!force && existing?.inFlight) {
       return withAbortSignal(existing.inFlight, signal)
     }
     const pending = readAuthStatus(host)
@@ -1937,6 +1942,7 @@ export function createGhCliGitHubAdapter(
   async function computeWorkspaceStatus(
     workspacePath: string,
     configuredHost: string,
+    ghExecutablePath: string,
     signal?: AbortSignal
   ): Promise<WorkspaceGitHubStatus> {
     const repo = await detectRepoContext(workspacePath, configuredHost, signal)
@@ -1979,7 +1985,7 @@ export function createGhCliGitHubAdapter(
     }
 
     const host = repo.remote.host
-    const auth = await cachedReadAuthStatus(host, signal)
+    const auth = await cachedReadAuthStatus(host, ghExecutablePath, signal)
 
     let pr: PullRequestSummary | null = null
     if (auth.installed && auth.authenticated && repo.branch) {
@@ -2060,15 +2066,15 @@ export function createGhCliGitHubAdapter(
   }
 
   return {
-    async getAuthStatus(signal) {
+    async getAuthStatus(signal, force) {
       const settings = await getSettings()
-      return cachedReadAuthStatus(settings.githubHost, signal)
+      return cachedReadAuthStatus(settings.githubHost, settings.ghExecutablePath, signal, force)
     },
 
     async getWorkspaceStatus(workspacePath, signal) {
       if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
       const settings = await getSettings()
-      const key = `${workspacePath}\0${settings.githubHost}`
+      const key = `${workspacePath}\0${settings.githubHost}\0${settings.ghExecutablePath.trim()}`
       const existing = workspaceStatusCache.get(key)
       if (existing?.value && Date.now() < existing.expiresAt) {
         return existing.value
@@ -2076,7 +2082,7 @@ export function createGhCliGitHubAdapter(
       if (existing?.inFlight) {
         return withAbortSignal(existing.inFlight, signal)
       }
-      const pending = computeWorkspaceStatus(workspacePath, settings.githubHost)
+      const pending = computeWorkspaceStatus(workspacePath, settings.githubHost, settings.ghExecutablePath)
         .then((status) => {
           if (workspaceStatusCache.get(key)?.inFlight === pending) {
             workspaceStatusCache.set(key, {
