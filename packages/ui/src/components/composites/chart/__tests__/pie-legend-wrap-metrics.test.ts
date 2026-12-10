@@ -8,10 +8,11 @@ import { formatLegendName, wrapLegendLines } from '../charts/build-pie-chart'
 // The legend sets no textStyle font, so ECharts wraps and renders its text
 // with zrender's DEFAULT_FONT '12px sans-serif'; the canvas resolves
 // 'sans-serif' to the platform family (Arial/Microsoft YaHei on Windows).
-// The formatter measures through zrender's own measureText with that same
-// resolved font, so the simulation and the renderer share one set of metrics
-// on every OS. This pins the contract under wider Windows-style metric
-// tables: with measureText stubbed to YaHei-like or extra-wide widths, the
+// The formatter measures through zrender's own measureCharWidth with that
+// same resolved font and the same per-font cache ECharts' wrapText uses, so
+// the simulation and the renderer share one entry point and one set of
+// metrics on every OS. This pins the contract under wider Windows-style
+// metric tables: with measureText stubbed to YaHei-like or extra-wide widths, the
 // wrap simulation must still match zrender's real wrapText line-for-line and
 // the formatter must still cap every name at two lines. Each metric gets its
 // own font string because zrender caches char widths per font.
@@ -58,12 +59,10 @@ describe.each([
     platformApi.measureText = (text: string) => {
       let width = 0
       for (const ch of text) width += charWidth(ch)
-      return { width } as ReturnType<typeof platformApi.measureText>
+      return { width }
     }
     for (const [, name] of cases) {
-      const rendered = parsePlainText(name, { font, width: 240, overflow: 'break' } as never) as {
-        lines: string[]
-      }
+      const rendered = parsePlainText(name, { font, width: 240, overflow: 'break' }, undefined, undefined)
       expect(wrapLegendLines(name, font)).toEqual(rendered.lines)
       expect(wrapLegendLines(formatLegendName(name, font), font).length).toBeLessThanOrEqual(LEGEND_MAX_LINES)
     }

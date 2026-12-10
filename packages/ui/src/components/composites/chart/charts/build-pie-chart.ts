@@ -2,7 +2,7 @@ import { PieChart as EchartsPieChart } from 'echarts/charts'
 import { LegendComponent, TimelineComponent, type TimelineComponentOption, TooltipComponent } from 'echarts/components'
 import type { EChartsCoreOption } from 'echarts/core'
 import { use as registerEchartsModules } from 'echarts/core'
-import { measureText } from 'zrender/lib/contain/text.js'
+import { ensureFontMeasureInfo, measureCharWidth } from 'zrender/lib/contain/text.js'
 
 import type { PieChartDatum, PieChartProps } from '../types'
 import type { ChartTheme } from '../use-chart-theme'
@@ -27,23 +27,14 @@ const LEGEND_FONT = `${LEGEND_FONT_SIZE}px sans-serif`
 const LEGEND_LINE_WIDTH = 240
 const LEGEND_MAX_LINES = 2
 
-// Widths come from zrender's own measureText, the same call ECharts' text
-// wrapping makes, so the cap and the legend always measure with the same
-// font metrics on every platform (canvas in the app, zrender's glyph-table
-// fallback in unit tests). Per zrender's wrapText, characters are measured
-// individually: ASCII at their own width and every wider-script glyph at one
-// shared wide-char width.
-const wideCharWidths = new Map<string, number>()
-
+// Widths come from zrender's own measureCharWidth with the per-font
+// FontMeasureInfo cache, the exact call and cache ECharts' wrapText makes, so
+// the cap and the legend always measure with the same entry point and the
+// same metrics on every platform (canvas in the app, zrender's glyph-table
+// fallback in unit tests). Characters are measured individually: ASCII at
+// their own width and every wider-script glyph at one shared wide-char width.
 function legendCharWidth(ch: string, font: string): number {
-  const code = ch.charCodeAt(0)
-  if (code <= 127) return measureText(ch, font).width
-  let wide = wideCharWidths.get(font)
-  if (wide === undefined) {
-    wide = measureText('\u56fd', font).width
-    wideCharWidths.set(font, wide)
-  }
-  return wide
+  return measureCharWidth(ensureFontMeasureInfo(font), ch.charCodeAt(0))
 }
 
 // zrender breaks words after these alphabetic characters; characters outside

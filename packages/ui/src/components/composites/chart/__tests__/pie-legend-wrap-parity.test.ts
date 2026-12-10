@@ -24,9 +24,12 @@ const cases: Array<[string, string]> = [
 describe('wrapLegendLines matches zrender wrapText (overflow: break)', () => {
   for (const [label, name] of cases) {
     it(`wraps ${label} identically`, () => {
-      const rendered = parsePlainText(name, { font: '12px sans-serif', width: 240, overflow: 'break' } as never) as {
-        lines: string[]
-      }
+      const rendered = parsePlainText(
+        name,
+        { font: '12px sans-serif', width: 240, overflow: 'break' },
+        undefined,
+        undefined
+      )
       expect(wrapLegendLines(name)).toEqual(rendered.lines)
     })
   }
