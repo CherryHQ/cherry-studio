@@ -1,5 +1,7 @@
+import { setupTestDatabase } from '@test-helpers/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as AgentChannelServiceModule from '@data/services/AgentChannelService'
 import { ErrorCode } from '@shared/data/api/errors'
 
 const { listChannelsMock, getChannelMock, getTaskMock, getTaskLogsMock } = vi.hoisted(() => ({
@@ -15,6 +17,8 @@ vi.mock('@data/services/AgentChannelService', () => ({
     getChannel: getChannelMock
   }
 }))
+
+vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: vi.fn() }))
 
 vi.mock('@data/services/AgentTaskService', () => ({
   agentTaskService: {
@@ -124,6 +128,30 @@ describe('agentChannelHandlers', () => {
         code: ErrorCode.NOT_FOUND
       })
     })
+  })
+})
+
+describe('Matrix DataApi projection', () => {
+  setupTestDatabase()
+
+  it('returns only public Matrix configuration from SQLite in both read routes', async () => {
+    const { agentChannelService } = await vi.importActual<typeof AgentChannelServiceModule>(
+      '@data/services/AgentChannelService'
+    )
+    const config = { homeserver_url: 'https://matrix.example', user_id: '@cherry:example', room_id: '!room:example' }
+    const channel = agentChannelService.createChannel({
+      name: 'Matrix',
+      type: 'matrix',
+      config,
+      workspace: { type: 'system' },
+      isActive: true
+    })
+    getChannelMock.mockImplementationOnce((id: string) => agentChannelService.getChannel(id))
+    listChannelsMock.mockImplementationOnce((query) => agentChannelService.listChannels(query))
+    const found = await agentChannelHandlers['/agent-channels/:channelId'].GET({ params: { channelId: channel.id } })
+    const rows = await agentChannelHandlers['/agent-channels'].GET({ query: { type: 'matrix' } })
+    expect(found).toHaveProperty('config', config)
+    expect(rows).toEqual([found])
   })
 })
 

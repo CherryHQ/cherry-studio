@@ -1,6 +1,7 @@
 import dingtalkIcon from '@renderer/assets/images/channel/dingtalk.ico'
 import discordIcon from '@renderer/assets/images/channel/discord.svg'
 import feishuIcon from '@renderer/assets/images/channel/feishu.jpeg'
+import matrixIcon from '@renderer/assets/images/channel/matrix.svg'
 import qqIcon from '@renderer/assets/images/channel/qq.svg'
 import slackIcon from '@renderer/assets/images/channel/slack.svg'
 import telegramIcon from '@renderer/assets/images/channel/telegram.png'
@@ -19,7 +20,8 @@ const CHANNEL_TYPE_ICONS: Record<string, string> = {
   wecom: wecomIcon,
   dingtalk: dingtalkIcon,
   discord: discordIcon,
-  slack: slackIcon
+  slack: slackIcon,
+  matrix: matrixIcon
 }
 
 export const getChannelTypeIcon = (channelType: string | undefined): string | undefined => {

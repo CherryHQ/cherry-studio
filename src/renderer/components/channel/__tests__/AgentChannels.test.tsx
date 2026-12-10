@@ -95,7 +95,8 @@ describe('AgentChannels', () => {
     renderPage('profile')
 
     const available = within(screen.getByRole('region', { name: '可接入平台' }))
-    expect(available.getAllByRole('button')).toHaveLength(6)
+    expect(available.getAllByRole('button')).toHaveLength(7)
+    expect(available.getByRole('button', { name: '接入 Matrix' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '管理 Team bot' })).toBeInTheDocument()
     expect(screen.queryByText('Other agent bot')).not.toBeInTheDocument()
     await user.click(available.getByRole('button', { name: '接入 Slack' }))

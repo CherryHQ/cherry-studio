@@ -5,6 +5,7 @@ import path from 'node:path'
 import type { Client } from '@modelcontextprotocol/client'
 import { McpServer } from '@modelcontextprotocol/server'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { MockMainPreferenceServiceExport } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as ChannelsModule from '@main/ai/channels'
@@ -1860,6 +1861,48 @@ describe('cherry-tools autonomy tools', () => {
     })
 
     describe('update_channel action', () => {
+      const matrixChannel = {
+        id: 'ch_matrix',
+        type: 'matrix',
+        name: 'My Matrix',
+        agentId: 'agent_1',
+        isActive: true,
+        config: { homeserver_url: 'https://matrix.example', user_id: '@bot:example', room_id: '!bound:example' }
+      }
+
+      it('rejects a Matrix room config update with localized settings guidance before writing', async () => {
+        mockGetChannel.mockReturnValue(matrixChannel)
+        MockMainPreferenceServiceExport.preferenceService.get.mockReturnValueOnce('tr-TR')
+
+        const result = await callTool(
+          createServer('agent_1'),
+          { action: 'update_channel', channel_id: matrixChannel.id, config: { room_id: '!other:example' } },
+          'config'
+        )
+
+        expect(mockUpdateChannel).not.toHaveBeenCalled()
+        expect(result.isError).toBe(true)
+        expect(result.content[0].text).toContain(
+          'Matrix kanalının bağlantı ve oda ayarları Cherry Studio ayarlarından yapılandırılmalıdır.'
+        )
+      })
+
+      it.each([
+        { field: 'name', args: { name: 'Renamed Matrix' }, updates: { name: 'Renamed Matrix' } },
+        { field: 'enabled', args: { enabled: false }, updates: { isActive: false } }
+      ])('updates only $field on an existing Matrix channel', async ({ args, updates }) => {
+        mockGetChannel.mockReturnValue(matrixChannel)
+
+        const result = await callTool(
+          createServer('agent_1'),
+          { action: 'update_channel', channel_id: matrixChannel.id, ...args },
+          'config'
+        )
+
+        expect(result.isError).toBeUndefined()
+        expect(mockUpdateChannel).toHaveBeenCalledExactlyOnceWith(matrixChannel.id, updates)
+      })
+
       it('should update an existing channel and sync', async () => {
         mockGetChannel.mockReturnValue(telegramChannel)
 

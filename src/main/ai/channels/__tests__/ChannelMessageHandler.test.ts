@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -23,6 +24,8 @@ import type { CherryUIMessage } from '@shared/data/types/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
+import { createMatrixAdapter } from '../adapters/matrix/MatrixAdapter'
+import { matrixCredentialStore } from '../adapters/matrix/MatrixCredentialStore'
 import type { ChannelMessageEvent } from '../ChannelAdapter'
 import { channelMessageHandler } from '../ChannelMessageHandler'
 import { sanitizeChannelOutput } from '../security/OutputSanitizer'
@@ -920,6 +923,69 @@ describe('ChannelMessageHandler', () => {
     await vi.advanceTimersByTimeAsync(1)
     await turn
     expect(mockStartAgentSessionRun).toHaveBeenCalledTimes(1)
+  })
+
+  it('runs two Matrix events in one sync in order in one debounced Agent turn', async () => {
+    const homeserverUrl = 'https://matrix.example'
+    const roomId = '!room:example'
+    const userId = '@cherry:example'
+    const adapter = createMatrixAdapter({
+      channelId: 'channel-1',
+      agentId: 'agent-1',
+      channelType: 'matrix',
+      channelConfig: { homeserver_url: homeserverUrl, user_id: userId, room_id: roomId }
+    })
+    const load = vi.spyOn(matrixCredentialStore, 'load').mockResolvedValue({
+      homeserverUrl,
+      userId,
+      accessToken: 'fixture-token',
+      ownedSession: false
+    })
+    const pendingTurns: Promise<void>[] = []
+    const eventsReceived = Promise.withResolvers<void>()
+    adapter.on('message', (event) => {
+      pendingTurns.push(channelMessageHandler.handleIncoming(adapter, event))
+      if (pendingTurns.length === 2) eventsReceived.resolve()
+    })
+    const events = ['first', 'second'].map((body, index) => ({
+      type: 'm.room.message',
+      event_id: `$e${index + 1}`,
+      sender: '@human:example',
+      content: { msgtype: 'm.text', body }
+    }))
+    const fetch = vi.mocked(net.fetch)
+    const unencrypted = () => Response.json({ errcode: 'M_NOT_FOUND' }, { status: 404 })
+    fetch
+      .mockResolvedValueOnce(Response.json({ next_batch: 'initial', rooms: { join: { [roomId]: {} } } }))
+      .mockResolvedValueOnce(
+        Response.json({ next_batch: 'next', rooms: { join: { [roomId]: { timeline: { events } } } } })
+      )
+      .mockImplementationOnce(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+          })
+      )
+      .mockResolvedValueOnce(unencrypted())
+      .mockResolvedValueOnce(Response.json({ event_id: '$reply' }))
+    simulateStream([{ type: 'text-delta', delta: 'reply' }])
+    try {
+      await adapter.connect()
+      await eventsReceived.promise
+      await vi.advanceTimersByTimeAsync(999)
+      expect(mockStartAgentSessionRun).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await Promise.all(pendingTurns)
+      expect(mockStartAgentSessionRun).toHaveBeenCalledTimes(1)
+      expect(mockStartAgentSessionRun.mock.calls[0][0].userParts[0].text).toBe('first\nsecond')
+      expect(fetch.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1)
+    } finally {
+      await adapter.disconnect()
+      await vi.runOnlyPendingTimersAsync()
+      await Promise.allSettled(pendingTurns)
+      fetch.mockReset()
+      load.mockRestore()
+    }
   })
 
   it('dispatches a merged batch one second after the latest rapid message', async () => {

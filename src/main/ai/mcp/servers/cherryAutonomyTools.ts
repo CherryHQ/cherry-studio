@@ -48,6 +48,7 @@ import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { readConversation, type ReadConversationInput } from '@main/ai/messages/readConversation'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { t } from '@main/i18n'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
 import {
@@ -1116,6 +1117,9 @@ function configUpdateChannel(ctx: AutonomyToolsContext, args: ConfigInput): Call
   if (args.name !== undefined) updates.name = args.name
   if (args.enabled !== undefined) updates.isActive = args.enabled
   if (args.config !== undefined) {
+    if (existing.type === 'matrix') {
+      throw new Error(t('common.matrix_error_config_requires_settings'))
+    }
     updates.config = { ...existing.config, ...args.config }
   }
 
