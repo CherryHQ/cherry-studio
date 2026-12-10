@@ -440,4 +440,22 @@ describe('createGitVcsProvider', () => {
     expect(stagedDiff.patch).toContain('+staged-line')
     expect(stagedDiff.patch).not.toContain('+newer-working-line')
   })
+
+  it('inspects the resolved git executable and reports missing executables cleanly', async () => {
+    const installedStatus = await git.getEnvironmentStatus()
+    expect(installedStatus.installed).toBe(true)
+    expect(installedStatus.binaryPath).toBe(gitPath)
+    expect(installedStatus.version).toMatch(/^\d+\.\d+/)
+
+    const missingGit = createGit({
+      shellEnv: async () => env,
+      findExecutable: async () => null
+    })
+    expect(await missingGit.getEnvironmentStatus()).toEqual({
+      installed: false,
+      reason: 'not_found',
+      binaryPath: null,
+      version: null
+    })
+  })
 })

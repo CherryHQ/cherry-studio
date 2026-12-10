@@ -351,6 +351,8 @@
   "settings.host.placeholder": "github.com",
   "settings.inject_context.description": "ใส่สถานะ Pull Request ปัจจุบัน ความล้มเหลวของ CI และเธรดรีวิวลงในบริบทของเอเจนต์",
   "settings.inject_context.label": "ใส่บริบท PR ให้เอเจนต์",
+  "settings.section.connection": "การเชื่อมต่อ CLI และโฮสต์",
+  "settings.section.workflow": "เวิร์กโฟลว์ Pull Request และ Agent",
   "settings.status.account_label": "บัญชี",
   "settings.status.binary_label": "ไฟล์ปฏิบัติการ",
   "settings.status.connected": "เชื่อมต่อแล้ว",

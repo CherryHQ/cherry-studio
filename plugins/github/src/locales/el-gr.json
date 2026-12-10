@@ -351,6 +351,8 @@
   "settings.host.placeholder": "github.com",
   "settings.inject_context.description": "Συμπερίληψη της κατάστασης του ενεργού pull request, των αποτυχιών CI και των νημάτων αξιολόγησης στο πλαίσιο του Agent.",
   "settings.inject_context.label": "Εισαγωγή πλαισίου PR για τον Agent",
+  "settings.section.connection": "Σύνδεση CLI & κεντρικού υπολογιστή",
+  "settings.section.workflow": "Ροή εργασίας Pull Request & Agent",
   "settings.status.account_label": "Λογαριασμός",
   "settings.status.binary_label": "Εκτελέσιμο",
   "settings.status.connected": "Συνδέθηκε",

@@ -1,29 +1,53 @@
-import { CheckCircle2, RefreshCw, Terminal, XCircle } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { AlertTriangle, Check, CheckCircle2, Copy, ExternalLink, RefreshCw, Terminal, XCircle } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import { Badge, Button } from '@cherrystudio/ui'
+import {
+  type PluginSettingsComponentProps,
+  useHostActions,
+  usePluginRpcClient,
+  usePluginTranslation
+} from '@cherrystudio/plugin-sdk/ui'
+import { Badge, Button, Tooltip } from '@cherrystudio/ui'
 
 import type { GhAuthStatus, GitHubRpcContract } from '../server/rpcContract'
 
-export function GitHubSettingsCard() {
+export function GitHubSettingsCard({ enabled = true, settingsRevision = 0 }: PluginSettingsComponentProps) {
   const { t } = usePluginTranslation()
   const { openExternalUrl } = useHostActions()
   const client = usePluginRpcClient<GitHubRpcContract>()
-  const [loading, setLoading] = useState(true)
-  const [pluginDisabled, setPluginDisabled] = useState(false)
+  const [loading, setLoading] = useState(enabled)
+  const [pluginDisabled, setPluginDisabled] = useState(!enabled)
   const [status, setStatus] = useState<GhAuthStatus | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [copiedCommand, setCopiedCommand] = useState(false)
+  const requestIdRef = useRef(0)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    },
+    []
+  )
 
   const refresh = useCallback(async () => {
+    const requestId = ++requestIdRef.current
+    if (!enabled) {
+      setLoading(false)
+      setPluginDisabled(true)
+      setErrorMessage(null)
+      return
+    }
     setLoading(true)
     setPluginDisabled(false)
     setErrorMessage(null)
     try {
       const next = await client.auth.status({})
+      if (requestId !== requestIdRef.current) return
       setStatus(next)
     } catch (err) {
+      if (requestId !== requestIdRef.current) return
       const code = (err as { code?: string })?.code
       if (code === PluginErrorCode.UNAVAILABLE) {
         setPluginDisabled(true)
@@ -32,79 +56,129 @@ export function GitHubSettingsCard() {
         setErrorMessage(err instanceof Error ? err.message : String(err))
       }
     } finally {
-      setLoading(false)
+      if (requestId === requestIdRef.current) setLoading(false)
     }
-  }, [client])
+  }, [client, enabled])
 
   useEffect(() => {
     void refresh()
-  }, [refresh])
+  }, [refresh, settingsRevision])
+
+  const handleCopyLoginCommand = async () => {
+    try {
+      await navigator.clipboard?.writeText('gh auth login')
+      setCopiedCommand(true)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedCommand(false)
+        copyTimerRef.current = null
+      }, 1800)
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
+  }
 
   return (
-    <div className="rounded-xl border border-border bg-card p-4">
+    <div
+      style={{ backgroundColor: 'var(--settings-group-background, var(--card))' }}
+      className="rounded-xl border border-border/60 bg-card px-4 py-3.5 dark:border-border/80">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-2.5">
-          <Terminal className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-background-subtle text-foreground">
+            <Terminal className="size-4" />
+          </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium text-foreground">{t('settings.status.title')}</span>
-              {pluginDisabled ? (
-                <Badge variant="outline">{t('settings.status.disabled_badge')}</Badge>
+              {pluginDisabled || !enabled ? (
+                <Badge variant="outline" className="h-5 px-1.5 py-0 text-[11px] font-normal text-muted-foreground">
+                  {t('settings.status.disabled_badge')}
+                </Badge>
               ) : status?.installed && status.authenticated ? (
-                <Badge className="gap-1 border-success-border bg-success-subtle text-success-subtle-foreground">
+                <Badge className="h-5 gap-1 border-success-border bg-success-subtle px-1.5 py-0 text-[11px] font-normal text-success-subtle-foreground">
                   <CheckCircle2 className="size-3" />
                   {t('settings.status.connected')}
                 </Badge>
+              ) : status?.installed ? (
+                <Badge className="h-5 gap-1 border-warning-border bg-warning-subtle px-1.5 py-0 text-[11px] font-normal text-warning-subtle-foreground">
+                  <AlertTriangle className="size-3" />
+                  {t('settings.status.unauthenticated')}
+                </Badge>
               ) : status ? (
-                <Badge className="gap-1 border-error-border bg-error-subtle text-error-subtle-foreground">
+                <Badge className="h-5 gap-1 border-error-border bg-error-subtle px-1.5 py-0 text-[11px] font-normal text-error-subtle-foreground">
                   <XCircle className="size-3" />
-                  {status.installed ? t('settings.status.unauthenticated') : t('settings.status.missing')}
+                  {t('settings.status.missing')}
                 </Badge>
               ) : null}
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">{t('settings.status.subtitle')}</p>
+            <p className="mt-1 text-xs leading-4.5 text-muted-foreground">{t('settings.status.subtitle')}</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => openExternalUrl('https://cli.github.com/')}>
-            {t('setup.open_docs')}
-          </Button>
-          <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Tooltip title={t('setup.open_docs')} asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground hover:text-foreground"
+              aria-label={t('setup.open_docs')}
+              onClick={() => void openExternalUrl('https://cli.github.com/')}>
+              <ExternalLink className="size-3.5" />
+            </Button>
+          </Tooltip>
+          <Button variant="outline" size="sm" disabled={loading || !enabled} onClick={() => void refresh()}>
             <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
             <span>{t('common.recheck')}</span>
           </Button>
         </div>
       </div>
 
-      {pluginDisabled && <p className="mt-3 text-xs text-muted-foreground">{t('settings.status.enable_hint')}</p>}
+      {(pluginDisabled || !enabled) && (
+        <p className="mt-3 text-xs text-muted-foreground">{t('settings.status.enable_hint')}</p>
+      )}
 
-      {!pluginDisabled && status && (
-        <div className="mt-3 space-y-1.5 rounded-lg bg-background-subtle px-3 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-muted-foreground">{t('settings.status.host_label')}</span>
-            <span className="font-mono text-foreground">{status.host}</span>
+      {!pluginDisabled && enabled && status && (
+        <div className="mt-3 space-y-2.5 rounded-lg border border-border-subtle/60 bg-background-subtle/80 px-3.5 py-2.5">
+          <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">
+            <div className="min-w-0">
+              <div className="text-[11px] leading-4 text-muted-foreground">{t('settings.status.account_label')}</div>
+              <div className="mt-0.5 truncate font-mono text-xs text-foreground">
+                {status.username ? `@${status.username}` : '—'}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] leading-4 text-muted-foreground">{t('settings.status.host_label')}</div>
+              <div className="mt-0.5 truncate font-mono text-xs text-foreground">{status.host}</div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] leading-4 text-muted-foreground">{t('settings.status.version_label')}</div>
+              <div className="mt-0.5 truncate font-mono text-xs text-foreground">
+                {status.version ? `v${status.version}` : '—'}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] leading-4 text-muted-foreground">{t('settings.status.binary_label')}</div>
+              <div className="mt-0.5 truncate font-mono text-xs text-foreground" title={status.binaryPath ?? undefined}>
+                {status.binaryPath ?? '—'}
+              </div>
+            </div>
           </div>
-          {status.username && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-muted-foreground">{t('settings.status.account_label')}</span>
-              <span className="font-mono text-foreground">@{status.username}</span>
-            </div>
-          )}
-          {status.binaryPath && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-muted-foreground">{t('settings.status.binary_label')}</span>
-              <span className="truncate font-mono text-foreground">{status.binaryPath}</span>
-            </div>
-          )}
-          {status.version && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-muted-foreground">{t('settings.status.version_label')}</span>
-              <span className="font-mono text-foreground">v{status.version}</span>
-            </div>
-          )}
+
           {!status.authenticated && (
-            <div className="pt-1 text-muted-foreground">
-              {status.installed ? t('setup.login_hint') : t('setup.install_hint')}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2 text-xs text-muted-foreground">
+              <span>{status.installed ? t('setup.login_hint') : t('setup.install_hint')}</span>
+              {status.installed && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLoginCommand()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-card px-2 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:bg-muted/60">
+                  <span>gh auth login</span>
+                  {copiedCommand ? (
+                    <Check className="size-3 text-success" />
+                  ) : (
+                    <Copy className="size-3 text-muted-foreground" />
+                  )}
+                </button>
+              )}
             </div>
           )}
         </div>

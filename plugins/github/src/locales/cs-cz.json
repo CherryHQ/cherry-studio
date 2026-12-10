@@ -351,6 +351,8 @@
   "settings.host.placeholder": "github.com",
   "settings.inject_context.description": "Zahrnout do kontextu Agenta stav aktivního pull requestu, selhání CI a vlákna revizí.",
   "settings.inject_context.label": "Vložit kontext PR pro Agenta",
+  "settings.section.connection": "Připojení CLI a hostitele",
+  "settings.section.workflow": "Workflow Pull Requestů a Agentů",
   "settings.status.account_label": "Účet",
   "settings.status.binary_label": "Spustitelný soubor",
   "settings.status.connected": "Připojeno",

@@ -351,6 +351,8 @@
   "settings.host.placeholder": "github.com",
   "settings.inject_context.description": "Etkin çekme isteği durumunu, CI hatalarını ve inceleme konularını Aracı bağlamına ekle.",
   "settings.inject_context.label": "Aracı için PR bağlamını ekle",
+  "settings.section.connection": "CLI ve Ana Bilgisayar Bağlantısı",
+  "settings.section.workflow": "Pull Request ve Agent İş Akışı",
   "settings.status.account_label": "Hesap",
   "settings.status.binary_label": "İkili dosya",
   "settings.status.connected": "Bağlı",

@@ -300,4 +300,134 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       unregisterEnabled.dispose()
     }
   })
+
+  it('toggles plugin enabled state from PluginSettingsDetail header and syncs registry', async () => {
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.toggle',
+        settings: {
+          titleKey: 'Fixture Toggle',
+          schema: [{ key: 'flag', type: 'boolean', labelKey: 'Flag', defaultValue: true }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string, payload?: unknown) => {
+      if (route === 'plugin.list') {
+        return [
+          {
+            id: 'fixture.toggle',
+            version: '1.2.3',
+            builtin: true,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1
+          }
+        ] satisfies PluginDescriptorSummary[]
+      }
+      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.set_enabled') {
+        const { enabled } = payload as { enabled: boolean }
+        return {
+          id: 'fixture.toggle',
+          version: '1.2.3',
+          builtin: true,
+          installState: enabled ? 'installed-enabled' : 'installed-disabled',
+          runtimeState: enabled ? 'active' : 'disposed',
+          generation: 2
+        } satisfies PluginDescriptorSummary
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId="fixture.toggle" registry={registry} />)
+
+    const switches = await screen.findAllByRole('switch')
+    const headerSwitch = switches[0]
+    await waitFor(() => {
+      expect(headerSwitch).toBeChecked()
+    })
+
+    fireEvent.click(headerSwitch)
+
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.set_enabled', {
+        pluginId: 'fixture.toggle',
+        enabled: false
+      })
+    })
+    expect(registry.isEnabled('fixture.toggle')).toBe(false)
+    expect(headerSwitch).not.toBeChecked()
+  })
+
+  it('renders grouped schema sections, picks directory via native dialog, and resets fields to default', async () => {
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.grouped',
+        settings: {
+          titleKey: 'Fixture Grouped',
+          schema: [
+            {
+              key: 'branchPrefix',
+              type: 'string',
+              sectionKey: 'Section Alpha',
+              inputKind: 'code',
+              labelKey: 'Branch Prefix',
+              defaultValue: 'cherry/'
+            },
+            {
+              key: 'worktreeRoot',
+              type: 'string',
+              sectionKey: 'Section Beta',
+              inputKind: 'directory',
+              labelKey: 'Worktree Root',
+              defaultValue: ''
+            }
+          ]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.list') return []
+      if (route === 'plugin.settings.get') return { branchPrefix: 'custom/' }
+      if (route === 'file.select_folder') return '/Users/dev/worktrees'
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId="fixture.grouped" registry={registry} />)
+
+    expect(await screen.findByText('Section Alpha')).toBeInTheDocument()
+    expect(screen.getByText('Section Beta')).toBeInTheDocument()
+    expect(await screen.findByDisplayValue('custom/')).toBeInTheDocument()
+
+    const chooseDirBtn = screen.getByRole('button', { name: /(choose folder|选择目录)/i })
+    fireEvent.click(chooseDirBtn)
+
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('file.select_folder', {})
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+        pluginId: 'fixture.grouped',
+        key: 'worktreeRoot',
+        value: '/Users/dev/worktrees'
+      })
+    })
+
+    const resetBtn = screen.getAllByRole('button', { name: /(reset to default|恢复默认)/i })[0]
+    fireEvent.click(resetBtn)
+
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+        pluginId: 'fixture.grouped',
+        key: 'branchPrefix',
+        value: 'cherry/'
+      })
+    })
+  })
 })

@@ -56,8 +56,16 @@ export interface SettingsFieldSchema {
   readonly labelKey: string
   readonly descriptionKey?: string
   readonly placeholderKey?: string
+  readonly sectionKey?: string
+  readonly inputKind?: 'text' | 'code' | 'path' | 'directory'
   readonly defaultValue: unknown
   readonly options?: readonly { readonly value: string; readonly labelKey: string }[]
+}
+
+export interface PluginSettingsComponentProps {
+  readonly pluginId: string
+  readonly enabled?: boolean
+  readonly settingsRevision?: number
 }
 
 export interface PluginSettingsContribution {
@@ -66,7 +74,8 @@ export interface PluginSettingsContribution {
   readonly icon?: ComponentType<{ readonly className?: string }>
   readonly searchKeywords?: readonly string[]
   readonly schema?: readonly SettingsFieldSchema[]
-  readonly component?: ComponentType<{ readonly pluginId: string }>
+  readonly component?: ComponentType<PluginSettingsComponentProps>
+  readonly componentPlacement?: 'top' | 'bottom'
 }
 
 export interface UiPluginCommandDef {

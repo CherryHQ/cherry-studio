@@ -5,18 +5,12 @@ import { useTranslation } from 'react-i18next'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import { getPluginI18nNamespace, type UiPluginRegistry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
-import { Badge, Button, Switch } from '@cherrystudio/ui'
-import {
-  SettingDescription,
-  SettingGroup,
-  SettingRow,
-  SettingRowTitle,
-  SettingsContentColumn,
-  SettingsPageHeader
-} from '@renderer/components/SettingsPrimitives'
+import { Badge, Button, EmptyState, Switch } from '@cherrystudio/ui'
+import { SettingGroup, SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
 
 interface PluginsSettingsProps {
   readonly registry?: UiPluginRegistry
@@ -32,7 +26,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
   const refresh = useCallback(async () => {
     try {
       const list = await ipcApi.request('plugin.list')
-      setServerPlugins(list)
+      setServerPlugins(Array.isArray(list) ? list : [])
     } catch {
       setServerPlugins([])
     }
@@ -60,7 +54,9 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
       const hasServerPlugin = serverPlugins.some((item) => item.id === pluginId)
       if (hasServerPlugin) {
         const updated = await ipcApi.request('plugin.set_enabled', { pluginId, enabled: nextEnabled })
-        setServerPlugins((prev) => prev.map((item) => (item.id === pluginId ? updated : item)))
+        if (updated) {
+          setServerPlugins((prev) => prev.map((item) => (item.id === pluginId ? updated : item)))
+        }
       }
       if (nextEnabled) registry.enablePlugin(pluginId)
       else registry.disablePlugin(pluginId)
@@ -77,65 +73,119 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
 
   return (
     <SettingsContentColumn>
-      <SettingsPageHeader title={t('settings.plugins.title')} />
+      <SettingsPageHeader title={t('settings.plugins.title')} description={t('settings.plugins.description')} />
       {allPluginIds.length === 0 ? (
         <SettingGroup>
-          <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
-            <Blocks className="text-muted-foreground size-6" />
-            <div className="text-sm font-medium text-foreground">{t('settings.plugins.emptyTitle')}</div>
-            <div className="text-xs text-muted-foreground">{t('settings.plugins.emptyDescription')}</div>
-          </div>
+          <EmptyState
+            compact
+            icon={Blocks}
+            title={t('settings.plugins.emptyTitle')}
+            description={t('settings.plugins.emptyDescription')}
+            className="py-10"
+          />
         </SettingGroup>
       ) : (
-        <SettingGroup>
-          {allPluginIds.map((pluginId) => {
-            const server = serverPlugins.find((item) => item.id === pluginId)
-            const settingsEntry = registry.getSettingsPage(pluginId)
-            const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
-            const title = settingsEntry
-              ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: pluginId }))
-              : pluginId
-            const description = settingsEntry?.contribution.descriptionKey
-              ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
-              : undefined
-            const enabled = server ? server.installState === 'installed-enabled' : registry.isEnabled(pluginId)
-            const Icon = settingsEntry?.contribution.icon ?? Blocks
-            const hasConfigPage = Boolean(
-              settingsEntry &&
-              ((settingsEntry.contribution.schema?.length ?? 0) > 0 || settingsEntry.contribution.component)
-            )
+        <SettingGroup className="overflow-hidden p-0">
+          <div className="divide-y divide-border-subtle">
+            {allPluginIds.map((pluginId) => {
+              const server = serverPlugins.find((item) => item.id === pluginId)
+              const settingsEntry = registry.getSettingsPage(pluginId)
+              const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
+              const title = settingsEntry
+                ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: pluginId }))
+                : pluginId
+              const description = settingsEntry?.contribution.descriptionKey
+                ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
+                : undefined
+              const enabled = server ? server.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+              const isFaulted = server?.runtimeState === 'faulted'
+              const Icon = settingsEntry?.contribution.icon ?? Blocks
+              const hasConfigPage = Boolean(
+                settingsEntry &&
+                ((settingsEntry.contribution.schema?.length ?? 0) > 0 || settingsEntry.contribution.component)
+              )
+              const openDetail = () => void navigate({ to: '/settings/plugins/$pluginId', params: { pluginId } })
 
-            return (
-              <SettingRow key={pluginId}>
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <Icon className="text-muted-foreground size-4 shrink-0" />
+              const rowSummary = (
+                <>
+                  <div
+                    className={cn(
+                      'flex size-9 shrink-0 items-center justify-center rounded-lg border border-border-subtle transition-colors',
+                      enabled ? 'bg-background-subtle text-foreground' : 'bg-muted/50 text-muted-foreground opacity-55'
+                    )}>
+                    <Icon className="size-5" />
+                  </div>
                   <div className="min-w-0 flex-1">
-                    <SettingRowTitle className="flex items-center gap-2">
-                      <span className="truncate">{title}</span>
-                      {server?.builtin && <Badge variant="secondary">{t('settings.plugins.builtinBadge')}</Badge>}
-                    </SettingRowTitle>
-                    {description && <SettingDescription>{description}</SettingDescription>}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={cn(
+                          'truncate text-sm font-medium',
+                          enabled ? 'text-foreground' : 'text-muted-foreground'
+                        )}>
+                        {title}
+                      </span>
+                      {server?.builtin && (
+                        <Badge
+                          variant="secondary"
+                          className="h-4.5 px-1.5 py-0 text-[11px] font-normal text-muted-foreground">
+                          {t('settings.plugins.builtinBadge')}
+                        </Badge>
+                      )}
+                      {server?.version && (
+                        <span className="font-mono text-[11px] text-foreground-tertiary">v{server.version}</span>
+                      )}
+                      {isFaulted && (
+                        <Badge className="h-4.5 border-error-border bg-error-subtle px-1.5 py-0 text-[11px] font-normal text-error-subtle-foreground">
+                          {t('settings.plugins.faultedBadge')}
+                        </Badge>
+                      )}
+                    </div>
+                    {description && (
+                      <p className="mt-0.5 line-clamp-2 text-xs leading-4.5 text-muted-foreground">{description}</p>
+                    )}
+                    {isFaulted && server?.lastError && (
+                      <p className="mt-1 truncate text-xs text-error">{server.lastError}</p>
+                    )}
+                  </div>
+                </>
+              )
+
+              return (
+                <div
+                  key={pluginId}
+                  className="group flex items-center gap-3.5 px-4 py-3.5 transition-colors hover:bg-muted/40">
+                  {hasConfigPage ? (
+                    <button
+                      type="button"
+                      onClick={openDetail}
+                      className="flex min-w-0 flex-1 items-center gap-3.5 rounded-md text-left outline-none focus-visible:bg-muted/40">
+                      {rowSummary}
+                    </button>
+                  ) : (
+                    <div className="flex min-w-0 flex-1 items-center gap-3.5">{rowSummary}</div>
+                  )}
+                  <div className="flex shrink-0 items-center gap-2.5">
+                    <Switch
+                      checked={enabled}
+                      disabled={pendingIds.has(pluginId)}
+                      aria-label={title}
+                      onCheckedChange={(checked) => void togglePlugin(pluginId, title, checked)}
+                    />
+                    {hasConfigPage && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="text-muted-foreground group-hover:text-foreground"
+                        aria-label={t('settings.plugins.configure')}
+                        onClick={openDetail}>
+                        <ChevronRight className="size-4" />
+                      </Button>
+                    )}
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <Switch
-                    checked={enabled}
-                    disabled={pendingIds.has(pluginId)}
-                    onCheckedChange={(checked) => void togglePlugin(pluginId, title, checked)}
-                  />
-                  {hasConfigPage && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void navigate({ to: '/settings/plugins/$pluginId', params: { pluginId } })}>
-                      <span>{t('settings.plugins.configure')}</span>
-                      <ChevronRight className="size-4" />
-                    </Button>
-                  )}
-                </div>
-              </SettingRow>
-            )
-          })}
+              )
+            })}
+          </div>
         </SettingGroup>
       )}
     </SettingsContentColumn>

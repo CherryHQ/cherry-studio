@@ -351,6 +351,8 @@
   "settings.host.placeholder": "github.com",
   "settings.inject_context.description": "向 Agent 上下文注入目前分支 PR 狀態、CI 失敗與未解決審查。",
   "settings.inject_context.label": "向 Agent 注入 PR 上下文",
+  "settings.section.connection": "CLI 與主機連線",
+  "settings.section.workflow": "Pull Request 與 Agent 工作流程",
   "settings.status.account_label": "目前帳號",
   "settings.status.binary_label": "執行檔",
   "settings.status.connected": "已連線",

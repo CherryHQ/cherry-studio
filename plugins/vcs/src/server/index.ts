@@ -8,7 +8,7 @@ import { createGitContextProvider } from './agentContext'
 import { createGit } from './git'
 import { getWorkspaceCurrentBranch, inspectBranchSwitch, listGitRefs, switchBranch } from './refs'
 import { vcsRpcContract } from './rpcContract'
-import { readVcsSettings } from './settings'
+import { readVcsSettings, resolveWorktreesRoot } from './settings'
 import { createGitVcsProvider } from './vcsProvider'
 import { createWorktreeProvisioner } from './worktreeProvisioner'
 
@@ -40,6 +40,15 @@ export const vcsServerPlugin = defineServerPlugin({
     const osContract = implement(vcsRpcContract).$context<CallContext>()
     ctx.registerRpcRouter(
       osContract.router({
+        env: {
+          status: osContract.env.status.handler(async ({ context }) => {
+            const [envStatus, settings] = await Promise.all([git.getEnvironmentStatus(context.signal), getSettings()])
+            return {
+              ...envStatus,
+              worktreesRoot: resolveWorktreesRoot(defaultWorktreesRoot, settings.worktreeRootDir)
+            }
+          })
+        },
         worktree: {
           listRefs: osContract.worktree.listRefs.handler(({ input, context }) =>
             listGitRefs(git, input.parentPath, { query: input.query, limit: input.limit }, context.signal)
