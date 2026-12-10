@@ -23,7 +23,12 @@ const defaultQuery = mockUseQuery.getMockImplementation()!
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
-  default: ({ topBar }: { topBar?: ReactNode }) => <header>{topBar}</header>
+  default: ({ topBar, center }: { topBar?: ReactNode; center?: ReactNode }) => (
+    <div>
+      <header>{topBar}</header>
+      <main>{center}</main>
+    </div>
+  )
 }))
 
 vi.mock('../components/AgentRightPane', () => ({
@@ -34,7 +39,29 @@ vi.mock('../components/AgentRightPane', () => ({
     Shortcuts: () => null
   },
   AgentTaskProgressCapsule: () => null,
-  useOptionalAgentRightPaneActions: () => undefined
+  useOptionalAgentRightPaneActions: () => undefined,
+  useAgentRightPaneActions: () => ({
+    canOpenAgentToolFlow: false,
+    canOpenArtifactFile: false,
+    canPreviewInputFileInRightPane: false,
+    openAgentToolFlow: vi.fn(),
+    openArtifactFile: vi.fn(),
+    openBrowserUrl: vi.fn(),
+    openExternalUrl: vi.fn()
+  })
+}))
+
+vi.mock('../AgentChatMain', () => ({
+  default: () => <div data-testid="agent-chat-main" />
+}))
+
+vi.mock('../AgentComposerSlot', () => ({
+  default: ({ aboveControls, belowControls }: { aboveControls?: ReactNode; belowControls?: ReactNode }) => (
+    <div data-testid="agent-composer-slot">
+      {aboveControls}
+      {belowControls}
+    </div>
+  )
 }))
 
 vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
@@ -169,15 +196,18 @@ describe('AgentChat top-bar workspace identity', () => {
     expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
   })
 
-  it('keeps workspace selection available for a settled empty conversation', async () => {
+  it('moves workspace selection above the composer and hides it from the top bar for a settled empty conversation', async () => {
     const user = userEvent.setup()
     const onSessionWorkspaceChange = vi.fn()
     renderConversation(onSessionWorkspaceChange)
 
     const topBar = within(screen.getByRole('banner'))
-    const selectWorkspace = topBar.getByRole('button', { name: workspace.name })
+    expect(topBar.queryByRole('button', { name: workspace.name })).not.toBeInTheDocument()
+
+    const composerRegion = within(screen.getByRole('main'))
+    const selectWorkspace = composerRegion.getByRole('button', { name: workspace.name })
     expect(selectWorkspace).toBeEnabled()
-    expect(topBar.getByTestId('clear-workspace-button')).toBeInTheDocument()
+    expect(composerRegion.getByTestId('clear-workspace-button')).toBeInTheDocument()
     await user.click(selectWorkspace)
 
     const workspaces = await screen.findByRole('listbox')

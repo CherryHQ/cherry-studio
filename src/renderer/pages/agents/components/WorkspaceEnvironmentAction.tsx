@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Copy, Folder, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -11,6 +11,7 @@ import {
 import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
+  Checkbox,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -22,6 +23,7 @@ import { loggerService } from '@logger'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { ipcApi } from '@renderer/ipc'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { cn } from '@renderer/utils/style'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 import type { WorkspaceEnvironmentProgress } from '@shared/ipc/schemas/agent'
@@ -81,9 +83,9 @@ export function useWorkspaceEnvironmentBarData(
       .then(([provisioners, byWorkspace]) => {
         if (!cancelled) {
           setData({
-            workspacePath: byWorkspace.workspacePath,
-            provisioners,
-            environments: byWorkspace.environments
+            workspacePath: byWorkspace?.workspacePath ?? null,
+            provisioners: Array.isArray(provisioners) ? provisioners : [],
+            environments: Array.isArray(byWorkspace?.environments) ? byWorkspace.environments : []
           })
         }
       })
@@ -111,6 +113,7 @@ export function WorkspaceEnvironmentBadge() {
 
 export interface WorkspaceEnvironmentComposerBarProps {
   readonly session: AgentSessionEntity
+  readonly leadingControl?: ReactNode
   readonly pendingProvision: PendingEnvironmentProvision | null
   readonly onPendingProvisionChange: (next: PendingEnvironmentProvision | null) => void
   readonly onSelectEnvironment: (environmentId: string | null) => void | Promise<void>
@@ -123,12 +126,12 @@ export interface WorkspaceEnvironmentComposerBarProps {
 }
 
 /**
- * Inline empty-session bar below the composer for switching between the
- * current working copy, applicable plugin provisioners (deferred until send),
- * and existing unreleased workspace environments.
+ * Inline empty-session bar above the composer for choosing the workspace,
+ * toggling isolated environments (e.g. Git Worktree), and switching branches.
  */
 export function WorkspaceEnvironmentComposerBar({
   session,
+  leadingControl,
   pendingProvision,
   onPendingProvisionChange,
   onSelectEnvironment,
@@ -140,6 +143,7 @@ export function WorkspaceEnvironmentComposerBar({
   data: prefetchedData
 }: WorkspaceEnvironmentComposerBarProps) {
   const { t } = useTranslation()
+  const checkboxId = useId()
   const snapshot = useUiPluginRegistrySnapshot(registry)
   const workspaceId = getUserWorkspaceId(session)
   const fetchedData = useWorkspaceEnvironmentBarData(prefetchedData ? null : workspaceId, registry)
@@ -163,12 +167,18 @@ export function WorkspaceEnvironmentComposerBar({
   }, [registry, snapshot.version])
 
   const hasModeChoices = provisioners.length > 0 || environments.length > 0
-  if (!workspaceId || (!hasModeChoices && statusEntries.length === 0)) return null
+  if (!leadingControl && (!workspaceId || (!hasModeChoices && statusEntries.length === 0))) return null
 
   const isBusy = operationId !== null || environmentChanging
   const activeEnvironment = session.environment ?? null
   const isCurrentCopy = !pendingProvision && activeEnvironment === null
   const isIsolatedSession = !pendingProvision && activeEnvironment !== null
+  const singleProvisioner = provisioners.length === 1 ? provisioners[0] : null
+  const isSingleProvisionerChecked =
+    singleProvisioner !== null &&
+    ((pendingProvision?.pluginId === singleProvisioner.pluginId &&
+      pendingProvision.provisionerId === singleProvisioner.provisionerId) ||
+      isIsolatedSession)
 
   const triggerLabel = pendingProvision
     ? t(pendingProvision.labelKey, { ns: [getPluginI18nNamespace(pendingProvision.pluginId), 'translation'] })
@@ -180,17 +190,31 @@ export function WorkspaceEnvironmentComposerBar({
   const resolvedParentPath = workspacePath ?? session.workspace?.path ?? ''
   const activeWorkingDirectory = session.environment?.path ?? session.workspace?.path ?? ''
 
-  return (
-    <div className="flex min-w-0 items-center justify-between gap-2 py-0.5">
-      {hasModeChoices ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild disabled={isBusy}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="derived-workspace-mode-trigger"
-              className="h-7 max-w-64 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground">
+  const renderEnvironmentDropdown = (compact: boolean) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild disabled={isBusy}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-testid="derived-workspace-mode-trigger"
+          aria-label={compact && !isIsolatedSession ? t('agent.session.derived_workspace.menu_title') : undefined}
+          className={cn(
+            'h-6.5 gap-1 rounded-md text-xs text-muted-foreground hover:bg-background/70 hover:text-foreground',
+            compact ? (isIsolatedSession ? 'max-w-44 px-1.5' : 'px-1.5') : 'max-w-64 gap-1.5 px-2'
+          )}>
+          {compact ? (
+            isIsolatedSession ? (
+              <>
+                <Copy className="size-3 shrink-0" />
+                <span className="truncate">{activeEnvironment.name}</span>
+                <ChevronDown className="size-3 shrink-0" />
+              </>
+            ) : (
+              <ChevronDown className="size-3.5 shrink-0" />
+            )
+          ) : (
+            <>
               {pendingProvision || isIsolatedSession ? (
                 <Copy className="size-3.5 shrink-0" />
               ) : (
@@ -198,118 +222,175 @@ export function WorkspaceEnvironmentComposerBar({
               )}
               <span className="truncate">{triggerLabel}</span>
               <ChevronDown className="size-3 shrink-0" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-72">
-            <DropdownMenuLabel className="text-xs text-muted-foreground">
-              {t('agent.session.derived_workspace.menu_title')}
-            </DropdownMenuLabel>
+            </>
+          )}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-72">
+        <DropdownMenuLabel className="text-xs text-muted-foreground">
+          {t('agent.session.derived_workspace.menu_title')}
+        </DropdownMenuLabel>
+        <DropdownMenuItem
+          onSelect={() => {
+            onPendingProvisionChange(null)
+            if (activeEnvironment !== null) {
+              void onSelectEnvironment(null)
+            }
+          }}>
+          <Folder className="size-3.5 shrink-0" />
+          <span className="flex-1 truncate">{t('agent.session.derived_workspace.current_copy')}</span>
+          {isCurrentCopy && <Check className="size-3.5 shrink-0 text-foreground" />}
+        </DropdownMenuItem>
+        {provisioners.map((provisioner) => {
+          const selected =
+            pendingProvision?.pluginId === provisioner.pluginId &&
+            pendingProvision.provisionerId === provisioner.provisionerId
+          return (
             <DropdownMenuItem
-              onSelect={() => {
-                onPendingProvisionChange(null)
-                if (activeEnvironment !== null) {
-                  void onSelectEnvironment(null)
-                }
-              }}>
-              <Folder className="size-3.5 shrink-0" />
-              <span className="flex-1 truncate">{t('agent.session.derived_workspace.current_copy')}</span>
-              {isCurrentCopy && <Check className="size-3.5 shrink-0 text-foreground" />}
+              key={`${provisioner.pluginId}:${provisioner.provisionerId}`}
+              onSelect={() =>
+                onPendingProvisionChange({
+                  pluginId: provisioner.pluginId,
+                  provisionerId: provisioner.provisionerId,
+                  labelKey: provisioner.labelKey,
+                  options: {}
+                })
+              }>
+              <Copy className="size-3.5 shrink-0" />
+              <span className="flex-1 truncate">
+                {t(provisioner.labelKey, { ns: [getPluginI18nNamespace(provisioner.pluginId), 'translation'] })}
+              </span>
+              {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
             </DropdownMenuItem>
-            {provisioners.map((provisioner) => {
-              const selected =
-                pendingProvision?.pluginId === provisioner.pluginId &&
-                pendingProvision.provisionerId === provisioner.provisionerId
+          )
+        })}
+        {environments.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            {environments.map((env) => {
+              const selected = !pendingProvision && activeEnvironment?.id === env.id
               return (
                 <DropdownMenuItem
-                  key={`${provisioner.pluginId}:${provisioner.provisionerId}`}
-                  onSelect={() =>
-                    onPendingProvisionChange({
-                      pluginId: provisioner.pluginId,
-                      provisionerId: provisioner.provisionerId,
-                      labelKey: provisioner.labelKey,
-                      options: {}
-                    })
-                  }>
+                  key={env.id}
+                  onSelect={() => {
+                    onPendingProvisionChange(null)
+                    if (activeEnvironment?.id !== env.id) {
+                      void onSelectEnvironment(env.id)
+                    }
+                  }}>
                   <Copy className="size-3.5 shrink-0" />
-                  <span className="flex-1 truncate">
-                    {t(provisioner.labelKey, { ns: [getPluginI18nNamespace(provisioner.pluginId), 'translation'] })}
-                  </span>
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate font-medium">{env.name}</span>
+                    <span className="truncate text-xs text-muted-foreground">{env.path}</span>
+                  </div>
                   {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
                 </DropdownMenuItem>
               )
             })}
-            {environments.length > 0 && (
-              <>
-                <DropdownMenuSeparator />
-                {environments.map((env) => {
-                  const selected = !pendingProvision && activeEnvironment?.id === env.id
-                  return (
-                    <DropdownMenuItem
-                      key={env.id}
-                      onSelect={() => {
-                        onPendingProvisionChange(null)
-                        if (activeEnvironment?.id !== env.id) {
-                          void onSelectEnvironment(env.id)
-                        }
-                      }}>
-                      <Copy className="size-3.5 shrink-0" />
-                      <div className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate font-medium">{env.name}</span>
-                        <span className="truncate text-xs text-muted-foreground">{env.path}</span>
-                      </div>
-                      {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
-                    </DropdownMenuItem>
-                  )
-                })}
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : (
-        <span />
-      )}
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 
+  return (
+    <div className="flex min-w-0 items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-1.5">
-        {operationId !== null ? (
-          <span className="flex items-center gap-1 text-xs text-muted-foreground">
-            {progress
-              ? t(progress.value.stageKey, { ns: [getPluginI18nNamespace(progress.pluginId), 'translation'] })
-              : t('agent.session.derived_workspace.creating')}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('agent.session.derived_workspace.cancel')}
-              onClick={onCancelProvision}>
-              <X className="size-3" />
-            </Button>
-          </span>
-        ) : pendingProvision !== null ? (
-          OptionsComponent && (
-            <ErrorBoundary>
-              <PluginScopeProvider pluginId={pendingProvision.pluginId}>
-                <OptionsComponent
-                  parentPath={resolvedParentPath}
-                  value={pendingProvision.options}
-                  onChange={(options) => onPendingProvisionChange({ ...pendingProvision, options })}
+        {leadingControl}
+        {leadingControl && workspaceId !== null && hasModeChoices ? (
+          <span aria-hidden className="h-3.5 w-px shrink-0 bg-border/70" />
+        ) : null}
+        {workspaceId !== null && hasModeChoices ? (
+          singleProvisioner !== null ? (
+            <>
+              <label
+                htmlFor={checkboxId}
+                className={cn(
+                  'inline-flex h-6.5 items-center gap-1.5 rounded-md px-1.5 text-xs transition-colors select-none',
+                  isBusy ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
+                  isSingleProvisionerChecked
+                    ? 'bg-background/80 font-medium text-foreground shadow-2xs'
+                    : 'text-muted-foreground hover:bg-background/70 hover:text-foreground'
+                )}>
+                <Checkbox
+                  id={checkboxId}
+                  size="sm"
+                  className="size-3.5 border-border-strong bg-background"
+                  checked={isSingleProvisionerChecked}
                   disabled={isBusy}
+                  onCheckedChange={(checked) => {
+                    if (checked === true) {
+                      onPendingProvisionChange({
+                        pluginId: singleProvisioner.pluginId,
+                        provisionerId: singleProvisioner.provisionerId,
+                        labelKey: singleProvisioner.labelKey,
+                        options: {}
+                      })
+                    } else {
+                      onPendingProvisionChange(null)
+                      if (activeEnvironment !== null) {
+                        void onSelectEnvironment(null)
+                      }
+                    }
+                  }}
                 />
-              </PluginScopeProvider>
-            </ErrorBoundary>
+                <span className="truncate">
+                  {t(singleProvisioner.labelKey, {
+                    ns: [getPluginI18nNamespace(singleProvisioner.pluginId), 'translation']
+                  })}
+                </span>
+              </label>
+              {environments.length > 0 ? renderEnvironmentDropdown(true) : null}
+            </>
+          ) : (
+            renderEnvironmentDropdown(false)
           )
-        ) : (
-          statusEntries.map((entry) => {
-            const StatusComponent = entry.contribution.component
-            return (
-              <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
-                <PluginScopeProvider pluginId={entry.pluginId}>
-                  <StatusComponent workspacePath={activeWorkingDirectory} isIsolated={isIsolatedSession} />
+        ) : null}
+      </div>
+
+      {workspaceId !== null ? (
+        <div className="flex min-w-0 items-center gap-1.5">
+          {operationId !== null ? (
+            <span className="flex items-center gap-1 text-xs text-muted-foreground">
+              {progress
+                ? t(progress.value.stageKey, { ns: [getPluginI18nNamespace(progress.pluginId), 'translation'] })
+                : t('agent.session.derived_workspace.creating')}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t('agent.session.derived_workspace.cancel')}
+                onClick={onCancelProvision}>
+                <X className="size-3" />
+              </Button>
+            </span>
+          ) : pendingProvision !== null ? (
+            OptionsComponent && (
+              <ErrorBoundary>
+                <PluginScopeProvider pluginId={pendingProvision.pluginId}>
+                  <OptionsComponent
+                    parentPath={resolvedParentPath}
+                    value={pendingProvision.options}
+                    onChange={(options) => onPendingProvisionChange({ ...pendingProvision, options })}
+                    disabled={isBusy}
+                  />
                 </PluginScopeProvider>
               </ErrorBoundary>
             )
-          })
-        )}
-      </div>
+          ) : (
+            statusEntries.map((entry) => {
+              const StatusComponent = entry.contribution.component
+              return (
+                <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
+                  <PluginScopeProvider pluginId={entry.pluginId}>
+                    <StatusComponent workspacePath={activeWorkingDirectory} isIsolated={isIsolatedSession} />
+                  </PluginScopeProvider>
+                </ErrorBoundary>
+              )
+            })
+          )}
+        </div>
+      ) : null}
     </div>
   )
 }

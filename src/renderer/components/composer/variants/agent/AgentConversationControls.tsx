@@ -67,6 +67,7 @@ export interface AgentConversationControlsProps {
   /** When given, the avatar becomes its own button (the profile pane toggle); the name keeps its action. */
   onAvatarClick?: () => void
   avatarActive?: boolean
+  hideWorkspace?: boolean
 }
 
 function AgentControl({
@@ -258,7 +259,7 @@ function ModelControl({
   )
 }
 
-function WorkspaceControl({
+export function WorkspaceControl({
   workspace,
   workspaceId,
   workspaceChanging,
@@ -266,6 +267,7 @@ function WorkspaceControl({
   selectWorkspaceLabel,
   side,
   iconOnly = false,
+  compact = false,
   onWorkspaceChange
 }: Pick<
   AgentConversationControlsProps,
@@ -277,10 +279,18 @@ function WorkspaceControl({
   | 'side'
   | 'iconOnly'
   | 'onWorkspaceChange'
->) {
+> & { compact?: boolean }) {
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
-  const baseTriggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS
+  const baseTriggerClassName = compact
+    ? 'h-6.5 shrink-0 gap-1.5 rounded-md px-1.5 text-xs font-medium text-foreground shadow-none hover:bg-background/70 active:bg-background/80'
+    : side === 'bottom'
+      ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS
+      : COMPOSER_SELECTOR_BUTTON_CLASS
+  const iconSize = compact ? 14 : 20
+  const chevronSize = compact ? 12 : 14
+  const iconWrapClass = compact ? 'size-4' : 'size-5'
+  const labelMaxWidthClass = compact ? 'max-w-48' : 'max-w-40'
   const hasWarning = Boolean(workspaceWarning)
   const isSystemWorkspace = workspace?.type === 'system'
   const selectorValue = isSystemWorkspace ? null : workspaceId
@@ -292,13 +302,15 @@ function WorkspaceControl({
     const openButtonContent = (
       <>
         {hasWarning ? (
-          <TriangleAlert size={20} aria-hidden />
+          <TriangleAlert size={iconSize} aria-hidden />
         ) : (
-          <span className="relative flex size-5 shrink-0 items-center justify-center">
-            <Folder size={20} aria-hidden className="shrink-0 text-muted-foreground" />
+          <span className={cn('relative flex shrink-0 items-center justify-center', iconWrapClass)}>
+            <Folder size={iconSize} aria-hidden className="shrink-0 text-muted-foreground" />
           </span>
         )}
-        <span className={cn('max-w-40 truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>{workspaceLabel}</span>
+        <span className={cn('truncate', labelMaxWidthClass, iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
+          {workspaceLabel}
+        </span>
       </>
     )
     return (
@@ -347,13 +359,13 @@ function WorkspaceControl({
         if (!workspaceChanging) void onWorkspaceChange?.(null)
       }}>
       {hasWarning ? (
-        <TriangleAlert size={20} aria-hidden />
+        <TriangleAlert size={iconSize} aria-hidden />
       ) : isSystemWorkspace ? (
-        <CircleSlash size={20} aria-hidden className="text-muted-foreground" />
+        <CircleSlash size={iconSize} aria-hidden className="text-muted-foreground" />
       ) : (
-        <span className="relative flex size-5 shrink-0 items-center justify-center">
+        <span className={cn('relative flex shrink-0 items-center justify-center', iconWrapClass)}>
           <Folder
-            size={20}
+            size={iconSize}
             aria-hidden
             className={cn(
               'shrink-0 text-muted-foreground transition-all duration-200',
@@ -379,9 +391,11 @@ function WorkspaceControl({
           )}
         </span>
       )}
-      <span className={cn('max-w-40 truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>{workspaceLabel}</span>
+      <span className={cn('truncate', labelMaxWidthClass, iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
+        {workspaceLabel}
+      </span>
       {onWorkspaceChange ? (
-        <ChevronDown size={14} aria-hidden className={cn('text-muted-foreground', iconOnly && 'hidden')} />
+        <ChevronDown size={chevronSize} aria-hidden className={cn('text-muted-foreground', iconOnly && 'hidden')} />
       ) : null}
     </Button>
   )
@@ -407,7 +421,7 @@ function WorkspaceControl({
   return <Tooltip content={workspaceWarning}>{selector}</Tooltip>
 }
 
-export function AgentConversationControls(props: AgentConversationControlsProps) {
+export function AgentConversationControls({ hideWorkspace = false, ...props }: AgentConversationControlsProps) {
   return (
     <>
       <AgentControl {...props} />
@@ -427,7 +441,7 @@ export function AgentConversationControls(props: AgentConversationControlsProps)
       ) : (
         <ModelControl {...props} />
       )}
-      <WorkspaceControl {...props} />
+      {!hideWorkspace && <WorkspaceControl {...props} />}
     </>
   )
 }
