@@ -49,37 +49,40 @@ export function GitHubSettingsCard({ enabled = true, settingsRevision = 0 }: Plu
     []
   )
 
-  const refresh = useCallback(async () => {
-    const requestId = ++requestIdRef.current
-    if (!enabled) {
-      setLoading(false)
-      setPluginDisabled(true)
-      setErrorMessage(null)
-      return
-    }
-    setLoading(true)
-    setPluginDisabled(false)
-    setErrorMessage(null)
-    try {
-      const next = await client.auth.status({})
-      if (requestId !== requestIdRef.current) return
-      setStatus(next)
-    } catch (err) {
-      if (requestId !== requestIdRef.current) return
-      const code = (err as { code?: string })?.code
-      if (code === PluginErrorCode.UNAVAILABLE) {
+  const refresh = useCallback(
+    async (force = false) => {
+      const requestId = ++requestIdRef.current
+      if (!enabled) {
+        setLoading(false)
         setPluginDisabled(true)
-        setStatus(null)
-      } else {
-        setErrorMessage(err instanceof Error ? err.message : String(err))
+        setErrorMessage(null)
+        return
       }
-    } finally {
-      if (requestId === requestIdRef.current) setLoading(false)
-    }
-  }, [client, enabled])
+      setLoading(true)
+      setPluginDisabled(false)
+      setErrorMessage(null)
+      try {
+        const next = await client.auth.status({ force })
+        if (requestId !== requestIdRef.current) return
+        setStatus(next)
+      } catch (err) {
+        if (requestId !== requestIdRef.current) return
+        const code = (err as { code?: string })?.code
+        if (code === PluginErrorCode.UNAVAILABLE) {
+          setPluginDisabled(true)
+          setStatus(null)
+        } else {
+          setErrorMessage(err instanceof Error ? err.message : String(err))
+        }
+      } finally {
+        if (requestId === requestIdRef.current) setLoading(false)
+      }
+    },
+    [client, enabled]
+  )
 
   useEffect(() => {
-    void refresh()
+    void refresh(settingsRevision > 0)
   }, [refresh, settingsRevision])
 
   const handleCopyLoginCommand = async () => {
@@ -138,7 +141,7 @@ export function GitHubSettingsCard({ enabled = true, settingsRevision = 0 }: Plu
               <ExternalLink className="size-3.5" />
             </Button>
           </Tooltip>
-          <Button variant="outline" size="sm" disabled={loading || !enabled} onClick={() => void refresh()}>
+          <Button variant="outline" size="sm" disabled={loading || !enabled} onClick={() => void refresh(true)}>
             <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
             <span>{t('common.recheck')}</span>
           </Button>

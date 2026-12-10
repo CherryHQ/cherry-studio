@@ -204,7 +204,7 @@ export function GitHubIssuesPage() {
       setLoadingList(true)
       setListError(null)
       try {
-        const authRes = await authStatusCache.fetch('default', () => client.auth.status({}), { force })
+        const authRes = await authStatusCache.fetch('default', () => client.auth.status({ force }), { force })
         setAuth(authRes)
         if (!authRes.installed || !authRes.authenticated) {
           setIssueList(null)

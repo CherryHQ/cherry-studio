@@ -31,7 +31,7 @@ export const githubServerPlugin = defineServerPlugin({
     const os = implement(githubRpcContract).$context<CallContext>()
     const router = os.router({
       auth: {
-        status: os.auth.status.handler(({ context }) => adapter.getAuthStatus(context.signal))
+        status: os.auth.status.handler(({ input, context }) => adapter.getAuthStatus(context.signal, input.force))
       },
       workspace: {
         status: os.workspace.status.handler(({ input, context }) =>
