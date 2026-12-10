@@ -14,6 +14,8 @@ Cherry Cloud publishes `GET /v1/gateway/models`, the models a deployment opens t
 
 The gateway serves a Cloud model only when the account is entitled to it and the gateway catalog lists it. This applies to the public `/v1/models` listing, to public requests, and to credentials that Cherry issues for Code tools: CLI launch bindings, ACP launches, OpenClaw and DeepSeek Harness. Their scoped credential carries `cloudGatewayCatalog`, which the request reader turns into the resolver option. The Code page and local agent gateway pickers apply the same rule. Work agents, PDF translation and other internal callers keep every entitled model. An unreadable gateway catalog opens no Cloud model to the gateway.
 
+This partially supersedes [CherryAI subscriptions through the public gateway](../../implemented/feature/2026-11-11-subscription-public-gateway.md). Only its entitlement-only eligibility rule for Cloud models changes; saved selections marked unavailable, gateway authentication, the provider's entitlement check before sending and server-enforced quota remain under that note.
+
 ## Alternatives considered
 
 - Hard-code free model IDs in the client, as the managed default model is today: every policy change would need a release.

@@ -12,6 +12,8 @@ CherryAI subscription models could be routed internally, but a separate public m
 
 The public model list and the Claude Code, OpenClaw, and DeepSeek Harness settings apply the gateway routing predicate and the current Cherry Cloud model entitlements. A model removed from the catalog or from the account's entitlements drops out of the available choices. Saved selections keep their model identity and are marked unavailable. The Cherry Cloud provider checks current entitlements before sending requests with the signed-in account, and the server enforces subscription quota. Gateway authentication remains required.
 
+Partially superseded by [Limit Cherry Cloud models in the API gateway to the server's gateway catalog](../../proposed/feature/2026-12-06-cloud-gateway-model-catalog.md): that proposal replaces only the entitlement-only eligibility above with entitlement plus membership in the server's gateway catalog. Saved selections, gateway authentication, the provider's entitlement check and server-enforced quota stay as described here.
+
 ## Alternatives considered
 
 - Keep subscriptions internal-only: this prevents the requested external-client use.
