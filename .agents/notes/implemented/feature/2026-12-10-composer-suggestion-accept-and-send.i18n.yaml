@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-10-composer-suggestion-accept-and-send.md
+2026-12-10-composer-suggestion-accept-and-send.md: b62d32dcb01600950138cacada764ae2129739ba
+2026-12-10-composer-suggestion-accept-and-send.zh.md: e702369deea84ce81a870c898aa039d1f534fe7c
