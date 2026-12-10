@@ -1210,6 +1210,26 @@ describe('Sessions', () => {
     expect(screen.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('shows every session in a right-panel time group without an extra expansion action', () => {
+    setupSessions({
+      sessions: [
+        createSession({ id: 'session-today', name: 'Today session' }),
+        ...Array.from({ length: 6 }, (_, index) =>
+          createSession({
+            id: `session-older-${index}`,
+            name: `Older session ${index + 1}`,
+            updatedAt: EARLIER_SESSION_ISO
+          })
+        )
+      ]
+    })
+
+    render(<SessionsForTest agentIdFilter="agent-a" presentation="right-panel" />)
+
+    expect(screen.getAllByRole('option')).toHaveLength(7)
+    expect(screen.queryByRole('button', { name: 'Expand display' })).not.toBeInTheDocument()
+  })
+
   it.each(['time', 'agent', 'workdir'])('expands all sessions in %s groups with one click', async (displayMode) => {
     const user = userEvent.setup()
     preferenceMocks.values.set('agent.session.display_mode', displayMode)

@@ -14,6 +14,7 @@ import { ScrollArea } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
+import { useRightPanelComposerElevated } from '@renderer/components/chat/panes/Shell'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { useTabInputFocus } from '@renderer/hooks/tab'
@@ -80,8 +81,10 @@ function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
 function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const { t } = useTranslation()
   const edition = useAppEdition()
-  const minimalHome = useMinimalMode()?.isHome
-  const showAiDisclaimer = props.showAiDisclaimer && edition === 'cn'
+  const minimal = useMinimalMode()
+  const minimalHome = minimal?.isHome
+  const composerElevated = useRightPanelComposerElevated()
+  const showAiDisclaimer = props.showAiDisclaimer && edition === 'cn' && !minimal?.enabled && !composerElevated
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const selectionRef = useRef({ start: props.text.length, end: props.text.length })
   const intentRef = useRef<ComposerDeferredIntent>({})

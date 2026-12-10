@@ -5,6 +5,7 @@ import { useLayoutEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Button as ToolbarButton } from '@cherrystudio/ui/components/primitives/button'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import { VoiceTargetManager } from '@renderer/services/voice/VoiceTargetManager'
 
 import { COMPOSER_INPUT_MAX_LENGTH } from '../composerDraft'
@@ -179,6 +180,17 @@ describe('deferred ComposerSurface', () => {
     view.rerender(<Harness showAiDisclaimer />)
 
     expect(screen.getByText('内容由 AI 生成，仅供参考')).toBeInTheDocument()
+  })
+
+  it('hides the CN edition AI-generated content disclaimer in minimal mode', () => {
+    vi.stubGlobal('__APP_EDITION__', 'cn')
+    render(
+      <MinimalModeContext value={{ enabled: true }}>
+        <Harness showAiDisclaimer />
+      </MinimalModeContext>
+    )
+
+    expect(screen.queryByText('内容由 AI 生成，仅供参考')).not.toBeInTheDocument()
   })
 
   it('keeps a whitespace-only draft on the fallback without loading the runtime', () => {

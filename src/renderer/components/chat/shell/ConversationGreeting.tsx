@@ -3,7 +3,9 @@ import type { ReactNode } from 'react'
 import { Button, EmojiIcon } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/ChatViewportInsetContext'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { isEmoji } from '@renderer/utils/naming'
+import { cn } from '@renderer/utils/style'
 
 export interface ConversationGreetingProps {
   /** Assistant / agent avatar — an emoji glyph or an image URL. */
@@ -33,6 +35,7 @@ export function ConversationGreeting({
   children
 }: ConversationGreetingProps) {
   const inset = useChatBottomOverlayInset()
+  const minimalMode = useMinimalMode()?.enabled
   const avatarContent =
     avatarIcon ??
     (avatar &&
@@ -66,7 +69,7 @@ export function ConversationGreeting({
       ) : (
         avatarContent
       )}
-      <h2 className="m-0 text-lg font-normal text-foreground">{title}</h2>
+      <h2 className={cn('m-0 text-lg text-foreground', minimalMode ? 'font-normal' : 'font-medium')}>{title}</h2>
       {children}
     </div>
   )
