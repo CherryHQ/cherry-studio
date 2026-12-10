@@ -1,5 +1,7 @@
+import { inspect } from 'node:util'
+
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import type { UIMessageChunk } from 'ai'
+import { APICallError, type UIMessageChunk } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -11,12 +13,19 @@ import { extractUserMessageText, insertAfterStartChunk, retrieveAssistantKnowled
 const context = { topicId: 'topic-1', assistantId: 'assistant-1', baseIds: ['kb-a'] }
 const search = vi.fn<(baseId: string, query: string) => Promise<KnowledgeSearchResult[]>>()
 const get = vi.mocked(application.get).getMockImplementation()!
+const loggerSpies = [
+  mockMainLoggerService.error,
+  mockMainLoggerService.warn,
+  mockMainLoggerService.info,
+  mockMainLoggerService.verbose,
+  mockMainLoggerService.debug,
+  mockMainLoggerService.silly
+]
 
 describe('retrieveAssistantKnowledge', () => {
   beforeEach(() => {
     search.mockReset().mockResolvedValue([])
-    mockMainLoggerService.info.mockClear()
-    mockMainLoggerService.warn.mockClear()
+    for (const spy of loggerSpies) spy.mockClear()
     vi.mocked(application.get).mockImplementation((name) =>
       name === 'KnowledgeService' ? ({ search } as unknown as ReturnType<typeof get>) : get(name)
     )
@@ -72,15 +81,32 @@ describe('retrieveAssistantKnowledge', () => {
   })
 
   it('distinguishes a failed search from empty results without rejecting the chat', async () => {
-    search.mockRejectedValue(new Error('Index unavailable'))
-    const { contextText, uiChunks } = await retrieveAssistantKnowledge({ ...context, query: 'compass' })
+    const canary = 'Find the compass for knowledge-log-canary-26765.'
+    search.mockRejectedValue(
+      new APICallError({
+        message: `Rejected embedding input: ${canary}`,
+        url: 'https://api.example/v1/embeddings',
+        requestBodyValues: { input: [canary] },
+        statusCode: 400
+      })
+    )
+    const { contextText, uiChunks } = await retrieveAssistantKnowledge({ ...context, query: canary })
+    expect(search).toHaveBeenCalledExactlyOnceWith('kb-a', canary)
     expect(contextText).toContain('status="error"')
     expect(contextText).toContain(KNOWLEDGE_LOOKUP_ERROR_NOTE)
-    expect(uiChunks[1]).toMatchObject({ type: 'tool-output-available', output: { error: 'Index unavailable' } })
-    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(expect.any(String), {
-      ...context,
-      error: 'Index unavailable'
+    expect(uiChunks[1]).toMatchObject({
+      type: 'tool-output-available',
+      output: { error: expect.stringContaining('Rejected embedding input') }
     })
+    for (const spy of loggerSpies) {
+      expect(inspect(spy.mock.calls, { depth: null })).not.toContain(canary)
+    }
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(expect.any(String), {
+      baseId: 'kb-a',
+      errorName: 'AI_APICallError',
+      statusCode: 400
+    })
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(expect.any(String), context)
   })
 
   it.each(['', '???'])('skips search when the raw message has no FTS tokens (%j)', async (query) => {
