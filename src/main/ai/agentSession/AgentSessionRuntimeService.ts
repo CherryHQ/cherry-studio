@@ -1919,6 +1919,21 @@ export class AgentSessionRuntimeService extends BaseService {
     const close = (interrupt: boolean) =>
       entry?.secondaryContextId ? this.closeSecondary(entry, interrupt) : this.closeSession(sessionId, interrupt)
     const connection = entry && !entry.closing && !this.isShuttingDown ? this.currentConnection(entry) : undefined
+    if (
+      reason === 'user-requested' &&
+      entry &&
+      !entry.stopping &&
+      !this.entryCanWrite(entry) &&
+      !entry.pendingInputs?.size &&
+      !this.connectionAttempts.has(entry) &&
+      !this.closingSessions.has(sessionId) &&
+      connection &&
+      !connection.retainOnStop &&
+      connection.isIdleForStop?.() === true
+    ) {
+      entry.prediction?.controller.abort()
+      return Promise.resolve()
+    }
     if (!entry || !connection?.retainOnStop || !connection.interrupt || !USER_STOP_REASONS.has(reason))
       // Durable shutdown preserves work; user Stop must record cancellation before closing.
       return close(!this.isShuttingDown && reason !== 'app-shutdown')
