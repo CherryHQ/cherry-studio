@@ -38,3 +38,10 @@ export type { MicrophoneDevice } from './microphoneDevices'
 
 export { RealtimeVoiceController } from './RealtimeVoiceController'
 export type { RealtimeVoiceOptions, RealtimeVoiceSnapshot } from './RealtimeVoiceController'
+export {
+  isMediaPermissionDeniedError,
+  realtimeVoiceStore,
+  useActiveRealtimeVoice,
+  useHasActiveRealtimeVoice
+} from './realtimeVoiceStore'
+export type { ActiveRealtimeVoiceCall, OpenRealtimeVoiceCallInput, RealtimeMicPrimer } from './realtimeVoiceStore'

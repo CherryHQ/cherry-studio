@@ -8,10 +8,13 @@ import AgentComposer, {
   type AgentComposerLaunchOptions,
   MissingAgentHomeComposer
 } from '@renderer/components/composer/variants/AgentComposer'
+import { RealtimeVoiceDock } from '@renderer/components/voice/RealtimeVoiceDock'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { useActiveRealtimeVoice } from '@renderer/services/voice'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
@@ -187,10 +190,23 @@ function AgentComposerSlot({
     ) : (
       <MissingAgentHomeComposer onAgentChange={onAgentChange} agentChanging={agentChanging} />
     )
+  const sessionTopicId = buildAgentSessionTopicId(sessionId)
+  const activeRealtimeVoice = useActiveRealtimeVoice(sessionTopicId)
   const context: ComposerContextValue = {
     ...composerContext,
     overrides: [
       ...(composerContext.overrides ?? []),
+      ...(activeRealtimeVoice
+        ? [
+            {
+              id: `voice-realtime:${sessionTopicId}`,
+              priority: 50,
+              render: ({ className }: { className?: string }) => (
+                <RealtimeVoiceDock call={activeRealtimeVoice} className={className} />
+              )
+            }
+          ]
+        : []),
       ...(editTarget && agentId
         ? [{ id: `edit:${editTarget.messageId}`, priority: 10, render: () => renderComposer(true) }]
         : [])

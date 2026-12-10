@@ -24,6 +24,7 @@ export class RealtimeAudioOutput {
   private nextTurn = true
   private remote?: MediaStreamAudioSourceNode
   private microphone?: MediaStreamAudioSourceNode
+  private microphoneAnalyser?: AnalyserNode
 
   constructor(private readonly element?: HTMLAudioElement) {
     if (!element) this.analyser.connect(this.context.destination)
@@ -40,7 +41,8 @@ export class RealtimeAudioOutput {
   }
 
   analyseInput(stream: MediaStream): AnalyserNode {
-    const analyser = this.context.createAnalyser()
+    const analyser = (this.microphoneAnalyser ??= this.context.createAnalyser())
+    this.microphone?.disconnect()
     this.microphone = this.context.createMediaStreamSource(stream)
     this.microphone.connect(analyser)
     return analyser
