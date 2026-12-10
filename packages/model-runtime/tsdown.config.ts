@@ -9,7 +9,10 @@ export default defineConfig({
     tools: 'src/tools.ts',
     wire: 'src/wire.ts',
     middlewares: 'src/middlewares.ts',
-    providers: 'src/providers.ts'
+    providers: 'src/providers.ts',
+    types: 'src/types.ts',
+    retry: 'src/retry.ts',
+    runtime: 'src/runtime.ts'
   },
   outDir: 'dist',
   format: ['esm', 'cjs'],

@@ -192,9 +192,9 @@ jobs:
         run: |
           # SystemProviderId is generated from packages/provider-registry — fail on drift.
           pnpm gen:system-provider-ids
-          if [ -n "$(git status --porcelain src/shared/utils/systemProviderId.ts)" ]; then
+          if [ -n "$(git status --porcelain packages/model-runtime/src/types/systemProviderId.ts src/shared/utils/systemProviderId.ts)" ]; then
             echo "::error::systemProviderId.ts is out of sync with provider-registry. Run \`pnpm gen:system-provider-ids\` and commit the result."
-            git --no-pager diff -- src/shared/utils/systemProviderId.ts
+            git --no-pager diff -- packages/model-runtime/src/types/systemProviderId.ts src/shared/utils/systemProviderId.ts
             exit 1
           fi
 

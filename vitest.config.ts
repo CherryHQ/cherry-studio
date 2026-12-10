@@ -128,6 +128,17 @@ export default defineConfig({
           alias: {
             '@shared': resolve('src/shared'),
             '@cherrystudio/ai-core/contextOverflow': resolve('packages/aiCore/src/contextOverflow.ts'),
+            '@cherrystudio/model-runtime/host': resolve('packages/model-runtime/src/host.ts'),
+            '@cherrystudio/model-runtime/errors': resolve('packages/model-runtime/src/errors.ts'),
+            '@cherrystudio/model-runtime/usage': resolve('packages/model-runtime/src/usage.ts'),
+            '@cherrystudio/model-runtime/tools': resolve('packages/model-runtime/src/tools.ts'),
+            '@cherrystudio/model-runtime/wire': resolve('packages/model-runtime/src/wire.ts'),
+            '@cherrystudio/model-runtime/middlewares': resolve('packages/model-runtime/src/middlewares.ts'),
+            '@cherrystudio/model-runtime/providers': resolve('packages/model-runtime/src/providers.ts'),
+            '@cherrystudio/model-runtime/types': resolve('packages/model-runtime/src/types.ts'),
+            '@cherrystudio/model-runtime/retry': resolve('packages/model-runtime/src/retry.ts'),
+            '@cherrystudio/model-runtime/runtime': resolve('packages/model-runtime/src/runtime.ts'),
+            '@cherrystudio/model-runtime': resolve('packages/model-runtime/src/index.ts'),
             '@cherrystudio/provider-registry/data': resolve('packages/provider-registry/src/bundled-catalog'),
             '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
             '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
@@ -151,6 +162,10 @@ export default defineConfig({
           alias: {
             '@shared': resolve('src/shared'),
             '@cherrystudio/ai-core/contextOverflow': resolve('packages/aiCore/src/contextOverflow.ts'),
+            '@cherrystudio/model-runtime/errors': resolve('packages/model-runtime/src/errors.ts'),
+            '@cherrystudio/model-runtime/types': resolve('packages/model-runtime/src/types.ts'),
+            '@cherrystudio/model-runtime/wire': resolve('packages/model-runtime/src/wire.ts'),
+            '@cherrystudio/model-runtime': resolve('packages/model-runtime/src/index.ts'),
             '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
             '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
           }

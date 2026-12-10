@@ -1,9 +1,6 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type {
   Experimental_DownloadFunction as DownloadFunction,
-  ModelMessage,
-  PrepareStepFunction,
-  StepResult,
   StopCondition,
   TelemetrySettings,
   ToolCallRepairFunction,
@@ -13,6 +10,12 @@ import type {
 
 import type { AiPlugin } from '@cherrystudio/ai-core'
 import type { StringKeys } from '@cherrystudio/ai-core/provider'
+import type {
+  AgentLoopHooks,
+  ErrorContext,
+  ToolExecutionEndEvent,
+  ToolExecutionStartEvent
+} from '@cherrystudio/model-runtime/types'
 import type { EndpointType } from '@shared/data/types/model'
 
 import type { MediaCapabilities } from '../../../messages/messageCapabilities'
@@ -23,50 +26,7 @@ type AppProviderKey = StringKeys<AppProviderSettingsMap>
 
 // ── Hooks ───────────────────────────────────────────────────────────
 
-export interface ErrorContext {
-  error: Error
-}
-
-/**
- * Tool execution events — shaped to match AI SDK v7's
- * `experimental_onToolExecutionStart/End` so the v6 wrapper can be
- * swapped for a direct forward when we upgrade.
- */
-export interface ToolExecutionStartEvent {
-  /** Matches v7 naming. */
-  callId: string
-  toolName: string
-  input: unknown
-  messages: ModelMessage[]
-}
-
-export type ToolExecutionEndEvent = ToolExecutionStartEvent & {
-  /** Wall-clock duration of the tool's `execute` only. */
-  durationMs: number
-  toolOutput: { type: 'tool-result'; output: unknown } | { type: 'tool-error'; error: unknown }
-}
-
-export interface AgentLoopHooks {
-  onStart?: () => Promise<void> | void
-
-  /** Forwarded to AI SDK `prepareStep`. */
-  prepareStep?: PrepareStepFunction
-
-  onStepFinish?: (step: StepResult<ToolSet>) => Promise<void> | void
-
-  onToolExecutionStart?: (event: ToolExecutionStartEvent) => Promise<void> | void
-  /** `durationMs` excludes hook latency. */
-  onToolExecutionEnd?: (event: ToolExecutionEndEvent) => Promise<void> | void
-
-  /** Aggregate per-run state in your own `onStepFinish`; read it here via closure. */
-  onFinish?: () => Promise<void> | void
-
-  /** Clean cancellation only; errors continue to use `onError`. */
-  onAbort?: () => Promise<void> | void
-
-  /** Return 'retry' to retry the run, 'abort' to stop. Default: 'abort'. Retry is not implemented yet. */
-  onError?: (ctx: ErrorContext) => Promise<'retry' | 'abort'> | 'retry' | 'abort'
-}
+export type { AgentLoopHooks, ErrorContext, ToolExecutionEndEvent, ToolExecutionStartEvent }
 
 // ── Agent options ───────────────────────────────────────────────────
 
