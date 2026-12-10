@@ -590,3 +590,94 @@ describe('CherryIN Anthropic strict tools', () => {
     }
   })
 })
+
+describe('CherryIN Gemini parallel tool call IDs', () => {
+  const geminiParallelResponse = {
+    candidates: [
+      {
+        content: {
+          role: 'model',
+          parts: [
+            { functionCall: { name: 'get_weather', args: { city: 'Tokyo' } } },
+            { functionCall: { name: 'get_time', args: { tz: 'Asia/Tokyo' } } }
+          ]
+        },
+        finishReason: 'STOP'
+      }
+    ],
+    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 12, totalTokenCount: 22 }
+  }
+
+  const promptOptions: LanguageModelV3CallOptions = {
+    prompt: [{ role: 'user', content: [{ type: 'text', text: 'Check weather and time in Tokyo' }] }],
+    tools: [
+      {
+        type: 'function',
+        name: 'get_weather',
+        inputSchema: { type: 'object', properties: { city: { type: 'string' } } }
+      },
+      {
+        type: 'function',
+        name: 'get_time',
+        inputSchema: { type: 'object', properties: { tz: { type: 'string' } } }
+      }
+    ]
+  }
+
+  it('assigns distinct toolCallIds to parallel Gemini functionCall parts in doGenerate', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_734_000_000_000)
+    try {
+      const fetch: typeof globalThis.fetch = async () =>
+        new Response(JSON.stringify(geminiParallelResponse), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      const model = createCherryIn({ apiKey: 'test-key', fetch })('google/gemini-2.5-pro')
+      const result = await model.doGenerate(promptOptions)
+
+      const toolCalls = result.content.filter((part) => part.type === 'tool-call')
+      expect(toolCalls).toHaveLength(2)
+      expect(toolCalls.map((call) => call.toolName)).toEqual(['get_weather', 'get_time'])
+      const ids = toolCalls.map((call) => call.toolCallId)
+      expect(new Set(ids).size).toBe(2)
+      for (const id of ids) {
+        expect(id).toMatch(/^cherryin-[A-Za-z0-9]+$/)
+      }
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it('assigns distinct toolCallIds to parallel Gemini functionCall parts in doStream', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_734_000_000_000)
+    try {
+      const ssePayload = `data: ${JSON.stringify(geminiParallelResponse)}\n\n`
+      const fetch: typeof globalThis.fetch = async () =>
+        new Response(ssePayload, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' }
+        })
+      const model = createCherryIn({ apiKey: 'test-key', fetch })('google/gemini-2.5-pro')
+      const { stream } = await model.doStream(promptOptions)
+
+      const parts: LanguageModelV3StreamPart[] = []
+      const reader = stream.getReader()
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        parts.push(value)
+      }
+
+      const toolCalls = parts.filter((part) => part.type === 'tool-call')
+      expect(toolCalls).toHaveLength(2)
+      expect(toolCalls.map((call) => call.toolName)).toEqual(['get_weather', 'get_time'])
+      const ids = toolCalls.map((call) => call.toolCallId)
+      expect(new Set(ids).size).toBe(2)
+      for (const id of ids) {
+        expect(id).toMatch(/^cherryin-[A-Za-z0-9]+$/)
+      }
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+})
