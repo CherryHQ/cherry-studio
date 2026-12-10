@@ -1,4 +1,5 @@
 import fs from 'fs/promises'
+import { spawnSync } from 'node:child_process'
 import path from 'path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +7,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { callBuiltinTool, toolText } from '../../__tests__/builtinMcpClient'
 import { createFileSystemServer } from '../server'
 import * as types from '../types'
+
+const hasRealRipgrep = spawnSync('rg', ['--version'], { stdio: 'ignore' }).status === 0
+
+function extractIncludeGlobs(rgArgs: string[]): string[] {
+  const globs: string[] = []
+  for (let i = 0; i < rgArgs.length - 1; i++) {
+    if (rgArgs[i] === '--glob' && !rgArgs[i + 1].startsWith('!')) {
+      globs.push(rgArgs[i + 1])
+    }
+  }
+  return globs
+}
 
 async function grepTool(args: Record<string, unknown>, root: string) {
   const result = await callBuiltinTool(() => createFileSystemServer(root), 'grep', args)
@@ -231,5 +244,72 @@ describe('grep MCP ripgrep integration', () => {
     const result = await grepTool({ pattern: 'needle', path: binaryFile }, workspaceRoot)
 
     expect(getTextContent(result)).not.toContain('needle in the head')
+  })
+
+  it('keeps brace alternations intact instead of splitting on commas inside braces', async () => {
+    const workspaceRoot = await createTempDir('grep-include-braces-root-')
+    const { spy: streamRipgrepSpy } = mockRipgrep([summaryRecord], { exitCode: 1 })
+
+    await grepTool({ pattern: 'needle', path: workspaceRoot, include: '*.{ts,tsx}' }, workspaceRoot)
+
+    expect(extractIncludeGlobs(streamRipgrepSpy.mock.calls[0][0])).toEqual(['*.{ts,tsx}'])
+  })
+
+  it('splits multiple include globs while preserving nested braces', async () => {
+    const workspaceRoot = await createTempDir('grep-include-nested-braces-root-')
+    const { spy: streamRipgrepSpy } = mockRipgrep([summaryRecord], { exitCode: 1 })
+
+    await grepTool(
+      { pattern: 'needle', path: workspaceRoot, include: '*.{ts,tsx}, *.{j{s,sx},md}, *.json' },
+      workspaceRoot
+    )
+
+    expect(extractIncludeGlobs(streamRipgrepSpy.mock.calls[0][0])).toEqual(['*.{ts,tsx}', '*.{j{s,sx},md}', '*.json'])
+  })
+
+  it('preserves commas inside character classes including leading closing brackets and braces', async () => {
+    const workspaceRoot = await createTempDir('grep-include-char-class-root-')
+    const { spy: streamRipgrepSpy } = mockRipgrep([summaryRecord], { exitCode: 1 })
+
+    await grepTool(
+      { pattern: 'needle', path: workspaceRoot, include: '[a,b].ts, [],c].txt, [!],d].txt, [{]e.txt, *.js' },
+      workspaceRoot
+    )
+
+    expect(extractIncludeGlobs(streamRipgrepSpy.mock.calls[0][0])).toEqual([
+      '[a,b].ts',
+      '[],c].txt',
+      '[!],d].txt',
+      '[{]e.txt',
+      '*.js'
+    ])
+  })
+
+  it('ignores empty segments around include commas', async () => {
+    const workspaceRoot = await createTempDir('grep-include-empty-segments-root-')
+    const { spy: streamRipgrepSpy } = mockRipgrep([summaryRecord], { exitCode: 1 })
+
+    await grepTool({ pattern: 'needle', path: workspaceRoot, include: ' , *.ts , , *.js , ' }, workspaceRoot)
+
+    expect(extractIncludeGlobs(streamRipgrepSpy.mock.calls[0][0])).toEqual(['*.ts', '*.js'])
+  })
+
+  it.runIf(hasRealRipgrep)('matches files with real ripgrep when include uses brace alternations', async () => {
+    const workspaceRoot = await createTempDir('grep-include-real-rg-root-')
+    await Promise.all([
+      fs.writeFile(path.join(workspaceRoot, 'match.ts'), 'needle'),
+      fs.writeFile(path.join(workspaceRoot, 'match.tsx'), 'needle'),
+      fs.writeFile(path.join(workspaceRoot, 'match.js'), 'needle'),
+      fs.writeFile(path.join(workspaceRoot, 'match.md'), 'needle')
+    ])
+
+    const text = getTextContent(
+      await grepTool({ pattern: 'needle', path: workspaceRoot, include: '*.{ts,tsx}, *.md' }, workspaceRoot)
+    )
+
+    expect(text).toContain('match.ts')
+    expect(text).toContain('match.tsx')
+    expect(text).toContain('match.md')
+    expect(text).not.toContain('match.js')
   })
 })
