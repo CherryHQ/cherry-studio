@@ -12,6 +12,7 @@ import { type CherryCloudEventSchemas, cherryCloudRequestSchemas } from './cherr
 import { cherryinRequestSchemas } from './cherryin'
 import { citationRequestSchemas } from './citation'
 import { codeCliRequestSchemas } from './codeCli'
+import { commandRequestSchemas } from './command'
 import { type ComputerUseEventSchemas, computerUseRequestSchemas } from './computerUse'
 import { conversationImportRequestSchemas } from './conversationImport'
 import { deepSeekHarnessRequestSchemas } from './deepSeekHarness'
@@ -75,6 +76,7 @@ export const ipcRequestSchemas = {
   ...cherryCloudRequestSchemas,
   ...citationRequestSchemas,
   ...codeCliRequestSchemas,
+  ...commandRequestSchemas,
   ...conversationImportRequestSchemas,
   ...computerUseRequestSchemas,
   ...deepSeekHarnessRequestSchemas,

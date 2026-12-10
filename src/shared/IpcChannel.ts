@@ -34,8 +34,6 @@ export enum IpcChannel {
 
   Shortcut_RegistrationConflict = 'shortcut:registration-conflict',
 
-  NativeCommandPopupMenu_Show = 'native-command-popup-menu:show',
-
   // Tab
   Tab_MoveWindow = 'tab:move-window',
 
