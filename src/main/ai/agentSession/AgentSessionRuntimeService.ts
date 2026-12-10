@@ -52,6 +52,7 @@ import {
 } from '@shared/ai/agentSessionCompaction'
 import {
   AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY,
+  isExplicitContextUsageInvalidation,
   type AgentSessionContextUsage
 } from '@shared/ai/agentSessionContextUsage'
 import { AGENT_SESSION_COST_CACHE_KEY, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
@@ -4144,18 +4145,24 @@ export class AgentSessionRuntimeService extends BaseService {
   private persistContextUsage(entry: AgentSessionRuntimeEntry, result: AgentSessionContextUsage['result']): void {
     if (!this.isCurrentEntry(entry)) return
     if (entry.contextUsageModel !== entry.modelId) return
-    const cache = application.get('CacheService')
-    const key = AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId)
-    if (result.status !== 'confirmed') {
-      // Hover and live pushes can race a confirmed reading mid-turn (#26743): a transient
-      // unknown/unsupported/rejected must never clobber a confirmed value for the same model.
-      // After an explicit invalidate the cache is empty, so a first unknown is still stored.
-      const cached = cache.getShared(key)
+    if (result.status !== 'confirmed' && !isExplicitContextUsageInvalidation(result)) {
+      // Hover refreshes and live Claude Code pushes can race a confirmed reading mid-turn
+      // (#26743): a transient unknown/unsupported/rejected must never clobber a confirmed value
+      // for the same model. Explicit invalidations (ACP model switch, Claude model-changed /
+      // compacted / reset) still clear it, and after an explicit invalidate the cache is empty
+      // so a first unknown is still stored.
+      const cached = application.get('CacheService').getShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId))
       if (cached?.result?.status === 'confirmed') {
         if (!cached.modelId || cached.modelId === entry.modelId) return
       }
     }
-    cache.setShared(key, { modelId: entry.modelId, sessionId: entry.sessionId, result })
+    application
+      .get('CacheService')
+      .setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), {
+        modelId: entry.modelId,
+        sessionId: entry.sessionId,
+        result
+      })
   }
 
   /**

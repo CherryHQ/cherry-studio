@@ -629,6 +629,18 @@ describe('AgentSessionRuntimeService', () => {
     runtimeDriverRegistry.clearForTest()
     toolApprovalRegistry.clear('test-reset')
     vi.clearAllMocks()
+    // clearAllMocks keeps mock implementations, so store-backed and retain-confirmed cache
+    // implementations leak across cases (e.g. into the first-unavailable and close-session
+    // assertions). Reset both cache mocks per test with a fresh store: nothing leaks across
+    // tests, while read-after-write still works within a test.
+    const cacheStore = new Map<string, unknown>()
+    mocks.cacheGetShared.mockReset().mockImplementation((key: string) => cacheStore.get(key))
+    mocks.cacheSetShared.mockReset().mockImplementation((key: string, value: unknown) => {
+      cacheStore.set(key, value)
+    })
+    mocks.cacheDeleteShared.mockReset().mockImplementation((key: string) => {
+      cacheStore.delete(key)
+    })
     mocks.cachePersist.clear()
     mocks.hasSessionMessage.mockReset().mockReturnValue(true)
     mocks.startRuntimeTurn.mockReset()
@@ -6297,6 +6309,36 @@ describe('AgentSessionRuntimeService', () => {
       modelId: baseTurnInput.modelId,
       sessionId: 'session-1',
       result: usage
+    })
+  })
+
+  it('stores a native model-change context usage invalidation event with an unchanged execution id (#26743)', () => {
+    // ACP native model switches keep `runtime:<agent-id>` as the execution id, so the entry model
+    // is unchanged. The explicit unknown invalidation must still clear the previous confirmed
+    // reading instead of being discarded as a transient hover race.
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn(baseTurnInput)
+    const entry = getEntry(service)
+    entry.contextUsageModel = baseTurnInput.modelId
+    mocks.cacheGetShared.mockImplementation((key: string) =>
+      key === 'agent.session.context_usage.session-1'
+        ? { modelId: baseTurnInput.modelId, result: contextReading(42) }
+        : undefined
+    )
+    const invalidation = {
+      status: 'unknown',
+      error: {
+        operation: 'contextUsage',
+        code: 'missing-native-context-or-model',
+        message: 'Model changed; waiting for fresh context usage'
+      }
+    }
+
+    ;(service as any).handleRuntimeEvent(entry, { type: 'context-usage', result: invalidation })
+
+    expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
+      modelId: baseTurnInput.modelId,
+      result: invalidation
     })
   })
 

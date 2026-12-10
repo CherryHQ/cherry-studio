@@ -33,7 +33,7 @@ import { loggerService } from '@logger'
 import { MessageProjection } from '@main/ai/messages/MessageProjection'
 import { projectAgentNonTextPart, type PublishedPartPatch } from '@main/utils/messageOutputProjection'
 import type { AgentChildUpdate, AgentChildView } from '@shared/ai/agentChildProjection'
-import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
+import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY, isExplicitContextUsageInvalidation } from '@shared/ai/agentSessionContextUsage'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { updatedPartValue, type ChildProjectionState, type ChildPartPlacement } from '@shared/ai/messageProjection'
 import { toolResultValue, type DeferredToolResultRef } from '@shared/ai/transport'
@@ -142,8 +142,9 @@ export class ChildThreadProjection {
 
   private persistContextUsage(result: OperationResult<ThreadContextUsage>): void {
     // Keep-last-valid for hover/refresh races (#26743): a transient unknown must not clobber
-    // a confirmed reading. After stop() the cache is deleted, so a first unknown is stored.
-    if (result.status !== 'confirmed') {
+    // a confirmed reading, but explicit invalidations (model change, compaction, reset) clear
+    // it. After stop() the cache is deleted, so a first unknown is stored.
+    if (result.status !== 'confirmed' && !isExplicitContextUsageInvalidation(result)) {
       const cached = application
         .get('CacheService')
         .getShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId))
