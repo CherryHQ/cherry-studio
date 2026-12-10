@@ -84,6 +84,7 @@
   "apiGateway.docs.tags.gemini": "Các endpoint tương thích Gemini, phục vụ dưới `/v1beta` giống API gốc.",
   "apiGateway.docs.tags.openai": "Các endpoint tương thích OpenAI. Trỏ base URL của OpenAI SDK tới gateway này để sử dụng.",
   "api_gateway.errors.internal_bind_permission_denied": "Hệ điều hành từ chối cho Cổng thống nhất nội bộ lắng nghe tại {{address}}, cổng TCP được yêu cầu {{port}} (EACCES). Thử lại yêu cầu. Nếu vẫn thất bại, hãy nhờ quản trị viên hệ thống kiểm tra các hạn chế đối với trình lắng nghe trên giao diện loopback.",
+  "api_gateway.errors.public_bind_address_in_use": "Cổng TCP {{port}} tại {{address}} đang được một chương trình hoặc một phiên bản cổng khác sử dụng (EADDRINUSE). Trong Cài đặt → Cổng thống nhất, chọn cổng khác, rời ô để lưu rồi nhấp Bắt đầu. Cập nhật địa chỉ kết nối trong các ứng dụng khách.",
   "api_gateway.errors.public_bind_permission_denied": "Hệ điều hành từ chối cho Cổng thống nhất lắng nghe tại {{address}}, cổng TCP {{port}} (EACCES). Trong Cài đặt → Cổng thống nhất, chọn cổng khác, rời ô để lưu rồi nhấp Bắt đầu. Cập nhật địa chỉ kết nối trong các ứng dụng khách.",
   "appMenu.about": "Về",
   "appMenu.close": "Đóng cửa sổ",

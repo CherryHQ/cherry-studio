@@ -84,6 +84,7 @@
   "apiGateway.docs.tags.gemini": "Gemini-compatible endpoints, served under `/v1beta` like the upstream API.",
   "apiGateway.docs.tags.openai": "OpenAI-compatible endpoints. Point an OpenAI SDK at this gateway's base URL to use them.",
   "api_gateway.errors.internal_bind_permission_denied": "The operating system refused permission for the internal Unified Gateway to listen at {{address}}, requested TCP port {{port}} (EACCES). Retry the request. If it still fails, ask your system administrator to check restrictions on loopback listeners.",
+  "api_gateway.errors.public_bind_address_in_use": "TCP port {{port}} at {{address}} is already in use by another program or gateway instance (EADDRINUSE). In Settings → Unified Gateway, choose a different Port, leave the field to save, then click Start. Update clients to the new endpoint.",
   "api_gateway.errors.public_bind_permission_denied": "The operating system refused permission for Unified Gateway to listen at {{address}}, TCP port {{port}} (EACCES). In Settings → Unified Gateway, choose a different Port, leave the field to save, then click Start. Update clients to the new endpoint.",
   "appMenu.about": "About",
   "appMenu.close": "Close Window",
