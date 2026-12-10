@@ -29,6 +29,7 @@ export const githubUiPlugin = defineUiPlugin({
     icon: GitHubLogoIcon,
     component: GitHubSettingsCard,
     componentPlacement: 'top',
+    componentTitleKey: 'settings.status.title',
     schema: [
       {
         key: 'pr.defaultDraft',

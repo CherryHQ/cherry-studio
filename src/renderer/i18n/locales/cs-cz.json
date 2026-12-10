@@ -6074,7 +6074,6 @@
   "settings.plugins.clearDataDescription": "Odstranit všechna uložená nastavení, soukromá data a soubory mezipaměti tohoto pluginu.",
   "settings.plugins.clearDataFailed": "Nepodařilo se vymazat data pro {{name}}",
   "settings.plugins.clearDataSuccess": "Data pro {{name}} byla vymazána",
-  "settings.plugins.configure": "Nastavit",
   "settings.plugins.description": "Spravujte vestavěné a rozšiřující pluginy a jejich nastavení.",
   "settings.plugins.disabled": "Zakázáno",
   "settings.plugins.emptyDescription": "Momentálně nejsou registrovány žádné pluginy.",

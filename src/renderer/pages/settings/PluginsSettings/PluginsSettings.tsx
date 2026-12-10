@@ -85,75 +85,70 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
           />
         </SettingGroup>
       ) : (
-        <SettingGroup className="overflow-hidden p-0">
-          <div className="divide-y divide-border-subtle">
-            {allPluginIds.map((pluginId) => {
-              const server = serverPlugins.find((item) => item.id === pluginId)
-              const settingsEntry = registry.getSettingsPage(pluginId)
-              const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
-              const title = settingsEntry
-                ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: pluginId }))
-                : pluginId
-              const description = settingsEntry?.contribution.descriptionKey
-                ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
-                : undefined
-              const enabled = server ? server.installState === 'installed-enabled' : registry.isEnabled(pluginId)
-              const isFaulted = server?.runtimeState === 'faulted'
-              const Icon = settingsEntry?.contribution.icon ?? Blocks
-              const hasConfigPage = Boolean(
-                settingsEntry &&
-                ((settingsEntry.contribution.schema?.length ?? 0) > 0 || settingsEntry.contribution.component)
-              )
-              const openDetail = () => void navigate({ to: '/settings/plugins/$pluginId', params: { pluginId } })
+        <div className="flex flex-col gap-3">
+          {allPluginIds.map((pluginId) => {
+            const server = serverPlugins.find((item) => item.id === pluginId)
+            const settingsEntry = registry.getSettingsPage(pluginId)
+            const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
+            const title = settingsEntry
+              ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: pluginId }))
+              : pluginId
+            const description = settingsEntry?.contribution.descriptionKey
+              ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
+              : undefined
+            const enabled = server ? server.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+            const isFaulted = server?.runtimeState === 'faulted'
+            const Icon = settingsEntry?.contribution.icon ?? Blocks
+            const hasConfigPage = Boolean(
+              settingsEntry &&
+              ((settingsEntry.contribution.schema?.length ?? 0) > 0 || settingsEntry.contribution.component)
+            )
+            const openDetail = () => void navigate({ to: '/settings/plugins/$pluginId', params: { pluginId } })
 
-              const rowSummary = (
-                <>
-                  <div
-                    className={cn(
-                      'flex size-9 shrink-0 items-center justify-center rounded-lg border border-border-subtle transition-colors',
-                      enabled ? 'bg-background-subtle text-foreground' : 'bg-muted/50 text-muted-foreground opacity-55'
-                    )}>
-                    <Icon className="size-5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={cn(
-                          'truncate text-sm font-medium',
-                          enabled ? 'text-foreground' : 'text-muted-foreground'
-                        )}>
-                        {title}
-                      </span>
-                      {server?.builtin && (
-                        <Badge
-                          variant="secondary"
-                          className="h-4.5 px-1.5 py-0 text-[11px] font-normal text-muted-foreground">
-                          {t('settings.plugins.builtinBadge')}
-                        </Badge>
-                      )}
-                      {server?.version && (
-                        <span className="font-mono text-[11px] text-foreground-tertiary">v{server.version}</span>
-                      )}
-                      {isFaulted && (
-                        <Badge className="h-4.5 border-error-border bg-error-subtle px-1.5 py-0 text-[11px] font-normal text-error-subtle-foreground">
-                          {t('settings.plugins.faultedBadge')}
-                        </Badge>
-                      )}
-                    </div>
-                    {description && (
-                      <p className="mt-0.5 line-clamp-2 text-xs leading-4.5 text-muted-foreground">{description}</p>
-                    )}
-                    {isFaulted && server?.lastError && (
-                      <p className="mt-1 truncate text-xs text-error">{server.lastError}</p>
-                    )}
-                  </div>
-                </>
-              )
-
-              return (
+            const rowSummary = (
+              <>
                 <div
-                  key={pluginId}
-                  className="group flex items-center gap-3.5 px-4 py-3.5 transition-colors hover:bg-muted/40">
+                  className={cn(
+                    'flex size-10 shrink-0 items-center justify-center rounded-xl border border-border-subtle transition-colors',
+                    enabled ? 'bg-background-subtle text-foreground' : 'bg-muted/50 text-muted-foreground opacity-55'
+                  )}>
+                  <Icon className="size-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={cn(
+                        'truncate text-[15px] leading-5 font-medium',
+                        enabled ? 'text-foreground' : 'text-muted-foreground'
+                      )}>
+                      {title}
+                    </span>
+                    {server?.builtin && (
+                      <Badge
+                        variant="secondary"
+                        className="h-4.5 px-1.5 py-0 text-[11px] font-normal text-muted-foreground">
+                        {t('settings.plugins.builtinBadge')}
+                      </Badge>
+                    )}
+                    {isFaulted && (
+                      <Badge className="h-4.5 border-error-border bg-error-subtle px-1.5 py-0 text-[11px] font-normal text-error-subtle-foreground">
+                        {t('settings.plugins.faultedBadge')}
+                      </Badge>
+                    )}
+                  </div>
+                  {description && (
+                    <p className="mt-0.5 line-clamp-2 text-xs leading-4.5 text-muted-foreground">{description}</p>
+                  )}
+                  {isFaulted && server?.lastError && (
+                    <p className="mt-1 truncate text-xs text-error">{server.lastError}</p>
+                  )}
+                </div>
+              </>
+            )
+
+            return (
+              <SettingGroup key={pluginId} className="mt-0 overflow-hidden p-0">
+                <div className="group flex items-center gap-3.5 px-5 py-4 transition-colors hover:bg-muted/40">
                   {hasConfigPage ? (
                     <button
                       type="button"
@@ -175,18 +170,19 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
                       <Button
                         variant="ghost"
                         size="icon-sm"
+                        tabIndex={-1}
+                        aria-hidden
                         className="text-muted-foreground group-hover:text-foreground"
-                        aria-label={t('settings.plugins.configure')}
                         onClick={openDetail}>
                         <ChevronRight className="size-4" />
                       </Button>
                     )}
                   </div>
                 </div>
-              )
-            })}
-          </div>
-        </SettingGroup>
+              </SettingGroup>
+            )
+          })}
+        </div>
       )}
     </SettingsContentColumn>
   )

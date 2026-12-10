@@ -6070,7 +6070,6 @@
   "settings.plugins.clearDataDescription": "Xóa toàn bộ tùy chọn đã lưu, dữ liệu riêng tư và tệp bộ nhớ đệm của plugin này.",
   "settings.plugins.clearDataFailed": "Không thể xóa dữ liệu của {{name}}",
   "settings.plugins.clearDataSuccess": "Đã xóa dữ liệu của {{name}}",
-  "settings.plugins.configure": "Cấu hình",
   "settings.plugins.description": "Quản lý các plugin tích hợp và mở rộng cùng cấu hình của chúng.",
   "settings.plugins.disabled": "Đã tắt",
   "settings.plugins.emptyDescription": "Hiện chưa có plugin nào được đăng ký.",

@@ -6070,7 +6070,6 @@
   "settings.plugins.clearDataDescription": "ลบการตั้งค่าที่บันทึกไว้ ข้อมูลส่วนตัว และไฟล์แคชทั้งหมดของปลั๊กอินนี้",
   "settings.plugins.clearDataFailed": "ล้างข้อมูลสำหรับ {{name}} ไม่สำเร็จ",
   "settings.plugins.clearDataSuccess": "ล้างข้อมูลสำหรับ {{name}} แล้ว",
-  "settings.plugins.configure": "กำหนดค่า",
   "settings.plugins.description": "จัดการปลั๊กอินในตัวและส่วนเสริม พร้อมปรับแต่งการตั้งค่า",
   "settings.plugins.disabled": "ปิดใช้งาน",
   "settings.plugins.emptyDescription": "ยังไม่มีปลั๊กอินที่ลงทะเบียนไว้",

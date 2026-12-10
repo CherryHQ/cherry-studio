@@ -6070,7 +6070,6 @@
   "settings.plugins.clearDataDescription": "Αφαίρεση όλων των αποθηκευμένων προτιμήσεων, ιδιωτικών δεδομένων και αρχείων cache για αυτό το πρόσθετο.",
   "settings.plugins.clearDataFailed": "Αποτυχία εκκαθάρισης δεδομένων για {{name}}",
   "settings.plugins.clearDataSuccess": "Τα δεδομένα για {{name}} εκκαθαρίστηκαν",
-  "settings.plugins.configure": "Ρύθμιση",
   "settings.plugins.description": "Διαχειριστείτε τα ενσωματωμένα και επεκτάσιμα πρόσθετα και διαμορφώστε τις ρυθμίσεις τους.",
   "settings.plugins.disabled": "Ανενεργό",
   "settings.plugins.emptyDescription": "Δεν υπάρχουν καταχωρημένα πρόσθετα αυτή τη στιγμή.",

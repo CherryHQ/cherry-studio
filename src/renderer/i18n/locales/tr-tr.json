@@ -6070,7 +6070,6 @@
   "settings.plugins.clearDataDescription": "Bu eklenti için kayıtlı tüm tercihleri, özel verileri ve önbellek dosyalarını kaldır.",
   "settings.plugins.clearDataFailed": "{{name}} verileri temizlenemedi",
   "settings.plugins.clearDataSuccess": "{{name}} verileri temizlendi",
-  "settings.plugins.configure": "Yapılandır",
   "settings.plugins.description": "Yerleşik ve eklenti modüllerini yönetin ve ayarlarını yapılandırın.",
   "settings.plugins.disabled": "Devre dışı",
   "settings.plugins.emptyDescription": "Şu anda kayıtlı eklenti yok.",

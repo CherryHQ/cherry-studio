@@ -6074,7 +6074,6 @@
   "settings.plugins.clearDataDescription": "Elimină toate preferințele salvate, datele private și fișierele cache ale acestui plugin.",
   "settings.plugins.clearDataFailed": "Nu s-au putut șterge datele pentru {{name}}",
   "settings.plugins.clearDataSuccess": "Datele pentru {{name}} au fost șterse",
-  "settings.plugins.configure": "Configurează",
   "settings.plugins.description": "Gestionează pluginurile integrate și extensiile și configurează setările acestora.",
   "settings.plugins.disabled": "Dezactivat",
   "settings.plugins.emptyDescription": "Nu există pluginuri înregistrate momentan.",

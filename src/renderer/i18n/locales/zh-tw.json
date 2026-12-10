@@ -6070,7 +6070,6 @@
   "settings.plugins.clearDataDescription": "移除此插件所有已儲存的偏好設定、私有資料與快取檔案。",
   "settings.plugins.clearDataFailed": "清除 {{name}} 的資料失敗",
   "settings.plugins.clearDataSuccess": "已清除 {{name}} 的資料",
-  "settings.plugins.configure": "設定",
   "settings.plugins.description": "管理內建與擴充插件，切換啟用狀態並調整設定。",
   "settings.plugins.disabled": "已停用",
   "settings.plugins.emptyDescription": "目前尚未註冊任何外掛。",

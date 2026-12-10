@@ -6150,7 +6150,6 @@
   "settings.plugins.clearDataDescription": "Удалить все сохранённые настройки, приватные данные и файлы кэша этого плагина.",
   "settings.plugins.clearDataFailed": "Не удалось очистить данные для {{name}}",
   "settings.plugins.clearDataSuccess": "Данные для {{name}} очищены",
-  "settings.plugins.configure": "Настроить",
   "settings.plugins.description": "Управляйте встроенными и дополнительными плагинами и их параметрами.",
   "settings.plugins.disabled": "Отключён",
   "settings.plugins.emptyDescription": "Зарегистрированные плагины отсутствуют.",

@@ -6070,7 +6070,6 @@
   "settings.plugins.clearDataDescription": "删除此插件所有已保存的偏好设置、私有数据和缓存文件。",
   "settings.plugins.clearDataFailed": "清除 {{name}} 的数据失败",
   "settings.plugins.clearDataSuccess": "已清除 {{name}} 的数据",
-  "settings.plugins.configure": "配置",
   "settings.plugins.description": "管理内置与扩展插件，启用状态及个性化配置。",
   "settings.plugins.disabled": "已禁用",
   "settings.plugins.emptyDescription": "当前尚未注册任何插件。",

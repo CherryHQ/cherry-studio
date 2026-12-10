@@ -6070,7 +6070,6 @@
   "settings.plugins.clearDataDescription": "このプラグインの保存済み設定、プライベートデータ、キャッシュファイルをすべて削除します。",
   "settings.plugins.clearDataFailed": "{{name}} のデータの消去に失敗しました",
   "settings.plugins.clearDataSuccess": "{{name}} のデータを消去しました",
-  "settings.plugins.configure": "設定",
   "settings.plugins.description": "組み込みプラグインや拡張プラグインの有効化と設定を管理します。",
   "settings.plugins.disabled": "無効",
   "settings.plugins.emptyDescription": "登録されているプラグインはありません。",

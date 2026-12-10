@@ -6070,7 +6070,6 @@
   "settings.plugins.clearDataDescription": "Eliminar todas las preferencias guardadas, datos privados y archivos en caché de este plugin.",
   "settings.plugins.clearDataFailed": "Error al borrar los datos de {{name}}",
   "settings.plugins.clearDataSuccess": "Datos de {{name}} borrados",
-  "settings.plugins.configure": "Configurar",
   "settings.plugins.description": "Administra los plugins integrados y de extensión y configura sus ajustes.",
   "settings.plugins.disabled": "Desactivado",
   "settings.plugins.emptyDescription": "No hay complementos registrados actualmente.",

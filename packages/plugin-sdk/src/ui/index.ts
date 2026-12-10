@@ -76,6 +76,8 @@ export interface PluginSettingsContribution {
   readonly schema?: readonly SettingsFieldSchema[]
   readonly component?: ComponentType<PluginSettingsComponentProps>
   readonly componentPlacement?: 'top' | 'bottom'
+  /** Section title the host renders above `component`, so it aligns with schema section titles. */
+  readonly componentTitleKey?: string
 }
 
 export interface UiPluginCommandDef {

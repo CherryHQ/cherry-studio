@@ -6150,7 +6150,6 @@
   "settings.plugins.clearDataDescription": "Usuń wszystkie zapisane ustawienia, dane prywatne i pliki pamięci podręcznej tej wtyczki.",
   "settings.plugins.clearDataFailed": "Nie udało się wyczyścić danych dla {{name}}",
   "settings.plugins.clearDataSuccess": "Wyczyszczono dane dla {{name}}",
-  "settings.plugins.configure": "Konfiguruj",
   "settings.plugins.description": "Zarządzaj wbudowanymi i dodatkowymi wtyczkami oraz ich ustawieniami.",
   "settings.plugins.disabled": "Wyłączona",
   "settings.plugins.emptyDescription": "Brak zarejestrowanych wtyczek.",

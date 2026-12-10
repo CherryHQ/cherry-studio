@@ -6070,7 +6070,6 @@
   "settings.plugins.clearDataDescription": "Supprimer tous les paramètres enregistrés, données privées et fichiers de cache de ce plugin.",
   "settings.plugins.clearDataFailed": "Échec de la suppression des données de {{name}}",
   "settings.plugins.clearDataSuccess": "Données de {{name}} effacées",
-  "settings.plugins.configure": "Configurer",
   "settings.plugins.description": "Gérer les plugins intégrés et d’extension ainsi que leurs paramètres.",
   "settings.plugins.disabled": "Désactivé",
   "settings.plugins.emptyDescription": "Aucun plugin enregistré pour le moment.",

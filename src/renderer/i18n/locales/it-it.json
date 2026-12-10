@@ -6070,7 +6070,6 @@
   "settings.plugins.clearDataDescription": "Rimuovi tutte le preferenze salvate, i dati privati e i file di cache di questo plugin.",
   "settings.plugins.clearDataFailed": "Impossibile cancellare i dati di {{name}}",
   "settings.plugins.clearDataSuccess": "Dati di {{name}} cancellati",
-  "settings.plugins.configure": "Configura",
   "settings.plugins.description": "Gestisci i plugin integrati ed estesi e le relative impostazioni.",
   "settings.plugins.disabled": "Disattivato",
   "settings.plugins.emptyDescription": "Nessun plugin registrato al momento.",

@@ -33,6 +33,7 @@ export const vcsUiPlugin = defineUiPlugin({
     icon: GitLogoIcon,
     component: VcsSettingsCard,
     componentPlacement: 'top',
+    componentTitleKey: 'settings.status.title',
     schema: [
       {
         key: 'worktree.branchPrefix',
