@@ -16,7 +16,7 @@ import { useChartTheme } from './use-chart-theme'
 // whose state cannot track the live selection. The keyboard controls expose
 // one button per actionable, trackable name; unnamed slices stay toggleable
 // through the canvas legend.
-export function legendCategoryNames(data: Array<{ name: string }>): string[] {
+export function legendCategoryNames<T extends { name: string }>(data: T[]): string[] {
   const names: string[] = []
   for (const datum of data) {
     if (datum.name && !names.includes(datum.name)) names.push(datum.name)
