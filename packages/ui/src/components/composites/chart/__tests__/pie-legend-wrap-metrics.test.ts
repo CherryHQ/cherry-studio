@@ -52,8 +52,8 @@ const cases: Array<[string, string]> = [
 const LEGEND_MAX_LINES = 2
 
 describe.each([
-  ['12px Microsoft YaHei', yaheiWidth],
-  ['12px extra-wide-metrics', extraWideWidth]
+  ['normal normal 12px Microsoft YaHei', yaheiWidth],
+  ['normal normal 12px extra-wide-metrics', extraWideWidth]
 ])('under %s', (font, charWidth) => {
   it('keeps the wrap simulation identical to zrender wrapText and caps at two lines', () => {
     platformApi.measureText = (text: string) => {

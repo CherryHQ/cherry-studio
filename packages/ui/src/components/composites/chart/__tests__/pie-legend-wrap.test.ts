@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { buildPieChart, LEGEND_FONT, LEGEND_FONT_FAMILY, wrapLegendLines } from '../charts/build-pie-chart'
+import { buildPieChart, wrapLegendLines } from '../charts/build-pie-chart'
 import type { ChartTheme } from '../use-chart-theme'
 
 const theme: ChartTheme = {
@@ -155,11 +155,26 @@ describe('buildPieChart legend overlap guard (#27054)', () => {
     expect(legend.tooltip?.show).toBe(true)
   })
 
-  it('resolves the legend font the way ECharts global default does off Windows', () => {
+  it.each([
+    ['Win32', 'Microsoft YaHei'],
+    ['Linux x86_64', 'sans-serif']
+  ])('resolves the legend font the way ECharts global default does on %s', async (platform, family) => {
     // echarts/lib/model/globalDefault.js: 'Microsoft YaHei' when
-    // navigator.platform matches /^Win/, 'sans-serif' otherwise. Tests run
-    // off Windows, so the measurement font is the sans-serif shorthand.
-    expect(LEGEND_FONT_FAMILY).toBe('sans-serif')
-    expect(LEGEND_FONT).toBe('12px sans-serif')
+    // navigator.platform matches /^Win/, 'sans-serif' otherwise. The
+    // measurement font is the full makeFont string, including the normal
+    // style and weight, so it keys the same char-width cache as the renderer.
+    vi.resetModules()
+    vi.stubGlobal('navigator', { platform })
+    const mod = await import('../charts/build-pie-chart')
+    expect(mod.LEGEND_FONT_FAMILY).toBe(family)
+    expect(mod.LEGEND_FONT).toBe(`normal normal 12px ${family}`)
+    vi.unstubAllGlobals()
+  })
+
+  it('bounds the legend tooltip so a long hovered name wraps inside the panel', () => {
+    const option = buildPieChart({ data: [{ name: 'W'.repeat(190), value: 1 }] }, false, theme)
+    const legend = option.legend as { tooltip?: { show?: boolean; extraCssText?: string } }
+    expect(legend.tooltip?.extraCssText).toContain('max-width')
+    expect(legend.tooltip?.extraCssText).toContain('white-space: normal')
   })
 })

@@ -20,12 +20,14 @@ registerEchartsModules([EchartsPieChart, LegendComponent, TimelineComponent, Too
 // The legend sets no textStyle fontFamily, so its text inherits ECharts'
 // global default textStyle (echarts/lib/model/globalDefault.js): 'Microsoft
 // YaHei' when navigator.platform matches /^Win/, 'sans-serif' elsewhere, at
-// 12px. The cap below measures with that exact resolved font, so the
-// simulation and the renderer share one set of metrics on every platform.
+// 12px with normal style and weight. The cap below measures with the exact
+// font string zrender's makeFont builds for the rendered legend text
+// ('normal normal 12px <family>'), so the simulation and the renderer share
+// one char-width cache entry and one set of metrics on every platform.
 const LEGEND_FONT_SIZE = 12
 export const LEGEND_FONT_FAMILY =
   typeof navigator !== 'undefined' && (navigator.platform || '').startsWith('Win') ? 'Microsoft YaHei' : 'sans-serif'
-export const LEGEND_FONT = `${LEGEND_FONT_SIZE}px ${LEGEND_FONT_FAMILY}`
+export const LEGEND_FONT = `normal normal ${LEGEND_FONT_SIZE}px ${LEGEND_FONT_FAMILY}`
 const LEGEND_LINE_WIDTH = 240
 const LEGEND_MAX_LINES = 2
 
@@ -247,7 +249,9 @@ export function buildPieChart(
       // Long category names wrap instead of being clipped when the scroll
       // legend paginates (#26923, #26900).
       textStyle: { color: theme.mutedForeground, width: 240, height: 32, overflow: 'break' },
-      tooltip: { show: true },
+      // Bound the HTML tooltip and let unbroken ids wrap; the default
+      // nowrap lets a long category name overflow the panel (#27054).
+      tooltip: { show: true, extraCssText: 'max-width: 360px; white-space: normal; word-break: break-all;' },
       pageIconColor: theme.mutedForeground,
       pageIconInactiveColor: theme.border,
       pageTextStyle: { color: theme.foregroundTertiary }
