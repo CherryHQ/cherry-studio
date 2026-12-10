@@ -82,10 +82,11 @@ interface PluginSchemaFieldRowProps {
   readonly pluginId: string
   readonly field: SettingsFieldSchema
   readonly value: unknown
+  readonly disabled?: boolean
   readonly onChange: (nextValue: unknown) => void
 }
 
-function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchemaFieldRowProps) {
+function PluginSchemaFieldRow({ pluginId, field, value, disabled = false, onChange }: PluginSchemaFieldRowProps) {
   const { t: tApp } = useTranslation()
   const { t } = usePluginNamespaceTranslation(pluginId)
   const resolvedValue = value !== undefined ? value : field.defaultValue
@@ -204,13 +205,19 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
               size="icon-sm"
               className="size-7 text-muted-foreground hover:text-foreground"
               aria-label={tApp('settings.plugins.resetField')}
+              disabled={disabled}
               onClick={handleReset}>
               <RotateCcw className="size-3.5" />
             </Button>
           </Tooltip>
         )}
         {field.type === 'boolean' && (
-          <Switch size="sm" checked={Boolean(resolvedValue)} onCheckedChange={(checked) => onChange(checked)} />
+          <Switch
+            size="sm"
+            checked={Boolean(resolvedValue)}
+            disabled={disabled}
+            onCheckedChange={(checked) => onChange(checked)}
+          />
         )}
         {field.type === 'string' && field.inputKind === 'directory' && (
           <InputGroup className={cn('h-8 bg-transparent dark:bg-input/30', settingsControlClasses.field)}>
@@ -218,6 +225,7 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
               className="font-mono text-xs"
               placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
               value={draft}
+              disabled={disabled}
               onChange={(event) => scheduleCommitText(event.target.value)}
               onBlur={() => commitText(draft)}
             />
@@ -226,6 +234,7 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
                 <InputGroupButton
                   size="icon-xs"
                   aria-label={tApp('settings.plugins.chooseDirectory')}
+                  disabled={disabled}
                   onClick={() => void handlePickDirectory()}>
                   <FolderOpen className="size-3.5" />
                 </InputGroupButton>
@@ -238,6 +247,7 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
             className={cn('h-8', settingsControlClasses.field, isMono ? 'font-mono text-xs' : 'text-sm')}
             placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
             value={draft}
+            disabled={disabled}
             onChange={(event) => scheduleCommitText(event.target.value)}
             onBlur={() => commitText(draft)}
           />
@@ -247,12 +257,16 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
             type="number"
             className={cn('h-8 text-right text-sm tabular-nums', settingsControlClasses.compact)}
             value={draft}
+            disabled={disabled}
             onChange={(event) => scheduleCommitText(event.target.value)}
             onBlur={() => commitText(draft)}
           />
         )}
         {field.type === 'select' && (
-          <Select value={typeof resolvedValue === 'string' ? resolvedValue : ''} onValueChange={onChange}>
+          <Select
+            value={typeof resolvedValue === 'string' ? resolvedValue : ''}
+            disabled={disabled}
+            onValueChange={onChange}>
             <SelectTrigger size="sm" className={cn('h-8', settingsControlClasses.field)}>
               <SelectValue />
             </SelectTrigger>
@@ -510,13 +524,18 @@ export function PluginSettingsDetail({
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
   const customCard = CustomComponent ? (
-    <div className="mt-8 px-4 first:mt-6">
+    <section className="mt-8 px-4 first:mt-6">
+      {entry?.contribution.componentTitleKey && (
+        <div className="mb-2.5">
+          <SettingTitle>{tPlugin(entry.contribution.componentTitleKey)}</SettingTitle>
+        </div>
+      )}
       <ErrorBoundary>
         <PluginScopeProvider pluginId={pluginId}>
           <CustomComponent pluginId={pluginId} enabled={isEnabled} settingsRevision={settingsRevision} />
         </PluginScopeProvider>
       </ErrorBoundary>
-    </div>
+    </section>
   ) : null
 
   const infoRows: Array<{ readonly label: string; readonly value?: string; readonly href?: string }> = []
@@ -822,6 +841,7 @@ export function PluginSettingsDetail({
                     pluginId={pluginId}
                     field={field}
                     value={Object.hasOwn(settingsValues, field.key) ? settingsValues[field.key] : undefined}
+                    disabled={!isEnabled}
                     onChange={(nextValue) => void handleSettingChange(field.key, nextValue)}
                   />
                   <SettingDivider className={settingsFlatDividerClassName} />

@@ -1,4 +1,15 @@
-import { AlertTriangle, Check, CheckCircle2, Copy, ExternalLink, RefreshCw, Terminal, XCircle } from 'lucide-react'
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Loader2,
+  PowerOff,
+  RefreshCw,
+  XCircle
+} from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
@@ -8,9 +19,16 @@ import {
   usePluginRpcClient,
   usePluginTranslation
 } from '@cherrystudio/plugin-sdk/ui'
-import { Badge, Button, Tooltip } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 
 import type { VcsEnvStatus, VcsRpcContract } from '../server/rpcContract'
+
+const TONE = {
+  neutral: { band: 'border-border-subtle bg-muted/40', chip: 'border-border-subtle text-muted-foreground' },
+  success: { band: 'border-success-border bg-success-subtle', chip: 'border-success-border text-success' },
+  warning: { band: 'border-warning-border bg-warning-subtle', chip: 'border-warning-border text-warning' },
+  error: { band: 'border-error-border bg-error-subtle', chip: 'border-error-border text-error' }
+} as const
 
 export function VcsSettingsCard({ enabled = true, settingsRevision = 0 }: PluginSettingsComponentProps) {
   const { t } = usePluginTranslation()
@@ -78,55 +96,43 @@ export function VcsSettingsCard({ enabled = true, settingsRevision = 0 }: Plugin
     }
   }
 
+  const checking = enabled && !pluginDisabled && loading && !status
+
+  const state =
+    pluginDisabled || !enabled
+      ? { tone: 'neutral' as const, Icon: PowerOff, spin: false, label: t('settings.status.disabled_badge') }
+      : checking
+        ? { tone: 'neutral' as const, Icon: Loader2, spin: true, label: t('common.loading') }
+        : status?.installed
+          ? { tone: 'success' as const, Icon: CheckCircle2, spin: false, label: t('settings.status.ready') }
+          : status?.reason === 'macos_clt_missing'
+            ? { tone: 'warning' as const, Icon: AlertTriangle, spin: false, label: t('settings.status.clt_missing') }
+            : { tone: 'error' as const, Icon: XCircle, spin: false, label: t('settings.status.missing') }
+
   return (
-    <div
-      style={{ backgroundColor: 'var(--settings-group-background, var(--card))' }}
-      className="rounded-xl border border-border/60 bg-card px-4 py-3.5 dark:border-border/80">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="overflow-hidden rounded-xl border border-border/60 dark:border-border/80">
+      <div className={`flex flex-wrap items-start justify-between gap-3 border-b px-4 py-3 ${TONE[state.tone].band}`}>
         <div className="flex min-w-0 items-start gap-3">
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-background-subtle text-foreground">
-            <Terminal className="size-4" />
+          <div
+            className={`flex size-9 shrink-0 items-center justify-center rounded-lg border bg-background ${TONE[state.tone].chip}`}>
+            <state.Icon className={`size-4${state.spin ? ' animate-spin' : ''}`} />
           </div>
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-medium text-foreground">{t('settings.status.title')}</span>
-              {pluginDisabled || !enabled ? (
-                <Badge variant="outline" className="h-5 px-1.5 py-0 text-[11px] font-normal text-muted-foreground">
-                  {t('settings.status.disabled_badge')}
-                </Badge>
-              ) : status?.installed ? (
-                <Badge className="h-5 gap-1 border-success-border bg-success-subtle px-1.5 py-0 text-[11px] font-normal text-success-subtle-foreground">
-                  <CheckCircle2 className="size-3" />
-                  {t('settings.status.ready')}
-                </Badge>
-              ) : status?.reason === 'macos_clt_missing' ? (
-                <Badge className="h-5 gap-1 border-warning-border bg-warning-subtle px-1.5 py-0 text-[11px] font-normal text-warning-subtle-foreground">
-                  <AlertTriangle className="size-3" />
-                  {t('settings.status.clt_missing')}
-                </Badge>
-              ) : status ? (
-                <Badge className="h-5 gap-1 border-error-border bg-error-subtle px-1.5 py-0 text-[11px] font-normal text-error-subtle-foreground">
-                  <XCircle className="size-3" />
-                  {t('settings.status.missing')}
-                </Badge>
-              ) : null}
-            </div>
-            <p className="mt-1 text-xs leading-4.5 text-muted-foreground">{t('settings.status.subtitle')}</p>
+            <div className="text-[15px] leading-5 font-medium text-foreground">{state.label}</div>
+            <p className="mt-0.5 text-xs leading-4.5 text-muted-foreground">{t('settings.status.subtitle')}</p>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {!pluginDisabled && enabled && status && !status.installed && (
-            <Tooltip title={t('settings.status.install_docs')} asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground hover:text-foreground"
-                aria-label={t('settings.status.install_docs')}
-                onClick={() => void openExternalUrl('https://git-scm.com/downloads')}>
-                <ExternalLink className="size-3.5" />
-              </Button>
-            </Tooltip>
-          )}
+          <Tooltip title={t('settings.status.install_docs')} asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground hover:text-foreground"
+              aria-label={t('settings.status.install_docs')}
+              onClick={() => void openExternalUrl('https://git-scm.com/downloads')}>
+              <ExternalLink className="size-3.5" />
+            </Button>
+          </Tooltip>
           <Button variant="outline" size="sm" disabled={loading || !enabled} onClick={() => void refresh()}>
             <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
             <span>{t('settings.status.recheck')}</span>
@@ -134,61 +140,81 @@ export function VcsSettingsCard({ enabled = true, settingsRevision = 0 }: Plugin
         </div>
       </div>
 
-      {(pluginDisabled || !enabled) && (
-        <p className="mt-3 text-xs text-muted-foreground">{t('settings.status.enable_hint')}</p>
-      )}
+      <div
+        style={{ backgroundColor: 'var(--settings-group-background, var(--card))' }}
+        className="flex flex-col gap-3 px-4 py-3.5 empty:hidden">
+        {(pluginDisabled || !enabled) && (
+          <p className="text-xs text-muted-foreground">{t('settings.status.enable_hint')}</p>
+        )}
 
-      {!pluginDisabled && enabled && status && (
-        <div className="mt-3 space-y-2.5 rounded-lg border border-border-subtle/60 bg-background-subtle/80 px-3.5 py-2.5">
-          <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">
+        {checking && (
+          <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+            {Array.from({ length: 3 }, (_, index) => (
+              <div key={index} className={index === 2 ? 'min-w-0 sm:col-span-2' : 'min-w-0'}>
+                <div className="h-3 w-16 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+                <div className="mt-1.5 h-4 w-40 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!pluginDisabled && enabled && status && (
+          <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
             <div className="min-w-0">
-              <div className="text-[11px] leading-4 text-muted-foreground">{t('settings.status.version_label')}</div>
-              <div className="mt-0.5 truncate font-mono text-xs text-foreground">
+              <div className="text-xs leading-4 text-muted-foreground">{t('settings.status.version_label')}</div>
+              <div className="mt-0.5 truncate font-mono text-[13px] leading-4.5 text-foreground">
                 {status.version ? `v${status.version}` : '—'}
               </div>
             </div>
             <div className="min-w-0">
-              <div className="text-[11px] leading-4 text-muted-foreground">{t('settings.status.binary_label')}</div>
-              <div className="mt-0.5 truncate font-mono text-xs text-foreground" title={status.binaryPath ?? undefined}>
+              <div className="text-xs leading-4 text-muted-foreground">{t('settings.status.binary_label')}</div>
+              <div
+                className="mt-0.5 truncate font-mono text-[13px] leading-4.5 text-foreground"
+                title={status.binaryPath ?? undefined}>
                 {status.binaryPath ?? '—'}
               </div>
             </div>
             <div className="min-w-0 sm:col-span-2">
-              <div className="text-[11px] leading-4 text-muted-foreground">
-                {t('settings.status.worktrees_root_label')}
-              </div>
-              <div className="mt-0.5 truncate font-mono text-xs text-foreground" title={status.worktreesRoot}>
+              <div className="text-xs leading-4 text-muted-foreground">{t('settings.status.worktrees_root_label')}</div>
+              <div
+                className="mt-0.5 truncate font-mono text-[13px] leading-4.5 text-foreground"
+                title={status.worktreesRoot}>
                 {status.worktreesRoot}
               </div>
             </div>
           </div>
+        )}
 
-          {!status.installed && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2 text-xs text-muted-foreground">
-              <span>
-                {status.reason === 'macos_clt_missing'
-                  ? t('settings.status.clt_hint')
-                  : t('settings.status.missing_hint')}
-              </span>
-              {status.reason === 'macos_clt_missing' && (
-                <button
-                  type="button"
-                  onClick={() => void handleCopyInstallCommand()}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-card px-2 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:bg-muted/60">
-                  <span>xcode-select --install</span>
-                  {copiedCommand ? (
-                    <Check className="size-3 text-success" />
-                  ) : (
-                    <Copy className="size-3 text-muted-foreground" />
-                  )}
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+        {!pluginDisabled && enabled && status && !status.installed && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3 text-xs text-muted-foreground">
+            <span>
+              {status.reason === 'macos_clt_missing'
+                ? t('settings.status.clt_hint')
+                : t('settings.status.missing_hint')}
+            </span>
+            {status.reason === 'macos_clt_missing' && (
+              <button
+                type="button"
+                onClick={() => void handleCopyInstallCommand()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-card px-2 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:bg-muted/60">
+                <span>xcode-select --install</span>
+                {copiedCommand ? (
+                  <Check className="size-3 text-success" />
+                ) : (
+                  <Copy className="size-3 text-muted-foreground" />
+                )}
+              </button>
+            )}
+          </div>
+        )}
 
-      {errorMessage && <p className="mt-3 text-xs text-error">{errorMessage}</p>}
+        {errorMessage && (
+          <div className="flex items-start gap-2 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
+            <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+            <span className="min-w-0 break-all">{errorMessage}</span>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
