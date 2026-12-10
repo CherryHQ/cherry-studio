@@ -8,6 +8,7 @@ import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
+import type { Model } from '@shared/data/types/model'
 
 import { CherryCloudModelSelector } from '../CherryCloudModelSelector'
 
@@ -214,6 +215,7 @@ describe('Built-in CherryAI models', () => {
     providerId: 'cherryai',
     name: 'Qwen',
     capabilities: [],
+    supportsStreaming: true,
     isEnabled: true,
     isHidden: false
   }
@@ -348,5 +350,48 @@ describe('Built-in CherryAI models', () => {
       />
     )
     expect(screen.queryByTestId('model-selector-item-cherryai::qwen')).not.toBeInTheDocument()
+  })
+
+  // A hidden CherryAI selection must survive adding a visible model: hiding is
+  // display-only, so the object-valued emission still resolves the hidden target.
+  it('keeps a hidden CherryAI selection when adding a visible model from a multi-model picker', async () => {
+    const user = userEvent.setup()
+    MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
+    plans.phase = 'signed-in'
+    availability.hidesEveryModel = false
+    const gpt4 = {
+      id: 'openai::gpt-4',
+      providerId: 'openai',
+      name: 'GPT-4',
+      capabilities: [],
+      isEnabled: true,
+      isHidden: false
+    }
+    const providers = [
+      { id: 'cherryai', name: 'CherryAI', apiKeys: [], authType: 'api-key', settings: {}, isEnabled: true },
+      { id: 'openai', name: 'OpenAI', apiKeys: [], authType: 'api-key', settings: {}, isEnabled: true }
+    ]
+    mockUseQuery.mockImplementation((path: string) => ({
+      data: path === '/models' ? [qwen, gpt4] : path === '/providers' ? providers : [],
+      isLoading: false,
+      isRefreshing: false,
+      refetch: vi.fn(async () => undefined),
+      mutate: vi.fn(async () => undefined)
+    }))
+    request.mockImplementation(async () => ({ ok: true, data: undefined }))
+    const onSelect = vi.fn()
+    render(
+      <CherryCloudModelSelector
+        multiple
+        multiSelectMode
+        open
+        value={[qwen as Model]}
+        onSelect={onSelect}
+        trigger={<button type="button">Models</button>}
+      />
+    )
+    expect(screen.queryByTestId('model-selector-item-cherryai::qwen')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('model-selector-item-openai::gpt-4'))
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith([qwen, gpt4]))
   })
 })

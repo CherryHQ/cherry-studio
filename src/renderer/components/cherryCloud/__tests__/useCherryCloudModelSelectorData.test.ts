@@ -323,10 +323,14 @@ describe('Cloud selector policy', () => {
       isHidden: false
     } as Model
 
-    expect(result.current.modelFilter(cherryaiModel)).toBe(false)
-    expect(result.current.modelFilter(subscriptionModel)).toBe(false)
+    expect(result.current.visibilityFilter(cherryaiModel)).toBe(false)
+    expect(result.current.visibilityFilter(subscriptionModel)).toBe(false)
     expect(otherModel.providerId).not.toBe(CHERRYAI_PROVIDER_ID)
-    expect(result.current.modelFilter(otherModel)).toBe(true)
+    expect(result.current.visibilityFilter(otherModel)).toBe(true)
+    // Visibility is display-only: both managed models stay selectable so an
+    // existing selection keeps resolving (and emitting) while hidden.
+    expect(result.current.modelFilter(cherryaiModel)).toBe(true)
+    expect(result.current.modelFilter(subscriptionModel)).toBe(true)
   })
 
   it('hides managed CherryAI models from agent pickers when hidden', () => {
@@ -350,8 +354,10 @@ describe('Cloud selector policy', () => {
       isEnabled: true,
       isHidden: false
     } as Model
-    expect(result.current.modelFilter(cherryaiModel)).toBe(false)
-    expect(result.current.modelFilter(subscriptionModel)).toBe(false)
+    expect(result.current.visibilityFilter(cherryaiModel)).toBe(false)
+    expect(result.current.visibilityFilter(subscriptionModel)).toBe(false)
+    expect(result.current.modelFilter(cherryaiModel)).toBe(true)
+    expect(result.current.modelFilter(subscriptionModel)).toBe(true)
   })
 
   it('drops the CherryAI group from the selector when hidden', () => {
@@ -388,6 +394,43 @@ describe('Cloud selector policy', () => {
     expect(groupIds()).toContain('other-a')
     expect(result.current.modelItems.map((item) => item.modelId)).not.toContain(`${CHERRYAI_PROVIDER_ID}::model`)
     expect(result.current.modelItems.map((item) => item.modelId)).not.toContain(`${CHERRY_CLOUD_PROVIDER_ID}::model`)
+  })
+
+  it('keeps a selected hidden CherryAI model resolvable while hiding its rows', () => {
+    const providers: Provider[] = [CHERRYAI_PROVIDER_ID, 'other-a'].map((id) => ({
+      id,
+      name: id,
+      apiKeys: [],
+      authType: 'api-key',
+      reportsActualCost: false,
+      settings: {},
+      isEnabled: true
+    }))
+    const models: Model[] = providers.map(({ id }) => ({
+      id: `${id}::model`,
+      providerId: id,
+      name: id,
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }))
+    mockUseQuery.mockImplementation((path) => ({
+      data: path === '/providers' ? providers : path === '/models' ? models : [],
+      isLoading: false,
+      isRefreshing: false,
+      refetch: vi.fn(),
+      mutate: vi.fn()
+    }))
+    MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
+    const { result } = renderHook(() =>
+      useCherryCloudModelSelectorData({ searchText: '', selectedModelIds: [`${CHERRYAI_PROVIDER_ID}::model`] })
+    )
+    // Rows hide the group, but resolution keeps the existing selection intact so a
+    // later toggle of another model still emits the hidden CherryAI target.
+    expect(result.current.selectableModelsById.has(`${CHERRYAI_PROVIDER_ID}::model`)).toBe(true)
+    expect(result.current.resolvedSelectedModelIds).toEqual([`${CHERRYAI_PROVIDER_ID}::model`])
+    expect(result.current.modelItems.map((item) => item.modelId)).not.toContain(`${CHERRYAI_PROVIDER_ID}::model`)
   })
 
   it('suppresses locked rows and subscription prompts when hidden', async () => {
