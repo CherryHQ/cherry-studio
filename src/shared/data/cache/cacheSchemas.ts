@@ -490,6 +490,7 @@ export type RendererPersistCacheSchema = {
   'local_agent.model_catalogs': Record<string, CacheValueTypes.LocalAgentModelCacheEntry>
   'ui.model_selector.presentation': 'popover' | 'dialog'
   'ui.model_selector.cherryai_pinned': boolean
+  'ui.model_selector.cherryai_hidden': boolean
   'ui.browser.import_prompt_hidden': boolean
   // Set by the composer's "don't ask again" when another surface replaces a non-empty draft.
   'ui.composer.prefill_confirm_hidden': boolean
@@ -586,6 +587,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'local_agent.model_catalogs': {},
   'ui.model_selector.presentation': 'popover',
   'ui.model_selector.cherryai_pinned': true,
+  'ui.model_selector.cherryai_hidden': false,
   'ui.browser.import_prompt_hidden': false,
   'ui.composer.prefill_confirm_hidden': false,
   'ui.browser.last_urls': {},

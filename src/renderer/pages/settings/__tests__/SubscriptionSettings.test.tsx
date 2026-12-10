@@ -1,7 +1,8 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SWRConfig } from 'swr'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type {
   CherryCloudAccountPlans,
@@ -157,6 +158,10 @@ afterEach(() => {
   receiptFixture.refresh = undefined
   vi.clearAllMocks()
   vi.unstubAllEnvs()
+})
+
+beforeEach(() => {
+  MockUseCacheUtils.resetMocks()
 })
 
 session.status = signedIn('account-1')
@@ -401,5 +406,31 @@ describe('SubscriptionSettings', () => {
 
     expect(await screen.findByText('Plus')).toBeInTheDocument()
     expect(screen.queryByText(/19\.9|CNY|month/)).not.toBeInTheDocument()
+  })
+
+  it('shows CherryAI models by default and hides them via the visibility switch', async () => {
+    requestMock.mockResolvedValue(paidPlans('Plus'))
+    renderSettings()
+
+    const toggle = await screen.findByRole('switch', {
+      name: 'settings.subscription.cherryai_visibility.show_models'
+    })
+    expect(toggle).toBeChecked()
+    expect(MockUseCacheUtils.getPersistCacheValue('ui.model_selector.cherryai_hidden')).toBe(false)
+
+    await userEvent.click(toggle)
+
+    expect(MockUseCacheUtils.getPersistCacheValue('ui.model_selector.cherryai_hidden')).toBe(true)
+  })
+
+  it('restores the visibility switch from persisted hidden state', async () => {
+    MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
+    requestMock.mockResolvedValue(paidPlans('Plus'))
+    renderSettings()
+
+    const toggle = await screen.findByRole('switch', {
+      name: 'settings.subscription.cherryai_visibility.show_models'
+    })
+    expect(toggle).not.toBeChecked()
   })
 })

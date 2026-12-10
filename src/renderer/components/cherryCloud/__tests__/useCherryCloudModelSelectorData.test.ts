@@ -289,4 +289,125 @@ describe('Cloud selector policy', () => {
     })
     expect(result.current.offers).toEqual([])
   })
+
+  it('hides managed CherryAI models from both conversation and agent pickers when hidden', () => {
+    MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
+    const { result } = renderHook(() => useCherryCloudModelSelectorPolicy({}))
+    expect(result.current.isCherryAIHidden).toBe(true)
+
+    const cherryaiModel = {
+      id: `${CHERRYAI_PROVIDER_ID}::qwen`,
+      providerId: CHERRYAI_PROVIDER_ID,
+      name: 'Qwen',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as Model
+    const subscriptionModel = {
+      id: `${CHERRY_CLOUD_PROVIDER_ID}::deepseek-v4`,
+      providerId: CHERRY_CLOUD_PROVIDER_ID,
+      name: 'DeepSeek',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as Model
+    const otherModel = {
+      id: 'openai::gpt-4o',
+      providerId: 'openai',
+      name: 'GPT-4o',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as Model
+
+    expect(result.current.modelFilter(cherryaiModel)).toBe(false)
+    expect(result.current.modelFilter(subscriptionModel)).toBe(false)
+    expect(otherModel.providerId).not.toBe(CHERRYAI_PROVIDER_ID)
+    expect(result.current.modelFilter(otherModel)).toBe(true)
+  })
+
+  it('hides managed CherryAI models from agent pickers when hidden', () => {
+    MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
+    const { result } = renderHook(() => useCherryCloudModelSelectorPolicy({ includeAgentOnlyModels: true }))
+    const cherryaiModel = {
+      id: `${CHERRYAI_PROVIDER_ID}::qwen`,
+      providerId: CHERRYAI_PROVIDER_ID,
+      name: 'Qwen',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as Model
+    const subscriptionModel = {
+      id: `${CHERRY_CLOUD_PROVIDER_ID}::deepseek-v4`,
+      providerId: CHERRY_CLOUD_PROVIDER_ID,
+      name: 'DeepSeek',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as Model
+    expect(result.current.modelFilter(cherryaiModel)).toBe(false)
+    expect(result.current.modelFilter(subscriptionModel)).toBe(false)
+  })
+
+  it('drops the CherryAI group from the selector when hidden', () => {
+    const providers: Provider[] = [CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID, 'other-a'].map((id) => ({
+      id,
+      name: id,
+      apiKeys: [],
+      authType: 'api-key',
+      reportsActualCost: false,
+      settings: {},
+      isEnabled: true
+    }))
+    const models: Model[] = providers.map(({ id }) => ({
+      id: `${id}::model`,
+      providerId: id,
+      name: id,
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }))
+    mockUseQuery.mockImplementation((path) => ({
+      data: path === '/providers' ? providers : path === '/models' ? models : [],
+      isLoading: false,
+      isRefreshing: false,
+      refetch: vi.fn(),
+      mutate: vi.fn()
+    }))
+    MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
+    const { result } = renderHook(() => useCherryCloudModelSelectorData({ searchText: '' }))
+    const groupIds = () =>
+      result.current.listItems.flatMap((item) => (item.type === 'group' ? [item.provider?.id] : []))
+    expect(groupIds()).not.toContain(CHERRYAI_PROVIDER_ID)
+    expect(groupIds()).toContain('other-a')
+    expect(result.current.modelItems.map((item) => item.modelId)).not.toContain(`${CHERRYAI_PROVIDER_ID}::model`)
+    expect(result.current.modelItems.map((item) => item.modelId)).not.toContain(`${CHERRY_CLOUD_PROVIDER_ID}::model`)
+  })
+
+  it('suppresses locked rows and subscription prompts when hidden', async () => {
+    mocks.phase = 'signed-out'
+    mocks.data = undefined
+    mocks.amdLocked = [offer('amd/qwen', ['chat', 'translate'])]
+    mocks.signInLocked = [offer('member-model', ['agent', 'chat', 'translate'])]
+    vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        measured_at: '2026-11-09T00:00:00Z',
+        plans: [{ id: 'bb75457d-ed6e-4b10-bb9a-62f9504b03c4', display_name: 'Plus', is_free: false, models: catalog }]
+      }
+    })
+    MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
+    const { result } = renderHook(() => useCherryCloudModelSelectorOffers(true, false, isCherryCloudChatOffer, true), {
+      wrapper
+    })
+    await waitFor(() => expect(result.current.offers).toEqual([]))
+    expect(result.current.canOfferSubscription).toBe(false)
+    expect(result.current.isCherryAIHidden).toBe(true)
+  })
 })
