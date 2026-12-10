@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Generated at: 2026-12-03T12:45:00.000Z
+ * Total icons: 177
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -134,6 +134,7 @@ import { PaddleocrIcon } from './paddleocr'
 import { ParallelIcon } from './parallel'
 import { PerplexityIcon } from './perplexity'
 import { Ph8Icon } from './ph8'
+import { PhaseRouterIcon } from './phase-router'
 import { PoeIcon } from './poe'
 import { PpioIcon } from './ppio'
 import { PulseIcon } from './pulse'
@@ -312,6 +313,7 @@ export const PROVIDER_ICON_CATALOG = {
   parallel: ParallelIcon,
   perplexity: PerplexityIcon,
   ph8: Ph8Icon,
+  'phase-router': PhaseRouterIcon,
   poe: PoeIcon,
   ppio: PpioIcon,
   pulse: PulseIcon,

@@ -69,6 +69,7 @@ const providerKeyMap = {
   openrouter: 'provider.openrouter',
   perplexity: 'provider.perplexity',
   ph8: 'provider.ph8',
+  'phase-router': 'provider.phase-router',
   ppio: 'provider.ppio',
   qiniu: 'provider.qiniu',
   qwencloud: 'provider.qwencloud',
