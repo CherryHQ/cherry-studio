@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/core'
 import type { MentionNodeAttrs } from '@tiptap/extension-mention'
 import { posToDOMRect, ReactRenderer } from '@tiptap/react'
 import type { SuggestionOptions } from '@tiptap/suggestion'
-import { t } from 'i18next'
+import i18n from 'i18next'
 import type { LucideIcon } from 'lucide-react'
 import {
   Bold,
@@ -32,6 +32,7 @@ import {
 } from 'lucide-react'
 
 import { loggerService } from '@logger'
+import { defaultLanguage } from '@shared/utils/languages'
 
 import CommandListPopover from './CommandListPopover'
 
@@ -469,7 +470,7 @@ export interface CommandFilterOptions {
 
 function getLocalizedCommandText(cmd: Command, field: 'title' | 'description'): string {
   const key = `richEditor.commands.${cmd.id}.${field}`
-  const translated = t(key)
+  const translated = i18n.t(key)
   return translated === key ? cmd[field] : translated
 }
 
@@ -495,16 +496,21 @@ export function filterCommands(options: CommandFilterOptions = {}): Command[] {
 
   // Filter by search query
   if (query) {
+    const locale = i18n.resolvedLanguage || i18n.language || defaultLanguage
+    const localizedQuery = query.toLocaleLowerCase(locale).trim()
     const searchTerm = query.toLowerCase().trim()
     const matches = filtered.flatMap((cmd) => {
-      const titles = [getLocalizedCommandText(cmd, 'title'), cmd.title].map((value) => value.toLowerCase())
-      const searchableText = [...titles, getLocalizedCommandText(cmd, 'description'), cmd.description, ...cmd.keywords]
-        .join(' ')
-        .toLowerCase()
-      if (!searchableText.includes(searchTerm)) return []
+      const localizedTitle = getLocalizedCommandText(cmd, 'title').toLocaleLowerCase(locale)
+      const localizedDescription = getLocalizedCommandText(cmd, 'description').toLocaleLowerCase(locale)
+      const englishTitle = cmd.title.toLowerCase()
+      const englishText = [englishTitle, cmd.description, ...cmd.keywords].join(' ').toLowerCase()
+      if (!`${localizedTitle} ${localizedDescription}`.includes(localizedQuery) && !englishText.includes(searchTerm))
+        return []
 
       // Sort by relevance (exact matches first, then title matches, then keyword matches)
-      const rank = titles.includes(searchTerm) ? 0 : titles.some((value) => value.includes(searchTerm)) ? 1 : 2
+      const exactTitleMatch = localizedTitle === localizedQuery || englishTitle === searchTerm
+      const partialTitleMatch = localizedTitle.includes(localizedQuery) || englishTitle.includes(searchTerm)
+      const rank = exactTitleMatch ? 0 : partialTitleMatch ? 1 : 2
       return [{ cmd, rank }]
     })
 

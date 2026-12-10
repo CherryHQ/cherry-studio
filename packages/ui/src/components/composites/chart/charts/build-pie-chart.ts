@@ -105,6 +105,8 @@ export function buildPieChart(
       itemWidth: 8,
       itemHeight: 8,
       itemGap: 16,
+      // Keep the scrolled legend in lockstep with the synchronous page indicator update (#27055).
+      animationDurationUpdate: 0,
       formatter: legend?.formatter,
       // Long category names wrap instead of being clipped when the scroll
       // legend paginates (#26923, #26900).

@@ -131,6 +131,7 @@ import type {
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
 import { resolveKnowledgeBaseScope } from './utils/knowledgeScope'
+import { withMaskedGoogleInlineLimit } from './utils/maskedGoogleInlineLimit'
 import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
 import { routeToEndpoint } from './utils/provider'
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from './utils/usageCapture'
@@ -1457,6 +1458,11 @@ export class AiService extends BaseService {
         ? ''
         : { ...promptParam, text: '' }
       : promptParam
+    if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && Boolean(inputImages?.length)) {
+      sdkConfig.providerSettings.fetch = withMaskedGoogleInlineLimit(
+        sdkConfig.providerSettings.fetch ?? globalThis.fetch
+      )
+    }
 
     // `structured.aspectRatio` is already normalized to `X:Y` by the aspectRatio
     // native binding's `map` (in `splitParamValues`).
