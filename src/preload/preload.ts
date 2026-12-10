@@ -15,7 +15,6 @@ import type { FileMetadata } from '@shared/data/types/legacyFile'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { BackupResult, LocalBackupConfig, S3Config, WebDavConfig } from '@shared/types/backup'
-import type { MenuAnchor, NativePopupMenuModel, NativePopupMenuResult } from '@shared/types/command'
 import type {
   AbsoluteFilePath,
   CreateInternalEntryIpcParams,
@@ -25,7 +24,6 @@ import type {
   GetPhysicalPathIpcParams
 } from '@shared/types/file'
 import type { ShortcutPreferenceKey } from '@shared/types/shortcut'
-import type { CommandId } from '@shared/utils/command'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 
 import { ipcApi } from './ipc'
@@ -128,13 +126,6 @@ const api = {
   fs: {
     read: (pathOrUrl: string, encoding?: BufferEncoding) => ipcRenderer.invoke(IpcChannel.Fs_Read, pathOrUrl, encoding),
     readText: (pathOrUrl: string): Promise<string> => ipcRenderer.invoke(IpcChannel.Fs_ReadText, pathOrUrl)
-  },
-  command: {
-    showNativePopupMenu: (
-      model: NativePopupMenuModel<CommandId>,
-      anchor?: MenuAnchor
-    ): Promise<NativePopupMenuResult<CommandId> | undefined> =>
-      ipcRenderer.invoke(IpcChannel.NativeCommandPopupMenu_Show, model, anchor)
   },
   aes: {
     decrypt: (encryptedData: string, iv: string, secretKey: string) =>

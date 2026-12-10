@@ -100,7 +100,8 @@ describe('conversation link context menu', () => {
     const popup = vi
       .fn<(model: NativePopupMenuModel) => Promise<{ type: 'custom'; id: string }>>()
       .mockResolvedValue({ type: 'custom', id: 'link.copy' })
-    window.api.command = { ...window.api.command, showNativePopupMenu: popup }
+    vi.mocked(ipcApi.request).mockImplementation(((_route: string, input: { model: NativePopupMenuModel }) =>
+      popup(input.model)) as never)
     renderContent('native')
     fireEvent.contextMenu(screen.getByText('Example website'))
     await waitFor(() => expect(popup).toHaveBeenCalledTimes(1))

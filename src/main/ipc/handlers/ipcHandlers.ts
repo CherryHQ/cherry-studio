@@ -14,6 +14,7 @@ import { cherryCloudHandlers } from './cherryCloud'
 import { cherryinHandlers } from './cherryin'
 import { citationHandlers } from './citation'
 import { codeCliHandlers } from './codeCli'
+import { commandHandlers } from './command'
 import { computerUseHandlers } from './computerUse'
 import { conversationImportHandlers } from './conversationImport'
 import { deepSeekHarnessHandlers } from './deepSeekHarness'
@@ -79,6 +80,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...cherryCloudHandlers,
   ...citationHandlers,
   ...codeCliHandlers,
+  ...commandHandlers,
   ...conversationImportHandlers,
   ...computerUseHandlers,
   ...deepSeekHarnessHandlers,

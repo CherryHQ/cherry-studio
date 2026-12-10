@@ -288,12 +288,14 @@ describe('ArtifactPane Context Menu Integration', () => {
       value: { writeText: mocks.clipboardWrite }
     })
     window.api = {
-      ipcApi: { request: mocks.ipcRequest },
+      ipcApi: {
+        request: async (route: string, input: any) =>
+          route === 'command.show_native_popup_menu'
+            ? { ok: true, data: await mocks.showNativePopupMenu(input.model, input.anchor) }
+            : mocks.ipcRequest(route, input)
+      },
       fs: { readText: mocks.readText },
-      file: { readExternal: mocks.readExternal },
-      command: {
-        showNativePopupMenu: mocks.showNativePopupMenu
-      }
+      file: { readExternal: mocks.readExternal }
     } as never
   })
 
