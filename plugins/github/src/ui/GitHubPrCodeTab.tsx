@@ -8,6 +8,7 @@ import {
 import { FileDiff } from '@pierre/diffs/react'
 import {
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -18,6 +19,8 @@ import {
   FlaskConicalOff,
   FolderTree,
   Loader2,
+  MessageSquare,
+  MessageSquareOff,
   MessageSquarePlus,
   Pilcrow,
   Rows3,
@@ -64,7 +67,7 @@ import { GitHubPrReactionBar } from './GitHubPrReactions'
 import { MERGED_TEXT_CLASS } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { type PendingReviewComment, reviewDraftStore, useReviewDraft } from './prReviewDraftStore'
-import { type DraftAnchor, selectionToDraftAnchor } from './prReviewLogic'
+import { type DraftAnchor, countUnresolvedThreadsByFile, selectionToDraftAnchor } from './prReviewLogic'
 
 registerCustomTheme(CHERRY_CODE_THEME, () => Promise.resolve(cherryCodeTheme), 'zed')
 
@@ -227,6 +230,8 @@ export function GitHubPrCodeTab({
   const [wrapLines, setWrapLines] = useState(true)
   const [hideWhitespace, setHideWhitespace] = useState(false)
   const [hideTestFiles, setHideTestFiles] = useState(false)
+  const [showComments, setShowComments] = useState(true)
+  const [expandedResolvedIds, setExpandedResolvedIds] = useState<Record<string, boolean>>({})
   const [fileTreeOpen, setFileTreeOpen] = useState(true)
   const [orphansOpen, setOrphansOpen] = useState(false)
   const [collapsedFiles, setCollapsedFiles] = useState<Record<string, boolean>>({})
@@ -250,6 +255,8 @@ export function GitHubPrCodeTab({
     setActiveDraft(null)
     setDraftBody('')
     setEditingCommentId(null)
+    setShowComments(true)
+    setExpandedResolvedIds({})
   }, [viewedStorageKey, detail.files])
 
   const fileCardRefs = useRef(new Map<string, HTMLDivElement>())
@@ -392,6 +399,12 @@ export function GitHubPrCodeTab({
     }, 1500)
   }
 
+  const unresolvedByFile = useMemo(() => countUnresolvedThreadsByFile(detail.reviewThreads), [detail.reviewThreads])
+
+  const toggleResolvedExpanded = (threadId: string) => {
+    setExpandedResolvedIds((prev) => ({ ...prev, [threadId]: !prev[threadId] }))
+  }
+
   // Place existing threads, pending draft comments, and any active line composer on matching diff lines.
   const { annotationsByFile, orphanThreads } = useMemo(() => {
     const fileMap = new Map<string, ParsedFileItem>()
@@ -405,18 +418,20 @@ export function GitHubPrCodeTab({
     }
     const orphans: PullRequestReviewThread[] = []
 
-    for (const thread of detail.reviewThreads) {
-      const targetFile = fileMap.get(thread.path)
-      const side = thread.side === 'LEFT' ? 'deletions' : 'additions'
-      if (!targetFile || !thread.line || !isLineInFileDiff(targetFile.fileDiff, thread.line, side)) {
-        orphans.push(thread)
-        continue
+    if (showComments) {
+      for (const thread of detail.reviewThreads) {
+        const targetFile = fileMap.get(thread.path)
+        const side = thread.side === 'LEFT' ? 'deletions' : 'additions'
+        if (!targetFile || !thread.line || !isLineInFileDiff(targetFile.fileDiff, thread.line, side)) {
+          orphans.push(thread)
+          continue
+        }
+        pushAnnotation(thread.path, {
+          side,
+          lineNumber: thread.line,
+          metadata: { kind: 'thread', thread }
+        })
       }
-      pushAnnotation(thread.path, {
-        side,
-        lineNumber: thread.line,
-        metadata: { kind: 'thread', thread }
-      })
     }
 
     for (const comment of draft.comments) {
@@ -439,7 +454,7 @@ export function GitHubPrCodeTab({
     }
 
     return { annotationsByFile: byFile, orphanThreads: orphans }
-  }, [activeDraft, detail.reviewThreads, draft.comments, visibleFiles])
+  }, [activeDraft, detail.reviewThreads, draft.comments, showComments, visibleFiles])
 
   const baseDiffOptions = useMemo<FileDiffOptions<CodeTabAnnotation, undefined>>(
     () => ({
@@ -473,76 +488,134 @@ export function GitHubPrCodeTab({
     return map
   }, [baseDiffOptions, visibleFiles])
 
-  const renderThreadBox = (thread: PullRequestReviewThread) => (
-    <div key={thread.id} className="my-1.5 rounded-lg border border-border bg-card p-3 text-xs shadow-xs">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-          <FileCode2 className="size-3.5" />
-          <span>{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
-        </span>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={submitting}
-          className="h-6 px-2 text-[11px]"
-          onClick={() => void onResolveThread(thread)}>
-          {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
-        </Button>
-      </div>
-      <div className="space-y-1.5">
-        {thread.comments.map((c) => (
-          <div key={c.id} className="group space-y-1 rounded bg-background-subtle px-2.5 py-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-foreground">@{c.author}</span>
-              {c.viewerCanUpdate && editingCommentId !== c.id && (
-                <EditButton label={t('pr.edit.comment')} onClick={() => setEditingCommentId(c.id)} />
+  const renderThreadBox = (thread: PullRequestReviewThread, options?: { readonly showFullPath?: boolean }) => {
+    if (thread.isResolved && !expandedResolvedIds[thread.id]) {
+      return (
+        <div
+          key={thread.id}
+          className="my-1 flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-background-subtle/80 px-2.5 py-1 text-[11.5px] text-muted-foreground">
+          <button
+            type="button"
+            aria-expanded={false}
+            onClick={() => toggleResolvedExpanded(thread.id)}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left transition-colors hover:text-foreground">
+            <CheckCircle2 className="size-3.5 shrink-0 text-success" />
+            <span className="truncate">
+              {t('inbox.code.resolved_thread_summary', {
+                author: thread.comments[0]?.author ?? '',
+                count: thread.comments.length
+              })}
+            </span>
+            <ChevronRight className="size-3 shrink-0" />
+          </button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={submitting}
+            className="h-5.5 shrink-0 px-2 text-[11px]"
+            onClick={() => void onResolveThread(thread)}>
+            {t('pr.reviews.unresolve')}
+          </Button>
+        </div>
+      )
+    }
+
+    const anchorLabel = options?.showFullPath
+      ? thread.line
+        ? `${thread.path}:${thread.line}`
+        : thread.path
+      : thread.line
+        ? `L${thread.line}`
+        : thread.path
+
+    return (
+      <div key={thread.id} className="my-1.5 rounded-lg border border-border bg-card p-3 text-xs shadow-xs">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+            {thread.isResolved ? (
+              <CheckCircle2 className="size-3.5 shrink-0 text-success" />
+            ) : (
+              <MessageSquare className="size-3 shrink-0 text-muted-foreground" />
+            )}
+            <span className="truncate">{anchorLabel}</span>
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            {thread.isResolved && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-[11px] text-muted-foreground"
+                onClick={() => toggleResolvedExpanded(thread.id)}>
+                {t('inbox.code.collapse_thread')}
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={submitting}
+              className="h-6 px-2 text-[11px]"
+              onClick={() => void onResolveThread(thread)}>
+              {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
+            </Button>
+          </div>
+        </div>
+        <div className="space-y-1.5">
+          {thread.comments.map((c) => (
+            <div key={c.id} className="group space-y-1 rounded bg-background-subtle px-2.5 py-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground">@{c.author}</span>
+                {c.viewerCanUpdate && editingCommentId !== c.id && (
+                  <EditButton label={t('pr.edit.comment')} onClick={() => setEditingCommentId(c.id)} />
+                )}
+              </div>
+              {editingCommentId === c.id ? (
+                <InlineMarkdownEditor
+                  value={c.body}
+                  saving={submitting}
+                  ariaLabel={t('pr.edit.comment')}
+                  onSave={(next) =>
+                    void onEditComment(c.id, 'review', next).then((ok) => {
+                      if (ok) setEditingCommentId(null)
+                    })
+                  }
+                  onCancel={() => setEditingCommentId(null)}
+                  t={t}
+                />
+              ) : (
+                <IssueMarkdownBody content={c.body} onOpenUrl={onOpenUrl} />
               )}
-            </div>
-            {editingCommentId === c.id ? (
-              <InlineMarkdownEditor
-                value={c.body}
-                saving={submitting}
-                ariaLabel={t('pr.edit.comment')}
-                onSave={(next) =>
-                  void onEditComment(c.id, 'review', next).then((ok) => {
-                    if (ok) setEditingCommentId(null)
-                  })
-                }
-                onCancel={() => setEditingCommentId(null)}
+              <GitHubPrReactionBar
+                reactions={c.reactions}
+                disabled={submitting}
+                onToggle={(content, add) => onReact(c.id, content, add)}
                 t={t}
               />
-            ) : (
-              <IssueMarkdownBody content={c.body} onOpenUrl={onOpenUrl} />
-            )}
-            <GitHubPrReactionBar
-              reactions={c.reactions}
-              disabled={submitting}
-              onToggle={(content, add) => onReact(c.id, content, add)}
-              t={t}
-            />
-          </div>
-        ))}
+            </div>
+          ))}
+        </div>
+        <div className="mt-2 flex items-center gap-1.5">
+          <Input
+            className="h-7 text-xs"
+            value={replyDrafts[thread.id] ?? ''}
+            onChange={(e) => onReplyDraftChange(thread.id, e.target.value)}
+            placeholder={t('pr.reviews.reply_placeholder')}
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 shrink-0 text-xs"
+            disabled={submitting || !replyDrafts[thread.id]?.trim()}
+            onClick={() => void onReplyThread(thread.id)}>
+            {t('pr.reviews.reply')}
+          </Button>
+        </div>
       </div>
-      <div className="mt-2 flex items-center gap-1.5">
-        <Input
-          className="h-7 text-xs"
-          value={replyDrafts[thread.id] ?? ''}
-          onChange={(e) => onReplyDraftChange(thread.id, e.target.value)}
-          placeholder={t('pr.reviews.reply_placeholder')}
-        />
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-7 shrink-0 text-xs"
-          disabled={submitting || !replyDrafts[thread.id]?.trim()}
-          onClick={() => void onReplyThread(thread.id)}>
-          {t('pr.reviews.reply')}
-        </Button>
-      </div>
-    </div>
-  )
+    )
+  }
 
   const renderCodeAnnotation = (annotation: CodeTabAnnotation) => {
     if (annotation.kind === 'thread') return renderThreadBox(annotation.thread)
@@ -682,6 +755,7 @@ export function GitHubPrCodeTab({
 
       const isActive = selectedFilePath === node.path
       const isViewed = Boolean(viewedMap[node.path])
+      const unresolvedCount = unresolvedByFile.get(node.path) ?? 0
       return (
         <button
           key={node.path}
@@ -697,6 +771,14 @@ export function GitHubPrCodeTab({
           }`}>
           <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{node.name}</span>
+          {unresolvedCount > 0 && (
+            <span
+              title={t('inbox.code.unresolved_count', { count: unresolvedCount })}
+              className="inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full bg-warning-subtle px-1.5 font-mono text-[10px] font-medium text-warning-subtle-foreground tabular-nums">
+              <MessageSquare className="size-2.5" />
+              {unresolvedCount}
+            </span>
+          )}
           <span className={`shrink-0 font-mono text-[10.5px] font-semibold ${STATUS_LETTER_CLS[node.entry.status]}`}>
             {node.entry.status}
           </span>
@@ -753,9 +835,29 @@ export function GitHubPrCodeTab({
               {t('inbox.code.test_files_hidden', { count: hiddenTestCount })}
             </button>
           )}
+
+          {!showComments && detail.reviewThreads.length > 0 && (
+            <button type="button" onClick={() => setShowComments(true)} className="truncate text-link hover:underline">
+              {t('inbox.code.comments_hidden', { count: detail.reviewThreads.length })}
+            </button>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {detail.reviewThreads.length > 0 && (
+            <Tooltip content={showComments ? t('inbox.code.hide_comments') : t('inbox.code.show_comments')}>
+              <Button
+                type="button"
+                variant={showComments ? 'ghost' : 'secondary'}
+                size="icon"
+                aria-pressed={!showComments}
+                aria-label={showComments ? t('inbox.code.hide_comments') : t('inbox.code.show_comments')}
+                className="size-7"
+                onClick={() => setShowComments((v) => !v)}>
+                {showComments ? <MessageSquare className="size-3.5" /> : <MessageSquareOff className="size-3.5" />}
+              </Button>
+            </Tooltip>
+          )}
           <Tooltip content={hideWhitespace ? t('inbox.code.show_whitespace') : t('inbox.code.hide_whitespace')}>
             <Button
               type="button"
@@ -872,7 +974,7 @@ export function GitHubPrCodeTab({
           </button>
           {orphansOpen && (
             <div className="mt-2 max-h-60 space-y-2 overflow-y-auto pr-1 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
-              {orphanThreads.map((thread) => renderThreadBox(thread))}
+              {orphanThreads.map((thread) => renderThreadBox(thread, { showFullPath: true }))}
             </div>
           )}
         </div>
@@ -902,6 +1004,7 @@ export function GitHubPrCodeTab({
                 {visibleFiles.map((file) => {
                   const collapsed = isFileCollapsed(file.path)
                   const isViewed = Boolean(viewedMap[file.path])
+                  const unresolvedCount = unresolvedByFile.get(file.path) ?? 0
                   const { dir, fileName } = formatCompactDiffPath(file.path)
                   const lineAnnotations = annotationsByFile.get(file.path) ?? EMPTY_ANNOTATIONS
 
@@ -955,6 +1058,15 @@ export function GitHubPrCodeTab({
                             <span className="text-success">+{file.additions}</span>{' '}
                             <span className="text-error">−{file.deletions}</span>
                           </span>
+
+                          {unresolvedCount > 0 && (
+                            <span
+                              title={t('inbox.code.unresolved_count', { count: unresolvedCount })}
+                              className="inline-flex h-4.5 shrink-0 items-center gap-1 rounded-full bg-warning-subtle px-1.5 font-mono text-[10.5px] font-medium text-warning-subtle-foreground tabular-nums">
+                              <MessageSquare className="size-2.5" />
+                              {unresolvedCount}
+                            </span>
+                          )}
                         </div>
 
                         <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11.5px] text-muted-foreground select-none hover:text-foreground">

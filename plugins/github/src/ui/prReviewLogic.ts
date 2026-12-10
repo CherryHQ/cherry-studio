@@ -198,3 +198,13 @@ export function selectionToDraftAnchor(range: {
   if (start === end && startSide === endSide) return { line: end, side: endSide }
   return { line: end, side: endSide, startLine: start, startSide }
 }
+
+/** Counts unresolved review threads keyed by file path for Code Tab badges. */
+export function countUnresolvedThreadsByFile(threads: readonly PullRequestReviewThread[]): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const thread of threads) {
+    if (thread.isResolved || !thread.path) continue
+    counts.set(thread.path, (counts.get(thread.path) ?? 0) + 1)
+  }
+  return counts
+}
