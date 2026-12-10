@@ -5841,7 +5841,7 @@
   "settings.miniApps.region.cn": "Κίνα",
   "settings.miniApps.region.description": "Η φιλτράρισμα των μικροπρογραμμάτων που δεν υποστηρίζονται βάσει της περιοχής σας",
   "settings.miniApps.region.global": "παγκοσμίως",
-  "settings.miniApps.region.title": "Φίλτραρισμα περιοχής για μικρές εφαρμογές",
+  "settings.miniApps.region.title": "Φιλτράρισμα περιοχής για μικροπρογράμματα",
   "settings.miniApps.reset_tooltip": "Επαναφορά στις προεπιλεγμένες τιμές",
   "settings.miniApps.show_app": "Εμφάνιση {{name}}",
   "settings.miniApps.visible": "Εμφανιζόμενα μικροπρογράμματα",

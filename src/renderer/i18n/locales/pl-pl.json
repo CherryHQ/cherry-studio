@@ -3523,7 +3523,7 @@
   "miniApp.split.choose": "Wybierz mini-aplikację do wyświetlenia obok",
   "miniApp.split.close": "Zamknij widok dzielony",
   "miniApp.split.open": "Widok dzielony",
-  "miniApp.title": "Mini-aplikacja",
+  "miniApp.title": "Miniaplikacje",
   "miniApp.unpin_failed": "Nie udało się odpiąć mini-aplikacji",
   "miniApp.update_partial_failure": "Nieudane aktualizacje: {{failed}} z {{total}}",
   "miniApps.ant-afu": "Ant Afu",
