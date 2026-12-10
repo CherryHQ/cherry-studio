@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.2.6",
+    "version": "2.2.7",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -55,6 +55,10 @@
       {
         "id": "api_gateway",
         "path": "/app/api-gateway"
+      },
+      {
+        "id": "usage",
+        "path": "/app/usage"
       }
     ],
     "all": [
@@ -74,6 +78,7 @@
       "/app/release-notes",
       "/app/scheduled-tasks",
       "/app/translate",
+      "/app/usage",
       "/settings/about",
       "/settings/api-gateway",
       "/settings/appearance",
@@ -86,6 +91,7 @@
       "/settings/dependencies",
       "/settings/device-connections",
       "/settings/file-processing",
+      "/settings/gen-ui",
       "/settings/general",
       "/settings/local-agents",
       "/settings/local-models",
@@ -897,7 +903,7 @@
     }
   ],
   "providers": {
-    "version": "1c9a79e4f9b5182a",
+    "version": "2d92861f7c8575d9",
     "count": 70,
     "entries": [
       {

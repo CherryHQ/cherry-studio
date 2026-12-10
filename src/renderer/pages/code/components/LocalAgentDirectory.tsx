@@ -1,11 +1,10 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import {
+  ArrowUpRight,
   CheckCircle2,
   CircleAlert,
   Download,
-  ExternalLink,
   GripVertical,
-  Info,
   Loader2,
   MessageSquare,
   MoreVertical,
@@ -58,10 +57,11 @@ import { codeCliForLocalAgent } from '@renderer/utils/agent/codeCliForLocalAgent
 import { classifyLocalAgentError } from '@renderer/utils/agent/localAgentError'
 import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversationEntry'
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
-import { formatErrorMessage } from '@renderer/utils/error'
+import { formatErrorMessage, getErrorMessage } from '@renderer/utils/error'
 import { getSidebarApp, tabBelongsToApp } from '@renderer/utils/sidebar'
 import {
   getLocalAgentProtocol,
+  getLocalRuntimeCapabilities,
   LOCAL_AGENT_PRESETS,
   LocalAgentConfigurationSchema,
   LocalAgentLaunchSettingsSchema,
@@ -240,7 +240,7 @@ export function LocalAgentDirectory({
       logger.warn('Failed to refresh local agent installations', error as Error)
       if (request === detectionRequest.current) {
         setInventory(({ detections }) => ({ detections, confirmed: new Set<string>() }))
-        if (manual) toast.error(String(error))
+        if (manual) toast.error(getErrorMessage(error))
       }
     } finally {
       if (request === detectionRequest.current) setDetecting(false)
@@ -436,7 +436,9 @@ export function LocalAgentDirectory({
                         : sdk
                           ? t('settings.dependencies.source.bundled')
                           : detection?.path
-                            ? t('local_agents.detected')
+                            ? detection.source === 'bundled'
+                              ? t('settings.dependencies.source.bundled')
+                              : t('local_agents.detected')
                             : confirmed.has(e.id)
                               ? t('local_agents.not_installed')
                               : t('settings.provider.not_checked')
@@ -653,8 +655,8 @@ export function LocalAgentDetails({
     'save' | 'check' | 'toggle' | 'uninstall' | 'confirm-uninstall' | 'model' | 'terminal'
   >()
   const missing = missingChatExecutable(detection, initial)
-  const protocol = getLocalAgentProtocol(initial.presetId)
-  const sdk = protocol === 'cursor'
+  const capabilities = getLocalRuntimeCapabilities(initial.presetId)
+  const sdk = getLocalAgentProtocol(initial.presetId) === 'cursor'
   const available = sdk || (!!(detection?.path || initial.executableOverride) && !missing)
   const incompatiblePath = initial.executableOverride ? undefined : detection?.incompatiblePath
   const detectedPath = detection?.path ?? incompatiblePath
@@ -665,7 +667,12 @@ export function LocalAgentDetails({
     refreshError: modelsRefreshError,
     refresh: refreshModels,
     clearFresh: clearFreshCatalog
-  } = useLocalAgentModelCatalog(preset?.id ?? agent?.id ?? 'custom-new', initial, !modelList && available, agent)
+  } = useLocalAgentModelCatalog(
+    preset?.id ?? agent?.id ?? 'custom-new',
+    initial,
+    !modelList && available && initial.enabled,
+    agent
+  )
   const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [])
   const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath)
   const currentVersion = valid(version?.current)
@@ -690,7 +697,7 @@ export function LocalAgentDetails({
     installRetry?: { targetVersion?: string; systemOnly?: boolean }
   }>({ ok: false })
   const clearResult = () => setResult(({ ok }) => ({ ok }))
-  const showError = (error: unknown) => setResult({ ok: false, message: String(error) })
+  const showError = (message: string) => setResult({ ok: false, message })
   const [connection, setConnection] = useState<{ status: LocalAgentCheckResult['status']; peerVersion?: string }>()
   const [programHovered, setProgramHovered] = useState(false)
   const feedbackTimer = useRef({ connection, remaining: 4000 })
@@ -744,7 +751,7 @@ export function LocalAgentDetails({
       if (!response.success) toast.error(response.message ?? t('common.error'))
       return response.success
     } catch (error) {
-      toast.error(String(error))
+      toast.error(getErrorMessage(error))
       return false
     } finally {
       setBusyAction(undefined)
@@ -824,7 +831,7 @@ export function LocalAgentDetails({
         tabs.updateTab(currentTabId, { url, title: agent.name })
       }
     } catch (error) {
-      toast.error(String(error))
+      toast.error(getErrorMessage(error))
     } finally {
       setOpeningChat(false)
     }
@@ -848,7 +855,7 @@ export function LocalAgentDetails({
     try {
       await refreshModels()
     } catch (error) {
-      setResult({ ok: false, message: String(error), modelRefreshFailed: true })
+      setResult({ ok: false, message: getErrorMessage(error), modelRefreshFailed: true })
     }
   }
   const selectModel = async (nativeModel?: string) => {
@@ -861,7 +868,7 @@ export function LocalAgentDetails({
       if (updated) await onSaved(updated.id, false)
       return !!updated
     } catch (error) {
-      showError(error)
+      showError(getErrorMessage(error))
       return false
     } finally {
       setBusyAction(undefined)
@@ -883,7 +890,7 @@ export function LocalAgentDetails({
               .join('\n')
       })
     } catch (error) {
-      showError(error)
+      showError(getErrorMessage(error))
     }
   }
   const uninstall = async () => {
@@ -938,7 +945,7 @@ export function LocalAgentDetails({
               .join('\n')
       })
     } catch (error) {
-      setResult({ ok: false, message: String(error), installRetry: result.installRetry })
+      setResult({ ok: false, message: getErrorMessage(error), installRetry: result.installRetry })
     } finally {
       setBusyAction(undefined)
     }
@@ -957,7 +964,7 @@ export function LocalAgentDetails({
       setResult({ ok: response.ok, message: response.ok ? undefined : checkError(response) })
     } catch (error) {
       setConnection({ status: 'failed' })
-      showError(error)
+      showError(getErrorMessage(error))
     } finally {
       setBusyAction(undefined)
     }
@@ -1157,7 +1164,7 @@ export function LocalAgentDetails({
                   />
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex max-w-full flex-wrap items-center gap-1.5">
                 {cliConfigEntry}
                 <Tooltip content={t('common.advanced_settings')} asChild>
                   <Button
@@ -1170,6 +1177,16 @@ export function LocalAgentDetails({
                     <Settings2 className="lucide-custom size-3.5 text-muted-foreground" />
                   </Button>
                 </Tooltip>
+                <Button
+                  asChild
+                  variant="link"
+                  size="sm"
+                  className="px-1 text-muted-foreground hover:text-foreground focus-visible:text-foreground">
+                  <a href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL} target="_blank" rel="noreferrer">
+                    {t('settings.about.feedback.button')}
+                    <ArrowUpRight className="size-3" aria-hidden />
+                  </a>
+                </Button>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -1265,7 +1282,9 @@ export function LocalAgentDetails({
                                 : sdk
                                   ? t('settings.dependencies.source.bundled')
                                   : detection?.path
-                                    ? t('local_agents.detected')
+                                    ? detection.source === 'bundled'
+                                      ? t('settings.dependencies.source.bundled')
+                                      : t('local_agents.detected')
                                     : incompatiblePath
                                       ? t('local_agents.incompatible')
                                       : installationUnknown
@@ -1301,74 +1320,85 @@ export function LocalAgentDetails({
                 {!available && detection?.terminalPath && terminalButton}
                 {available ? (
                   <>
-                    {preset?.credentialScope !== 'provider' && (sdk || protocol === 'acp' || preset?.loginArgs) && (
-                      <LocalAgentLogin
-                        config={initial}
-                        agent={agent}
-                        authMethods={protocol === 'acp' ? (freshCatalog?.authMethods ?? catalog?.authMethods) : []}
-                        modelsLoading={modelsLoading}
-                        freshCatalog={freshCatalog}
-                        authenticationError={modelsRefreshError ?? (freshCatalog ? undefined : result.message)}
-                        onRefresh={refreshModels}
-                        available={available}
-                        disabled={busy || archived}
-                        helpUrl={preset?.helpUrl}
-                        onConfigureCredentials={preset?.credentialEnvironment?.length ? openEditor : undefined}
-                        canLogout={protocol === 'acp' ? Boolean(freshCatalog?.logout ?? catalog?.logout) : false}
-                        onLogout={
-                          protocol === 'acp'
-                            ? async () => {
-                                await ipcApi.request('ai.local_agents.logout', {
-                                  ...initial,
-                                  ...(agent && { agentId: agent.id })
-                                })
-                                setConnection(undefined)
-                                clearResult()
-                                clearFreshCatalog()
-                                if (agent) await onSaved(agent.id)
-                                toast.success(t('local_agents.signed_out'))
-                              }
-                            : undefined
-                        }
-                        onAcpTerminalLogin={
-                          protocol === 'acp'
-                            ? async (acpMethodId) => {
-                                const response = await ipcApi.request('ai.local_agents.open_terminal', {
-                                  ...initial,
-                                  ...(agent && { agentId: agent.id }),
-                                  login: { acpMethodId }
-                                })
-                                if (!response.success) throw new Error(response.message ?? t('common.error'))
-                              }
-                            : undefined
-                        }
-                        onTerminalLogin={
-                          preset?.loginArgs
-                            ? async (provider) => {
-                                const response = await ipcApi.request('ai.local_agents.open_terminal', {
-                                  ...initial,
-                                  ...(agent && { agentId: agent.id }),
-                                  login: provider ? { provider } : true
-                                })
-                                if (!response.success) throw new Error(response.message ?? t('common.error'))
-                              }
-                            : undefined
-                        }
-                        onAuthenticated={async (localRuntime, account) => {
-                          setConnection(undefined)
-                          clearResult()
-                          if (agent) {
-                            await onSaved(agent.id)
-                            void loadModels()
-                          } else if (account || JSON.stringify(localRuntime.env) !== JSON.stringify(initial.env)) {
-                            const updated = await persistLocalRuntime({ env: localRuntime.env, account })
-                            if (!updated) throw new Error(t('common.error'))
-                            await onSaved(updated.id)
-                          } else void loadModels()
-                          toast.success(t('local_agents.signed_in'))
-                        }}
-                      />
-                    )}
+                    {preset?.credentialScope !== 'provider' &&
+                      (sdk || capabilities.supportsProtocolAuth || preset?.loginArgs) && (
+                        <LocalAgentLogin
+                          config={initial}
+                          agent={agent}
+                          authMethods={
+                            capabilities.supportsProtocolAuth ? (freshCatalog?.authMethods ?? catalog?.authMethods) : []
+                          }
+                          modelsLoading={modelsLoading}
+                          freshCatalog={freshCatalog}
+                          authenticationError={modelsRefreshError ?? (freshCatalog ? undefined : result.message)}
+                          onRefresh={refreshModels}
+                          available={available}
+                          autoProbe={initial.enabled}
+                          disabled={busy || archived}
+                          helpUrl={preset?.helpUrl}
+                          onConfigureCredentials={preset?.credentialEnvironment?.length ? openEditor : undefined}
+                          canLogout={
+                            capabilities.supportsLogout ? Boolean(freshCatalog?.logout ?? catalog?.logout) : false
+                          }
+                          onLogout={
+                            capabilities.supportsLogout
+                              ? async () => {
+                                  await ipcApi.request('ai.local_agents.logout', {
+                                    ...initial,
+                                    ...(agent && { agentId: agent.id })
+                                  })
+                                  setConnection(undefined)
+                                  clearResult()
+                                  clearFreshCatalog()
+                                  if (agent) await onSaved(agent.id)
+                                  toast.success(t('local_agents.signed_out'))
+                                }
+                              : undefined
+                          }
+                          onTerminalMethodLogin={
+                            capabilities.supportsProtocolAuth
+                              ? async (methodId) => {
+                                  const response = await ipcApi.request('ai.local_agents.open_terminal', {
+                                    ...initial,
+                                    ...(agent && { agentId: agent.id }),
+                                    login: { kind: 'terminal-method', methodId }
+                                  })
+                                  if (!response.success) throw new Error(response.message ?? t('common.error'))
+                                }
+                              : undefined
+                          }
+                          onTerminalLogin={
+                            preset?.loginArgs || preset?.cliLogin?.some((option) => option.kind === 'terminal')
+                              ? async (target) => {
+                                  const response = await ipcApi.request('ai.local_agents.open_terminal', {
+                                    ...initial,
+                                    ...(agent && { agentId: agent.id }),
+                                    login:
+                                      typeof target === 'object'
+                                        ? { kind: 'cli-option', optionId: target.optionId }
+                                        : target
+                                          ? { kind: 'provider', provider: target }
+                                          : { kind: 'default' }
+                                  })
+                                  if (!response.success) throw new Error(response.message ?? t('common.error'))
+                                }
+                              : undefined
+                          }
+                          onAuthenticated={async (localRuntime, account) => {
+                            setConnection(undefined)
+                            clearResult()
+                            if (agent) {
+                              await onSaved(agent.id)
+                              void loadModels()
+                            } else if (account || JSON.stringify(localRuntime.env) !== JSON.stringify(initial.env)) {
+                              const updated = await persistLocalRuntime({ env: localRuntime.env, account })
+                              if (!updated) throw new Error(t('common.error'))
+                              await onSaved(updated.id)
+                            } else void loadModels()
+                            toast.success(t('local_agents.signed_in'))
+                          }}
+                        />
+                      )}
                     {renderActions?.(initial, busy)}
                     <LocalAgentWebUiActions config={initial} agentId={agent?.id} disabled={busy || !available} />
                     {terminalButton}
@@ -1405,22 +1435,6 @@ export function LocalAgentDetails({
                   </Button>
                 ) : null}
               </div>
-            </div>
-            <div
-              role="note"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-              <div className="flex min-w-0 items-center gap-2">
-                <Info className="lucide-custom size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="min-w-0">{t('local_agents.beta_banner')}</span>
-              </div>
-              <a
-                href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline">
-                {t('local_agents.beta_banner_link')}
-                <ExternalLink className="lucide-custom size-3" aria-hidden />
-              </a>
             </div>
             {!editing && feedback}
             {modelList ? (

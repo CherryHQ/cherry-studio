@@ -103,9 +103,6 @@ const {
     relaunch: vi.fn(),
     forceExit: vi.fn(),
     get: vi.fn((name: string) => {
-      if (name === 'DesktopRegionService') {
-        return { getEdition }
-      }
       if (name === 'PreferenceService') {
         return {
           get: (key: string) => prefValues[key],
@@ -167,6 +164,10 @@ vi.mock('@logger', () => ({
 
 vi.mock('@application', () => ({
   application: applicationMock
+}))
+
+vi.mock('@main/services/DesktopRegionService', () => ({
+  desktopRegionService: { getEdition }
 }))
 
 vi.mock('electron', () => ({
@@ -1618,6 +1619,23 @@ describe('MainWindowService', () => {
       expect(rebuilt.show).toHaveBeenCalledTimes(1)
       // WindowManager owns the Dock; showing it here would override a Dock hold.
       expect(dockShowMock).not.toHaveBeenCalled()
+    })
+
+    it('dismisses the upgrade panel immediately when launching hidden to tray', async ({ onTestFinished }) => {
+      const startupPanel = createMockWindow()
+      const panel = vi
+        .spyOn(applicationMock, 'startupPanel', 'get')
+        .mockReturnValue(startupPanel as unknown as Electron.BrowserWindow)
+      onTestFinished(() => panel.mockRestore())
+
+      const { created } = await bootWith(true)
+      const initial = createMockWindow()
+      created({ window: initial })
+      initial.emit('ready-to-show')
+      await Promise.resolve()
+
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+      expect(initial.show).not.toHaveBeenCalled()
     })
 
     it('keeps the upgrade panel focused on activation until the main screen paints', async ({ onTestFinished }) => {

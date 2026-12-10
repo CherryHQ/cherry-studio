@@ -1,9 +1,10 @@
 import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { mcpServerService } from '@data/services/McpServerService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
-import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -18,6 +19,7 @@ import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt } from './durablePrompt'
+import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
@@ -92,6 +94,7 @@ export async function prepareDurableDesktop(
     effectiveLanguage: snapshot.effectiveLanguage,
     modelName: snapshot.model.name ?? snapshot.model.id,
     channelLinked: snapshot.linkedChannel !== null,
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
     disabledTools: disabled,
     knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
     skillPaths: snapshot.additionalSkillPaths,
@@ -110,8 +113,17 @@ export async function prepareDurableDesktop(
       input.modelId
     )
   )
+  const shellEnv = mergePiShellExecutionEnv(env)
+  let sandbox: DurableSandbox | undefined
   try {
     disabled = resolvePiDisabledTools(agent.disabledTools ?? [], mcp.metadata)
+    sandbox = await prepareDurableSandbox({
+      overlay: resolveAgentCapabilities(agent).sandbox,
+      sessionId: input.sessionId,
+      cwd,
+      agentDataPath,
+      shellEnv
+    })
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
     const isMcpToolApprovalRequired = (toolName: string): boolean => {
       const meta = mcp.metadata.get(toolName)
@@ -132,14 +144,16 @@ export async function prepareDurableDesktop(
     }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
-    const commandPrefix = buildPiLoginPathPrefix(getPathFromEnvironment(env))
+    const loginPath = getPathFromEnvironment(env)
+    // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
+    const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
     const bash = tools.createBashTool({ commandPrefix })
     registry.install(
       native.defineExtension({
         ...coding,
         tools: [
           ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
-          withDurableShellTimeout(bash),
+          sandbox ? sandbox.wrapBash(withDurableShellTimeout(bash)) : withDurableShellTimeout(bash),
           ...(process.platform === 'win32' ? [withDurableShellTimeout(tools.createPowerShellTool())] : [])
         ]
       })
@@ -147,35 +161,55 @@ export async function prepareDurableDesktop(
     registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
     registry.install(createToolSearchExtension())
     registry.install(mcp.extension)
-    registry.install(native.defineExtension({ name: 'cherry.desktop', sections: prompt.sections }))
+    const desktopExtensionName = 'cherry.desktop'
+    const childDesktopExtensionName = 'cherry.desktop-child'
+    registry.install(native.defineExtension({ name: desktopExtensionName, sections: prompt.sections }))
+    registry.install(native.defineExtension({ name: childDesktopExtensionName, sections: prompt.childSections }))
     if (namespace) {
       for (const extension of registry.snapshot().installed()) {
         registry.uninstall(extension)
         registry.install(native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` }))
       }
     }
+    const installed = registry.snapshot().installed()
+    const rootDesktopName = namespace ? `${namespace}/${desktopExtensionName}` : desktopExtensionName
+    const childDesktopName = namespace ? `${namespace}/${childDesktopExtensionName}` : childDesktopExtensionName
+    const disabledTools = installed
+      .flatMap((extension) => extension.tools ?? [])
+      .filter((tool) => isDisabled(tool.name))
     const environment = new NodeExecutionEnv({
       cwd,
       shellPath: resolvePiShellPath(),
       // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
-      shellEnv: mergePiShellExecutionEnv(env)
+      shellEnv
     })
     const agentConfig: AgentChange = {
-      ...(namespace && { extensions: registry.snapshot().installed() }),
-      tools: {
-        remove: registry
-          .snapshot()
-          .installed()
-          .flatMap((extension) => extension.tools ?? [])
-          .filter((tool) => isDisabled(tool.name))
-      },
+      extensions: installed.filter((extension) => extension.name !== childDesktopName),
+      tools: { remove: disabledTools },
       cwd,
       instructions: prompt.instructions
+    }
+    const isGenUiTool = (name: string) => {
+      const tool = mcp.metadata.get(name)
+      return tool !== undefined && isGenUiToolName(tool.name, tool.serverId)
+    }
+    // An isolated child task's parent reads only its final text and never sees a drawn UI. A child that inherits
+    // the parent's config keeps the tool, and piApprovalFacts denies its call instead.
+    const childAgentConfig: AgentChange = {
+      extensions: installed.filter((extension) => extension.name !== rootDesktopName),
+      tools: {
+        remove: installed
+          .flatMap((extension) => extension.tools ?? [])
+          .filter((tool) => isDisabled(tool.name) || isGenUiTool(tool.name))
+      },
+      cwd,
+      instructions: null
     }
     return {
       snapshot,
       registry,
       agentConfig,
+      childAgentConfig,
       mcp,
       environment,
       approval: {
@@ -187,6 +221,7 @@ export async function prepareDurableDesktop(
           application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
         getPermissionMode: () => permissionMode,
         builtinRole: agent.configuration?.builtin_role,
+        sandboxed: sandbox !== undefined,
         isDisabled,
         isMcpToolApprovalRequired,
         async rewriteBashCommand(command: string): Promise<string | null> {
@@ -235,12 +270,20 @@ export async function prepareDurableDesktop(
         return { signature: current.signature, permissionChanged }
       },
       async close() {
-        await mcp.close()
-        await environment.cleanup(BACKGROUND_CONTEXT)
+        try {
+          await mcp.close()
+          await environment.cleanup(BACKGROUND_CONTEXT)
+        } finally {
+          await sandbox?.close()
+        }
       }
     }
   } catch (error) {
-    await mcp.close()
+    try {
+      await mcp.close()
+    } finally {
+      await sandbox?.close()
+    }
     throw error
   }
 }

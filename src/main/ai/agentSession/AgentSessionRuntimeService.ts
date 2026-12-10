@@ -86,20 +86,13 @@ import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY, type AutonomousTurnOrigin } from '
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { getProviderModelId, type ExecutionId } from '@shared/ai/executionIdentity'
 import {
-  ACP_HOST_PERMISSION_MODE_ID,
-  ACP_LAUNCH_BYPASS_VALUE,
-  getAcpLaunchBypassArgs,
-  getAcpLaunchPermission,
-  getAcpHostPermissionModeSelection,
-  getAcpNativePlanModes,
-  getLocalAgentLaunchMode,
   getLocalAgentPreset,
   getLocalAgentProtocol,
   getLocalPermissionChoice,
+  getLocalRuntimeCapabilities,
   getLocalSessionPermission,
-  isAcpHostPermissionMode,
   localAgentModelConfig,
-  usesPresetAcpLaunch,
+  supportsPresetSubscriptionUsage,
   type LocalAgentRuntime,
   type LocalAgentNotice,
   type LocalAgentSessionInfo,
@@ -132,6 +125,7 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { prepareAgentConfigApproval } from '../agents/agentConfigTool'
 import { applyTurnInputAttributes, deriveRootSpanId, startAiChildTurnSpan } from '../observability'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
+import { buildLocalIdleSessionView } from '../runtime/LocalRuntimeDriver'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
 import { normalizePromptSuggestion } from '../runtime/promptSuggestion'
 import { registerRuntimeDrivers } from '../runtime/registerDrivers'
@@ -158,7 +152,12 @@ import {
   type StreamPausedResult,
   TraceFlushListener
 } from '../streamManager'
-import { type AbortedApproval, type DispatchDecision, toolApprovalRegistry } from '../toolApproval/ToolApprovalRegistry'
+import {
+  type AbortedApproval,
+  type DispatchDecision,
+  type ResolvedApproval,
+  toolApprovalRegistry
+} from '../toolApproval/ToolApprovalRegistry'
 import type { ApprovalRequestedEvent, InProcessUsageContext } from '../types'
 import {
   type AgentSessionRuntimeConnectionTarget,
@@ -484,6 +483,8 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly failedClosures = new Map<string, Set<AgentRuntimeConnection>>()
   private readonly localPermissionUpdates = new WeakMap<AgentRuntimeConnection, Promise<AgentRuntimeReconcileResult>>()
   private readonly failedClosureResumeTokens = new WeakMap<AgentRuntimeConnection, string>()
+  private readonly presentedApprovals = new Set<string>()
+  private readonly autoSettledBeforePresentation = new Set<string>()
 
   assertSessionWritable(sessionId: string): void {
     if (this.forks.edits.has(sessionId) || this.entries.get(sessionId)?.closing) throw new AgentSessionEditError('busy')
@@ -703,6 +704,9 @@ export class AgentSessionRuntimeService extends BaseService {
       })
     )
     this.registerDisposable(toolApprovalRegistry.onAborted((aborted) => this.retireAbortedApprovalCard(aborted)))
+    this.registerDisposable(
+      toolApprovalRegistry.onAutoResolved((resolved) => this.settleAutoResolvedApproval(resolved))
+    )
   }
 
   /**
@@ -710,6 +714,7 @@ export class AgentSessionRuntimeService extends BaseService {
    * the turn, so nothing else retires them once their request is aborted.
    */
   private retireAbortedApprovalCard(aborted: AbortedApproval): void {
+    this.presentedApprovals.delete(aborted.approvalId)
     if (aborted.presentation !== 'message') return
     try {
       agentSessionMessageService.retireAbandonedApproval(
@@ -724,6 +729,70 @@ export class AgentSessionRuntimeService extends BaseService {
         error
       })
     }
+  }
+
+  private settleAutoResolvedApproval(resolved: ResolvedApproval): void {
+    if (!this.presentedApprovals.delete(resolved.approvalId)) {
+      this.rememberBoundedId(this.autoSettledBeforePresentation, resolved.approvalId)
+    }
+    if (resolved.presentation === 'application') return
+    if (resolved.presentation === 'message') {
+      try {
+        agentSessionMessageService.applyPendingToolApprovalDecision(resolved.sessionId, {
+          approvalId: resolved.approvalId,
+          approved: resolved.decision.approved,
+          ...(resolved.decision.reason !== undefined && { reason: resolved.decision.reason }),
+          ...(resolved.decision.updatedInput !== undefined && { updatedInput: resolved.decision.updatedInput })
+        })
+      } catch (error) {
+        logger.warn('Failed to settle an auto-resolved tool-approval card', {
+          sessionId: resolved.sessionId,
+          approvalId: resolved.approvalId,
+          error
+        })
+      }
+      return
+    }
+    this.settleLiveStreamApproval(
+      resolved.sessionId,
+      resolved.contextId,
+      resolved.toolCallId,
+      resolved.approvalId,
+      resolved.decision.approved
+    )
+  }
+
+  private settleLiveStreamApproval(
+    sessionId: string,
+    contextId: string | undefined,
+    toolCallId: string,
+    approvalId: string,
+    approved: boolean
+  ): void {
+    const entry = this.entryForContext(sessionId, contextId)
+    if (entry) {
+      getAgentSessionRuntimeNativeTurn(entry.runtimeState)?.projection?.resolveToolApproval(
+        toolCallId,
+        approvalId,
+        approved
+      )
+    }
+    application
+      .get('AiStreamManager')
+      .resolveToolApproval(
+        entry?.topicId ?? buildAgentSessionTopicId(sessionId, contextId),
+        toolCallId,
+        approvalId,
+        approved
+      )
+  }
+
+  private rememberBoundedId(set: Set<string>, id: string): void {
+    if (set.size >= 512) {
+      const oldest = set.values().next().value
+      if (oldest !== undefined) set.delete(oldest)
+    }
+    set.add(id)
   }
 
   private reconcileStalePendingMessages(protectedSessions = new Set<string>()): void {
@@ -1429,7 +1498,12 @@ export class AgentSessionRuntimeService extends BaseService {
     if (this.isShuttingDown || this.isWriteQuiesced) return
     const session = agentSessionService.getConversationById(sessionId, { excludeTaskSessions: true })
     const config = this.localConfigForSession(sessionId, session.agentId)
-    if (!session.workspace?.path || !config?.enabled || getLocalAgentProtocol(config.presetId) !== 'acp') return
+    if (
+      !session.workspace?.path ||
+      !config?.enabled ||
+      !getLocalRuntimeCapabilities(config.presetId).requiresActiveSessionLease
+    )
+      return
 
     if (this.interactiveLocalSessions.get(windowId) !== sessionId) {
       this.releaseLocalSessionInterest(windowId)
@@ -2376,24 +2450,16 @@ export class AgentSessionRuntimeService extends BaseService {
       ...(!decision.approved && { reasonSource: 'user' as const })
     })
     if (!dispatched) return { ok: false, reason: 'rejected' }
+    this.presentedApprovals.delete(approvalId)
 
     if (dispatched.presentation === 'stream') {
-      const entry = this.entryForContext(dispatched.sessionId, dispatched.contextId)
-      if (entry) {
-        getAgentSessionRuntimeNativeTurn(entry.runtimeState)?.projection?.resolveToolApproval(
-          dispatched.toolCallId,
-          approvalId,
-          guardedDecision.approved
-        )
-      }
-      application
-        .get('AiStreamManager')
-        .resolveToolApproval(
-          entry?.topicId ?? buildAgentSessionTopicId(dispatched.sessionId, dispatched.contextId),
-          dispatched.toolCallId,
-          approvalId,
-          guardedDecision.approved
-        )
+      this.settleLiveStreamApproval(
+        dispatched.sessionId,
+        dispatched.contextId,
+        dispatched.toolCallId,
+        approvalId,
+        guardedDecision.approved
+      )
     }
     return { ok: true, ...(decision.approved && !guardedDecision.approved && { approved: false }) }
   }
@@ -2482,6 +2548,8 @@ export class AgentSessionRuntimeService extends BaseService {
     } catch (error) {
       logger.warn('Failed to clear agent runtime approvals during stop', { error })
     }
+    this.presentedApprovals.clear()
+    this.autoSettledBeforePresentation.clear()
   }
 
   protected async onDestroy(): Promise<void> {
@@ -2496,6 +2564,8 @@ export class AgentSessionRuntimeService extends BaseService {
     } catch (error) {
       logger.warn('Failed to clear agent runtime approvals during destroy', { error })
     }
+    this.presentedApprovals.clear()
+    this.autoSettledBeforePresentation.clear()
     this._onTurnTerminal.dispose()
     this._onRuntimeIdle.dispose()
   }
@@ -2798,6 +2868,11 @@ export class AgentSessionRuntimeService extends BaseService {
     const driver = runtimeDriverRegistry.getAgentSessionDriver(entry.agentType)
     if (!driver) throw new Error(`Unsupported agent runtime type: ${entry.agentType}`)
 
+    // Retry earlier failed closes here so the close_failed gate observes the result. Pi Durable reconnects
+    // to the old owner, so it must not connect while that owner's close still fails.
+    for (const failed of [...(this.failedClosures.get(entry.sessionId) ?? [])]) {
+      await this.closeRuntimeConnection(failed, entry.sessionId, entry.agentType === 'pi-durable')
+    }
     this.hydrateResumeToken(entry)
     if (!this.isCurrentEntry(entry)) return false
     // A prewarmed native session belongs to its original directory, even before the first input.
@@ -2823,7 +2898,14 @@ export class AgentSessionRuntimeService extends BaseService {
       trace: this.sessionTraceContext(entry, target.modelId),
       nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
       branchHead: entry.branchHead,
-      ...this.inputCallbacks(entry, attemptId)
+      ...this.inputCallbacks(entry, attemptId),
+      // The owner's entry may still be closing; passing it lets a successful retry finish that close.
+      retryClose: (connection, sessionId) =>
+        this.closeRuntimeConnection(
+          connection,
+          [...this.allEntries()].find((owner) => this.currentConnection(owner) === connection) ?? sessionId,
+          true
+        )
     }
     const connection = await driver.connect(request).catch((error: unknown) => {
       if (error instanceof LocalAgentSessionRestoreError)
@@ -3582,7 +3664,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (commandName && command && command.name !== commandName) return missing()
     const discovered = !commandName && command ? { commandName: command.name, generation } : {}
     if (entry.slashCommandRequestId) return { accepted: false, ...discovered }
-    if (command?.skill) return { accepted: false, submitAsMessage: true }
+    if (command?.skill || command?.submitAsMessage) return { accepted: false, submitAsMessage: true }
     if (command?.argsAsMessage && invocation.args) return { accepted: false, submitAsMessage: true }
     if (command?.name === 'plan' && invocation.args && !command.subcommands?.includes(invocation.args)) {
       return { accepted: false, submitAsMessage: true }
@@ -4242,6 +4324,8 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private handleToolApprovalRequest(entry: AgentSessionRuntimeEntry, request: AgentRuntimeToolApprovalRequest): void {
+    if (this.autoSettledBeforePresentation.delete(request.approvalId)) return
+    this.rememberBoundedId(this.presentedApprovals, request.approvalId)
     if (request.presentation === 'stream') {
       const turn = getAgentSessionRuntimeNativeTurn(entry.runtimeState)
       const hasBufferedInput =
@@ -5162,22 +5246,14 @@ export class AgentSessionRuntimeService extends BaseService {
     const config = this.localConfigForSession(sessionId, agentId)
     if (!config?.enabled) return { info: null }
     const metadata = this.localViewMetadata(config)
-    const isAcp = getLocalAgentProtocol(config.presetId) === 'acp'
-    const connecting = isAcp && this.entries.get(sessionId)?.runtimeState.connection.kind === 'connecting'
-    if (isAcp && agentSessionService.isOrdinaryConversation(sessionId))
-      return { ...metadata, info: null, permissionUnavailable: true, ...(connecting && { connecting: true }) }
-    const idleMode = getLocalAgentLaunchMode(config)
-    const idleHostPermission = isAcp ? getAcpHostPermissionModeSelection(idleMode) : undefined
-    const idleLaunchPermission = getAcpLaunchBypassArgs(config)
-      ? getAcpLaunchPermission(idleHostPermission ?? idleMode, false)
-      : undefined
+    const idleView = buildLocalIdleSessionView(config, {
+      isOrdinaryConversation: agentSessionService.isOrdinaryConversation(sessionId),
+      isConnecting: this.entries.get(sessionId)?.runtimeState.connection.kind === 'connecting'
+    })
     return {
       ...metadata,
       info: null,
-      ...(connecting && { connecting: true }),
-      idleMode,
-      idleHostPermission,
-      idleLaunchPermission
+      ...idleView
     }
   }
 
@@ -5198,8 +5274,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const subscriptionUsage =
       !config.sourceModelViaGateway &&
       (info?.subscriptionUsage ||
-        (getLocalAgentPreset(config.presetId)?.subscriptionUsage &&
-          (getLocalAgentProtocol(config.presetId) !== 'acp' || usesPresetAcpLaunch(config))))
+        (getLocalAgentPreset(config.presetId)?.subscriptionUsage && supportsPresetSubscriptionUsage(config)))
     return {
       providerId: config.providerId,
       presetId: config.presetId,
@@ -5236,6 +5311,7 @@ export class AgentSessionRuntimeService extends BaseService {
     connection: AgentRuntimeConnection,
     mode: AgentPermissionMode
   ): Promise<AgentRuntimeReconcileResult> {
+    if (connection.applyPermissionMode) return connection.applyPermissionMode(mode)
     const info = connection.localSessionInfo
     const selection = getLocalSessionPermission(info)
     const choice = getLocalPermissionChoice(selection, mode)
@@ -5246,9 +5322,10 @@ export class AgentSessionRuntimeService extends BaseService {
         connection.effectivePermissionMode === mode)
     )
       return 'current'
+    const currentChoice = selection.options.find(({ value }) => value === selection.currentValue)
     if (
-      selection.currentValue === ACP_LAUNCH_BYPASS_VALUE ||
-      choice.value === ACP_LAUNCH_BYPASS_VALUE ||
+      currentChoice?.requiresReconnect ||
+      choice.requiresReconnect ||
       selection.application === 'reconnect' ||
       info?.mode?.application === 'reconnect'
     ) {
@@ -5257,15 +5334,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
     const control = info?.hostPermission ?? info?.mode
     if (!control || !connection.setMode) throw new Error('The local agent permission control is unavailable')
-    if (control.id === ACP_HOST_PERMISSION_MODE_ID) {
-      const nativePlan = getAcpNativePlanModes(info?.mode)
-      if (nativePlan && (mode === 'plan' || info?.mode?.currentValue === nativePlan.plan)) {
-        await connection.setMode(nativePlan.configId, mode === 'plan' ? nativePlan.plan : nativePlan.work)
-      }
-      if (mode !== 'plan' && isAcpHostPermissionMode(choice.value)) await connection.setMode(control.id, choice.value)
-    } else {
-      await connection.setMode(control.id, choice.value)
-    }
+    await connection.setMode(control.id, choice.value)
     if (getLocalSessionPermission(connection.localSessionInfo)?.currentValue !== choice.value)
       throw new Error('The local agent did not confirm the configured permission mode')
     return 'patched'

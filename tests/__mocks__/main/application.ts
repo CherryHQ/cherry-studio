@@ -128,7 +128,6 @@ export const defaultServiceInstances = {
   FileManager: MockMainFileManagerExport.fileManager,
   FileIntakeService: mockFileIntakeService,
   AttachmentPresenceService: mockAttachmentPresenceService,
-  DesktopRegionService: { getEdition: vi.fn(() => 'global' as const) },
   MainWindowService: mockMainWindowService,
   WindowManager: mockWindowManager,
   IpcApiService: mockIpcApiService,

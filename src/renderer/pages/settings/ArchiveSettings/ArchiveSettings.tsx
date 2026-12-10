@@ -1,12 +1,25 @@
-import { Check, Trash2 } from 'lucide-react'
-import type { FC } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Trash2 } from 'lucide-react'
+import type { FC, PropsWithChildren } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, ConfirmDialog, SelectDropdown, ToggleGroup, ToggleGroupItem } from '@cherrystudio/ui'
+import {
+  Alert,
+  Button,
+  ConfirmDialog,
+  ScrollArea,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  ToggleGroup,
+  ToggleGroupItem
+} from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
+  SettingDivider,
   SettingGroup,
   SettingRow,
   SettingRowTitle,
@@ -16,7 +29,14 @@ import {
 import { dataApiService } from '@renderer/data/DataApiService'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatGroupClassName,
+  settingsSelectContentClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
 import { ARCHIVE_DOMAINS, type ArchiveDomain } from '@shared/data/api/schemas/archives'
 import { type FileEntryRefCount, REF_COUNTS_MAX_ENTRY_IDS } from '@shared/data/api/schemas/files'
 import type { FileRef } from '@shared/data/types/file'
@@ -58,11 +78,21 @@ const DELETE_SCOPE_KEYS: Record<ArchiveDomain, string> = {
   files: 'settings.data.trash.permanent_delete.scope.files'
 }
 
+const archiveConfirmContentClassName = 'max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto]'
+
+const ArchiveDeleteWarning: FC<PropsWithChildren> = ({ children }) => (
+  <Alert type="warning" className="min-h-0 items-stretch border-warning-border/40 bg-warning-subtle/20 shadow-none">
+    <ScrollArea type="auto" className="h-full" contentProps={{ className: 'space-y-2 pr-3' }}>
+      {children}
+    </ScrollArea>
+  </Alert>
+)
+
 const DeleteScope: FC<{ domains: readonly ArchiveDomain[] }> = ({ domains }) => {
   const { t } = useTranslation()
   if (domains.length === 0) return null
   return (
-    <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+    <ul className="list-none space-y-1.5 text-xs leading-5 text-muted-foreground">
       {domains.map((domain) => (
         <li key={domain}>
           <span className="font-medium text-foreground">{t(categoryLabelKeys[domain])}</span>{' '}
@@ -128,17 +158,7 @@ const ArchiveSettings: FC = () => {
   const { t } = useTranslation()
   const invalidate = useInvalidateCache()
   const [retentionDays, setRetentionDays] = usePreference('data.trash.retention_days')
-  const retentionOptions = useMemo(
-    () =>
-      RETENTION_DAY_OPTIONS.map((days) => ({
-        id: String(days),
-        label:
-          days === 0
-            ? t('settings.data.trash.retention.forever')
-            : t('settings.data.trash.retention.days', { count: days })
-      })),
-    [t]
-  )
+  const retentionLabel = t('settings.data.trash.retention.label')
 
   const [category, setCategory] = useState<ArchiveCategory>('all')
   const [isBatchMode, setIsBatchMode] = useState(false)
@@ -293,17 +313,18 @@ const ArchiveSettings: FC = () => {
     onRequestDelete: handleRequestDelete
   }
   const isFilePreview = pendingDelete?.fileEntryIds !== undefined
-  const fileReferenceBlocksDelete =
-    isFilePreview && (fileReferencePreview.status !== 'ready' || fileReferencePreview.referencedFiles > 0)
+  const hasReferencedFiles =
+    isFilePreview && fileReferencePreview.status === 'ready' && fileReferencePreview.referencedFiles > 0
+  const fileReferenceBlocksDelete = isFilePreview && (fileReferencePreview.status !== 'ready' || hasReferencedFiles)
 
   const fileReferenceContent = isFilePreview ? (
-    <div className="text-sm">
+    <>
       {fileReferencePreview.status === 'loading' && (
-        <span className="text-muted-foreground">{t('settings.data.trash.file_refs.loading')}</span>
+        <p className="text-xs text-muted-foreground">{t('settings.data.trash.file_refs.loading')}</p>
       )}
       {fileReferencePreview.status === 'error' && (
-        <div className="flex items-center gap-2">
-          <span className="text-error-subtle-foreground">{t('settings.data.trash.file_refs.error')}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-error-subtle-foreground">{t('settings.data.trash.file_refs.error')}</span>
           <Button
             variant="outline"
             size="sm"
@@ -312,21 +333,15 @@ const ArchiveSettings: FC = () => {
           </Button>
         </div>
       )}
-      {fileReferencePreview.status === 'ready' && fileReferencePreview.referencedFiles > 0 && (
-        <div className="max-h-[50vh] space-y-3 overflow-y-auto break-words">
-          <p className="text-error-subtle-foreground">
-            {t(getFileReferenceBlockedKey(fileReferencePreview.referencedFiles, fileReferencePreview.totalReferences), {
-              count: fileReferencePreview.referencedFiles,
-              records: fileReferencePreview.totalReferences
-            })}
-          </p>
+      {hasReferencedFiles && (
+        <div className="space-y-3 break-words text-xs leading-5">
           {pendingDelete.items.map((item) => {
             const entryId = category === 'all' ? (item.id.startsWith('files:') ? item.id.slice(6) : undefined) : item.id
             const refs = entryId ? fileReferencePreview.refsByEntryId.get(entryId) : undefined
             if (!refs) return null
             return (
               <section key={item.id} aria-label={item.name} className="space-y-1">
-                <p className="font-medium">{item.name}</p>
+                <p className="font-medium text-foreground">{item.name}</p>
                 <ul className="space-y-1 text-muted-foreground">
                   {refs.map((ref) => {
                     const type = fileReferencePreview.jobTypesById.get(ref.sourceId)
@@ -352,7 +367,7 @@ const ArchiveSettings: FC = () => {
           )}
         </div>
       )}
-    </div>
+    </>
   ) : undefined
 
   return (
@@ -360,43 +375,50 @@ const ArchiveSettings: FC = () => {
       <SettingsPageHeader
         title={t('settings.data.trash.title')}
         description={t('settings.data.trash.description')}
+        className="mb-5 flex-nowrap"
         action={
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="sm"
-            className="text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+            className="h-8 text-muted-foreground hover:text-destructive focus-visible:text-destructive"
             onClick={() => setEmptyArchiveOpen(true)}>
-            <Trash2 className="size-3.5" aria-hidden="true" />
+            <Trash2 aria-hidden="true" />
             {t('settings.data.trash.empty_trash.button')}
           </Button>
         }
       />
-      <SettingGroup>
-        <SettingRow role="group" aria-label={t('settings.data.trash.retention.label')}>
-          <SettingRowTitle>{t('settings.data.trash.retention.label')}</SettingRowTitle>
-          <SelectDropdown
-            items={retentionOptions}
-            selectedId={String(retentionDays)}
-            onSelect={(id) => setRetentionDays(Number(id))}
-            triggerClassName="h-8 w-auto max-w-full gap-1.5 border-transparent px-2.5 hover:bg-muted/60"
-            renderSelected={({ label }) => <span className="truncate">{label}</span>}
-            renderItem={({ label }, isSelected) => (
-              <div className="flex w-full items-center gap-2">
-                <span className="flex-1 truncate">{label}</span>
-                {isSelected && <Check size={16} className="shrink-0 text-primary" />}
-              </div>
-            )}
-          />
+      <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow role="group" aria-label={retentionLabel}>
+          <SettingRowTitle>{retentionLabel}</SettingRowTitle>
+          <Select value={String(retentionDays)} onValueChange={(value) => setRetentionDays(Number(value))}>
+            <SelectTrigger
+              size="sm"
+              className={cn(settingsControlClasses.compact, 'ml-auto')}
+              aria-label={retentionLabel}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className={settingsSelectContentClassName}>
+              {RETENTION_DAY_OPTIONS.map((days) => (
+                <SelectItem key={days} value={String(days)}>
+                  {days === 0
+                    ? t('settings.data.trash.retention.forever')
+                    : t('settings.data.trash.retention.days', { count: days })}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup>
-        <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
+      <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+        <SettingRow className="gap-x-3">
           {!isBatchMode && (
             <ToggleGroup
               type="single"
-              variant="pills"
               size="sm"
+              className="min-w-0 flex-wrap"
               aria-label={t('settings.data.trash.filter.label')}
               value={category}
               onValueChange={(value) => {
@@ -406,7 +428,7 @@ const ArchiveSettings: FC = () => {
                 setCategory(value as ArchiveCategory)
               }}>
               {CATEGORIES.map((id) => (
-                <ToggleGroupItem key={id} value={id}>
+                <ToggleGroupItem key={id} value={id} className="h-8 focus-visible:ring-inset">
                   {t(categoryLabelKeys[id])}
                 </ToggleGroupItem>
               ))}
@@ -417,16 +439,18 @@ const ArchiveSettings: FC = () => {
             type="button"
             variant="outline"
             size="sm"
-            className="shrink-0"
+            className="ml-auto h-8"
             disabled={!isBatchMode && !canBatchManage}
             aria-pressed={isBatchMode}
             onClick={() => setIsBatchMode((current) => !current)}>
             {t(isBatchMode ? 'settings.data.trash.selection.done' : 'settings.data.trash.selection.manage')}
           </Button>
-        </div>
-        <div className="pt-1" role="region" aria-label={t(activeCategoryItem)}>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <div role="region" aria-label={t(activeCategoryItem)}>
           <ActiveSection key={category} {...sectionProps} />
         </div>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
       <ConfirmDialog
         open={pendingDelete !== null}
@@ -442,11 +466,25 @@ const ArchiveSettings: FC = () => {
               })
         }
         description={t('settings.data.trash.permanent_delete.confirm_content')}
+        contentClassName={archiveConfirmContentClassName}
         content={
-          <div className="space-y-3">
-            <DeleteScope domains={pendingDelete?.domains ?? []} />
-            {fileReferenceContent}
-          </div>
+          pendingDelete && (
+            <ArchiveDeleteWarning>
+              <DeleteScope domains={pendingDelete.domains} />
+              {hasReferencedFiles && (
+                <p className="text-xs leading-5 font-medium text-foreground">
+                  {t(
+                    getFileReferenceBlockedKey(
+                      fileReferencePreview.referencedFiles,
+                      fileReferencePreview.totalReferences
+                    ),
+                    { count: fileReferencePreview.referencedFiles, records: fileReferencePreview.totalReferences }
+                  )}
+                </p>
+              )}
+              {fileReferenceContent}
+            </ArchiveDeleteWarning>
+          )
         }
         confirmText={t('settings.data.trash.permanent_delete.label')}
         cancelText={t('common.cancel')}
@@ -462,7 +500,12 @@ const ArchiveSettings: FC = () => {
         destructive
         title={t('settings.data.trash.empty_trash.confirm_title')}
         description={t('settings.data.trash.empty_trash.confirm_content')}
-        content={<DeleteScope domains={ARCHIVE_DOMAINS} />}
+        contentClassName={archiveConfirmContentClassName}
+        content={
+          <ArchiveDeleteWarning>
+            <DeleteScope domains={ARCHIVE_DOMAINS} />
+          </ArchiveDeleteWarning>
+        }
         confirmText={t('settings.data.trash.empty_trash.button')}
         cancelText={t('common.cancel')}
         confirmLoading={isEmptying}

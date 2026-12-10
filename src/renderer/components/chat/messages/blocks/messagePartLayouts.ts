@@ -2,11 +2,17 @@ import { getToolName, isToolUIPart } from 'ai'
 
 import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
 import { REPORT_ARTIFACTS_TOOL_NAME } from '@shared/ai/builtinTools'
+import {
+  isAgentSessionMessagePartType,
+  readAgentSessionMessagePart,
+  readExternalContentPart
+} from '@shared/ai/externalPart'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import { agentInlineResultPresentationRegistry } from '../tools/agent'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
+import { isGenUiResultPart } from '../tools/genUi/genUiToolParts'
 import { isGeneratedImageResultPart } from '../tools/painting/generateImageTool'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
 import { getCanonicalToolName } from '../tools/toolResponse'
@@ -131,7 +137,8 @@ function isInlineResultToolPart(part: CherryMessagePart): boolean {
   return (
     isChannelAuthQrPart(part) ||
     agentInlineResultPresentationRegistry.isResultPart(part) ||
-    isGeneratedImageResultPart(part)
+    isGeneratedImageResultPart(part) ||
+    isGenUiResultPart(part)
   )
 }
 
@@ -149,7 +156,7 @@ function isVisibleProcessPart(part: CherryMessagePart): boolean {
   return (
     isVisibleReasoningPart(part) ||
     isProcessToolPart(part) ||
-    (part.type === 'data-acp-content' && part.data.reasoning) ||
+    readExternalContentPart(part)?.reasoning === true ||
     (part.type === 'data-agent-plan' && isVisibleAgentPlan(part.data))
   )
 }
@@ -158,7 +165,7 @@ export function isInlineLayoutPart(part: CherryMessagePart): boolean {
   if (isToolUIPart(part)) return !isProcessToolPart(part)
   return (
     part.type === 'data-agent-session-fork' ||
-    (part.type === 'data-acp-session-message' && isVisibleSessionMessage(part.data)) ||
+    (isAgentSessionMessagePartType(part.type) && isVisibleSessionMessage(readAgentSessionMessagePart(part))) ||
     (part.type !== 'text' && isSubstantiveAnswerPart(part))
   )
 }
@@ -284,7 +291,8 @@ export function isSubstantiveAnswerPart(part: CherryMessagePart): boolean {
 }
 
 function isAssociatedResultPart(part: CherryMessagePart): boolean {
-  if (part.type === 'data-acp-content') return !part.data.reasoning
+  const externalContent = readExternalContentPart(part)
+  if (externalContent) return !externalContent.reasoning
   return ASSOCIATED_RESULT_PART_TYPES.has(part.type)
 }
 

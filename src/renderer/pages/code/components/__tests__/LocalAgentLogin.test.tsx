@@ -101,7 +101,6 @@ describe('Cursor sign-in', () => {
 describe('ACP sign-in', () => {
   it.each([
     ['glm-acp-agent', ['z-ai-api-key', 'z_ai_api_key']],
-    ['qwen', ['openai']],
     ['deepseek-harness', []]
   ] as const)('hides sign-in when %s only uses externally configured credentials', (presetId, ids) => {
     render(
@@ -119,10 +118,10 @@ describe('ACP sign-in', () => {
     render(
       <LocalAgentLogin
         {...props}
-        config={{ ...config, presetId: 'qwen' }}
+        config={{ ...config, presetId: 'glm-acp-agent' }}
         authMethods={[
-          { id: 'openai', name: 'Use OpenAI API key', type: 'agent' },
-          { id: 'qwen-oauth', name: 'Qwen OAuth', type: 'agent' }
+          { id: 'z-ai-api-key', name: 'Use API key', type: 'agent' },
+          { id: 'glm-oauth', name: 'GLM OAuth', type: 'agent' }
         ]}
       />
     )
@@ -130,7 +129,7 @@ describe('ACP sign-in', () => {
     await waitFor(() =>
       expect(ipcApi.request).toHaveBeenCalledWith(
         'ai.local_agents.authenticate',
-        expect.objectContaining({ methodId: 'qwen-oauth' })
+        expect.objectContaining({ methodId: 'glm-oauth' })
       )
     )
   })
@@ -632,13 +631,13 @@ describe('external authentication', () => {
   })
 
   it('launches standard ACP AuthMethodTerminal when mixed with agent auth methods and hides duplicate footer fallback', async () => {
-    const onAcpTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const onTerminalMethodLogin = vi.fn().mockResolvedValue(undefined)
     const onTerminalLogin = vi.fn().mockResolvedValue(undefined)
     render(
       <LocalAgentLogin
         {...props}
         config={{ ...config, presetId: 'antigravity-acp' }}
-        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalMethodLogin={onTerminalMethodLogin}
         onTerminalLogin={onTerminalLogin}
         authMethods={[
           { id: 'oauth-personal', name: 'Log in with Google', type: 'agent' },
@@ -660,13 +659,13 @@ describe('external authentication', () => {
 
     await userEvent.click(dialog.getByRole('button', { name: /Log in from the terminal/ }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(onAcpTerminalLogin).toHaveBeenCalledWith('terminal-login')
+    expect(onTerminalMethodLogin).toHaveBeenCalledWith('terminal-login')
     expect(onTerminalLogin).not.toHaveBeenCalled()
     expect(request).not.toHaveBeenCalled()
   })
 
   it('triggers single standard ACP AuthMethodTerminal directly and reopens dialog with error if launch fails', async () => {
-    const onAcpTerminalLogin = vi
+    const onTerminalMethodLogin = vi
       .fn()
       .mockRejectedValueOnce(new Error('Terminal failed'))
       .mockResolvedValueOnce(undefined)
@@ -674,7 +673,7 @@ describe('external authentication', () => {
       <LocalAgentLogin
         {...props}
         config={{ ...config, presetId: 'omp' }}
-        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalMethodLogin={onTerminalMethodLogin}
         authMethods={[
           {
             id: 'terminal',
@@ -688,22 +687,22 @@ describe('external authentication', () => {
     )
 
     await userEvent.click(await screen.findByRole('button', { name: '登录' }))
-    expect(onAcpTerminalLogin).toHaveBeenCalledWith('terminal')
+    expect(onTerminalMethodLogin).toHaveBeenCalledWith('terminal')
     expect(await screen.findByRole('alert')).toHaveTextContent('Terminal failed')
 
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Set up omp in terminal/ }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(onAcpTerminalLogin).toHaveBeenCalledTimes(2)
+    expect(onTerminalMethodLogin).toHaveBeenCalledTimes(2)
   })
 
   it('keeps legacy terminal-auth methods on the preset onTerminalLogin fallback instead of ACP terminal launch', async () => {
-    const onAcpTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const onTerminalMethodLogin = vi.fn().mockResolvedValue(undefined)
     const onTerminalLogin = vi.fn().mockResolvedValue(undefined)
     render(
       <LocalAgentLogin
         {...props}
         config={{ ...config, presetId: 'copilot' }}
-        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalMethodLogin={onTerminalMethodLogin}
         onTerminalLogin={onTerminalLogin}
         authMethods={[{ id: 'copilot-login', name: 'Log in with Copilot CLI', type: 'terminal', legacy: true }]}
       />
@@ -711,17 +710,17 @@ describe('external authentication', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: '登录' }))
     expect(onTerminalLogin).toHaveBeenCalledWith(undefined)
-    expect(onAcpTerminalLogin).not.toHaveBeenCalled()
+    expect(onTerminalMethodLogin).not.toHaveBeenCalled()
   })
 
   it('prefers standard hidden AuthMethodTerminal for OpenCode secondary terminal button', async () => {
-    const onAcpTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const onTerminalMethodLogin = vi.fn().mockResolvedValue(undefined)
     const onTerminalLogin = vi.fn().mockResolvedValue(undefined)
     render(
       <LocalAgentLogin
         {...props}
         config={{ ...config, presetId: 'opencode' }}
-        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalMethodLogin={onTerminalMethodLogin}
         onTerminalLogin={onTerminalLogin}
         authMethods={[{ id: 'opencode-login', name: 'Login with opencode', type: 'terminal', args: ['--login'] }]}
       />
@@ -733,7 +732,7 @@ describe('external authentication', () => {
     expect(dialog.queryByRole('button', { name: 'Login with opencode' })).not.toBeInTheDocument()
 
     await userEvent.click(dialog.getByRole('button', { name: /在终端中配置 OpenCode Go 或其他服务/ }))
-    expect(onAcpTerminalLogin).toHaveBeenCalledWith('opencode-login')
+    expect(onTerminalMethodLogin).toHaveBeenCalledWith('opencode-login')
     expect(onTerminalLogin).not.toHaveBeenCalled()
   })
 
@@ -786,13 +785,13 @@ describe('external authentication', () => {
   })
 
   it('deduplicates MiniMax terminal auth methods in main dialog and routes footer fallback to hidden AuthMethodTerminal', async () => {
-    const onAcpTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const onTerminalMethodLogin = vi.fn().mockResolvedValue(undefined)
     const onTerminalLogin = vi.fn().mockResolvedValue(undefined)
     render(
       <LocalAgentLogin
         {...props}
         config={{ ...config, presetId: 'minimax' }}
-        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalMethodLogin={onTerminalMethodLogin}
         onTerminalLogin={onTerminalLogin}
         authMethods={[
           {
@@ -818,13 +817,13 @@ describe('external authentication', () => {
     expect(dialog.queryByRole('button', { name: /MiniMax Code \(Global\)/ })).not.toBeInTheDocument()
 
     await userEvent.click(dialog.getByRole('button', { name: /改用终端登录/ }))
-    expect(onAcpTerminalLogin).toHaveBeenCalledWith('minimax-code-login')
+    expect(onTerminalMethodLogin).toHaveBeenCalledWith('minimax-code-login')
     expect(onTerminalLogin).not.toHaveBeenCalled()
   })
 
   it('exposes capability-gated sign out for terminal-only custom ACP agents when status is unknown', async () => {
     const onLogout = vi.fn().mockResolvedValue(undefined)
-    const onAcpTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const onTerminalMethodLogin = vi.fn().mockResolvedValue(undefined)
     const terminalMethods = [{ id: 'terminal-login', name: 'Terminal login', type: 'terminal' as const }]
 
     const { rerender } = render(
@@ -835,7 +834,7 @@ describe('external authentication', () => {
         canLogout={false}
         freshCatalog={{ models: [] }}
         onLogout={onLogout}
-        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalMethodLogin={onTerminalMethodLogin}
       />
     )
     expect(screen.queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument()
@@ -847,7 +846,7 @@ describe('external authentication', () => {
         authMethods={terminalMethods}
         canLogout={true}
         onLogout={onLogout}
-        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalMethodLogin={onTerminalMethodLogin}
       />
     )
     expect(screen.queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument()
@@ -860,7 +859,7 @@ describe('external authentication', () => {
         canLogout={true}
         freshCatalog={{ models: [], logout: true }}
         onLogout={onLogout}
-        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalMethodLogin={onTerminalMethodLogin}
       />
     )
     const signOutButton = screen.getByRole('button', { name: '退出登录' })
@@ -871,7 +870,7 @@ describe('external authentication', () => {
   })
 
   it('rediscovers authMethods when authentication fails with an empty cached authMethods list', async () => {
-    const onAcpTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const onTerminalMethodLogin = vi.fn().mockResolvedValue(undefined)
     request.mockResolvedValueOnce({
       ok: true,
       status: 'ready',
@@ -887,13 +886,60 @@ describe('external authentication', () => {
         config={{ ...config, executableOverride: '/usr/local/bin/custom-acp' }}
         authMethods={[]}
         authenticationError="401 Authentication required"
-        onAcpTerminalLogin={onAcpTerminalLogin}
+        onTerminalMethodLogin={onTerminalMethodLogin}
       />
     )
 
     const signInButton = await screen.findByRole('button', { name: '登录' })
     expect(request).toHaveBeenCalledTimes(1)
     await userEvent.click(signInButton)
-    expect(onAcpTerminalLogin).toHaveBeenCalledWith('terminal-login')
+    expect(onTerminalMethodLogin).toHaveBeenCalledWith('terminal-login')
+  })
+
+  it('shows Qwen signed-in reauthenticate dropdown, auth-type terminal choices, and API key configuration', async () => {
+    statusRequest.mockResolvedValue({ status: 'signed-in', account: { displayName: 'OpenAI (example)' } })
+    const onTerminalLogin = vi.fn().mockResolvedValue(undefined)
+    const onConfigureCredentials = vi.fn()
+
+    render(
+      <LocalAgentLogin
+        {...props}
+        config={{ ...config, presetId: 'qwen' }}
+        authMethods={[{ id: 'openai', name: 'Use OpenAI API key', type: 'terminal' }]}
+        onTerminalMethodLogin={vi.fn()}
+        onTerminalLogin={onTerminalLogin}
+        onConfigureCredentials={onConfigureCredentials}
+      />
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: '已登录' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: '重新登录' }))
+
+    expect(await screen.findByRole('button', { name: /Qwen OAuth/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /Qwen 订阅/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /OpenAI 兼容（终端）/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'API 密钥' })).toBeVisible()
+
+    await userEvent.click(screen.getByRole('button', { name: /Qwen OAuth/ }))
+    expect(onTerminalLogin).toHaveBeenCalledWith({ optionId: 'qwen-oauth' })
+  })
+
+  it('skips background read_account and check when autoProbe is false until the user opens Sign in', async () => {
+    request.mockResolvedValueOnce({
+      ok: true,
+      status: 'ready',
+      protocolInfo: { authMethods: [{ id: 'oauth-personal', name: 'Google', type: 'agent' }] }
+    })
+
+    render(<LocalAgentLogin {...props} config={{ ...config, presetId: 'antigravity-acp' }} autoProbe={false} />)
+    const signIn = await screen.findByRole('button', { name: '登录' })
+    fireEvent(window, new Event('focus'))
+    expect(statusRequest).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+
+    await userEvent.click(signIn)
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByRole('button', { name: 'Google' })).toBeVisible()
+    expect(request).toHaveBeenCalledTimes(1)
   })
 })

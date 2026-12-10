@@ -16,9 +16,6 @@ import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import type * as ShellEnv from '@main/utils/shellEnv'
 import {
-  ACP_HOST_PERMISSION_MODE_ID,
-  ACP_LAUNCH_BYPASS_VALUE,
-  ACP_NATIVE_PLAN_VALUE,
   type LocalAgentConfiguration,
   LocalAgentModelCatalogSchema,
   LocalPermissionOptionsSchema
@@ -32,10 +29,16 @@ import {
   connect as connectAcp,
   listModels as listAcpModels,
   logoutLocalAcp,
-  resolveAcpTerminalAuth
+  resolveAcpTerminalAuth,
+  resolveTerminalAuth
 } from '../acp/acpDriver'
 import { AcpManagement } from '../acp/AcpManagement'
-import { isInjectedAcpAutomationTool } from '../acp/acpPermissionPolicy'
+import {
+  ACP_HOST_PERMISSION_MODE_ID,
+  ACP_LAUNCH_BYPASS_VALUE,
+  ACP_NATIVE_PLAN_VALUE,
+  isInjectedAcpAutomationTool
+} from '../acp/acpPermissionPolicy'
 import { CodexSessionHost } from '../codex/CodexSessionHost'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
@@ -289,6 +292,9 @@ describe('local protocol processes', () => {
       args: ['auth', '--sso'],
       env: { ACP_ENV: 'prod' }
     })
+    const terminalCommand = await resolveTerminalAuth(richConfig, 'oauth-personal')
+    expect(terminalCommand.args.slice(-2)).toEqual(['auth', '--sso'])
+    expect(terminalCommand.env).toMatchObject({ ACP_ENV: 'prod' })
     expect((await readWire())[0]?.params?.clientCapabilities?.auth?.terminal).toBe(true)
 
     await expect(
@@ -441,7 +447,7 @@ describe('local protocol processes', () => {
     }
   })
 
-  it.each(['normal', 'embedded-files'])('sends image bytes and native file content in order (%s)', async (scenario) => {
+  it.each(['normal', 'embedded-files'])('sends image bytes and local file paths in order (%s)', async (scenario) => {
     const { connection } = create('acp', scenario)
     await connection.start(cwd)
     const file = path.join(cwd, '说明 #1.txt')
@@ -456,21 +462,12 @@ describe('local protocol processes', () => {
     const wire = await readWire()
     const prompt = wire.find((message) => message.method === 'session/prompt').params.prompt
     expect(prompt).toEqual([
-      { type: 'text', text: 'Read both attachments' },
+      {
+        type: 'text',
+        text: `Read both attachments\n\nAttached files (read them with your tools using these absolute paths):\n- "说明 #1.txt": ${file}`
+      },
       // Main pads images below the minimum edge, so the wire carries a re-encoded PNG.
-      expect.objectContaining({ type: 'image', mimeType: 'image/png' }),
-      scenario === 'embedded-files'
-        ? {
-            type: 'resource',
-            resource: { uri: pathToFileURL(file).href, mimeType: 'text/plain', text: '附件内容：测试' }
-          }
-        : {
-            type: 'resource_link',
-            uri: pathToFileURL(file).href,
-            mimeType: 'text/plain',
-            name: '说明 #1.txt',
-            size: Buffer.byteLength('附件内容：测试')
-          }
+      expect.objectContaining({ type: 'image', mimeType: 'image/png' })
     ])
   })
 
@@ -479,6 +476,7 @@ describe('local protocol processes', () => {
     await connection.start(cwd)
     expect(connection.localSessionInfo).toMatchObject({ audio: true })
     managedFiles.read.mockResolvedValue({ content: 'YXVkaW8=', mime: 'audio/wav' })
+    managedFiles.getPhysicalPath.mockReturnValue(undefined)
     const part = {
       type: 'file',
       mediaType: 'audio/wav',
@@ -497,22 +495,24 @@ describe('local protocol processes', () => {
   })
 
   it.each(['normal', 'audio'])(
-    'rejects unsupported or unreadable audio before sending a prompt (%s)',
+    'rejects unsupported inline audio or unreadable audio before sending a prompt (%s)',
     async (scenario) => {
       const { connection } = create('acp', scenario)
       await connection.start(cwd)
+      const part =
+        scenario === 'normal'
+          ? { type: 'file', mediaType: 'audio/wav', filename: 'inline.wav', url: 'data:audio/wav;base64,YXVkaW8=' }
+          : {
+              type: 'file',
+              mediaType: 'audio/wav',
+              filename: 'missing.wav',
+              url: pathToFileURL(path.join(cwd, 'missing-acp-audio.wav')).href
+            }
       await expect(
         connection.send({
           message: {
             data: {
-              parts: [
-                {
-                  type: 'file',
-                  mediaType: 'audio/wav',
-                  filename: 'missing.wav',
-                  url: pathToFileURL(path.join(cwd, 'missing-acp-audio.wav')).href
-                }
-              ]
+              parts: [part]
             }
           }
         } as AgentRuntimeUserInput)
@@ -520,6 +520,31 @@ describe('local protocol processes', () => {
       expect(await readFile(path.join(cwd, 'wire.jsonl'), 'utf8')).not.toContain('session/prompt')
     }
   )
+
+  it('degrades existing local audio to a path when audio input is unsupported', async () => {
+    const { connection } = create('acp', 'normal')
+    await connection.start(cwd)
+    const audioFile = path.join(cwd, 'clip.wav')
+    await writeFile(audioFile, 'audio')
+    await connection.send({
+      message: {
+        ...input.message,
+        data: {
+          parts: [
+            { type: 'text', text: 'Inspect clip' },
+            { type: 'file', mediaType: 'audio/wav', filename: 'clip.wav', url: pathToFileURL(audioFile).href }
+          ]
+        }
+      }
+    })
+    const wire = await readWire()
+    expect(wire.find(({ method }) => method === 'session/prompt').params.prompt).toEqual([
+      {
+        type: 'text',
+        text: `Inspect clip\n\nAttached files (read them with your tools using these absolute paths):\n- "clip.wav": ${audioFile}`
+      }
+    ])
+  })
 
   it.each([undefined, 'native-session'])(
     'keeps notices out of message content and isolates sessions (%s)',
@@ -541,11 +566,8 @@ describe('local protocol processes', () => {
     const { connection } = create('acp', 'embedded-files')
     await connection.start(cwd)
     const file = path.join(cwd, 'managed.json')
+    await writeFile(file, 'managed attachment content')
     managedFiles.getPhysicalPath.mockReturnValue(file)
-    managedFiles.read.mockResolvedValue({
-      content: Buffer.from('managed attachment content').toString('base64'),
-      mime: 'application/json'
-    })
     await connection.send({
       ...input,
       message: {
@@ -566,30 +588,29 @@ describe('local protocol processes', () => {
     const wire = await readWire()
     expect(wire.find((message) => message.method === 'session/prompt').params.prompt).toEqual([
       {
-        type: 'resource',
-        resource: { uri: pathToFileURL(file).href, mimeType: 'application/json', text: 'managed attachment content' }
+        type: 'text',
+        text: `Attached files (read them with your tools using these absolute paths):\n- "note": ${file}`
       }
     ])
   })
 
-  it('embeds binary documents and GBK text without corrupting their bytes, and keeps empty text', async () => {
+  it('delivers binary documents and non-UTF-8 files by local path even when embeddedContext is enabled', async () => {
     const { connection } = create('acp', 'embedded-files')
     await connection.start(cwd)
-    const bytes = Buffer.from([0, 255, 128, 37, 80, 68, 70])
-    const gbk = Buffer.from('c4e3bac3', 'hex').toString('base64')
+    const pdf = path.join(cwd, 'report.pdf')
+    const empty = path.join(cwd, 'empty.txt')
+    const gbk = path.join(cwd, 'gbk.txt')
+    await writeFile(pdf, Buffer.from([0, 255, 128, 37, 80, 68, 70]))
+    await writeFile(empty, '')
+    await writeFile(gbk, Buffer.from('c4e3bac3', 'hex'))
     await connection.send({
       message: {
         ...input.message,
         data: {
           parts: [
-            {
-              type: 'file',
-              mediaType: 'application/pdf',
-              url: `data:application/pdf;base64,${bytes.toString('base64')}`,
-              filename: 'report.pdf'
-            },
-            { type: 'file', mediaType: 'text/plain', url: 'data:text/plain;base64,', filename: 'empty.txt' },
-            { type: 'file', mediaType: 'text/plain', url: `data:text/plain;base64,${gbk}`, filename: 'gbk.txt' }
+            { type: 'file', mediaType: 'application/pdf', url: pathToFileURL(pdf).href, filename: 'report.pdf' },
+            { type: 'file', mediaType: 'text/plain', url: pathToFileURL(empty).href, filename: 'empty.txt' },
+            { type: 'file', mediaType: 'text/plain', url: pathToFileURL(gbk).href, filename: 'gbk.txt' }
           ]
         }
       }
@@ -597,11 +618,13 @@ describe('local protocol processes', () => {
     const wire = await readWire()
     expect(wire.find((message) => message.method === 'session/prompt').params.prompt).toEqual([
       {
-        type: 'resource',
-        resource: { uri: 'urn:cherry:attachment:0', mimeType: 'application/pdf', blob: bytes.toString('base64') }
-      },
-      { type: 'resource', resource: { uri: 'urn:cherry:attachment:1', mimeType: 'text/plain', text: '' } },
-      { type: 'resource', resource: { uri: 'urn:cherry:attachment:2', mimeType: 'text/plain', blob: gbk } }
+        type: 'text',
+        text:
+          `Attached files (read them with your tools using these absolute paths):\n` +
+          `- "report.pdf": ${pdf}\n` +
+          `- "empty.txt": ${empty}\n` +
+          `- "gbk.txt": ${gbk}`
+      }
     ])
   })
 
@@ -679,9 +702,9 @@ describe('local protocol processes', () => {
     const tools = chunks.filter((chunk) => chunk.type === 'dynamic-tool' && chunk.state === 'input-available')
     expect(tools).toContainEqual(
       expect.objectContaining({
-        toolName: 'ACP: edit_file',
+        toolName: 'edit_file',
         input: expect.objectContaining({
-          localAcpTool: expect.objectContaining({ name: 'edit_file', status: 'in_progress' })
+          externalTool: expect.objectContaining({ name: 'edit_file', status: 'in_progress' })
         })
       })
     )
@@ -689,9 +712,9 @@ describe('local protocol processes', () => {
       chunks.findLast((chunk) => chunk.type === 'dynamic-tool' && chunk.state === 'output-available')
     ).toMatchObject({
       toolCallId: 'edit',
-      toolName: 'ACP: apply_edit',
+      toolName: 'apply_edit',
       input: {
-        localAcpTool: {
+        externalTool: {
           title: 'Edit example',
           name: 'apply_edit',
           kind: 'edit',
@@ -718,7 +741,9 @@ describe('local protocol processes', () => {
     await connection.send(input)
     await closeAndDrain()
     const chunks = observedParts(events)
-    const content = chunks.flatMap((chunk) => (chunk.type === 'data-acp-content' && 'data' in chunk ? [chunk] : []))
+    const content = chunks.flatMap((chunk) =>
+      chunk.type === 'data-external-content' && 'data' in chunk ? [chunk] : []
+    )
     expect(content.map((chunk) => chunk.data)).toEqual([
       { content: { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' }, reasoning: false },
       { content: { type: 'audio', mimeType: 'audio/wav', data: 'YXVkaW8=' }, reasoning: false },
@@ -752,7 +777,7 @@ describe('local protocol processes', () => {
     ).toMatchObject({
       toolCallId: 'output',
       input: {
-        localAcpTool: {
+        externalTool: {
           status: 'failed',
           content: expect.arrayContaining([
             { type: 'content', content: { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' } }
@@ -1600,8 +1625,8 @@ describe('local protocol processes', () => {
       const sending = connection.send(input)
       const first = await waitForApproval(events)
       expect(first.request).toMatchObject({
-        toolName: 'ACP: Tool',
-        input: { localAcpTool: { title: 'Write file' } }
+        toolName: 'Tool',
+        input: { externalTool: { title: 'Write file' } }
       })
       toolApprovalRegistry.dispatch(first.request.approvalId, { approved: true })
       if (scenario !== 'approved-write') {
@@ -1641,7 +1666,7 @@ describe('local protocol processes', () => {
     const inputs = observedParts(events).flatMap((chunk) =>
       chunk.type === 'dynamic-tool' && chunk.state === 'input-available' ? [chunk.input] : []
     )
-    expect(inputs.at(-1)).toMatchObject({ localAcpTool: { status: 'in_progress', turnEnded: true } })
+    expect(inputs.at(-1)).toMatchObject({ externalTool: { status: 'in_progress', turnEnded: true } })
     expect(
       observedParts(events).some((chunk) => chunk.type === 'dynamic-tool' && chunk.state === 'output-available')
     ).toBe(false)
@@ -1713,7 +1738,7 @@ describe('local protocol processes', () => {
         return
       }
       const approval = await waitForApproval(events)
-      expect(approval.request.toolName).toBe('ACP: Open URL')
+      expect(approval.request.toolName).toBe('Open URL')
       if (mode === 'accept' || mode === 'decline') {
         toolApprovalRegistry.dispatch(approval.request.approvalId, {
           approved: mode === 'accept',
@@ -1872,7 +1897,10 @@ describe('local protocol processes', () => {
   })
 
   it.each(['acp', 'codex'] as const)('%s denies outstanding approvals on close', async (protocol) => {
-    const { connection, events, drained } = create(protocol, 'permission')
+    const { connection, events, drained } = create(
+      protocol,
+      protocol === 'acp' ? 'slow-permission-close' : 'permission'
+    )
     await connection.start(cwd)
     const sending = connection.send(input)
     await vi.waitFor(() => expect(events.some((event) => event.type === 'tool-approval-request')).toBe(true))
@@ -1981,14 +2009,14 @@ describe('local protocol processes', () => {
         : []
     )
     expect(terminalInputs.at(-1)).toMatchObject({
-      localAcpTool: {
+      externalTool: {
         status: 'completed',
         terminalDetails: expect.any(Object)
       }
     })
     expect(JSON.stringify(terminalInputs.at(-1))).toContain('terminal-result')
-    const terminal = terminalInputs.at(-1) as { localAcpTool: { terminalDetails: Record<string, unknown> } }
-    expect(Object.values(terminal.localAcpTool.terminalDetails)).toEqual([{ truncated: false, exitCode: 0 }])
+    const terminal = terminalInputs.at(-1) as { externalTool: { terminalDetails: Record<string, unknown> } }
+    expect(Object.values(terminal.externalTool.terminalDetails)).toEqual([{ truncated: false, exitCode: 0 }])
   })
 
   it.each([
@@ -2688,6 +2716,97 @@ describe('local protocol processes', () => {
     ])
   })
 
+  it('normalizes Codex tool items to ExternalToolPresentation and projects Codex subagents via thread/read', async () => {
+    const { connection, events, closeAndDrain } = create('codex', 'codex-tools-and-subagent')
+    await connection.start(cwd)
+    await connection.send(input)
+    await vi.waitFor(() => expect(events.some((event) => event.type === 'turn-complete')).toBe(true))
+    await vi.waitFor(() => {
+      const detached = events.filter(
+        (event): event is Extract<AgentRuntimeEvent, { type: 'message-projection' }> =>
+          event.type === 'message-projection' && event.toolOwner?.detached === true
+      )
+      expect(detached.length).toBeGreaterThan(0)
+    })
+
+    const edits = events.flatMap((event) => (event.type === 'message.parts' ? [...event.changes] : []))
+    const toolPuts = edits.filter(
+      (edit): edit is Extract<typeof edit, { type: 'put' }> & { value: { type: 'dynamic-tool' } } =>
+        edit.type === 'put' && edit.value.type === 'dynamic-tool'
+    )
+
+    const completedCmd = toolPuts.findLast((edit) => edit.value.toolCallId === 'cmd-1')?.value
+    expect(completedCmd).toMatchObject({
+      state: 'output-available',
+      toolName: 'commandExecution',
+      input: {
+        externalTool: {
+          title: 'ls src',
+          kind: 'execute',
+          status: 'completed',
+          rawOutput: { exitCode: 0, durationMs: 14 },
+          content: [{ type: 'content', content: { type: 'text', text: 'main/\nrenderer/' } }]
+        }
+      }
+    })
+
+    const completedFile = toolPuts.findLast((edit) => edit.value.toolCallId === 'fc-1')?.value
+    expect(completedFile).toMatchObject({
+      state: 'output-available',
+      toolName: 'fileChange',
+      input: {
+        externalTool: {
+          kind: 'edit',
+          diffPaths: ['src/out.ts']
+        }
+      }
+    })
+
+    const spawnTool = toolPuts.findLast((edit) => edit.value.toolCallId === 'collab-1')?.value
+    expect(spawnTool).toMatchObject({
+      state: 'output-available',
+      toolName: 'spawnAgent',
+      input: {
+        externalTool: {
+          content: [{ type: 'session', sessionId: 'child-codex-1' }]
+        }
+      }
+    })
+
+    const taskEvents = events
+      .filter(
+        (event): event is Extract<AgentRuntimeEvent, { type: 'background-task-event' }> =>
+          event.type === 'background-task-event'
+      )
+      .map((event) => event.data)
+    expect(taskEvents.some((item) => item.taskId === 'child-codex-1' && item.toolUseId === 'collab-1')).toBe(true)
+
+    await vi.waitFor(() => {
+      const childPuts = events
+        .flatMap((event) => (event.type === 'message.parts' ? [...event.changes] : []))
+        .filter((edit) => edit.type === 'put')
+      expect(
+        childPuts.some(
+          (edit) =>
+            edit.value.type === 'data-agent-session-message' &&
+            typeof edit.value.data === 'object' &&
+            edit.value.data !== null &&
+            'senderSessionId' in edit.value.data &&
+            edit.value.data.senderSessionId === 'native-session' &&
+            'recipientSessionId' in edit.value.data &&
+            edit.value.data.recipientSessionId === 'child-codex-1'
+        )
+      ).toBe(true)
+      expect(
+        childPuts.some(
+          (edit) => edit.value.type === 'dynamic-tool' && edit.value.toolCallId === 'child-codex-1:child-cmd-1'
+        )
+      ).toBe(true)
+    })
+
+    await closeAndDrain()
+  })
+
   it('reports missing persisted Codex history without switching to a fresh thread', async () => {
     const { connection } = create('codex', 'no-rollout')
     await expect(connection.start(cwd, 'lost')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
@@ -3226,7 +3345,7 @@ describe('local protocol processes', () => {
       updatedInput: { localPermissionOption: 'once' }
     })
     const terminal = await waitForApproval(events, 1)
-    expect(terminal.request.toolName).toBe('ACP: Terminal')
+    expect(terminal.request.toolName).toBe('Terminal')
     expect(LocalPermissionOptionsSchema.parse(terminal.request.input).localPermissionOptions).toEqual([
       { optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' },
       { optionId: 'allow_session', decision: 'acceptForSession', label: 'allow_session', name: 'Allow for session' },
@@ -3239,7 +3358,7 @@ describe('local protocol processes', () => {
     events.length = 0
     const turn2 = connection.send(input)
     const termApproval = await waitForApproval(events)
-    expect(termApproval.request.toolName).toBe('ACP: Terminal')
+    expect(termApproval.request.toolName).toBe('Terminal')
     toolApprovalRegistry.dispatch(termApproval.request.approvalId, {
       approved: true,
       updatedInput: { localPermissionOption: 'allow_session' }
@@ -3256,7 +3375,7 @@ describe('local protocol processes', () => {
     await vi.waitFor(() => expect(events.filter((event) => event.type === 'tool-approval-request')).toHaveLength(3))
     const outsideWriteApproval = events.filter((event) => event.type === 'tool-approval-request')[2]
     if (outsideWriteApproval.type !== 'tool-approval-request') throw new Error('Missing outside write approval')
-    expect(outsideWriteApproval.request.toolName).toBe('ACP: Write')
+    expect(outsideWriteApproval.request.toolName).toBe('Write')
     expect(LocalPermissionOptionsSchema.parse(outsideWriteApproval.request.input).localPermissionOptions).toEqual([
       { optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' },
       { optionId: 'allow_session', decision: 'acceptForSession', label: 'allow_session', name: 'Allow for session' },
@@ -4117,7 +4236,7 @@ describe('local protocol processes', () => {
         toolCallId: 'edit-1',
         state: 'input-available',
         input: {
-          localAcpTool: expect.objectContaining({
+          externalTool: expect.objectContaining({
             title: 'Edit file',
             rawInput: { path: 'a.txt', line: 3 },
             locations: [{ path: '/tmp/a.txt', line: 3 }],
@@ -4132,7 +4251,7 @@ describe('local protocol processes', () => {
       toolCallId: 'edit-1',
       output: 'saved',
       input: {
-        localAcpTool: {
+        externalTool: {
           title: 'Edit file',
           status: 'completed',
           rawInput: { path: 'a.txt', line: 3 },
@@ -4195,7 +4314,7 @@ describe('local protocol processes', () => {
     await connection.start(cwd)
     const sending = connection.send(input)
     const writeApproval = await waitForApproval(events, 0)
-    expect(writeApproval.request.toolName).toBe('ACP: Write')
+    expect(writeApproval.request.toolName).toBe('Write')
     toolApprovalRegistry.dispatch(writeApproval.request.approvalId, { approved: true })
     const permApproval = await waitForApproval(events, 1)
     toolApprovalRegistry.dispatch(permApproval.request.approvalId, {
@@ -4357,11 +4476,11 @@ describe('local protocol processes', () => {
       value: {
         type: 'dynamic-tool',
         toolCallId: 't-perm',
-        toolName: 'ACP: Tool',
+        toolName: 'Tool',
         state: 'output-available',
         output: 'done',
         input: {
-          localAcpTool: {
+          externalTool: {
             title: 'Edit file',
             rawInput: { path: 'b.txt' },
             diffPaths: ['a.txt']
@@ -4573,7 +4692,7 @@ describe('local protocol processes', () => {
     )
     expect(completedTool).toMatchObject({
       output: [{ type: 'session', sessionId: 'child-session' }],
-      input: { localAcpTool: { resultField: 'content' } }
+      input: { externalTool: { resultField: 'content' } }
     })
 
     const childText = childParts
@@ -4588,7 +4707,7 @@ describe('local protocol processes', () => {
       })
     )
     expect(childParts.at(-1)).toMatchObject({
-      type: 'data-acp-session-message',
+      type: 'data-agent-session-message',
       data: {
         messageId: 'msg-1',
         senderSessionId: 'native-session',
@@ -4742,8 +4861,8 @@ describe('local protocol processes', () => {
     ])
 
     const childSessionMessages = childParts.flatMap((part) =>
-      part.type === 'data-acp-session-message' && 'data' in part
-        ? [part as { type: 'data-acp-session-message'; id?: string; data: Record<string, unknown> }]
+      part.type === 'data-agent-session-message' && 'data' in part
+        ? [part as { type: 'data-agent-session-message'; id?: string; data: Record<string, unknown> }]
         : []
     )
     expect(new Set(childSessionMessages.map((part) => part.id)).size).toBe(1)
@@ -4806,8 +4925,8 @@ describe('local protocol processes', () => {
     await closeAndDrain()
 
     const rootMessages = observedParts(events).flatMap((part) =>
-      part.type === 'data-acp-session-message' && 'data' in part
-        ? [part as { type: 'data-acp-session-message'; id?: string; data: Record<string, unknown> }]
+      part.type === 'data-agent-session-message' && 'data' in part
+        ? [part as { type: 'data-agent-session-message'; id?: string; data: Record<string, unknown> }]
         : []
     )
     expect(rootMessages).toHaveLength(1)
@@ -5167,6 +5286,330 @@ describe('local protocol processes', () => {
       { event: 'updated', canStop: false }
     ])
     expect(await connection.stopTask('child-dyn')).toBe(false)
+  })
+
+  it('publishes detached execute lateTools in background-tasks / background-work-state and clears them upon completion', async () => {
+    const scriptPath = path.join(cwd, 'detached-bg-tool.mjs')
+    await writeFile(
+      scriptPath,
+      [
+        "import { createInterface } from 'node:readline'",
+        'const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n")',
+        'const reply = (id, result) => send({ id, result })',
+        'const update = (sessionId, u) => send({ method: "session/update", params: { sessionId, update: u } })',
+        'const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })',
+        "rl.on('line', (line) => {",
+        '  if (!line.trim()) return',
+        '  const msg = JSON.parse(line)',
+        "  if (msg.method === 'initialize') return reply(msg.id, { protocolVersion: 1, agentCapabilities: {} })",
+        "  if (msg.method === 'session/new') return reply(msg.id, { sessionId: 's-bg' })",
+        "  if (msg.method === 'session/prompt') {",
+        "    update('s-bg', {",
+        "      sessionUpdate: 'tool_call',",
+        "      toolCallId: 'bg-exec-1',",
+        "      name: 'run_command',",
+        "      kind: 'execute',",
+        "      title: 'sleep 10',",
+        "      status: 'in_progress'",
+        '    })',
+        "    update('s-bg', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Started bg' } })",
+        "    reply(msg.id, { stopReason: 'end_turn' })",
+        '    setTimeout(() => {',
+        "      update('s-bg', {",
+        "        sessionUpdate: 'tool_call_update',",
+        "        toolCallId: 'bg-exec-1',",
+        "        status: 'completed',",
+        "        rawOutput: { output: 'DONE' }",
+        '      })',
+        "      update('s-bg', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Followup reply' } })",
+        '    }, 40)',
+        '  }',
+        '})'
+      ].join('\n')
+    )
+    const launch = localLaunch({
+      presetId: 'command-code',
+      enabled: true,
+      executableOverride: process.execPath,
+      args: [scriptPath],
+      env: {}
+    })
+    const connection = new AcpConnection('session', 'agent', launch.config, launch.target, false)
+    connections.push(connection)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start(cwd)
+      await connection.send(input)
+
+      await vi.waitFor(() => {
+        expect(events).toContainEqual({
+          type: 'background-tasks',
+          tasks: [{ id: 'bg-exec-1', type: 'local_bash', description: 'sleep 10', toolCallId: 'bg-exec-1' }]
+        })
+        expect(events).toContainEqual({
+          type: 'background-task-event',
+          data: {
+            event: 'started',
+            taskId: 'bg-exec-1',
+            toolUseId: 'bg-exec-1',
+            taskType: 'local_bash',
+            title: 'sleep 10',
+            activeText: 'sleep 10',
+            status: 'in_progress',
+            isBackgrounded: true,
+            canStop: false
+          }
+        })
+        expect(events).toContainEqual({
+          type: 'background-work-state',
+          active: true,
+          awaitingReply: false
+        })
+        expect(events).toContainEqual({
+          type: 'autonomous-turn-state',
+          state: 'started',
+          origin: { kind: 'native-turn' }
+        })
+      })
+
+      await vi.waitFor(() => {
+        expect(events.filter((e) => e.type === 'background-tasks').at(-1)).toEqual({
+          type: 'background-tasks',
+          tasks: []
+        })
+        expect(events).toContainEqual({
+          type: 'background-task-event',
+          data: {
+            event: 'notification',
+            taskId: 'bg-exec-1',
+            toolUseId: 'bg-exec-1',
+            taskType: 'local_bash',
+            title: 'sleep 10',
+            status: 'completed',
+            isBackgrounded: true,
+            canStop: false
+          }
+        })
+        expect(events.filter((e) => e.type === 'background-work-state').at(-1)).toEqual({
+          type: 'background-work-state',
+          active: false,
+          awaitingReply: false
+        })
+      })
+    } finally {
+      await connection.close()
+      await drained
+    }
+  })
+
+  it('tracks still-running host ACP terminals after tool/turn completion until exit or release', async () => {
+    const scriptPath = path.join(cwd, 'detached-host-terminal.mjs')
+    await writeFile(
+      scriptPath,
+      [
+        "import { createInterface } from 'node:readline'",
+        'let nextId = 1',
+        'let terminalId',
+        'const pending = new Map()',
+        'const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n")',
+        'const reply = (id, result) => send({ id, result })',
+        'const request = (method, params) => new Promise((resolve) => { const id = "r-" + nextId++; pending.set(id, resolve); send({ id, method, params }) })',
+        'const update = (sessionId, u) => send({ method: "session/update", params: { sessionId, update: u } })',
+        'const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })',
+        "rl.on('line', async (line) => {",
+        '  if (!line.trim()) return',
+        '  const msg = JSON.parse(line)',
+        '  if (msg.id && pending.has(msg.id)) { const res = pending.get(msg.id); pending.delete(msg.id); return res(msg.result) }',
+        "  if (msg.method === 'initialize') return reply(msg.id, { protocolVersion: 1, agentCapabilities: {} })",
+        "  if (msg.method === 'session/new') return reply(msg.id, { sessionId: 's-term', modes: { currentModeId: 'bypassPermissions', availableModes: [{ id: 'bypassPermissions', name: 'Bypass' }] } })",
+        "  if (msg.method === 'session/prompt') {",
+        "    if (msg.params?.prompt?.[0]?.text === 'Turn 2') {",
+        "      update('s-term', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Ok 2' } })",
+        "      reply(msg.id, { stopReason: 'end_turn' })",
+        '      return',
+        '    }',
+        "    const created = await request('terminal/create', { sessionId: 's-term', command: process.execPath, args: ['-e', 'setTimeout(() => process.exit(0), 260)'] })",
+        '    terminalId = created.terminalId',
+        "    update('s-term', { sessionUpdate: 'tool_call', toolCallId: 'tool-bash-1', kind: 'execute', title: 'Bash', status: 'in_progress' })",
+        "    update('s-term', { sessionUpdate: 'tool_call_update', toolCallId: 'tool-bash-1', status: 'completed', content: [{ type: 'terminal', terminalId }] })",
+        '    setTimeout(() => {',
+        "      reply(msg.id, { stopReason: 'end_turn' })",
+        '    }, 40)',
+        '  }',
+        '})'
+      ].join('\n')
+    )
+    const launch = localLaunch({
+      presetId: 'codebuddy-code',
+      enabled: true,
+      executableOverride: process.execPath,
+      args: [scriptPath],
+      env: {}
+    })
+    const connection = new AcpConnection('session', 'agent', launch.config, launch.target, false)
+    connections.push(connection)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start(cwd)
+      await connection.send(input)
+
+      await vi.waitFor(() => {
+        const bg = events.find(
+          (e): e is Extract<AgentRuntimeEvent, { type: 'background-tasks' }> =>
+            e.type === 'background-tasks' && e.tasks.length === 1
+        )
+        expect(bg?.tasks[0]).toMatchObject({ type: 'local_bash', toolCallId: 'tool-bash-1' })
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'background-task-event',
+            data: expect.objectContaining({
+              event: 'started',
+              toolUseId: 'tool-bash-1',
+              taskType: 'local_bash',
+              status: 'in_progress',
+              isBackgrounded: true
+            })
+          })
+        )
+        expect(events).toContainEqual({ type: 'background-work-state', active: true, awaitingReply: false })
+      })
+
+      await connection.send({
+        message: { id: 'fixture-input-2', data: { parts: [{ type: 'text', text: 'Turn 2' }] } }
+      } as AgentRuntimeUserInput)
+
+      await vi.waitFor(() => {
+        expect(events.filter((e) => e.type === 'background-tasks').at(-1)).toEqual({
+          type: 'background-tasks',
+          tasks: []
+        })
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'background-task-event',
+            data: expect.objectContaining({
+              event: 'notification',
+              toolUseId: 'tool-bash-1',
+              taskType: 'local_bash',
+              status: 'completed',
+              isBackgrounded: true
+            })
+          })
+        )
+        expect(events.filter((e) => e.type === 'background-work-state').at(-1)).toEqual({
+          type: 'background-work-state',
+          active: false,
+          awaitingReply: false
+        })
+      })
+
+      const startedIndex = events.findIndex(
+        (e) => e.type === 'background-task-event' && e.data.event === 'started' && e.data.toolUseId === 'tool-bash-1'
+      )
+      const firstTurnCompleteIndex = events.findIndex((e) => e.type === 'turn-complete')
+      expect(startedIndex).toBeGreaterThanOrEqual(0)
+      expect(firstTurnCompleteIndex).toBeGreaterThan(startedIndex)
+    } finally {
+      await connection.close()
+      await drained
+    }
+  })
+
+  it('preserves authoritative mid-turn harness background task identity and outputFile across turn settle', async () => {
+    const scriptPath = path.join(cwd, 'mid-turn-harness-bg.mjs')
+    await writeFile(
+      scriptPath,
+      [
+        "import { createInterface } from 'node:readline'",
+        'const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n")',
+        'const reply = (id, result) => send({ id, result })',
+        'const update = (sessionId, u) => send({ method: "session/update", params: { sessionId, update: u } })',
+        'const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })',
+        "rl.on('line', (line) => {",
+        '  if (!line.trim()) return',
+        '  const msg = JSON.parse(line)',
+        "  if (msg.method === 'initialize') return reply(msg.id, { protocolVersion: 1, agentCapabilities: {} })",
+        "  if (msg.method === 'session/new') return reply(msg.id, { sessionId: 's-mid' })",
+        "  if (msg.method === 'session/prompt') {",
+        "    update('s-mid', { sessionUpdate: 'tool_call', toolCallId: 'cmd-1', name: 'bash', kind: 'execute', title: 'sleep 10', status: 'in_progress' })",
+        "    send({ method: '_x.ai/task_backgrounded', params: { sessionId: 's-mid', update: { sessionUpdate: 'task_backgrounded', tool_call_id: 'cmd-1', task_id: 'grok-task-1', command: 'sleep 10', description: 'Background sleep', output_file: '/tmp/grok-task-1.log' } } })",
+        '    setTimeout(() => {',
+        "      reply(msg.id, { stopReason: 'end_turn' })",
+        '      setTimeout(() => {',
+        "        update('s-mid', { sessionUpdate: 'tool_call_update', toolCallId: 'cmd-1', status: 'completed', rawOutput: { output: 'OK' } })",
+        "        send({ method: '_x.ai/task_completed', params: { sessionId: 's-mid', update: { sessionUpdate: 'task_completed', task_snapshot: { task_id: 'grok-task-1', completed: true } } } })",
+        '      }, 60)',
+        '    }, 40)',
+        '  }',
+        '})'
+      ].join('\n')
+    )
+    const launch = localLaunch({
+      presetId: 'grok-build',
+      enabled: true,
+      executableOverride: process.execPath,
+      args: [scriptPath],
+      env: {}
+    })
+    const connection = new AcpConnection('session', 'agent', launch.config, launch.target, false)
+    connections.push(connection)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start(cwd)
+      await connection.send(input)
+
+      await vi.waitFor(() => {
+        expect(events.filter((e) => e.type === 'background-tasks').at(-1)).toEqual({
+          type: 'background-tasks',
+          tasks: []
+        })
+      })
+
+      const taskEvents = events
+        .filter(
+          (e): e is Extract<AgentRuntimeEvent, { type: 'background-task-event' }> => e.type === 'background-task-event'
+        )
+        .map((e) => e.data)
+      expect(taskEvents).toEqual([
+        {
+          event: 'started',
+          taskId: 'grok-task-1',
+          toolUseId: 'cmd-1',
+          taskType: 'local_bash',
+          title: 'Background sleep',
+          activeText: 'Background sleep',
+          outputFile: '/tmp/grok-task-1.log',
+          status: 'in_progress',
+          isBackgrounded: true,
+          canStop: false
+        },
+        {
+          event: 'notification',
+          taskId: 'grok-task-1',
+          toolUseId: 'cmd-1',
+          taskType: 'local_bash',
+          title: 'Background sleep',
+          outputFile: '/tmp/grok-task-1.log',
+          status: 'completed',
+          isBackgrounded: true,
+          canStop: false
+        }
+      ])
+    } finally {
+      await connection.close()
+      await drained
+    }
   })
 
   it.each([undefined, 'native-session'])(

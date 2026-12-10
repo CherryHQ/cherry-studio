@@ -303,7 +303,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('content_filter') ||
     msg.includes('content_policy') ||
     msg.includes('content_policy_violation') ||
-    msg.includes('safety') ||
+    /safety(?![_ ]?settings?\b)/.test(msg) ||
+    // Bare `safety_settings` / `safety settings` usually names a rejected request field;
+    // match only the standalone response-block declaration (with optional request id).
+    /\bresponse was blocked due to safety[_ ]settings\.?(?:$|"\s*[,}]| \(request id:)/m.test(msg) ||
     msg.includes('prohibited_content') ||
     msg.includes('responsible_ai') ||
     msg.includes('output_blocked') ||
@@ -464,7 +467,8 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||
-    msg.includes('invalid json') ||
+    // Upstream "Invalid JSON payload received" (e.g. Google field rejections) is a request error, not a response parse failure.
+    (msg.includes('invalid json') && !msg.includes('invalid json payload received')) ||
     msg.includes('malformed json') ||
     msg.includes('invalid input: expected object, received undefined') ||
     msg.includes('type validation failed:') ||

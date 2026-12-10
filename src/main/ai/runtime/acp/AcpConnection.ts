@@ -25,6 +25,7 @@ import {
   type AcpThreadHandle,
   type AcpInputDraft,
   type AcpTurnUsage,
+  type AcpBackgroundTask,
   type AcpDesktopEvents,
   type AcpClientCallbacks,
   type AcpMcpServer,
@@ -47,21 +48,17 @@ import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgrou
 import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
 import { isAgentSkillName, parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import {
-  ACP_HOST_PERMISSION_MODE_ID,
-  ACP_NATIVE_PLAN_VALUE,
-  extractLocalAcpAskUserQuestion,
-  getAcpHostPermissionModeSelection,
+  extractExternalToolAskUserQuestion,
+  isAskUserQuestionExternalToolName,
+  type ExternalToolPresentation
+} from '@shared/ai/externalTool'
+import {
   getLocalAgentPreset,
-  getAcpLaunchBypassArgs,
-  getAcpLaunchPermission,
-  getAcpNativePlanModes,
-  isAcpHostPermissionMode,
-  isLocalAcpAskUserQuestionToolName,
+  getLocalPermissionChoice,
+  getLocalSessionPermission,
   isLocalAgentPlaceholderTitle,
   isLocalAllowDecision,
   localCliPresetById,
-  type AcpHostPermissionMode,
-  type LocalAcpTool,
   type LocalAgentConfigOption,
   type LocalAgentPlan,
   type LocalAgentSelection,
@@ -95,11 +92,20 @@ import { acpContent } from './acpContent'
 import { acpError } from './acpError'
 import { acpModelSelection, prepareAcpChatLaunch, resolveConfiguredAcpModel } from './acpLaunch'
 import {
+  ACP_HOST_PERMISSION_MODE_ID,
+  ACP_LAUNCH_BYPASS_VALUE,
+  ACP_NATIVE_PLAN_VALUE,
+  type AcpHostPermissionMode,
   classifyAcpToolKind,
   createAcpSessionPermissionGrants,
   evaluateAcpClientTerminal,
   evaluateAcpClientWrite,
   evaluateAcpPermissionRequest,
+  getAcpHostPermissionModeSelection,
+  getAcpLaunchBypassArgs,
+  getAcpLaunchPermission,
+  getAcpNativePlanModes,
+  isAcpHostPermissionMode,
   isInjectedAcpAutomationTool,
   isPathWithinWorkspace,
   recordAcpAlwaysAllowGrant,
@@ -114,8 +120,8 @@ function requireAcpControl(result: OperationResult<void>): void {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
 }
 
-function acpToolName(name: string | null | undefined): string {
-  return `ACP: ${name?.trim() || 'Tool'}`
+function externalToolName(name: string | null | undefined): string {
+  return name?.trim() || 'Tool'
 }
 
 const logger = loggerService.withContext('AcpConnection')
@@ -163,12 +169,15 @@ function describeAcpSelection(option: Extract<LocalAgentConfigOption, { type: 's
       .map((choice) => ({ ...choice, description: choice.description ?? undefined }))
   }
 }
-function mergeAcpTool(previous: LocalAcpTool | undefined, patch: Record<string, unknown>): LocalAcpTool {
+function mergeAcpTool(
+  previous: ExternalToolPresentation | undefined,
+  patch: Record<string, unknown>
+): ExternalToolPresentation {
   const next: Record<string, unknown> = { title: 'Tool', ...previous }
   for (const [key, value] of Object.entries(patch)) {
     if (key !== 'toolCallId' && value !== undefined && value !== null) next[key] = value
   }
-  return next as LocalAcpTool
+  return next as ExternalToolPresentation
 }
 
 type SubagentEntry = {
@@ -191,7 +200,7 @@ type SubagentFlow = {
   source: LocalSource
   parentToolCallId: string
   contentPart?: { type: 'text' | 'reasoning'; part: number; messageId?: string }
-  tools: Map<string, { part: number; tool: LocalAcpTool }>
+  tools: Map<string, { part: number; tool: ExternalToolPresentation }>
 }
 
 type SessionMessageEntry = {
@@ -245,11 +254,14 @@ function extractAcpContentText(blocks: readonly unknown[]): string | undefined {
 }
 
 type Terminal = {
+  command: string
   child: ChildProcess
   tools: Set<string>
+  lastToolCallId?: string
   output: string
   bytes: number
   truncated: boolean
+  detached?: boolean
   exitStatus?: { exitCode?: number; signal?: string }
   exited: Promise<{ exitCode?: number; signal?: string }>
 }
@@ -306,6 +318,10 @@ export class AcpConnection extends LocalConnection {
   private readonly subagentFlows = new Map<string, SubagentFlow>()
   private readonly pendingSubagentUpdates = new Map<string, AcpSessionUpdate[]>()
   private publishedBackgroundTasks: AgentSessionBackgroundTask[] = []
+  private readonly publishedCommandTasks = new Map<string, { task: AgentSessionBackgroundTask; outputFile?: string }>()
+  private readonly failedCommandTaskIds = new Set<string>()
+  private harnessBackgroundTasks: AcpBackgroundTask[] = []
+  private publishedBackgroundWorkActive = false
   private readonly sessionMessages = new Map<string, SessionMessageEntry>()
   private readonly sessionMessageAliases = new Map<string, string>()
   private readonly sessionMessageParts = new Map<
@@ -316,8 +332,8 @@ export class AcpConnection extends LocalConnection {
   private readonly approvedWrites: Array<{ path: string; content: string }> = []
   private readonly permissionGrants = createAcpSessionPermissionGrants()
   private readonly interactiveToolIds = new Set<string>()
-  private readonly toolInputs = new Map<string, LocalAcpTool>()
-  private readonly lateTools = new Map<string, { part: number; source: LocalSource; tool: LocalAcpTool }>()
+  private readonly toolInputs = new Map<string, ExternalToolPresentation>()
+  private readonly lateTools = new Map<string, { part: number; source: LocalSource; tool: ExternalToolPresentation }>()
   private readonly pendingUrlElicitations = new Map<string, AbortController>()
   private hasContextUsageReading = false
   private contextUsageModel?: string
@@ -709,9 +725,9 @@ export class AcpConnection extends LocalConnection {
             rawToolCallId &&
             (existingOwner === 'AskUserQuestion' ||
               (existingTool &&
-                (isLocalAcpAskUserQuestionToolName(existingTool.name) ||
-                  isLocalAcpAskUserQuestionToolName(existingTool.title) ||
-                  extractLocalAcpAskUserQuestion(existingTool) != null)))
+                (isAskUserQuestionExternalToolName(existingTool.name) ||
+                  isAskUserQuestionExternalToolName(existingTool.title) ||
+                  extractExternalToolAskUserQuestion(existingTool) != null)))
               ? rawToolCallId
               : undefined
           if (adoptedToolCallId) {
@@ -786,6 +802,7 @@ export class AcpConnection extends LocalConnection {
                 question: question.text,
                 header: 'Question',
                 multiSelect: false,
+                ...(question.allowCustomAnswer === false && { allowCustomAnswer: false }),
                 options: question.options
               }
             ],
@@ -859,9 +876,9 @@ export class AcpConnection extends LocalConnection {
           }
           const answer = await this.approve(
             approvalId,
-            acpToolName(tool.name ?? previousTool?.name),
+            externalToolName(tool.name ?? previousTool?.name),
             {
-              localAcpTool: tool,
+              externalTool: tool,
               localPermissionOptions: promptOptions
             },
             signal
@@ -970,10 +987,17 @@ export class AcpConnection extends LocalConnection {
           if (needsPrompt) {
             const answer = await this.approve(
               id,
-              'ACP: Write',
+              'Write',
               {
                 path: targetPath,
                 content: params.content,
+                externalTool: {
+                  title: 'Write',
+                  name: 'Write',
+                  kind: 'edit',
+                  locations: [{ path: targetPath }],
+                  rawInput: { content: params.content }
+                },
                 localPermissionOptions: HOST_SCOPED_PERMISSION_OPTIONS
               },
               signal
@@ -1008,12 +1032,23 @@ export class AcpConnection extends LocalConnection {
           if (needsPrompt) {
             const answer = await this.approve(
               id,
-              'ACP: Terminal',
+              'Terminal',
               {
                 command: params.command,
                 args: params.args,
                 cwd: terminalCwd,
                 env: params.env ?? [],
+                externalTool: {
+                  title: 'Terminal',
+                  name: 'Terminal',
+                  kind: 'execute',
+                  rawInput: {
+                    command: params.command,
+                    args: params.args,
+                    cwd: terminalCwd,
+                    env: params.env?.map((entry) => entry.name)
+                  }
+                },
                 localPermissionOptions: HOST_SCOPED_PERMISSION_OPTIONS
               },
               signal
@@ -1048,7 +1083,9 @@ export class AcpConnection extends LocalConnection {
             shell,
             detached: process.platform !== 'win32'
           })
+          const terminalCommand = params.args?.length ? [params.command, ...params.args].join(' ') : params.command
           const terminal: Terminal = {
+            command: terminalCommand,
             child: proc,
             tools: new Set(),
             output: '',
@@ -1096,7 +1133,11 @@ export class AcpConnection extends LocalConnection {
           this.terminals.set(terminalId, terminal)
           void terminal.exited.then((status) => {
             terminal.exitStatus = status
+            if ((status.exitCode !== undefined && status.exitCode !== 0) || Boolean(status.signal)) {
+              this.failedCommandTaskIds.add(terminalId)
+            }
             this.publishTerminal(terminalId)
+            if (terminal.detached) this.publishBackgroundTasks()
           })
           if (needsPrompt) this.result(id, { terminalId })
           return { terminalId }
@@ -1127,8 +1168,10 @@ export class AcpConnection extends LocalConnection {
         },
         release: async (params) => {
           this.requireSession(params.sessionId)
-          await stopLocalAgentProcess(this.terminal(params.terminalId).child)
+          const terminal = this.terminal(params.terminalId)
+          await stopLocalAgentProcess(terminal.child)
           this.terminals.delete(params.terminalId)
+          if (terminal.detached) this.publishBackgroundTasks()
           return {}
         }
       }
@@ -1149,6 +1192,12 @@ export class AcpConnection extends LocalConnection {
       url,
       message,
       elicitationId,
+      externalTool: {
+        title: 'Open URL',
+        name: 'Open URL',
+        kind: 'other',
+        rawInput: { url, message, elicitationId }
+      },
       localPermissionOptions: [
         { optionId: 'accept', decision: 'accept' as const, label: 'allow', name: 'Allow' },
         { optionId: 'decline', decision: 'decline' as const, label: 'deny', name: 'Decline' }
@@ -1157,7 +1206,7 @@ export class AcpConnection extends LocalConnection {
     const turn = this.turnAbort.signal
     const signal = AbortSignal.any([turn, requestSignal, completion.signal])
     try {
-      const answer = await this.approve(id, 'ACP: Open URL', input, signal)
+      const answer = await this.approve(id, 'Open URL', input, signal)
       const requested = answer.updatedInput?.localPermissionOption
       const action =
         signal.aborted || this.abort.signal.aborted
@@ -1244,6 +1293,36 @@ export class AcpConnection extends LocalConnection {
     if (this.localSessionInfo.mode?.application === 'reconnect')
       throw new Error('This session option applies when the agent starts')
     return this.setSelection('mode', configId, value)
+  }
+  async applyPermissionMode(mode: AgentPermissionMode): Promise<AgentRuntimeReconcileResult> {
+    const info = this.localSessionInfo
+    const selection = getLocalSessionPermission(info)
+    const choice = getLocalPermissionChoice(selection, mode)
+    if (!selection || !choice) throw new Error(`This local agent session does not support permission mode ${mode}`)
+    if (selection.currentValue === choice.value) return 'current'
+    if (
+      selection.currentValue === ACP_LAUNCH_BYPASS_VALUE ||
+      choice.value === ACP_LAUNCH_BYPASS_VALUE ||
+      selection.application === 'reconnect' ||
+      info.mode?.application === 'reconnect'
+    ) {
+      return 'rebuild'
+    }
+
+    const control = info.hostPermission ?? info.mode
+    if (!control) throw new Error('The local agent permission control is unavailable')
+    if (control.id === ACP_HOST_PERMISSION_MODE_ID) {
+      const nativePlan = getAcpNativePlanModes(info.mode)
+      if (nativePlan && (mode === 'plan' || info.mode?.currentValue === nativePlan.plan)) {
+        await this.setMode(nativePlan.configId, mode === 'plan' ? nativePlan.plan : nativePlan.work)
+      }
+      if (mode !== 'plan' && isAcpHostPermissionMode(choice.value)) await this.setMode(control.id, choice.value)
+    } else {
+      await this.setMode(control.id, choice.value)
+    }
+    if (getLocalSessionPermission(this.localSessionInfo)?.currentValue !== choice.value)
+      throw new Error('The local agent did not confirm the configured permission mode')
+    return 'patched'
   }
   async setThoughtLevel(configId: string, value: string) {
     return this.setSelection('thoughtLevel', configId, value)
@@ -1551,13 +1630,22 @@ export class AcpConnection extends LocalConnection {
     this.sessionMessageAliases.clear()
     this.sessionMessageParts.clear()
     this.pendingSessionMessages.clear()
-    this.publishedBackgroundTasks = []
+    this.harnessBackgroundTasks = []
+    this.lateTools.clear()
+    this.publishedCommandTasks.clear()
+    this.failedCommandTaskIds.clear()
+    this.publishBackgroundTasks()
   }
-  private publishSubagentTasks() {
+  private publishBackgroundTasks() {
     const tasks: AgentSessionBackgroundTask[] = []
+    const nextCommandTasks = new Map<string, { task: AgentSessionBackgroundTask; outputFile?: string }>()
+    const seenIds = new Set<string>()
+    const seenToolCallIds = new Set<string>()
     for (const subagent of this.subagents.values()) {
       if (subagent.state?.state !== 'running' && subagent.state?.state !== 'requires_action') continue
       const toolCallId = this.subagentToolLinks.get(subagent.sessionId)
+      seenIds.add(subagent.sessionId)
+      if (toolCallId) seenToolCallIds.add(toolCallId)
       tasks.push({
         id: subagent.sessionId,
         type: 'subagent',
@@ -1565,9 +1653,118 @@ export class AcpConnection extends LocalConnection {
         ...(toolCallId && { toolCallId })
       })
     }
-    if (isDeepStrictEqual(tasks, this.publishedBackgroundTasks)) return
-    this.publishedBackgroundTasks = tasks
-    this.events.push({ type: 'background-tasks', tasks })
+    for (const task of this.harnessBackgroundTasks) {
+      if (seenIds.has(task.id) || (task.toolCallId && seenToolCallIds.has(task.toolCallId))) continue
+      seenIds.add(task.id)
+      if (task.toolCallId) seenToolCallIds.add(task.toolCallId)
+      const entry: AgentSessionBackgroundTask = {
+        id: task.id,
+        type: task.type,
+        description: task.description,
+        ...(task.toolCallId && { toolCallId: task.toolCallId })
+      }
+      tasks.push(entry)
+      if (task.type !== 'subagent') {
+        nextCommandTasks.set(task.id, { task: entry, ...(task.outputFile && { outputFile: task.outputFile }) })
+      }
+    }
+    for (const [id, late] of this.lateTools) {
+      if (!isDetachedAcpBackgroundTool(late.tool) || seenIds.has(id) || seenToolCallIds.has(id)) continue
+      seenIds.add(id)
+      seenToolCallIds.add(id)
+      const task: AgentSessionBackgroundTask = {
+        id,
+        type: 'local_bash',
+        description: late.tool.title?.trim() || late.tool.name?.trim() || id,
+        toolCallId: id
+      }
+      tasks.push(task)
+      nextCommandTasks.set(id, { task })
+    }
+    for (const [terminalId, terminal] of this.terminals) {
+      if (!terminal.detached || terminal.exitStatus) continue
+      const toolCallId = [...terminal.tools][0] ?? terminal.lastToolCallId
+      if (seenIds.has(terminalId) || (toolCallId && seenToolCallIds.has(toolCallId))) continue
+      seenIds.add(terminalId)
+      if (toolCallId) seenToolCallIds.add(toolCallId)
+      const task: AgentSessionBackgroundTask = {
+        id: terminalId,
+        type: 'local_bash',
+        description: terminal.command.trim() || terminalId,
+        ...(toolCallId && { toolCallId })
+      }
+      tasks.push(task)
+      nextCommandTasks.set(terminalId, { task })
+    }
+    if (!isDeepStrictEqual(tasks, this.publishedBackgroundTasks)) {
+      this.publishedBackgroundTasks = tasks
+      this.events.push({ type: 'background-tasks', tasks })
+    }
+    for (const [id, next] of nextCommandTasks) {
+      const prev = this.publishedCommandTasks.get(id)
+      if (!prev) {
+        this.events.push({
+          type: 'background-task-event',
+          data: {
+            event: 'started',
+            taskId: id,
+            ...(next.task.toolCallId && { toolUseId: next.task.toolCallId }),
+            taskType: next.task.type,
+            title: next.task.description,
+            activeText: next.task.description,
+            ...(next.outputFile && { outputFile: next.outputFile }),
+            status: 'in_progress',
+            isBackgrounded: true,
+            canStop: false
+          }
+        })
+      } else if (!isDeepStrictEqual(prev, next)) {
+        this.events.push({
+          type: 'background-task-event',
+          data: {
+            event: 'updated',
+            taskId: id,
+            ...(next.task.toolCallId && { toolUseId: next.task.toolCallId }),
+            taskType: next.task.type,
+            title: next.task.description,
+            activeText: next.task.description,
+            ...(next.outputFile && { outputFile: next.outputFile }),
+            status: 'in_progress',
+            isBackgrounded: true,
+            canStop: false
+          }
+        })
+      }
+    }
+    for (const [id, prev] of this.publishedCommandTasks) {
+      if (nextCommandTasks.has(id)) continue
+      const failed =
+        this.failedCommandTaskIds.has(id) ||
+        Boolean(prev.task.toolCallId && this.failedCommandTaskIds.has(prev.task.toolCallId))
+      this.failedCommandTaskIds.delete(id)
+      if (prev.task.toolCallId) this.failedCommandTaskIds.delete(prev.task.toolCallId)
+      this.events.push({
+        type: 'background-task-event',
+        data: {
+          event: 'notification',
+          taskId: id,
+          ...(prev.task.toolCallId && { toolUseId: prev.task.toolCallId }),
+          taskType: prev.task.type,
+          title: prev.task.description,
+          ...(prev.outputFile && { outputFile: prev.outputFile }),
+          status: failed ? 'error' : 'completed',
+          isBackgrounded: true,
+          canStop: false
+        }
+      })
+    }
+    this.publishedCommandTasks.clear()
+    for (const [id, entry] of nextCommandTasks) this.publishedCommandTasks.set(id, entry)
+    const active = tasks.length > 0
+    if (active !== this.publishedBackgroundWorkActive) {
+      this.publishedBackgroundWorkActive = active
+      this.events.push({ type: 'background-work-state', active, awaitingReply: false })
+    }
   }
   private publishSubagentEvent(sessionId: string, eventKind?: AgentTaskEventPartData['event']) {
     const entry = this.subagents.get(sessionId)
@@ -1638,7 +1835,7 @@ export class AcpConnection extends LocalConnection {
         }
       }
     }
-    if (linkedTask) this.publishSubagentTasks()
+    if (linkedTask) this.publishBackgroundTasks()
   }
   private applySubagentUpdate(childSessionId: string, update: AcpSessionUpdate, buffered = false) {
     const rootSessionId = this.session?.thread.id
@@ -1708,7 +1905,7 @@ export class AcpConnection extends LocalConnection {
           const part = flow.source.nextPart++
           this.putData(
             {
-              type: 'data-acp-content',
+              type: 'data-external-content',
               id: randomUUID(),
               data: {
                 content: update.content,
@@ -1796,14 +1993,14 @@ export class AcpConnection extends LocalConnection {
       this.closeSubagentFlowContent(flow)
       const id = existingSlot?.id ?? randomUUID()
       const part = existingSlot?.part ?? flow.source.nextPart++
-      this.putData({ type: 'data-acp-session-message', id, data }, part, flow.source)
+      this.putData({ type: 'data-agent-session-message', id, data }, part, flow.source)
       if (!existingSlot) this.sessionMessageParts.set(entry.key, { part, id, source: flow.source, parentToolCallId })
       return
     }
 
     if (existingSlot) {
       this.putData(
-        { type: 'data-acp-session-message', id: existingSlot.id, data },
+        { type: 'data-agent-session-message', id: existingSlot.id, data },
         existingSlot.part,
         existingSlot.source
       )
@@ -1822,7 +2019,7 @@ export class AcpConnection extends LocalConnection {
       this.openCommandReply()
       this.endContent()
       const id = randomUUID()
-      const part = this.putData({ type: 'data-acp-session-message', id, data })
+      const part = this.putData({ type: 'data-agent-session-message', id, data })
       this.sessionMessageParts.set(entry.key, { part, id, source: this.source })
     }
   }
@@ -1836,6 +2033,10 @@ export class AcpConnection extends LocalConnection {
       this.session = session
       this.clearSubagentState()
       this.readConfigOptions(configuration)
+    },
+    backgroundTasks: (tasks) => {
+      this.harnessBackgroundTasks = [...tasks]
+      this.publishBackgroundTasks()
     },
     nativeTurn: (event) => {
       if (event.state === 'started') {
@@ -1920,7 +2121,7 @@ export class AcpConnection extends LocalConnection {
       } else {
         this.endContent()
         this.putData({
-          type: 'data-acp-content',
+          type: 'data-external-content',
           id: randomUUID(),
           data: { content, reasoning: kind === 'reasoning', ...(messageId !== undefined && { messageId }) }
         })
@@ -1959,7 +2160,7 @@ export class AcpConnection extends LocalConnection {
       if (update.state !== undefined) entry.state = update.state ?? undefined
       const nextCanStop = entry.capabilities?.cancel != null
       this.subagents.set(update.sessionId, entry)
-      this.publishSubagentTasks()
+      this.publishBackgroundTasks()
       if (update.state !== undefined) {
         if (update.state?.state === 'idle') {
           const flow = this.subagentFlows.get(update.sessionId)
@@ -2087,14 +2288,14 @@ export class AcpConnection extends LocalConnection {
 
   private applyToolContentTerminals(
     id: string,
-    previous: LocalAcpTool | undefined,
-    tool: LocalAcpTool,
-    content: LocalAcpTool['content'],
+    previous: ExternalToolPresentation | undefined,
+    tool: ExternalToolPresentation,
+    content: ExternalToolPresentation['content'],
     newlyLinked?: string[]
-  ): LocalAcpTool {
+  ): ExternalToolPresentation {
     if (!content) return tool
     this.detachToolTerminals(id, previous?.content)
-    let next: LocalAcpTool = { ...tool }
+    let next: ExternalToolPresentation = { ...tool }
     delete next.terminals
     delete next.terminalDetails
     for (const item of content) {
@@ -2110,6 +2311,7 @@ export class AcpConnection extends LocalConnection {
       const terminal = this.terminals.get(item.terminalId)
       if (terminal) {
         terminal.tools.add(id)
+        terminal.lastToolCallId = id
         next = this.withTerminal(next, item.terminalId, terminal)
       } else if (previous?.terminals?.[item.terminalId] !== undefined && previous.terminalDetails?.[item.terminalId]) {
         ;(next.terminals ??= {})[item.terminalId] = previous.terminals[item.terminalId]
@@ -2119,14 +2321,14 @@ export class AcpConnection extends LocalConnection {
     return next
   }
 
-  private detachToolTerminals(id: string, content: LocalAcpTool['content']) {
+  private detachToolTerminals(id: string, content: ExternalToolPresentation['content']) {
     for (const item of content ?? []) {
       if (typeof item === 'object' && item !== null && 'terminalId' in item && typeof item.terminalId === 'string')
         this.terminals.get(item.terminalId)?.tools.delete(id)
     }
   }
 
-  private withTerminal(tool: LocalAcpTool, id: string, terminal: Terminal): LocalAcpTool {
+  private withTerminal(tool: ExternalToolPresentation, id: string, terminal: Terminal): ExternalToolPresentation {
     return {
       ...tool,
       terminals: { ...tool.terminals, [id]: terminal.output },
@@ -2134,8 +2336,8 @@ export class AcpConnection extends LocalConnection {
     }
   }
 
-  private buildToolPart(id: string, tool: LocalAcpTool): DynamicToolUIPart {
-    const askUser = extractLocalAcpAskUserQuestion(tool)
+  private buildToolPart(id: string, tool: ExternalToolPresentation): DynamicToolUIPart {
+    const askUser = extractExternalToolAskUserQuestion(tool)
     if (askUser) {
       const identity = { type: 'dynamic-tool' as const, toolCallId: id, toolName: 'AskUserQuestion' }
       if (tool.status === 'failed') {
@@ -2157,7 +2359,7 @@ export class AcpConnection extends LocalConnection {
       }
       return { ...identity, state: 'input-available', input: askUser.input }
     }
-    const identity = { type: 'dynamic-tool' as const, toolCallId: id, toolName: acpToolName(tool.name) }
+    const identity = { type: 'dynamic-tool' as const, toolCallId: id, toolName: externalToolName(tool.name) }
     if (tool.status === 'completed' || tool.status === 'failed') {
       const { rawOutput, content, ...metadata } = tool
       const output = rawOutput ?? content ?? tool.status
@@ -2172,7 +2374,7 @@ export class AcpConnection extends LocalConnection {
           ? [item.path]
           : []
       )
-      const localAcpTool = fromContent
+      const externalTool = fromContent
         ? {
             ...metadata,
             resultField: 'content' as const,
@@ -2184,7 +2386,7 @@ export class AcpConnection extends LocalConnection {
             ...(rawOutput != null && { resultField: 'rawOutput' as const }),
             ...(diffPaths?.length ? { diffPaths } : {})
           }
-      const input = { localAcpTool }
+      const input = { externalTool }
       return tool.status === 'failed'
         ? {
             ...identity,
@@ -2194,13 +2396,29 @@ export class AcpConnection extends LocalConnection {
           }
         : { ...identity, state: 'output-available', input, output }
     }
-    return { ...identity, state: 'input-available', input: { localAcpTool: tool } }
+    return { ...identity, state: 'input-available', input: { externalTool: tool } }
   }
 
-  private publishTool(id: string, tool: LocalAcpTool) {
+  private publishTool(id: string, tool: ExternalToolPresentation) {
+    if (tool.status === 'failed') this.failedCommandTaskIds.add(id)
+    else if (tool.status === 'completed') this.failedCommandTaskIds.delete(id)
     if (this.active) {
       this.toolInputs.set(id, tool)
-      if (tool.status === 'completed' || tool.status === 'failed') this.lateTools.delete(id)
+      let backgroundChanged = (tool.status === 'completed' || tool.status === 'failed') && this.lateTools.delete(id)
+      if (tool.status === 'completed') {
+        for (const item of tool.content ?? []) {
+          if (!item || typeof item !== 'object' || !('terminalId' in item) || typeof item.terminalId !== 'string')
+            continue
+          const terminal = this.terminals.get(item.terminalId)
+          if (terminal && !terminal.exitStatus && !terminal.detached) {
+            terminal.detached = true
+            backgroundChanged = true
+          }
+        }
+      }
+      if (backgroundChanged) {
+        this.publishBackgroundTasks()
+      }
       this.publishToolPart(this.buildToolPart(id, tool))
       return
     }
@@ -2209,6 +2427,7 @@ export class AcpConnection extends LocalConnection {
     if (!late) return
     this.lateTools.delete(id)
     this.editPart({ type: 'put', part: late.part, value: this.buildToolPart(id, tool) }, late.source)
+    this.publishBackgroundTasks()
   }
 
   private publishTerminal(terminalId: string, delta?: Pick<ToolTerminalDelta, 'append' | 'drop' | 'truncated'>) {
@@ -2446,11 +2665,15 @@ export class AcpConnection extends LocalConnection {
       }
       this.toolInputs.clear()
       this.interactiveToolIds.clear()
+      for (const terminal of this.terminals.values()) {
+        if (!terminal.exitStatus) terminal.detached = true
+      }
     }
     super.finish(acpError(error, this.process.stderr), finishReason, publish)
+    this.publishBackgroundTasks()
   }
   protected override dispose() {
-    this.lateTools.clear()
+    this.clearSubagentState()
     void this.browserLease?.dispose().catch(() => {})
     this.browserLease = undefined
     void this.gatewayLease?.dispose()
@@ -2471,6 +2694,11 @@ export class AcpConnection extends LocalConnection {
       this.clearSubagentState()
     }
   }
+}
+
+function isDetachedAcpBackgroundTool(tool: ExternalToolPresentation): boolean {
+  if (tool.status === 'completed' || tool.status === 'failed') return false
+  return tool.kind === 'execute' || tool.name === 'run_command' || tool.name === 'schedule'
 }
 
 function isMissingAcpSessionMessage(message: string, sessionId: string): boolean {

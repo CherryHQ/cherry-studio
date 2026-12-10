@@ -6,9 +6,9 @@ import {
   selectAvailableInstallation
 } from '@main/ai/runtime/cli/installedCli'
 import { readInstalledPackageVersion } from '@main/ai/runtime/cli/installedVersion'
-import { mergeEnvironment } from '@main/utils/env'
+import { resolveLocalRuntimeCliPolicy, resolveLocalRuntimeTerminalAuth } from '@main/ai/runtime/LocalRuntimeDriver'
+import { getEnvironmentValue, mergeEnvironment } from '@main/utils/env'
 import {
-  getLocalAgentProtocol,
   LOCAL_CLI_AGENT_PRESETS,
   type LocalAgentConfiguration,
   type LocalAgentDetection,
@@ -52,21 +52,20 @@ export async function detectLocalAgents(): Promise<LocalAgentDetection[]> {
             : undefined,
         terminalPath: preset.terminalArgs && terminal.source !== 'none' ? terminal.path : undefined,
         version:
-          installed.source === 'none'
-            ? undefined
-            : 'version' in installed
-              ? installed.version
-              : await readInstalledPackageVersion(installed.path)
+          available.source === 'bundled'
+            ? available.version
+            : installed.source === 'none'
+              ? undefined
+              : 'version' in installed
+                ? installed.version
+                : await readInstalledPackageVersion(installed.path)
       }
     })
   )
 }
 
 export async function resolveLocalAgentCli(config: LocalAgentConfiguration, signal?: AbortSignal, bindModel = false) {
-  const policy =
-    getLocalAgentProtocol(config.presetId) === 'acp'
-      ? (await import('../../ai/runtime/acp/acpPresets')).acpPreset(config.presetId)
-      : undefined
+  const policy = await resolveLocalRuntimeCliPolicy(config)
   const { executable, source, env, modelBinding } = await resolveCliProgram(config, 'cli', signal, policy, {
     bindModel
   })
@@ -74,60 +73,68 @@ export async function resolveLocalAgentCli(config: LocalAgentConfiguration, sign
 }
 
 export async function openLocalAgentTerminal(config: InputFor<'ai.local_agents.open_terminal'>) {
-  if (typeof config.login === 'object' && 'acpMethodId' in config.login) {
-    if (getLocalAgentProtocol(config.presetId) !== 'acp') {
-      throw new Error('This agent does not support ACP terminal login')
+  let cliOptionArgs: readonly string[] | undefined
+  if (config.login) {
+    switch (config.login.kind) {
+      case 'terminal-method': {
+        const resolved = await resolveLocalRuntimeTerminalAuth(config, config.login.methodId)
+        return application.get('CodeCliService').openTerminal({
+          ...resolved,
+          directory: config.directory,
+          terminal: config.terminal
+        })
+      }
+      case 'cli-option': {
+        const preset = config.presetId ? localCliPresetById.get(config.presetId) : undefined
+        const { optionId } = config.login
+        const option = preset?.cliLogin?.find((entry) => entry.kind === 'terminal' && entry.id === optionId)
+        if (!option) throw new Error('This agent does not support the requested terminal login option')
+        cliOptionArgs = option.args
+        break
+      }
+      case 'provider':
+      case 'default':
+        break
+      default: {
+        const exhaustive: never = config.login
+        throw new Error(`Unsupported login mode: ${String(exhaustive)}`)
+      }
     }
-    const [{ resolveAcpTerminalAuth }, { acpPreset }] = await Promise.all([
-      import('../../ai/runtime/acp/acpDriver'),
-      import('../../ai/runtime/acp/acpPresets')
-    ])
-    const { launch, method } = await resolveAcpTerminalAuth(config, config.login.acpMethodId)
-    if (method.env && Object.keys(method.env).some((key) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) {
-      throw new Error('Unsupported terminal environment variable')
-    }
-    const preset = config.presetId ? localCliPresetById.get(config.presetId) : undefined
-    const policy = config.presetId ? acpPreset(config.presetId) : undefined
-    const envKeys = new Set([
-      'PATH',
-      ...Object.keys(mergeEnvironment(preset?.env, config.env, policy?.defaultEnv?.())),
-      ...(policy?.hostBinary?.envKey ? [policy.hostBinary.envKey] : []),
-      ...(preset?.windowsShell?.variable ? [preset.windowsShell.variable] : [])
-    ])
-    const baseEnv = Object.fromEntries(
-      Object.entries(launch.env).filter(
-        ([key]) => envKeys.has(key) || key.toUpperCase() === 'PATH' || key.startsWith('MISE_')
-      )
-    )
-    const env = method.env ? mergeEnvironment(baseEnv, method.env) : baseEnv
-    return application.get('CodeCliService').openTerminal({
-      executable: launch.executable,
-      args: [...launch.args, ...(method.args ?? [])],
-      env,
-      usesCherryExecutionEnv: launch.source !== 'system',
-      directory: config.directory,
-      terminal: config.terminal
-    })
   }
   const preset = config.presetId ? localCliPresetById.get(config.presetId) : undefined
   if (!preset || (!config.login && !preset.terminalArgs))
     throw new Error('This agent does not have a supported interactive CLI')
-  let args = config.login ? preset.loginArgs : preset.terminalArgs
+  let args = cliOptionArgs ?? (config.login ? preset.loginArgs : preset.terminalArgs)
   if (!args) throw new Error('This agent does not have a supported terminal login command')
-  if (typeof config.login === 'object') {
+  if (config.login?.kind === 'provider') {
     if (!preset.providerLogin) throw new Error('This login method does not accept a provider')
     args = [...args, config.login.provider]
-  } else if (config.login && preset.providerLogin) {
+  } else if (config.login?.kind === 'default' && preset.providerLogin) {
     throw new Error('Pi login requires a provider')
   }
-  const launch = await resolveLocalAgentCli(config, undefined, !config.login)
+  const [policy, launch] = await Promise.all([
+    resolveLocalRuntimeCliPolicy(config),
+    resolveLocalAgentCli(config, undefined, !config.login)
+  ])
   const binding = launch.modelBinding
-  const envKeys = new Set(['PATH', ...Object.keys(mergeEnvironment(preset.env, config.env, binding?.env))])
+  const envKeys = new Set([
+    'PATH',
+    ...Object.keys(mergeEnvironment(preset.env, config.env, binding?.env)),
+    ...(policy?.hostBinary?.envKey ? [policy.hostBinary.envKey] : [])
+  ])
   const env = Object.fromEntries(
     Object.entries(launch.env).filter(
       ([key]) => envKeys.has(key) || key.toUpperCase() === 'PATH' || key.startsWith('MISE_')
     )
   )
+  // Cherry bundles a fixed Claude binary without UI updates, so suppress self-updater banners unless overridden.
+  if (
+    launch.source === 'bundled' &&
+    preset.executable === 'claude' &&
+    getEnvironmentValue(env, 'DISABLE_AUTOUPDATER') === undefined
+  ) {
+    env.DISABLE_AUTOUPDATER = '1'
+  }
   try {
     const result = await application.get('CodeCliService').openTerminal({
       executable: launch.executable,

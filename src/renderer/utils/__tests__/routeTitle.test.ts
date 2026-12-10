@@ -18,6 +18,7 @@ vi.mock('@renderer/i18n/resolver', () => ({
         'code.api_gateway.title': '统一网关',
         'title.notes': '笔记',
         'settings.about.releases.title': '更新日志',
+        'settings.usage.title': '用量',
         'title.settings': '设置'
       }
       return translations[key] || key
@@ -36,6 +37,12 @@ describe('routeTitle', () => {
     expect(getRouteTitleKey('/app/api-gateway')).toBe('code.api_gateway.title')
     expect(getDefaultRouteTitle('/app/api-gateway')).toBe('统一网关')
     expect(isTopLevelRoute('/app/api-gateway')).toBe(true)
+  })
+
+  it('localizes the usage app tab title', () => {
+    expect(getRouteTitleKey('/app/usage')).toBe('settings.usage.title')
+    expect(getDefaultRouteTitle('/app/usage')).toBe('用量')
+    expect(isTopLevelRoute('/app/usage')).toBe(true)
   })
 
   describe('getDefaultRouteTitle', () => {

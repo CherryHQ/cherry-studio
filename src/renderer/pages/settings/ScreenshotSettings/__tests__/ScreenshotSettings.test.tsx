@@ -1,10 +1,11 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { AnchorHTMLAttributes } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryStudioUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import {
   LOCAL_MODEL_STATUS_CACHE_KEY,
@@ -59,9 +60,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
 
-vi.mock('@cherrystudio/ui', async () => {
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const { Button, Kbd } = await importOriginal<typeof CherryStudioUi>()
   const { MockCherrystudioUI } = await import('@test-mocks/renderer/CherrystudioUI')
-  return MockCherrystudioUI
+  return { ...MockCherrystudioUI, Button, Kbd }
 })
 
 interface IpcStub {
@@ -149,6 +151,16 @@ describe('ScreenshotSettings', () => {
     expect(screen.queryByText('settings.screenshot.ocr.model.link')).not.toBeInTheDocument()
   })
 
+  it('keeps the auto OCR preference visible and disabled while capture is off', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.screenshot.enabled', false)
+    stubIpc()
+    render(<ScreenshotSettings />)
+
+    const toggle = await screen.findByRole('switch', { name: autoOcrSwitchName })
+    expect(toggle).toBeDisabled()
+    expect(toggle).toBeChecked()
+  })
+
   it('offers System Settings rather than an authorize button once the permission is denied', async () => {
     stubIpc({ permission: 'denied' })
     render(<ScreenshotSettings />)
@@ -167,8 +179,10 @@ describe('ScreenshotSettings', () => {
 
     await screen.findByRole('switch', { name: screenshotEnabledSwitchName })
 
-    // macOS renders the accelerator as symbols; the mocked binding is CommandOrControl+Shift+A.
-    expect(screen.getByText('⌘⇧A')).toBeInTheDocument()
+    const keys = screen.getByRole('group', { name: '⌘⇧A' })
+    for (const key of ['⌘', '⇧', 'A']) {
+      expect(within(keys).getByText(key).closest('kbd')).toBeInTheDocument()
+    }
     expect(screen.queryByText('settings.screenshot.shortcut.unset')).not.toBeInTheDocument()
   })
 
@@ -184,7 +198,7 @@ describe('ScreenshotSettings', () => {
 
     await screen.findByRole('switch', { name: screenshotEnabledSwitchName })
 
-    expect(screen.getByText('⌘⇧A')).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: '⌘⇧A' })).toBeInTheDocument()
     expect(screen.getByText('settings.screenshot.shortcut.disabled')).toBeInTheDocument()
   })
 

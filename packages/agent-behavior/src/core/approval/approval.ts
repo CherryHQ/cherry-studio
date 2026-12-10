@@ -116,7 +116,8 @@ export function decideApproval(
   )
     return { kind: 'block', reason: PLAN_BLOCK }
   if (mode === 'bypassPermissions' && !host.nonBypassable) return { kind: 'allow', ...rewritten }
-  if (autoAllowed || !requiresApproval(mode, call.tool, host)) return { kind: 'allow', ...rewritten }
+  if (autoAllowed || (host.sandboxed && !host.approvalRequired) || !requiresApproval(mode, call.tool, host))
+    return { kind: 'allow', ...rewritten }
   if (attendance === 'unavailable') {
     return {
       kind: 'block',
@@ -143,7 +144,7 @@ export function answerVerdict(
   args: JsonValue | undefined
 ): { readonly block?: string; readonly args?: JsonValue } {
   if (answer.kind === 'denied') return { block: deniedReason(answer.feedback) }
-  if (answer.kind === 'unavailable') return { block: NOBODY_TO_APPROVE }
+  if (answer.kind === 'unavailable' || answer.kind === 'recheck') return { block: NOBODY_TO_APPROVE }
   const edited = answer.args ?? args
   return edited === undefined ? {} : { args: edited }
 }
