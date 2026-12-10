@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
+import { groupTable } from './group'
 import { userModelTable } from './userModel'
 
 export const agentTable = sqliteTable(
@@ -15,6 +16,8 @@ export const agentTable = sqliteTable(
     model: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     planModel: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     smallModel: text().references(() => userModelTable.id, { onDelete: 'set null' }),
+    groupId: text().references(() => groupTable.id, { onDelete: 'set null' }),
+    emoji: text(),
     disabledTools: text({ mode: 'json' })
       .$type<string[]>()
       .notNull()
@@ -26,7 +29,12 @@ export const agentTable = sqliteTable(
     ...orderKeyColumns,
     ...createUpdateDeleteTimestamps
   },
-  (t) => [index('agent_name_idx').on(t.name), index('agent_type_idx').on(t.type), orderKeyIndex('agent')(t)]
+  (t) => [
+    index('agent_name_idx').on(t.name),
+    index('agent_type_idx').on(t.type),
+    index('agent_group_id_idx').on(t.groupId),
+    orderKeyIndex('agent')(t)
+  ]
 )
 
 export type AgentRow = typeof agentTable.$inferSelect

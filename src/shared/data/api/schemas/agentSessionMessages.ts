@@ -74,6 +74,8 @@ export const AgentSessionMessageEntitySchema = AgentSessionMessageBaseSchema.ext
   pos: z.number().int().nullable().optional(),
   replyId: z.string().nullable().optional(),
   siblings: z.array(z.string()).optional(),
+  siblingsGroupId: z.number().int().optional(),
+  compactionSummary: z.string().nullable().optional(),
   historyActions: AgentSessionHistoryActionsSchema.optional(),
   provenance: MessageProvenanceSchema.nullable().optional(),
   searchableText: z.string(),
@@ -91,7 +93,8 @@ export const CreateAgentSessionMessageSchema = AgentSessionMessageBaseSchema.pic
     id: z.string().optional(),
     role: ContentMessageRoleSchema,
     data: MessageDataSchema,
-    status: MessageStatusSchema.optional()
+    status: MessageStatusSchema.optional(),
+    siblingsGroupId: z.number().int().optional()
   })
 export type CreateAgentSessionMessageDto = z.infer<typeof CreateAgentSessionMessageSchema>
 
