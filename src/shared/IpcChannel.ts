@@ -116,10 +116,7 @@ export enum IpcChannel {
 
   // IpcApi: RPC-over-IPC command channel (renderer→main request, main→renderer event)
   IpcApi_Request = 'ipc-api:request',
-  IpcApi_Event = 'ipc-api:event',
-
-  // TRACE
-  TRACE_GET_DATA = 'trace:getData'
+  IpcApi_Event = 'ipc-api:event'
 
   // ──────────────────────────────────────────────────────────────
   // TODO(v2): the following IPC channels are still referenced via
