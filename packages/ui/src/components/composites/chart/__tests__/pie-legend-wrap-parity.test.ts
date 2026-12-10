@@ -30,7 +30,7 @@ describe('wrapLegendLines matches zrender wrapText (overflow: break)', () => {
         undefined,
         undefined
       )
-      expect(wrapLegendLines(name)).toEqual(rendered.lines)
+      expect(wrapLegendLines(name, 'normal normal 12px sans-serif')).toEqual(rendered.lines)
     })
   }
 })
