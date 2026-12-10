@@ -333,6 +333,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     }
   }
   const leftControls = props.renderLeftControls?.(undefined, pendingPanelControl)
+  const aboveControls = props.renderAboveControls?.(undefined, pendingPanelControl)
   const belowControls = props.renderBelowControls?.(undefined, pendingPanelControl)
   const sendAccessoryElement = typeof props.sendAccessory === 'function' ? props.sendAccessory() : props.sendAccessory
   const editorMinHeight = getComposerEditorMinHeight(props.fontSize)
@@ -547,16 +548,21 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       }}>
       <div className="pointer-events-auto w-full">
         <div className="inputbar relative z-2 flex flex-col pt-0" onDragOver={handleDragOver} onDrop={handleDrop}>
+          {aboveControls ? (
+            <div className="relative z-0 mx-6 -mb-2.5 min-w-0 rounded-t-[14px] bg-muted/65 px-2.5 pt-1 pb-3.5 dark:bg-muted/35">
+              {aboveControls}
+            </div>
+          ) : null}
           {belowControls ? (
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
               {props.queueContent}
-              <div className="relative">{inputbarElement}</div>
+              <div className="relative z-1">{inputbarElement}</div>
               <div className="min-w-0 overflow-hidden px-2 pt-0.5">{belowControls}</div>
             </div>
           ) : (
             <>
               {props.queueContent}
-              <div className="relative">{inputbarElement}</div>
+              <div className="relative z-1">{inputbarElement}</div>
             </>
           )}
           {showAiDisclaimer ? (

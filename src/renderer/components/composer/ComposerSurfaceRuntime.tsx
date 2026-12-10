@@ -388,6 +388,10 @@ export interface ComposerSurfaceProps {
     inputAdapter?: QuickPanelInputAdapter,
     unifiedPanelControl?: ComposerUnifiedPanelControl
   ) => React.ReactNode
+  renderAboveControls?: (
+    inputAdapter?: QuickPanelInputAdapter,
+    unifiedPanelControl?: ComposerUnifiedPanelControl
+  ) => React.ReactNode
   renderBelowControls?: (
     inputAdapter?: QuickPanelInputAdapter,
     unifiedPanelControl?: ComposerUnifiedPanelControl
@@ -739,6 +743,7 @@ export default function ComposerSurfaceRuntime({
   onRootPanelOpen,
   onToolLauncherSelect,
   renderLeftControls,
+  renderAboveControls,
   renderBelowControls,
   topContent,
   leadingContent,
@@ -2643,6 +2648,7 @@ export default function ComposerSurfaceRuntime({
   const quickPanelElement = quickPanelReady && quickPanelEnabled ? <QuickPanelView inputAdapter={inputAdapter} /> : null
   const showPauseButton = isLoading && sendDisabled
   const leftControls = renderLeftControls?.(inputAdapter, unifiedPanelControl)
+  const aboveControls = renderAboveControls?.(inputAdapter, unifiedPanelControl)
   const belowControls = renderBelowControls?.(inputAdapter, unifiedPanelControl)
   const sendAccessoryElement =
     typeof sendAccessory === 'function' ? sendAccessory(inputAdapter, unifiedPanelControl) : sendAccessory
@@ -2853,7 +2859,7 @@ export default function ComposerSurfaceRuntime({
     </div>
   )
   const inputbarStack = (
-    <div className="relative">
+    <div className="relative z-1">
       {quickPanelElement}
       {inputbarElement}
     </div>
@@ -2887,6 +2893,11 @@ export default function ComposerSurfaceRuntime({
           onDragLeave={handleDragLeave}
           onDragOver={handleDragOver}
           onDrop={handleDrop}>
+          {aboveControls ? (
+            <div className="relative z-0 mx-6 -mb-2.5 min-w-0 rounded-t-[14px] bg-muted/65 px-2.5 pt-1 pb-3.5 dark:bg-muted/35">
+              {aboveControls}
+            </div>
+          ) : null}
           {belowControls ? (
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
               {queueContent}

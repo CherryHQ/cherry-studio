@@ -256,6 +256,7 @@ type Props = {
   steerWhileBusy?: boolean
   /** The latest reply failed because a provider other than Cherry Cloud ran out of quota. */
   providerQuotaExhausted?: boolean
+  aboveControls?: React.ReactNode
   belowControls?: React.ReactNode
 }
 
@@ -291,6 +292,7 @@ const AgentComposerRoot = ({
   onEditQueuedFollowup,
   steerWhileBusy = false,
   providerQuotaExhausted = false,
+  aboveControls,
   belowControls,
   renderControls,
   forceNarrowLayout = false,
@@ -530,6 +532,7 @@ const AgentComposerRoot = ({
         onEditQueuedFollowup={onEditQueuedFollowup}
         steerWhileBusy={steerWhileBusy}
         providerQuotaExhausted={providerQuotaExhausted}
+        aboveControls={aboveControls}
         belowControls={belowControls}
         renderControls={renderControls}
         forceNarrowLayout={forceNarrowLayout}
@@ -586,6 +589,7 @@ interface InnerProps {
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
   providerQuotaExhausted: boolean
+  aboveControls?: React.ReactNode
   belowControls?: React.ReactNode
   renderControls: AgentComposerControlsRenderer
   forceNarrowLayout?: boolean
@@ -684,6 +688,7 @@ const AgentComposerInner = ({
   onEditQueuedFollowup,
   steerWhileBusy,
   providerQuotaExhausted,
+  aboveControls,
   belowControls,
   renderControls,
   forceNarrowLayout = false,
@@ -2422,6 +2427,7 @@ const AgentComposerInner = ({
           previewInputFile={previewInputFile}
           deferQuickPanel={deferQuickPanel}
           {...controlSlots}
+          renderAboveControls={aboveControls ? () => aboveControls : undefined}
           renderBelowControls={
             belowControls || controlSlots.renderBelowControls
               ? (inputAdapter, unifiedPanelControl) => (

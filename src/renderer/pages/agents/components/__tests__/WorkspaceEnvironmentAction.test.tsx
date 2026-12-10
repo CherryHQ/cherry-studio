@@ -120,13 +120,15 @@ describe('WorkspaceEnvironmentComposerBar', () => {
 
     render(<Harness registry={registry} />)
 
-    await userEvent.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    await userEvent.click(await screen.findByRole('button', { name: 'New copy' }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'New copy' }))
 
     expect(request).not.toHaveBeenCalledWith('agent.workspace.environment.create_session', expect.anything())
     const optionsButton = await screen.findByRole('button', { name: 'Base: HEAD' })
     await userEvent.click(optionsButton)
     expect(screen.getByRole('button', { name: 'Base: origin/main' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'New copy' }))
+    expect(screen.queryByRole('button', { name: 'Base: origin/main' })).not.toBeInTheDocument()
   })
 
   // Catches broken existing-environment selection or returning to the working copy.
@@ -155,6 +157,66 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     await userEvent.click(currentCopyButtons[currentCopyButtons.length - 1])
 
     expect(onClear).toHaveBeenCalledWith(null)
+  })
+
+  // Catches Checkbox unchecking on an isolated session failing to clear the active environment.
+  it('clears an isolated environment when unchecking the single-provisioner checkbox', async () => {
+    const isolatedSession: AgentSessionEntity = {
+      ...baseSession,
+      environmentId: existingEnvironment.id,
+      environment: existingEnvironment
+    }
+    const onSelectEnvironment = vi.fn()
+    render(
+      <Harness session={isolatedSession} registry={new UiPluginRegistry()} onSelectEnvironment={onSelectEnvironment} />
+    )
+
+    const checkbox = await screen.findByRole('checkbox', { name: 'New copy' })
+    expect(checkbox).toBeChecked()
+    await userEvent.click(checkbox)
+    expect(onSelectEnvironment).toHaveBeenCalledWith(null)
+  })
+
+  // Catches leadingControl disappearing when the session uses the system workspace.
+  it('renders leadingControl without provisioner or branch controls when using system workspace', async () => {
+    const systemSession: AgentSessionEntity = {
+      ...baseSession,
+      workspaceId: 'sys-ws',
+      workspace: {
+        ...baseSession.workspace,
+        id: 'sys-ws',
+        type: 'system'
+      }
+    }
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'vcs',
+        setup(ctx) {
+          ctx.slots.register(agentWorkspaceInlineStatusSlot, {
+            id: 'status',
+            component: () => <span data-testid="inline-status">branch</span>
+          })
+        }
+      })
+    )
+    render(
+      <WorkspaceEnvironmentComposerBar
+        session={systemSession}
+        leadingControl={<button type="button">Choose folder</button>}
+        pendingProvision={null}
+        onPendingProvisionChange={vi.fn()}
+        onSelectEnvironment={vi.fn()}
+        operationId={null}
+        progress={null}
+        onCancelProvision={vi.fn()}
+        registry={registry}
+      />
+    )
+
+    expect(screen.getByRole('button', { name: 'Choose folder' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('inline-status')).not.toBeInTheDocument()
   })
 
   // Catches inline status slot receiving parent path instead of environment path when isolated.

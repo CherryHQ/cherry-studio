@@ -45,17 +45,25 @@ vi.mock('../AgentChatMain', () => ({
   default: () => <div data-testid="agent-chat-main" />
 }))
 
+vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls', () => ({
+  AgentConversationControls: () => <div data-testid="agent-conversation-controls" />,
+  WorkspaceControl: () => <div data-testid="composer-workspace-control" />
+}))
+
 vi.mock('../AgentComposerSlot', () => ({
   default: ({
+    aboveControls,
     belowControls,
     sendDisabled,
     sendMessage
   }: {
+    aboveControls?: ReactNode
     belowControls?: ReactNode
     sendDisabled?: boolean
     sendMessage: AgentChatRuntimeState['sendMessage']
   }) => (
     <div>
+      {aboveControls}
       <button
         type="button"
         data-testid="composer-send"
@@ -208,8 +216,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       />
     )
 
-    await user.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    await user.click(await screen.findByRole('button', { name: 'New worktree' }))
+    await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
 
     const sendAgentPrompt = mocks.onSendAgentPrompt!
     expect(await sendAgentPrompt('   ')).toBe(false)
@@ -277,8 +284,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       />
     )
 
-    await user.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    await user.click(await screen.findByRole('button', { name: 'New worktree' }))
+    await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
 
     let result = false
     let pendingResult!: Promise<boolean>
@@ -320,8 +326,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       />
     )
 
-    await user.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    await user.click(await screen.findByRole('button', { name: 'New worktree' }))
+    await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
 
     let pending!: Promise<boolean>
     act(() => {

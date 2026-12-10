@@ -202,16 +202,29 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
         data-testid="agent-conversation-controls"
         data-agent-trigger-mode={props.agentTriggerMode}
         data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
+        data-hide-workspace={String(Boolean(props.hideWorkspace))}
         data-can-change-model={String(Boolean(props.canChangeModel))}>
-        <button type="button" onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
-          change topbar workspace
-        </button>
+        {!props.hideWorkspace ? (
+          <button type="button" onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
+            change topbar workspace
+          </button>
+        ) : null}
         <button type="button" onClick={() => void props.onModelSelect?.({ id: 'provider::model-2', name: 'Model 2' })}>
           change topbar model
         </button>
       </div>
     )
-  }
+  },
+  WorkspaceControl: (props: any) => (
+    <div data-testid="composer-workspace-control" data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}>
+      <button
+        type="button"
+        disabled={!props.onWorkspaceChange}
+        onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
+        change composer workspace
+      </button>
+    </div>
+  )
 }))
 
 vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
@@ -292,8 +305,9 @@ vi.mock('@renderer/components/composer/variants/AgentComposer', () => ({
         data-testid="agent-composer"
         data-external-context-controls={String(Boolean(props.externalContextControls))}
         data-resolved-agent-id={props.resolvedAgent?.id}
-        data-resolved-model-id={props.resolvedModel?.id}
-      />
+        data-resolved-model-id={props.resolvedModel?.id}>
+        {props.aboveControls}
+      </div>
     )
   },
   AgentHomeComposer: () => <div data-testid="agent-home-composer" />,
@@ -528,7 +542,7 @@ describe('AgentChat settings panel', () => {
     expect(screen.queryByText('/tmp/session-1.md')).not.toBeInTheDocument()
   })
 
-  it('resolves session context above the composer and changes an empty session workspace from the top bar', () => {
+  it('resolves session context above the composer and changes an empty session workspace from the composer bar', () => {
     const onSessionWorkspaceChange = vi.fn()
     const session = {
       id: 'session-1',
@@ -542,7 +556,8 @@ describe('AgentChat settings panel', () => {
       onSessionWorkspaceChange
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'change topbar workspace' }))
+    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-hide-workspace', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'change composer workspace' }))
 
     expect(onSessionWorkspaceChange).toHaveBeenCalledWith('workspace-next')
   })

@@ -23,7 +23,8 @@ import type { ChatPanePosition } from '@renderer/components/chat/shell/paneLayou
 import ConversationComposerSlot from '@renderer/components/composer/ConversationComposerSlot'
 import {
   AgentConversationControls,
-  type AgentConversationControlsProps
+  type AgentConversationControlsProps,
+  WorkspaceControl
 } from '@renderer/components/composer/variants/agent/AgentConversationControls'
 import {
   type AgentComposerLaunchOptions,
@@ -581,6 +582,7 @@ const AgentChat = ({
                 shouldAutoSelectCreatedAgent
                 agentTriggerMode={isEmptyConversation ? 'selector' : 'edit'}
                 canChangeModel
+                hideWorkspace={canChangeWorkspace}
                 onAgentChange={handleSessionAgentChange}
                 onModelSelect={(model) => handleAgentModelChange(model, true)}
                 onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
@@ -630,6 +632,7 @@ const AgentChat = ({
         openDiagnosticReport={canReviewDiagnosticReport ? openDiagnosticReport : undefined}
         canChangeWorkspace={canChangeWorkspace}
         workspaceChanging={replacingSessionWorkspace}
+        onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
         onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
         sendMessageWithProvisionRef={sendMessageWithProvisionRef}
       />
@@ -743,6 +746,7 @@ interface AgentChatSessionCenterProps {
   openDiagnosticReport?: (description?: string) => void
   canChangeWorkspace?: boolean
   workspaceChanging?: boolean
+  onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
   onEnvironmentSessionUpdated?: (session: AgentSessionEntity) => void
   sendMessageWithProvisionRef?: MutableRefObject<AgentChatRuntimeState['sendMessage'] | null>
 }
@@ -769,6 +773,7 @@ const AgentChatSessionCenter = ({
   openDiagnosticReport,
   canChangeWorkspace = false,
   workspaceChanging = false,
+  onWorkspaceChange,
   onEnvironmentSessionUpdated,
   sendMessageWithProvisionRef
 }: AgentChatSessionCenterProps) => {
@@ -896,10 +901,6 @@ const AgentChatSessionCenter = ({
     }
   }, [sendMessageWithProvision, sendMessageWithProvisionRef])
 
-  const showEnvironmentBar =
-    isEmptyConversation &&
-    userWorkspaceId !== null &&
-    (environmentBarData.provisioners.length > 0 || environmentBarData.environments.length > 0)
   const localRuntime = activeAgent?.type === 'local' ? activeAgent.localRuntime : undefined
   const protocol = localRuntime && getLocalAgentProtocol(localPresetId)
   const checkLocalRestore = !!onStartNewTaskConversation && (protocol === 'acp' || protocol === 'cursor')
@@ -981,10 +982,30 @@ const AgentChatSessionCenter = ({
           cancelEditing={runtime.cancelEditing}
           resendEditedMessage={runtime.resendEditedMessage}
           providerQuotaExhausted={runtime.providerQuotaExhausted}
-          belowControls={
-            showEnvironmentBar && canChangeWorkspace ? (
+          aboveControls={
+            canChangeWorkspace ? (
               <WorkspaceEnvironmentComposerBar
                 session={session}
+                leadingControl={
+                  <WorkspaceControl
+                    workspace={
+                      session.workspace && session.environment
+                        ? {
+                            ...session.workspace,
+                            name: session.environment.name,
+                            path: session.environment.path
+                          }
+                        : session.workspace
+                    }
+                    workspaceId={session.workspace?.type === 'system' ? null : session.workspaceId}
+                    workspaceChanging={workspaceChanging || environmentSwitching}
+                    workspaceWarning={workspaceWarning}
+                    selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
+                    side="top"
+                    compact
+                    onWorkspaceChange={onWorkspaceChange}
+                  />
+                }
                 pendingProvision={pendingProvision}
                 onPendingProvisionChange={setPendingProvision}
                 onSelectEnvironment={handleSelectEnvironment}
