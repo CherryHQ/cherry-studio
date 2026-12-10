@@ -6797,6 +6797,7 @@
   "settings.usage.explore.metric": "指标",
   "settings.usage.explore.noBreakdown": "暂无用量分布",
   "settings.usage.explore.noBreakdownDescription": "尝试扩大时间范围或更换供应商。",
+  "settings.usage.explore.noCategoriesSelected": "未选择任何类别",
   "settings.usage.explore.noEntries": "暂无记录",
   "settings.usage.explore.noEntriesDescription": "尝试扩大时间范围或更换供应商。",
   "settings.usage.explore.top": "Top",

@@ -6797,6 +6797,7 @@
   "settings.usage.explore.metric": "Metric",
   "settings.usage.explore.noBreakdown": "No breakdown data",
   "settings.usage.explore.noBreakdownDescription": "Try a broader window or a different provider.",
+  "settings.usage.explore.noCategoriesSelected": "No categories selected",
   "settings.usage.explore.noEntries": "No entries",
   "settings.usage.explore.noEntriesDescription": "Try a broader window or a different provider.",
   "settings.usage.explore.top": "Top",

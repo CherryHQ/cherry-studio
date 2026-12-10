@@ -279,6 +279,7 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
                 <Chart
                   type="pie"
                   ariaLabel={t(CHART_TYPE_LABEL_KEYS.pie)}
+                  emptyLabel={t('settings.usage.explore.noCategoriesSelected')}
                   className="h-80"
                   data={chartSeries.map((item, index) => ({ name: names[index], value: item.total }))}
                   onDataPointClick={chartClickHandler}
@@ -323,6 +324,7 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
           <Chart
             type="pie"
             ariaLabel={t(CHART_TYPE_LABEL_KEYS.pie)}
+            emptyLabel={t('settings.usage.explore.noCategoriesSelected')}
             className="h-80"
             data={frames[activePieIndex]?.data ?? []}
             loading={exploreTimelineLoading}

@@ -6797,6 +6797,7 @@
   "settings.usage.explore.metric": "Métrik",
   "settings.usage.explore.noBreakdown": "Không có dữ liệu chi tiết",
   "settings.usage.explore.noBreakdownDescription": "Thử một cửa sổ rộng hơn hoặc nhà cung cấp khác.",
+  "settings.usage.explore.noCategoriesSelected": "Chưa chọn danh mục nào",
   "settings.usage.explore.noEntries": "Không có mục nào",
   "settings.usage.explore.noEntriesDescription": "Thử một cửa sổ rộng hơn hoặc một nhà cung cấp khác.",
   "settings.usage.explore.top": "Đầu",

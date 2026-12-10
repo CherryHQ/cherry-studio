@@ -6801,6 +6801,7 @@
   "settings.usage.explore.metric": "Metrică",
   "settings.usage.explore.noBreakdown": "Date de defalcare indisponibile",
   "settings.usage.explore.noBreakdownDescription": "Încearcă un interval mai larg sau un alt furnizor.",
+  "settings.usage.explore.noCategoriesSelected": "Nicio categorie selectată",
   "settings.usage.explore.noEntries": "Nicio intrare",
   "settings.usage.explore.noEntriesDescription": "Încearcă un interval mai larg sau un alt furnizor.",
   "settings.usage.explore.top": "Vârf",

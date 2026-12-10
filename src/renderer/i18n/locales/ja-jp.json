@@ -6797,6 +6797,7 @@
   "settings.usage.explore.metric": "メトリック",
   "settings.usage.explore.noBreakdown": "故障データなし",
   "settings.usage.explore.noBreakdownDescription": "より広いウィンドウまたは別のプロバイダーをお試しください。",
+  "settings.usage.explore.noCategoriesSelected": "カテゴリが選択されていません",
   "settings.usage.explore.noEntries": "エントリがありません",
   "settings.usage.explore.noEntriesDescription": "より広いウィンドウまたは別のプロバイダーをお試しください。",
   "settings.usage.explore.top": "トップ",

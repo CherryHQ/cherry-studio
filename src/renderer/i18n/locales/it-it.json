@@ -6797,6 +6797,7 @@
   "settings.usage.explore.metric": "Metrica",
   "settings.usage.explore.noBreakdown": "Nessun dato di dettaglio",
   "settings.usage.explore.noBreakdownDescription": "Prova un intervallo più ampio o un altro fornitore.",
+  "settings.usage.explore.noCategoriesSelected": "Nessuna categoria selezionata",
   "settings.usage.explore.noEntries": "Nessuna voce",
   "settings.usage.explore.noEntriesDescription": "Prova un intervallo più ampio o un altro fornitore.",
   "settings.usage.explore.top": "Primi",

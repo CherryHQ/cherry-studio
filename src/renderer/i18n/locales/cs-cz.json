@@ -6801,6 +6801,7 @@
   "settings.usage.explore.metric": "Metrika",
   "settings.usage.explore.noBreakdown": "Žádná data o rozložení",
   "settings.usage.explore.noBreakdownDescription": "Zkuste širší časové období nebo jiného poskytovatele.",
+  "settings.usage.explore.noCategoriesSelected": "Nejsou vybrány žádné kategorie",
   "settings.usage.explore.noEntries": "Žádné záznamy",
   "settings.usage.explore.noEntriesDescription": "Zkuste širší časové období nebo jiného poskytovatele.",
   "settings.usage.explore.top": "Nejlepší",

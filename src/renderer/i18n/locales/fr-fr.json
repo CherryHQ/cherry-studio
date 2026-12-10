@@ -6797,6 +6797,7 @@
   "settings.usage.explore.metric": "Métrique",
   "settings.usage.explore.noBreakdown": "Aucune donnée de répartition",
   "settings.usage.explore.noBreakdownDescription": "Essayez une fenêtre plus large ou un fournisseur différent.",
+  "settings.usage.explore.noCategoriesSelected": "Aucune catégorie sélectionnée",
   "settings.usage.explore.noEntries": "Aucune entrée",
   "settings.usage.explore.noEntriesDescription": "Essayez une fenêtre plus large ou un fournisseur différent.",
   "settings.usage.explore.top": "Haut",

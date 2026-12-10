@@ -6877,6 +6877,7 @@
   "settings.usage.explore.metric": "Метрический",
   "settings.usage.explore.noBreakdown": "Нет данных о поломках",
   "settings.usage.explore.noBreakdownDescription": "Попробуйте более широкое окно или другого провайдера.",
+  "settings.usage.explore.noCategoriesSelected": "Категории не выбраны",
   "settings.usage.explore.noEntries": "Нет записей",
   "settings.usage.explore.noEntriesDescription": "Попробуйте более широкое окно или другого провайдера.",
   "settings.usage.explore.top": "Верхний",
