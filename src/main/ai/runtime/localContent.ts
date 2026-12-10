@@ -1,7 +1,9 @@
 import { stat } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { application } from '@application'
+import { loggerService } from '@logger'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { t } from '@main/i18n'
 import type { FileUIPart } from '@shared/data/types/message'
@@ -10,6 +12,8 @@ import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import { appendAgentAttachmentPaths, withAgentContext } from './agentUserContent'
 import type { AgentRuntimeUserInput } from './types'
+
+const logger = loggerService.withContext('ai:localContent')
 
 export type LocalContent = { type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string }
 
@@ -126,11 +130,27 @@ async function verifyLocalFile(filePath: string): Promise<string | undefined> {
   return metadata?.isFile() ? filePath : undefined
 }
 
+// A pasted image can be sent before its managed file becomes readable.
+const INLINE_RETRY_DELAYS_MS = [150, 300, 600]
+
 async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType: string; data: string } | null> {
-  const materialized = await materializeNativeFilePart(part)
-  const parsed = materialized?.url ? parseDataUrl(materialized.url) : null
-  if (!parsed?.isBase64 || !parsed.data) return null
-  return { mimeType: parsed.mediaType ?? part.mediaType, data: parsed.data }
+  const retryDelays =
+    part.mediaType.startsWith('image/') && readCherryMeta(part)?.fileEntryId ? INLINE_RETRY_DELAYS_MS : []
+  for (let attempt = 0; ; attempt++) {
+    const materialized = await materializeNativeFilePart(part)
+    const parsed = materialized?.url ? parseDataUrl(materialized.url) : null
+    if (parsed?.isBase64 && parsed.data) {
+      return { mimeType: parsed.mediaType ?? part.mediaType, data: parsed.data }
+    }
+    const delayMs = retryDelays[attempt]
+    if (delayMs === undefined) return null
+    logger.debug('Attachment inline failed; retrying in case the write is still in flight', {
+      filename: part.filename,
+      attempt: attempt + 1,
+      delayMs
+    })
+    await delay(delayMs)
+  }
 }
 
 export function localFilePath(part: FileUIPart): string | undefined {
