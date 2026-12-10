@@ -184,6 +184,10 @@ describe('ErrorBlock', () => {
   })
 
   it.each([false, true])('gates model requests on privacy and a user click (data collection: %s)', async (enabled) => {
+    // Warm the registry: diagnoseMessageError dynamically imports errorDiagnosis on click, and a
+    // click-time first load never settles under userEvent in this suite (same latent break class
+    // as the CitationTooltip locale assertions repaired in #27075).
+    await import('@renderer/utils/errorDiagnosis')
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', enabled)
     MockUsePreferenceUtils.setPreferenceValue('chat.default_model_id', defaultModelId)
@@ -226,6 +230,9 @@ describe('ErrorBlock', () => {
   })
 
   it('shows default-model recovery guidance after clicking AI diagnosis without a default model', async () => {
+    // Warm the registry: diagnoseMessageError dynamically imports errorDiagnosis on click, and a
+    // click-time first load never settles under userEvent in this suite (see the test above).
+    await import('@renderer/utils/errorDiagnosis')
     MockUsePreferenceUtils.setPreferenceValue('chat.default_model_id', null)
     const { result } = renderHook(() => useMessageErrorActions({ getDoctorSubject: () => undefined }))
     mocks.actions = { diagnoseMessageError: result.current.diagnoseMessageError }
