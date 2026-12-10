@@ -9,7 +9,8 @@ import {
   type JSONValue,
   type LanguageModelUsage,
   type ModelMessage,
-  NoImageGeneratedError
+  NoImageGeneratedError,
+  type UIMessageChunk
 } from 'ai'
 import type { Metadata } from 'sharp'
 
@@ -80,6 +81,11 @@ import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
 import { resolveAttachmentBudget } from './messages/attachmentBudget'
 import { prepareChatMessages } from './messages/attachmentRouting'
+import {
+  extractUserMessageText,
+  insertAfterStartChunk,
+  retrieveAssistantKnowledge
+} from './messages/knowledgeRetrieval'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
 import { applyHttpTrace } from './observability'
 import { resolveProviderAiSdkConfig } from './provider/config'
@@ -124,6 +130,7 @@ import type {
 } from './types'
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
+import { resolveKnowledgeBaseScope } from './utils/knowledgeScope'
 import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
 import { routeToEndpoint } from './utils/provider'
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from './utils/usageCapture'
@@ -872,6 +879,31 @@ export class AiService extends BaseService {
       signal
     })
 
+    const lastRawMessage = request.messages?.at(-1)
+    let messagesForAgent = preparedMessages
+    let preRetrievalUiChunks: readonly [UIMessageChunk, UIMessageChunk] | undefined
+    if (
+      request.contextOwner !== 'caller' &&
+      !request.disableTools &&
+      !isFunctionCallingModel(model) &&
+      assistant?.knowledgeBaseIds.length &&
+      lastRawMessage?.role === 'user'
+    ) {
+      const retrieval = await retrieveAssistantKnowledge({
+        query: extractUserMessageText(lastRawMessage),
+        baseIds: resolveKnowledgeBaseScope(assistant.knowledgeBaseIds, request.knowledgeBaseIds),
+        assistantId: assistant.id,
+        topicId: request.conversation.topicId,
+        signal
+      })
+      const lastPreparedMessage = preparedMessages.at(-1)!
+      messagesForAgent = [
+        ...preparedMessages.slice(0, -1),
+        { ...lastPreparedMessage, parts: [...lastPreparedMessage.parts, { type: 'text', text: retrieval.contextText }] }
+      ]
+      preRetrievalUiChunks = retrieval.uiChunks
+    }
+
     // An explicit per-request `maxRetries: 0` means "no retries for this request"
     // — honor it (like embedding/rerank), overriding the global retry preference.
     const retryDisabledForRequest = request.contextOwner === 'caller' || request.requestOptions?.maxRetries === 0
@@ -1009,7 +1041,11 @@ export class AiService extends BaseService {
     })
     agentRef.current = agent
 
-    return { kind: 'chunks', stream: agent.stream(preparedMessages, signal) }
+    const stream = agent.stream(messagesForAgent, signal)
+    return {
+      kind: 'chunks',
+      stream: preRetrievalUiChunks ? insertAfterStartChunk(stream, preRetrievalUiChunks) : stream
+    }
   }
 
   private async withRuntimeActivity<T>(reason: string, operation: () => Promise<T>): Promise<T> {
