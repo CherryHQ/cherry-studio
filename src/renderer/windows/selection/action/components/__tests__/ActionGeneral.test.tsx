@@ -409,7 +409,9 @@ describe('ActionGeneral', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /notes\.save/ }))
     await waitFor(() =>
-      expect(addNote).toHaveBeenCalledWith('ORIGINAL_EXCERPT', '> ORIGINAL_EXCERPT\n\nEXPLAIN_RESULT', 'en-US')
+      expect(addNote).toHaveBeenCalledWith('ORIGINAL_EXCERPT', '> ORIGINAL_EXCERPT\n\nEXPLAIN_RESULT', 'en-US', {
+        reuseIdenticalContent: true
+      })
     )
   })
 })

@@ -540,7 +540,8 @@ describe('ActionTranslate', () => {
       expect(addNote).toHaveBeenCalledWith(
         'ORIGINAL_SENTENCE',
         '> ORIGINAL_SENTENCE\n\nTRANSLATED_SENTENCE',
-        '/synthetic-notes'
+        '/synthetic-notes',
+        { reuseIdenticalContent: true }
       )
     )
   })

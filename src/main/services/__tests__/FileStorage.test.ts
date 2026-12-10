@@ -337,12 +337,15 @@ describe('FileStorage', () => {
       expect(result.exists).toBe(true)
       // safeName stays the deduplicated suggestion for callers that want it
       expect(result.safeName).toBe('b1')
+      // requestedName addresses the file that already exists, not the suggestion
+      expect(result.requestedName).toBe('b')
     })
 
     it('reports a fresh name as available and keeps it unchanged', async () => {
       const result = await fileStorage.fileNameGuard(event, tmpDir, 'fresh', true)
       expect(result.exists).toBe(false)
       expect(result.safeName).toBe('fresh')
+      expect(result.requestedName).toBe('fresh')
     })
 
     it('applies the same rule to directories', async () => {
@@ -350,6 +353,7 @@ describe('FileStorage', () => {
       const result = await fileStorage.fileNameGuard(event, tmpDir, 'folder', false)
       expect(result.exists).toBe(true)
       expect(result.safeName).toBe('folder1')
+      expect(result.requestedName).toBe('folder')
     })
   })
 

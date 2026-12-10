@@ -198,6 +198,9 @@ export const fileRequestSchemas = {
   'file.get_clipboard_status': defineRoute({ input: FileHandleSchema, output: clipboardCopyStatusSchema }),
   'file.copy_to_clipboard': defineRoute({ input: FileHandleSchema, output: z.void() }),
   'file.validate_notes_directory': defineRoute({ input: AbsoluteFilePathSchema, output: z.boolean() }),
+  // Exact filesystem enumeration for Notes reuse. Unlike the ripgrep-backed
+  // tree listing this sees every .md file, including ones hidden by .gitignore.
+  'file.list_notes_names': defineRoute({ input: AbsoluteFilePathSchema, output: z.array(z.string()) }),
 
   // DirectoryTreeBuilder primitive. `create` returns the snapshot with its revision;
   // `activate` releases the buffered mutations once the renderer mirror is listening.

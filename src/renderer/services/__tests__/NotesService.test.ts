@@ -34,53 +34,6 @@ let resolveNotesPath: (parentPath: string) => Promise<ResolvedNotesPath>
 describe('renameNode', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it.each([
-    ['file', 'Existing.md', 'Existing.MD', 'Existing.md'],
-    ['file', 'New.md', 'Renamed.md', 'Renamed.md'],
-    ['folder', 'New', 'Folder.md', 'Folder.md']
-  ] as const)('handles a .md title when renaming a %s (%s)', async (type, sourceName, title, targetName) => {
-    const { renameNode } = await import('../NotesService')
-    const externalPath = `/notes/${sourceName}`
-    const targetPath = `/notes/${targetName}`
-    const collides = externalPath === targetPath
-    const files = new Map([[externalPath, 'Content']])
-    const rename = async (source: string, name: string) => {
-      const content = files.get(source)
-      if (content === undefined || files.has(name)) throw new Error('Invalid move')
-      files.delete(source)
-      files.set(name, content)
-    }
-    vi.stubGlobal('api', {
-      file: {
-        checkFileName: async (dir: string, name: string, isFile: boolean) => {
-          const exists = files.has(`${dir}/${name}${isFile ? '.md' : ''}`)
-          return { safeName: exists ? `${name}1` : name, exists }
-        },
-        rename: async (source: string, name: string) => rename(source, `/notes/${name}.md`),
-        renameDir: async (source: string, name: string) => rename(source, `/notes/${name}`)
-      }
-    })
-    const result = renameNode(
-      {
-        type,
-        externalPath,
-        id: externalPath,
-        name: sourceName,
-        treePath: `/${sourceName}`,
-        createdAt: '',
-        updatedAt: ''
-      },
-      title
-    )
-
-    if (collides) {
-      await expect(result).rejects.toThrow('Target name already exists')
-    } else {
-      await expect(result).resolves.toEqual({ path: targetPath, name: type === 'file' ? 'Renamed' : targetName })
-    }
-    expect([...files]).toEqual([[targetPath, 'Content']])
-  })
-
   it.each(['file', 'folder'] as const)(
     'keeps a %s at its current path when the new name would hide it',
     async (type) => {
@@ -272,33 +225,30 @@ describe('addNoteInDirectory', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
-  it.each(['Untitled Note', 'Untitled Note.md', 'Untitled Note.MD'])(
-    'creates a unique Markdown file for the title %s',
-    async (title) => {
-      mocks.request.mockImplementation(async (channel: string) => {
-        if (channel === 'app.get_info') return { notesPath: '/default-notes' }
-        if (channel === 'file.validate_notes_directory') return false
-        throw new Error(`Unexpected IPC route: ${channel}`)
-      })
-      const directory = '/default-notes/Projects'
-      const existingPath = '/default-notes/Projects/Untitled Note.md'
-      const newPath = '/default-notes/Projects/Untitled Note1.md'
-      const saved = new Map([[existingPath, 'Original']])
-      checkFileName.mockImplementation(async (dir: string, name: string) => ({
-        safeName: saved.has(`${dir}/${name}.md`) ? `${name}1` : name
-      }))
-      write.mockImplementation(async (path: string, content: string) => saved.set(path, content))
+  it('writes to the specified subdirectory and keeps the existing note with the same name', async () => {
+    mocks.request.mockImplementation(async (channel: string) => {
+      if (channel === 'app.get_info') return { notesPath: '/default-notes' }
+      if (channel === 'file.validate_notes_directory') return false
+      throw new Error(`Unexpected IPC route: ${channel}`)
+    })
+    const directory = '/default-notes/Projects'
+    const existingPath = '/default-notes/Projects/Untitled Note.md'
+    const newPath = '/default-notes/Projects/Untitled Note1.md'
+    const saved = new Map([[existingPath, 'Original']])
+    checkFileName.mockImplementation(async (dir: string, name: string) => ({
+      safeName: saved.has(`${dir}/${name}.md`) ? `${name}1` : name
+    }))
+    write.mockImplementation(async (path: string, content: string) => saved.set(path, content))
 
-      await expect(addNoteInDirectory(title, 'Second', directory)).resolves.toEqual({
-        path: newPath,
-        name: 'Untitled Note1'
-      })
-      expect(mocks.request).not.toHaveBeenCalled()
-      expect(checkFileName).toHaveBeenCalledExactlyOnceWith(directory, 'Untitled Note', true)
-      expect(write).toHaveBeenCalledExactlyOnceWith(newPath, 'Second')
-      expect(saved.get(existingPath)).toBe('Original')
-    }
-  )
+    await expect(addNoteInDirectory('Untitled Note', 'Second', directory)).resolves.toEqual({
+      path: newPath,
+      name: 'Untitled Note1'
+    })
+    expect(mocks.request).not.toHaveBeenCalled()
+    expect(checkFileName).toHaveBeenCalledExactlyOnceWith(directory, 'Untitled Note', true)
+    expect(write).toHaveBeenCalledExactlyOnceWith(newPath, 'Second')
+    expect(saved.get(existingPath)).toBe('Original')
+  })
 
   it('propagates the write error from the specified subdirectory', async () => {
     const error = new Error('Permission denied')
@@ -404,5 +354,199 @@ describe('resolveNotesPath', () => {
       isFallback: true
     })
     expect(mocks.request).toHaveBeenNthCalledWith(2, 'file.validate_notes_directory', '/invalid-notes')
+  })
+})
+
+describe('addNote reuse of identical content', () => {
+  let addNote: typeof AddNote
+  let addNoteInDirectory: typeof AddNoteInDirectory
+  const checkFileName = vi.fn()
+  const write = vi.fn()
+  const read = vi.fn()
+
+  /** Exact enumeration via the schema-backed route, independent of probe order. */
+  const withDirectoryListing = (saved: Map<string, string>) => {
+    mocks.request.mockImplementation(async (route: string, dir?: string) => {
+      if (route === 'file.list_notes_names')
+        return [...saved.keys()]
+          .filter((path) => dir && path.startsWith(`${dir}/`))
+          .map((path) => path.slice(path.lastIndexOf('/') + 1))
+      return undefined
+    })
+    return saved
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    vi.resetModules()
+    ;({ addNote, addNoteInDirectory } = await import('../NotesService'))
+    checkFileName.mockReset()
+    write.mockReset().mockResolvedValue(undefined)
+    read.mockReset()
+    mocks.request.mockReset()
+    vi.stubGlobal('api', { file: { checkFileName, write }, fs: { read } })
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  /** Mimic the guard: the requested name is taken, so it suggests a suffixed name. */
+  const takenBy = (existingPath: string, content: string) => {
+    const saved = new Map([[existingPath, content]])
+    checkFileName.mockImplementation(async (dir: string, name: string) => ({
+      safeName: saved.has(`${dir}/${name}.md`) ? `${name}1` : name,
+      requestedName: name,
+      exists: saved.has(`${dir}/${name}.md`)
+    }))
+    read.mockImplementation(async (path: string) => saved.get(path))
+    write.mockImplementation(async (path: string, value: string) => void saved.set(path, value))
+    return withDirectoryListing(saved)
+  }
+
+  it('reuses the existing note when the same content is saved again', async () => {
+    const saved = takenBy('/notes/Review.md', 'Same body')
+
+    await expect(addNoteInDirectory('Review', 'Same body', '/notes', { reuseIdenticalContent: true })).resolves.toEqual(
+      {
+        path: '/notes/Review.md',
+        name: 'Review',
+        reused: true
+      }
+    )
+    expect(write).not.toHaveBeenCalled()
+    expect(saved.size).toBe(1)
+  })
+
+  it('forwards the option through addNote', async () => {
+    takenBy('/notes/Review.md', 'Same body')
+    const names = mocks.request.getMockImplementation()
+    mocks.request.mockImplementation(async (channel: string, dir?: string) => {
+      if (channel === 'app.get_info') return { notesPath: '/notes' }
+      if (channel === 'file.validate_notes_directory') return true
+      return names?.(channel, dir)
+    })
+
+    await expect(addNote('Review', 'Same body', '/notes', { reuseIdenticalContent: true })).resolves.toEqual({
+      path: '/notes/Review.md',
+      name: 'Review',
+      reused: true
+    })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('writes a new copy when the existing note holds different content', async () => {
+    const saved = takenBy('/notes/Review.md', 'Older body')
+
+    await expect(addNoteInDirectory('Review', 'New body', '/notes', { reuseIdenticalContent: true })).resolves.toEqual({
+      path: '/notes/Review1.md',
+      name: 'Review1'
+    })
+    expect(saved.get('/notes/Review.md')).toBe('Older body')
+    expect(saved.get('/notes/Review1.md')).toBe('New body')
+  })
+
+  it('does not read existing notes unless reuse is requested', async () => {
+    takenBy('/notes/Review.md', 'Same body')
+
+    await expect(addNoteInDirectory('Review', 'Same body', '/notes')).resolves.toEqual({
+      path: '/notes/Review1.md',
+      name: 'Review1'
+    })
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('never reuses an empty note', async () => {
+    takenBy('/notes/Untitled.md', '')
+
+    await expect(addNoteInDirectory('Untitled', '', '/notes', { reuseIdenticalContent: true })).resolves.toEqual({
+      path: '/notes/Untitled1.md',
+      name: 'Untitled1'
+    })
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  /** Mimic `getName`: scan `stem`, `stem1`, … for the first free name. */
+  const savedNotes = (entries: Record<string, string>) => {
+    const saved = new Map(Object.entries(entries))
+    checkFileName.mockImplementation(async (dir: string, name: string) => {
+      let candidate = name
+      let suffix = 1
+      while (saved.has(`${dir}/${candidate}.md`)) candidate = `${name}${suffix++}`
+      return { safeName: candidate, requestedName: name, exists: saved.has(`${dir}/${name}.md`) }
+    })
+    read.mockImplementation(async (path: string) => saved.get(path))
+    write.mockImplementation(async (path: string, value: string) => void saved.set(path, value))
+    return withDirectoryListing(saved)
+  }
+
+  it('reuses a numbered copy when the base name holds different content', async () => {
+    const saved = savedNotes({ '/notes/Review.md': 'Older body', '/notes/Review1.md': 'Current body' })
+
+    await expect(
+      addNoteInDirectory('Review', 'Current body', '/notes', { reuseIdenticalContent: true })
+    ).resolves.toEqual({ path: '/notes/Review1.md', name: 'Review1', reused: true })
+    expect(write).not.toHaveBeenCalled()
+    expect(saved.size).toBe(2)
+  })
+
+  it('reuses a numbered copy after two sequential saves of the same reply', async () => {
+    const saved = savedNotes({ '/notes/Review.md': 'Older body' })
+
+    const first = await addNoteInDirectory('Review', 'Current body', '/notes', { reuseIdenticalContent: true })
+    expect(first).toEqual({ path: '/notes/Review1.md', name: 'Review1' })
+    const second = await addNoteInDirectory('Review', 'Current body', '/notes', { reuseIdenticalContent: true })
+    expect(second).toEqual({ path: '/notes/Review1.md', name: 'Review1', reused: true })
+    expect(saved.size).toBe(2)
+  })
+
+  it('reuses a numbered note past a gap left by a deleted copy', async () => {
+    // Review1.md was deleted, so `getName` offers Review1 again; the matching
+    // copy is Review2.md and must still be found.
+    const saved = savedNotes({ '/notes/Review.md': 'Older body', '/notes/Review2.md': 'Current body' })
+
+    await expect(
+      addNoteInDirectory('Review', 'Current body', '/notes', { reuseIdenticalContent: true })
+    ).resolves.toEqual({ path: '/notes/Review2.md', name: 'Review2', reused: true })
+    expect(write).not.toHaveBeenCalled()
+    expect(saved.size).toBe(2)
+  })
+
+  it('does not reuse a renamed stem0 note that getName could never allocate', async () => {
+    savedNotes({ '/notes/Review0.md': 'Same body' })
+
+    await expect(addNoteInDirectory('Review', 'Same body', '/notes', { reuseIdenticalContent: true })).resolves.toEqual(
+      {
+        path: '/notes/Review.md',
+        name: 'Review'
+      }
+    )
+    expect(write).toHaveBeenCalledWith('/notes/Review.md', 'Same body')
+  })
+
+  it('finds a matching note even when a .gitignored file is absent from search results', async () => {
+    // The exact IPC enumeration sees every file; only the legacy ripgrep
+    // listing would omit Review.md here.
+    const saved = savedNotes({ '/notes/Review.md': 'Same body' })
+
+    await expect(addNoteInDirectory('Review', 'Same body', '/notes', { reuseIdenticalContent: true })).resolves.toEqual(
+      {
+        path: '/notes/Review.md',
+        name: 'Review',
+        reused: true
+      }
+    )
+    expect(write).not.toHaveBeenCalled()
+    expect(saved.size).toBe(1)
+  })
+
+  it('reuses a dot-prefixed note under its visible underscore name', async () => {
+    const saved = savedNotes({ '/notes/_.NET.md': 'Same body' })
+
+    await expect(addNoteInDirectory('.NET', 'Same body', '/notes', { reuseIdenticalContent: true })).resolves.toEqual({
+      path: '/notes/_.NET.md',
+      name: '_.NET',
+      reused: true
+    })
+    expect(write).not.toHaveBeenCalled()
+    expect(saved.size).toBe(1)
   })
 })

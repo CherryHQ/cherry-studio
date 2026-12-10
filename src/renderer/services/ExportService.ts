@@ -1504,7 +1504,10 @@ async function createSiyuanDoc(
 }
 
 const saveContentToNotes = async (title: string, content: string, folderPath: string): Promise<void> => {
-  const { path } = await addNote(title, content, folderPath)
+  // Reuse the note when this reply is already saved: a second save used to
+  // create `Title1.md` next to `Title.md` with identical bytes, and the list
+  // truncates titles, so the duplicate could not be told apart.
+  const { path } = await addNote(title, content, folderPath, { reuseIdenticalContent: true })
 
   toast.success({
     title: i18n.t('message.success.notes.export'),

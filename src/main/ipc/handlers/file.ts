@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises'
+
 import { dialog } from 'electron'
 
 import { application } from '@application'
@@ -250,6 +252,13 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
     )
   },
   'file.validate_notes_directory': async (path) => validateNotesDirectory(path),
+  'file.list_notes_names': async (dirPath) => {
+    const entries = await fs.readdir(dirPath, { withFileTypes: true })
+    return entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .sort()
+  },
   'file.tree.create': async ({ rootPath, options, refresh }, { senderId }) => {
     try {
       return await application
