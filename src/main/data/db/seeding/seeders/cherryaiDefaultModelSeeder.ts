@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 
 import { ENDPOINT_TYPE } from '@cherrystudio/provider-registry'
 import { preferenceTable } from '@data/db/schemas/preference'
@@ -25,6 +25,7 @@ import { hashObject } from '../hashObject'
 
 const logger = loggerService.withContext('CherryAiDefaultModelSeeder')
 
+const CHERRYAI_DEFAULT_MODEL_CONTEXT_WINDOW = 131_072
 const DEFAULT_MODEL_PREFERENCE_SCOPE = 'default' as const
 export const DEFAULT_MODEL_PREFERENCE_KEYS = [
   'chat.default_model_id',
@@ -84,7 +85,7 @@ function createCherryAiDefaultModelRow(): CherryAiDefaultModelRow {
     inputModalities: null,
     outputModalities: null,
     endpointTypes: null,
-    contextWindow: null,
+    contextWindow: CHERRYAI_DEFAULT_MODEL_CONTEXT_WINDOW,
     maxInputTokens: null,
     maxOutputTokens: null,
     supportsStreaming: true,
@@ -111,13 +112,21 @@ export function ensureCherryAiDefaultProviderAndModelTx(tx: TxLike): void {
   }
 
   const [existing] = tx
-    .select({ id: userModelTable.id })
+    .select({ id: userModelTable.id, contextWindow: userModelTable.contextWindow })
     .from(userModelTable)
     .where(eq(userModelTable.id, CHERRYAI_DEFAULT_UNIQUE_MODEL_ID))
     .limit(1)
     .all()
 
-  if (existing) return
+  if (existing) {
+    if (existing.contextWindow === null) {
+      tx.update(userModelTable)
+        .set({ contextWindow: CHERRYAI_DEFAULT_MODEL_CONTEXT_WINDOW })
+        .where(and(eq(userModelTable.id, CHERRYAI_DEFAULT_UNIQUE_MODEL_ID), isNull(userModelTable.contextWindow)))
+        .run()
+    }
+    return
+  }
 
   logger.warn('Self-healed missing CherryAI default model', { modelId: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID })
   insertManyWithOrderKey(tx, userModelTable, [createCherryAiDefaultModelRow()], {

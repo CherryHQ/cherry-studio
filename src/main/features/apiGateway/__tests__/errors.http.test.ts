@@ -875,6 +875,33 @@ it.each([
     status: 400,
     overflow: true
   },
+  {
+    message: "The input (586107 tokens) is longer than the model's context length (262144 tokens).",
+    code: 'context_length_exceeded',
+    status: 400,
+    overflow: true,
+    counts: '586107 tokens > 262144 maximum'
+  },
+  {
+    message: "The input (586,107 tokens) is longer than the model's context length (262,144 tokens).",
+    code: 'context_length_exceeded',
+    status: 400,
+    overflow: true,
+    counts: '586107 tokens > 262144 maximum'
+  },
+  {
+    message: "THE INPUT ( 586107  tokens ) is longer than the MODEL'S CONTEXT LENGTH ( 262144  tokens ).",
+    code: 'context_length_exceeded',
+    status: 400,
+    overflow: true,
+    counts: '586107 tokens > 262144 maximum'
+  },
+  ...[
+    "The input (262144 tokens) is longer than the model's context length (262144 tokens).",
+    "The input (100000 tokens) is longer than the model's context length (262144 tokens).",
+    'The input (586107 tokens) exceeds maximum context length is 262144 tokens.',
+    "request (586107 tokens) exceeds the model's context length (262144 tokens)."
+  ].map((message) => ({ message, code: 'context_length_exceeded', status: 400, overflow: true })),
   // Claude Code reads `N tokens > M` to size the overflow; without it, it reports an uncompactable exchange.
   {
     message:
@@ -963,6 +990,18 @@ it.each([
     status: sample.status,
     message: sample.message
   }
+  const prefix = 'counts' in sample ? `Prompt is too long: ${sample.counts}. ` : 'Prompt is too long: '
+  const expectedMessage = sample.overflow ? `${prefix}${sample.message}` : sample.message
+  const retained = objectGatewayError(upstream, serializeError(upstream), 'anthropic')
+  expect.soft(retained).toMatchObject({
+    status: sample.status,
+    message: expectedMessage,
+    error: {
+      type: 'error',
+      request_id: 'provider-request-id',
+      error: { message: expectedMessage, type: 'invalid_request_error', code: sample.code, param: 'messages' }
+    }
+  })
   for (const mode of ['before-commit', 'after-commit'] as const) {
     active = { test, format: 'anthropic', mode }
     releaseError = undefined
@@ -991,8 +1030,7 @@ it.each([
             .slice(6)
         : content
     const result = JSON.parse(frame)
-    const prefix = 'counts' in sample ? `Prompt is too long: ${sample.counts}. ` : 'Prompt is too long: '
-    expect(result.error.message).toBe(sample.overflow ? `${prefix}${sample.message}` : sample.message)
+    expect.soft(result.error.message, mode).toBe(expectedMessage)
     expect(result.error).toMatchObject({ type: 'invalid_request_error', code: sample.code, param: 'messages' })
     expect(result.request_id).toBe('provider-request-id')
     expect(content).not.toContain('request-secret')

@@ -18,9 +18,13 @@ import {
   type SessionStoreEntry
 } from '@anthropic-ai/claude-agent-sdk'
 import { startTestHttpServer } from '@test-helpers/http/server'
+import { APICallError } from 'ai'
+import { estimateTokenCount } from 'tokenx'
 import { expect, it, vi } from 'vitest'
 
 import { wrapSteerReminder } from '@main/ai/steerReminder'
+import { serializeError } from '@main/ai/utils/serializeError'
+import { objectGatewayError } from '@main/features/apiGateway/errors'
 import { AsyncEventQueue } from '@shared/utils/async/AsyncEventQueue'
 
 import { forkClaudeSession } from '../claudeFork'
@@ -98,7 +102,12 @@ async function bounded<T>(promise: Promise<T>): Promise<T> {
   }
 }
 
-async function nativeProbe(options: Pick<Options, 'agents' | 'tools' | 'allowedTools'> = {}) {
+type ProbeRequest = { model: string; messages: SDKUserMessage['message'][] }
+
+async function nativeProbe(
+  options: Pick<Options, 'agents' | 'tools' | 'allowedTools'> = {},
+  rejectRequest?: (body: ProbeRequest) => APICallError | undefined
+) {
   const directory = await mkdtemp(path.join(tmpdir(), 'cherry-claude-contract-'))
   const cwd = path.join(directory, 'work')
   const config = path.join(directory, 'config')
@@ -107,7 +116,7 @@ async function nativeProbe(options: Pick<Options, 'agents' | 'tools' | 'allowedT
   let input = new AsyncEventQueue<SDKUserMessage>()
   const requests = new AsyncEventQueue<{
     reply: ReturnType<typeof modelReply>
-    body: { messages: SDKUserMessage['message'][] }
+    body: ProbeRequest
   }>()
   const incoming = requests[Symbol.asyncIterator]()
   const responses = new Set<ServerResponse>()
@@ -124,6 +133,16 @@ async function nativeProbe(options: Pick<Options, 'agents' | 'tools' | 'allowedT
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(Buffer.from(chunk))
       const body = JSON.parse(Buffer.concat(chunks).toString())
+      const rejection = rejectRequest?.(body)
+      if (rejection) {
+        const reply = objectGatewayError(rejection, serializeError(rejection), 'anthropic') as Error & {
+          status: number
+          error: unknown
+        }
+        res.writeHead(reply.status, { 'Content-Type': 'application/json', Connection: 'close' })
+        res.end(JSON.stringify(reply.error))
+        return
+      }
       requests.push({ reply: modelReply(res, `msg_contract_${++count}`, body.model), body })
     })().catch((error) => {
       failures.push(error)
@@ -720,6 +739,80 @@ it('compacts through native commands without deleting the retained conversation'
     expect(await probe.event((event) => event.type === 'result' && event.user_message_uuid === nextId)).toMatchObject({
       is_error: false,
       result: 'Post-compaction answer'
+    })
+  } finally {
+    await probe.close()
+  }
+})
+
+it('retries an over-limit manual compact with shorter history and continues the same session', async () => {
+  const limit = 6_500
+  const inputTokens = (body: ProbeRequest) => estimateTokenCount(JSON.stringify(body.messages))
+  const rejected: number[] = []
+  const probe = await nativeProbe({}, (body) => {
+    const tokens = inputTokens(body)
+    if (tokens <= limit) return
+    rejected.push(tokens)
+    const message = `The input (${tokens} tokens) is longer than the model's context length (${limit} tokens).`
+    return new APICallError({
+      message,
+      statusCode: 400,
+      url: 'https://upstream.invalid/v1/messages',
+      requestBodyValues: {},
+      responseBody: JSON.stringify({
+        error: { message, type: 'invalid_request_error', code: 'context_length_exceeded' }
+      })
+    })
+  })
+  try {
+    let sessionId: string | undefined
+    for (let turn = 0; turn < 5; turn++) {
+      const id = probe.send(`Decision ${turn}: ` + 'prior '.repeat(350))
+      const request = await probe.request()
+      expect(JSON.stringify(request.body.messages)).toContain(`Decision ${turn}:`)
+      request.reply.block({ type: 'text', text: `Decision ${turn} retained. ` + 'details '.repeat(350) })
+      request.reply.finish()
+      const result = await probe.event((event) => event.type === 'result' && event.user_message_uuid === id)
+      sessionId ??= result.session_id
+      expect(result).toMatchObject({ type: 'result', session_id: sessionId, is_error: false })
+    }
+    expect(rejected).toEqual([])
+
+    // A long instruction makes the default retry trim too little under the fixed limit.
+    probe.send('/compact Preserve the decisions. ' + 'guidance '.repeat(1_450))
+    const compact = await Promise.race([
+      probe.request(),
+      probe.event((event) => event.type === 'system' && event.subtype === 'status' && event.compact_result === 'failed')
+    ])
+    expect(rejected[0]).toBeGreaterThan(limit)
+    if (!('reply' in compact)) {
+      throw new Error(
+        `Native compact failed at a ${limit}-token limit after requests of ${rejected.join(', ')} tokens: ${JSON.stringify(compact)}`
+      )
+    }
+    const compactTokens = inputTokens(compact.body)
+    expect(compactTokens).toBeLessThanOrEqual(limit)
+    expect(compactTokens).toBeLessThan(rejected[0])
+    compact.reply.block({ type: 'text', text: '<summary>Decisions retained after overflow.</summary>' })
+    compact.reply.finish()
+    expect(await probe.event((event) => event.type === 'system' && event.subtype === 'compact_boundary')).toMatchObject(
+      {
+        session_id: sessionId
+      }
+    )
+
+    const nextId = probe.send('Continue with the decisions')
+    const next = await probe.request()
+    expect(inputTokens(next.body)).toBeLessThanOrEqual(limit)
+    const nextMessages = JSON.stringify(next.body.messages)
+    expect(nextMessages).toContain('Decisions retained after overflow.')
+    expect(nextMessages).toContain('Continue with the decisions')
+    next.reply.block({ type: 'text', text: 'Continuation succeeded' })
+    next.reply.finish()
+    expect(await probe.event((event) => event.type === 'result' && event.user_message_uuid === nextId)).toMatchObject({
+      session_id: sessionId,
+      is_error: false,
+      result: 'Continuation succeeded'
     })
   } finally {
     await probe.close()

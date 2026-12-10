@@ -2338,7 +2338,11 @@ const AgentComposerInner = ({
                   showIcon
                   className="mb-2"
                   message={t(compaction.status === 'unknown' ? 'common.unknown' : 'chat.compaction.failed')}
-                  description={compaction.error}
+                  description={
+                    compaction.status === 'failed' && compaction.error === 'Claude Code compact: native-failed'
+                      ? t('chat.compaction.native_failed_hint')
+                      : compaction.error
+                  }
                 />
               )}
               {hasDurableFollowUp && onEditQueuedFollowup ? (

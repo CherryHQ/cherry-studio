@@ -7,16 +7,21 @@
  *   4. multiple markers on path → deepest wins
  */
 
+import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { MockLanguageModelV3 } from 'ai/test'
 import { estimateTokenCount } from 'tokenx'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as AiCore from '@cherrystudio/ai-core'
+import { CherryAiDefaultModelSeeder } from '@data/db/seeding/seeders/cherryaiDefaultModelSeeder'
 import type * as MessageServiceModule from '@data/services/MessageService'
+import { modelService } from '@data/services/ModelService'
+import type * as ProviderServiceModule from '@data/services/ProviderService'
 import { DEFAULT_CONTEXT_SETTINGS } from '@shared/data/types/contextSettings'
-import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import { createUniqueModelId, type Model, type UniqueModelId } from '@shared/data/types/model'
 
 import { makeProvider } from '../../../__tests__/fixtures'
 import type * as RequestContextSettingsModule from '../../../contextBuild/resolveRequestContextSettings'
@@ -60,9 +65,10 @@ vi.mock('@data/services/AssistantService', () => ({
 // outputs reach the allow-list; foreign/missing cases aren't exercised here.
 // The output reservation resolves the endpoint per model — only the Anthropic
 // endpoint puts max_tokens on the wire, so only it shrinks the input room.
-vi.mock('@main/data/services/ProviderService', () => ({
-  providerService: { getByProviderId: mockGetProviderById }
-}))
+vi.mock('@main/data/services/ProviderService', async (importOriginal) => {
+  const { providerService } = await importOriginal<typeof ProviderServiceModule>()
+  return { providerService: Object.assign(providerService, { getByProviderId: mockGetProviderById }) }
+})
 vi.mock('@main/ai/provider/endpoint', () => ({
   resolveEffectiveEndpoint: mockResolveEffectiveEndpoint
 }))
@@ -261,8 +267,15 @@ async function makeHistory(
   /** Patch the resolved Model rows (e.g. drop or widen `contextWindow`). */
   modelPatch?: Partial<ReturnType<typeof makeModel>>
 ) {
+  return dispatchHistory(
+    anchorId,
+    models.map((id) => ({ ...makeModel(id), ...modelPatch }))
+  )
+}
+
+async function dispatchHistory(anchorId: string, models: Model[]) {
   const { resolveModels } = await import('../modelResolution')
-  vi.mocked(resolveModels).mockReturnValueOnce(models.map((id) => ({ ...makeModel(id), ...modelPatch })))
+  vi.mocked(resolveModels).mockReturnValueOnce(models)
   // Mock createUserMessageWithPlaceholders so prepareDispatch doesn't need a real DB.
   const { messageService } = await import('@main/data/services/MessageService')
   vi.mocked(messageService.createUserMessageWithPlaceholders).mockReturnValueOnce({
@@ -284,6 +297,8 @@ async function makeHistory(
 // ---------------------------------------------------------------------------
 
 describe('PersistentChatContextProvider — durable compaction integration', () => {
+  const dbh = setupTestDatabase()
+
   beforeEach(() => {
     vi.clearAllMocks()
     MockMainCacheServiceUtils.resetMocks()
@@ -663,6 +678,31 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
       'folded.txt',
       'live.txt'
     ])
+  })
+
+  it('folds over-budget Chat history using the seeded CherryAI Qwen window', async () => {
+    new CherryAiDefaultModelSeeder().run(dbh.db)
+    const model = modelService.getByKey('cherryai', 'qwen')
+    const text = 'token '.repeat(30_000)
+    mockGetPathToNode.mockReturnValue([
+      fakeMsg('u1', 'user', text),
+      fakeMsg('a1', 'assistant', text),
+      fakeMsg('u2', 'user', text),
+      fakeMsg('a2', 'assistant', text),
+      fakeMsg('u3', 'user', 'latest')
+    ])
+    compressionOn()
+    mockMainLoggerService.warn.mockClear()
+
+    const { messages } = await dispatchHistory('u3', [model])
+
+    expect.soft(mockSummarizeModelMessages).toHaveBeenCalledOnce()
+    expect.soft(mockSetCompactionSummary).toHaveBeenCalledWith('a2', 'SUMMARY_TEXT')
+    expect.soft(messages.map((message) => message.id)).toEqual(['compaction:a2', 'u3'])
+    expect(mockMainLoggerService.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('no model declares a contextWindow'),
+      expect.anything()
+    )
   })
 
   // `Model.contextWindow` is optional; an `as number` cast made every derived

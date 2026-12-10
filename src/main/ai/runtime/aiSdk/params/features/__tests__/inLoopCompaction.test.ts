@@ -1,8 +1,12 @@
 import type { LanguageModelV3 } from '@ai-sdk/provider'
+import { setupTestDatabase } from '@test-helpers/db'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, type ModelMessage, wrapLanguageModel } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
 import type * as AiCore from '@cherrystudio/ai-core'
+import { CherryAiDefaultModelSeeder } from '@data/db/seeding/seeders/cherryaiDefaultModelSeeder'
+import { modelService } from '@data/services/ModelService'
 import type * as TextTokenizer from '@main/ai/tokens/textTokenizer'
 
 const compactModelMessages = vi.fn()
@@ -658,5 +662,23 @@ describe('computeKeepRecentTurns', () => {
       ]
       expect(computeKeepRecentTurns(messages, 1, 'anthropic')).toBe(1)
     })
+  })
+})
+
+describe('in-loop compaction with the seeded CherryAI model', () => {
+  const dbh = setupTestDatabase()
+
+  it('installs the Chat prepareStep hook for CherryAI Qwen', () => {
+    new CherryAiDefaultModelSeeder().run(dbh.db)
+    const model = modelService.getByKey('cherryai', 'qwen')
+    mockMainLoggerService.warn.mockClear()
+
+    const hooks = inLoopCompactionFeature.contributeHooks!({ ...scope({ chatId: 'topic-1' }), model })
+
+    expect.soft(hooks.prepareStep).toBeTypeOf('function')
+    expect(mockMainLoggerService.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('model declares no contextWindow'),
+      expect.anything()
+    )
   })
 })

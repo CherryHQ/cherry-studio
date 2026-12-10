@@ -841,6 +841,7 @@
   "chat.compaction.compacted_plain": "Context compacted",
   "chat.compaction.compacting": "Compacting context…",
   "chat.compaction.failed": "Context compaction failed",
+  "chat.compaction.native_failed_hint": "Try switching to a model with a larger context window, starting a new session, or shortening earlier conversation history before continuing.",
   "chat.conversation.new": "New Chat",
   "chat.default.name": "Cherry Assistant",
   "chat.default.topic.name": "Default Conversation",

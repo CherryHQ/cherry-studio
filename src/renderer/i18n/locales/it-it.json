@@ -841,6 +841,7 @@
   "chat.compaction.compacted_plain": "Contesto compattato",
   "chat.compaction.compacting": "Compattazione del contesto…",
   "chat.compaction.failed": "Compattazione del contesto non riuscita",
+  "chat.compaction.native_failed_hint": "Prima di continuare, prova a passare a un modello con una finestra di contesto più ampia, ad avviare una nuova sessione o ad accorciare la cronologia della conversazione.",
   "chat.conversation.new": "Nuova chat",
   "chat.default.name": "Assistente Cherry",
   "chat.default.topic.name": "Conversazione predefinita",

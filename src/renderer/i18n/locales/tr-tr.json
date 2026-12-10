@@ -841,6 +841,7 @@
   "chat.compaction.compacted_plain": "Bağlam sıkıştırıldı",
   "chat.compaction.compacting": "Bağlam sıkıştırılıyor…",
   "chat.compaction.failed": "Bağlam sıkıştırma başarısız oldu",
+  "chat.compaction.native_failed_hint": "Devam etmeden önce daha geniş bağlam penceresine sahip bir modele geçmeyi, yeni bir oturum başlatmayı veya önceki konuşma geçmişini kısaltmayı deneyin.",
   "chat.conversation.new": "Yeni Sohbet",
   "chat.default.name": "Cherry Asistanı",
   "chat.default.topic.name": "Varsayılan Konuşma",

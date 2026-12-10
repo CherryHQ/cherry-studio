@@ -841,6 +841,7 @@
   "chat.compaction.compacted_plain": "Συμπιεσμένο πλαίσιο",
   "chat.compaction.compacting": "Συμπίεση περιεχομένου…",
   "chat.compaction.failed": "Η συμπίεση του πλαισίου απέτυχε",
+  "chat.compaction.native_failed_hint": "Πριν συνεχίσετε, δοκιμάστε να επιλέξετε ένα μοντέλο με μεγαλύτερο παράθυρο συμφραζομένων, να ξεκινήσετε μια νέα συνεδρία ή να συντομεύσετε το προηγούμενο ιστορικό της συνομιλίας.",
   "chat.conversation.new": "Νέα Συνομιλία",
   "chat.default.name": "Βοηθός Cherry",
   "chat.default.topic.name": "Προεπιλεγμένη συνομιλία",

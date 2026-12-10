@@ -841,6 +841,7 @@
   "chat.compaction.compacted_plain": "Contexto compactado",
   "chat.compaction.compacting": "A compactar contexto…",
   "chat.compaction.failed": "Falha na compactação do contexto",
+  "chat.compaction.native_failed_hint": "Antes de continuar, experimente mudar para um modelo com uma janela de contexto maior, iniciar uma nova sessão ou encurtar o histórico da conversa.",
   "chat.conversation.new": "Novo Chat",
   "chat.default.name": "Assistente Cherry",
   "chat.default.topic.name": "Tópico Padrão",

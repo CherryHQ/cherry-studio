@@ -276,10 +276,19 @@ const overflowLimit = /(?:maximum context length is|available context size \()\s
 const overflowRequest =
   /(?:resulted in|you requested|request has|contains(?: at least)?|request \()\s*([\d,]+) (?:input )?tokens/i
 
+// The upstream input-length error reports both counts in the same sentence.
+const overflowInputLongerThanContext =
+  /\bthe\s+input\s*\(\s*([\d,]+)\s+tokens\s*\)\s+is\s+longer\s+than\s+the\s+model's\s+context\s+length\s*\(\s*([\d,]+)\s+tokens\s*\)/i
+
 // Claude Code sizes an overflow (and its reactive compaction) only from Anthropic's `N tokens > M` wording.
 function anthropicOverflowMessage(message: string): string {
-  const limit = Number(overflowLimit.exec(message)?.[1].replaceAll(',', ''))
-  const requested = Number(overflowRequest.exec(message)?.[1].replaceAll(',', ''))
+  const [, requestedTokens, limitTokens] = overflowInputLongerThanContext.exec(message) ?? [
+    undefined,
+    overflowRequest.exec(message)?.[1],
+    overflowLimit.exec(message)?.[1]
+  ]
+  const limit = Number(limitTokens?.replaceAll(',', ''))
+  const requested = Number(requestedTokens?.replaceAll(',', ''))
   return requested > limit
     ? `Prompt is too long: ${requested} tokens > ${limit} maximum. ${message}`
     : `Prompt is too long: ${message}`

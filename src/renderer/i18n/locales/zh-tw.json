@@ -841,6 +841,7 @@
   "chat.compaction.compacted_plain": "上下文已壓縮",
   "chat.compaction.compacting": "壓縮上下文中…",
   "chat.compaction.failed": "上下文壓縮失敗",
+  "chat.compaction.native_failed_hint": "可切換至上下文視窗更大的模型、開啟新工作階段，或縮短先前的對話記錄後再繼續。",
   "chat.conversation.new": "新聊天",
   "chat.default.name": "Cherry 助理",
   "chat.default.topic.name": "預設對話",

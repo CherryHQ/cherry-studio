@@ -841,6 +841,7 @@
   "chat.compaction.compacted_plain": "บีบอัดคอนเท็กซ์แล้ว",
   "chat.compaction.compacting": "กำลังบีบอัดคอนเท็กซ์…",
   "chat.compaction.failed": "การบีบอัดบริบทล้มเหลว",
+  "chat.compaction.native_failed_hint": "ก่อนดำเนินการต่อ ลองเปลี่ยนไปใช้โมเดลที่มีหน้าต่างบริบทใหญ่ขึ้น เริ่มเซสชันใหม่ หรือย่อประวัติการสนทนาก่อนหน้า",
   "chat.conversation.new": "แชทใหม่",
   "chat.default.name": "ผู้ช่วย Cherry",
   "chat.default.topic.name": "สนทนาเริ่มต้น",

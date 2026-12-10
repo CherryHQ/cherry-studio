@@ -841,6 +841,7 @@
   "chat.compaction.compacted_plain": "Kontext zkrácen",
   "chat.compaction.compacting": "Zkracování kontextu…",
   "chat.compaction.failed": "Zkrácení kontextu se nezdařilo",
+  "chat.compaction.native_failed_hint": "Než budete pokračovat, zkuste přepnout na model s větším kontextovým oknem, zahájit novou relaci nebo zkrátit předchozí historii konverzace.",
   "chat.conversation.new": "Nový chat",
   "chat.default.name": "Asistent Cherry",
   "chat.default.topic.name": "Výchozí konverzace",

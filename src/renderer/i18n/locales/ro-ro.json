@@ -841,6 +841,7 @@
   "chat.compaction.compacted_plain": "Context compactat",
   "chat.compaction.compacting": "Compactarea contextului…",
   "chat.compaction.failed": "Comprimarea contextului a eșuat",
+  "chat.compaction.native_failed_hint": "Înainte de a continua, încearcă să treci la un model cu o fereastră de context mai mare, să începi o sesiune nouă sau să scurtezi istoricul conversației.",
   "chat.conversation.new": "Chat nou",
   "chat.default.name": "Asistent Cherry",
   "chat.default.topic.name": "Subiect implicit",

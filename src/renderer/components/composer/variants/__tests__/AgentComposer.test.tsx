@@ -3610,6 +3610,68 @@ describe('AgentComposer', () => {
     expect(within(accessory).queryByRole('status')).not.toBeInTheDocument()
   })
 
+  const compactionAlertCases: Array<{
+    status: 'failed' | 'unknown'
+    error: string
+    title: string
+    description: string
+  }> = [
+    {
+      status: 'failed',
+      error: 'Claude Code compact: native-failed',
+      title: 'chat.compaction.failed',
+      description: 'chat.compaction.native_failed_hint'
+    },
+    {
+      status: 'failed',
+      error: 'Context service temporarily overloaded',
+      title: 'chat.compaction.failed',
+      description: 'Context service temporarily overloaded'
+    },
+    {
+      status: 'failed',
+      error: 'Claude Code compact: native-failed (upstream unavailable)',
+      title: 'chat.compaction.failed',
+      description: 'Claude Code compact: native-failed (upstream unavailable)'
+    },
+    {
+      status: 'unknown',
+      error: 'Claude Code compact: missing-compaction-boundary',
+      title: 'common.unknown',
+      description: 'Claude Code compact: missing-compaction-boundary'
+    },
+    {
+      status: 'unknown',
+      error: 'Claude Code compact: native-failed',
+      title: 'common.unknown',
+      description: 'Claude Code compact: native-failed'
+    }
+  ]
+
+  it.each(compactionAlertCases)(
+    'shows the compaction warning for $status with $error',
+    ({ status, error, title, description }) => {
+      MockUseCacheUtils.setSharedCacheValue('agent.session.compaction.session-1', { status, error })
+      render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+
+      const { container } = render(<>{mocks.surfaceProps?.queueContent}</>)
+      const alert = within(container).getByRole('alert')
+      expect(alert).toHaveTextContent(title)
+      expect(alert).toHaveTextContent(description)
+      if (description !== error) {
+        expect(alert).not.toHaveTextContent(error)
+      }
+    }
+  )
+
   it('ignores a workspace path that is not an absolute filesystem path', async () => {
     mocks.sessionWorkspacePath = 'relative/workspace'
 

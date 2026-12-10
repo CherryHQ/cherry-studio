@@ -841,6 +841,7 @@
   "chat.compaction.compacted_plain": "컨텍스트 압축 완료",
   "chat.compaction.compacting": "컨텍스트 압축 중…",
   "chat.compaction.failed": "컨텍스트 압축 실패",
+  "chat.compaction.native_failed_hint": "계속하기 전에 컨텍스트 창이 더 큰 모델로 전환하거나, 새 세션을 시작하거나, 이전 대화 기록을 줄여 보세요.",
   "chat.conversation.new": "새 채팅",
   "chat.default.name": "Cherry 어시스턴트",
   "chat.default.topic.name": "기본 대화",

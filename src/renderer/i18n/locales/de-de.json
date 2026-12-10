@@ -841,6 +841,7 @@
   "chat.compaction.compacted_plain": "Kontext komprimiert",
   "chat.compaction.compacting": "Kontext wird komprimiert…",
   "chat.compaction.failed": "Kontextkomprimierung fehlgeschlagen",
+  "chat.compaction.native_failed_hint": "Versuche, zu einem Modell mit größerem Kontextfenster zu wechseln, eine neue Sitzung zu starten oder den bisherigen Gesprächsverlauf zu kürzen, bevor du fortfährst.",
   "chat.conversation.new": "Neuer Chat",
   "chat.default.name": "Cherry-Assistent",
   "chat.default.topic.name": "Standardthema",

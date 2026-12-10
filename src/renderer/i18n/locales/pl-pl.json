@@ -855,6 +855,7 @@
   "chat.compaction.compacted_plain": "Kontekst zagęszczony",
   "chat.compaction.compacting": "Zagęszczanie kontekstu…",
   "chat.compaction.failed": "Nie udało się zagęścić kontekstu",
+  "chat.compaction.native_failed_hint": "Przed kontynuowaniem spróbuj przełączyć się na model z większym oknem kontekstu, rozpocząć nową sesję lub skrócić dotychczasową historię rozmowy.",
   "chat.conversation.new": "Nowy czat",
   "chat.default.name": "Asystent Cherry",
   "chat.default.topic.name": "Domyślna rozmowa",
