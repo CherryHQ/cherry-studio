@@ -1,0 +1,15 @@
+{
+  "results": [
+    {
+      "url": "https://tinyfish.example/page",
+      "final_url": "https://tinyfish.example/page/",
+      "title": "TinyFish Page",
+      "description": "A page",
+      "language": "en",
+      "text": "# TinyFish Page\n\nPage body.",
+      "format": "markdown",
+      "latency_ms": 120.5
+    }
+  ],
+  "errors": []
+}

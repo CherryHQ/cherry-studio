@@ -6714,6 +6714,7 @@
   "settings.tool.websearch.provider_description.serply": "Serply search API ส่งผลลัพธ์ Google เป็น JSON แบบมีโครงสร้างสำหรับแอป AI",
   "settings.tool.websearch.provider_description.stepfun": "StepFun",
   "settings.tool.websearch.provider_description.tavily": "เสิร์ชเอนจินที่ปรับให้เหมาะกับ LLM",
+  "settings.tool.websearch.provider_description.tinyfish": "API ค้นหาเว็บและดึงหน้าเว็บของ TinyFish สำหรับเอเจนต์ AI ส่งคืนหน้าที่เรนเดอร์ด้วย JavaScript เป็น Markdown ที่สะอาด",
   "settings.tool.websearch.provider_description.yuanbao": "API ค้นหา Tencent Yuanbao ต้องใช้คีย์ API ของบริการ จำนวนผลลัพธ์เป็นขีดจำกัดสูงสุด โดยบริการอาจส่งคืนผลลัพธ์น้อยกว่านี้",
   "settings.tool.websearch.provider_description.zhipu": "Zhipu GLM Web Search สำหรับการดึงข้อมูลเว็บและข้อมูลปัจจุบัน",
   "settings.tool.websearch.providers": "ผู้ให้บริการ",

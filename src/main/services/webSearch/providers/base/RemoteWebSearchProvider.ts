@@ -92,7 +92,7 @@ export class RemoteWebSearchProvider extends BaseWebSearchProvider {
                   ? {}
                   : { useDefaultResultCount: overrides.useDefaultResultCount }),
                 ...(this.provider.id === 'searxng' ? { engines: overrides.engines ?? this.provider.engines } : {}),
-                ...(['bocha', 'querit', 'yuanbao'].includes(this.provider.id)
+                ...(['bocha', 'querit', 'tinyfish', 'yuanbao'].includes(this.provider.id)
                   ? { excludeDomains: config.excludeDomains }
                   : {})
               }
