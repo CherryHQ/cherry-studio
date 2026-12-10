@@ -701,6 +701,28 @@ describe('main web search API providers', () => {
     })
   })
 
+  it('leaves path-scoped TinyFish blocklist rules to local filtering', async () => {
+    fetchMock.mockResolvedValue(createJsonResponse(loadFixtureJson('tinyfish-search-response.json')))
+
+    const provider = createProviderDriver(
+      TinyFishProvider,
+      createProvider({
+        id: 'tinyfish',
+        name: 'TinyFish',
+        apiKeys: ['tinyfish-key'],
+        apiHost: 'https://api.search.tinyfish.ai'
+      })
+    )
+
+    await provider.searchKeywords('latest web research', {
+      ...runtimeConfig,
+      excludeDomains: ['https://example.com/private/*']
+    })
+
+    const request = toRequestSnapshot(fetchMock.mock.lastCall as [string, RequestInit | undefined])
+    expect(request.url).toBe('https://api.search.tinyfish.ai/?query=latest+web+research')
+  })
+
   it('matches the TinyFish fetch request against the fetch host', async () => {
     fetchMock.mockResolvedValue(createJsonResponse(loadFixtureJson('tinyfish-fetch-response.json')))
 

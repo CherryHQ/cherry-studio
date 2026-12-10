@@ -41,17 +41,23 @@ const TinyFishFetchResponseSchema = z.object({
 
 const DomainSchema = z.string().regex(/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/)
 
-// The blocklist holds match patterns such as `*://*.example.com/*`; TinyFish takes plain domains.
-function toDomains(patterns: readonly string[] | undefined): string[] {
-  const domains = (patterns ?? []).map((pattern) =>
-    pattern
-      .trim()
-      .toLowerCase()
-      .replace(/^(?:\*|https?):\/\//, '')
-      .replace(/^\*\./, '')
-      .replace(/\/.*$/, '')
-  )
-  return [...new Set(domains.filter((domain) => DomainSchema.safeParse(domain).success))]
+// TinyFish's exclude_domains takes bare domains (the host maps blocklist rules to them first)
+// and answers 400 when the comma-separated list is longer than 1,000 characters.
+const MAX_EXCLUDE_DOMAINS_LENGTH = 1000
+
+function toExcludeDomainsParam(domains: readonly string[] | undefined): string | undefined {
+  const accepted: string[] = []
+  let length = 0
+  for (const raw of domains ?? []) {
+    const domain = raw.trim().toLowerCase()
+    if (!DomainSchema.safeParse(domain).success || accepted.includes(domain)) continue
+    const next = length + (accepted.length ? 1 : 0) + domain.length
+    // Stop at a whole-domain boundary; the host still filters the full list locally.
+    if (next > MAX_EXCLUDE_DOMAINS_LENGTH) break
+    accepted.push(domain)
+    length = next
+  }
+  return accepted.length ? accepted.join(',') : undefined
 }
 
 function tinyfishHeaders(apiKey: string | undefined): Record<string, string> {
@@ -66,8 +72,8 @@ export const tinyfish: WebSearchProviderModule = {
     if (call.capability === 'searchKeywords') {
       const url = new URL(apiUrl(context.apiHost, '/'))
       url.searchParams.set('query', call.input)
-      const excludeDomains = toDomains(call.config.excludeDomains)
-      if (excludeDomains.length) url.searchParams.set('exclude_domains', excludeDomains.join(','))
+      const excludeDomains = toExcludeDomainsParam(call.config.excludeDomains)
+      if (excludeDomains) url.searchParams.set('exclude_domains', excludeDomains)
       const payload = await requestJson(
         context,
         { url: url.toString(), method: 'GET', headers },

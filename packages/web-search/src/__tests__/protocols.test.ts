@@ -163,7 +163,7 @@ describe('portable provider contracts', () => {
       config: {
         apiHost: 'https://service.example/proxy',
         maxResults: 4,
-        excludeDomains: ['*://*.a.com/*', 'https://b.com/path', 'B.com', '/regex/']
+        excludeDomains: ['a.com', 'B.com', 'b.com', 'https://c.com/path', '/regex/']
       }
     })
     expect(requests[0].url).toBe('https://service.example/proxy/?query=a%26b%2Fc&exclude_domains=a.com%2Cb.com')
@@ -185,6 +185,19 @@ describe('portable provider contracts', () => {
         sourceInput: 'a&b/c'
       }
     ])
+  })
+
+  it('caps the TinyFish exclude_domains list at 1,000 characters on a domain boundary', async () => {
+    const { client, requests } = setup(tinyfish, fixture('tinyfish-search-response.json'))
+    const domains = Array.from({ length: 100 }, (_, i) => `site${String(i).padStart(3, '0')}.example`)
+    await client.execute({
+      ...search('tinyfish'),
+      config: { apiHost: 'https://service.example/proxy', maxResults: 4, excludeDomains: domains }
+    })
+    const sent = new URL(requests[0].url).searchParams.get('exclude_domains')!
+    expect(sent.length).toBeLessThanOrEqual(1000)
+    expect(sent.split(',')).toEqual(domains.slice(0, sent.split(',').length))
+    expect(sent.split(',').length).toBe(62)
   })
 
   it('limits TinyFish search results to maxResults', async () => {
