@@ -17,6 +17,7 @@ import type { SiteMiniApp } from '@shared/data/types/miniApp'
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   openSettingsTab: vi.fn(),
+  openWorkspace: vi.fn(),
   pinnedMiniApps: [] as any[],
   openedMiniApps: [] as any[],
   reorderMiniAppsByStatus: vi.fn(() => Promise.resolve()),
@@ -55,6 +56,10 @@ vi.mock('@data/hooks/usePreference', () => ({
 
 vi.mock('@renderer/components/icons/SvgIcon', () => ({
   OpenClawSidebarIcon: (props: React.ComponentProps<'svg'>) => <svg aria-hidden="true" {...props} />
+}))
+
+vi.mock('@renderer/components/app/sidebarShortcuts', () => ({
+  useSidebarActivationGateway: () => ({ openWorkspace: mocks.openWorkspace })
 }))
 
 vi.mock('@renderer/components/command', () => ({

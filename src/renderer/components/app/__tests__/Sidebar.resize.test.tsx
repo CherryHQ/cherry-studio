@@ -9,6 +9,7 @@ import Sidebar from '../Sidebar'
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useCache')
 
+vi.mock('@renderer/hooks/tab', () => ({ useTabs: () => ({ activeTab: null, updateTab: vi.fn() }) }))
 vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
   useSidebarShortcuts: () => ({ shortcuts: [], remove: vi.fn(), reorder: vi.fn() })
 }))

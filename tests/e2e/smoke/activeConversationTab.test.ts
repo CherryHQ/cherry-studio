@@ -196,20 +196,12 @@ async function revealTopics(page: Page) {
 }
 
 async function openSecondTab(page: Page, testInfo: TestInfo) {
-  let route = 'topic.open-in-new-tab'
-  try {
+  await expect(async () => {
+    await page.keyboard.press('Escape')
     await topicRow(page, BETA).click({ button: 'right', timeout: 5000 })
     await page.getByRole('menuitem', { name: en['common.open_in_new_tab'], exact: true }).click({ timeout: 5000 })
-  } catch (error) {
-    route = 'Launchpad → Chat → Beta'
-    testInfo.annotations.push({ type: 'second-tab-fallback', description: String(error) })
-    await page.keyboard.press('Escape')
-    await strip(page).locator('[data-launchpad-button]').click()
-    await expect(page.getByRole('heading', { name: en['launchpad.apps'], exact: true })).toBeVisible()
-    await page.getByRole('button', { name: en['title.chat'], exact: true }).and(page.locator('button')).last().click()
-    await revealTopics(page)
-    await topicRow(page, BETA).click()
-  }
+  }).toPass({ timeout: 15_000 })
+  const route = 'topic.open-in-new-tab'
   testInfo.annotations.push({ type: 'second-tab-route', description: route })
   await testInfo.attach('second-tab-route', { body: route, contentType: 'text/plain' })
 }

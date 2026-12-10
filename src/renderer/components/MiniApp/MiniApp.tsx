@@ -30,6 +30,7 @@ interface Props {
   onHide: (appId: string) => Promise<unknown>
   onRemoveCustom: (appId: string) => Promise<unknown>
   onToggleSidebarFavorite: (appId: string) => void
+  extraMenuItems?: readonly CommandContextMenuExtraItem[]
   isPinned: boolean
   isSidebarFavorite: boolean
   isOpened: boolean
@@ -52,6 +53,7 @@ const MiniApp: FC<Props> = ({
   onHide,
   onRemoveCustom,
   onToggleSidebarFavorite,
+  extraMenuItems,
   isPinned,
   isSidebarFavorite,
   isOpened,
@@ -192,6 +194,7 @@ const MiniApp: FC<Props> = ({
   )
 
   const contextMenuItems: CommandContextMenuExtraItem[] = [
+    ...(extraMenuItems ?? []),
     { type: 'item', id: 'mini-app.toggle-pin', label: togglePinLabel, onSelect: handleTogglePin },
     {
       type: 'item',
@@ -411,6 +414,7 @@ const arePropsEqual = (previous: Props, next: Props) =>
   previous.onHide === next.onHide &&
   previous.onRemoveCustom === next.onRemoveCustom &&
   previous.onToggleSidebarFavorite === next.onToggleSidebarFavorite &&
+  previous.extraMenuItems === next.extraMenuItems &&
   previous.isPinned === next.isPinned &&
   previous.isSidebarFavorite === next.isSidebarFavorite &&
   previous.isOpened === next.isOpened &&

@@ -1,3 +1,5 @@
+import { isMac, isWin } from '@renderer/utils/platform'
+
 import type { SidebarLayout } from './types'
 
 export const SIDEBAR_ICON_WIDTH = 50
@@ -5,6 +7,10 @@ export const SIDEBAR_MAX_WIDTH = 280
 
 export const SIDEBAR_HIDDEN_THRESHOLD = 20
 export const SIDEBAR_FULL_THRESHOLD = 120
+
+export function isSidebarAccountInFooter(): boolean {
+  return isMac || isWin
+}
 
 export function getSidebarLayout(width: number): SidebarLayout {
   if (width < SIDEBAR_HIDDEN_THRESHOLD) return 'hidden'

@@ -227,7 +227,7 @@ describe('sidebar conversation navigation', () => {
       await act(async () =>
         provider.activate(target, {
           ...result.current,
-          openWorkspace: (destination) => result.current.openWorkspace(destination, { inNewTab: true })
+          openWorkspace: (destination) => result.current.openWorkspace(destination, 'new-tab')
         })
       )
       expect(state.tabs).toHaveLength(3)
@@ -237,6 +237,38 @@ describe('sidebar conversation navigation', () => {
       MockDataApiUtils.resetMocks()
     }
   )
+
+  it('opens the resolved shortcut in a fresh window without changing its source tab', async () => {
+    const initial: Tab = { id: 'current', type: 'route', url: '/app/files', title: 'Files' }
+    const { context: tabs, state } = statefulTabContext([initial])
+    const wrapper = ({ children }: PropsWithChildren) => createElement(TabsContext, { value: tabs }, children)
+    const { result } = renderHook(() => useSidebarShortcutActivation(), { wrapper })
+    const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === 'core.knowledge-base')!
+    const request = vi.spyOn(window.api.ipcApi, 'request').mockResolvedValue({ ok: true, data: undefined })
+    try {
+      await act(async () =>
+        result.current(
+          provider,
+          createSidebarShortcutTarget('core.knowledge-base', 'base-1'),
+          { label: 'Handbook', renderIcon: () => null },
+          'new-window'
+        )
+      )
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        'tab.detach',
+        expect.objectContaining({
+          id: expect.not.stringMatching(/^current$/),
+          type: 'route',
+          url: '/app/knowledge?baseId=base-1',
+          title: 'Handbook'
+        })
+      )
+      expect(state.tabs).toEqual([initial])
+      expect(state.activeTabId).toBe('current')
+    } finally {
+      request.mockRestore()
+    }
+  })
 
   it('repurposes the active tab for an app shortcut instead of focusing another tab of that app', async () => {
     const { context, state } = statefulTabContext([

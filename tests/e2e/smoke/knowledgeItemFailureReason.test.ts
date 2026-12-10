@@ -78,7 +78,9 @@ test('a failed knowledge item shows its failure reason in the row without hoveri
     // Persist the skip so the shell stays reachable if the renderer remounts.
     await page.evaluate(() => window.api.preference.set('app.onboarding.provider_setup.status', 'skipped'))
     const knowledgeNavButton = page.getByRole('button', { name: 'Knowledge Base', exact: true }).first()
-    const launchpadButton = page.getByRole('button', { name: 'Launchpad', exact: true }).first()
+    const launchpadButton = page
+      .locator('[data-ui~="app.sidebar"]')
+      .getByRole('button', { name: 'Launchpad', exact: true })
     await expect(knowledgeNavButton.or(launchpadButton).first()).toBeVisible({ timeout: 120_000 })
     if (await knowledgeNavButton.isVisible().catch(() => false)) {
       await knowledgeNavButton.click({ noWaitAfter: true })

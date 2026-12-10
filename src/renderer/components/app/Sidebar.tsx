@@ -1,5 +1,5 @@
 import { arrayMove } from '@dnd-kit/helpers'
-import { CircleOff, LoaderCircle, Settings, WifiOff } from 'lucide-react'
+import { CircleOff, LayoutGrid, LoaderCircle, WifiOff } from 'lucide-react'
 import type { ReactElement, Ref } from 'react'
 import {
   lazy,
@@ -20,19 +20,20 @@ import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, Tooltip
 import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { useTabs } from '@renderer/hooks/tab'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
-import { isMac } from '@renderer/utils/platform'
 
 import { HelpMenu } from '../layout/HelpMenu'
+import { LAUNCHPAD_URL, openLaunchpadInTab } from '../layout/launchpadTab'
 import { AppUpdateButton } from '../layout/ShellTabBarActions'
 import { useNotificationCenter } from '../NotificationCenter'
 import {
   getSidebarDisplayWidth,
   getSidebarLayout,
+  isSidebarAccountInFooter,
   normalizeSidebarWidth,
   type ResolvedSidebarEntry,
   type SidebarIconPresentation,
@@ -42,6 +43,7 @@ import {
 } from '../Sidebar'
 import { UserAccountPanel } from '../UserAccountPanel'
 import {
+  type SidebarOpenMode,
   useResolvedSidebarShortcuts,
   useSidebarNavigationSnapshot,
   useSidebarShortcutActivation,
@@ -72,9 +74,10 @@ export default function Sidebar({
   isFullscreen?: boolean
 }) {
   const { t } = useTranslation()
+  const { activeTab, updateTab } = useTabs()
   const notificationCenter = useNotificationCenter()
   const unreadDescriptionId = useId()
-  const showUserInFooter = isMac && !isFullscreen
+  const showUserInFooter = isSidebarAccountInFooter()
   const [userName] = usePreference('app.user.name')
   const { shortcuts, remove, reorder } = useSidebarShortcuts()
   const registry = useSidebarShortcutRegistry()
@@ -227,14 +230,15 @@ export default function Sidebar({
                 />
               )
             }
-        const activate = (inNewTab = false) => {
+        const activate = (mode: SidebarOpenMode = 'current') => {
           if (!isResolved || !provider) return
-          void activateShortcut(provider, shortcut.target, resolution.resource, inNewTab).catch(() =>
+          void activateShortcut(provider, shortcut.target, resolution.resource, mode).catch(() =>
             toast.error(t('common.error'))
           )
+          setHoverVisible(false)
         }
         const activateInNewTab =
-          isResolved && provider && resolution.resource.supportsNewTab ? () => activate(true) : undefined
+          isResolved && provider && resolution.resource.supportsNewTab ? () => activate('new-tab') : undefined
 
         return {
           key: shortcut.id,
@@ -259,6 +263,12 @@ export default function Sidebar({
                     id: `sidebar.open-in-new-tab.${shortcut.id}`,
                     label: t('common.open_in_new_tab'),
                     onSelect: activateInNewTab
+                  },
+                  {
+                    type: 'item' as const,
+                    id: `sidebar.open-in-new-window.${shortcut.id}`,
+                    label: t('tab.open_in_new_window'),
+                    onSelect: () => activate('new-window')
                   }
                 ]
               : []),
@@ -297,35 +307,43 @@ export default function Sidebar({
     setFeedbackOpen(true)
   }, [])
 
+  const launchpadLabel = t('title.launchpad')
+  const isLaunchpadActive = activeTab?.url === LAUNCHPAD_URL
+  const openLaunchpad = () => {
+    openLaunchpadInTab(activeTab, launchpadLabel, updateTab)
+    setHoverVisible(false)
+  }
+
   const sidebarProps = {
     isFullscreen,
     entries,
-    emptyHint: t('sidebar.empty_hint', { launchpad: t('title.launchpad') }),
+    emptyHint: t('sidebar.empty_hint', { launchpad: launchpadLabel }),
     user: sidebarUser,
-    actions: !showUserInFooter
-      ? (footerLayout: SidebarVisibleLayout) => (
-          <Tooltip
-            content={t('settings.title')}
-            placement="right"
-            delay={400}
-            fullWidthTrigger={footerLayout === 'full'}>
+    listAction: (listLayout: SidebarVisibleLayout) => {
+      const iconOnly = listLayout === 'icon'
+      return (
+        <div className={iconOnly ? 'mt-1 flex justify-center px-1.5' : 'mt-0.5 px-2'}>
+          <Tooltip content={launchpadLabel} placement="right" delay={400} fullWidthTrigger={!iconOnly}>
             <Button
               type="button"
               variant="ghost"
-              size={footerLayout === 'icon' ? 'icon' : 'default'}
-              aria-label={t('settings.title')}
-              onClick={() => openSettingsTab()}
+              size={iconOnly ? 'icon' : 'default'}
+              aria-label={launchpadLabel}
+              aria-current={isLaunchpadActive ? 'page' : undefined}
+              data-active={isLaunchpadActive || undefined}
+              onClick={openLaunchpad}
               className={
-                footerLayout === 'icon'
-                  ? 'shell-navigation-item size-9 rounded-full'
-                  : 'shell-navigation-item flex w-full items-center justify-start gap-2.5 rounded-full px-2.5 py-1.75 text-[13px]'
+                iconOnly
+                  ? 'shell-navigation-item size-9 rounded-full transition-none [-webkit-app-region:no-drag]'
+                  : 'shell-navigation-item flex w-full justify-start gap-2.5 rounded-full px-2.5 py-1.75 text-[13px] transition-none [-webkit-app-region:no-drag]'
               }>
-              <Settings className="size-4.5" strokeWidth={1.6} />
-              {footerLayout === 'full' && <span>{t('settings.title')}</span>}
+              <LayoutGrid className="size-4.5" strokeWidth={1.6} />
+              {!iconOnly && <span>{launchpadLabel}</span>}
             </Button>
           </Tooltip>
-        )
-      : undefined,
+        </div>
+      )
+    },
     userAction: layout === 'full' ? <AppUpdateButton placement="top" /> : undefined,
     renderUserTrigger: renderSidebarUserTrigger,
     onEntriesReorder: handleReorder
@@ -343,18 +361,19 @@ export default function Sidebar({
         />
         {layout !== 'hidden' && renderUserMenu()}
       </DropdownMenu>
-      {hoverVisible && layout === 'hidden' && (
-        <DropdownMenu modal={false} open={userMenuOpen} onOpenChange={handleUserMenuOpenChange}>
+      {layout === 'hidden' && (
+        <DropdownMenu modal={false} open={hoverVisible && userMenuOpen} onOpenChange={handleUserMenuOpenChange}>
           <UISidebar
             width={activeSidebarWidth}
             setWidth={setSidebarWidth}
             isFloating
+            floatingOpen={hoverVisible}
             onDismiss={() => {
               if (!userMenuOpen) setHoverVisible(false)
             }}
             {...sidebarProps}
           />
-          {renderUserMenu()}
+          {hoverVisible && renderUserMenu()}
         </DropdownMenu>
       )}
       {feedbackDialogMounted ? (

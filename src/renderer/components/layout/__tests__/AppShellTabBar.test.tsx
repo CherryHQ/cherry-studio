@@ -233,7 +233,6 @@ describe('AppShellTabBar', () => {
           reorderTabs={vi.fn()}
           pinTab={vi.fn()}
           unpinTab={vi.fn()}
-          openTab={vi.fn()}
           closeTabs={vi.fn()}
           {...props}
           closeTab={closeTab}
@@ -303,22 +302,15 @@ describe('AppShellTabBar', () => {
     expect(screen.getByTestId('app-shell-tab-strip').querySelector('[data-tab-id="home"]')).toBeVisible()
   })
 
-  it('names an icon-only pinned tab after its title, not its emoji', () => {
-    const emojiTab = createTab('emoji', { icon: 'emoji:🎉', isPinned: true, title: 'Emoji' })
-
-    renderTabBar({ tabs: [emojiTab], activeTabId: emojiTab.id })
-
-    expect(screen.getByRole('button', { name: 'Emoji' })).toHaveAttribute('title', 'Emoji')
-  })
-
-  it('appends a fresh launchpad from the plus button while a middle tab is active', async () => {
-    const user = userEvent.setup()
-    MockUseCacheUtils.setPersistCacheValue('ui.tab.normal_tabs', [createTab('home'), createTab('a'), createTab('b')])
-    MockUseCacheUtils.setPersistCacheValue('ui.tab.active_tab_id', 'a')
+  it('appends a new Launchpad tab on each click when the sidebar is hidden', async () => {
+    const tabs = [createTab('home'), createTab('files')]
+    MockUseCacheUtils.setPersistCacheValue('ui.tab.normal_tabs', tabs)
+    MockUseCacheUtils.setPersistCacheValue('ui.tab.active_tab_id', 'home')
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 50)
     function TabBar() {
       return <AppShellTabBar {...useTabsContext()} />
     }
-    const { result } = renderHook(useTabsContext, {
+    const { result, rerender } = renderHook(useTabsContext, {
       wrapper: ({ children }) => (
         <TabsProvider>
           {children}
@@ -326,16 +318,39 @@ describe('AppShellTabBar', () => {
         </TabsProvider>
       )
     })
+    const strip = within(screen.getByTestId('app-shell-tab-strip'))
+    expect(strip.queryByRole('button', { name: 'Launchpad' })).not.toBeInTheDocument()
 
-    for (const count of [4, 5]) {
-      act(() => result.current.setActiveTab('a'))
-      await user.click(screen.getByTestId('app-shell-tab-strip').querySelector('[data-launchpad-button]')!)
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
+    rerender()
 
-      expect(result.current.tabs).toHaveLength(count)
-      expect(result.current.tabs.slice(0, 3).map((tab) => tab.id)).toEqual(['home', 'a', 'b'])
-      expect(result.current.tabs.at(-1)?.url).toBe('/app/launchpad')
-      expect(result.current.activeTabId).toBe(result.current.tabs.at(-1)?.id)
-    }
+    const launchpad = strip.getByRole('button', { name: 'Launchpad' })
+    const user = userEvent.setup()
+    await user.click(launchpad)
+    expect(launchpad).not.toHaveAttribute('aria-current')
+    const firstLaunchpadId = result.current.activeTabId
+    expect(firstLaunchpadId).not.toBe('home')
+    expect(result.current.activeTab?.url).toBe('/app/launchpad')
+    expect(result.current.tabs.map((tab) => tab.id)).toEqual(['home', 'files', firstLaunchpadId])
+
+    await user.click(launchpad)
+    const secondLaunchpadId = result.current.activeTabId
+    expect(secondLaunchpadId).not.toBe(firstLaunchpadId)
+    expect(result.current.activeTab?.url).toBe('/app/launchpad')
+    expect(result.current.tabs.map((tab) => tab.id)).toEqual(['home', 'files', firstLaunchpadId, secondLaunchpadId])
+
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 170)
+    rerender()
+
+    expect(launchpad).not.toBeInTheDocument()
+  })
+
+  it('names an icon-only pinned tab after its title, not its emoji', () => {
+    const emojiTab = createTab('emoji', { icon: 'emoji:🎉', isPinned: true, title: 'Emoji' })
+
+    renderTabBar({ tabs: [emojiTab], activeTabId: emojiTab.id })
+
+    expect(screen.getByRole('button', { name: 'Emoji' })).toHaveAttribute('title', 'Emoji')
   })
 
   // Protect the persistent selected-tab indicator across selection and pointer closing.
@@ -926,8 +941,7 @@ describe('AppShellTabBar', () => {
         closeTabs: vi.fn(),
         reorderTabs: vi.fn(),
         pinTab: vi.fn(),
-        unpinTab: vi.fn(),
-        openTab: vi.fn()
+        unpinTab: vi.fn()
       }
 
       const { rerender } = render(<AppShellTabBar {...baseProps} closeTab={staleCloseTab} />)
@@ -970,7 +984,6 @@ describe('AppShellTabBar', () => {
           reorderTabs={vi.fn()}
           pinTab={vi.fn()}
           unpinTab={vi.fn()}
-          openTab={vi.fn()}
         />
       )
 

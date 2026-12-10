@@ -195,7 +195,7 @@ describe('core sidebar shortcut providers', () => {
       'code.cli_tools.claude_code',
       'code.cli_tools.openai_codex'
     ])
-    expect([...result.values()].every((item) => item.supportsNewTab === false)).toBe(true)
+    expect([...result.values()].every((item) => item.supportsNewTab === true)).toBe(true)
     expect(mocks.dataGet).not.toHaveBeenCalled()
   })
 

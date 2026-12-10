@@ -4,16 +4,19 @@ import { isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { useTranslation } from 'react-i18next'
 
 import { Button, Kbd, Tooltip } from '@cherrystudio/ui'
+import { usePersistCache } from '@data/hooks/useCache'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
-import type { OpenTabOptions, Tab } from '@renderer/hooks/tab'
+import type { Tab, TabsContextValue } from '@renderer/hooks/tab'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { MINI_APP_ROUTE_PREFIX } from '@renderer/utils/miniAppKeepAlive'
 import { isMac, isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
+import { getSidebarLayout } from '../Sidebar'
 import { WindowControls } from '../WindowControls'
+import { openLaunchpadInNewTab } from './launchpadTab'
 import { ShellTabBarActions } from './ShellTabBarActions'
 import { TabIcon } from './TabIcon'
 import { useTabDrag } from './useTabDrag'
@@ -31,12 +34,11 @@ type AppShellTabBarProps = {
   setActiveTab: (id: string) => void
   closeTab: (id: string) => void
   closeTabs: (ids: readonly string[], activateId?: string) => void
-  addTab?: (tab: Tab) => void
+  openTab?: TabsContextValue['openTab']
   reorderTabs: (type: 'pinned' | 'normal', oldIndex: number, newIndex: number) => void
   pinTab: (id: string) => void
   unpinTab: (id: string) => void
   detachTab?: (id: string) => void
-  openTab: (url: string, options?: OpenTabOptions) => string
 }
 
 // ─── Drag item props (grouped to reduce sub-component prop count) ─────────────
@@ -50,6 +52,34 @@ interface DragItemProps {
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
+
+function TabBarLaunchpadButton({
+  openTab,
+  ref
+}: {
+  openTab: TabsContextValue['openTab']
+  ref: React.Ref<HTMLButtonElement>
+}) {
+  const { t } = useTranslation()
+  const [sidebarWidth] = usePersistCache('ui.sidebar.width')
+  if (getSidebarLayout(sidebarWidth) !== 'hidden') return null
+
+  const label = t('title.launchpad')
+  return (
+    <Tooltip content={label} placement="bottom" delay={800}>
+      <Button
+        ref={ref}
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={label}
+        onClick={() => openLaunchpadInNewTab(label, openTab)}
+        className="shell-navigation-item sticky right-0 ml-0.5 size-7 shrink-0 rounded-[10px] [-webkit-app-region:no-drag]">
+        <Plus className="size-3.5" />
+      </Button>
+    </Tooltip>
+  )
+}
 
 /**
  * Tab divider. Chrome's own separator measures 2×16px at 8% white on its dark
@@ -328,7 +358,7 @@ const NormalTabButton = ({
         opacity: drag.isGhost ? 0.3 : isClosing ? 0 : 1
       }}
       className={cn(
-        'shell-navigation-item nodrag group relative flex h-[30px] max-w-[160px] min-w-[56px] items-center gap-1.5 rounded-[10px] px-2 [-webkit-app-region:no-drag]',
+        'shell-navigation-item nodrag group relative flex h-(--shell-tab-height) max-w-[160px] min-w-[56px] items-center gap-1.5 rounded-[10px] px-2 [-webkit-app-region:no-drag]',
         drag.isDragging ? 'cursor-grabbing' : 'cursor-default',
         isClosing && 'min-w-0 overflow-hidden px-0'
       )}>
@@ -590,11 +620,11 @@ export const AppShellTabBar = ({
   setActiveTab,
   closeTab,
   closeTabs,
+  openTab,
   reorderTabs,
   pinTab,
   unpinTab,
-  detachTab,
-  openTab
+  detachTab
 }: AppShellTabBarProps) => {
   const { t } = useTranslation()
   const isMacTransparentWindow = useMacTransparentWindow()
@@ -816,12 +846,6 @@ export const AppShellTabBar = ({
   // predict the visual order, drop every divider until the drag settles.
   const isReordering = normalTabs.some((tab) => isDragging(tab.id))
 
-  // ─── Action handlers ────────────────────────────────────────────────────────
-
-  const handleOpenLaunchpad = () => {
-    openTab('/app/launchpad', { title: t('title.launchpad'), forceNew: true, position: 'end' })
-  }
-
   // ─── Close-in-place freeze/thaw ─────────────────────────────────────────────
 
   /**
@@ -839,7 +863,7 @@ export const AppShellTabBar = ({
     // tab sits behind the strip's left edge) — fall back to the instant unfreeze.
     if (strip.scrollLeft > 0) return null
     const gap = 4 // strip gap-1
-    const launchpad = strip.querySelector<HTMLElement>('[data-launchpad-button]')
+    const launchpad = rightInsetRef.current
     const rightLimit =
       strip.getBoundingClientRect().right -
       4 /* pr-1 */ -
@@ -898,9 +922,7 @@ export const AppShellTabBar = ({
   }
   handleStripMouseLeaveRef.current = handleStripMouseLeave
 
-  // Opening tabs while frozen (keyboard, launchpad `+` — the cursor never leaves
-  // the strip) would render the newcomers at the stale frozen width; a growing
-  // tab set unfreezes immediately instead, like Chrome's relayout-on-open.
+  // A growing tab set unfreezes immediately so new tabs use the current strip width.
   const prevNormalCountRef = useRef(normalTabs.length)
   useEffect(() => {
     if (normalTabs.length > prevNormalCountRef.current && frozenTabWidth != null) {
@@ -931,7 +953,7 @@ export const AppShellTabBar = ({
               : undefined
         }}
         className={cn(
-          'shell-navigation relative flex h-11 w-full shrink-0 items-center gap-2 select-none [-webkit-app-region:drag]',
+          'shell-navigation relative flex h-(--shell-tab-bar-height) w-full shrink-0 items-center gap-2 select-none [-webkit-app-region:drag]',
           isMacTransparentWindow ? 'bg-transparent' : 'bg-sidebar',
           'pl-0'
         )}>
@@ -1162,24 +1184,7 @@ export const AppShellTabBar = ({
               </TabRightClickMenu>
             )
           })}
-
-          {/* Launchpad button — sticky so it hugs the last tab but never scrolls away */}
-          {!isFocusedTab && (
-            <Tooltip placement="bottom" content={t('title.launchpad')} delay={800}>
-              <button
-                ref={rightInsetRef}
-                type="button"
-                data-launchpad-button
-                aria-label={t('title.launchpad')}
-                onClick={handleOpenLaunchpad}
-                className={cn(
-                  'sticky right-0 ml-0.5 flex h-7 w-7 shrink-0 appearance-none items-center justify-center rounded-[10px] border-0 bg-transparent p-0 text-muted-foreground shadow-none transition-colors [-webkit-app-region:no-drag] hover:text-sidebar-foreground',
-                  isMacTransparentWindow ? 'hover:bg-white/50 dark:hover:bg-white/8' : 'hover:bg-sidebar-accent'
-                )}>
-                <Plus size={14} />
-              </button>
-            </Tooltip>
-          )}
+          {!isFocusedTab && openTab && <TabBarLaunchpadButton openTab={openTab} ref={rightInsetRef} />}
         </div>
 
         {isFocusedTab ? (

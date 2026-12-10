@@ -3,7 +3,7 @@ icon: grid
 ---
 # Launchpad
 
-The Launchpad provides centralized access to Cherry Studio's core features. Click the **+** button on the right side of the top tab bar to open a new Launchpad tab. Closing the last tab automatically returns you to the Launchpad.
+The Launchpad provides centralized access to Cherry Studio's core features. Click the four-square icon after the last shortcut in the global sidebar to open Launchpad in the current tab. Closing the last tab automatically returns you to the Launchpad.
 
 ![The 12 built-in app entries in the Launchpad](../../../../assets/b4539807b479a62f865de58f.webp)
 

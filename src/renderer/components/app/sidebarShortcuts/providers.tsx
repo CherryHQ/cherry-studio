@@ -123,7 +123,7 @@ const appProvider: SidebarShortcutProvider = {
         renderIcon: ({ glyphSize, active }) => (
           <SidebarIcon icon={id} active={active} size={glyphSize} strokeWidth={1.6} />
         ),
-        supportsNewTab: id !== 'code_tools'
+        supportsNewTab: true
       })
     }
     return result
@@ -411,7 +411,7 @@ const codeCliProvider: SidebarShortcutProvider = {
       (tool) => ({
         label: i18n.t(tool.label),
         renderIcon: renderLocalAgentShortcutIcon({ cliId: tool.value }),
-        supportsNewTab: false
+        supportsNewTab: true
       })
     )
   },
@@ -443,7 +443,7 @@ const localAgentProvider: SidebarShortcutProvider = {
       (preset) => ({
         label: preset.name,
         renderIcon: renderLocalAgentShortcutIcon({ presetId: preset.id }),
-        supportsNewTab: false
+        supportsNewTab: true
       })
     )
     const customTargets = targets.filter((target) => !presets.has(createSidebarShortcutId(target)))
@@ -455,7 +455,7 @@ const localAgentProvider: SidebarShortcutProvider = {
       (agent) => ({
         label: agent.name,
         renderIcon: renderLocalAgentShortcutIcon({ presetId: agent.localRuntime?.presetId }),
-        supportsNewTab: false
+        supportsNewTab: true
       })
     )
     return new Map([...presets, ...custom])

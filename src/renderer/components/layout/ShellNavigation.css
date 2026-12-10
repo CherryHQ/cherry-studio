@@ -1,5 +1,10 @@
 @layer app {
   .shell-navigation {
+    --shell-tab-bar-height: 2.75rem;
+    --shell-tab-height: 30px;
+    --shell-tab-top: calc(
+      (max(var(--shell-tab-bar-height), env(titlebar-area-height, 0px)) - var(--shell-tab-height)) / 2
+    );
     --app-nav-foreground: color-mix(in oklab, var(--muted-foreground) 88%, var(--sidebar-foreground));
     --app-nav-hover-surface: color-mix(in srgb, var(--sidebar-foreground) 4%, transparent);
     --app-nav-active-surface: color-mix(in srgb, var(--sidebar-foreground) 12%, transparent);
