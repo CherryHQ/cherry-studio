@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildPieChart, wrapLegendLines } from '../charts/build-pie-chart'
+import { buildPieChart, LEGEND_FONT, LEGEND_FONT_FAMILY, wrapLegendLines } from '../charts/build-pie-chart'
 import type { ChartTheme } from '../use-chart-theme'
 
 const theme: ChartTheme = {
@@ -153,5 +153,13 @@ describe('buildPieChart legend overlap guard (#27054)', () => {
     const option = buildPieChart({ data: [{ name: 'W'.repeat(190), value: 1 }] }, false, theme)
     const legend = option.legend as { tooltip?: { show?: boolean } }
     expect(legend.tooltip?.show).toBe(true)
+  })
+
+  it('resolves the legend font the way ECharts global default does off Windows', () => {
+    // echarts/lib/model/globalDefault.js: 'Microsoft YaHei' when
+    // navigator.platform matches /^Win/, 'sans-serif' otherwise. Tests run
+    // off Windows, so the measurement font is the sans-serif shorthand.
+    expect(LEGEND_FONT_FAMILY).toBe('sans-serif')
+    expect(LEGEND_FONT).toBe('12px sans-serif')
   })
 })

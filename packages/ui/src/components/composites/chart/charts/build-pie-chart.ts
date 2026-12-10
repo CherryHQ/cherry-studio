@@ -17,13 +17,15 @@ registerEchartsModules([EchartsPieChart, LegendComponent, TimelineComponent, Too
 // width: a name that wraps onto the two lines stays intact, and only one
 // that needs a third is cut with an explicit ellipsis (the ECharts legend
 // ignores lineOverflow). The legend tooltip carries the full name on hover.
-// The legend sets no textStyle font, so ECharts wraps and renders its text
-// with zrender's DEFAULT_FONT: 12px sans-serif (the canvas resolves
-// 'sans-serif' to the platform family, Arial/Microsoft YaHei on Windows).
-// The cap below measures with that exact resolved font, so the simulation
-// and the renderer share one set of metrics on every platform.
+// The legend sets no textStyle fontFamily, so its text inherits ECharts'
+// global default textStyle (echarts/lib/model/globalDefault.js): 'Microsoft
+// YaHei' when navigator.platform matches /^Win/, 'sans-serif' elsewhere, at
+// 12px. The cap below measures with that exact resolved font, so the
+// simulation and the renderer share one set of metrics on every platform.
 const LEGEND_FONT_SIZE = 12
-const LEGEND_FONT = `${LEGEND_FONT_SIZE}px sans-serif`
+export const LEGEND_FONT_FAMILY =
+  typeof navigator !== 'undefined' && /^Win/.test(navigator.platform || '') ? 'Microsoft YaHei' : 'sans-serif'
+export const LEGEND_FONT = `${LEGEND_FONT_SIZE}px ${LEGEND_FONT_FAMILY}`
 const LEGEND_LINE_WIDTH = 240
 const LEGEND_MAX_LINES = 2
 

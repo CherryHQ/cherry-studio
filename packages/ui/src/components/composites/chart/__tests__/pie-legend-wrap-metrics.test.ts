@@ -5,17 +5,17 @@ import { parsePlainText } from 'zrender/lib/graphic/helper/parseText.js'
 
 import { formatLegendName, wrapLegendLines } from '../charts/build-pie-chart'
 
-// The legend sets no textStyle font, so ECharts wraps and renders its text
-// with zrender's DEFAULT_FONT '12px sans-serif'; the canvas resolves
-// 'sans-serif' to the platform family (Arial/Microsoft YaHei on Windows).
-// The formatter measures through zrender's own measureCharWidth with that
-// same resolved font and the same per-font cache ECharts' wrapText uses, so
-// the simulation and the renderer share one entry point and one set of
-// metrics on every OS. This pins the contract under wider Windows-style
-// metric tables: with measureText stubbed to YaHei-like or extra-wide widths, the
-// wrap simulation must still match zrender's real wrapText line-for-line and
-// the formatter must still cap every name at two lines. Each metric gets its
-// own font string because zrender caches char widths per font.
+// The legend inherits ECharts' global default textStyle (echarts
+// globalDefault.js): 'Microsoft YaHei' on Windows, 'sans-serif' elsewhere,
+// at 12px. The formatter measures through zrender's own measureCharWidth
+// with the same resolved font and the same per-font cache ECharts' wrapText
+// uses, so the simulation and the renderer share one entry point and one set
+// of metrics on every OS. This pins the contract under wider Windows-style
+// metric tables: with measureText stubbed to YaHei-like or extra-wide
+// widths, the wrap simulation must still match zrender's real wrapText
+// line-for-line and the formatter must still cap every name at two lines.
+// Each metric gets its own font string because zrender caches char widths
+// per font; the first uses the exact font string the Windows legend gets.
 const LATIN_WIDE: Record<string, number> = {
   W: 11.9,
   M: 11.2,
@@ -52,7 +52,7 @@ const cases: Array<[string, string]> = [
 const LEGEND_MAX_LINES = 2
 
 describe.each([
-  ['12px windows-yahei-metrics', yaheiWidth],
+  ['12px Microsoft YaHei', yaheiWidth],
   ['12px extra-wide-metrics', extraWideWidth]
 ])('under %s', (font, charWidth) => {
   it('keeps the wrap simulation identical to zrender wrapText and caps at two lines', () => {
