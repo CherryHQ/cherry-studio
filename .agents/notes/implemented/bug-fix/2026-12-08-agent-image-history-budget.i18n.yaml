@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-08-agent-image-history-budget.md
-2026-12-08-agent-image-history-budget.md: c4d680b2b6c4ba91874674d80d97c736c6faf2fd
-2026-12-08-agent-image-history-budget.zh.md: 911a019021eddef5fb17e3a346720cc25f2f9140
+2026-12-08-agent-image-history-budget.md: 90608f31473586f036645361758ed3e97fa1d512
+2026-12-08-agent-image-history-budget.zh.md: 3f3e965a6d9e57768ac4b26ffe4796d996b81fb9

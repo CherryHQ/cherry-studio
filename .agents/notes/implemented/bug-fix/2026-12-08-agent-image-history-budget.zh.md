@@ -35,7 +35,7 @@ Agent 会话中返回图片的工具结果（pi-durable 的 `read`、Codex 的 `
 ## Verification
 
 - 回归：`pnpm test:main src/main/features/apiGateway/utils/__tests__/imageHistoryBudget.test.ts`，9 个测试通过。故障注入：把函数改成空操作（即修复前的行为）时，超限测试和步长测试失败；去掉当前轮保护时，当前轮测试失败；去掉步长取整时，缓存前缀测试失败。把 Radeon Cloud 映射为 32 MiB 时，上限测试和 Radeon Cloud 会话测试失败，后者重放两张 1.6 MiB 图片和一张约 5 MiB 的照片类 PNG。把 `compactInlineImages` 改成空操作时，同尺寸 JPEG 测试和 Radeon Cloud 会话测试失败。
-- 回归：`pnpm test:main src/main/utils/__tests__/image.test.ts`，`reencodeAsJpeg` 保持尺寸并把透明区域铺成白色。去掉铺白底时测试失败。
+- 回归：`pnpm test:main src/main/utils/__tests__/image.test.ts`，`reencodeAsJpeg` 保持尺寸，把透明区域铺成白色，并把 EXIF 方向直接应用到像素上，因为输出的 JPEG 不带元数据。去掉铺白底或自动旋转时测试失败。
 - 回归：`pnpm test:main src/main/ai/runtime/piDurable/gatewayModelBinding.test.ts`，注册的模型经 pi 的 `imageLimits` 解析为 `PI_TOOL_IMAGE_RESIZE`。去掉 `inputLimits` 时测试失败。
 - 回归：`durableDesktop.test.ts` 把一张超过 1.5 MiB 的 1600×1600 自动化截图交给已安装的 `afterTool` hook，输出与输入完全一致。装上 `fit-images` 后图片被改写，测试失败。
 - 回归：`anthropicAgent.integration.test.ts` 发送 6 张约 3.7 MiB 的本轮附件，后面跟一条只有文本的 assistant 消息。6 张图都随合成的 continuation 一起到达上游。只保护最后一条 assistant 消息之后的内容时测试失败。

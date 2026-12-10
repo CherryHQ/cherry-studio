@@ -59,12 +59,13 @@ export async function clampImageForModel(
 }
 
 /**
- * Re-encode image bytes as JPEG at the same pixel dimensions, flattening any alpha onto white.
- * Keeping the geometry leaves coordinates read off a screenshot valid. Throws on undecodable input.
+ * Re-encode image bytes as JPEG at the same displayed dimensions, flattening any alpha onto white.
+ * Keeping the geometry leaves coordinates read off a screenshot valid. EXIF orientation is applied to
+ * the pixels, because the output carries no metadata. Throws on undecodable input.
  */
 export async function reencodeAsJpeg(bytes: Uint8Array, quality = 80): Promise<Buffer> {
   const sharp = (await import('sharp')).default
-  return sharp(bytes, { failOn: 'none' }).flatten({ background: '#ffffff' }).jpeg({ quality }).toBuffer()
+  return sharp(bytes, { failOn: 'none' }).rotate().flatten({ background: '#ffffff' }).jpeg({ quality }).toBuffer()
 }
 
 /**

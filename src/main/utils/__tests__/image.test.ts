@@ -96,6 +96,25 @@ describe('reencodeAsJpeg', () => {
     expect(Math.min(...data)).toBeGreaterThan(250)
   })
 
+  it('applies EXIF orientation to the pixels so the photo is not shown rotated', async () => {
+    // 40×20 two-tone PNG stored with orientation 6: viewers show it 20×40, red on top.
+    const rotated = await sharp(await makeTwoTonePng())
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .toBuffer()
+
+    const out = await reencodeAsJpeg(rotated)
+
+    const meta = await sharp(out).metadata()
+    expect([meta.width, meta.height, meta.orientation]).toEqual([20, 40, undefined])
+    const { data } = await sharp(out)
+      .extract({ left: 10, top: 5, width: 1, height: 1 })
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    expect(data[0]).toBeGreaterThan(200)
+    expect(data[2]).toBeLessThan(60)
+  })
+
   it('throws on undecodable input', async () => {
     await expect(reencodeAsJpeg(new Uint8Array([1, 2, 3]))).rejects.toThrow()
   })
