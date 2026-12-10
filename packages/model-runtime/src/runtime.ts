@@ -68,6 +68,21 @@ export {
   resolveReasoningInvocation,
   resolveSelection
 } from './runtime/reasoningSerializers'
+export { type PortableSingleStepStreamParams, runPortableSingleStepStream } from './runtime/runSingleStepStream'
+export { type PortableSingleStepTextParams, runPortableSingleStepText } from './runtime/runSingleStepText'
+export {
+  buildSingleStepBaseCallOptions,
+  invokeSingleStepOnErrorHook,
+  isSingleStepCancellation,
+  type PortableSingleStepBaseParams,
+  type PortableSingleStepOptions,
+  type SingleStepExecutor,
+  type SingleStepExecutorGenerateResult,
+  type SingleStepExecutorStreamResult,
+  type SingleStepFailureReport,
+  type SingleStepRunnerHost,
+  stripToolExecuteHandlers
+} from './runtime/singleStepShared'
 export {
   type AppWebSearchPluginConfig,
   buildProviderBuiltinWebSearchConfig,
