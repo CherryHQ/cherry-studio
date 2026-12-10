@@ -44,9 +44,7 @@ const CherryInSettings: FC<CherryInSettingsProps> = ({ providerId }) => {
     const firstUrl = firstConfig?.baseUrl
     if (!firstUrl) return API_HOST_OPTIONS[0].value
     try {
-      const hostname = new URL(firstUrl).hostname
-      const matched = API_HOST_OPTIONS.find((option) => hostname.includes(option.value))
-      return matched?.value ?? API_HOST_OPTIONS[0].value
+      return new URL(firstUrl).hostname || API_HOST_OPTIONS[0].value
     } catch {
       return API_HOST_OPTIONS[0].value
     }
