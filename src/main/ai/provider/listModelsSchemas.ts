@@ -263,6 +263,31 @@ export const CommandCodeModelsResponseSchema = z.object({
   )
 })
 
+// === X-APIKEY (OpenAI-compatible / New API with advertised endpoint routes or types) ===
+
+export const XApiKeyModelsResponseSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      name: z.string().optional(),
+      created: z.number().optional(),
+      owned_by: z.string().optional(),
+      context_length: z.number().optional(),
+      supported_endpoints: z
+        .array(z.string())
+        .nullable()
+        .optional()
+        .transform((v) => v ?? undefined),
+      supported_endpoint_types: z
+        .array(z.string())
+        .nullable()
+        .optional()
+        .transform((v) => v ?? undefined)
+    })
+  ),
+  object: z.string().optional()
+})
+
 // === OVMS (OpenVINO Model Server) ===
 
 export const OVMSConfigResponseSchema = z.record(

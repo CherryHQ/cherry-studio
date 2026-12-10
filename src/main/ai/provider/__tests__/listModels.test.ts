@@ -2333,3 +2333,119 @@ describe('listModels — Command Code advertised routes', () => {
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })
+
+describe('listModels — X-APIKEY advertised routes', () => {
+  const provider = makeProvider({
+    id: 'xapikey',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://api.x-apikey.com/v1',
+        modelsApiUrls: { default: 'https://api.x-apikey.com/v1/models' }
+      },
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.x-apikey.com/v1' },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.x-apikey.com/v1' }
+    }
+  })
+
+  it.each([
+    [
+      'deepseek-v4.1-flash-1017',
+      ['/v1/chat/completions', '/v1/messages', '/v1/responses'],
+      undefined,
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_RESPONSES]
+    ],
+    [
+      'glm-5.3-flash',
+      undefined,
+      ['openai', 'anthropic', 'openai-response'],
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_RESPONSES]
+    ],
+    ['claude-only', ['/v1/messages'], undefined, [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]],
+    ['text-embedding-3-large', ['/v1/embeddings'], ['embeddings'], [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]],
+    [
+      'gpt-2.6-flare',
+      ['/v1/images/generations', '/v1/images/edits'],
+      ['image-generation'],
+      [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
+    ],
+    ['empty-bot', [], undefined, [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]],
+    ['unknown-bot', ['/v1/systemone'], undefined, undefined]
+  ] satisfies [string, string[] | undefined, string[] | undefined, EndpointType[] | undefined][])(
+    'maps %s (routes=%j, types=%j) to %j',
+    async (id, supported_endpoints, supported_endpoint_types, endpointTypes) => {
+      aiSdkGetFromApiMock.mockResolvedValueOnce({
+        value: {
+          data: [
+            {
+              id,
+              name: id,
+              owned_by: 'x-apikey',
+              context_length: 1048576,
+              supported_endpoints,
+              supported_endpoint_types
+            }
+          ]
+        }
+      })
+      const { models } = await listModels(provider, undefined, { throwOnError: true })
+      expect(models).toHaveLength(1)
+      expect(models[0]).toMatchObject({ apiModelId: id, ownedBy: 'x-apikey', contextWindow: 1048576 })
+      expect(models[0].endpointTypes).toEqual(endpointTypes)
+    }
+  )
+
+  it('routes a Messages-only model to the Anthropic endpoint instead of the chat default', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'claude-only',
+            name: 'Claude Only',
+            owned_by: 'x-apikey',
+            context_length: 1000000,
+            supported_endpoints: ['/v1/messages']
+          },
+          {
+            id: 'gpt-6.2-astra',
+            name: 'GPT-6.2 Astra',
+            owned_by: 'x-apikey',
+            context_length: 1048576,
+            supported_endpoints: ['/v1/chat/completions', '/v1/responses']
+          }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models).toHaveLength(2)
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+    expect(resolveEffectiveEndpoint(provider, makeModel({ ...models[0] }))).toMatchObject({
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      baseUrl: 'https://api.x-apikey.com/v1'
+    })
+    expect(models[1].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES])
+    expect(resolveEffectiveEndpoint(provider, makeModel({ ...models[1] }))).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    })
+  })
+
+  it('uses the configured models URL, credentials and abort signal', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'bot', supported_endpoints: [] }] } })
+    const signal = new AbortController().signal
+    const { models } = await listModels(
+      makeProvider({
+        ...provider,
+        id: 'xapikey-copy',
+        presetProviderId: 'xapikey',
+        settings: { extraHeaders: { 'X-Custom': 'keep' } }
+      }),
+      signal
+    )
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+    const request = aiSdkGetFromApiMock.mock.calls[0][0]
+    expect(request.url).toBe('https://api.x-apikey.com/v1/models')
+    expect(request.abortSignal).toBe(signal)
+    expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
+    expect(new Headers(request.headers).get('x-custom')).toBe('keep')
+  })
+})
