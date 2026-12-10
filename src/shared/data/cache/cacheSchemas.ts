@@ -662,6 +662,8 @@ export type MainPersistCacheSchema = {
   'backup.auto_sync.last_attempt_times': Record<AutoBackupType, number | null>
   // Last processed Cherry Cloud notification position per account id; losing one only rebuilds that baseline.
   'cherry_cloud.notification_cursors': Record<string, string>
+  // Set once the post-sign-in Cloud default model was adopted; a later Qwen pick looks seeded but is the user's.
+  'cherry_cloud.default_model_adopted': boolean
   'cherryin.models.last_attempt_at': number | null
   // Persist-layer self-test key: exercises the typed persist API and round-trip
   // tests for the generic mechanism, independent of any real consumer.
@@ -682,6 +684,7 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'browser.favicons': {},
   'backup.auto_sync.last_attempt_times': { webdav: null, s3: null, local: null, nutstore: null },
   'cherry_cloud.notification_cursors': {},
+  'cherry_cloud.default_model_adopted': false,
   'cherryin.models.last_attempt_at': null,
   'internal.persist_probe': 0,
   'window.bounds': {},

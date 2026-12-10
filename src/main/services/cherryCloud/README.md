@@ -41,6 +41,27 @@ which only brings the main window forward. It carries no credentials, and
 `ProtocolService` never broadcasts it to renderers. Other `cherry-cloud` paths
 are dropped.
 
+## Default model after sign-in
+
+After sign-in, a China account also reads `GET /v1/gateway/models` (same
+signing as the model catalog). It lists the models the gateway may serve and
+marks the default with `is_default`. Global accounts keep the built-in
+`cherryai::qwen` default by product decision and skip it. A failed read or an
+empty default changes nothing.
+
+`adoptCloudDefaultModel` takes the marked model only when the account's model
+sync shows it usable and not quota-exhausted, and offers it to chat or agents.
+The server decides the default, so a plan model qualifies as well as a free
+one. Adoption moves seeded defaults onto it once per install, then sets the
+Main persist-cache key `cherry_cloud.default_model_adopted`; a seeded value and
+a user's Qwen pick look identical, so later sign-ins never adopt again.
+"Seeded" means empty or the managed `cherryai::qwen`:
+
+- A model in the `general` list replaces a seeded `chat.default_model_id`, a
+  quick or translate model still on `cherryai::qwen`, and the only assistant
+  when it is still on `cherryai::qwen`.
+- A model in the `agent` list replaces the model of a seeded built-in agent.
+
 ## Desktop region
 
 `DesktopRegionService` owns the effective region. Startup and session restoration
