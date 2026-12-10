@@ -285,7 +285,7 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
         open={open}
         onOpenChange={(value) => {
           if (!value) {
-            void ipcApi.request('conversation_import.cancel')
+            void ipcApi.request('conversation_import.cancel').catch(() => {})
             resolve()
           }
         }}>
@@ -586,7 +586,7 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
             <Button
               variant="outline"
               onClick={() => {
-                if (busy) void ipcApi.request('conversation_import.cancel')
+                if (busy) void ipcApi.request('conversation_import.cancel').catch(() => {})
                 else resolve()
               }}>
               {busy ? t('common.cancel') : t('common.close')}
