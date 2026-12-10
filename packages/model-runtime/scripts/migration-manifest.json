@@ -11,9 +11,8 @@
   ],
   "files": {
     "packages/aiCore/src/contextOverflow.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Legacy aiCore barrel; delegate to @cherrystudio/model-runtime/errors after aiCore split"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/errors/contextOverflow.ts"
     },
     "packages/aiCore/src/core/agents/createAgent.ts": {
       "status": "desktop-only",
@@ -32,9 +31,8 @@
       "reason": "Conversation compaction policy stays out of model-runtime"
     },
     "packages/aiCore/src/core/context/contextOverflow.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Legacy aiCore context overflow helper; delegate to @cherrystudio/model-runtime/errors"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/errors/contextOverflow.ts"
     },
     "packages/aiCore/src/core/context/durableCompaction.ts": {
       "status": "desktop-only",
@@ -81,13 +79,12 @@
       "reason": "Context engine types"
     },
     "packages/aiCore/src/core/context/usage.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Legacy aiCore getContextTokens; delegate to @cherrystudio/model-runtime/usage"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/usage/contextTokens.ts"
     },
     "packages/aiCore/src/core/errors/index.ts": {
-      "status": "desktop-only",
-      "reason": "Legacy aiCore internal error classes with zero external consumers"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/runtimeErrors.ts"
     },
     "packages/aiCore/src/core/index.ts": {
       "status": "desktop-only",
@@ -102,133 +99,108 @@
       "reason": "Legacy aiCore model types"
     },
     "packages/aiCore/src/core/models/utils.ts": {
-      "status": "desktop-only",
-      "reason": "Legacy aiCore V3 model guard"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/modelGuards.ts"
     },
     "packages/aiCore/src/core/options/factory.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Provider options merge helper planned for Phase 1C aiCore cutover"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/typedOptions.ts"
     },
     "packages/aiCore/src/core/options/index.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Provider options barrel planned for Phase 1C aiCore cutover"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/typedOptions.ts"
     },
     "packages/aiCore/src/core/options/types.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Provider options types planned for Phase 1C aiCore cutover"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/typedOptions.ts"
     },
     "packages/aiCore/src/core/plugins/built-in/index.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Built-in plugin barrel planned with Phase 1C aiCore executor cutover"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/plugins/providerToolPlugin.ts"
     },
     "packages/aiCore/src/core/plugins/built-in/providerToolPlugin.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Provider tool plugin coupled to ExtensionRegistry planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/plugins/providerToolPlugin.ts"
     },
     "packages/aiCore/src/core/plugins/index.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Plugin SDK exports planned for Phase 1C executor cutover"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/plugins/index.ts"
     },
     "packages/aiCore/src/core/plugins/manager.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "PluginManager planned for Phase 1C executor cutover"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/plugins/manager.ts"
     },
     "packages/aiCore/src/core/plugins/types.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Plugin interfaces planned for Phase 1C executor cutover"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/plugins/types.ts"
     },
     "packages/aiCore/src/core/providers/core/ExtensionRegistry.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Registry implementation coupled to aiCore ExtensionRegistry planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/extensions/ExtensionRegistry.ts"
     },
     "packages/aiCore/src/core/providers/core/ProviderExtension.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "ProviderExtension base coupled to ExtensionRegistry planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/extensions/ProviderExtension.ts"
     },
     "packages/aiCore/src/core/providers/core/initialization.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Core SDK extensions coupled to ExtensionRegistry planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/extensions/coreExtensions.ts"
     },
     "packages/aiCore/src/core/providers/core/utils.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Private key and creation helpers planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/extensions/utils.ts"
     },
     "packages/aiCore/src/core/providers/index.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Provider exports barrel planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/extensions/index.ts"
     },
     "packages/aiCore/src/core/providers/openaiCompatible/rerankingModel.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "OpenAI-compatible reranking re-export planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/extensions/rerankingModel.ts"
     },
     "packages/aiCore/src/core/providers/types/index.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Provider extension types coupled to coreExtensions planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/extensions/types.ts"
     },
     "packages/aiCore/src/core/providers/types/toolFactory.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Provider tool factory types planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/extensions/toolFactory.ts"
     },
     "packages/aiCore/src/core/runtime/errors.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Runtime image error types planned for Phase 1C executor cutover"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/runtimeErrors.ts"
     },
     "packages/aiCore/src/core/runtime/executor.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Core RuntimeExecutor planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/executor/executor.ts"
     },
     "packages/aiCore/src/core/runtime/index.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Runtime exports planned for Phase 1C"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/executor/index.ts"
     },
     "packages/aiCore/src/core/runtime/pluginEngine.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Plugin execution engine planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/executor/pluginEngine.ts"
     },
     "packages/aiCore/src/core/runtime/types.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Runtime execution types planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/executor/types.ts"
     },
     "packages/aiCore/src/core/runtime/voice.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Portable speech/transcription runner planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/executor/voice.ts"
     },
     "packages/aiCore/src/core/types/index.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Core shared types"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/objectUtils.ts"
     },
     "packages/aiCore/src/core/utils/index.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Object utilities in aiCore"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/objectUtils.ts"
     },
     "packages/aiCore/src/index.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Legacy aiCore entry"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime.ts"
     },
     "packages/aiCore/src/types.ts": {
       "status": "desktop-only",
@@ -303,7 +275,7 @@
       "reason": "Desktop local filesystem/OCR processor"
     },
     "src/main/ai/messages/geminiTextSignature.ts": {
-      "status": "adapter",
+      "status": "sunk",
       "target": "packages/model-runtime/src/wire/geminiTextSignature.ts"
     },
     "src/main/ai/messages/mcpToolResources.ts": {
@@ -311,9 +283,8 @@
       "reason": "Desktop MCP resource adapter"
     },
     "src/main/ai/messages/messageCapabilities.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Needs hoisted shared Model/TokenDialect contract before sinking"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/messageCapabilities.ts"
     },
     "src/main/ai/messages/messageRules.ts": {
       "status": "desktop-only",
@@ -360,9 +331,8 @@
       "target": "packages/model-runtime/src/wire/codex.ts"
     },
     "src/main/ai/provider/config.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure base provider SDK config core planned for Phase 1C with host adapters"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/providerConfig.ts"
     },
     "src/main/ai/provider/constants.ts": {
       "status": "sunk",
@@ -565,73 +535,64 @@
       "target": "packages/model-runtime/src/providers/zhipuProvider.ts"
     },
     "src/main/ai/provider/endpoint.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure endpoint selection coupled to Model/Provider wire types planned for Phase 1C"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/wire/endpoint.ts"
     },
     "src/main/ai/provider/extensions.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Split cloud coreRuntimeExtensions from Desktop localEmbedding/comfyui in Phase 1C"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/extensions/portableCustomExtensions.ts"
     },
     "src/main/ai/provider/factory.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Registry initialization planned with explicit Desktop extension registration in Phase 1C"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/extensions/ExtensionRegistry.ts"
     },
     "src/main/ai/provider/gatewayRouting.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure gateway routing wrapper coupled to shared Model/Provider types planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/gatewayChatRouting.ts"
     },
     "src/main/ai/provider/grokCli.ts": {
       "status": "desktop-only",
       "reason": "Local Grok CLI binary & filesystem config detection"
     },
     "src/main/ai/provider/listModels.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure listModels parsers & URL builders planned for Phase 1C with host fetch"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/listModels.ts"
     },
     "src/main/ai/provider/listModels/vertex.ts": {
       "status": "desktop-only",
       "reason": "Desktop GCP Vertex IAM JWT credential service"
     },
     "src/main/ai/provider/listModelsSchemas.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Zod response schemas sunk together with listModels core in Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/listModelsSchemas.ts"
     },
     "src/main/ai/provider/lmstudio.ts": {
       "status": "sunk",
       "target": "packages/model-runtime/src/wire/lmstudio.ts"
     },
     "src/main/ai/provider/sdkConfig.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Resolved SdkConfig wrapper planned together with config.ts in Phase 1C"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/sdkConfig.ts"
     },
     "src/main/ai/provider/vertex.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Vertex publisher model helpers planned with config/listModels in Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/vertex.ts"
     },
     "src/main/ai/provider/zhipuWebSearch.ts": {
       "status": "sunk",
       "target": "packages/model-runtime/src/wire/zhipuWebSearch.ts"
     },
     "src/main/ai/replay/contracts.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure contract resolution coupled to shared Model/SystemProviderIds predicates planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/replayContracts.ts"
     },
     "src/main/ai/replay/middleware.ts": {
       "status": "sunk",
       "target": "packages/model-runtime/src/middlewares/conversationReplay.ts"
     },
     "src/main/ai/replay/routePolicy.ts": {
-      "status": "adapter",
-      "target": "packages/model-runtime/src/wire/replayTypes.ts"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/replayContracts.ts"
     },
     "src/main/ai/replay/types.ts": {
       "status": "sunk",
@@ -642,18 +603,16 @@
       "reason": "Desktop multi-step interactive chat & durable agent runner"
     },
     "src/main/ai/runtime/aiSdk/failureFacts.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Error classification planned alongside single-step & retry wrappers in Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/errors/failureFacts.ts"
     },
     "src/main/ai/runtime/aiSdk/index.ts": {
       "status": "desktop-only",
       "reason": "Desktop AI SDK runtime barrel"
     },
     "src/main/ai/runtime/aiSdk/loop/hookRunner.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Loop hook runner planned for Phase 1C with injectable logger"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/hookRunner.ts"
     },
     "src/main/ai/runtime/aiSdk/loop/localToolTerminalOutcome.ts": {
       "status": "desktop-only",
@@ -684,29 +643,24 @@
       "reason": "Desktop OpenTelemetry tracer integration"
     },
     "src/main/ai/runtime/aiSdk/params/capabilities.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Capability resolution core after injecting webSearch/urlContext flags"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/capabilities.ts"
     },
     "src/main/ai/runtime/aiSdk/params/collectFromFeatures.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Feature adapter collector planned with RequestScope narrowing in Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/collectFromFeatures.ts"
     },
     "src/main/ai/runtime/aiSdk/params/composeHooks.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Hook composition helper planned for Phase 1C with injectable logger"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/composeHooks.ts"
     },
     "src/main/ai/runtime/aiSdk/params/customParamsFetch.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure custom params fetch wrapper planned after removing AsyncLocalStorage in Phase 1C"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/customParamsFetch.ts"
     },
     "src/main/ai/runtime/aiSdk/params/feature.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "RequestFeature interface planned alongside ModelRequestScope narrowing"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/feature.ts"
     },
     "src/main/ai/runtime/aiSdk/params/features/anthropicCache.ts": {
       "status": "adapter",
@@ -833,9 +787,8 @@
       "target": "packages/model-runtime/src/middlewares/toolSchemaCompatibility.ts"
     },
     "src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure native file capability predicate coupled to shared Model/Provider types planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/nativeFileSupport.ts"
     },
     "src/main/ai/runtime/aiSdk/params/scope.ts": {
       "status": "desktop-only",
@@ -858,59 +811,48 @@
       "reason": "Reads fallback models/providers from Desktop SQLite services"
     },
     "src/main/ai/runtime/aiSdk/retry/chatStreamOptionsRetry.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure stream_options retry middleware planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/retry/chatStreamOptionsRetry.ts"
     },
     "src/main/ai/runtime/aiSdk/retry/chatTokenFieldRetry.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Remove node:async_hooks AsyncLocalStorage and sink in Phase 1C"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/retry/chatTokenFieldRetry.ts"
     },
     "src/main/ai/runtime/aiSdk/retry/createRetryableWrap.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Core retry wrapper planned for Phase 1C with injectable logger"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/retry/createRetryableWrap.ts"
     },
     "src/main/ai/runtime/aiSdk/retry/insufficientCreditRetry.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure 402 fallback retry policy planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/retry/insufficientCreditRetry.ts"
     },
     "src/main/ai/runtime/aiSdk/retry/outputTokenRetry.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure output-token clamping retry planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/retry/outputTokenRetry.ts"
     },
     "src/main/ai/runtime/aiSdk/retry/resolveApiKeyFallbacks.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure fallback resolution planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/retry/resolveApiKeyFallbacks.ts"
     },
     "src/main/ai/runtime/aiSdk/retry/responsesDeveloperRoleRetry.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure Responses developer-role fallback retry planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/retry/responsesDeveloperRoleRetry.ts"
     },
     "src/main/ai/runtime/aiSdk/retry/retryEvents.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Retry event emitter planned for Phase 1C with injectable logger"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/retry/retryEvents.ts"
     },
     "src/main/ai/runtime/aiSdk/retry/retryPolicy.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure planModelTransportRetry core planned for Phase 1C; PreferenceService stays in Desktop"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/retry/retryPolicy.ts"
     },
     "src/main/ai/runtime/aiSdk/runSingleStepStream.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Portable single-step stream execution planned for Phase 1C"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/runSingleStepStream.ts"
     },
     "src/main/ai/runtime/aiSdk/runSingleStepText.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Portable single-step text execution planned for Phase 1C"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/runSingleStepText.ts"
     },
     "src/main/ai/utils/agentLanguage.ts": {
       "status": "desktop-only",
@@ -925,19 +867,16 @@
       "target": "packages/model-runtime/src/wire/anthropicHeaders.ts"
     },
     "src/main/ai/utils/billingCost.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure provider cost computation planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/billingCost.ts"
     },
     "src/main/ai/utils/chatErrorContext.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure error context enrichment planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/errors/chatErrorContext.ts"
     },
     "src/main/ai/utils/citationIds.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Replace node:crypto randomUUID with host randomUUID in Phase 1C"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/citationIds.ts"
     },
     "src/main/ai/utils/customFetch.ts": {
       "status": "adapter",
@@ -960,46 +899,40 @@
       "reason": "Uses native sharp and Buffer for Desktop Google inline image compression"
     },
     "src/main/ai/utils/modelParameters.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure sampling parameter normalization planned for Phase 1C with injectable logger"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/modelParameters.ts"
     },
     "src/main/ai/utils/normalizeImageEditInputs.ts": {
       "status": "desktop-only",
       "reason": "Uses native sharp and Buffer for Desktop image edit normalization"
     },
     "src/main/ai/utils/options.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure providerOptions builders planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/options.ts"
     },
     "src/main/ai/utils/provider.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Split pure URL/header helpers from DB-backed credential lookup in Phase 1C"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/providerHeaders.ts"
     },
     "src/main/ai/utils/reasoning.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Reasoning model configuration resolution planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/reasoning.ts"
     },
     "src/main/ai/utils/reasoningSerializers.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Reasoning parameter encoders planned for Phase 1C with injectable logger"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/runtime/reasoningSerializers.ts"
     },
     "src/main/ai/utils/redactToShape.ts": {
-      "status": "adapter",
-      "target": "packages/model-runtime/src/wire/utf8.ts"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/errors/redactToShape.ts"
     },
     "src/main/ai/utils/retryError.ts": {
       "status": "sunk",
       "target": "packages/model-runtime/src/errors/retryError.ts"
     },
     "src/main/ai/utils/serializeError.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure error serializer planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/errors/serializeError.ts"
     },
     "src/main/ai/utils/textPaging.ts": {
       "status": "desktop-only",
@@ -1018,9 +951,8 @@
       "target": "packages/model-runtime/src/usage/usageNormalize.ts"
     },
     "src/main/ai/utils/websearch.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "WebSearch configuration helper coupled to shared Model/Provider types planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/runtime/websearch.ts"
     },
     "src/main/utils/http.ts": {
       "status": "sunk",
