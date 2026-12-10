@@ -10,19 +10,11 @@ import type {
   UnifiedPreferenceMultipleResultType,
   UnifiedPreferenceType
 } from '@shared/data/preference/preferenceTypes'
-import type { FileEntry } from '@shared/data/types/file'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { BackupResult, LocalBackupConfig, S3Config, WebDavConfig } from '@shared/types/backup'
-import type {
-  AbsoluteFilePath,
-  CreateInternalEntryIpcParams,
-  DirectoryEntry,
-  DirectoryListOptions,
-  EnsureExternalEntryIpcParams,
-  GetPhysicalPathIpcParams
-} from '@shared/types/file'
+import type { DirectoryEntry, DirectoryListOptions } from '@shared/types/file'
 import type { ShortcutPreferenceKey } from '@shared/types/shortcut'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 
@@ -80,13 +72,6 @@ const api = {
   file: {
     select: (options?: OpenDialogOptions): Promise<FileMetadata[] | null> =>
       ipcRenderer.invoke(IpcChannel.File_Select, options),
-    createInternalEntry: (params: CreateInternalEntryIpcParams): Promise<FileEntry> =>
-      ipcRenderer.invoke(IpcChannel.File_CreateInternalEntry, params),
-    ensureExternalEntry: (params: EnsureExternalEntryIpcParams): Promise<FileEntry> =>
-      ipcRenderer.invoke(IpcChannel.File_EnsureExternalEntry, params),
-    getPhysicalPath: (params: GetPhysicalPathIpcParams): Promise<AbsoluteFilePath> =>
-      ipcRenderer.invoke(IpcChannel.File_GetPhysicalPath, params),
-    runSweep: () => ipcRenderer.invoke(IpcChannel.File_RunSweep),
     deleteExternalFile: (filePath: string) => ipcRenderer.invoke(IpcChannel.File_DeleteExternalFile, filePath),
     deleteExternalDir: (dirPath: string) => ipcRenderer.invoke(IpcChannel.File_DeleteExternalDir, dirPath),
     move: (path: string, newPath: string) => ipcRenderer.invoke(IpcChannel.File_Move, path, newPath),

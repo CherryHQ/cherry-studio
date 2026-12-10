@@ -245,11 +245,7 @@ describe('SaveToKnowledgePopup', () => {
       }
     })
     Object.assign(window, {
-      api: {
-        file: {
-          ensureExternalEntry: vi.fn()
-        }
-      }
+      api: { file: {} }
     })
   })
 

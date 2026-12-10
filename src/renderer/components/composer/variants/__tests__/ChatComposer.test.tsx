@@ -188,11 +188,16 @@ const modelB = {
 } satisfies Model
 
 const ipcRequestMock = vi.hoisted(() => vi.fn())
+const fileMocks = vi.hoisted(() => ({ createInternalEntry: vi.fn(), getPhysicalPath: vi.fn() }))
 
 // Send-time attachment metadata (buildFileParts) resolves through IpcApi.
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
-    request: ipcRequestMock,
+    request: (route: string, ...args: unknown[]) => {
+      if (route === 'file.create_internal_entry') return fileMocks.createInternalEntry(...args)
+      if (route === 'file.get_physical_path') return fileMocks.getPhysicalPath(...args)
+      return ipcRequestMock(route, ...args)
+    },
     on: (event: string, listener: (payload: unknown) => void) => mocks.ipcOn(event, listener)
   },
   useIpcOn: (event: string, callback: (payload: unknown) => void) => {
@@ -938,15 +943,9 @@ describe('ChatComposer', () => {
       if (followup.handled) return followup.result
       return route === 'file.get_metadata' ? { kind: 'file', mime: 'application/pdf', size: 1, mtime: 0 } : {}
     })
-    Object.defineProperty(window, 'api', {
-      configurable: true,
-      value: {
-        file: {
-          createInternalEntry: vi.fn(async () => ({ id: 'fe-1', ext: 'pdf' })),
-          getPhysicalPath: vi.fn(async () => '/p/fe-1.pdf')
-        }
-      }
-    })
+    fileMocks.createInternalEntry.mockReset().mockImplementation(async () => ({ id: 'fe-1', ext: 'pdf' }))
+    fileMocks.getPhysicalPath.mockReset().mockImplementation(async () => '/p/fe-1.pdf')
+    Object.defineProperty(window, 'api', { configurable: true, value: { file: {} } })
   })
 
   afterEach(() => {
@@ -3049,7 +3048,7 @@ describe('ChatComposer', () => {
     // The FileEntry is created at send time: the sent file part carries both file identities,
     // a file:// URL, a real MIME, and the auto-reclaim cleanup policy instead of the raw path /
     // literal extension.
-    expect(window.api.file.createInternalEntry).toHaveBeenCalledWith({
+    expect(fileMocks.createInternalEntry).toHaveBeenCalledWith({
       source: 'path',
       path: '/tmp/doc.pdf',
       cleanupPolicy: 'delete_when_unreferenced'
@@ -5080,7 +5079,7 @@ describe('ChatComposer', () => {
     const forkAndResend = vi.fn().mockResolvedValue(undefined)
     mocks.chatWrite = { pause: vi.fn(), editMessage, resend, forkAndResend }
 
-    vi.mocked(window.api.file.createInternalEntry).mockRejectedValue(new Error('filesystem error'))
+    fileMocks.createInternalEntry.mockRejectedValue(new Error('filesystem error'))
 
     const message = {
       id: 'message-1',
@@ -5969,7 +5968,7 @@ describe('ChatComposer', () => {
       expect(mocks.surfaceProps?.text).toBe('original attachment text')
 
       const prepareAttachment = createDeferred<void>()
-      ;(window.api.file.createInternalEntry as any).mockImplementationOnce(async () => {
+      fileMocks.createInternalEntry.mockImplementationOnce(async () => {
         await prepareAttachment.promise
         return { id: 'fe-1', ext: 'pdf' }
       })
@@ -5980,7 +5979,7 @@ describe('ChatComposer', () => {
           tokens: [fileToken]
         }) as Promise<void>
       })
-      await waitFor(() => expect(window.api.file.createInternalEntry).toHaveBeenCalled())
+      await waitFor(() => expect(fileMocks.createInternalEntry).toHaveBeenCalled())
 
       view.rerender(<ChatComposer topic={topicTwo} onSend={onSend} />)
       await act(async () => {
@@ -6075,7 +6074,7 @@ describe('ChatComposer', () => {
       await waitFor(() => expect(dock().items[0]).toMatchObject({ id: queued.id, editing: true }))
 
       const prepareAttachment = createDeferred<void>()
-      ;(window.api.file.createInternalEntry as any).mockImplementationOnce(async () => {
+      fileMocks.createInternalEntry.mockImplementationOnce(async () => {
         await prepareAttachment.promise
         return { id: 'fe-1', ext: 'pdf' }
       })
@@ -6086,7 +6085,7 @@ describe('ChatComposer', () => {
           tokens: [fileToken]
         }) as Promise<void>
       })
-      await waitFor(() => expect(window.api.file.createInternalEntry).toHaveBeenCalled())
+      await waitFor(() => expect(fileMocks.createInternalEntry).toHaveBeenCalled())
 
       view.rerender(<ChatComposer topic={topicTwo} onSend={onSend} />)
       const topic2Queued = dock().items[0]
