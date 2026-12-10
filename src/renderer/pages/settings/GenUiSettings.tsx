@@ -78,7 +78,13 @@ function ConversationPreview() {
         </div>
         <div className="flex flex-col gap-2 pl-9">
           <p>{t('settings.genUi.preview.reply')}</p>
-          <GenUiRenderer input={input} interactive={false} onSend={() => {}} />
+          <GenUiRenderer
+            input={input}
+            interactive={false}
+            onSend={() => {}}
+            chartLegendLabel={t('common.chart_legend')}
+            chartUnnamedCategoryLabel={t('common.unnamed')}
+          />
         </div>
       </div>
     </div>

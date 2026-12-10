@@ -6,6 +6,7 @@ import { use as registerEchartsModules } from 'echarts/core'
 import type { PieChartDatum, PieChartProps } from '../types'
 import type { ChartTheme } from '../use-chart-theme'
 import { toOptionObject } from './build-cartesian-option'
+import { pieLegendCategories } from './pie-legend-categories'
 
 registerEchartsModules([EchartsPieChart, LegendComponent, TimelineComponent, TooltipComponent])
 
@@ -36,6 +37,7 @@ export function buildPieChart(
   animation: boolean,
   theme: ChartTheme
 ): EChartsCoreOption {
+  const { normalize } = pieLegendCategories(props)
   const option = props.option ?? {}
   const tooltip = toOptionObject(option.tooltip)
   const legend = option.legend
@@ -116,7 +118,7 @@ export function buildPieChart(
       pageTextStyle: { color: theme.foregroundTertiary }
     },
     timeline,
-    series: [buildSeries(props.data, hasTimeline, theme)]
+    series: [buildSeries(normalize(props.data), hasTimeline, theme)]
   }
 
   if (!hasTimeline) return baseOption
@@ -124,7 +126,7 @@ export function buildPieChart(
   return {
     baseOption,
     options: frames.map((frame) => ({
-      series: [{ id: 'distribution', type: 'pie', data: frame.data }]
+      series: [{ id: 'distribution', type: 'pie', data: normalize(frame.data) }]
     }))
   }
 }

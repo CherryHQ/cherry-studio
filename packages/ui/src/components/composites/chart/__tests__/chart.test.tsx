@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Chart, legendCategoryNames } from '../chart'
+import { Chart } from '../chart'
 
 type LegendCallback = { onLegendAllDeselectedChange?: (allDeselected: boolean) => void }
 
@@ -87,47 +87,25 @@ describe('Chart pie empty state', () => {
   })
 })
 
-describe('legendCategoryNames', () => {
-  it('keeps one keyboard control per actionable legend name', () => {
-    // Duplicate slices share one ECharts legend entry, so two buttons would
-    // both toggle it and fight over one selection state (#26925).
-    expect(
-      legendCategoryNames([
-        { name: 'East', value: 1 },
-        { name: 'East', value: 2 },
-        { name: 'West', value: 3 }
-      ])
-    ).toEqual(['East', 'West'])
-  })
-
-  it('omits unnamed slices, whose selection state cannot be tracked', () => {
-    // ECharts omits the empty name from legend selection events, so a button
-    // for it would announce the opposite of the live selection (#26925).
-    expect(
-      legendCategoryNames([
-        { name: '', value: 1 },
-        { name: 'West', value: 3 }
-      ])
-    ).toEqual(['West'])
-  })
-})
-
 describe('Chart pie keyboard legend controls', () => {
-  it('renders one button per unique named category', () => {
+  it('renders one button per unique category, including the localized unnamed group', () => {
     render(
       <Chart
         type="pie"
         ariaLabel="Regions"
+        unnamedCategoryLabel="Sans nom"
         data={[
           { name: 'East', value: 1 },
           { name: 'East', value: 2 },
           { name: '', value: 1 },
+          { name: '\n', value: 2 },
+          { name: '  ', value: 4 },
           { name: 'West', value: 3 }
         ]}
       />
     )
     const buttons = screen.getAllByRole('button')
-    expect(buttons.map((b) => b.textContent)).toEqual(['East', 'West'])
+    expect(buttons.map((b) => b.textContent)).toEqual(['East', 'Sans nom', 'West'])
     for (const button of buttons) expect(button.getAttribute('aria-pressed')).toBe('true')
   })
 })

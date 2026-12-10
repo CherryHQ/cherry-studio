@@ -51,6 +51,7 @@ export function MessageGenUi({ toolResponse }: Props) {
     <GenUiRenderer
       className="my-2"
       chartLegendLabel={t('common.chart_legend')}
+      chartUnnamedCategoryLabel={t('common.unnamed')}
       input={input}
       interactive={toolResponse.status === 'done' && !generating && !sending && sendMessage !== undefined}
       onSend={onSend}
