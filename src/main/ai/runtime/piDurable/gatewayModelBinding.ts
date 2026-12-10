@@ -4,6 +4,7 @@ import type { AssistantMessage, Usage } from '@earendil-works/pi-ai'
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
 
 import { application } from '@application'
+import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
 import { getPiTraceContext } from '@main/ai/observability'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
@@ -33,7 +34,17 @@ const INTERNAL_MODEL_API_KEY = 'cherry-internal'
 
 /** Direct Pi <-> AI SDK model binding backed by `AiService.streamSingleStep`. */
 export async function createPiGatewayModelBinding(
-  input: Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'>,
+  input: Pick<
+    AgentRuntimeConnectInput,
+    | 'sessionId'
+    | 'reasoningEffort'
+    | 'serviceTier'
+    | 'fastMode'
+    | 'temperature'
+    | 'topP'
+    | 'maxOutputTokens'
+    | 'reasoningSummary'
+  >,
   provider: Provider,
   model: Model,
   onUsage?: (usage: Usage, nativeSessionId: string | undefined, responseId?: string) => void,
@@ -155,11 +166,34 @@ export async function createPiGatewayModelBinding(
 
           let maxOutputTokens =
             options?.maxTokens ??
+            input.maxOutputTokens ??
             (endpoint.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES && current.model.maxOutputTokens === undefined
               ? 8_192
               : undefined)
           if (maxOutputTokens !== undefined && current.model.maxOutputTokens !== undefined) {
             maxOutputTokens = Math.min(maxOutputTokens, current.model.maxOutputTokens)
+          }
+
+          const temperature = options?.temperature ?? input.temperature
+          let reasoningSummaryProviderOptions: CallOverrides['providerOptions']
+          if (
+            input.reasoningSummary !== undefined &&
+            input.reasoningEffort !== 'none' &&
+            endpoint.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+          ) {
+            const profile = providerRegistryService.resolveReasoningProfile(
+              current.provider,
+              pinnedModel,
+              endpoint.endpointType
+            )
+            const supportsSummary = (['default', 'auto', 'effort'] as const).some((key) =>
+              profile.wire[key]?.operations.some((operation) => operation.target === 'reasoningSummary')
+            )
+            if (supportsSummary) {
+              reasoningSummaryProviderOptions = {
+                [providerOptionsKey]: { reasoningSummary: input.reasoningSummary }
+              }
+            }
           }
 
           const { system, messages, tools } = piContextToAiSdkRequest(piAi, context, {
@@ -171,8 +205,10 @@ export async function createPiGatewayModelBinding(
           })
           const callOverrides: CallOverrides = {
             ...(maxOutputTokens !== undefined && { maxOutputTokens }),
-            ...(options?.temperature !== undefined && { temperature: options.temperature }),
-            ...(options?.toolChoice !== undefined && { toolChoice: options.toolChoice })
+            ...(temperature !== undefined && { temperature }),
+            ...(input.topP !== undefined && { topP: input.topP }),
+            ...(options?.toolChoice !== undefined && { toolChoice: options.toolChoice }),
+            ...(reasoningSummaryProviderOptions && { providerOptions: reasoningSummaryProviderOptions })
           }
 
           const {
