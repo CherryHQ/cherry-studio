@@ -42,11 +42,11 @@ vi.mock('@cherrystudio/ui/chart', () => ({
     return (
       <div>
         <div data-testid="timeline-index">{props.timeline?.currentIndex ?? 'none'}</div>
-        {props.onTimelineChange && (
-          <button type="button" onClick={() => props.onTimelineChange?.(0)}>
-            SelectOlderFrame
+        {props.timeline?.frames.map((frame, index) => (
+          <button key={frame.label} type="button" onClick={() => props.onTimelineChange?.(index)}>
+            Select {frame.label}
           </button>
-        )}
+        ))}
         {props.onDataPointClick && (
           <>
             <button
@@ -178,6 +178,47 @@ describe('UsageDistributionChart', () => {
     )
   })
 
+  it('explains an empty date and keeps the timeline usable when returning to a populated date', async () => {
+    const user = userEvent.setup()
+    const rows = [timelineRow('2026-03-02', 'provider-a', 20)]
+    const onSelectPoint = vi.fn<(selection: UsageChartPointSelection) => void>()
+    render(
+      <UsageDistributionChart
+        range={range}
+        timelineBuckets={rows}
+        exploreTimelineRows={rows}
+        exploreBuckets={[]}
+        exploreOther={EMPTY_STATS_METRICS}
+        exploreTotals={EMPTY_STATS_METRICS}
+        exploreStatsLoading={false}
+        exploreTimelineLoading={false}
+        rollup="daily"
+        chartMetric="tokens"
+        chartType="pie"
+        topCount={10}
+        dateFormatter={dateFormatter}
+        monthFormatter={monthFormatter}
+        getBucketLabel={(bucket) => bucket.providerId ?? 'unknown'}
+        onSelectPoint={onSelectPoint}
+      />
+    )
+
+    const emptyLabel = 'settings.usage.explore.noBreakdown'
+    const emptyDate = await screen.findByRole('button', { name: 'Select Mar 1' })
+    expect(screen.queryByText(emptyLabel)).not.toBeInTheDocument()
+
+    await user.click(emptyDate)
+    expect(screen.getByText(emptyLabel)).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Select Mar 2' }))
+    expect(screen.queryByText(emptyLabel)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'ClickPieSlice' }))
+    expect(onSelectPoint).toHaveBeenCalledWith(expect.objectContaining({ periodKey: '2026-03-02' }))
+
+    await user.click(emptyDate)
+    expect(screen.getByText(emptyLabel)).toBeVisible()
+  })
+
   it('retains the selected older pie timeline frame across filter updates and clears on repeat click', async () => {
     const user = userEvent.setup()
     const selections: string[] = []
@@ -216,7 +257,7 @@ describe('UsageDistributionChart', () => {
     )
 
     expect(await screen.findByTestId('timeline-index')).toHaveTextContent('1')
-    await user.click(screen.getByRole('button', { name: 'SelectOlderFrame' }))
+    await user.click(screen.getByRole('button', { name: 'Select Mar 1' }))
     expect(screen.getByTestId('timeline-index')).toHaveTextContent('0')
 
     await user.click(screen.getByRole('button', { name: 'ClickPieSlice' }))
