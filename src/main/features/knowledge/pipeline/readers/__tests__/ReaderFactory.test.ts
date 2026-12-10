@@ -17,6 +17,7 @@ const readerSpies = vi.hoisted(() => ({
   csv: vi.fn(async (filePath: string) => [{ metadata: { reader: 'csv', filePath } }]),
   html: vi.fn(async (filePath: string) => [{ metadata: { reader: 'html', filePath } }]),
   json: vi.fn(async (filePath: string) => [{ metadata: { reader: 'json', filePath } }]),
+  markdown: vi.fn(async (filePath: string) => [{ metadata: { reader: 'markdown', filePath } }]),
   pdf: vi.fn(async (filePath: string) => [{ metadata: { reader: 'pdf', filePath } }]),
   text: vi.fn(async (filePath: string) => [{ metadata: { reader: 'text', filePath } }])
 }))
@@ -75,6 +76,15 @@ vi.mock('@vectorstores/readers/html', () => ({
 vi.mock('@vectorstores/readers/json', () => ({
   JSONReader: class {
     loadData = readerSpies.json
+  }
+}))
+
+vi.mock('@vectorstores/readers/markdown', () => ({
+  MarkdownReader: class {
+    loadData = readerSpies.markdown
+    loadDataAsContent = async (fileContent: Uint8Array) => [
+      { text: Buffer.from(fileContent).toString('utf8'), metadata: {} }
+    ]
   }
 }))
 
@@ -193,6 +203,19 @@ describe('loadKnowledgeItemDocuments', () => {
     vi.clearAllMocks()
     toMarkdownBytesMock.mockRejectedValue(new Error('anydoc conversion failed'))
   })
+
+  it.each(['[manual](https://example.com/reference)', '![[INVOICE-2026]]'])(
+    'preserves literal OCR text: %s',
+    async (text) => {
+      const item = createFileItem('.png')
+      item.data.indexedRelativePath = 'sample.md' as PosixRelativeFilePath
+      readFileMock.mockResolvedValueOnce(text)
+      const docs = await loadKnowledgeItemDocuments(item)
+      expect(docs[0].text).toBe(text)
+      expect(readerSpies.markdown).not.toHaveBeenCalled()
+      expect(readFileMock).toHaveBeenCalledWith(resolvePath('/mock/feature.knowledgebase.data/base-1/raw/sample.md'))
+    }
+  )
 
   it('can read a processed artifact path while preserving source metadata', async ({ onTestFinished }) => {
     const item = {
