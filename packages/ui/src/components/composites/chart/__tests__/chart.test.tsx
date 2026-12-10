@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Chart } from '../chart'
+import { Chart, legendCategoryNames } from '../chart'
 
 type LegendCallback = { onLegendAllDeselectedChange?: (allDeselected: boolean) => void }
 
@@ -84,5 +84,50 @@ describe('Chart pie empty state', () => {
     expect(screen.getByText('No categories selected')).toBeTruthy()
     rerender(<Chart type="pie" ariaLabel="Spending" data={[...data, { name: 'Other', value: 4 }]} />)
     expect(screen.queryByText('No categories selected')).toBeNull()
+  })
+})
+
+describe('legendCategoryNames', () => {
+  it('keeps one keyboard control per actionable legend name', () => {
+    // Duplicate slices share one ECharts legend entry, so two buttons would
+    // both toggle it and fight over one selection state (#26925).
+    expect(
+      legendCategoryNames([
+        { name: 'East', value: 1 },
+        { name: 'East', value: 2 },
+        { name: 'West', value: 3 }
+      ])
+    ).toEqual(['East', 'West'])
+  })
+
+  it('omits unnamed slices, whose selection state cannot be tracked', () => {
+    // ECharts omits the empty name from legend selection events, so a button
+    // for it would announce the opposite of the live selection (#26925).
+    expect(
+      legendCategoryNames([
+        { name: '', value: 1 },
+        { name: 'West', value: 3 }
+      ])
+    ).toEqual(['West'])
+  })
+})
+
+describe('Chart pie keyboard legend controls', () => {
+  it('renders one button per unique named category', () => {
+    render(
+      <Chart
+        type="pie"
+        ariaLabel="Regions"
+        data={[
+          { name: 'East', value: 1 },
+          { name: 'East', value: 2 },
+          { name: '', value: 1 },
+          { name: 'West', value: 3 }
+        ]}
+      />
+    )
+    const buttons = screen.getAllByRole('button')
+    expect(buttons.map((b) => b.textContent)).toEqual(['East', 'West'])
+    for (const button of buttons) expect(button.getAttribute('aria-pressed')).toBe('true')
   })
 })

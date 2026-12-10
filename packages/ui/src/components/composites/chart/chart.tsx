@@ -10,6 +10,20 @@ import { Echarts } from './runtime/echarts'
 import type { ChartProps } from './types'
 import { useChartTheme } from './use-chart-theme'
 
+// ECharts keeps one legend entry per category name and omits the empty name
+// from legend selection events, so a duplicated name would render two
+// buttons for one legend item and an unnamed slice could expose a control
+// whose state cannot track the live selection. The keyboard controls expose
+// one button per actionable, trackable name; unnamed slices stay toggleable
+// through the canvas legend.
+export function legendCategoryNames(data: Array<{ name: string }>): string[] {
+  const names: string[] = []
+  for (const datum of data) {
+    if (datum.name && !names.includes(datum.name)) names.push(datum.name)
+  }
+  return names
+}
+
 export function Chart(props: ChartProps) {
   const theme = useChartTheme()
   const animation = !useReducedMotion()
@@ -76,19 +90,19 @@ export function Chart(props: ChartProps) {
         </div>
       )}
       <div role="group" aria-label={props.legendLabel ?? 'Chart legend'}>
-        {props.data.map((datum) => {
-          const selected = legendSelection[datum.name] !== false
+        {legendCategoryNames(props.data).map((name) => {
+          const selected = legendSelection[name] !== false
           return (
             <button
-              key={datum.name}
+              key={name}
               type="button"
               aria-pressed={selected}
-              onClick={() => instanceRef.current?.dispatchAction({ type: 'legendToggleSelect', name: datum.name })}
+              onClick={() => instanceRef.current?.dispatchAction({ type: 'legendToggleSelect', name })}
               className={cn(
                 'absolute top-2 -left-[9999px] z-10 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground shadow-sm focus:left-2 focus:outline-2',
                 !selected && 'line-through opacity-60'
               )}>
-              {datum.name}
+              {name}
             </button>
           )
         })}
