@@ -184,7 +184,7 @@
   "agent.input.placeholder": "Introduce tu mensaje aquí - @ seleccionar ruta, / seleccionar comando",
   "agent.input.placeholder_steering": "Añade una nota: se entregará tras el paso actual",
   "agent.input.placeholder_streaming": "El agente está trabajando — {{sendKey}} pone un mensaje en cola, {{steerKey}} lo dirige ahora.",
-  "agent.input.suggestions.accept": "para aceptar",
+  "agent.input.suggestions.accept": "Pulsa Tab para aceptar",
   "agent.input.suggestions.hint": "Predice el siguiente mensaje tras la respuesta del agente. Tab lo inserta sin enviarlo. Usa una pequeña solicitud adicional al modelo.",
   "agent.input.suggestions.label": "Sugerencias de mensajes del agente",
   "agent.manage.title": "Gestionar Agentes",

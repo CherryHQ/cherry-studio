@@ -1924,6 +1924,24 @@ export default function ComposerSurfaceRuntime({
             suggestion.dismiss?.()
             return true
           }
+          const steerShortcut = steerShortcutRef.current
+          if (
+            matchesComposerShortcut(event, ['CommandOrControl', 'Enter']) &&
+            !matchesComposerShortcut(event, sendMessageShortcutRef.current) &&
+            !isNewlinePressed &&
+            !(steerShortcut && matchesComposerShortcut(event, steerShortcut))
+          ) {
+            event.preventDefault()
+            event.stopPropagation()
+            if (event.repeat) return true
+            if (sendBlockedReasonRef.current) {
+              showBlockedSendReason()
+              return true
+            }
+            suggestion.dismiss?.()
+            void onSendDraftRef.current({ text: suggestion.text, tokens: [] })
+            return true
+          }
         }
 
         if (event.key === 'Escape' && isExpandedRef.current) {
@@ -2088,7 +2106,7 @@ export default function ComposerSurfaceRuntime({
         }
       }
     }),
-    [scheduleCompositionEndInputNotify, submitDraft]
+    [scheduleCompositionEndInputNotify, showBlockedSendReason, submitDraft]
   )
 
   const memoizedHandlePaste = useCallback(

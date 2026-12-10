@@ -7197,12 +7197,76 @@ describe('AgentComposer', () => {
   })
 
   describe('prompt suggestion capability gating', () => {
+    beforeEach(() => MockUseDataApiUtils.mockQueryData('/models', []))
+    afterEach(() => {
+      mocks.promptSuggestionsEnabled = false
+    })
+
     const completedReply = {
       id: 'reply-1',
       role: 'assistant' as const,
       parts: [{ type: 'text' as const, text: 'Done.' }],
       metadata: { status: 'success' as const }
     }
+
+    it('sends the suggestion literally from an empty composer and preserves a draft typed during send', async () => {
+      const suggestion = 'Explain <button> and **bold**.'
+      const pendingSend = Promise.withResolvers<undefined>()
+      mocks.promptSuggestionsEnabled = true
+      mocks.draftText = ''
+      mocks.sendMessage.mockReturnValueOnce(pendingSend.promise)
+      mocks.ipcApiRequest.mockImplementation(async (route: string) => {
+        if (route === 'ai.local_agents.session_info') {
+          return { info: { activeModel: { id: 'grok-4' }, models: [], images: true, resume: true } }
+        }
+        if (route === 'ai.agent.session.predict_prompt') return { supported: true, text: suggestion }
+        return undefined
+      })
+      render(
+        <AgentComposer
+          agentId="agent-grok"
+          sessionId="session-grok"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+          messages={[completedReply]}
+          resolvedAgent={{
+            ...createControlledAgent(),
+            id: 'agent-grok',
+            type: 'local',
+            localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'grok' }
+          }}
+          resolvedModel={undefined}
+        />
+      )
+      await waitFor(() => expect(mocks.surfaceProps?.promptSuggestion).toBe(suggestion))
+      const surface = mocks.surfaceProps!
+      expect(surface.text).toBe('')
+      expect(surface.sendDisabled).toBe(true)
+      let sent: ReturnType<ComposerSurfaceProps['onSendDraft']>
+      act(() => {
+        surface.onDismissPromptSuggestion?.()
+        sent = surface.onSendDraft({ text: suggestion, tokens: [] })
+      })
+      await waitFor(() =>
+        expect(mocks.sendMessage).toHaveBeenCalledExactlyOnceWith(
+          { text: suggestion },
+          {
+            body: expect.objectContaining({
+              userMessageParts: expect.arrayContaining([{ type: 'text', text: suggestion }])
+            })
+          }
+        )
+      )
+      expect(mocks.surfaceProps?.promptSuggestion).toBe('')
+      expect(mocks.surfaceProps?.text).toBe('')
+      act(() => mocks.surfaceProps?.onTextChange('Next draft'))
+      await act(async () => {
+        pendingSend.resolve(undefined)
+        await sent
+      })
+      expect(mocks.surfaceProps?.text).toBe('Next draft')
+    })
 
     it('skips prediction requests for local presets without promptSuggestion support', async () => {
       mocks.promptSuggestionsEnabled = true

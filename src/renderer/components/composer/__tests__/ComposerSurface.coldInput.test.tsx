@@ -1,8 +1,15 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
 import { useState } from 'react'
+import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import enUS from '@renderer/i18n/locales/en-us.json'
+import zhCN from '@renderer/i18n/locales/zh-cn.json'
+import { toast } from '@renderer/services/toast'
+import type * as Platform from '@renderer/utils/platform'
 
 import ComposerSurface, { type ComposerSurfaceProps } from '../ComposerSurface'
 
@@ -14,6 +21,16 @@ const runtime = vi.hoisted(() => {
   return { ready, resolve }
 })
 
+const quickPanel = vi.hoisted(() => ({ isVisible: false }))
+
+vi.mock('@renderer/utils/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof Platform>()),
+  platform: 'darwin',
+  isMac: true,
+  isWin: false,
+  isLinux: false
+}))
+
 vi.mock('../ComposerSurfaceRuntime', async (importOriginal) => {
   await runtime.ready
   return importOriginal()
@@ -24,7 +41,9 @@ vi.mock('@renderer/components/QuickPanel', () => {
     close: vi.fn(),
     dispatchKeyDown: () => false,
     getPanelGeneration: () => 0,
-    isVisible: false,
+    get isVisible() {
+      return quickPanel.isVisible
+    },
     open: vi.fn(),
     updateList: vi.fn()
   }
@@ -38,6 +57,8 @@ vi.mock('../ComposerToolRuntime', () => ({
 }))
 
 const tokens: ComposerSurfaceProps['tokens'] = []
+const literalSuggestion = 'Explain <button> and **bold**.'
+const commandReturn = { key: 'Enter', code: 'Enter', metaKey: true }
 const idleDescriptor = Object.getOwnPropertyDescriptor(window, 'requestIdleCallback')
 const cancelIdleDescriptor = Object.getOwnPropertyDescriptor(window, 'cancelIdleCallback')
 const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
@@ -47,6 +68,7 @@ let idleCallbacks: (() => void)[]
 
 beforeEach(() => {
   MockUsePreferenceUtils.resetMocks()
+  quickPanel.isVisible = false
   frames = new Map()
   idleCallbacks = []
   let frameId = 0
@@ -86,13 +108,16 @@ function Harness({
   initialText = '',
   markdownLivePreview,
   suggestion = '',
-  onSend = () => undefined
+  onSend = () => undefined,
+  editable,
+  sendBlockedReason,
+  steerShortcut
 }: {
   initialText?: string
   markdownLivePreview?: boolean
   suggestion?: string
-  onSend?: () => void
-}) {
+  onSend?: ComposerSurfaceProps['onSendDraft']
+} & Pick<ComposerSurfaceProps, 'editable' | 'sendBlockedReason' | 'steerShortcut'>) {
   const [text, setText] = useState(initialText)
   const [dismissed, setDismissed] = useState(false)
   return (
@@ -109,8 +134,10 @@ function Harness({
         placeholder="Painting prompt"
         promptSuggestion={!text && !dismissed ? suggestion : ''}
         onDismissPromptSuggestion={() => setDismissed(true)}
-        sendMessageShortcut={['Enter']}
-        sendDisabled={!text}
+        editable={editable}
+        steerShortcut={steerShortcut}
+        sendBlockedReason={sendBlockedReason}
+        sendDisabled={!text || !!sendBlockedReason}
         isLoading={false}
         onSendDraft={onSend}
         onPause={() => undefined}
@@ -152,6 +179,88 @@ it.each([
   await user.keyboard(`{${key}}`)
   expect(screen.getByLabelText('Stored draft')).toHaveTextContent('Run the tests.')
   expect(send).not.toHaveBeenCalled()
+})
+
+it('sends the literal suggestion only once with Cmd+Return from the cold textarea', async () => {
+  const user = userEvent.setup()
+  const send = vi.fn()
+  render(<Harness suggestion={literalSuggestion} onSend={send} />)
+  const fallback = screen.getByRole('textbox', { name: 'Painting prompt' })
+  await user.click(fallback)
+  for (const key of [
+    { key: 'Enter' },
+    { key: 'Enter', ctrlKey: true },
+    { ...commandReturn, shiftKey: true },
+    { ...commandReturn, isComposing: true },
+    { ...commandReturn, repeat: true }
+  ]) {
+    fireEvent.keyDown(fallback, key)
+  }
+  expect(send).not.toHaveBeenCalled()
+  expect(screen.getByText(literalSuggestion)).toBeInTheDocument()
+  fireEvent.keyDown(fallback, commandReturn)
+  fireEvent.keyDown(fallback, { ...commandReturn, repeat: true })
+  expect(send).toHaveBeenCalledExactlyOnceWith({ text: literalSuggestion, tokens: [] })
+  expect(screen.queryByText(literalSuggestion)).not.toBeInTheDocument()
+  expect(fallback).toHaveValue('')
+  await user.keyboard('New draft')
+  expect(fallback).toHaveValue('New draft')
+  await user.keyboard('{Enter}')
+  expect(send).toHaveBeenLastCalledWith({ text: 'New draft', tokens: [] })
+  expect(send).toHaveBeenCalledTimes(2)
+})
+
+it('shows the ordinary blocked-send feedback and keeps the suggestion available for Tab', () => {
+  const send = vi.fn()
+  render(<Harness suggestion={literalSuggestion} onSend={send} sendBlockedReason="Still loading" />)
+  const fallback = screen.getByRole('textbox', { name: 'Painting prompt' })
+  fireEvent.keyDown(fallback, commandReturn)
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith('Still loading')
+  expect(send).not.toHaveBeenCalled()
+  expect(screen.getByText(literalSuggestion)).toBeInTheDocument()
+  fireEvent.keyDown(fallback, { key: 'Tab' })
+  expect(fallback).toHaveValue(literalSuggestion)
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('leaves Cmd+Return to the configured send shortcut for empty and non-empty drafts', async () => {
+  MockUsePreferenceUtils.setPreferenceValue('chat.input.send_message_shortcut', ['CommandOrControl', 'Enter'])
+  const user = userEvent.setup()
+  const send = vi.fn()
+  render(<Harness suggestion={literalSuggestion} onSend={send} />)
+  const fallback = screen.getByRole('textbox', { name: 'Painting prompt' })
+  fireEvent.keyDown(fallback, commandReturn)
+  expect(send).not.toHaveBeenCalled()
+  expect(screen.getByText(literalSuggestion)).toBeInTheDocument()
+  await user.type(fallback, 'My draft')
+  fireEvent.keyDown(fallback, commandReturn)
+  expect(send).toHaveBeenCalledExactlyOnceWith({ text: 'My draft', tokens: [] })
+})
+
+it.each([
+  ['en-US', enUS, 'Press Tab to accept'],
+  ['zh-CN', zhCN, '按 Tab 采纳']
+] as const)('renders a non-interactive, localized Tab instruction in %s', async (language, catalog, instruction) => {
+  const i18n = createInstance()
+  await i18n.init({ lng: language, resources: { [language]: { translation: catalog } }, keySeparator: false })
+  const user = userEvent.setup()
+  const send = vi.fn()
+  render(
+    <I18nextProvider i18n={i18n}>
+      <Harness suggestion={literalSuggestion} onSend={send} />
+    </I18nextProvider>
+  )
+  expect(catalog['agent.input.suggestions.accept']).toBe(instruction)
+  const hint = screen.getByText(instruction)
+  expect(hint.parentElement?.querySelector('kbd, button, [tabindex], [role="button"]')).toBeNull()
+  expect(hint.closest('[aria-hidden="true"]')).toBeNull()
+  fireEvent.click(hint)
+  expect(screen.getByLabelText('Stored draft')).toBeEmptyDOMElement()
+  expect(send).not.toHaveBeenCalled()
+  await user.tab()
+  expect(screen.getByRole('textbox', { name: 'Other input' })).toHaveFocus()
+  await user.tab()
+  expect(screen.getByRole('textbox', { name: 'Painting prompt' })).toHaveFocus()
 })
 
 it('focuses the real editor before the next frame and retains its first typed character', async () => {
@@ -255,9 +364,87 @@ it('accepts a rich-editor suggestion literally and leaves it editable without se
   expect(screen.getByLabelText('Stored draft').textContent).toBe(`${suggestion}K`)
 })
 
+it('sends the literal suggestion with keypad Cmd+Enter from the real editor and keeps the next draft', async () => {
+  const user = userEvent.setup()
+  const send = vi.fn()
+  MockUsePreferenceUtils.setPreferenceValue('chat.input.steer_shortcut', null)
+  const { container } = render(<Harness suggestion={literalSuggestion} onSend={send} />)
+  await user.click(screen.getByRole('textbox', { name: 'Painting prompt' }))
+  runtime.resolve()
+  await act(() => vi.dynamicImportSettled())
+  const editor = container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')!
+  expect(editor).toHaveFocus()
+  fireEvent.keyDown(editor, { ...commandReturn, repeat: true })
+  expect(send).not.toHaveBeenCalled()
+  fireEvent.keyDown(editor, { ...commandReturn, code: 'NumpadEnter' })
+  expect(send).toHaveBeenCalledExactlyOnceWith({ text: literalSuggestion, tokens: [] })
+  expect(screen.queryByText(literalSuggestion)).not.toBeInTheDocument()
+  expect(editor.textContent).toBe('')
+  await user.keyboard('K')
+  await flushFrame()
+  expect(editor.textContent).toBe('K')
+  expect(screen.getByLabelText('Stored draft').textContent).toBe('K')
+  expect(send).toHaveBeenCalledTimes(1)
+})
+
+it('inserts a line break when Cmd+Return is bound to newline in the real editor', async () => {
+  MockUsePreferenceUtils.setPreferenceValue('chat.input.newline_shortcut', ['CommandOrControl', 'Enter'])
+  const send = vi.fn()
+  const { container } = render(<Harness suggestion={literalSuggestion} onSend={send} />)
+  fireEvent.focus(screen.getByRole('textbox', { name: 'Painting prompt' }))
+  runtime.resolve()
+  const editor = await waitFor(() => {
+    const element = container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')
+    expect(element).toBeInTheDocument()
+    return element!
+  })
+  fireEvent.keyDown(editor, commandReturn)
+  await flushFrame()
+  expect(screen.getByLabelText('Stored draft').textContent).toBe('\n')
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('sends a real draft with the active steer shortcut', async () => {
+  const send = vi.fn()
+  const { container } = render(
+    <Harness initialText="Steer the turn" steerShortcut={['CommandOrControl', 'Enter']} onSend={send} />
+  )
+  runtime.resolve()
+  const editor = await waitFor(() => {
+    const element = container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')
+    expect(element?.textContent).toBe('Steer the turn')
+    return element!
+  })
+  fireEvent.keyDown(editor, commandReturn)
+  expect(send).toHaveBeenCalledExactlyOnceWith({ text: 'Steer the turn', tokens: [] }, { steer: true })
+})
+
+it('does not send a suggestion through the real editor while the QuickPanel is open or the editor is read-only', async () => {
+  const send = vi.fn()
+  const { container, rerender } = render(<Harness suggestion={literalSuggestion} onSend={send} />)
+  fireEvent.focus(screen.getByRole('textbox', { name: 'Painting prompt' }))
+  runtime.resolve()
+  const editor = await waitFor(() => {
+    const element = container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')
+    expect(element).toBeInTheDocument()
+    return element!
+  })
+  quickPanel.isVisible = true
+  fireEvent.keyDown(editor, commandReturn)
+  expect(send).not.toHaveBeenCalled()
+  quickPanel.isVisible = false
+  expect(screen.getByText(literalSuggestion)).toBeInTheDocument()
+
+  rerender(<Harness suggestion={literalSuggestion} onSend={send} editable={false} />)
+  await waitFor(() => expect(editor).toHaveAttribute('contenteditable', 'false'))
+  fireEvent.keyDown(editor, commandReturn)
+  expect(send).not.toHaveBeenCalled()
+})
+
 it('dismisses on Escape and does not accept while an IME is composing', async () => {
   const user = userEvent.setup()
-  const view = render(<Harness suggestion="Run the tests." />)
+  const send = vi.fn()
+  const view = render(<Harness suggestion="Run the tests." onSend={send} />)
   await user.click(screen.getByRole('textbox', { name: 'Painting prompt' }))
   runtime.resolve()
   await act(() => vi.dynamicImportSettled())
@@ -265,10 +452,14 @@ it('dismisses on Escape and does not accept while an IME is composing', async ()
   const editor = view.container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')!
   expect(editor).toHaveFocus()
   fireEvent.keyDown(editor, { key: 'Tab', isComposing: true })
+  fireEvent.keyDown(editor, { ...commandReturn, isComposing: true })
+  expect(send).not.toHaveBeenCalled()
   expect(screen.getByLabelText('Stored draft')).toBeEmptyDOMElement()
   expect(screen.getByText('Run the tests.')).toBeInTheDocument()
   await user.keyboard('{Escape}')
   expect(screen.queryByText('Run the tests.')).not.toBeInTheDocument()
+  fireEvent.keyDown(editor, commandReturn)
+  expect(send).not.toHaveBeenCalled()
   await user.keyboard('{Tab}')
   expect(screen.getByLabelText('Stored draft')).toBeEmptyDOMElement()
 })

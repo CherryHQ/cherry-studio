@@ -184,7 +184,7 @@
   "agent.input.placeholder": "메시지를 입력하세요. /로 경로나 명령을 검색하고 @로 파일과 세션을 찾으세요.",
   "agent.input.placeholder_steering": "메모 추가 — 현재 단계가 끝난 후 전달됩니다",
   "agent.input.placeholder_streaming": "에이전트가 작업 중입니다 — {{sendKey}}로 후속 요청을 대기열에 추가하고 {{steerKey}}로 즉시 방향을 바꿀 수 있습니다.",
-  "agent.input.suggestions.accept": "수락",
+  "agent.input.suggestions.accept": "Tab 키를 눌러 수락하세요",
   "agent.input.suggestions.hint": "에이전트가 답장한 후 다음 프롬프트 하나를 예측합니다. Tab으로 전송하지 않고 입력란에 채웁니다. 소량의 추가 모델 요청을 사용합니다.",
   "agent.input.suggestions.label": "에이전트 프롬프트 제안",
   "agent.manage.title": "에이전트 관리",

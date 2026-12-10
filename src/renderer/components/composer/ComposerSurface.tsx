@@ -452,6 +452,23 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
                   props.onDismissPromptSuggestion?.()
                   return
                 }
+                if (
+                  matchesComposerShortcut(event, ['CommandOrControl', 'Enter']) &&
+                  !matchesComposerShortcut(event, sendMessageShortcut) &&
+                  !matchesComposerShortcut(event, newlineShortcut) &&
+                  !(props.steerShortcut && matchesComposerShortcut(event, props.steerShortcut))
+                ) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (event.repeat) return
+                  if (sendBlockedReasonRef.current) {
+                    showBlockedSendReason()
+                    return
+                  }
+                  props.onDismissPromptSuggestion?.()
+                  void props.onSendDraft({ text: props.promptSuggestion, tokens: [] })
+                  return
+                }
               }
               if (navigateInputHistory(event)) {
                 event.preventDefault()
