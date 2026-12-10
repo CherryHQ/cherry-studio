@@ -56,3 +56,79 @@ it.each([2000, 4000])('keeps fenced Python indented across %i-character messages
     'def hello():\n\n' + lines
   )
 })
+
+describe('splitMarkdownMessage', () => {
+  it.each(['c++', 'objective-c', 'ts title="demo.ts"'])(
+    'keeps %s fences balanced across chunks and leaves trailing prose unwrapped',
+    (info) => {
+      const codeLines = 'std::cout << "hello" << std::endl;\n'.repeat(12)
+      const prose = 'After code block ' + 'word '.repeat(50)
+      const text = `\`\`\`${info}\n${codeLines}\`\`\`   \n\n${prose}`
+
+      const chunks = splitMarkdownMessage(text, 200)
+      expect(chunks.length).toBeGreaterThan(2)
+      for (const chunk of chunks) {
+        expect(chunk.length).toBeLessThanOrEqual(200)
+        expect(chunk.trim().length).toBeGreaterThan(0)
+      }
+
+      const tailChunks = chunks.slice(chunks.findIndex((chunk) => chunk.includes('After code block')))
+      expect(tailChunks.length).toBeGreaterThanOrEqual(1)
+      expect(tailChunks.join('')).toContain(prose)
+      for (const tail of tailChunks) {
+        expect(tail).not.toMatch(/^```/)
+        expect(tail).not.toMatch(/\n```$/)
+      }
+      expect(chunks[0]).toMatch(new RegExp(`^\\\`\\\`\\\`${info.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n`))
+      expect(chunks[0]).toMatch(/```$/)
+      expect(chunks[1]).toMatch(/^```/)
+    }
+  )
+
+  it('keeps 4-backtick outer fences balanced when containing inner 3-backtick blocks', () => {
+    const innerBlock = '```python\nprint("nested code block")\n```\n'.repeat(8)
+    const prose = 'After outer fence ' + 'trailing '.repeat(30)
+    const text = `\`\`\`\`markdown\n${innerBlock}\`\`\`\`\n\n${prose}`
+
+    const chunks = splitMarkdownMessage(text, 200)
+    expect(chunks.length).toBeGreaterThan(2)
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(200)
+    }
+
+    expect(chunks[0]).toMatch(/^````markdown\n[\s\S]*\n````$/)
+    expect(chunks[1]).toMatch(/^````markdown\n/)
+    const tailChunks = chunks.slice(chunks.findIndex((chunk) => chunk.includes('After outer fence')))
+    expect(tailChunks.join('')).toContain(prose)
+    for (const tail of tailChunks) {
+      expect(tail).not.toMatch(/^````/)
+      expect(tail).not.toMatch(/````$/)
+    }
+  })
+
+  it.each([
+    '\n\n' + 'a'.repeat(25),
+    '\n\n'.repeat(12) + 'a'.repeat(25),
+    '    ' + 'a'.repeat(25),
+    'a'.repeat(20) + '\n\n'
+  ])('does not emit whitespace-only chunks for %j', (text) => {
+    const chunks = splitMarkdownMessage(text, 20)
+    expect(chunks.length).toBeGreaterThanOrEqual(1)
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(20)
+      expect(chunk.trim().length).toBeGreaterThan(0)
+    }
+    expect(chunks.join('').trim()).toBe(text.trim())
+  })
+
+  it('preserves leading indentation on a single long line without emitting a space-only chunk', () => {
+    const text = '    ' + 'a'.repeat(25)
+    const chunks = splitMarkdownMessage(text, 20)
+    expect(chunks).toEqual(['    ' + 'a'.repeat(16), 'a'.repeat(9)])
+  })
+
+  it('terminates within the character limit when maxLength is too small to reserve fence overhead', () => {
+    const chunks = splitMarkdownMessage('```a```bc', 8)
+    expect(chunks).toEqual(['```a```b', 'c'])
+  })
+})

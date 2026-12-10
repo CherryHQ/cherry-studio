@@ -31,41 +31,59 @@ export function findMessageSplitIndex(prefix: string): number {
   return prefix.length
 }
 
+const OPENING_BACKTICK_FENCE = /^ {0,3}(`{3,})([^`\r\n]*)\r?$/
+const CLOSING_BACKTICK_FENCE = /^ {0,3}(`{3,})[ \t]*\r?$/
+
+/** Split Markdown text into bounded chunks while keeping backtick fences balanced. */
 export function splitMarkdownMessage(text: string, maxLength: number): string[] {
   if (text.length <= maxLength) return [text]
 
-  // Leave room to close and reopen a code fence so the SDK never splits a chunk itself.
-  const contentLimit = text.includes('```') ? maxLength - 8 : maxLength
-  const rawChunks: string[] = []
-  let remaining = text
-  while (remaining.length > contentLimit) {
-    let splitIndex = remaining.lastIndexOf('\n\n', contentLimit - 2)
-    if (splitIndex >= 0) splitIndex += 2
-    if (splitIndex <= 0) {
-      splitIndex = remaining.lastIndexOf('\n', contentLimit - 1)
-      if (splitIndex >= 0) splitIndex += 1
-    }
-    if (splitIndex <= 0) {
-      splitIndex = remaining.lastIndexOf(' ', contentLimit - 1)
-      if (splitIndex >= 0) splitIndex += 1
-    }
-    if (splitIndex <= 0) splitIndex = clampSurrogateBoundary(remaining, contentLimit)
-    rawChunks.push(remaining.slice(0, splitIndex))
-    remaining = remaining.slice(splitIndex)
+  let maxFenceLength = 0
+  for (const match of text.matchAll(/`{3,}/g)) {
+    const len = match[0].length
+    if (len > maxFenceLength && 2 * (len + 1) < maxLength) maxFenceLength = len
   }
-  rawChunks.push(remaining)
 
-  let fenceLanguage: string | null = null
-  return rawChunks.map((chunk) => {
-    const incomingFenceLanguage = fenceLanguage
-    for (const line of chunk.split('\n')) {
-      const match = /^```(\w*)\r?$/.exec(line)
-      if (match) fenceLanguage = fenceLanguage === null ? match[1] : null
+  // Leave room to close and reopen a code fence so the SDK never splits a chunk itself.
+  const contentLimit = maxFenceLength > 0 ? maxLength - 2 * (maxFenceLength + 1) : maxLength
+  const rawChunks: { text: string; atLineStart: boolean }[] = []
+  let remaining = text
+  let nextAtLineStart = true
+  while (remaining.length > contentLimit) {
+    const prefix = remaining.slice(0, clampSurrogateBoundary(remaining, contentLimit))
+    const end = findMessageSplitIndex(prefix)
+    const part = prefix.slice(0, end)
+    if (part.trim()) rawChunks.push({ text: part, atLineStart: nextAtLineStart })
+    nextAtLineStart = part.endsWith('\n')
+    remaining = remaining.slice(end)
+  }
+  if (remaining.trim()) rawChunks.push({ text: remaining, atLineStart: nextAtLineStart })
+
+  let openFence: { marker: string; info: string } | null = null
+  return rawChunks.map(({ text: chunk, atLineStart }) => {
+    const incomingFence = openFence
+    const lines = chunk.split('\n')
+    for (let i = atLineStart ? 0 : 1; i < lines.length; i++) {
+      if (openFence === null) {
+        const match = OPENING_BACKTICK_FENCE.exec(lines[i])
+        if (match && match[1].length <= maxFenceLength) {
+          openFence = { marker: match[1], info: match[2].trim() }
+        }
+      } else {
+        const match = CLOSING_BACKTICK_FENCE.exec(lines[i])
+        if (match && match[1].length >= openFence.marker.length) openFence = null
+      }
     }
 
-    const suffix = fenceLanguage === null ? '' : chunk.endsWith('\n') ? '```' : '\n```'
-    const preferredPrefix = incomingFenceLanguage === null ? '' : `\`\`\`${incomingFenceLanguage}\n`
-    const prefix = preferredPrefix.length <= maxLength - chunk.length - suffix.length ? preferredPrefix : '```\n'
+    const suffix = openFence === null ? '' : chunk.endsWith('\n') ? openFence.marker : `\n${openFence.marker}`
+    let prefix = ''
+    if (incomingFence !== null) {
+      const preferredPrefix = `${incomingFence.marker}${incomingFence.info}\n`
+      prefix =
+        preferredPrefix.length <= maxLength - chunk.length - suffix.length
+          ? preferredPrefix
+          : `${incomingFence.marker}\n`
+    }
     return `${prefix}${chunk}${suffix}`
   })
 }
