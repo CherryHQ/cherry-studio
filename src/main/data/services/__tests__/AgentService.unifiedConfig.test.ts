@@ -9,7 +9,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { groupTable } from '@data/db/schemas/group'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -172,7 +171,7 @@ describe('AgentService unified configuration, groupId, and emoji', () => {
   })
 })
 
-describe('AgentSessionMessageService siblingsGroupId and compactionSummary', () => {
+describe('AgentSessionMessageService siblingsGroupId', () => {
   const dbh = setupTestDatabase()
   const SESSION_ID = 'unified-session-1'
   const MSG_WITH_GROUP = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d101'
@@ -195,7 +194,7 @@ describe('AgentSessionMessageService siblingsGroupId and compactionSummary', () 
       .run()
   })
 
-  it('persists siblingsGroupId on create, exposes compactionSummary when set, and omits 0/null defaults', () => {
+  it('persists siblingsGroupId on create and omits 0 default', () => {
     const saved = agentSessionMessageService.saveMessage({
       sessionId: SESSION_ID,
       message: {
@@ -208,7 +207,6 @@ describe('AgentSessionMessageService siblingsGroupId and compactionSummary', () 
     })
 
     expect(saved.siblingsGroupId).toBe(42)
-    expect(saved).not.toHaveProperty('compactionSummary')
     expect(AgentSessionMessageEntitySchema.parse(saved)).toEqual(saved)
 
     const defaultMsg = agentSessionMessageService.saveMessage({
@@ -222,18 +220,10 @@ describe('AgentSessionMessageService siblingsGroupId and compactionSummary', () 
     })
 
     expect(defaultMsg).not.toHaveProperty('siblingsGroupId')
-    expect(defaultMsg).not.toHaveProperty('compactionSummary')
     expect(AgentSessionMessageEntitySchema.parse(defaultMsg)).toEqual(defaultMsg)
-
-    dbh.db
-      .update(agentSessionMessageTable)
-      .set({ compactionSummary: 'Compacted summary text' })
-      .where(eq(agentSessionMessageTable.id, MSG_WITH_GROUP))
-      .run()
 
     const reloaded = agentSessionMessageService.getSessionMessage(SESSION_ID, MSG_WITH_GROUP)
     expect(reloaded.siblingsGroupId).toBe(42)
-    expect(reloaded.compactionSummary).toBe('Compacted summary text')
     expect(AgentSessionMessageEntitySchema.parse(reloaded)).toEqual(reloaded)
 
     const listed = agentSessionMessageService.listSessionMessages(SESSION_ID)
@@ -242,9 +232,7 @@ describe('AgentSessionMessageService siblingsGroupId and compactionSummary', () 
     expect(listedWithGroup).toBeDefined()
     expect(listedDefault).toBeDefined()
     expect(listedWithGroup?.siblingsGroupId).toBe(42)
-    expect(listedWithGroup?.compactionSummary).toBe('Compacted summary text')
     expect(listedDefault).not.toHaveProperty('siblingsGroupId')
-    expect(listedDefault).not.toHaveProperty('compactionSummary')
 
     const metadataPage = agentSessionMessageService.listLiveCreatedInRangeMetadataPage({
       fromMs: 0,

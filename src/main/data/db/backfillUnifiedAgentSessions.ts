@@ -70,6 +70,39 @@ function sanitizeStoredMessageData(rawData: unknown): {
   return { parts, storedData }
 }
 
+function attachLegacyCompactionAnchorPart(
+  parts: readonly CherryMessagePart[],
+  messageId: string,
+  compactionSummary: string | null | undefined
+): CherryMessagePart[] {
+  if (!compactionSummary) return [...parts]
+  let updatedExisting = false
+  const nextParts = parts.map((part): CherryMessagePart => {
+    if (updatedExisting || part.type !== 'data-compaction-anchor') return part
+    const data = part.data
+    if (data?.status !== 'done') return part
+    updatedExisting = true
+    if (typeof data.summary === 'string' && data.summary.length > 0) return part
+    return {
+      ...part,
+      data: { ...data, summary: compactionSummary }
+    }
+  })
+  if (updatedExisting) return nextParts
+  return [
+    ...nextParts,
+    {
+      type: 'data-compaction-anchor',
+      id: `compaction-backfill-${messageId}`,
+      data: {
+        status: 'done',
+        phase: 'turn-start',
+        summary: compactionSummary
+      }
+    }
+  ]
+}
+
 function extractSearchableTextFromParts(parts: readonly CherryMessagePart[]): string {
   const segments: string[] = []
   for (const part of parts) {
@@ -346,7 +379,8 @@ export function backfillAssistantsAndTopicsToUnifiedAgents(
         )
 
         for (const { row: msg, resolvedParentId } of ordered) {
-          const { parts, storedData } = sanitizeStoredMessageData(msg.data)
+          const { parts: rawParts, storedData } = sanitizeStoredMessageData(msg.data)
+          const parts = attachLegacyCompactionAnchorPart(rawParts, msg.id, msg.compactionSummary)
           const searchableText = extractSearchableTextFromParts(parts)
 
           const msgResult = tx
@@ -363,7 +397,6 @@ export function backfillAssistantsAndTopicsToUnifiedAgents(
               modelId: msg.modelId,
               messageSnapshot: msg.messageSnapshot,
               stats: msg.stats,
-              compactionSummary: msg.compactionSummary,
               createdAt: msg.createdAt,
               updatedAt: msg.updatedAt
             })

@@ -38,7 +38,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 const SYSTEM_WORKSPACE_BASE = '/tmp/cherry-system-workspaces'
 
 describe('migration 0052 migrate-forward', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0052_illegal_edwin_jarvis' })
+  const dbh = setupTestDatabase({ beforeMigration: '0052_slow_silver_sable' })
 
   it('adds unified columns without dropping legacy tables or auto-backfilling live rows', () => {
     const groupId = uuidv4()
@@ -107,14 +107,13 @@ describe('migration 0052 migrate-forward', () => {
     const [afterGroupDelete] = dbh.db.select().from(agentTable).where(eq(agentTable.id, agentId)).all()
     expect(afterGroupDelete.groupId).toBeNull()
 
-    // Pre-existing messages keep default siblingsGroupId = 0 and compactionSummary = null.
+    // Pre-existing messages keep default siblingsGroupId = 0.
     const [migratedMsg] = dbh.db
       .select()
       .from(agentSessionMessageTable)
       .where(eq(agentSessionMessageTable.id, userMsgId))
       .all()
     expect(migratedMsg.siblingsGroupId).toBe(0)
-    expect(migratedMsg.compactionSummary).toBeNull()
 
     // Legacy tables are preserved and 0052 does NOT auto-backfill live rows.
     expect(dbh.db.select().from(assistantTable).where(eq(assistantTable.id, assistantId)).all()).toHaveLength(1)
@@ -437,7 +436,7 @@ describe('backfillAssistantsAndTopicsToUnifiedAgents', () => {
       agentsMigrated: 2,
       sessionsMigrated: 2,
       messagesMigrated: 5,
-      partsMigrated: 7,
+      partsMigrated: 8,
       workspacesCreated: 2
     })
 
@@ -555,7 +554,7 @@ describe('backfillAssistantsAndTopicsToUnifiedAgents', () => {
       .all()
     expect(migratedDeletedSession.deletedAt).toBe(1600)
 
-    // 4. Verify message metadata, siblingsGroupId, compactionSummary, ForbiddenHarnessFields stripping, and parts.
+    // 4. Verify message metadata, siblingsGroupId, compactionSummary -> data-compaction-anchor part, ForbiddenHarnessFields stripping, and parts.
     const sessionMessages = dbh.db
       .select()
       .from(agentSessionMessageTable)
@@ -578,7 +577,6 @@ describe('backfillAssistantsAndTopicsToUnifiedAgents', () => {
 
     const migratedBranch1 = sessionMessages.find((m) => m.id === branch1MsgId)!
     expect(migratedBranch1.siblingsGroupId).toBe(1)
-    expect(migratedBranch1.compactionSummary).toBe('Compacted summary at branch 1')
     expect(migratedBranch1.modelId).toBe(modelId)
     expect(migratedBranch1.messageSnapshot).toEqual({
       id: activeAssistantId,
@@ -592,24 +590,32 @@ describe('backfillAssistantsAndTopicsToUnifiedAgents', () => {
     expect(migratedBranch1.data).not.toHaveProperty('runtimeHistoryOnly')
     expect(migratedBranch1.data).not.toHaveProperty('runtimeResumeToken')
 
-    // Entity schema validates with siblingsGroupId & compactionSummary.
+    // Entity schema validates with siblingsGroupId and converted data-compaction-anchor part.
+    const expectedCompactionAnchor = {
+      type: 'data-compaction-anchor',
+      id: `compaction-backfill-${branch1MsgId}`,
+      data: {
+        status: 'done',
+        phase: 'turn-start',
+        summary: 'Compacted summary at branch 1'
+      }
+    }
     expect(
       AgentSessionMessageEntitySchema.parse({
         id: migratedBranch1.id,
         sessionId: migratedBranch1.sessionId,
         role: 'assistant',
-        data: { parts: branch1Parts, modelSelection: 'explicit' },
+        data: { parts: [...branch1Parts, expectedCompactionAnchor], modelSelection: 'explicit' },
         searchableText: migratedBranch1.searchableText,
         status: 'success',
         modelId: migratedBranch1.modelId,
         messageSnapshot: migratedBranch1.messageSnapshot,
         stats: migratedBranch1.stats,
         siblingsGroupId: migratedBranch1.siblingsGroupId,
-        compactionSummary: migratedBranch1.compactionSummary,
         createdAt: new Date(migratedBranch1.createdAt).toISOString(),
         updatedAt: new Date(migratedBranch1.updatedAt).toISOString()
-      }).compactionSummary
-    ).toBe('Compacted summary at branch 1')
+      }).siblingsGroupId
+    ).toBe(1)
 
     // Verify normalized parts order and reassembly via attachAgentSessionMessagePartsTx.
     const branch1PartRows = dbh.db
@@ -622,16 +628,18 @@ describe('backfillAssistantsAndTopicsToUnifiedAgents', () => {
       [0, 'reasoning'],
       [1, 'dynamic-tool'],
       [2, 'file'],
-      [3, 'text']
+      [3, 'text'],
+      [4, 'data-compaction-anchor']
     ])
     const [attached] = attachAgentSessionMessagePartsTx(dbh.db, [migratedBranch1])
-    expect(attached.data.parts).toEqual(branch1Parts)
+    expect(attached.data.parts).toEqual([...branch1Parts, expectedCompactionAnchor])
 
-    // 5. Verify FTS5 indexing (text parts indexed, reasoning parts excluded).
+    // 5. Verify FTS5 indexing (text parts indexed, reasoning & compactionSummary excluded).
     expect(matchFtsIds('quantumneedle')).toEqual([userMsgId])
     expect(matchFtsIds('alphareply')).toEqual([branch1MsgId])
     expect(matchFtsIds('betareply')).toEqual([branch2MsgId])
     expect(matchFtsIds('hiddenreasoningsecret')).toEqual([])
+    expect(matchFtsIds('Compacted summary at branch')).toEqual([])
 
     // 6. Verify idempotency when executed a second time.
     const secondRun = backfillAssistantsAndTopicsToUnifiedAgents(dbh.db, {

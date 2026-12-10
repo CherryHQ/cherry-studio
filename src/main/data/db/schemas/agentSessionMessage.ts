@@ -26,7 +26,6 @@ export const agentSessionMessageTable = sqliteTable(
     modelId: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     messageSnapshot: text({ mode: 'json' }).$type<MessageSnapshot>(),
     stats: text({ mode: 'json' }).$type<MessageStats>(),
-    compactionSummary: text(),
     contextId: text().references(() => agentSessionContextTable.id),
     inputContextId: text().references(() => agentSessionContextTable.id),
     nativeInputId: text(),

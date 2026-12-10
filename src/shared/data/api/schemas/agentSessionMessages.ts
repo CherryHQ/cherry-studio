@@ -75,7 +75,6 @@ export const AgentSessionMessageEntitySchema = AgentSessionMessageBaseSchema.ext
   replyId: z.string().nullable().optional(),
   siblings: z.array(z.string()).optional(),
   siblingsGroupId: z.number().int().optional(),
-  compactionSummary: z.string().nullable().optional(),
   historyActions: AgentSessionHistoryActionsSchema.optional(),
   provenance: MessageProvenanceSchema.nullable().optional(),
   searchableText: z.string(),

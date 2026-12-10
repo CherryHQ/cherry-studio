@@ -258,12 +258,7 @@ function agentSessionMessageEntityJsonBytes(): SQL<number> {
     then json_set(${baseEntityJson}, '$.siblingsGroupId', ${sessionMessagesTable.siblingsGroupId})
     else ${baseEntityJson}
   end`
-  const withOptionalFields = sql`case
-    when ${sessionMessagesTable.compactionSummary} is not null
-    then json_set(${withSiblingsGroupId}, '$.compactionSummary', ${sessionMessagesTable.compactionSummary})
-    else ${withSiblingsGroupId}
-  end`
-  return sql<number>`length(cast(${withOptionalFields} as blob)) + coalesce((
+  return sql<number>`length(cast(${withSiblingsGroupId} as blob)) + coalesce((
     select sum(
       case json_extract(part.payload, '$.state')
         when 'output-available' then case
@@ -3120,7 +3115,6 @@ export class AgentSessionMessageService {
       pos: row.pos,
       replyId: row.replyId,
       ...(row.siblingsGroupId ? { siblingsGroupId: row.siblingsGroupId } : {}),
-      ...(row.compactionSummary != null ? { compactionSummary: row.compactionSummary } : {}),
       delivery:
         row.delivery && row.deliveryStatus
           ? {
