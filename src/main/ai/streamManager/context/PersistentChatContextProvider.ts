@@ -929,7 +929,12 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     // verify the full candidate (prefix + suffix) and resolve to no-window
     // instead — the caller then serves as-is so the failure classifies with a
     // recovery action (single-message overflow).
-    if (this.estimateContext(windowed, dialect) > hardCeiling) return null
+    // Verify with a flat tokenx total, NOT the anchored trigger estimate: a
+    // retained assistant still carries the `contextTokens` measured against
+    // the PRE-TRIM history, so the anchor would charge the dropped prefix
+    // against the candidate and reject a fitting window (then the caller
+    // serves the original over-window history as-is).
+    if (this.estimateTotal(windowed, dialect) > hardCeiling) return null
     return windowed
   }
 
