@@ -2211,6 +2211,10 @@ describe('listModels — Phase Router model kinds', () => {
       throwOnError: true
     })
     expect(models.map((m) => m.apiModelId)).toEqual(['gpt-oss-120b', 'claude-opus-5-5'])
+    expect(models.map((m) => m.endpointTypes)).toEqual([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    ])
     expect(aiSdkGetFromApiMock.mock.calls[0][0].url).toBe('https://router.phase.xyz/v1/models')
   })
 })

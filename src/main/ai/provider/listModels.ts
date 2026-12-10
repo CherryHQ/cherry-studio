@@ -1142,11 +1142,19 @@ const phaseRouterFetcher: ModelFetcher = {
     })
     warnSkippedOpenAIModelEntries(provider.id, response)
     // The catalog also lists image, video, audio, embedding and rerank models; the chat route rejects them.
+    // Every chat model is also served on /v1/messages (translated to the same chat route), so the Messages
+    // dialect is declared per model after Chat Completions, the in-app default.
     return listing(
       dedup(
         response.data.filter((m) => m.phase?.kind === 'chat'),
         (m) => m.id
-      ).map((m) => toModel(m.id, provider, { name: m.name || m.id, ownedBy: m.owned_by }))
+      ).map((m) =>
+        toModel(m.id, provider, {
+          name: m.name || m.id,
+          ownedBy: m.owned_by,
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+        })
+      )
     )
   }
 }
