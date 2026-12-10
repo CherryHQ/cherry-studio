@@ -1129,6 +1129,23 @@ describe('CherryCloudService', () => {
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
   })
 
+  it.each([
+    ['cannot be reached', new AccountsPortalError('network_error', 'accounts-portal did not answer')],
+    ['returns a server error', new AccountsPortalError('http_503', 'http_503', { status: 503 })]
+  ])('reports an unavailable login service when accounts-portal token exchange %s', async (_label, error) => {
+    mocks.portal.completeSignIn.mockRejectedValueOnce(error)
+    const service = await createService()
+    const login = service.startLogin()
+    const failure = expect(login).rejects.toBeInstanceOf(CherryCloudLoginUnavailableError)
+    await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
+
+    await expect(loopbackCallback()(portalCallback())).rejects.toBeInstanceOf(CherryCloudLoginUnavailableError)
+    await failure
+    expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
+    expect(mocks.portal.enterCloud).not.toHaveBeenCalled()
+    expect(mocks.savedSession).toBeNull()
+  })
+
   it('clears a matching pending authorization when the user denies access', async () => {
     const service = await createService()
     await startAuthorization(service)
