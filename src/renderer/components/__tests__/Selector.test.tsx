@@ -137,4 +137,37 @@ describe('Selector', () => {
 
     expect(screen.getByRole('combobox', { name: /system/i })).toBeInTheDocument()
   })
+
+  it('opens with ArrowDown, focuses the selected option and moves with arrow keys, skipping disabled ones', async () => {
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+
+    render(
+      <Selector
+        value={2}
+        onChange={onChange}
+        options={[
+          { label: 'One', value: 1 },
+          { label: 'Two', value: 2 },
+          { label: 'Three', value: 3, disabled: true },
+          { label: 'Four', value: 4 }
+        ]}
+      />
+    )
+
+    screen.getByRole('combobox').focus()
+    await user.keyboard('{ArrowDown}')
+
+    expect(await screen.findByRole('option', { name: 'Two' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { name: 'Four' })).toHaveFocus()
+    await user.keyboard('{Home}')
+    expect(screen.getByRole('option', { name: 'One' })).toHaveFocus()
+    await user.keyboard('{End}')
+    expect(screen.getByRole('option', { name: 'Four' })).toHaveFocus()
+    await user.keyboard('{ArrowUp}{ArrowUp}')
+    expect(screen.getByRole('option', { name: 'One' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(onChange).toHaveBeenCalledWith(1)
+  })
 })
