@@ -38,6 +38,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  HelpTooltip,
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
@@ -48,7 +49,8 @@ import {
   Progress,
   SegmentedControl,
   Skeleton,
-  Switch
+  Switch,
+  Tooltip
 } from '@cherrystudio/ui'
 import { type IconRef, modelIconRef, providerIconRef, useIcon } from '@cherrystudio/ui/icons'
 import { dataApiService } from '@data/DataApiService'
@@ -56,7 +58,13 @@ import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
-import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import {
+  SettingDivider,
+  SettingGroup,
+  SettingRow,
+  SettingRowTitle,
+  SettingsPageHeader
+} from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProviderMutations } from '@renderer/hooks/useProvider'
@@ -80,6 +88,9 @@ import type { OutputFor } from '@shared/ipc/types'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
+const flatGroupClassName = 'mt-10 border-t-0 pt-0 first:mt-0'
+const rowDividerClassName = 'my-0 border-t-0 bg-border/70'
+
 const GROUP_TITLE_KEYS = {
   embedding: 'settings.dependencies.localModels.group.embedding',
   ocr: 'settings.dependencies.localModels.group.ocr',
@@ -87,6 +98,8 @@ const GROUP_TITLE_KEYS = {
   tts: 'settings.dependencies.localModels.group.tts',
   llm: 'settings.dependencies.localModels.group.llm'
 } as const satisfies Record<LocalModelCapability, string>
+
+const SECTION_ORDER: readonly LocalModelCapability[] = ['llm', 'embedding', 'ocr', 'asr', 'tts']
 
 /** The page's tabs: speech recognition and synthesis share one audio tab. */
 const CATEGORY_LABEL_KEYS = {
@@ -182,13 +195,13 @@ const VENDOR_LABELS = { amd: 'AMD', nvidia: 'NVIDIA', intel: 'Intel', apple: 'Ap
 /** Display metadata belongs to the installed model, not its capability. */
 const MODEL_CARDS = {
   'qwen3-asr-1.7b-8bit': {
-    icon: <Mic className="size-5" />,
+    icon: <Mic className="size-4" />,
     nameKey: 'settings.voice.model.qwen3_asr',
     summaryKey: 'settings.dependencies.localModels.summary.qwen3-asr-1.7b-8bit',
     sources: ['Qwen/Qwen3-ASR-1.7B-hf']
   },
   'lfm2.5-1.2b-q4_k_m': {
-    icon: <MessageSquareText className="size-5" />,
+    icon: <MessageSquareText className="size-4" />,
     name: 'LFM2.5-1.2B-Instruct',
     vendor: 'Liquid AI',
     logo: modelIconRef('liquid'),
@@ -197,7 +210,7 @@ const MODEL_CARDS = {
     sources: ['LiquidAI/LFM2.5-1.2B-Instruct-GGUF']
   },
   'gemma-4-e4b-it-q4_0': {
-    icon: <MessageSquareText className="size-5" />,
+    icon: <MessageSquareText className="size-4" />,
     name: 'Gemma 4 E4B IT',
     vendor: 'Google',
     quant: 'Q4_0',
@@ -205,7 +218,7 @@ const MODEL_CARDS = {
     sources: ['ggml-org/gemma-4-E4B-it-GGUF']
   },
   'gpt-oss-20b-mxfp4': {
-    icon: <MessageSquareText className="size-5" />,
+    icon: <MessageSquareText className="size-4" />,
     name: 'gpt-oss-20b',
     vendor: 'OpenAI',
     quant: 'MXFP4',
@@ -213,7 +226,7 @@ const MODEL_CARDS = {
     sources: ['ggml-org/gpt-oss-20b-GGUF']
   },
   'qwen3.8-flash-next-iq4_nl': {
-    icon: <MessageSquareText className="size-5" />,
+    icon: <MessageSquareText className="size-4" />,
     name: 'Qwen3.8-Flash-Next',
     vendor: 'Qwen',
     quant: 'IQ4_NL',
@@ -221,39 +234,39 @@ const MODEL_CARDS = {
     sources: ['ggml-org/Qwen3.8-Flash-Next-GGUF']
   },
   'kokoro-multi-lang-v1.1': {
-    icon: <Volume2 className="size-5" />,
+    icon: <Volume2 className="size-4" />,
     nameKey: 'settings.voice.model.kokoro_tts',
     summaryKey: 'settings.dependencies.localModels.summary.kokoro-multi-lang-v1.1',
     sources: ['csukuangfj/kokoro-multi-lang-v1_1']
   },
   'qwen3-tts-0.6b-customvoice-8bit': {
-    icon: <Volume2 className="size-5" />,
+    icon: <Volume2 className="size-4" />,
     nameKey: 'settings.voice.model.qwen3_tts',
     summaryKey: 'settings.dependencies.localModels.summary.qwen3-tts-0.6b-customvoice-8bit',
     sources: ['Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice']
   },
   'funasr-nano-int8': {
-    icon: <Mic className="size-5" />,
+    icon: <Mic className="size-4" />,
     nameKey: 'settings.voice.model.funasr',
     logo: providerIconRef('modelscope'),
     summaryKey: 'settings.dependencies.localModels.summary.funasr-nano-int8',
     sources: ['csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30']
   },
   'qwen3-embedding-0.6b': {
-    icon: <Boxes className="size-5" />,
+    icon: <Boxes className="size-4" />,
     nameKey: 'settings.dependencies.localModels.embedding.name',
     summaryKey: 'settings.dependencies.localModels.summary.qwen3-embedding-0.6b',
     sources: ['onnx-community/Qwen3-Embedding-0.6B-ONNX']
   },
   'pp-ocrv6-medium': {
-    icon: <ScanText className="size-5" />,
+    icon: <ScanText className="size-4" />,
     nameKey: 'settings.dependencies.localModels.ocr.name',
     logo: providerIconRef('paddleocr'),
     summaryKey: 'settings.dependencies.localModels.summary.pp-ocrv6-medium',
     sources: ['PaddlePaddle/PP-OCRv6_medium_det_onnx', 'PaddlePaddle/PP-OCRv6_medium_rec_onnx']
   },
   'qwen3.5-4b-q4_k_m': {
-    icon: <MessageSquareText className="size-5" />,
+    icon: <MessageSquareText className="size-4" />,
     name: 'Qwen3.5 4B',
     vendor: 'Qwen',
     quant: 'Q4_K_M',
@@ -261,7 +274,7 @@ const MODEL_CARDS = {
     sources: ['unsloth/Qwen3.5-4B-GGUF']
   },
   'qwen3.5-9b-q4_k_m': {
-    icon: <MessageSquareText className="size-5" />,
+    icon: <MessageSquareText className="size-4" />,
     name: 'Qwen3.5 9B',
     vendor: 'Qwen',
     quant: 'Q4_K_M',
@@ -269,7 +282,7 @@ const MODEL_CARDS = {
     sources: ['unsloth/Qwen3.5-9B-GGUF']
   },
   'qwen3.5-4b-q4_0': {
-    icon: <MessageSquareText className="size-5" />,
+    icon: <MessageSquareText className="size-4" />,
     name: 'Qwen3.5 4B',
     vendor: 'Qwen',
     quant: 'Q4_0',
@@ -277,7 +290,7 @@ const MODEL_CARDS = {
     sources: ['unsloth/Qwen3.5-4B-GGUF']
   },
   'qwen3.5-9b-q4_0': {
-    icon: <MessageSquareText className="size-5" />,
+    icon: <MessageSquareText className="size-4" />,
     name: 'Qwen3.5 9B',
     vendor: 'Qwen',
     quant: 'Q4_0',
@@ -285,7 +298,7 @@ const MODEL_CARDS = {
     sources: ['unsloth/Qwen3.5-9B-GGUF']
   },
   'qwen3.6-35b-a3b-iq4_xs': {
-    icon: <MessageSquareText className="size-5" />,
+    icon: <MessageSquareText className="size-4" />,
     name: 'Qwen3.6 35B A3B',
     vendor: 'Qwen',
     quant: 'IQ4_XS',
@@ -318,7 +331,7 @@ type VendorFilter = 'recommended' | LocalModelHardwareVendor
 /**
  * Settings-specific notice state layered over the shared local-model lifecycle.
  */
-function useLocalModelCard(id: LocalModelBundleId, name: string, onCreateAgent?: (modelId: UniqueModelId) => void) {
+function useLocalModelRow(id: LocalModelBundleId, name: string, onCreateAgent?: (modelId: UniqueModelId) => void) {
   const { t } = useTranslation()
   const localModel = useLocalModel(id)
   const { enableProvider } = useProviderMutations(LOCAL_LLM_PROVIDER_ID)
@@ -413,14 +426,12 @@ function useDisplayName() {
   }
 }
 
-const CardLogo: FC<{ id: LocalModelBundleId; name: string }> = ({ id, name }) => {
+const ModelLogo: FC<{ id: LocalModelBundleId; name: string }> = ({ id, name }) => {
   const card = MODEL_CARDS[id]
   const Icon = useIcon(('logo' in card ? card.logo : undefined) ?? getModelLogoRef({ id, name }))
-  if (Icon) return <Icon.Avatar size={36} className="rounded-[9px]" />
+  if (Icon) return <Icon.Avatar size={32} className="rounded-lg" />
   return (
-    <div className="flex size-9 items-center justify-center rounded-[9px] bg-muted text-muted-foreground">
-      {card.icon}
-    </div>
+    <div className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">{card.icon}</div>
   )
 }
 
@@ -436,14 +447,14 @@ const FitBadge: FC<{ fit: LocalChatModelFit }> = ({ fit }) => {
   )
 }
 
-interface ModelCardProps extends ListedModel {
-  /** Shown as the card's subtitle when the grid mixes capabilities. */
+interface ModelRowProps extends ListedModel {
+  /** Shown as the row's subtitle when the group mixes capabilities. */
   showCapability: boolean
   onCreateAgent: (modelId: UniqueModelId) => void
   onFreeSpace: () => void
 }
 
-const ModelCard: FC<ModelCardProps> = ({
+const ModelRow: FC<ModelRowProps> = ({
   id,
   capability,
   weightBytes,
@@ -469,7 +480,7 @@ const ModelCard: FC<ModelCardProps> = ({
     download,
     cancel,
     enable
-  } = useLocalModelCard(id, name, capability === 'llm' ? onCreateAgent : undefined)
+  } = useLocalModelRow(id, name, capability === 'llm' ? onCreateAgent : undefined)
   const isChat = capability === 'llm'
   const ready = status === 'ready'
   const downloading = status === 'downloading'
@@ -491,15 +502,15 @@ const ModelCard: FC<ModelCardProps> = ({
     memory?.bytes !== undefined &&
     t('settings.dependencies.localModels.memoryNeed', { size: formatFileSize(memory.bytes) })
 
-  let footerStatus: ReactNode
+  let statusLine: ReactNode = null
   if (notice) {
     // Resumable states are not failures: the files on disk only need the rest fetched.
     const resumable = notice === 'missingRuntime' || notice === 'partial'
     const Icon = notice === 'partial' ? CirclePause : resumable ? CircleHelp : CircleAlert
-    footerStatus = (
+    statusLine = (
       <span
         className={cn(
-          'flex min-w-0 items-center gap-1.5',
+          'inline-flex max-w-full min-w-0 items-center gap-1.5',
           resumable ? 'text-info-subtle-foreground' : 'text-destructive'
         )}
         title={t(CARD_NOTICES[notice].fullKey)}>
@@ -511,8 +522,8 @@ const ModelCard: FC<ModelCardProps> = ({
       </span>
     )
   } else if (ready) {
-    footerStatus = (
-      <span className="flex min-w-0 items-center gap-1.5">
+    statusLine = (
+      <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
         <Check className="size-3.5 shrink-0 text-success" aria-hidden="true" />
         <span className="text-success-subtle-foreground">{t('settings.dependencies.localModels.status.ready')}</span>
         {sizeText && <span className="truncate text-muted-foreground">· {sizeText}</span>}
@@ -520,7 +531,9 @@ const ModelCard: FC<ModelCardProps> = ({
     )
   } else {
     const facts = [sizeText, memoryText].filter(Boolean)
-    footerStatus = facts.length > 0 && <span className="truncate text-muted-foreground">{facts.join(' · ')}</span>
+    if (facts.length > 0) {
+      statusLine = <span className="block truncate text-muted-foreground">{facts.join(' · ')}</span>
+    }
   }
 
   const downloadBlocked = status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')
@@ -533,8 +546,10 @@ const ModelCard: FC<ModelCardProps> = ({
     }
     action = (
       <Button
+        type="button"
         variant="outline"
         size="sm"
+        className="h-8"
         disabled={downloadBlocked && notice !== 'insufficientDisk' && notice !== 'modelUnavailable'}
         onClick={resolve}>
         {(notice === 'downloadFailed' || notice === 'incompleteCache') && <RefreshCw className="size-3.5" />}
@@ -544,7 +559,13 @@ const ModelCard: FC<ModelCardProps> = ({
     )
   } else if (!ready || isChat) {
     action = (
-      <Button variant="outline" size="sm" disabled={downloadBlocked} onClick={() => void download()}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="h-8"
+        disabled={downloadBlocked}
+        onClick={() => void download()}>
         {ready ? (
           <MessageSquareText className="size-3.5" />
         ) : retrying ? (
@@ -558,88 +579,41 @@ const ModelCard: FC<ModelCardProps> = ({
   }
 
   return (
-    <div
-      id={id === 'funasr-nano-int8' ? 'voice-resources' : id}
-      role="listitem"
-      className={cn(
-        'flex flex-col rounded-xl border border-border p-4 transition-colors duration-200 ease-in-out hover:border-border-strong',
-        fit === 'not_recommended' && !ready && '[&_[data-dim]]:opacity-60'
-      )}
-      style={{ backgroundColor: 'var(--settings-group-background, var(--card))' }}>
-      <div className="flex items-start gap-2.5" data-dim>
-        <div className="relative shrink-0">
-          <CardLogo id={id} name={name} />
+    <>
+      <SettingRow
+        id={id === 'funasr-nano-int8' ? 'voice-resources' : id}
+        role="listitem"
+        className={cn(
+          'scroll-mt-6 flex-nowrap items-start gap-x-3 py-3.5',
+          fit === 'not_recommended' && !ready && '[&_[data-dim]]:opacity-60'
+        )}>
+        <div className="relative mt-0.5 shrink-0" data-dim>
+          <ModelLogo id={id} name={name} />
           {ready && (
-            <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-success text-white ring-2 ring-card">
+            <span className="absolute -right-0.5 -bottom-0.5 flex size-3.5 items-center justify-center rounded-full bg-success text-white ring-2 ring-background">
               <Check className="size-2.5 text-current" strokeWidth={3.5} aria-hidden="true" />
             </span>
           )}
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold text-foreground text-sm leading-5">{name}</div>
-          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs leading-5">
-            {subtitle && <span className="truncate">{subtitle}</span>}
-            {'quant' in card && <span className="shrink-0 font-mono text-[11px]">{card.quant}</span>}
-            {fit && !ready && <FitBadge fit={fit} />}
-          </div>
-        </div>
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="-mt-1 -mr-1 text-muted-foreground"
-              aria-label={`${name} · ${t('common.more')}`}>
-              <Ellipsis className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {ready && (
-              <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
-                <SlidersHorizontal />
-                {t('common.settings')}
-              </DropdownMenuItem>
+
+        <div className="min-w-0 flex-1 space-y-1" data-dim>
+          <SettingRowTitle className="gap-x-2 gap-y-1 font-medium">
+            <span className="min-w-0 truncate">{name}</span>
+            {subtitle && <span className="truncate font-normal text-muted-foreground text-xs">{subtitle}</span>}
+            {'quant' in card && (
+              <span className="shrink-0 font-mono font-normal text-[11px] text-muted-foreground">{card.quant}</span>
             )}
-            <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
-              {t('settings.dependencies.localModels.sources')}
-            </DropdownMenuLabel>
-            {card.sources.map((source) => (
-              <DropdownMenuItem key={source} asChild>
-                <a href={`https://huggingface.co/${source}`} target="_blank" rel="noreferrer" title={source}>
-                  <ExternalLink />
-                  <span className="truncate">{source}</span>
-                </a>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        {settingsOpen && ready && (
-          <LocalModelSettingsDrawer
-            modelId={id}
-            name={name}
-            capability={capability}
-            onClose={() => setSettingsOpen(false)}
-          />
-        )}
-      </div>
+            {fit && !ready && <FitBadge fit={fit} />}
+          </SettingRowTitle>
 
-      {'summaryKey' in card && (
-        <p
-          className={cn(
-            'mt-2.5 text-[12.5px] text-muted-foreground leading-[1.55]',
-            isChat ? 'line-clamp-2' : 'line-clamp-1'
+          {'summaryKey' in card && (
+            <p className="line-clamp-2 text-muted-foreground text-xs leading-5">{t(card.summaryKey)}</p>
           )}
-          data-dim>
-          {t(card.summaryKey)}
-        </p>
-      )}
 
-      <div className="mt-auto flex min-h-7.5 items-center gap-2 pt-3.5 text-xs">
-        {downloading ? (
-          <>
-            <div className="min-w-0 flex-1">
-              <Progress value={percent} className="h-1" />
-              <div className="mt-1.5 flex justify-between gap-2 text-muted-foreground tabular-nums">
+          {downloading ? (
+            <div className="mt-1.5 max-w-md space-y-1.5 text-xs">
+              <Progress value={percent} className="h-1.5" />
+              <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
                 <span className="truncate">
                   {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
                   {stage === 'weights' && source && <span> · {source}</span>}
@@ -656,24 +630,65 @@ const ModelCard: FC<ModelCardProps> = ({
                 </span>
               </div>
             </div>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground"
-              aria-label={t('settings.dependencies.localModels.cancel')}
-              title={t('settings.dependencies.localModels.cancel')}
-              onClick={() => void cancel()}>
-              <X className="size-4" />
+          ) : (
+            statusLine && <div className="text-xs leading-5 tabular-nums">{statusLine}</div>
+          )}
+        </div>
+
+        <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5 self-center">
+          {downloading ? (
+            <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => void cancel()}>
+              <X className="size-3.5" aria-hidden="true" />
+              {t('settings.dependencies.localModels.cancel')}
             </Button>
-          </>
-        ) : (
-          <>
-            <div className="min-w-0 flex-1 tabular-nums">{footerStatus}</div>
-            {action}
-          </>
-        )}
-      </div>
-    </div>
+          ) : (
+            action
+          )}
+          <DropdownMenu modal={false}>
+            <Tooltip title={t('common.more')} asChild>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-8 text-muted-foreground"
+                  aria-label={`${name} · ${t('common.more')}`}>
+                  <Ellipsis className="size-4" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+            </Tooltip>
+            <DropdownMenuContent align="end">
+              {ready && (
+                <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+                  <SlidersHorizontal />
+                  {t('common.settings')}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuLabel className="font-normal text-muted-foreground text-xs">
+                {t('settings.dependencies.localModels.sources')}
+              </DropdownMenuLabel>
+              {card.sources.map((source) => (
+                <DropdownMenuItem key={source} asChild>
+                  <a href={`https://huggingface.co/${source}`} target="_blank" rel="noreferrer" title={source}>
+                    <ExternalLink />
+                    <span className="truncate">{source}</span>
+                  </a>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {settingsOpen && ready && (
+            <LocalModelSettingsDrawer
+              modelId={id}
+              name={name}
+              capability={capability}
+              onClose={() => setSettingsOpen(false)}
+            />
+          )}
+        </div>
+      </SettingRow>
+      <SettingDivider aria-hidden="true" className={rowDividerClassName} />
+    </>
   )
 }
 
@@ -696,7 +711,7 @@ const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ hos
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="max-w-80 gap-2 font-normal text-muted-foreground">
+        <Button variant="outline" size="sm" className="h-8 max-w-80 gap-2 font-normal text-muted-foreground">
           <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
           <Cpu className="size-3.5 shrink-0" aria-hidden="true" />
           <span>{t('settings.dependencies.localModels.machine.label')}</span>
@@ -774,17 +789,14 @@ const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ hos
         </div>
         {accelerationSupported && (
           <div className="flex items-center justify-between gap-3 border-border-subtle border-t pt-3">
-            <div className="min-w-0">
-              <Label htmlFor={accelerationId} className="font-normal text-foreground text-xs">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Label htmlFor={accelerationId} className="cursor-pointer font-normal text-foreground text-xs">
                 {t('settings.dependencies.localModels.acceleration.label')}
               </Label>
-              <p className="mt-0.5 text-[11px] text-muted-foreground leading-4">
-                {t('settings.dependencies.localModels.acceleration.description')}
-              </p>
+              <HelpTooltip content={t('settings.dependencies.localModels.acceleration.description')} />
             </div>
             <Switch
               id={accelerationId}
-              size="sm"
               checked={hardwareAccelerationEnabled}
               onCheckedChange={(enabled) => void setHardwareAccelerationEnabled(enabled)}
             />
@@ -796,8 +808,8 @@ const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ hos
 }
 
 /**
- * Local model download cards, one per installable bundle as reported by the registry. Chat
- * models come first; the rest are grouped as supporting models, each labelled with its use.
+ * Local model download rows, one per installable bundle as reported by the registry.
+ * Language models come first; each remaining capability renders in its own group.
  */
 const LocalModelsSection: FC = () => {
   const { t } = useTranslation()
@@ -914,27 +926,28 @@ const LocalModelsSection: FC = () => {
     option === 'recommended' ? t('settings.dependencies.localModels.vendor.recommended') : VENDOR_LABELS[option]
 
   const vendorEmptyNote = emptyVendor && (
-    <div className="rounded-xl border border-border border-dashed px-4 py-5 text-center text-muted-foreground text-xs leading-5">
+    <p className="py-6 text-center text-muted-foreground text-sm">
       {t('settings.dependencies.localModels.vendor.empty', { vendor: VENDOR_LABELS[emptyVendor] })}{' '}
       <Button
+        type="button"
         variant="link"
         size="sm"
-        className="h-auto p-0 text-link text-xs"
+        className="h-auto p-0 text-link text-sm"
         onClick={() => {
           setVendor('recommended')
           setFreeSpaceActive(false)
         }}>
         {t('settings.dependencies.localModels.vendor.showRecommended')}
       </Button>
-    </div>
+    </p>
   )
 
-  const renderCards = (list: ListedModel[]) =>
+  const renderRows = (list: ListedModel[]) =>
     list.map((model) => (
-      <ModelCard
+      <ModelRow
         key={model.id}
         {...model}
-        showCapability={activeTab === 'all' || activeTab === 'audio'}
+        showCapability={activeTab === 'audio'}
         onCreateAgent={(modelId) => {
           // One wizard at a time: a download finishing meanwhile only reports that it is ready.
           if (agentModel) {
@@ -953,11 +966,12 @@ const LocalModelsSection: FC = () => {
     ))
 
   const revealRow = (hiddenCount > 0 || (showIncompatible && anyIncompatible && !normalizedQuery)) && (
-    <div className="mt-2 flex items-center justify-center gap-2 py-1 text-muted-foreground text-xs">
+    <div className="flex items-center justify-center gap-2 py-3 text-muted-foreground text-xs">
       {hiddenCount > 0 && (
         <span>{t('settings.dependencies.localModels.hiddenIncompatible', { count: hiddenCount })}</span>
       )}
       <Button
+        type="button"
         variant="link"
         size="sm"
         className="h-auto p-0 text-link text-xs"
@@ -973,14 +987,11 @@ const LocalModelsSection: FC = () => {
 
   const sections =
     activeTab === 'all'
-      ? [
-          { key: 'llm', title: t(GROUP_TITLE_KEYS.llm), models: visible.filter((m) => m.capability === 'llm') },
-          {
-            key: 'support',
-            title: t('settings.dependencies.localModels.group.support'),
-            models: visible.filter((m) => m.capability !== 'llm')
-          }
-        ]
+      ? SECTION_ORDER.map((capability) => ({
+          key: capability,
+          title: t(GROUP_TITLE_KEYS[capability]),
+          models: visible.filter((model) => model.capability === capability)
+        }))
       : [{ key: activeTab, title: null, models: visible }]
 
   return (
@@ -993,26 +1004,39 @@ const LocalModelsSection: FC = () => {
         }
       />
       {loading ? (
-        <div aria-busy="true" className="space-y-4">
-          <Skeleton className="h-8 w-96" />
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {Array.from({ length: 6 }, (_, index) => (
-              <Skeleton key={index} className="h-40 rounded-xl" />
-            ))}
+        <div aria-busy="true" className="min-w-0">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+            <Skeleton className="h-8 w-80 max-w-full" />
+            <Skeleton className="h-8 w-56 max-w-full" />
           </div>
+          <SettingGroup variant="plain" className={flatGroupClassName}>
+            <SettingDivider aria-hidden="true" className={rowDividerClassName} />
+            {Array.from({ length: 5 }, (_, index) => (
+              <div key={index}>
+                <div className="flex items-center gap-3 py-3.5">
+                  <Skeleton className="size-8 shrink-0 rounded-lg" />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Skeleton className="h-4 w-48 max-w-full" />
+                    <Skeleton className="h-3.5 w-72 max-w-full" />
+                  </div>
+                  <Skeleton className="h-8 w-20 shrink-0" />
+                </div>
+                <SettingDivider aria-hidden="true" className={rowDividerClassName} />
+              </div>
+            ))}
+          </SettingGroup>
         </div>
       ) : unsupported ? (
-        <div
-          role="status"
-          className="rounded-xl border border-border border-dashed px-4 py-6 text-center text-muted-foreground text-xs leading-5"
-          style={{
-            backgroundColor: 'var(--settings-group-background, color-mix(in srgb, var(--card) 50%, transparent))'
-          }}>
-          {t('settings.dependencies.localModels.unsupported')}
-        </div>
+        <SettingGroup variant="plain" className={flatGroupClassName}>
+          <SettingDivider aria-hidden="true" className={rowDividerClassName} />
+          <p role="status" className="py-8 text-center text-muted-foreground text-sm">
+            {t('settings.dependencies.localModels.unsupported')}
+          </p>
+          <SettingDivider aria-hidden="true" className={rowDividerClassName} />
+        </SettingGroup>
       ) : (
         <>
-          <div className="mb-4 flex flex-wrap items-center gap-2">
+          <div className="mb-5 flex flex-wrap items-center gap-2">
             <SegmentedControl<CategoryTab>
               size="sm"
               value={activeTab}
@@ -1040,108 +1064,126 @@ const LocalModelsSection: FC = () => {
                 }))
               ]}
             />
-            <div className="flex-1" />
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="gap-1.5 font-normal">
-                  {[
-                    !(freeSpaceActive && statusFilter === 'downloaded') && vendorLabel(vendor),
-                    statusFilter !== 'all' && statusLabel
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                  <ChevronDown className="size-3.5 text-muted-foreground" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-48">
-                <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
-                  {t('settings.dependencies.localModels.filter.hardware')}
-                </DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  value={vendor}
-                  onValueChange={(value) => {
-                    setVendor(value as VendorFilter)
-                    setFreeSpaceActive(false)
-                  }}>
-                  {(['recommended', ...LOCAL_MODEL_HARDWARE_VENDORS] as const).map((option) => (
-                    <DropdownMenuRadioItem key={option} value={option}>
-                      <span className="flex-1">{vendorLabel(option)}</span>
-                      {option === host?.gpuVendor && (
-                        <span className="text-info-subtle-foreground text-xs">
-                          {t('settings.dependencies.localModels.vendor.thisMachine')}
-                        </span>
-                      )}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
-                  {t('settings.dependencies.localModels.filter.downloadState')}
-                </DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  value={statusFilter}
-                  onValueChange={(value) => {
-                    setStatusFilter(value as StatusFilter)
-                    setFreeSpaceActive(false)
-                  }}>
-                  {statusOptions.map((option) => (
-                    <DropdownMenuRadioItem key={option.value} value={option.value}>
-                      <span className="flex-1">{option.label}</span>
-                      <span className="text-foreground-tertiary text-xs tabular-nums">{option.count}</span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-                {(statusFilter !== 'all' || vendor !== 'recommended') && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        setStatusFilter('all')
-                        setVendor('recommended')
-                        setFreeSpaceActive(false)
-                      }}>
-                      {t('settings.dependencies.localModels.filter.reset')}
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <InputGroup className="h-8 w-56">
-              <InputGroupAddon>
-                <Search className="size-3.5" aria-hidden="true" />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="search"
-                value={query}
-                placeholder={t('models.search.placeholder')}
-                aria-label={t('models.search.placeholder')}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </InputGroup>
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 font-normal">
+                    {[
+                      !(freeSpaceActive && statusFilter === 'downloaded') && vendorLabel(vendor),
+                      statusFilter !== 'all' && statusLabel
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    <ChevronDown className="size-3.5 text-muted-foreground" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="min-w-[max(12rem,var(--radix-dropdown-menu-trigger-width))]">
+                  <DropdownMenuLabel className="font-normal text-muted-foreground text-xs">
+                    {t('settings.dependencies.localModels.filter.hardware')}
+                  </DropdownMenuLabel>
+                  <DropdownMenuRadioGroup
+                    value={vendor}
+                    onValueChange={(value) => {
+                      setVendor(value as VendorFilter)
+                      setFreeSpaceActive(false)
+                    }}>
+                    {(['recommended', ...LOCAL_MODEL_HARDWARE_VENDORS] as const).map((option) => (
+                      <DropdownMenuRadioItem key={option} value={option}>
+                        <span className="flex-1">{vendorLabel(option)}</span>
+                        {option === host?.gpuVendor && (
+                          <span className="text-info-subtle-foreground text-xs">
+                            {t('settings.dependencies.localModels.vendor.thisMachine')}
+                          </span>
+                        )}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="font-normal text-muted-foreground text-xs">
+                    {t('settings.dependencies.localModels.filter.downloadState')}
+                  </DropdownMenuLabel>
+                  <DropdownMenuRadioGroup
+                    value={statusFilter}
+                    onValueChange={(value) => {
+                      setStatusFilter(value as StatusFilter)
+                      setFreeSpaceActive(false)
+                    }}>
+                    {statusOptions.map((option) => (
+                      <DropdownMenuRadioItem key={option.value} value={option.value}>
+                        <span className="flex-1">{option.label}</span>
+                        <span className="text-foreground-tertiary text-xs tabular-nums">{option.count}</span>
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                  {(statusFilter !== 'all' || vendor !== 'recommended') && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          setStatusFilter('all')
+                          setVendor('recommended')
+                          setFreeSpaceActive(false)
+                        }}>
+                        {t('settings.dependencies.localModels.filter.reset')}
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <InputGroup className="h-8 w-56 max-w-full min-w-0">
+                <InputGroupAddon>
+                  <Search className="size-3.5" aria-hidden="true" />
+                </InputGroupAddon>
+                <InputGroupInput
+                  type="search"
+                  value={query}
+                  placeholder={t('models.search.placeholder')}
+                  aria-label={t('models.search.placeholder')}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </InputGroup>
+            </div>
           </div>
           {visible.length === 0 && hiddenCount === 0 && !vendorEmptyNote ? (
-            <p className="py-12 text-center text-muted-foreground text-sm">
-              {t('settings.dependencies.localModels.noMatches')}
-            </p>
+            <SettingGroup variant="plain" className={flatGroupClassName}>
+              <SettingDivider aria-hidden="true" className={rowDividerClassName} />
+              <p className="py-10 text-center text-muted-foreground text-sm">
+                {t('settings.dependencies.localModels.noMatches')}
+              </p>
+              <SettingDivider aria-hidden="true" className={rowDividerClassName} />
+            </SettingGroup>
           ) : (
-            <div className="space-y-5">
-              {sections.map(
-                (section) =>
-                  (section.models.length > 0 || (section.key === 'llm' && (revealRow || vendorEmptyNote))) && (
-                    <section key={section.key} className="min-w-0">
-                      {section.title && (
-                        <h3 className="mb-2 font-semibold text-foreground text-xs leading-5">{section.title}</h3>
-                      )}
-                      {section.models.length > 0 && (
-                        <div role="list" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                          {renderCards(section.models)}
-                        </div>
-                      )}
-                      {section.key === 'llm' && vendorEmptyNote}
-                      {section.key === 'llm' && revealRow}
-                    </section>
-                  )
-              )}
+            <div>
+              {sections.map((section) => {
+                const showVendorEmpty = section.key === 'llm' && Boolean(vendorEmptyNote)
+                const showReveal = section.key === 'llm' && Boolean(revealRow)
+                if (section.models.length === 0 && !showVendorEmpty && !showReveal) return null
+                return (
+                  <SettingGroup key={section.key} variant="plain" className={flatGroupClassName}>
+                    {section.title && (
+                      <h3 className="mb-2 font-semibold text-foreground text-sm leading-5">{section.title}</h3>
+                    )}
+                    <SettingDivider aria-hidden="true" className={rowDividerClassName} />
+                    {section.models.length > 0 && <div role="list">{renderRows(section.models)}</div>}
+                    {showVendorEmpty && (
+                      <>
+                        {vendorEmptyNote}
+                        {section.models.length === 0 && (
+                          <SettingDivider aria-hidden="true" className={rowDividerClassName} />
+                        )}
+                      </>
+                    )}
+                    {showReveal && (
+                      <>
+                        {revealRow}
+                        <SettingDivider aria-hidden="true" className={rowDividerClassName} />
+                      </>
+                    )}
+                  </SettingGroup>
+                )
+              })}
             </div>
           )}
         </>
