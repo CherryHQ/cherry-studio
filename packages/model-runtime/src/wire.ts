@@ -64,6 +64,16 @@ export {
 } from './wire/imageSize'
 export { transformLmStudioRequestBody } from './wire/lmstudio'
 export {
+  getReplayEndpoint,
+  getReplayRouteId,
+  isGeminiCompatibleChat,
+  legacyGeminiHistory,
+  needsPlainToolReasoning,
+  type ReplayContractScope,
+  resolveReplayContract,
+  usesAnthropicMessagesSdk
+} from './wire/replayContracts'
+export {
   type ActiveToolStep,
   type AssistantPart,
   type ContinuationDecision,
