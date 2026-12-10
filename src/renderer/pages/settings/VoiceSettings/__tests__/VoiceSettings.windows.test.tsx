@@ -1,3 +1,4 @@
+import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -7,6 +8,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LOCAL_VOICE_MODELS, WINDOWS_ASR_MODEL_ID, WINDOWS_TTS_MODEL_ID } from '@shared/ai/localVoice'
 
 vi.unmock('@cherrystudio/ui')
+const defaultQuery = mockUseQuery.getMockImplementation()!
 
 const descriptors = LOCAL_VOICE_MODELS.map((model) => ({
   ...model,
@@ -28,6 +30,7 @@ const voice = vi.hoisted(() => ({
 
 vi.mock('@renderer/services/voice', async () => ({
   getDefaultVoiceLanguage: (await import('@renderer/services/voice/voiceLanguage')).getDefaultVoiceLanguage,
+  enumerateAudioOutputs: async () => [],
   enumerateMicrophones: async () => [],
   subscribeMicrophoneChanges: () => () => undefined,
   voiceService: {
@@ -63,6 +66,10 @@ describe('Windows system speech settings', () => {
 
   beforeEach(() => {
     MockUsePreferenceUtils.resetMocks()
+    mockUseQuery.mockImplementation((path, options) => {
+      const query = defaultQuery(path, options)
+      return path === '/providers' || path === '/models' ? { ...query, data: [] } : query
+    })
     voice.listModels.mockResolvedValue({
       models: descriptors.filter(({ id }) => id === WINDOWS_TTS_MODEL_ID),
       defaultSpeechModelId: WINDOWS_TTS_MODEL_ID
