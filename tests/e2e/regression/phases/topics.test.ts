@@ -827,9 +827,9 @@ test(...caseDefinition('MP-46'), async ({ app, mainWindow }, testInfo) => {
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { expanded: false }).click()
     await page
-      .getByRole('dialog')
+      .getByRole('listbox')
       .last()
-      .getByRole('button')
+      .getByRole('option')
       .filter({ hasText: `${prefix} destination` })
       .click()
     return dialog
