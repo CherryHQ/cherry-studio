@@ -75,6 +75,7 @@ import {
   OmlxModelStatusResponseSchema,
   OpenAIModelsResponseSchema,
   OVMSConfigResponseSchema,
+  PhaseRouterModelsResponseSchema,
   PoeModelsResponseSchema,
   TogetherModelsResponseSchema,
   TokenDanceModelsResponseSchema,
@@ -1130,6 +1131,26 @@ const poeFetcher: ModelFetcher = {
   }
 }
 
+const phaseRouterFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds['phase-router']),
+  fetch: async (provider, signal) => {
+    const response = await getFromApi({
+      url: `${formatApiHost(getBaseUrl(provider))}/models`,
+      headers: defaultHeaders(provider),
+      responseSchema: PhaseRouterModelsResponseSchema,
+      abortSignal: signal
+    })
+    warnSkippedOpenAIModelEntries(provider.id, response)
+    // The catalog also lists image, video, audio, embedding and rerank models; the chat route rejects them.
+    return listing(
+      dedup(
+        response.data.filter((m) => m.phase?.kind === 'chat'),
+        (m) => m.id
+      ).map((m) => toModel(m.id, provider, { name: m.name || m.id, ownedBy: m.owned_by }))
+    )
+  }
+}
+
 const openAICompatibleFetcher: ModelFetcher = {
   match: () => true,
   fetch: (provider, signal) => listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal)
@@ -1320,6 +1341,7 @@ const fetchers: ModelFetcher[] = [
   huggingFaceFetcher,
   openAIFetcher,
   poeFetcher,
+  phaseRouterFetcher,
   commandCodeFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
