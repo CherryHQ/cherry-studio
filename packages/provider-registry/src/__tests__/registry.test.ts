@@ -55,6 +55,8 @@ describe('portable registry', () => {
     expect(provider).toMatchObject({
       name: 'Phase Router',
       availableInEditions: ['global'],
+      reportsActualCost: true,
+      reportedCostCurrency: 'USD',
       defaultChatEndpoint: 'openai-chat-completions',
       endpointConfigs: {
         'openai-chat-completions': {
