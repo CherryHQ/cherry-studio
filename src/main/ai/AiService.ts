@@ -1817,8 +1817,14 @@ export class AiService extends BaseService {
       isExternalCli: isExternalCliProvider(provider),
       supportsChat: chatPrimary || !isNonChatModel(model),
       listModels: async (signal: AbortSignal) => {
+        const type = endpoint.endpointType
+        const config = type ? provider.endpointConfigs?.[type] : undefined
+        const endpointConfigs =
+          type && config && config.baseUrl !== endpoint.baseUrl
+            ? { ...provider.endpointConfigs, [type]: { ...config, baseUrl: endpoint.baseUrl } }
+            : provider.endpointConfigs
         const { models } = await listModelsFromProvider(
-          { ...provider, defaultChatEndpoint: endpoint.endpointType },
+          { ...provider, endpointConfigs, defaultChatEndpoint: type },
           signal,
           { throwOnError: true }
         )

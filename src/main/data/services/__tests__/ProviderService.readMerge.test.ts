@@ -28,7 +28,7 @@ vi.mock('@cherrystudio/provider-registry/node', async () => {
   class RegistryLoader {
     loadProviders() {
       return [
-        ...registry.providers.filter(({ id }) => ['grok', 'huggingface', 'ollama', 'openai'].includes(id)),
+        ...registry.providers.filter(({ id }) => ['dashscope', 'grok', 'huggingface', 'ollama', 'openai'].includes(id)),
         {
           id: 'cherryin',
           endpointConfigs: {
@@ -83,6 +83,73 @@ describe('ProviderService read-time registry merge (#17096)', () => {
       ({ providerId, modelId }) => providerId === 'grok' && modelId === 'grok-imagine-image-2-0'
     )
   )
+
+  it('routes co-hosted DashScope Responses through the saved primary URL across edits and reset', async () => {
+    const providerId = 'dashscope'
+    const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const responses = ENDPOINT_TYPE.OPENAI_RESPONSES
+    const anthropic = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    const presetUrl = 'https://maas.qianwenaiapi.com/compatible-mode/v1/'
+    const independentHost = 'https://maas.qianwenaiapi.com/apps/anthropic'
+    const current = 'https://token-plan.example/compatible-mode/v1'
+    const updated = 'https://proxy.example/compatible-mode/v1'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: providerId,
+        name: 'DashScope',
+        orderKey: 'a0',
+        endpointConfigs: { [chat]: { baseUrl: current } }
+      })
+      .run()
+    const override = ProviderModelOverrideSchema.parse(
+      providerModels.overrides.find(
+        ({ providerId, apiModelId }) => providerId === 'dashscope' && apiModelId === 'qwen3.8-flash'
+      )
+    )
+    const model = makeModel({
+      id: 'dashscope::qwen3.8-flash',
+      providerId,
+      apiModelId: 'qwen3.8-flash',
+      endpointTypes: override.endpointTypes
+    })
+    const read = () => providerService.getByProviderId(providerId)
+    const setPrimary = (baseUrl: string) =>
+      providerService.update(providerId, { endpointConfigs: { ...read().endpointConfigs, [chat]: { baseUrl } } })
+    const stored = () =>
+      dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()?.endpointConfigs
+
+    const provider = read()
+    const endpoint = resolveEffectiveEndpoint(provider, model)
+    expect(endpoint).toMatchObject({ endpointType: responses, baseUrl: current })
+    const { sdkConfig } = await resolveSdkConfig(provider, model, endpoint, 'test-api-key')
+    expect(sdkConfig.providerSettings).toMatchObject({ baseURL: current })
+    expect(resolveEffectiveEndpoint(provider, { ...model, endpointTypes: [anthropic] }).baseUrl).toBe(independentHost)
+
+    const oldSnapshot = read().endpointConfigs
+    setPrimary(updated)
+    expect(resolveEffectiveEndpoint(read(), model).baseUrl).toBe(updated)
+    expect(stored()?.[responses]?.baseUrl).toBeUndefined()
+
+    providerService.update(providerId, {
+      endpointConfigs: { ...oldSnapshot, [chat]: { baseUrl: current } }
+    })
+    expect(resolveEffectiveEndpoint(read(), model).baseUrl).toBe(current)
+    expect(stored()?.[responses]?.baseUrl).toBeUndefined()
+
+    setPrimary(presetUrl)
+    expect(resolveEffectiveEndpoint(read(), model).baseUrl).toBe(presetUrl)
+    expect(stored()?.[responses]?.baseUrl).toBeUndefined()
+
+    const explicit = 'https://responses-only.example/v1'
+    providerService.update(providerId, {
+      endpointConfigs: { ...read().endpointConfigs, [responses]: { baseUrl: explicit } }
+    })
+    setPrimary(current)
+    expect(resolveEffectiveEndpoint(read(), model).baseUrl).toBe(explicit)
+    expect(stored()?.[responses]?.baseUrl).toBe(explicit)
+  })
 
   it.each([null, ENDPOINT_TYPE.ANTHROPIC_MESSAGES])('resolves a saved Ollama provider with endpoint %s', (endpoint) => {
     dbh.db

@@ -18,21 +18,27 @@ const ENDPOINT_FALLBACK_ORDER: readonly EndpointType[] = [
 /**
  * Resolve base URL from provider endpoint configs.
  *
- * When `preferredEndpoint` is set (e.g. from `model.endpointTypes[0]` for relay providers),
- * its config wins over `defaultChatEndpoint` so per-model routing matches the actual request path.
+ * A preferred endpoint normally supplies its own URL. If it still uses a
+ * preset URL shared with the primary endpoint, it follows the saved primary URL.
  */
 export function getBaseUrl(provider: Provider, preferredEndpoint?: EndpointType | null): string {
   const configs = provider.endpointConfigs
   if (!configs) return ''
 
-  if (preferredEndpoint && configs[preferredEndpoint]?.baseUrl) {
-    return configs[preferredEndpoint].baseUrl
-  }
-
   const ep = provider.defaultChatEndpoint
-  if (ep && configs[ep]?.baseUrl) {
-    return configs[ep].baseUrl
+  const primaryUrl = ep ? configs[ep]?.baseUrl : undefined
+  const preferredUrl = preferredEndpoint ? configs[preferredEndpoint]?.baseUrl : undefined
+  if (preferredEndpoint && preferredUrl) {
+    if (ep && ep !== preferredEndpoint && primaryUrl && primaryUrl !== preferredUrl && provider.presetProviderId) {
+      const preset = providerRegistryService.mergeEndpointConfigs(null, provider.id, provider.presetProviderId)
+      // Resolve preset echoes only at request time so settings saves cannot persist inherited URLs.
+      if (preset?.[ep]?.baseUrl === preferredUrl && preset[preferredEndpoint]?.baseUrl === preferredUrl) {
+        return primaryUrl
+      }
+    }
+    return preferredUrl
   }
+  if (primaryUrl) return primaryUrl
 
   for (const candidate of ENDPOINT_FALLBACK_ORDER) {
     if (configs[candidate]?.baseUrl) return configs[candidate].baseUrl

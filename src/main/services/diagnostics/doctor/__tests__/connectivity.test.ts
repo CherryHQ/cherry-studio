@@ -196,6 +196,20 @@ describe('model connectivity against an HTTP provider', () => {
     return response
   }
 
+  it('lists models on the resolved host for a DashScope Responses check', async () => {
+    dbh.db.update(userProviderTable).set({ presetProviderId: 'dashscope' }).run()
+    dbh.db
+      .update(userModelTable)
+      .set({ endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] })
+      .run()
+
+    const started = await start()
+
+    expect(result(started.report, 'provider-model-list')?.status).toBe('pass')
+    expect(paths).toContain('GET /v1/models')
+    expect(requests).toEqual([])
+  })
+
   it.each([true, false])(
     'finishes automatic diagnostics without a billable conversation (supportsStreaming=%s)',
     async (supportsStreaming) => {
