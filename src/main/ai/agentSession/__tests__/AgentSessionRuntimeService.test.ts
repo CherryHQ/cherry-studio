@@ -2362,7 +2362,12 @@ describe('AgentSessionRuntimeService', () => {
     await expect(firstReader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
     await vi.waitFor(() => expect(firstConnection.send).toHaveBeenCalled())
     firstEvents.push({ type: 'resume-token', token: 'resume-with-tool-history' })
-    firstEvents.push({ type: 'chunk', chunk: { type: 'tool-input-start', toolCallId: 'tool-1' } })
+    firstEvents.push({
+      type: 'tool-input-available',
+      toolCallId: 'tool-1',
+      toolName: 'Bash',
+      input: { command: 'pwd' }
+    })
     await vi.waitFor(() =>
       expect(service.inspect('session-1')).toMatchObject({
         resumeToken: 'resume-with-tool-history',
