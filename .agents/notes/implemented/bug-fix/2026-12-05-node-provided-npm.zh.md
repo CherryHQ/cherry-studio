@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-将 `npm`/`npx` 视为由活动的 `node` 安装提供，而非独立条目。快照依据提供方安装进行证明（垫片解析到活动提供方内则为 `applied`，否则为 `broken`/`absent`），对它们永不报告 `conflict`。安装时直接采用可运行的提供方目标，缺失时确保 `node` 提供方（默认 `node@22`，遵循已固定的自定义 node 版本），不执行 `mise use npm`。没有独立条目的提供方别名的删除只删除定义，不触碰提供方。清单将提供方支持的条目报告为 `ready`，不把 node 版本误报为 npm 版本，并跳过它们的最新版本查询。Code CLI 系统安装保持仅使用系统 `npm` 的策略，但现在返回可操作的 `detail`，指明缺失的系统运行时和高级可执行文件路径覆盖设置。
+将 `npm`/`npx` 视为由活动的 `node` 安装提供，而非独立条目。快照依据提供方安装进行证明（垫片解析到活动提供方内则为 `applied`，否则为 `broken`/`absent`），对它们永不报告 `conflict`。安装时直接采用可运行的提供方目标，缺失时确保 `node` 提供方（默认 `node@22`，遵循已固定的自定义 node 版本），不执行 `mise use npm`。仅由提供方提供的别名上的显式版本会在变更 node 之前被拒绝；已独立安装的条目走常规精确配方路径。没有独立条目的提供方别名的删除只删除定义，不触碰提供方。清单将提供方支持的条目报告为 `ready`，不把 node 版本误报为 npm 版本，并跳过它们的最新版本查询。Code CLI 系统安装保持仅系统策略，但现在返回可操作的指引（系统 Node.js 或高级可执行文件路径覆盖；uv 托管目标则提示 `UV_TOOL_DIR`/`UV_TOOL_BIN_DIR`）。
 
 ## Alternatives considered
 
@@ -20,7 +20,7 @@ Status: implemented
 
 ## Consequences
 
-提供方支持的 npm/npx 卡片保持可重试、可删除；删除别名永不卸载 `node`。别名上的版本固定不会被静默采用：请求版本时走提供方确保流程，而不是报告虚假成功。不再对提供方别名查询 `mise latest npm`。Code CLI 的 `missing_runtime`/`managed_runtime` 失败现在会指导安装系统 Node.js 或设置可执行文件覆盖。
+提供方支持的 npm/npx 卡片保持可重试、可删除；删除别名永不卸载 `node`。仅由提供方提供的别名上的版本固定会在变更 node 之前被明确拒绝；未指定版本的别名采用可运行的提供方目标或确保 node 提供方，已独立安装的条目保持精确配方修复路径。不再对提供方别名查询 `mise latest npm`。Code CLI 的 `missing_runtime`/`managed_runtime` 失败现在会指导安装系统 Node.js（uv 托管目标则设置 `UV_TOOL_DIR`/`UV_TOOL_BIN_DIR` 到托管目录之外）或设置可执行文件覆盖。
 
 ## Verification
 

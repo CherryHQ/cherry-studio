@@ -35,7 +35,11 @@ function installErrorDetail(
   if (failure.reason === 'managed_runtime') {
     const params = { manager: failure.manager ?? '', package: failure.package ?? '' }
     const target = [failure.toolDir, failure.binDir].filter(Boolean).join(', ')
-    if (target) return t('local_agents.install_error.managed_runtime_target_detail', { ...params, target })
+    if (target) {
+      if (failure.manager === 'uv')
+        return t('local_agents.install_error.managed_runtime_target_detail_uv', { ...params, target })
+      return t('local_agents.install_error.managed_runtime_target_detail', { ...params, target })
+    }
     return t('local_agents.install_error.managed_runtime_detail', params)
   }
   return failure.detail

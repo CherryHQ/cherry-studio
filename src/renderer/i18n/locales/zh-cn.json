@@ -2889,6 +2889,7 @@
   "local_agents.install_error.managed_runtime": "{{manager}} 使用了 Cherry 托管环境，请先配置系统安装环境。",
   "local_agents.install_error.managed_runtime_detail": "检测到的 {{manager}} 位于 Cherry 托管环境中。请配置系统级安装环境，使全局安装前缀位于 Cherry 托管目录之外后重试；也可以手动安装 {{package}}，并在高级设置中指定可执行文件路径。",
   "local_agents.install_error.managed_runtime_target_detail": "{{manager}} 的全局安装目标（{{target}}）位于 Cherry 托管环境中。请配置系统级安装环境，使全局安装前缀位于 Cherry 托管目录之外后重试；也可以手动安装 {{package}}，并在高级设置中指定可执行文件路径。",
+  "local_agents.install_error.managed_runtime_target_detail_uv": "{{manager}} 的安装目标（{{target}}）位于 Cherry 托管环境中。请将 UV_TOOL_DIR 和 UV_TOOL_BIN_DIR 设置为 Cherry 托管目录之外的目录后重试；也可以手动安装 {{package}}，并在高级设置中指定可执行文件路径。",
   "local_agents.install_error.missing_runtime": "请先在系统中安装 {{manager}}，然后重试。",
   "local_agents.install_error.missing_runtime_detail_npm": "请先在系统级安装 Node.js，使 {{manager}} 可在 PATH 中找到，然后重试；也可以手动安装 {{package}}，并在高级设置中指定可执行文件路径。",
   "local_agents.install_error.missing_runtime_detail_uv": "请先在系统级安装 uv，使 {{manager}} 可在 PATH 中找到，然后重试；也可以手动安装 {{package}}，并在高级设置中指定可执行文件路径。",

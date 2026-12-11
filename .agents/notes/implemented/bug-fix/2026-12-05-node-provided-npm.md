@@ -10,7 +10,7 @@ English | [中文](2026-12-05-node-provided-npm.zh.md)
 
 ## Decision
 
-Treat `npm`/`npx` as provided by the active `node` install instead of as independent entries. Snapshots prove them against the provider install (`applied` when the shim resolves inside the active provider, otherwise `broken`/`absent`) and never report `conflict` for them. Install adopts a runnable provider target and otherwise ensures the `node` provider (`node@22` default, pinned custom node honored) without running `mise use npm`. Removal of a provider alias with no independent entry drops the definition without touching the provider. Inventory reports provider-backed entries as `ready` without misreporting the node version as the npm version, and latest-version queries skip them. Code CLI system installs keep the system-`npm`-only policy but now return actionable `detail` naming the missing system runtime and the Advanced executable-path override.
+Treat `npm`/`npx` as provided by the active `node` install instead of as independent entries. Snapshots prove them against the provider install (`applied` when the shim resolves inside the active provider, otherwise `broken`/`absent`) and never report `conflict` for them. Install adopts a runnable provider target and otherwise ensures the `node` provider (`node@22` default, pinned custom node honored) without running `mise use npm`. An explicit version on a provider-only alias is rejected before mutating node; a directly installed entry keeps the normal exact-recipe path. Removal of a provider alias with no independent entry drops the definition without touching the provider. Inventory reports provider-backed entries as `ready` without misreporting the node version as the npm version, and latest-version queries skip them. Code CLI system installs keep the system-only policy but now return actionable guidance (system Node.js or the Advanced executable-path override; `UV_TOOL_DIR`/`UV_TOOL_BIN_DIR` for uv-managed targets).
 
 ## Alternatives considered
 
@@ -20,7 +20,7 @@ Treat `npm`/`npx` as provided by the active `node` install instead of as indepen
 
 ## Consequences
 
-Provider-backed npm/npx cards stay retryable and removable; removing the alias never uninstalls `node`. Version pins on the alias are not silently adopted: a requested version falls through to provider ensure rather than reporting a false success. `mise latest npm` is no longer queried for provider aliases. Code CLI `missing_runtime`/`managed_runtime` failures now carry guidance to install system Node.js or set an executable override.
+Provider-backed npm/npx cards stay retryable and removable; removing the alias never uninstalls `node`. Version pins on a provider-only alias are rejected actionably before mutating node; unversioned aliases adopt a runnable provider target or ensure the node provider, while directly installed entries stay on the exact-recipe repair path. `mise latest npm` is no longer queried for provider aliases. Code CLI `missing_runtime`/`managed_runtime` failures now carry guidance to install system Node.js (or set `UV_TOOL_DIR`/`UV_TOOL_BIN_DIR` outside the managed tree for uv) or set an executable override.
 
 ## Verification
 

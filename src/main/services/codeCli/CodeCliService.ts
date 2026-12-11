@@ -88,6 +88,12 @@ function formatInstallFailure(failure: InstallFailure): string {
     const manual = failure.package
       ? `, or install ${failure.package} manually and set the executable path in Advanced settings`
       : ''
+    if (failure.manager === 'uv') {
+      if (target) {
+        return `The uv install target (${target}) resolves into Cherry's managed environment. Set UV_TOOL_DIR and UV_TOOL_BIN_DIR to directories outside Cherry's managed directories and retry${manual}.`
+      }
+      return `The detected uv resolves into Cherry's managed environment. Install uv system-wide outside Cherry's managed directories and retry${manual}.`
+    }
     if (target) {
       return `The ${failure.manager} global install target (${target}) resolves into Cherry's managed environment. Configure a system install environment with a global prefix outside Cherry's managed directories and retry${manual}.`
     }

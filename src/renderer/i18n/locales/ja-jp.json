@@ -2889,6 +2889,7 @@
   "local_agents.install_error.managed_runtime": "{{manager}} は Cherry 管理の環境を使用しています。先にシステム環境を設定してください。",
   "local_agents.install_error.managed_runtime_detail": "検出された {{manager}} は Cherry の管理環境にあります。Cherry の管理ディレクトリ外にグローバルプレフィックスを持つシステムインストール環境を設定して再試行してください。または {{package}} を手動でインストールし、詳細設定で実行ファイルのパスを指定してください。",
   "local_agents.install_error.managed_runtime_target_detail": "{{manager}} のグローバルインストール先 ({{target}}) は Cherry の管理環境にあります。Cherry の管理ディレクトリ外にグローバルプレフィックスを持つシステムインストール環境を設定して再試行してください。または {{package}} を手動でインストールし、詳細設定で実行ファイルのパスを指定してください。",
+  "local_agents.install_error.managed_runtime_target_detail_uv": "{{manager}} のインストール先 ({{target}}) は Cherry の管理環境にあります。Cherry の管理ディレクトリ外のディレクトリに UV_TOOL_DIR と UV_TOOL_BIN_DIR を設定して再試行してください。または {{package}} を手動でインストールし、詳細設定で実行ファイルのパスを指定してください。",
   "local_agents.install_error.missing_runtime": "先にシステムに {{manager}} をインストールして再試行してください。",
   "local_agents.install_error.missing_runtime_detail_npm": "Node.js をシステム全体にインストールして {{manager}} を PATH で利用できるようにしてから再試行してください。または {{package}} を手動でインストールし、詳細設定で実行ファイルのパスを指定してください。",
   "local_agents.install_error.missing_runtime_detail_uv": "uv をシステム全体にインストールして {{manager}} を PATH で利用できるようにしてから再試行してください。または {{package}} を手動でインストールし、詳細設定で実行ファイルのパスを指定してください。",

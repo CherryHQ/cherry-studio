@@ -2220,24 +2220,28 @@ export class BinaryManager extends BaseService {
     // A provider-backed alias carries no independent version: an explicit
     // version request cannot be adopted or applied, so reject actionably
     // before mutating node. An independently installed entry (direct `mise ls`
-    // hit) keeps the normal versioned install path below.
+    // hit) keeps the normal exact-recipe repair path below — including the
+    // unversioned retry, where adopting a provider target would mask a broken
+    // standalone install whose shim resolves inside node.
     const providerSpec = providerSpecForTool(definition.tool)
     if (providerSpec) {
-      const requestedAliasVersion = targetVersion ?? definition.requestedVersion
-      if (requestedAliasVersion) {
-        let hasDirectEntry = false
-        try {
-          const { stdout } = await this.runMise(['ls', '--json', definition.tool])
-          hasDirectEntry = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat().length > 0
-        } catch {
-          hasDirectEntry = false
-        }
-        if (!hasDirectEntry) {
-          const aliasBase = nodeProvidedBase(definition.tool) ?? definition.tool
-          throw new Error(
-            `Cannot satisfy ${definition.name}@${requestedAliasVersion}: ${aliasBase} is provided by the active Node install and cannot be versioned independently. Omit the version target (requestedVersion in cli_install) to use the Node-provided copy, or version the Node provider instead.`
-          )
-        }
+      let hasDirectEntry = false
+      try {
+        const { stdout } = await this.runMise(['ls', '--json', definition.tool])
+        hasDirectEntry = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat().length > 0
+      } catch {
+        hasDirectEntry = false
+      }
+      if (hasDirectEntry) {
+        // Directly installed npm/npx owns its version and install root: leave
+        // it on the normal install path so post-install verification checks
+        // the shim against its own entry, not the node provider.
+      } else if (targetVersion ?? definition.requestedVersion) {
+        const requestedAliasVersion = targetVersion ?? definition.requestedVersion
+        const aliasBase = nodeProvidedBase(definition.tool) ?? definition.tool
+        throw new Error(
+          `Cannot satisfy ${definition.name}@${requestedAliasVersion}: ${aliasBase} is provided by the active Node install and cannot be versioned independently. Omit the version target (requestedVersion in cli_install) to use the Node-provided copy, or version the Node provider instead.`
+        )
       } else {
         const runnable = await this.resolveRunnableShim(definition.name, definition.tool)
         if (runnable) {

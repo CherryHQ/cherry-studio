@@ -326,6 +326,16 @@ describe('CodeCliService', () => {
         "The npm global install target (/mock/cherry-data/npm) resolves into Cherry's managed environment."
       )
 
+      installerMock.installCli.mockResolvedValue({
+        ok: false,
+        reason: 'managed_runtime',
+        manager: 'uv',
+        package: 'some-uv-package',
+        toolDir: '/mock/cherry-data/uv-tools',
+        binDir: '/mock/cherry-data/uv-bin'
+      })
+      await expect(codeCliService.installCli({ name: 'codex' })).rejects.toThrow('UV_TOOL_DIR')
+
       expect(skillServiceMock.syncBuiltinSkill).not.toHaveBeenCalled()
     })
 

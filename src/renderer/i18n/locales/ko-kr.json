@@ -2889,6 +2889,7 @@
   "local_agents.install_error.managed_runtime": "{{manager}}는 Cherry에서 관리하는 환경을 사용합니다. 먼저 시스템 설치를 구성하세요.",
   "local_agents.install_error.managed_runtime_detail": "감지된 {{manager}}이(가) Cherry 관리 환경에 있습니다. Cherry 관리 디렉터리 외부에 전역 prefix를 사용하는 시스템 설치 환경을 구성한 뒤 다시 시도하세요. 또는 {{package}}을(를) 수동으로 설치하고 고급 설정에서 실행 파일 경로를 지정하세요.",
   "local_agents.install_error.managed_runtime_target_detail": "{{manager}}의 전역 설치 대상({{target}})이 Cherry 관리 환경에 있습니다. Cherry 관리 디렉터리 외부에 전역 prefix를 사용하는 시스템 설치 환경을 구성한 뒤 다시 시도하세요. 또는 {{package}}을(를) 수동으로 설치하고 고급 설정에서 실행 파일 경로를 지정하세요.",
+  "local_agents.install_error.managed_runtime_target_detail_uv": "{{manager}}의 설치 대상({{target}})이 Cherry 관리 환경에 있습니다. Cherry 관리 디렉터리 외부의 디렉터리를 사용하도록 UV_TOOL_DIR과 UV_TOOL_BIN_DIR을 설정한 뒤 다시 시도하세요. 또는 {{package}}을(를) 수동으로 설치하고 고급 설정에서 실행 파일 경로를 지정하세요.",
   "local_agents.install_error.missing_runtime": "먼저 시스템에 {{manager}}을(를) 설치한 후 다시 시도하세요.",
   "local_agents.install_error.missing_runtime_detail_npm": "Node.js를 시스템 전체에 설치하여 {{manager}}을(를) PATH에서 사용할 수 있게 한 뒤 다시 시도하세요. 또는 {{package}}을(를) 수동으로 설치하고 고급 설정에서 실행 파일 경로를 지정하세요.",
   "local_agents.install_error.missing_runtime_detail_uv": "uv를 시스템 전체에 설치하여 {{manager}}을(를) PATH에서 사용할 수 있게 한 뒤 다시 시도하세요. 또는 {{package}}을(를) 수동으로 설치하고 고급 설정에서 실행 파일 경로를 지정하세요.",

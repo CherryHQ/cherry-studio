@@ -2548,6 +2548,39 @@ describe('BinaryManager', () => {
       expect(miseArgs).toContainEqual(['use', '-g', 'node@22', 'npm@10.8.2'])
     })
 
+    it('keeps an unversioned retry with a direct npm entry on the exact-recipe path', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      const npmInstall = '/mock/mise/installs/npm/10.8.2'
+      const nodeInstall = '/mock/mise/installs/node/22.23.5'
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          if (args[2] === 'npm') {
+            return {
+              stdout: JSON.stringify({ npm: [{ version: '10.8.2', active: true, install_path: npmInstall }] }),
+              stderr: ''
+            }
+          }
+          return {
+            stdout: JSON.stringify({ node: [{ version: '22.23.5', active: true, install_path: nodeInstall }] }),
+            stderr: ''
+          }
+        }
+        // The shim still resolves inside the node provider, not the standalone
+        // npm install: adopting the provider target would report false success.
+        if (args[0] === 'which') return { stdout: `${nodeInstall}/bin/npm\n`, stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect((service as any).applyDefinition({ name: 'npm', tool: 'npm' }, undefined, [])).rejects.toThrow(
+        /not runnable/i
+      )
+
+      const miseArgs = mockExecFileAsync.mock.calls.map((call: any[]) => call[1])
+      expect(miseArgs).toContainEqual(['use', '-g', 'node@22', 'npm@latest'])
+    })
+
     it('passes a fixed npm lifecycle allowlist as typed mise tool options', async () => {
       const service = new BinaryManager()
       ;(service as any).miseBin = '/mock/mise'
