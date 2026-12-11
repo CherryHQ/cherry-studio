@@ -21,6 +21,7 @@ import {
   updateCliConfigDraftConfig
 } from '@renderer/services/codeCliConfig'
 import { toast } from '@renderer/services/toast'
+import { getErrorMessage } from '@renderer/utils/error'
 import { CLI_OWN_LOGIN_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import { type CliConfigFileDraft, validateCliConfigDraftForWrite } from '@shared/utils/cliConfig'
 import { CLI_CONFIG_FILE_SPECS, getCliConfigTargets, isFileConfiguredCli } from '@shared/utils/cliConfig'
@@ -72,7 +73,7 @@ export function LocalAgentCliConfig({ tool }: { tool: string }) {
       setError('')
       setInvalid(false)
     } catch (error) {
-      setError(String(error))
+      setError(getErrorMessage(error))
       setInvalid(true)
     }
   }
@@ -96,7 +97,7 @@ export function LocalAgentCliConfig({ tool }: { tool: string }) {
       setConfirmClose(false)
       setOpen(true)
     } catch (error) {
-      toast.error(String(error))
+      toast.error(getErrorMessage(error))
     } finally {
       setLoading(false)
     }
@@ -122,7 +123,7 @@ export function LocalAgentCliConfig({ tool }: { tool: string }) {
       if (!response.success) throw new Error(response.message)
       setOpen(false)
     } catch (error) {
-      setError(String(error))
+      setError(getErrorMessage(error))
     } finally {
       setSaving(false)
     }
@@ -143,7 +144,7 @@ export function LocalAgentCliConfig({ tool }: { tool: string }) {
             try {
               change(updateCliConfigDraftConfig(tool, files, next))
             } catch (error) {
-              setError(String(error))
+              setError(getErrorMessage(error))
             }
           }
         })

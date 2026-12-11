@@ -1,16 +1,16 @@
 ---
 icon: file-code
 ---
-# Document Processing
+# Doc Parsing
 
 In short: **This is the central configuration in Cherry Studio for converting "PDFs / complex layout documents" into clean, structured text.**
 
-PDFs with tables, multi-column layouts, or scanned pages (such as academic papers, contracts, or research reports) often produce garbled results when passed directly to a model. Document Processing first uses a dedicated parsing engine to convert them into clearly structured text, which is then used in conversations or the [Knowledge Base](../../knowledge-base/knowledge-base.md).
+PDFs with tables, multi-column layouts, or scanned pages (such as academic papers, contracts, or research reports) often produce garbled results when passed directly to a model. Doc Parsing first uses a dedicated parsing engine to convert them into clearly structured text, which is then used in conversations or the [Knowledge Base](../../knowledge-base/knowledge-base.md).
 
 {% hint style="info" %}
-**Document Processing vs. OCR**: These are two separate settings pages.
+**Doc Parsing vs. OCR**: These are two separate settings pages.
 
-* **Document Processing** (this page): Manages structured parsing of **PDFs / complex layout documents**.
+* **Doc Parsing** (this page): Manages structured parsing of **PDFs / complex layout documents**.
 * **[OCR](ocr.md)**: Manages text recognition in **images / scanned documents**.
 
 Neither is needed for plain text PDFs or text paragraphs in `.md`/`.txt`/`.docx`; these can be read directly.
@@ -18,13 +18,13 @@ Neither is needed for plain text PDFs or text paragraphs in `.md`/`.txt`/`.docx`
 
 ### Configuration Entry
 
-Open **Settings** → **Document Processing**. Select the parsing engine from the dropdown in the top-right corner. **The selected engine becomes the default.**
+Open **Settings** → **Tools** → **Doc Parsing**. Use **Default engine** to choose the parsing engine.
 
-<figure><img src="../../../../assets/f369124bf489bb38cfaad4ba.webp" alt=""><figcaption><p>Document Processing settings: ① Select the parsing engine from the top-right dropdown (default is MinerU); enter the API key and API address for the selected engine below</p></figcaption></figure>
+Then enter the API key or API address required by the selected engine.
 
 ### Built-in Parsing Engines
 
-Document Processing includes 6 built-in engines, with **MinerU** as the default:
+Doc Parsing includes 6 built-in engines, with **MinerU** as the default:
 
 | Engine | Description | Integration Method |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ When importing complex PDFs, the parsing settings here are automatically applied
 
 ### Relationship with Knowledge Base
 
-* Document Processing is only responsible for the "complex document → clean text" step;
+* Doc Parsing is only responsible for the "complex document → clean text" step;
 * The converted text continues to be vectorized via the [Embedding Model](../../knowledge-base/emb-models-info.md) and stored in the database;
 * See [Knowledge Base Document Preprocessing](../../knowledge-base/document-preprocessing.md) for detailed steps on enabling this in the Knowledge Base.
 

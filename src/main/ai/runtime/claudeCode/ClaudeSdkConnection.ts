@@ -81,6 +81,7 @@ import {
   type ClaudeCodeProcessDiagnostics
 } from './processExitDiagnostics'
 import { resolveClaudeConfigDirectory } from './queryOptions'
+import { expandClaudeSkillChips } from './skillChips'
 import type { McpToolDisplayMetadata, ToolApprovalEmitterHolder } from './types'
 
 const logger = loggerService.withContext('ClaudeCodeRuntimeDriver')
@@ -246,16 +247,9 @@ export abstract class ClaudeSdkConnection<
     if (isFastSlashCommand(input)) {
       throw new Error('The /fast command is unavailable; use the host Fast control instead')
     }
+    await this.checkInput()
 
-    const sdkMessage = await toSdkUserMessage(
-      withAgentContext(input.message, input.context),
-      this.resumeToken,
-      input.systemReminder,
-      {
-        supportsAttachmentReads: this.assistantFileToolsEnabled,
-        supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
-      }
-    )
+    const sdkMessage = await this.prepareSdkUserMessage(input)
     if (this.closing) throw new Error('Claude session is unavailable')
     const contextId = this.context!.id
     const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, contextId, {
@@ -283,6 +277,20 @@ export abstract class ClaudeSdkConnection<
       return
     }
     throw new Error(result.error?.message ?? result.status)
+  }
+
+  private async prepareSdkUserMessage({
+    message,
+    context,
+    systemReminder
+  }: AgentRuntimeCommand): Promise<SDKUserMessage> {
+    const promptMessage = this.localAgentProtocol
+      ? message
+      : await expandClaudeSkillChips(this.input.sessionId, message, this.spawnOptions?.skills)
+    return toSdkUserMessage(withAgentContext(promptMessage, context), this.resumeToken, systemReminder, {
+      supportsAttachmentReads: this.assistantFileToolsEnabled,
+      supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
+    })
   }
 
   private get isRunActive(): boolean {
@@ -343,12 +351,15 @@ export abstract class ClaudeSdkConnection<
           const epoch = this.interruptEpoch
           const canSteer = () => !this.closing && this.handle === handle
           if (!canSteer()) return reject('closed', 'Claude session is unavailable')
+          try {
+            await this.checkInput()
+          } catch (error) {
+            // The host queues a rejected steer as the next turn, which runs the check again.
+            return reject('not-dispatched', error instanceof Error ? error.message : String(error))
+          }
           let sdkMessage: SDKUserMessage
           try {
-            sdkMessage = await toSdkUserMessage(withAgentContext(message, context), this.resumeToken, systemReminder, {
-              supportsAttachmentReads: this.assistantFileToolsEnabled,
-              supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
-            })
+            sdkMessage = await this.prepareSdkUserMessage({ message, context, systemReminder })
           } catch (error) {
             return reject('not-dispatched', error instanceof Error ? error.message : String(error))
           }
@@ -970,6 +981,8 @@ export abstract class ClaudeSdkConnection<
   }
 
   protected abstract disposeSettings(): void | Promise<void>
+  /** Runs before a turn or a steer is submitted; a throw keeps the input from the CLI. */
+  protected async checkInput(): Promise<void> {}
 
   protected acceptNative?(batch: ClaudeObservation): void
   protected commandAllowed(command: AgentSessionSlashCommand): boolean {
@@ -1082,10 +1095,11 @@ function applySteerReminder(content: SDKUserMessage['message']['content']): SDKU
  * Build SDK user content from a message entity. Non-image attachments are sent as
  * current local paths so the Agent decides how to inspect them with its tools. Images
  * keep the capability-aware path: supported formats become native Anthropic image
- * blocks, while first-party images use shared OCR/native-fallback routing when vision
- * is unavailable, and unlisted-extension images survive routing as file parts for the
- * path fallback. Assistant attachment handles remain an additional compatibility
- * interface; external files and images that cannot be materialized fall back to paths.
+ * blocks (and also include their local paths when available), while first-party images
+ * use shared OCR/native-fallback routing when vision is unavailable, and
+ * unlisted-extension images survive routing as file parts for the path fallback.
+ * Assistant attachment handles remain an additional compatibility interface; external
+ * files and images that cannot be materialized fall back to paths.
  *
  * **Side effect**: performs file I/O via {@link materializeNativeFilePart}.
  */
@@ -1138,16 +1152,16 @@ async function materializeUserContent(
     .map((part) => part.text)
     .join('\n')
   const images: ImageBlockParam[] = []
-  const fallbackParts: FileUIPart[] = []
+  const pathCandidates: Array<{ part: FileUIPart; required: boolean }> = []
   const unavailableParts: FileUIPart[] = []
   // A part that cannot become an image block still reaches the agent through its own path;
   // only one with nowhere to point is unavailable.
   const routeWithoutImage = (originalPart: FileUIPart): void => {
-    const target =
-      readCherryMeta(originalPart)?.fileEntryId || originalPart.url?.startsWith('file://')
-        ? fallbackParts
-        : unavailableParts
-    target.push(originalPart)
+    if (readCherryMeta(originalPart)?.fileEntryId || originalPart.url?.startsWith('file://')) {
+      pathCandidates.push({ part: originalPart, required: true })
+    } else {
+      unavailableParts.push(originalPart)
+    }
   }
 
   for (const part of [
@@ -1190,6 +1204,9 @@ async function materializeUserContent(
         type: 'image',
         source: { type: 'base64', media_type: claudeType, data: parsed.data }
       })
+      if (readCherryMeta(originalPart)?.fileEntryId || originalPart.url?.startsWith('file://')) {
+        pathCandidates.push({ part: originalPart, required: false })
+      }
       continue
     }
 
@@ -1197,7 +1214,7 @@ async function materializeUserContent(
     routeWithoutImage(originalPart)
   }
 
-  const resolvedPaths = await extractAttachmentPaths(fallbackParts)
+  const resolvedPaths = await extractAttachmentPaths(pathCandidates)
   unavailableParts.push(...resolvedPaths.unavailable)
   let textContent = appendAgentAttachmentPaths(text, resolvedPaths.files)
   if (supportsAttachmentReads) textContent = appendAttachmentManifest(textContent, turnAttachments)
@@ -1233,22 +1250,22 @@ interface ResolvedAttachmentPath {
 
 /** Resolve current managed paths so userData relocation never leaves a stale path in the prompt. */
 async function extractAttachmentPaths(
-  parts: FileUIPart[]
+  entries: Array<{ part: FileUIPart; required: boolean }>
 ): Promise<{ files: ResolvedAttachmentPath[]; unavailable: FileUIPart[] }> {
   const files: ResolvedAttachmentPath[] = []
   const unavailable: FileUIPart[] = []
-  for (const part of parts) {
+  for (const { part, required } of entries) {
     const fileEntryId = readCherryMeta(part)?.fileEntryId
     try {
       let resolved: AbsoluteFilePath
       if (readCherryMeta(part)?.remoteAttachment && part.url?.startsWith('file://')) {
         resolved = AbsoluteFilePathSchema.parse(fileURLToPath(part.url))
       } else if (fileEntryId) {
-        resolved = application.get('FileManager').getPhysicalPath(fileEntryId)
+        resolved = AbsoluteFilePathSchema.parse(application.get('FileManager').getPhysicalPath(fileEntryId))
       } else if (part.url?.startsWith('file://')) {
         resolved = AbsoluteFilePathSchema.parse(fileURLToPath(part.url))
       } else {
-        unavailable.push(part)
+        if (required) unavailable.push(part)
         continue
       }
 
@@ -1256,14 +1273,18 @@ async function extractAttachmentPaths(
       // gone. Announcing a dead path would send the agent hunting; `unverifiable` (EACCES,
       // a stalled network volume) still gets announced rather than dropped on a transient.
       if ((await probeReadable(resolved)) === 'missing') {
-        logger.warn('Attachment path no longer exists', { fileEntryId })
-        unavailable.push(part)
+        if (required) {
+          logger.warn('Attachment path no longer exists', { fileEntryId })
+          unavailable.push(part)
+        }
         continue
       }
       files.push({ filename: part.filename, path: resolved })
     } catch (error) {
-      logger.warn('Failed to resolve an attachment path', error as Error, { fileEntryId })
-      unavailable.push(part)
+      if (required) {
+        logger.warn('Failed to resolve an attachment path', error as Error, { fileEntryId })
+        unavailable.push(part)
+      }
     }
   }
   return { files, unavailable }

@@ -98,8 +98,7 @@ const createInternalEntryBaseSchema = z.strictObject({ cleanupPolicy: CleanupPol
 // `UrlString`, `Base64String`), so the two can finally be collapsed onto one
 // source of truth; see the matching TODO there for what remains to check.
 //
-// Exported: the legacy single-create channel (`File_CreateInternalEntry`,
-// registered in FileManager) parses with this same schema — one source of truth.
+// Shared by the single and batch create routes — one source of truth.
 export const createInternalEntryInputSchema = z.discriminatedUnion('source', [
   createInternalEntryBaseSchema.extend({ source: z.literal('path'), path: AbsoluteFilePathSchema }),
   createInternalEntryBaseSchema.extend({ source: z.literal('url'), url: UrlStringSchema }),
@@ -117,6 +116,11 @@ export const createInternalEntryInputSchema = z.discriminatedUnion('source', [
 ])
 
 export type CreateInternalEntryInput = z.infer<typeof createInternalEntryInputSchema>
+
+const ensureExternalEntryInputSchema = z.strictObject({
+  externalPath: AbsoluteFilePathSchema,
+  cleanupPolicy: CleanupPolicySchema
+})
 
 const batchCreateInternalEntriesInputSchema = z.strictObject({
   items: z.array(createInternalEntryInputSchema).min(1).max(FILE_IPC_MAX_BATCH_CREATE_ITEMS)
@@ -153,6 +157,14 @@ export const fileRequestSchemas = {
     input: fileEntryIdsInputSchema,
     output: z.record(z.string(), DanglingStateSchema)
   }),
+  // Throws for an unknown id; the batch form maps it to `null` instead.
+  'file.get_physical_path': defineRoute({
+    input: z.strictObject({ id: FileEntryIdSchema }),
+    output: AbsoluteFilePathSchema
+  }),
+  'file.create_internal_entry': defineRoute({ input: createInternalEntryInputSchema, output: FileEntrySchema }),
+  // Pure upsert keyed by `externalPath`; an absent file yields a dangling entry.
+  'file.ensure_external_entry': defineRoute({ input: ensureExternalEntryInputSchema, output: FileEntrySchema }),
   'file.batch_create_internal_entries': defineRoute({
     input: batchCreateInternalEntriesInputSchema,
     output: batchCreateResultSchema

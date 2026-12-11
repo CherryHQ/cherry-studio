@@ -10,7 +10,6 @@ export enum IpcChannel {
   App_ResolvePath = 'app:resolve-path',
   App_IsPathInside = 'app:is-path-inside',
   App_LogToMain = 'app:log-to-main',
-  App_QuoteToMain = 'app:quote-to-main',
 
   // Python: main→renderer(pyodide)→main reverse RPC
   Python_ExecutionRequest = 'python:execution-request',
@@ -33,8 +32,6 @@ export enum IpcChannel {
   Aes_Decrypt = 'aes:decrypt',
 
   Shortcut_RegistrationConflict = 'shortcut:registration-conflict',
-
-  NativeCommandPopupMenu_Show = 'native-command-popup-menu:show',
 
   // Tab
   Tab_MoveWindow = 'tab:move-window',
@@ -64,11 +61,6 @@ export enum IpcChannel {
   File_CheckFileName = 'file:checkFileName',
   File_ValidateNotesDirectory = 'file:validateNotesDirectory',
   File_BatchUploadMarkdown = 'file:batchUploadMarkdown',
-  // FileManager v2 surface (Phase 2)
-  File_CreateInternalEntry = 'file:createInternalEntry',
-  File_EnsureExternalEntry = 'file:ensureExternalEntry',
-  File_GetPhysicalPath = 'file:getPhysicalPath',
-  File_RunSweep = 'file:runSweep',
 
   // backup
   Backup_Backup = 'backup:backup',
@@ -116,10 +108,7 @@ export enum IpcChannel {
 
   // IpcApi: RPC-over-IPC command channel (renderer→main request, main→renderer event)
   IpcApi_Request = 'ipc-api:request',
-  IpcApi_Event = 'ipc-api:event',
-
-  // TRACE
-  TRACE_GET_DATA = 'trace:getData'
+  IpcApi_Event = 'ipc-api:event'
 
   // ──────────────────────────────────────────────────────────────
   // TODO(v2): the following IPC channels are still referenced via

@@ -8,6 +8,9 @@ sources:
   - src/renderer/pages/home/hooks/useToolApprovalBridge.ts
   - src/renderer/components/chat/messages/tools/hooks/useToolApproval.ts
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
+  - src/main/ai/runtime/claudeCode/sandboxSettings.ts
+  - src/main/ai/toolApproval/sandboxPolicy.ts
+  - src/main/ai/runtime/piDurable/durableSandbox.ts
   - src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts
   - src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts
   - src/main/ai/runtime/claudeCode/hooks.ts
@@ -70,6 +73,14 @@ MCP skill loading and file reads follow each Skill’s server-owned reading perm
 through ordinary tool approval. Unconfigured entries ask each time; Full Access skips
 prompts, and explicit disablement remains effective. Reading a skill adds no session
 activation or additional approval rules for later tools; see [MCP Skills Client](./mcp-skills-client.md).
+
+For open Claude Code Agents, each enabled, user-installed skill contributes its installed
+folder to the SDK and to Cherry's workspace-boundary check for file tools. The runtime
+points the model to that folder for file operations and script commands. A linked mirror
+resolves to the installed folder for Cherry's check; a detached discovery copy stays outside
+these working roots because reconciliation replaces it. Enabled built-in skills remain
+discoverable without adding working roots. Sealed Agents add no managed skill directories.
+The normal permission mode and hard tool denials still apply.
 
 The composer identifies the requesting Agent or subagent. Child requests carry the
 spawning tool-call ID in provider metadata; the card uses that identity to show the
@@ -194,7 +205,8 @@ nodes before an input truncation can still establish a denial. Across all analyz
 `deny` wins over `ask`, and no constituent command starts before the final decision.
 
 The approval carries the full effective input, cwd, localized reasons and command evidence.
-Opening evidence with Enter does not grant consent. A grant permits this invocation only;
+The card names each matched rule by its localized label and shows the matched segment only when
+it differs from the full command. A grant permits this invocation only;
 mode, role, policy or input changes while waiting invalidate it. With a live background
 responder, child approvals remain answerable after the parent finishes. Without a responder,
 asks block rather than running or waiting indefinitely. Codemode itself remains automatic;
@@ -204,6 +216,83 @@ This is a usability guard, not operating-system isolation or proof of safety. Un
 programs, script files, aliases, Git hooks and ambient configuration can still have arbitrary
 side effects. Shell filesystem access is not contained by this policy. SQLite protection,
 disabled tools, install and role-specific guards can independently tighten the outcome.
+
+## Shell sandbox
+
+An Agent whose capabilities declare a `sandbox` overlay runs Claude Code Bash in the CLI's
+sandbox; today only Cherry Support declares one, and it is empty. Before each such connection is
+built, `checkClaudeCodeSandboxAvailability` runs the bundled CLI's `claude sandbox status` with a
+throwaway config directory and treats the sandbox as available only for `statusVersion` 3,
+`supported` and `enabled` true and a null `unavailableReason`; native Windows is never asked.
+On Linux it then runs `bwrap --unshare-user … unshare --user --map-root-user true`, because the
+CLI's seccomp helper nests a user namespace that `status` does not try and that Ubuntu's stock
+`bwrap-userns-restrict` AppArmor profile forbids (anthropics/claude-code#43454).
+On Linux the CLI finds `bwrap` and `socat` through `PATH`, so `trustedSandboxPath` drops empty and
+relative entries and entries spelled inside or resolving into the workspace, the Agent data
+directory, an overlay's writable paths or the CLI's sandbox temp directories
+(`claudeCodeSandboxTempRoots`); the probes run with that `PATH`, and a sandboxed CLI gets the same one. Each probe settles
+within 5 seconds, killing its process group on timeout. Any failure, including creating or removing
+the throwaway directory or finding no trusted dependency, reports the sandbox unavailable.
+`resolveSandbox` merges the overlay into the base policy and returns it with the trusted `PATH`; each
+runtime drops the policy when its sandbox is unavailable, so a machine without one (Linux without
+bubblewrap or socat, Ubuntu with that profile loaded, native Windows) keeps the per-call
+shell approval and the reason is logged. The policy's `readablePaths` are the session's own and the
+overlay's writable paths, Cherry's logs, the trusted `PATH` entries, git's global config files and the
+overlay's readable paths without relative entries, the home directory or its ancestors; under the home
+directory a contained command reads nothing else on either runtime. Each adapter destructures every
+policy field and asserts nothing is left, so a new field fails type checking until both translate it.
+The Claude Code adapter turns the policy into the SDK `sandbox` option: writes stay in the workspace,
+Agent data and temp directories, the network allowlist is strict and empty, reads are denied under the
+home directory except the readable paths inside it (`denyRead` and `allowRead`), and sandboxed Bash
+runs without a card. Once `mergeRuntimeSettings` has added the provider credentials to the CLI's final
+environment, `withSandboxedEnvDenied` unsets every variable in it for sandboxed commands
+(`credentials.envVars`), except `PATH` and the names `isSandboxSafeEnvKey` allows, which Pi Durable
+uses too; the CLI's own sandbox proxy variables are unaffected, and an approved escape keeps the full
+environment.
+
+Before a sandboxed connection submits any input, a new turn or a steer into the running one, the
+driver reads the settings the running CLI loaded through `claude.settings()` (the CLI's
+`get_settings` control request), so managed tiers only the CLI sees, such as the policy cache in its
+own config directory, are covered. Apart from the flag tier through which Cherry sets the sandbox,
+`assertSandboxSettingsUnchanged` refuses the input with a localized error when a tier has its own
+`sandbox` block, a `policyHelper` or `policyHelpers`, `permissions.additionalDirectories`, or
+`WebFetch(domain:…)` / `Edit(…)` allow rules, or when the CLI does not report its settings. A refused
+turn fails before submission; a refused steer is rejected as `not-dispatched`, so the host queues it as
+the next turn, which checks again.
+
+The connection's verified state reaches the guard table as `sandboxed`. A Bash call with
+`dangerouslyDisableSandbox` set asks through `sandbox-escape`, whose reason says the command
+leaves the sandbox; Full Access skips that card, and a headless or responder-less turn denies the
+escape outside Full Access. Support's `support-bash` asks for shell calls the sandbox does not
+cover (PowerShell, escapes, or any call without a sandbox) and for every shell call in plan mode,
+and headless or responder-less turns deny every Support shell call in every mode. PowerShell and
+other tools, MCP web access included, are outside this boundary.
+
+A network denial alone does not lead every model to the escape. When a sandboxed Bash result
+reports `deny network-outbound <host>`, a PostToolUse or PostToolUseFailure hook (the CLI uses the
+first for a zero exit code and the second otherwise) appends `sandboxEscapeGuidance`: rerun with
+`dangerouslyDisableSandbox` if the user's request needs the host, do not use `allowed_domains` or
+other tools, and tell the user if it does not. The CLI rejects `allowed_domains` under the strict
+allowlist before any hook runs, so the guidance must arrive with the first denial. A blocked file
+read or write reports no violation, only the command's own error such as `Operation not permitted`,
+so a sandboxed session's system prompt also ends with `SANDBOX_PROMPT_GUIDANCE`, which states the
+network, write and read limits and the escape.
+
+On Pi Durable, `prepareDurableSandbox` gives an Agent with an overlay the MXC sandbox from
+`@cherrystudio/sandbox` through `SandboxService`, after probing it with the session's command spec;
+anything but `ready`, and native Windows, keeps per-call approval and logs the reason. The wrapped
+`bash` tool runs each call without the escape as one MXC instance: `/bin/bash -c` in the workspace,
+`network: deny`, writes to the workspace, the Agent data directory, a temporary directory owned by
+the connection and the overlay's writable paths, and reads only to the policy's readable paths and
+the macOS developer tools that `xcode-select -p` selects (`toMxcGrants`). A path granted both ways
+would stay read-only, so writable paths are granted once. The instance gets only the variables of
+the session environment that `isSandboxSafeEnvKey` allows (no tokens), the trusted `PATH` and its own temporary
+directory; output streams as it arrives, past the tool's retention limit it also spills to a host
+temporary file the result names, and the tool timeout and abort stop the instance. The tool description states the limits,
+and `dangerouslyDisableSandbox` runs the unwrapped tool on the host after `sandbox-escape` asks.
+`readPiApprovalFacts` passes the sandboxed state to the guard table and marks a contained call
+`sandboxed`, which `decideApproval` allows outside plan mode unless a rule or the command policy
+requires approval.
 
 ## Persistent decisions
 

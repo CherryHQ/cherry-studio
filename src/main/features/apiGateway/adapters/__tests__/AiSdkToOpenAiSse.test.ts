@@ -341,8 +341,8 @@ describe('AiSdkToOpenAiSse', () => {
   })
 })
 
-it.each([null, undefined, [], true, 42, 'invalid json'])(
-  'rejects non-object tool input without fabricating arguments: %j',
+it.each([undefined, '', '   '])(
+  'rejects empty or missing tool-input-error without fabricating arguments: %j',
   (input) => {
     const adapter = new AiSdkToOpenAiSse({ model: 'test-model' })
     expect(() =>
@@ -356,6 +356,92 @@ it.each([null, undefined, [], true, 42, 'invalid json'])(
     ).toThrow('Invalid tool arguments')
   }
 )
+
+describe('raw malformed tool-input-error forwarding', () => {
+  it.each([
+    { input: null, expected: 'null' },
+    { input: [], expected: '[]' },
+    { input: true, expected: 'true' },
+    { input: 42, expected: '42' },
+    { input: '{}', expected: '"{}"' }
+  ])('preserves non-object tool-input-error %j as wire arguments without fabricating {}', ({ input, expected }) => {
+    const adapter = new AiSdkToOpenAiSse({ model: 'test-model' })
+    const events = [
+      ...adapter.transformChunk({
+        type: 'tool-input-error',
+        toolCallId: 'call-1',
+        toolName: 'read_file',
+        input,
+        errorText: 'Invalid tool arguments'
+      }),
+      ...adapter.transformChunk({ type: 'finish', finishReason: 'tool-calls' }),
+      ...adapter.finalizeEvents()
+    ]
+    const deltas = events.flatMap(
+      (event) => event.choices[0]?.delta.tool_calls?.map((tc) => tc.function?.arguments ?? '') ?? []
+    )
+    expect(deltas.join('')).toBe(expected)
+    expect(adapter.buildNonStreamingResponse().choices[0].message.tool_calls).toMatchObject([
+      { function: { arguments: expected } }
+    ])
+  })
+
+  it('forwards streamed raw malformed JSON string without double-encoding', async () => {
+    const raw = '{"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
+    const adapter = new AiSdkToOpenAiSse({ model: 'test-model' })
+    const events = await collectEvents(
+      adapter.transform(
+        createMockStream([
+          { type: 'tool-input-start', toolCallId: 'call-1', toolName: 'read' },
+          { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '{"path": "/tmp/az_ax2.png",' },
+          {
+            type: 'tool-input-delta',
+            toolCallId: 'call-1',
+            inputTextDelta: ' "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
+          },
+          {
+            type: 'tool-input-error',
+            toolCallId: 'call-1',
+            toolName: 'read',
+            input: raw,
+            errorText:
+              'Invalid input for tool read: JSON parsing failed: Text: {"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态".\nError message: Expected \',\' or \'}\' after property value in JSON at position 69 (line 1 column 70)'
+          },
+          { type: 'finish', finishReason: 'tool-calls' }
+        ])
+      )
+    )
+    const deltas = events.flatMap(
+      (event) => event.choices[0]?.delta.tool_calls?.map((tc) => tc.function?.arguments ?? '') ?? []
+    )
+    expect(deltas.join('')).toBe(raw)
+    expect(events.at(-1)?.choices[0].finish_reason).toBe('tool_calls')
+    expect(adapter.buildNonStreamingResponse().choices[0].message.tool_calls).toMatchObject([
+      { function: { arguments: raw } }
+    ])
+  })
+
+  it('forwards single-shot raw malformed JSON string verbatim', () => {
+    const raw = '{"path":"/tmp/az_ax2.png"'
+    const adapter = new AiSdkToOpenAiSse({ model: 'test-model' })
+    const events = adapter.transformChunk({
+      type: 'tool-input-error',
+      toolCallId: 'call-1',
+      toolName: 'read',
+      input: raw,
+      errorText: 'JSON parsing failed'
+    })
+    adapter.transformChunk({ type: 'finish', finishReason: 'tool-calls' })
+    const finalEvents = [...events, ...adapter.finalizeEvents()]
+    const toolDeltas = finalEvents.flatMap(
+      (event) => event.choices[0]?.delta.tool_calls?.map((tc) => tc.function?.arguments ?? '') ?? []
+    )
+    expect(toolDeltas.join('')).toBe(raw)
+    expect(adapter.buildNonStreamingResponse().choices[0].message.tool_calls).toMatchObject([
+      { function: { arguments: raw } }
+    ])
+  })
+})
 
 it('completes an other finish reason successfully', async () => {
   const adapter = new AiSdkToOpenAiSse({ model: 'test:model' })

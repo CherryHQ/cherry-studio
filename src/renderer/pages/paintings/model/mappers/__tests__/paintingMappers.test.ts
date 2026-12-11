@@ -20,8 +20,9 @@ vi.mock('@data/DataApiService', () => ({
 
 vi.stubGlobal('window', {
   api: {
-    file: {
-      getPhysicalPath: mockGetPhysicalPath
+    ipcApi: {
+      request: async (route: string, input: unknown) =>
+        route === 'file.get_physical_path' ? { ok: true, data: await mockGetPhysicalPath(input) } : undefined
     }
   }
 })
