@@ -1,7 +1,12 @@
 import { APICallError, NoSuchToolError, RetryError } from 'ai'
+import { t } from 'i18next'
 import { describe, expect, it, vi } from 'vitest'
 
-import { isSerializedAiSdkErrorUnion, type SerializedAiSdkApiCallError } from '@renderer/types/error'
+import {
+  isSerializedAiSdkErrorUnion,
+  type SerializedAiSdkApiCallError,
+  type SerializedAiSdkRetryError
+} from '@renderer/types/error'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -22,6 +27,63 @@ import { classifyError } from '../errorClassifier'
 vi.mock('i18next', () => ({ t: (key: string) => key }))
 
 describe('error', () => {
+  describe('formatAiSdkError', () => {
+    const apiError = {
+      name: 'AI_APICallError',
+      message: 'Too many requests',
+      stack: null,
+      cause: null,
+      url: '',
+      requestBodyValues: null,
+      statusCode: 429,
+      responseHeaders: null,
+      responseBody: null,
+      isRetryable: true,
+      data: null
+    } satisfies SerializedAiSdkApiCallError
+
+    const rateLimitError = { ...apiError, code: 'rate_limit_exceeded' }
+
+    const retryError = {
+      name: 'AI_RetryError',
+      message: 'Failed after retries',
+      stack: null,
+      cause: null,
+      reason: 'maxRetriesExceeded',
+      lastError: rateLimitError,
+      errors: [rateLimitError]
+    } satisfies SerializedAiSdkRetryError
+
+    it('includes the saved code from the terminal 429 through nested retries', () => {
+      const error = { ...retryError, lastError: retryError, errors: [retryError] }
+
+      expect(formatAiSdkError(error).split('\n')).toContain(`${t('error.code')}: rate_limit_exceeded`)
+    })
+
+    it('omits the code line when only an earlier attempt or the retry wrapper has a code', () => {
+      const terminalError = { name: 'Error', message: 'Connection closed', stack: null }
+      const error = {
+        ...retryError,
+        code: 'retry_exhausted',
+        lastError: terminalError,
+        errors: [rateLimitError, terminalError]
+      }
+
+      expect(formatAiSdkError(error)).not.toContain(`${t('error.code')}:`)
+    })
+
+    it('includes the saved code from a direct API call error', () => {
+      expect(formatAiSdkError(rateLimitError).split('\n')).toContain(`${t('error.code')}: rate_limit_exceeded`)
+    })
+
+    it('omits the code line when the terminal API call error only has a type', () => {
+      const terminalError = { ...apiError, type: 'insufficient_quota' }
+      const error = { ...retryError, lastError: terminalError, errors: [terminalError] }
+
+      expect(formatAiSdkError(error)).not.toContain(`${t('error.code')}:`)
+    })
+  })
+
   it.each(['responseBody', 'data'] as const)('preserves quota diagnosis after sanitizing %s', (field) => {
     for (const signal of [{ type: 'insufficient_quota' }, { code: 'billing_hard_limit_reached' }]) {
       const payload = { error: signal, prompt: 'private prompt' }
