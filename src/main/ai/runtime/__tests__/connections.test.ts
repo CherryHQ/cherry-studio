@@ -3916,22 +3916,19 @@ describe('local protocol processes', () => {
     })
     await known.connection.send(input)
     await vi.waitFor(() =>
-      expect(known.events.some((event) => event.type === 'context-usage' && event.result.status === 'confirmed')).toBe(
-        true
-      )
-    )
-    expect(known.events).toContainEqual({
-      type: 'context-usage',
-      result: {
-        status: 'confirmed',
-        value: {
-          model: 'gpt-5-codex',
-          revision: expect.any(String),
-          basis: 'last-request',
-          used: { tokens: 200, precision: 'reported' }
+      expect(known.events).toContainEqual({
+        type: 'context-usage',
+        result: {
+          status: 'confirmed',
+          value: {
+            model: 'gpt-5-codex',
+            revision: expect.any(String),
+            basis: 'last-request',
+            used: { tokens: 200, precision: 'reported' }
+          }
         }
-      }
-    })
+      })
+    )
     await known.closeAndDrain()
 
     const nativeWindow = create('codex', 'codex-usage-native-window', 'codex/gpt-6.2-sol')
