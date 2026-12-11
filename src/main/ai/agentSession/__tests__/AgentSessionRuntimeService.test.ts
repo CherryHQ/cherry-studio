@@ -5436,6 +5436,7 @@ describe('AgentSessionRuntimeService', () => {
       await vi.waitFor(() =>
         expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
           modelId: entry.modelId,
+          sessionId: 'session-1',
           result: reading
         })
       )
