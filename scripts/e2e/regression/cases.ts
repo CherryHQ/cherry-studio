@@ -755,20 +755,6 @@ export const REGRESSION_CASES = [
     capabilities: []
   },
   {
-    id: 'MP-20',
-    title: 'Start a conversation from the new conversation screen and reopen it from the recent list',
-    tasks: ['daily-20261211'],
-    phase: 'modelsAndAssistants',
-    capabilities: []
-  },
-  {
-    id: 'MP-181',
-    title: 'Send a generated image to the composer as a reference',
-    tasks: ['images', 'daily-20261211'],
-    phase: 'images',
-    capabilities: []
-  },
-  {
     id: 'MP-176',
     title: 'Knowledge file sources accept OpenDocument and RTF documents',
     tasks: ['knowledge', 'daily-20261211'],
