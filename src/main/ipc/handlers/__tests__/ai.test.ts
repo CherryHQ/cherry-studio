@@ -21,6 +21,7 @@ const {
   createBuiltinAssistantSession,
   createBuiltinSkillSession,
   createBuiltinSupportSession,
+  localAgentAuthService,
   openRequestPath
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
@@ -36,6 +37,11 @@ const {
   createBuiltinAssistantSession: vi.fn(),
   createBuiltinSkillSession: vi.fn(),
   createBuiltinSupportSession: vi.fn(),
+  localAgentAuthService: {
+    invalidateAgentSubscriptionUsage: vi.fn(),
+    onLocalAgentEnabled: vi.fn(),
+    onLocalAgentDisabled: vi.fn()
+  },
   openRequestPath: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
@@ -151,6 +157,8 @@ beforeEach(() => {
         return windowManager
       case 'FileManager':
         return fileManager
+      case 'LocalAgentAuthService':
+        return localAgentAuthService
       case 'IpcApiService':
         return ipcApiService
       default:
@@ -880,7 +888,12 @@ describe('aiHandlers — agent sessions & tasks', () => {
     createAgent.mockResolvedValue(agent)
 
     await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(agent)
-    expect(createAgent).toHaveBeenCalledWith(request, ctx)
+    expect(createAgent).toHaveBeenCalledWith(request)
+
+    const localAgent = { id: 'agent-local', type: 'local' as const, localRuntime: { enabled: true } }
+    createAgent.mockResolvedValue(localAgent)
+    await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(localAgent)
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
   })
 
   // Relative paths reported by a session's tools are resolved against that session's workspace,

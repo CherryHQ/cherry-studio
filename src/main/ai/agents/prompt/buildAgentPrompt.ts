@@ -1,6 +1,7 @@
 import { loggerService } from '@logger'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import { buildGenUiGuidance } from '@main/ai/tools/genUi'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
@@ -51,6 +52,8 @@ export interface BuildAgentPromptOptions {
   /** Formats a model-facing call reference when the session can reach the tool. */
   referenceTool?: (server: string, tool: string) => string | undefined
   toolCallHint?: string
+  /** How the session names `render_ui` when it can call it directly; omitted when the tool is not offered. */
+  genUiTool?: string
   includeKnowledgeCitations?: boolean
   /** Context required only when a custom system.md replaces the runtime's native base. */
   customBaseContext?: string
@@ -75,6 +78,7 @@ export async function buildAgentPrompt({
   channelContext,
   referenceTool,
   toolCallHint,
+  genUiTool,
   includeKnowledgeCitations = false,
   customBaseContext,
   effectiveLanguage,
@@ -131,6 +135,7 @@ export async function buildAgentPrompt({
         referenceTool && buildArtifactReportingInstructions(referenceTool, toolCallHint)
       ],
       ['config_tools', 'guidance', referenceTool && buildAgentConfigInstructions(referenceTool, toolCallHint)],
+      ['gen_ui', 'guidance', genUiTool && buildGenUiGuidance(genUiTool, 'AskUserQuestion')],
       [
         'instructions',
         'instructions',

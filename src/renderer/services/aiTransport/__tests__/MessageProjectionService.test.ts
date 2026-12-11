@@ -276,6 +276,39 @@ describe('shared projection delivery', () => {
     off()
   })
 
+  it('applies terminal truncation and appended output to externalTool payloads without mutating the source input', async () => {
+    const ipc = projectionIpc()
+    const store = new MessageProjectionService()
+    const off = store.subscribe(target, () => {})
+    const first = ipc.attachments[0]
+    const tool = {
+      type: 'dynamic-tool',
+      toolName: 'Shell',
+      toolCallId: 'shell',
+      state: 'input-available',
+      input: { externalTool: { terminals: { log: '🌸abc' }, terminalDetails: { log: { truncated: false } } } }
+    } as const
+    first.resolve({ ...base, messages: [{ ...base.messages[0], parts: [tool], partIds: ['part'] }] })
+    await flush()
+    ipc.emit(first.subscriptionId, {
+      kind: 'topic',
+      type: 'parts',
+      revision: 1,
+      patches: [
+        {
+          type: 'part-tool-terminal',
+          partId: 'part',
+          delta: { toolCallId: 'shell', terminalId: 'log', drop: 2, append: '新', truncated: true }
+        }
+      ]
+    })
+    expect(store.readPart(target, 'part')).toMatchObject({
+      input: { externalTool: { terminals: { log: 'abc新' }, terminalDetails: { log: { truncated: true } } } }
+    })
+    expect(tool.input.externalTool.terminals.log).toBe('🌸abc')
+    off()
+  })
+
   it('delivers running tool output to its row and settles its status in the view', async () => {
     const ipc = projectionIpc()
     const store = new MessageProjectionService()

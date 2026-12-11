@@ -375,7 +375,7 @@ describe('ChannelMessageHandler', () => {
   // stream-context-5: a workspace error is thrown before streaming starts, so onStreamError
   // (a no-op without a live controller on most adapters) can't surface it. The handler must
   // fall back to a plain sendMessage so the inbound message isn't silently dropped.
-  it('surfaces a pre-stream workspace error as a plain message (REGRESSION stream-context-5)', async () => {
+  it('surfaces a pre-stream workspace error as a path-free plain message (REGRESSION stream-context-5)', async () => {
     const adapter = createMockAdapter()
     const session = {
       id: 'session-1',
@@ -386,7 +386,9 @@ describe('ChannelMessageHandler', () => {
       configuration: {}
     }
     vi.mocked(agentSessionService.create).mockReturnValueOnce(session as any)
-    mockStartAgentSessionRun.mockRejectedValueOnce(new AgentSessionWorkspaceError('workspace is missing'))
+    mockStartAgentSessionRun.mockRejectedValueOnce(
+      new AgentSessionWorkspaceError(t('agent.session.workspace_status.missing', { path: '/tmp/test-workspace' }))
+    )
 
     await handleIncomingAndFlush(adapter, {
       chatId: 'chat-1',
@@ -395,7 +397,10 @@ describe('ChannelMessageHandler', () => {
       text: 'Hi'
     })
 
-    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'workspace is missing', { replyToMessageId: undefined })
+    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', t('common.channel_workspace_unavailable'), {
+      replyToMessageId: undefined
+    })
+    expect(JSON.stringify(vi.mocked(adapter.sendMessage).mock.calls)).not.toContain('/tmp/test-workspace')
     expect(adapter.onStreamError).not.toHaveBeenCalled()
   })
 
@@ -420,7 +425,7 @@ describe('ChannelMessageHandler', () => {
     }
     vi.mocked(agentSessionService.create).mockReturnValueOnce(session as any)
     mockPrepareAgentSessionWorkspaceDirectory.mockRejectedValueOnce(
-      new AgentSessionWorkspaceError('workspace is missing')
+      new AgentSessionWorkspaceError(t('agent.session.workspace_status.missing', { path: '/tmp/test-workspace' }))
     )
 
     await handleIncomingAndFlush(adapter, {
@@ -435,7 +440,10 @@ describe('ChannelMessageHandler', () => {
       expect.objectContaining({ agentId: 'agent-1', workspace: session.workspace })
     )
     expect(mockStartAgentSessionRun).not.toHaveBeenCalled()
-    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'workspace is missing', { replyToMessageId: undefined })
+    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', t('common.channel_workspace_unavailable'), {
+      replyToMessageId: undefined
+    })
+    expect(JSON.stringify(vi.mocked(adapter.sendMessage).mock.calls)).not.toContain('/tmp/test-workspace')
   })
 
   it.each(['Compare these attachments', ''])('sends structured attachments with unchanged text %j', async (text) => {

@@ -41,8 +41,11 @@ export class ProtocolService extends BaseService {
 
   private readonly handleActivation = () => {
     const panel = application.startupPanel
-    if (panel) focusNativeWindow(panel)
-    else if (this.areServicesReady) application.get('MainWindowService').showMainWindow()
+    if (panel) {
+      focusNativeWindow(panel)
+      // Record pre-ready activation so a tray launch opens Main after dismissing the panel.
+      if (!this.areServicesReady) this.pendingActivation = true
+    } else if (this.areServicesReady) application.get('MainWindowService').showMainWindow()
     else this.pendingActivation = true
   }
 

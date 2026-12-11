@@ -13,6 +13,8 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
@@ -31,7 +33,13 @@ import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionS
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
-import { bindLocalContext, localContext, resolveLocalContext, resolveLocalLaunch } from '../localContext'
+import {
+  bindLocalContext,
+  localBindingMatches,
+  localContext,
+  resolveLocalContext,
+  resolveLocalLaunch
+} from '../localContext'
 
 vi.mock('@main/utils/shellEnv', async (importOriginal) => ({
   ...(await importOriginal<typeof ShellEnv>()),
@@ -380,6 +388,27 @@ it('routes Antigravity Skills and planning tasks to chat and compacts only after
   await expect(service.runSlashCommand('session', text, 'old-generation', undefined, 'poteto-mode')).resolves.toEqual({
     accepted: false
   })
+  await expect(service.runSlashCommand('session', '/swarm')).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
+  await expect(
+    service.runSlashCommand('session', '/swarm review this PR', controls?.generation, undefined, 'swarm')
+  ).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
+  await expect(service.runSlashCommand('session', '/swarm', 'old-generation', undefined, 'swarm')).resolves.toEqual({
+    accepted: false
+  })
+  await expect(service.runSlashCommand('session', '/grill-me')).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
+  await expect(service.runSlashCommand('session', '/teamwork audit')).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
   await expect(service.runSlashCommand('session', '/plan Review the workspace')).resolves.toEqual({
     accepted: false,
     submitAsMessage: true
@@ -423,12 +452,18 @@ it.each(['antigravity-missing-receipt', 'antigravity-cancelled'])(
 )
 
 it.each([
-  ['compaction-command', undefined, 'if-reported', 'ACP retained the workspace state.'],
-  ['opencode-compaction-completed-only', 'opencode', 'available', 'OpenCode retained the run state.'],
-  ['grok-compaction-summary', 'grok-build', 'if-reported', 'Grok retained the latest state.']
+  ['compaction-command', undefined, 'if-reported', { source: 'unavailable' }, 'ACP retained the workspace state.'],
+  [
+    'opencode-compaction-completed-only',
+    'opencode',
+    'available',
+    { source: 'unavailable' },
+    'OpenCode retained the run state.'
+  ],
+  ['grok-compaction-summary', 'grok-build', 'if-reported', { source: 'acp' }, 'Grok retained the latest state.']
 ] as const)(
   'publishes the capability and saves a reported compaction summary from %s',
-  async (scenario, preset, capability, summary) => {
+  async (scenario, preset, capability, promptSuggestion, summary) => {
     setup('acp', false, scenario, preset)
     agentSessionMessageService.saveMessage({
       sessionId: 'session',
@@ -437,8 +472,10 @@ it.each([
     await service.refreshSessionCommands('session')
     expect(
       MockMainCacheServiceUtils.getSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('session'))
-        ?.compactionSummary
-    ).toBe(capability)
+    ).toMatchObject({
+      compactionSummary: capability,
+      promptSuggestion
+    })
     await expect(service.runSlashCommand('session', '/compact')).resolves.toMatchObject({ accepted: true })
     await vi.waitFor(() => {
       const messages = agentSessionMessageService.listSessionMessages('session').items
@@ -478,6 +515,19 @@ it.each([
       ...(preset === 'zcode' ? { aliases: ['review'] } : {})
     })
   ])
+  if (preset === 'grok-build') {
+    for (const commandName of ['ship', 'deep-research', 'feature-dev']) {
+      expect(commands.find(({ name }) => name === commandName)).toMatchObject({
+        name: commandName,
+        submitAsMessage: true
+      })
+      expect(commands.find(({ name }) => name === commandName)?.skill).toBeUndefined()
+      await expect(service.runSlashCommand('session', `/${commandName}`)).resolves.toEqual({
+        accepted: false,
+        submitAsMessage: true
+      })
+    }
+  }
   if (preset === 'qwen') {
     await expect(service.runSlashCommand('session', '/review-now changes')).resolves.toEqual({
       accepted: false,
@@ -647,9 +697,20 @@ it('refreshes the Codex Skill catalog over the existing session connection', asy
     expect.objectContaining({ name: 'repo-skill', description: 'Repository skill from Codex', skill: true })
   )
   const controls = MockMainCacheServiceUtils.getSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('session'))
-  expect(controls).toMatchObject({ compact: true, compactionSummary: 'unavailable' })
+  expect(controls).toMatchObject({
+    compact: true,
+    compactionSummary: 'unavailable',
+    promptSuggestion: { source: 'unavailable' }
+  })
   await expect(
     service.runSlashCommand('session', '/repo-skill review changes', controls?.generation, undefined, 'repo-skill')
+  ).resolves.toEqual({ accepted: false, submitAsMessage: true })
+  await expect(service.runSlashCommand('session', '/init', controls?.generation, undefined, 'init')).resolves.toEqual({
+    accepted: false,
+    submitAsMessage: true
+  })
+  await expect(
+    service.runSlashCommand('session', '/init focus on tests', controls?.generation, undefined, 'init')
   ).resolves.toEqual({ accepted: false, submitAsMessage: true })
   const requests = await readAcpRequests()
   expect(requests.filter(({ method }) => method === 'skills/list').map(({ params }) => params)).toEqual([
@@ -888,9 +949,12 @@ it.each([
       .filter(({ method }) => method === promptMethod)
       .map(({ params }) => (params.prompt ?? params.input)?.map(({ text }) => text))
     expect(prompts).toHaveLength(2)
+    expect(prompts[0]).toHaveLength(1)
     expect(prompts[0]?.[0]).toContain('Keep the blue notebook')
     expect(prompts[0]?.[0]).toContain('Notebook saved')
-    expect(prompts[0]?.at(-1)).toBe('What did we save?')
+    expect(prompts[0]?.[0]).toMatch(
+      /End of previous conversation\. Continue with the new user message below\.\nWhat did we save\?$/
+    )
     expect(prompts[1]).toEqual(['Next question'])
     expect(agentSessionMessageService.getSessionMessage('session', remembered.id).data.parts).toEqual([
       { type: 'text', text: 'Keep the blue notebook' }
@@ -1118,4 +1182,158 @@ it('keeps a prior Claude transcript claimed through post-/clear Codex /review un
   expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
   expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-review')).toBe(false)
   expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
+})
+
+it('resolves, matches, and isolates per-session localModel overrides from Agent default changes', () => {
+  setup('codex')
+  agentProviderService.setBindingTx(dbh.db, 'agent', { nativeModel: 'agent-default-model' })
+  dbh.db
+    .insert(userProviderTable)
+    .values({ providerId: 'openai', name: 'OpenAI', isEnabled: true, orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'openai::gpt-5',
+      providerId: 'openai',
+      modelId: 'gpt-5',
+      name: 'GPT-5',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      orderKey: 'a0'
+    })
+    .run()
+
+  dbh.db.transaction((tx) => {
+    agentSessionService.createTx(
+      tx,
+      'session-native',
+      { agentId: 'agent', name: 'Pinned Native', workspace: { type: 'user', workspaceId: 'A' } },
+      'conversation',
+      Date.now(),
+      null,
+      { kind: 'native', modelId: 'session-native-model' }
+    )
+    agentSessionService.createTx(
+      tx,
+      'session-cherry',
+      { agentId: 'agent', name: 'Pinned Cherry', workspace: { type: 'user', workspaceId: 'A' } },
+      'conversation',
+      Date.now(),
+      null,
+      { kind: 'cherry', modelId: 'openai::gpt-5' }
+    )
+    agentSessionService.createTx(
+      tx,
+      'session-follow',
+      { agentId: 'agent', name: 'Follow Agent', workspace: { type: 'user', workspaceId: 'A' } },
+      'conversation',
+      Date.now(),
+      null,
+      null
+    )
+  })
+
+  const nativeLaunch = resolveLocalLaunch('session-native', 'agent')!
+  const cherryLaunch = resolveLocalLaunch('session-cherry', 'agent')!
+  const followLaunch = resolveLocalLaunch('session-follow', 'agent')!
+
+  expect(nativeLaunch.config).toMatchObject({
+    nativeModel: 'session-native-model',
+    sourceModelId: undefined,
+    sourceModelViaGateway: undefined
+  })
+  expect(cherryLaunch.config).toMatchObject({
+    nativeModel: undefined,
+    sourceModelId: 'openai::gpt-5',
+    sourceModelViaGateway: true
+  })
+  expect(followLaunch.config).toMatchObject({
+    nativeModel: 'agent-default-model',
+    sourceModelViaGateway: undefined
+  })
+
+  const msgNative = agentSessionMessageService.saveMessage({
+    sessionId: 'session-native',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'hi' }] } }
+  })
+  const reserved = localContext('session-native', 'agent', msgNative.id, nativeLaunch.target, undefined, 'native-1')
+  expect(reserved?.nativeThreadId).toBe('native-1')
+
+  // Changing the Agent default model must neither break localBindingMatches nor alter pinned sessions.
+  agentProviderService.setBindingTx(dbh.db, 'agent', { nativeModel: 'other-agent-default' })
+  const updatedBinding = agentProviderService.getBinding('agent')
+  expect(
+    localBindingMatches(
+      nativeLaunch.target,
+      updatedBinding,
+      nativeLaunch.config.browserControl,
+      agentSessionService.getLocalModel('session-native')
+    )
+  ).toBe(true)
+  expect(
+    localBindingMatches(
+      followLaunch.target,
+      updatedBinding,
+      followLaunch.config.browserControl,
+      agentSessionService.getLocalModel('session-follow')
+    )
+  ).toBe(false)
+})
+
+it('uses the Agent default for headless launches, reconcile checks, and context reservation even when local_model is saved', () => {
+  setup('codex')
+  agentProviderService.setBindingTx(dbh.db, 'agent', {
+    presetId: 'codex',
+    enabled: true,
+    args: [],
+    env: {},
+    nativeModel: 'agent-default-model'
+  })
+  dbh.db.transaction((tx) =>
+    agentSessionService.createTx(
+      tx,
+      'session-pinned',
+      { agentId: 'agent', name: 'Pinned', workspace: { type: 'user', workspaceId: 'A' } },
+      'conversation',
+      Date.now(),
+      null,
+      { kind: 'native', modelId: 'session-pinned-model' }
+    )
+  )
+
+  const headlessLaunch = resolveLocalLaunch('session-pinned', 'agent', undefined, { headless: true })!
+  expect(headlessLaunch.target.sessionModelOverride).toBe(false)
+  expect(headlessLaunch.config.nativeModel).toBe('agent-default-model')
+
+  const binding = agentProviderService.getBinding('agent')
+  expect(localBindingMatches(headlessLaunch.target, binding, headlessLaunch.config.browserControl, undefined)).toBe(
+    true
+  )
+  expect(
+    localBindingMatches(
+      headlessLaunch.target,
+      binding,
+      headlessLaunch.config.browserControl,
+      agentSessionService.getLocalModel('session-pinned')
+    )
+  ).toBe(false)
+
+  const anchor = agentSessionMessageService.saveMessage({
+    sessionId: 'session-pinned',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'scheduled turn' }] } }
+  })
+  const reserved = localContext(
+    'session-pinned',
+    'agent',
+    anchor.id,
+    headlessLaunch.target,
+    undefined,
+    'headless-thread-1',
+    undefined,
+    undefined,
+    true
+  )
+  expect(reserved?.nativeThreadId).toBe('headless-thread-1')
 })

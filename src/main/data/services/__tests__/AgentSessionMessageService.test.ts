@@ -2765,6 +2765,47 @@ describe('AgentSessionMessageService', () => {
     ).toMatchObject({ state: 'output-error' })
   })
 
+  it('settles a parked approval-requested card by approvalId when auto-resolved', () => {
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: ASSISTANT_MESSAGE_ID,
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'tool-write',
+              toolCallId: 'tool-call-write',
+              state: 'approval-requested',
+              input: { path: 'a.txt', content: 'hi' },
+              approval: { id: 'approval-auto' }
+            }
+          ]
+        }
+      }
+    })
+
+    expect(
+      agentSessionMessageService.applyPendingToolApprovalDecision(SESSION_ID, {
+        approvalId: 'approval-auto',
+        approved: true
+      })
+    ).toBe(true)
+    expect(
+      agentSessionMessageService.applyPendingToolApprovalDecision(SESSION_ID, {
+        approvalId: 'approval-auto',
+        approved: true
+      })
+    ).toBe(false)
+    expect(
+      agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).data.parts?.[0]
+    ).toMatchObject({
+      state: 'approval-responded',
+      approval: { id: 'approval-auto', approved: true }
+    })
+  })
+
   it('keeps attachment refs in sync with agent-session message history', async () => {
     await dbh.db.insert(fileEntryTable).values({
       id: FILE_ENTRY_ID,
@@ -3877,6 +3918,18 @@ describe('AgentSessionMessageService', () => {
     expect(result.items[0].snippet).toContain('unique needle')
   })
 
+  it.each(['équipe', 'é', 'İstanbul', 'ΟΣ', 'თბილისი'])('finds Unicode text in a session message for %s', (q) => {
+    const text = 'Équipe produit · İstanbul · ΚΟΣΜΟΣ · ᲗᲑᲘᲚᲘᲡᲘ'
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: { id: USER_MESSAGE_ID, role: 'user', data: { parts: [{ type: 'text', text }] } }
+    })
+
+    expect(agentSessionMessageService.search({ q }).items).toMatchObject([
+      { messageId: USER_MESSAGE_ID, snippet: text }
+    ])
+  })
+
   it('matches extracted text instead of serialized JSON escapes', async () => {
     await seedSession({
       id: 'session-escaped',
@@ -4145,7 +4198,7 @@ describe('AgentSessionMessageService', () => {
         id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1bc',
         sessionId: 'session-search-literal',
         role: 'assistant',
-        data: { parts: [{ type: 'text', text: 'Save 50% off today.' }] },
+        data: { parts: [{ type: 'text', text: 'Save 50`%` off today.' }] },
         status: 'success',
         createdAt: 100,
         updatedAt: 100

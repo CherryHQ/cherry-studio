@@ -516,7 +516,7 @@ describe('ResourceGrid empty state copy', () => {
     renderResourceGrid({ activeResourceType: 'skill', onSearchChange, variant: 'settings', title: '技能' })
     await userEvent.setup().click(screen.getByRole('button', { name: 'common.search' }))
 
-    fireEvent.change(screen.getByPlaceholderText('library.toolbar.search_placeholder'), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'common.search' }), {
       target: { value: 'creator' }
     })
     expect(onSearchChange).toHaveBeenCalledWith('creator')

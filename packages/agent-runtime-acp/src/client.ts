@@ -22,6 +22,7 @@ import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
 
 import type {
   AcpAccountReader,
+  AcpBackgroundTask,
   AcpHarnessAdapter,
   AcpNativeTurn,
   AcpModelCatalogReader,
@@ -47,13 +48,17 @@ const legacyModelsSchema = z.object({
 
 export interface AcpClientOptions {
   clientInfo: NonNullable<InitializeRequest['clientInfo']>
+  authCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['auth']
   sessionCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['session']
+  planCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['plan']
+  subagentCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['subagents']
   /** Reject unsolicited host writes and terminal creation when the host advertises read-only access. */
   denyMutation?(sessionId: string): Error
   callbacks: AcpClientCallbacks
   confirmLoginInBrowser?: RuntimeLoginHost['confirmBrowser']
   update(notification: SessionNotification): void
   nativeTurn?(event: AcpNativeTurn): void
+  backgroundTasks?(sessionId: string, tasks: readonly AcpBackgroundTask[]): void
   harness?: AcpHarnessAdapter
 }
 
@@ -62,6 +67,8 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
   const { callbacks, confirmLoginInBrowser, harness, denyMutation } = options
   let authenticating = false
   const orderedNotifications = new Map<string, (params: unknown) => void>()
+  const orderedSessionUpdates = new Map<string, (params: unknown) => void>()
+  let hasOrderedInterceptors = false
   let pendingUpdates = 0
   let flushedUpdates: PromiseWithResolvers<void> | undefined
   const app = client({ name: options.clientInfo.name })
@@ -69,11 +76,14 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       try {
         options.update(params)
       } finally {
-        if (orderedNotifications.size && --pendingUpdates === 0) {
+        if (hasOrderedInterceptors && --pendingUpdates === 0) {
           flushedUpdates?.resolve()
           flushedUpdates = undefined
         }
       }
+    })
+    .onNotification(methods.client.elicitation.complete, ({ params }) => {
+      callbacks.elicitationComplete?.(params)
     })
     .onRequest(
       methods.client.session.requestPermission,
@@ -91,9 +101,17 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       return run(params, { signal })
     }
   }
-  if (callbacks.elicitation || confirmLoginInBrowser) {
+  if (callbacks.elicitation || callbacks.urlElicitation || confirmLoginInBrowser) {
     app.onRequest(methods.client.elicitation.create, async ({ params, signal }) => {
       if (CreateElicitationRequest.isUrl(params)) {
+        if ('sessionId' in params) {
+          if (callbacks.urlElicitation) return callbacks.urlElicitation(params, { signal })
+          if (confirmLoginInBrowser) {
+            const action = await confirmLoginInBrowser({ url: params.url, message: params.message }, signal)
+            return { action }
+          }
+          throw RequestError.invalidParams('Session-scoped URL elicitation is not supported')
+        }
         if (!confirmLoginInBrowser || !authenticating || !('requestId' in params))
           throw RequestError.invalidParams('URL elicitation requires an active login request')
         const action = await confirmLoginInBrowser({ url: params.url, message: params.message }, signal)
@@ -118,22 +136,49 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
   })
   const beginPromptUsage = harness?.registerProtocol?.({
     nativeTurn: (event) => options.nativeTurn?.(event),
+    backgroundTasks: (sessionId, tasks) => options.backgroundTasks?.(sessionId, tasks),
+    emitUpdate: (notification) => options.update(notification),
     onNotification: (method, schema, handle) => {
       orderedNotifications.set(method, (params) => handle(schema.parse(params)))
+    },
+    onSessionUpdate: (kind, schema, handle) => {
+      orderedSessionUpdates.set(kind, (params) => handle(schema.parse(params)))
     }
   })
-  const readable = orderedNotifications.size
+  hasOrderedInterceptors = orderedNotifications.size > 0 || orderedSessionUpdates.size > 0
+  const readable = hasOrderedInterceptors
     ? stream.readable.pipeThrough(
         new TransformStream<WireMessage, WireMessage>({
           async transform(message, controller) {
             if (message && typeof message === 'object' && 'method' in message && !('id' in message)) {
-              if (message.method === methods.client.session.update) pendingUpdates++
-              const receive = typeof message.method === 'string' && orderedNotifications.get(message.method)
-              if (receive) {
-                // Private turn boundaries share wire order with validated ACP updates.
-                if (pendingUpdates) await deadline((flushedUpdates ??= Promise.withResolvers<void>()).promise)
-                receive('params' in message ? message.params : undefined)
-                return
+              const params = 'params' in message ? message.params : undefined
+              if (message.method === methods.client.session.update) {
+                const updateKind =
+                  params &&
+                  typeof params === 'object' &&
+                  'update' in params &&
+                  params.update &&
+                  typeof params.update === 'object' &&
+                  'sessionUpdate' in params.update
+                    ? params.update.sessionUpdate
+                    : undefined
+                const sessionUpdateHandler =
+                  typeof updateKind === 'string' ? orderedSessionUpdates.get(updateKind) : undefined
+                if (sessionUpdateHandler) {
+                  // Non-standard session updates bypass SDK schema validation after flushing prior updates.
+                  if (pendingUpdates) await deadline((flushedUpdates ??= Promise.withResolvers<void>()).promise)
+                  sessionUpdateHandler(params)
+                  return
+                }
+                pendingUpdates++
+              } else {
+                const receive = typeof message.method === 'string' && orderedNotifications.get(message.method)
+                if (receive) {
+                  // Private turn boundaries share wire order with validated ACP updates.
+                  if (pendingUpdates) await deadline((flushedUpdates ??= Promise.withResolvers<void>()).promise)
+                  receive(params)
+                  return
+                }
               }
             }
             controller.enqueue(message)
@@ -143,15 +188,27 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
     : stream.readable
   const connection = app.connect({ readable, writable: stream.writable })
   const { agent } = connection
-  async function sendPrompt(sessionId: string, prompt: PromptRequest['prompt'], metadata?: PromptRequest['_meta']) {
+  const requestOptions = (signal?: AbortSignal) => (signal ? { cancellationSignal: signal } : undefined)
+  async function sendPrompt(
+    sessionId: string,
+    prompt: PromptRequest['prompt'],
+    metadata?: PromptRequest['_meta'],
+    signal?: AbortSignal
+  ) {
     const usage = beginPromptUsage?.(sessionId)
     try {
-      const response = await agent.request(methods.agent.session.prompt, {
-        sessionId,
-        prompt,
-        _meta: usage ? { ...metadata, ...usage.metadata } : metadata
-      })
-      return { response, usage: readPromptUsage(response) ?? usage?.read(response) }
+      const promptMeta = usage?.metadata ? { ...metadata, ...usage.metadata } : metadata
+      const response = await agent.request(
+        methods.agent.session.prompt,
+        {
+          sessionId,
+          prompt,
+          ...(promptMeta !== undefined && { _meta: promptMeta })
+        },
+        requestOptions(signal)
+      )
+      const observedUsage = usage?.read(response)
+      return { response, usage: readPromptUsage(response) ?? observedUsage }
     } finally {
       usage?.release()
     }
@@ -159,58 +216,83 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
   return {
     signal: connection.signal,
     close: (reason?: Error) => connection.close(reason),
-    async initialize() {
-      const response = await agent.request(methods.agent.initialize, {
-        protocolVersion: PROTOCOL_VERSION,
-        clientInfo: options.clientInfo,
-        clientCapabilities: {
-          fs: { readTextFile: !!callbacks.readTextFile, writeTextFile: !!callbacks.writeTextFile && !denyMutation },
-          terminal: !!callbacks.terminal && !denyMutation,
-          ...((callbacks.elicitation || confirmLoginInBrowser) && {
-            elicitation: { ...(callbacks.elicitation && { form: {} }), ...(confirmLoginInBrowser && { url: {} }) }
-          }),
-          ...(options.sessionCapabilities && { session: options.sessionCapabilities })
-        }
-      })
+    async initialize(signal?: AbortSignal) {
+      const response = await agent.request(
+        methods.agent.initialize,
+        {
+          protocolVersion: PROTOCOL_VERSION,
+          clientInfo: options.clientInfo,
+          clientCapabilities: {
+            fs: { readTextFile: !!callbacks.readTextFile, writeTextFile: !!callbacks.writeTextFile && !denyMutation },
+            terminal: !!callbacks.terminal && !denyMutation,
+            ...(options.authCapabilities && { auth: options.authCapabilities }),
+            ...((callbacks.elicitation || callbacks.urlElicitation || confirmLoginInBrowser) && {
+              elicitation: {
+                ...(callbacks.elicitation && { form: {} }),
+                ...((callbacks.urlElicitation || confirmLoginInBrowser) && { url: {} })
+              }
+            }),
+            ...(options.sessionCapabilities && { session: options.sessionCapabilities }),
+            ...(options.planCapabilities && { plan: options.planCapabilities }),
+            ...(options.subagentCapabilities && { subagents: options.subagentCapabilities })
+          }
+        },
+        requestOptions(signal)
+      )
       if (response.protocolVersion !== PROTOCOL_VERSION)
         throw new Error(`Unsupported ACP protocol version: ${response.protocolVersion}`)
       const capabilities = response.agentCapabilities
       function bindSession(
         id: string,
         configuration: LoadSessionResponse,
+        cwd?: string,
         newSessionMetadata?: NewSessionResponse['_meta']
       ) {
         const legacyModelState = 'models' in configuration ? configuration.models : undefined
         const models = legacyModelsSchema.safeParse(legacyModelState)
         return {
           id,
-          prompt: (prompt: PromptRequest['prompt'], metadata?: PromptRequest['_meta']) =>
-            sendPrompt(id, prompt, metadata),
+          prompt: (prompt: PromptRequest['prompt'], metadata?: PromptRequest['_meta'], signal?: AbortSignal) =>
+            sendPrompt(id, prompt, metadata, signal),
           cancel: () => agent.notify(methods.agent.session.cancel, { sessionId: id }),
+          cancelSession: (targetSessionId: string) =>
+            agent.notify(methods.agent.session.cancel, { sessionId: targetSessionId }),
           close: capabilities?.sessionCapabilities?.close
-            ? () => agent.request(methods.agent.session.close, { sessionId: id })
+            ? (signal?: AbortSignal) =>
+                agent.request(methods.agent.session.close, { sessionId: id }, requestOptions(signal))
             : undefined,
-          setMode: (modeId: string) => agent.request(methods.agent.session.setMode, { sessionId: id, modeId }),
-          setConfigOption: (configId: string, value: string | boolean) =>
-            agent.request(methods.agent.session.setConfigOption, {
-              sessionId: id,
-              configId,
-              ...(typeof value === 'boolean' ? { type: 'boolean', value } : { value })
-            }),
+          setMode: (modeId: string, signal?: AbortSignal) =>
+            agent.request(methods.agent.session.setMode, { sessionId: id, modeId }, requestOptions(signal)),
+          setConfigOption: (configId: string, value: string | boolean, signal?: AbortSignal) =>
+            agent.request(
+              methods.agent.session.setConfigOption,
+              {
+                sessionId: id,
+                configId,
+                ...(typeof value === 'boolean' ? { type: 'boolean', value } : { value })
+              },
+              requestOptions(signal)
+            ),
           legacyModels: models.success
             ? {
                 ...models.data,
-                select: (modelId: string) => agent.request('session/set_model', { sessionId: id, modelId })
+                select: (modelId: string, signal?: AbortSignal) =>
+                  agent.request('session/set_model', { sessionId: id, modelId }, requestOptions(signal))
               }
             : undefined,
           bindHarness: (currentModel: () => string | undefined) =>
             harness?.bind?.({
               agent,
+              agentInfo: response.agentInfo,
               agentCapabilities: capabilities,
               initializeMetadata: response._meta,
               sessionId: id,
+              cwd,
               newSessionMetadata,
               legacyModelState: configuration.configOptions?.length ? undefined : legacyModelState,
+              emitUpdate: (notification) => options.update(notification),
+              nativeTurn: (event) => options.nativeTurn?.(event),
+              backgroundTasks: (tasks) => options.backgroundTasks?.(id, tasks),
               currentModel
             })
         }
@@ -218,34 +300,42 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       return {
         response,
         readAccount: (read: AcpAccountReader, launch: Parameters<AcpAccountReader>[2]) => read(agent, response, launch),
-        readModelCatalog: (read: AcpModelCatalogReader) => read(agent),
+        readModelCatalog: (read: AcpModelCatalogReader) => read(agent, response),
         readSubscriptionUsage: (read: AcpSubscriptionUsageReader, target: Parameters<AcpSubscriptionUsageReader>[2]) =>
           read(agent, response, target),
-        async authenticate(methodId: string) {
+        async authenticate(methodId: string, signal?: AbortSignal) {
           if (authenticating) throw new Error('ACP authentication is already running')
           authenticating = true
           try {
-            await agent.request(methods.agent.authenticate, { methodId })
+            await agent.request(methods.agent.authenticate, { methodId }, requestOptions(signal))
           } finally {
             authenticating = false
           }
         },
-        async create(config: NewSessionRequest) {
-          const configuration = await agent.request(methods.agent.session.new, config)
+        logout: capabilities?.auth?.logout
+          ? async (signal?: AbortSignal) => {
+              await agent.request(methods.agent.logout, {}, requestOptions(signal))
+            }
+          : undefined,
+        async create(config: NewSessionRequest, signal?: AbortSignal) {
+          const configuration = await agent.request(methods.agent.session.new, config, requestOptions(signal))
           if (typeof configuration.sessionId !== 'string' || configuration.sessionId.length === 0)
             throw new Error('Agent returned an empty ACP session ID')
-          return { configuration, session: bindSession(configuration.sessionId, configuration, configuration._meta) }
+          return {
+            configuration,
+            session: bindSession(configuration.sessionId, configuration, config.cwd, configuration._meta)
+          }
         },
         load: capabilities?.loadSession
-          ? async (config: LoadSessionRequest) => {
-              const configuration = await agent.request(methods.agent.session.load, config)
-              return { configuration, session: bindSession(config.sessionId, configuration) }
+          ? async (config: LoadSessionRequest, signal?: AbortSignal) => {
+              const configuration = await agent.request(methods.agent.session.load, config, requestOptions(signal))
+              return { configuration, session: bindSession(config.sessionId, configuration, config.cwd) }
             }
           : undefined,
         resume: capabilities?.sessionCapabilities?.resume
-          ? async (config: ResumeSessionRequest) => {
-              const configuration = await agent.request(methods.agent.session.resume, config)
-              return { configuration, session: bindSession(config.sessionId, configuration) }
+          ? async (config: ResumeSessionRequest, signal?: AbortSignal) => {
+              const configuration = await agent.request(methods.agent.session.resume, config, requestOptions(signal))
+              return { configuration, session: bindSession(config.sessionId, configuration, config.cwd) }
             }
           : undefined
       }
@@ -302,12 +392,21 @@ export function acpModelCatalog(options: AcpSessionConfiguration['configOptions'
 }
 
 export function acpAuthMethods(response: InitializeResponse) {
-  return (response.authMethods ?? []).map((method) => ({
-    id: method.id,
-    name: method.name,
-    type:
-      ('type' in method && method.type === 'terminal') || method._meta?.['terminal-auth']
-        ? ('terminal' as const)
-        : ('agent' as const)
-  }))
+  return (response.authMethods ?? []).flatMap((method) => {
+    const rawType = 'type' in method ? (method.type as string | undefined) : undefined
+    const terminal = rawType === 'terminal'
+    const legacyTerminal = !terminal && !!method._meta?.['terminal-auth']
+    if (!terminal && !legacyTerminal && rawType !== undefined && rawType !== 'agent') return []
+    return [
+      {
+        id: method.id,
+        name: method.name,
+        type: terminal || legacyTerminal ? ('terminal' as const) : ('agent' as const),
+        ...(legacyTerminal && { legacy: true as const }),
+        ...(method.description != null && { description: method.description }),
+        ...(terminal && 'args' in method && method.args !== undefined && { args: [...method.args] }),
+        ...(terminal && 'env' in method && method.env !== undefined && { env: { ...method.env } })
+      }
+    ]
+  })
 }

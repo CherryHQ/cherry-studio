@@ -200,7 +200,8 @@ export const AskUserQuestionItemSchema = z.object({
   question: z.string(),
   header: z.string(),
   options: z.array(AskUserQuestionOptionSchema),
-  multiSelect: z.boolean().default(false)
+  multiSelect: z.boolean().default(false),
+  allowCustomAnswer: z.boolean().optional()
 })
 
 export const AskUserQuestionAnswerSchema = z.record(z.string(), z.string())
@@ -226,6 +227,7 @@ export type AskUserQuestionOption = Omit<SDKAskUserQuestionOption, 'description'
 export type AskUserQuestionItem = Omit<SDKAskUserQuestionItem, 'options'> & {
   id?: string
   options: AskUserQuestionOption[]
+  allowCustomAnswer?: boolean
 }
 export type AskUserQuestionToolInput = Omit<AskUserQuestionInput, 'questions'> & {
   responseMode?: 'native-request'

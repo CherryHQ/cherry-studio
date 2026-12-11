@@ -21,6 +21,6 @@ const message = params.get('databaseUpgrade') ?? ''
 const usedDatabaseBytes = Number(params.get('usedDatabaseBytes')) || 0
 const render = (complete: boolean) =>
   panel.render(<DatabaseUpgradeApp message={message} usedDatabaseBytes={usedDatabaseBytes} complete={complete} />)
-// eslint-disable-next-line @eslint-react/dom/no-flush-sync -- The first native paint must include the status when the upgrade panel appears.
+// oxlint-disable-next-line @eslint-react/dom-no-flush-sync -- The first native paint must include the status when the upgrade panel appears.
 flushSync(() => render(false))
 void window.databaseUpgrade?.whenComplete().then(() => render(true))

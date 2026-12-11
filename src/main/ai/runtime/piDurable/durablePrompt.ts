@@ -17,6 +17,9 @@ import type { loadPiSdk } from './piSdk'
 
 type PiSdk = Awaited<ReturnType<typeof loadPiSdk>>
 
+/** Workspace-scoped sections kept on isolated subagents; parent persona, skills, and MCP prompt tails stay root-only. */
+const CHILD_DESKTOP_SECTION_KEYS = new Set(['project_context', 'cwd'])
+
 interface DurablePromptOptions {
   agent: Pick<AgentEntity, 'name' | 'instructions' | 'configuration' | 'modelName' | 'type'>
   cwd: string
@@ -26,6 +29,8 @@ interface DurablePromptOptions {
   modelName?: string | null
   channelContext?: string
   channelLinked: boolean
+  /** The `chat.gen_ui.enabled` switch. */
+  genUiEnabled?: boolean
   /** Normalized disabled tool IDs. */
   disabledTools: ReadonlySet<string>
   knowledgeBaseScope: readonly string[]
@@ -48,6 +53,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     instructionsSlot: options.instructionsSlot,
     channelLinked: options.channelLinked,
     channelContext: options.channelContext,
+    genUiEnabled: options.genUiEnabled,
     toolSearchLoadsMcp: true,
     disabledTools: options.disabledTools,
     knowledgeBaseScope: options.knowledgeBaseScope
@@ -126,6 +132,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
   }) satisfies PromptSection[]
   return {
     sections: resolvedSections,
+    childSections: resolvedSections.filter((section) => CHILD_DESKTOP_SECTION_KEYS.has(section.key)),
     skillPaths,
     instructions: [prompt.base.kind === 'custom' ? prompt.base.content : undefined, prompt.append]
       .filter(Boolean)

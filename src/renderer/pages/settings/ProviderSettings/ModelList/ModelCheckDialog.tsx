@@ -237,7 +237,15 @@ export default function ModelCheckDialog() {
   const [timeoutSeconds, setTimeoutSeconds] = useState(15)
   const [isStarting, setIsStarting] = useState(false)
   const effectiveAllKeySelection = getEffectiveKeySelection(allKeySelection, health.apiKeyEntries)
-  const sortedModels = useMemo(() => sortBy(health.models, 'name'), [health.models])
+  // Disabled models are never offered: the check only covers models the user enabled.
+  const sortedModels = useMemo(
+    () =>
+      sortBy(
+        health.models.filter((model) => model.isEnabled),
+        'name'
+      ),
+    [health.models]
+  )
   const checkableModels = useMemo(
     () => sortedModels.filter((model) => !getModelHealthCheckSkipReason(model)),
     [sortedModels]
