@@ -15,9 +15,6 @@ export enum IpcChannel {
   Python_ExecutionRequest = 'python:execution-request',
   Python_ExecutionResponse = 'python:execution-response',
 
-  //aes
-  Aes_Decrypt = 'aes:decrypt',
-
   Shortcut_RegistrationConflict = 'shortcut:registration-conflict',
 
   // Tab
