@@ -1109,6 +1109,62 @@ describe('useAgentChatRuntimeState', () => {
     expect(mocks.sendTurn.mock.calls[1][0]).toMatchObject({ text: 'hello' })
   })
 
+  it('recovers a busy retry from the admission acknowledgement when history has not loaded the row', async () => {
+    renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    const userRow = {
+      id: 'user-9',
+      role: 'user',
+      parts: [
+        { type: 'text', text: 'hello ack' },
+        { type: 'file', mediaType: 'text/plain', url: 'file:///fixture.txt' }
+      ]
+    } as unknown as CherryUIMessage
+    const execution = { executionId: 'runtime:agent-1', attemptId: 7, anchorMessageId: 'assistant-9' }
+    // Admission caches the authoritative persisted skeletons even though the
+    // follow-up history refresh never lands the user row (history still holds
+    // only the default assistant message below).
+    await act(async () => {
+      await mocks.controllerOptions.mock.lastCall![0].onAccepted(
+        {
+          mode: 'started',
+          activeExecutions: [execution],
+          reservedMessages: [userRow, { id: 'assistant-9', role: 'assistant', parts: [] }]
+        },
+        { text: 'hello ack' }
+      )
+    })
+    // The native runtime rejects the admitted turn as busy. The terminal event
+    // carries the persisted user row id while history still lacks the row.
+    await act(async () => {
+      mocks.streamListeners.get('ai.stream.error')?.forEach((listener) =>
+        listener({
+          topicId: 'agent-session:session-1',
+          ...execution,
+          userMessageId: 'user-9',
+          error: {
+            name: 'RequestError',
+            message: 'RequestError -32600: another turn is already in progress',
+            stack: null,
+            code: -32600,
+            data: { code: 'turn.agent_busy' }
+          }
+        })
+      )
+    })
+    const notification = toast.getToastQueue().toasts.at(-1)
+    expect(notification?.action).toBeDefined()
+    await act(async () => {
+      await notification!.action!.onClick()
+    })
+    expect(mocks.sendTurn).toHaveBeenCalledTimes(1)
+    expect(mocks.sendTurn.mock.calls[0][0]).toMatchObject({
+      text: 'hello ack',
+      options: { body: { userMessageParts: userRow.parts } }
+    })
+  })
+
   it('does not route a post-admission refresh failure through submit recovery', async () => {
     renderHook(() =>
       useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })

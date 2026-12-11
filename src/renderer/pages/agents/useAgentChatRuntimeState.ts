@@ -320,6 +320,12 @@ export function useAgentChatRuntimeState({
   // payload so a stale history (or duplicate text with different attachments)
   // can never redirect Retry to an older row.
   const failedInputsRef = useRef(new Map<string, AgentTurnInput>())
+  // Authoritative persisted skeletons delivered by admission acknowledgements,
+  // keyed by message id. A busy terminal event carries the persisted user row id
+  // (`parentId`), but that row may not have reached renderer history yet when the
+  // post-admission refresh is slow or fails. Resolving Retry from the ack instead
+  // of failing keeps the busy recovery available (#26463).
+  const ackReservedRef = useRef(new Map<string, CherryUIMessage>())
 
   useLayoutEffect(() => {
     if (!sessionMessagesEnabled || reservedMessages.length === 0) return
@@ -352,6 +358,19 @@ export function useAgentChatRuntimeState({
     buildStreamRequest,
     onAccepted: async (ack, input) => {
       errorToastsRef.current?.track(ack.activeExecutions, ack.reservedMessages)
+      // Cache the authoritative persisted skeletons before the history refresh:
+      // a slow or failed refresh must not leave a later busy Retry without the
+      // exact persisted input it needs.
+      if (ack.reservedMessages?.length) {
+        for (const reserved of ack.reservedMessages) {
+          if (reserved?.id) ackReservedRef.current.set(reserved.id, reserved)
+        }
+        while (ackReservedRef.current.size > 50) {
+          const oldest = ackReservedRef.current.keys().next().value
+          if (!oldest) break
+          ackReservedRef.current.delete(oldest)
+        }
+      }
       // Post-admission refresh only converges local caches. A refresh failure must
       // not masquerade as a submit failure: the turn is already admitted, and
       // routing it through submit recovery would offer Retry for an input Main
@@ -684,8 +703,13 @@ export function useAgentChatRuntimeState({
       }
       const parentId = message.metadata?.parentId
       const userMessage = parentId ? latestUiMessagesRef.current.find((item) => item.id === parentId) : undefined
-      if (!userMessage) throw new Error('Original message not found for retry')
-      const parts = userMessage.parts ?? []
+      // The terminal busy event anchors Retry to the persisted user row id, but the
+      // row may not have reached renderer history yet. Fall back to the exact
+      // persisted skeleton from the admission acknowledgement (#26463).
+      const reservedMessage = !userMessage && parentId ? ackReservedRef.current.get(parentId) : undefined
+      const sourceMessage = userMessage ?? reservedMessage
+      if (!sourceMessage) throw new Error('Original message not found for retry')
+      const parts = sourceMessage.parts ?? []
       const text = parts
         .filter((part) => part.type === 'text' && typeof (part as { text?: unknown }).text === 'string')
         .map((part) => (part as { text: string }).text)
