@@ -28,6 +28,7 @@ import {
 import type { CompactionSink } from '@shared/ai/compaction'
 import {
   buildTaskToolSignals,
+  describeTaskConsumptionRisk,
   resolveTaskTokenBudget as resolveSharedTaskTokenBudget,
   shouldRequireTaskConfirm
 } from '@shared/ai/taskTokenControl'
@@ -224,10 +225,11 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   // provider-native web search on the first request, which would run
   // server-side before any approval card can fire — withhold the native
   // capability instead (AC1).
-  const taskConfirmRequired =
+  const taskConfirm =
     request.contextOwner !== 'caller' && assistant
       ? resolveTaskConfirmRequired(request, assistant, toolSignals, webToolPlan.routes, knowledgeBaseIds)
-      : false
+      : { required: false, masterSwitchForced: false }
+  const taskConfirmRequired = taskConfirm.required
   // #25333: a confirmed task must not expose provider-native web tools on the
   // first request — native search / URL-context runs server-side before any
   // approval card can fire. Prefer the approval-gated local tools, and fail
@@ -249,7 +251,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
         toolSignals,
         hasPersistedOutputs,
         canOffloadToolOutputs,
-        taskConfirmRequired
+        taskConfirmRequired,
+        taskConfirm.masterSwitchForced
       )
     : {
         tools: request.contextOwner === 'caller' && !request.disableTools ? request.callOverrides?.tools : undefined,
@@ -595,7 +598,14 @@ export async function resolveTools(
   signals?: Awaited<ReturnType<typeof resolveRequestToolSignals>>,
   hasPersistedOutputs: boolean = false,
   canOffloadToolOutputs: boolean = false,
-  forceTaskConfirmPrompt: boolean = false
+  forceTaskConfirmPrompt: boolean = false,
+  /**
+   * Master-switch (`chat.task.auto_multi_step_enabled: false`) forced the
+   * confirm: gate every executable entry, not just the high-risk set, so the
+   * "every tool task asks for confirmation first" promise holds for file
+   * reads and other low-risk tools too.
+   */
+  forceTaskConfirmAllEntries: boolean = false
 ): Promise<{
   tools: ToolSet | undefined
   deferredEntries: ToolEntry[]
@@ -632,7 +642,9 @@ export async function resolveTools(
   // inline with `needsApproval`. Deferred tools would otherwise bypass the
   // SDK native gate via `tool_invoke`; keeping them inline makes the existing
   // approval card fire before any side-effecting call.
-  const confirmScoped = forceTaskConfirmPrompt ? selected.map(forceTaskConfirmEntry) : selected
+  const confirmScoped = forceTaskConfirmPrompt
+    ? selected.map((entry) => forceTaskConfirmEntry(entry, forceTaskConfirmAllEntries))
+    : selected
   // Client tools (no `execute`) from assistant-less callers; merged below so
   // they share the registry/defer-exposition path.
   const clientTools = request.callOverrides?.tools
@@ -690,6 +702,9 @@ const TASK_CONFIRM_TOOL_NAMES: ReadonlySet<string> = new Set([
 
 function isTaskConfirmTool(entry: ToolEntry): boolean {
   if (entry.namespace.startsWith('mcp:')) return true
+  // Remote resource operations run under the old auto-approve rules otherwise:
+  // a resource-only server would expose reads without any confirm gate.
+  if (entry.namespace === 'mcp_resource') return true
   if (TASK_CONFIRM_TOOL_NAMES.has(entry.name)) return true
   if (entry.namespace === 'media') return true
   // Browser/computer automation executes outside the model turn (persistent
@@ -703,9 +718,13 @@ function isTaskConfirmTool(entry: ToolEntry): boolean {
  * Clone a tool entry so the task-confirm approval cannot mutate the
  * process-wide registry entry. Forces inline exposition (`defer: 'never'`)
  * with `needsApproval: true`.
+ *
+ * `gateAll` covers the master-switch promise ("every tool task asks for
+ * confirmation first, even if confirmation is disabled"): file reads and any
+ * other executable entry wait for approval too, not just the high-risk set.
  */
-function forceTaskConfirmEntry(entry: ToolEntry): ToolEntry {
-  if (!isTaskConfirmTool(entry)) return entry
+function forceTaskConfirmEntry(entry: ToolEntry, gateAll: boolean = false): ToolEntry {
+  if (!gateAll && !isTaskConfirmTool(entry)) return entry
   return {
     ...entry,
     defer: 'never',
@@ -1150,6 +1169,10 @@ export function resolveTaskTokenBudget(assistant: Assistant | undefined): number
  * web / MCP / delegation call (#25333 pre-flight confirm).
  * Fail-open: preference read errors preserve the current auto behavior.
  *
+ * Returns `{ required }` plus `masterSwitchForced` when the master switch
+ * (`chat.task.auto_multi_step_enabled: false`) forced the confirm — the
+ * caller then gates the full executable scope, not just the high-risk set.
+ *
  * Scope: Assistant chat turns only. Caller-owned requests (Pi Agent, API
  * gateway) and assistant-less calls never force confirm — they run under the
  * caller's own permission rules. Temporary topics cannot resume an approval
@@ -1167,30 +1190,38 @@ export function resolveTaskConfirmRequired(
   toolSignals: Awaited<ReturnType<typeof resolveRequestToolSignals>> | undefined,
   webToolRoutes: WebToolRoutes,
   knowledgeBaseIds: readonly string[]
-): boolean {
-  if (request.contextOwner === 'caller' || !assistant) return false
-  if (isTemporaryConversation(request.conversation.topicId)) return false
+): { required: boolean; masterSwitchForced: boolean } {
+  const notRequired = { required: false, masterSwitchForced: false }
+  if (request.contextOwner === 'caller' || !assistant) return notRequired
+  if (isTemporaryConversation(request.conversation.topicId)) return notRequired
   try {
     const preferenceService = application.get('PreferenceService')
     const confirmEnabled = preferenceService.get('chat.task.confirm_enabled') as unknown
     const autoMultiStepEnabled = preferenceService.get('chat.task.auto_multi_step_enabled') as unknown
+    const autoMultiStepOn = typeof autoMultiStepEnabled === 'boolean' ? autoMultiStepEnabled : true
     const signals = buildTaskToolSignals({
       webSearchRoute: webToolRoutes.webSearch,
       webFetchRoute: webToolRoutes.webFetch,
       mcpToolCount: toolSignals?.mcpToolIds.size ?? 0,
+      mcpResourceServerCount: toolSignals?.mcpResourceServerIds.size ?? 0,
       hasKnowledgeBase: (toolSignals?.hasAnyKnowledgeBase ?? false) && knowledgeBaseIds.length > 0,
       hasFileTools: false,
       hasDelegation: toolSignals?.browserEnabled === true || toolSignals?.computerUseEnabled === true,
       maxToolCalls: resolveToolCallLimit(assistant)
     })
-    return shouldRequireTaskConfirm(signals, {
+    const required = shouldRequireTaskConfirm(signals, {
       confirmEnabled: typeof confirmEnabled === 'boolean' ? confirmEnabled : true,
-      autoMultiStepEnabled: typeof autoMultiStepEnabled === 'boolean' ? autoMultiStepEnabled : true,
+      autoMultiStepEnabled: autoMultiStepOn,
       assistantConfirmEnabled: assistant.settings?.enableTaskConfirm
     })
+    // The master switch promises "every tool task asks for confirmation
+    // first": when it forces the confirm, the full executable scope (not just
+    // the high-risk set) must wait for approval.
+    const masterSwitchForced = required && !autoMultiStepOn && describeTaskConsumptionRisk(signals).level !== 'none'
+    return { required, masterSwitchForced }
   } catch (error) {
     logger.warn('Failed to resolve task-confirm policy; allowing auto tools', { error })
-    return false
+    return notRequired
   }
 }
 

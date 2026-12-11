@@ -22,12 +22,14 @@ vi.mock('@data/hooks/usePreference', () => ({
 }))
 
 const translations: Record<string, string> = {
+  'chat.message.token_details.call_breakdown_value': '{{input}} in · {{output}} out · {{total}} total',
   'chat.message.token_details.cost': 'Cost',
   'chat.message.token_details.cost_billed': 'Billed by provider',
   'chat.message.token_details.cost_estimated': 'Estimated',
   'chat.message.token_details.input': 'Input',
   'chat.message.token_details.output': 'Output',
   'chat.message.token_details.tokens': '{{value}} Tokens',
+  'chat.message.token_details.unavailable': '—',
   'chat.message.token_details.usage': 'Token usage'
 }
 
@@ -238,5 +240,32 @@ describe('call breakdown visibility', () => {
     } finally {
       preferenceMocks.showCallDetails = true
     }
+  })
+
+  it('renders unknown per-call usage as unavailable instead of zero', () => {
+    preferenceMocks.showCallDetails = true
+    const unknown = [{ ...records[0], id: 'unknown-record', inputTokens: null, outputTokens: null, totalTokens: null }]
+    render(<MessageTokenDetailsCard message={createMessage(usage)} records={unknown} />)
+
+    const breakdown = screen.getByTestId('message-call-breakdown')
+    expect(breakdown).toHaveTextContent('— in · — out · — total')
+    expect(breakdown.textContent).not.toMatch(/0 in · 0 out · 0 total/)
+  })
+
+  it('renders partial per-call usage without presenting a partial sum as measured', () => {
+    preferenceMocks.showCallDetails = true
+    const partial = [{ ...records[0], id: 'partial-record', inputTokens: 10, outputTokens: null, totalTokens: null }]
+    render(<MessageTokenDetailsCard message={createMessage(usage)} records={partial} />)
+
+    // The known input still shows; the unknown output is unavailable, not zero.
+    expect(screen.getByTestId('message-call-breakdown')).toHaveTextContent('10 in · — out · 10 total')
+  })
+
+  it('keeps measured per-call zeros distinguishable from unknown usage', () => {
+    preferenceMocks.showCallDetails = true
+    const zeros = [{ ...records[0], id: 'zero-record', inputTokens: 0, outputTokens: 0, totalTokens: 0 }]
+    render(<MessageTokenDetailsCard message={createMessage(usage)} records={zeros} />)
+
+    expect(screen.getByTestId('message-call-breakdown')).toHaveTextContent('0 in · 0 out · 0 total')
   })
 })

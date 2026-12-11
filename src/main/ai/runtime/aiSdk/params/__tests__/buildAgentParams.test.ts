@@ -99,6 +99,7 @@ const {
   applyResponsesInstructions,
   buildAgentParams,
   gateServerWebRoutesForTaskConfirm,
+  resolveTaskConfirmRequired,
   resolveToolCallLimit,
   resolveTools
 } = await import('../buildAgentParams')
@@ -2178,6 +2179,130 @@ describe('buildAgentParams web-tool routing', () => {
     } finally {
       registry.deregister(automationEntry.name)
     }
+  })
+
+  it('forces approval on remote resource tools when task confirm requires it', async () => {
+    const resourceListEntry: ToolEntry = {
+      name: 'mcp_resource_list',
+      namespace: 'mcp_resource',
+      description: 'test resource list',
+      defer: 'auto',
+      tool: {} as Tool,
+      applies: () => true
+    }
+    registry.register(resourceListEntry)
+    try {
+      const result = await resolveTools(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        model,
+        false,
+        [],
+        { webSearch: 'none', webFetch: 'none' },
+        {
+          mcpToolIds: new Set(),
+          mcpResourceServerIds: new Set(['docs']),
+          hasAnyKnowledgeBase: false,
+          genUiEnabled: false
+        },
+        false,
+        false,
+        true
+      )
+      expect(result.tools?.mcp_resource_list).not.toBe(resourceListEntry.tool)
+      expect(result.tools?.mcp_resource_list).toMatchObject({ needsApproval: true })
+    } finally {
+      registry.deregister(resourceListEntry.name)
+    }
+  })
+
+  it('leaves file reads ungated by default but gates them when the master switch forces confirm', async () => {
+    const readFileEntry: ToolEntry = {
+      name: 'read_file',
+      namespace: 'file',
+      description: 'test file read',
+      defer: 'auto',
+      tool: {} as Tool,
+      applies: () => true
+    }
+    registry.register(readFileEntry)
+    const resolve = (forceAll: boolean) =>
+      resolveTools(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        model,
+        false,
+        [],
+        { webSearch: 'none', webFetch: 'none' },
+        { mcpToolIds: new Set(), mcpResourceServerIds: new Set(), hasAnyKnowledgeBase: false, genUiEnabled: false },
+        false,
+        false,
+        true,
+        forceAll
+      )
+    try {
+      const scoped = await resolve(false)
+      expect(scoped.tools?.read_file).toBe(readFileEntry.tool)
+
+      const forced = await resolve(true)
+      expect(forced.tools?.read_file).not.toBe(readFileEntry.tool)
+      expect(forced.tools?.read_file).toMatchObject({ needsApproval: true })
+    } finally {
+      registry.deregister(readFileEntry.name)
+    }
+  })
+
+  it('requires confirm for resource-only servers and reports the master-switch forcing', async () => {
+    const resourceSignals = {
+      mcpToolIds: new Set<string>(),
+      mcpResourceServerIds: new Set(['docs']),
+      hasAnyKnowledgeBase: false,
+      genUiEnabled: false
+    }
+    const noSignals = {
+      mcpToolIds: new Set<string>(),
+      mcpResourceServerIds: new Set<string>(),
+      hasAnyKnowledgeBase: false,
+      genUiEnabled: false
+    }
+    const preferences = new Map<string, unknown>([
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+
+    // A linked resource server exposes remote reads: confirm is required even
+    // though no function-tool ids are selected.
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        resourceSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        []
+      )
+    ).toEqual({ required: true, masterSwitchForced: false })
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        noSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        []
+      )
+    ).toEqual({ required: false, masterSwitchForced: false })
+
+    // Master switch off forces confirm for any tool task and gates the full scope.
+    preferences.set('chat.task.auto_multi_step_enabled', false)
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        resourceSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        []
+      )
+    ).toEqual({ required: true, masterSwitchForced: true })
   })
 
   describe('gateServerWebRoutesForTaskConfirm', () => {

@@ -17,6 +17,13 @@ type TrackedStopState = {
   reason: TrackedStopReason
   /** The exact SDK step on which this condition returned true. */
   step: StepResult<ToolSet> | undefined
+  /**
+   * Cap carried by a token-budget condition. Lets the terminal classifier
+   * enforce the budget even when `stopWhen` never evaluated — a final text
+   * response ends the turn without tool calls, so the predicate may never
+   * have run on the over-budget usage it reports.
+   */
+  tokenBudget?: { budgetTokens: number; priorUsedTokens: number }
 }
 
 const trackedStopConditions = new WeakMap<StopCondition<ToolSet>, TrackedStopState>()
@@ -84,7 +91,10 @@ export function createTokenBudgetStopCondition(
     }
     return total >= budget
   }
-  return trackStopCondition('token-budget', condition)
+  const tracked = trackStopCondition('token-budget', condition)
+  const state = trackedStopConditions.get(tracked)
+  if (state) state.tokenBudget = { budgetTokens: budget, priorUsedTokens: seed }
+  return tracked
 }
 
 /** Record a clean steer yield so it can take precedence if the cap also fires on the same step. */
@@ -156,6 +166,36 @@ export function resolveToolLoopTerminalError({
     return new ToolLoopTerminalError(TASK_TOKEN_BUDGET_MESSAGE, 'task_token_budget_reached')
   }
 
+  // A final text response can push cumulative reported usage over the cap
+  // without any client tool call for `stopWhen` to evaluate — the turn would
+  // otherwise complete successfully despite exceeding the budget (AC3). Only
+  // applies when the predicate never fired: a fired predicate already
+  // returned above, and a steer that won over a fired cap keeps its
+  // precedence (the tracked step is set in both cases).
+  const pendingBudget = findUnfiredTokenBudget(stopWhen)
+  if (pendingBudget) {
+    let total = pendingBudget.priorUsedTokens
+    for (const step of steps) total += readStepTotalTokens(step)
+    if (total >= pendingBudget.budgetTokens) {
+      return new ToolLoopTerminalError(TASK_TOKEN_BUDGET_MESSAGE, 'task_token_budget_reached')
+    }
+  }
+
+  return undefined
+}
+
+/** The configured cap when its stop predicate never evaluated to true on these steps. */
+function findUnfiredTokenBudget(
+  stopWhen: ToolLoopStopWhen
+): { budgetTokens: number; priorUsedTokens: number } | undefined {
+  if (!stopWhen) return undefined
+  const conditions = Array.isArray(stopWhen) ? stopWhen : [stopWhen]
+  for (const condition of conditions) {
+    const state = trackedStopConditions.get(condition)
+    if (state?.reason === 'token-budget' && state.step === undefined && state.tokenBudget) {
+      return state.tokenBudget
+    }
+  }
   return undefined
 }
 

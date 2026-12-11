@@ -10,7 +10,7 @@ import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { shouldShowCallDetails } from '@renderer/utils/taskConfirm'
 import { createDurationFormatter } from '@renderer/utils/time'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
-import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
+import { type AiUsageRecordEntry, getAiUsageRecordTotalTokens } from '@shared/data/types/aiUsageRecord'
 
 import type { MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
@@ -264,6 +264,10 @@ const MessageTokenDetailsCard = ({
   const unavailableLabel = t('chat.message.token_details.unavailable')
   const formatOptionalTokens = (value: number | undefined) =>
     value === undefined ? unavailableLabel : formatTokens(value)
+  // Unknown stays unknown in the per-call rows: a null field is unmeasured,
+  // not zero, and a partial row must not present input+output as the total.
+  const formatRecordTokens = (value: number | null) =>
+    value === null ? unavailableLabel : numberFormatter.format(value)
   const formatMilliseconds = durationFormatter
   const costLabel = stats.costs
     ?.map((cost) =>
@@ -452,9 +456,7 @@ const MessageTokenDetailsCard = ({
             </h3>
             <ol className="space-y-1">
               {records.map((record, index) => {
-                const input = record.inputTokens ?? 0
-                const output = record.outputTokens ?? 0
-                const total = record.totalTokens ?? input + output
+                const total = getAiUsageRecordTotalTokens(record)
                 const modelLabel = record.modelName ?? record.modelId ?? `#${index + 1}`
                 return (
                   <li
@@ -466,9 +468,9 @@ const MessageTokenDetailsCard = ({
                     </span>
                     <span className="shrink-0 text-foreground-tertiary tabular-nums">
                       {t('chat.message.token_details.call_breakdown_value', {
-                        input: numberFormatter.format(input),
-                        output: numberFormatter.format(output),
-                        total: numberFormatter.format(total)
+                        input: formatRecordTokens(record.inputTokens),
+                        output: formatRecordTokens(record.outputTokens),
+                        total: formatRecordTokens(total)
                       })}
                     </span>
                   </li>
