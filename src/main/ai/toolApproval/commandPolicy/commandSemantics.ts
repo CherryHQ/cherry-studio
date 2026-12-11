@@ -123,6 +123,7 @@ const GIT_GLOBAL_FLAGS = new Set([
   '--no-optional-locks',
   '--no-lazy-fetch',
   '--version',
+  '-v',
   '--help',
   '-h'
 ])
