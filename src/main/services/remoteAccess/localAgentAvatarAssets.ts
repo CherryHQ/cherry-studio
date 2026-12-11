@@ -31,22 +31,46 @@ export function avatarDigest(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-async function readArtwork(iconsDir: string, artwork: Artwork, theme: Theme): Promise<string> {
+function getPresetArtwork(presetId: string): Artwork {
+  const artwork = getCliIconArtwork(resolveLocalAgentIconId(presetId) ?? presetId)
+  if (!artwork) throw new Error(`Missing Remote Agent avatar artwork for Local Agent preset: ${presetId}`)
+  return artwork
+}
+
+function artworkSourcePath(iconsDir: string, artwork: Artwork, theme: Theme): string {
   const [group, name] = artwork.asset.split('/')
   const filename = `${name}.svg`
-  if (group === 'general') return readFile(join(iconsDir, group, filename), 'utf8')
+  return group === 'general' ? join(iconsDir, group, filename) : join(iconsDir, group, theme, filename)
+}
 
+export function listLocalAgentAvatarSourceFiles(iconsDir: string): string[] {
+  const sources = new Set<string>()
+  for (const { id } of LOCAL_AGENT_PRESETS) {
+    const artwork = getPresetArtwork(id)
+    sources.add(artworkSourcePath(iconsDir, artwork, 'light'))
+    sources.add(artworkSourcePath(iconsDir, artwork, 'dark'))
+  }
+  return [...sources]
+}
+
+async function readArtwork(iconsDir: string, artwork: Artwork, theme: Theme): Promise<string> {
+  const sourcePath = artworkSourcePath(iconsDir, artwork, theme)
   try {
-    return await readFile(join(iconsDir, group, theme, filename), 'utf8')
+    return await readFile(sourcePath, 'utf8')
   } catch (error) {
     if (theme !== 'dark' || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    return readFile(join(iconsDir, group, 'light', filename), 'utf8')
+    const lightPath = artworkSourcePath(iconsDir, artwork, 'light')
+    if (lightPath === sourcePath) throw error
+    return readFile(lightPath, 'utf8')
   }
 }
 
 function normalizeArtwork(source: string, artwork: Artwork | undefined, theme: Theme): Buffer {
   const { foreground, muted, mutedOpacity } = THEMES[theme]
   let svg = source.replaceAll('currentColor', foreground)
+  if (artwork?.asset === 'general/github-copilot-cli') {
+    svg = svg.replaceAll('fill="black"', `fill="${foreground}"`)
+  }
 
   if (artwork?.asset === 'general/openai-codex') {
     // Resolve Codex's prefers-color-scheme rule before passing the SVG to librsvg.
@@ -102,11 +126,7 @@ export async function buildLocalAgentAvatarAssets(iconsDir: string) {
 
   const fallback = await descriptor()
   const presets = await Promise.all(
-    LOCAL_AGENT_PRESETS.map(async ({ id }) => {
-      const artwork = getCliIconArtwork(resolveLocalAgentIconId(id) ?? id)
-      if (!artwork) throw new Error(`Missing Remote Agent avatar artwork for Local Agent preset: ${id}`)
-      return [id, await descriptor(artwork)] as const
-    })
+    LOCAL_AGENT_PRESETS.map(async ({ id }) => [id, await descriptor(getPresetArtwork(id))] as const)
   )
   return { manifest: { fallback, presets: Object.fromEntries(presets) }, assets }
 }

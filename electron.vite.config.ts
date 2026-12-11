@@ -20,6 +20,7 @@ import { claudeCodeBinaryManifest } from './scripts/claudeCodeBinaryManifest'
 import { uiContractPlugin } from './scripts/uiContract/vitePlugin'
 import {
   buildLocalAgentAvatarAssets,
+  listLocalAgentAvatarSourceFiles,
   REMOTE_AGENT_AVATAR_ASSET_DIR
 } from './src/main/services/remoteAccess/localAgentAvatarAssets'
 
@@ -130,6 +131,11 @@ const commandParserAssetsPlugin = (): Plugin => ({
 
 const remoteAgentAvatarsPlugin = (): Plugin => ({
   name: 'cherry-remote-agent-avatars',
+  buildStart() {
+    for (const file of listLocalAgentAvatarSourceFiles(resolve('packages/ui/icons'))) {
+      this.addWatchFile(file)
+    }
+  },
   async generateBundle() {
     const { manifest, assets } = await buildLocalAgentAvatarAssets(resolve('packages/ui/icons'))
     this.emitFile({

@@ -89,11 +89,15 @@ import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } 
 import { COALESCE_WINDOW_MS, RemoteAgentHub } from '../agentJournal'
 import { inputDigest, sha256, sliceContent, toMessageModel } from '../agentQueries'
 import { AttachmentPresenceService } from '../AttachmentPresenceService'
+import { buildLocalAgentAvatarAssets } from '../localAgentAvatarAssets'
+import * as localAgentAvatars from '../localAgentAvatars'
 import { clearLocalAgentModelCache, localNativeProviderId, supportsLocalAgentGatewayModels } from '../localAgentModels'
 import { RemoteAccessService } from '../RemoteAccessService'
 import { RemoteConnection } from '../RemoteConnection'
 import { RemotePairing } from '../RemotePairing'
 import { RemoteTokens } from '../RemoteTokens'
+
+vi.mock('../localAgentAvatars', { spy: true })
 
 const fake = vi.hoisted(() => {
   const streams = new Map<string, StreamListener[]>()
@@ -2156,6 +2160,11 @@ describe('remote agent access', () => {
   )
 
   it('refuses agent methods to a device paired without the agent capability', async () => {
+    const avatar = await localAgentAvatars.resolveRemoteAgentAvatar({ type: 'local' })
+    expect(avatar).toBeDefined()
+    const digest = avatar!.lightDigest
+    expect(await call('agent.avatars.read', { digest })).toMatchObject({ digest })
+
     const { device } = apiGatewayPairedDeviceService.approveRemote({
       name: 'Config only',
       platform: 'ios',
@@ -2174,12 +2183,17 @@ describe('remote agent access', () => {
       { jsonrpc: '2.0', id: 1, method: 'connection.hello', params: { protocolVersions: [1] } },
       undefined
     )
-    await other.rpc.receive(
-      { jsonrpc: '2.0', id: 2, method: 'connection.authenticate', params: { deviceId: device.id } },
-      undefined
-    )
+    expect(
+      await other.rpc.receive(
+        { jsonrpc: '2.0', id: 2, method: 'connection.authenticate', params: { deviceId: device.id } },
+        undefined
+      )
+    ).toMatchObject({ result: { deviceId: device.id } })
     expect(
       await other.rpc.receive({ jsonrpc: '2.0', id: 3, method: 'agent.sessions.list', params: {} }, undefined)
+    ).toMatchObject({ error: { data: { reason: 'FORBIDDEN' } } })
+    expect(
+      await other.rpc.receive({ jsonrpc: '2.0', id: 4, method: 'agent.avatars.read', params: { digest } }, undefined)
     ).toMatchObject({ error: { data: { reason: 'FORBIDDEN' } } })
     for (const [method, params] of taskRequests)
       expect(await other.rpc.receive({ jsonrpc: '2.0', id: randomUUID(), method, params }, undefined)).toMatchObject({
@@ -3037,6 +3051,88 @@ describe('remote agent access', () => {
         ...runtime
       })
     }
+
+    async function withPackagedAvatarCatalog(
+      run: (assetDir: string, bundle: Awaited<ReturnType<typeof buildLocalAgentAvatarAssets>>) => Promise<void>
+    ) {
+      const bundle = await buildLocalAgentAvatarAssets(application.getPath('feature.agents.local_avatar_sources'))
+      const assetDir = await mkdtemp(path.join(tmpdir(), 'remote-agent-rpc-avatars-'))
+      const pathMock = vi.mocked(application.getPath)
+      const getPath = pathMock.getMockImplementation()!
+      pathMock.mockImplementation((key, filename) => {
+        return key === 'feature.agents.remote_avatar_assets'
+          ? path.join(assetDir, filename ?? '')
+          : getPath(key, filename)
+      })
+      try {
+        // Each packaged fixture needs a fresh copy of the real in-memory catalog.
+        vi.resetModules()
+        const catalog = await vi.importActual<typeof localAgentAvatars>('../localAgentAvatars')
+        vi.mocked(localAgentAvatars.resolveRemoteAgentAvatar).mockImplementation(catalog.resolveRemoteAgentAvatar)
+        vi.mocked(localAgentAvatars.readRemoteAgentAvatar).mockImplementation(catalog.readRemoteAgentAvatar)
+        await run(assetDir, bundle)
+      } finally {
+        vi.mocked(localAgentAvatars.resolveRemoteAgentAvatar).mockReset()
+        vi.mocked(localAgentAvatars.readRemoteAgentAvatar).mockReset()
+        pathMock.mockImplementation(getPath)
+        await rm(assetDir, { recursive: true, force: true })
+      }
+    }
+
+    it('lists avatar descriptors and limits a corrupt packaged asset to NOT_FOUND for its own digest', async () => {
+      seedLocalAgent('codex', 'Codex', { presetId: 'codex' })
+      seedLocalAgent('qwen', 'Qwen', { presetId: 'qwen' })
+      await withPackagedAvatarCatalog(async (assetDir, { manifest, assets }) => {
+        const badDigest = manifest.presets.codex.lightDigest
+        const goodDigest = manifest.presets.qwen.lightDigest
+        const goodBytes = assets.get(goodDigest)!
+        const codex = { mediaType: 'image/webp', lightDigest: badDigest }
+        const qwen = { mediaType: 'image/webp', lightDigest: goodDigest }
+        await Promise.all([
+          writeFile(path.join(assetDir, 'manifest.json'), JSON.stringify({ fallback: qwen, presets: { codex, qwen } })),
+          writeFile(path.join(assetDir, `${badDigest}.webp`), goodBytes),
+          writeFile(path.join(assetDir, `${goodDigest}.webp`), goodBytes)
+        ])
+        const listed: AgentResult<'agent.agents.list'> = await call('agent.agents.list', {})
+        const byId = new Map(listed.items.map((item) => [item.agentId, item]))
+        expect(byId.get('codex')).toMatchObject({ emoji: '🤖', avatar: { lightDigest: badDigest } })
+        expect(byId.get('qwen')).toMatchObject({ emoji: '🤖', avatar: { lightDigest: goodDigest } })
+        await expect(call('agent.avatars.read', { digest: badDigest })).rejects.toMatchObject({
+          data: { reason: 'NOT_FOUND' }
+        })
+        expect(await call('agent.avatars.read', { digest: goodDigest })).toMatchObject({
+          digest: goodDigest,
+          dataBase64: goodBytes.toString('base64')
+        })
+      })
+    })
+
+    it('preserves emoji and pagination while the packaged manifest is corrupt, and retries after repair', async () => {
+      seedLocalAgent('codex', 'Codex', { presetId: 'codex' })
+      await withPackagedAvatarCatalog(async (assetDir, { manifest }) => {
+        const manifestPath = path.join(assetDir, 'manifest.json')
+        await writeFile(manifestPath, '{broken')
+        const first: AgentResult<'agent.agents.list'> = await call('agent.agents.list', { limit: 1 })
+        expect(first.items).toHaveLength(1)
+        expect(first.nextCursor).toEqual(expect.any(String))
+        const second: AgentResult<'agent.agents.list'> = await call('agent.agents.list', {
+          limit: 1,
+          cursor: first.nextCursor
+        })
+        expect(second.items).toHaveLength(1)
+        expect(second.nextCursor).toBeNull()
+        const byId = new Map([...first.items, ...second.items].map((item) => [item.agentId, item]))
+        expect(byId.get('agent-1')).toMatchObject({ emoji: '🧑🏽‍💻' })
+        expect(byId.get('codex')).toMatchObject({ emoji: '🤖' })
+        expect(byId.get('codex')).not.toHaveProperty('avatar')
+
+        await writeFile(manifestPath, JSON.stringify(manifest))
+        const recovered: AgentResult<'agent.agents.list'> = await call('agent.agents.list', {})
+        expect(recovered.items.find((item) => item.agentId === 'codex')).toMatchObject({
+          avatar: manifest.presets.codex
+        })
+      })
+    })
 
     it('advertises and serves Local Agent avatars under the Agent grant', async () => {
       expect(hello.agentAvatarsVersion).toBe(1)

@@ -11,14 +11,14 @@ type CliIconArtwork = {
 }
 
 export const CLI_ICON_ARTWORK = {
-  [CodeCli.CLAUDE_CODE]: { asset: 'general/claude-code' },
+  [CodeCli.CLAUDE_CODE]: { asset: 'general/claude-code', viewBox: '15.5 33.417 88 55.75' },
   [CodeCli.OPENAI_CODEX]: { asset: 'general/openai-codex', tile: true },
   [CodeCli.ANTIGRAVITY_CLI]: { asset: 'general/antigravity-cli' },
   [CodeCli.OPEN_CODE]: { asset: 'general/open-code', viewBox: '16 16 88 88' },
-  [CodeCli.QWEN_CODE]: { asset: 'general/qwen-code' },
+  [CodeCli.QWEN_CODE]: { asset: 'general/qwen-code', viewBox: '19.372 19.573 81.288 80.848' },
   [CodeCli.KIMI_CODE]: { asset: 'general/kimi-cli', tile: true, viewBox: '20 23 77 77' },
   [CodeCli.QODER_CLI]: { asset: 'general/qoder-cli' },
-  [CodeCli.GITHUB_COPILOT_CLI]: { asset: 'general/github-copilot-cli' },
+  [CodeCli.GITHUB_COPILOT_CLI]: { asset: 'general/github-copilot-cli', viewBox: '16 24.958 88 70.083' },
   [CodeCli.PI]: { asset: 'general/pi-cli' },
   [CodeCli.HERMES]: { asset: 'providers/nousresearch', tile: true },
   [CodeCli.OPENCLAW]: { asset: 'providers/openclaw', viewBox: '12 10 96 96', insetTile: 'hide' },
