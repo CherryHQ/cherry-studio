@@ -1,0 +1,1 @@
+CREATE INDEX `agent_session_message_part_approval_requested_idx` ON `agent_session_message_part` (`message_id`) WHERE json_extract("agent_session_message_part"."payload", '$.state') = 'approval-requested';

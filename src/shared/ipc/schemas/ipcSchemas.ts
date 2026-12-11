@@ -12,7 +12,9 @@ import { type CherryCloudEventSchemas, cherryCloudRequestSchemas } from './cherr
 import { cherryinRequestSchemas } from './cherryin'
 import { citationRequestSchemas } from './citation'
 import { codeCliRequestSchemas } from './codeCli'
+import { commandRequestSchemas } from './command'
 import { type ComputerUseEventSchemas, computerUseRequestSchemas } from './computerUse'
+import { conversationImportRequestSchemas } from './conversationImport'
 import { deepSeekHarnessRequestSchemas } from './deepSeekHarness'
 import { diagnosticsRequestSchemas } from './diagnostics'
 import { doctorRequestSchemas } from './doctor'
@@ -20,6 +22,7 @@ import { doctorAgentRequestSchemas } from './doctorAgent'
 import { exportRequestSchemas } from './export'
 import { externalAppRequestSchemas } from './externalApp'
 import { type FileEventSchemas, fileRequestSchemas } from './file'
+import { type FileObservationEventSchemas, fileObservationRequestSchemas } from './fileObservation'
 import { fileProcessingRequestSchemas } from './fileProcessing'
 import { hermesDashboardRequestSchemas } from './hermesDashboard'
 import { knowledgeRequestSchemas } from './knowledge'
@@ -44,6 +47,7 @@ import { skillRequestSchemas } from './skill'
 import { type SystemEventSchemas, systemRequestSchemas } from './system'
 import { type TabEventSchemas, tabRequestSchemas } from './tab'
 import { toolResultRequestSchemas } from './toolResult'
+import { traceRequestSchemas } from './trace'
 import { type TranslateEventSchemas, translateRequestSchemas } from './translate'
 import { trashRequestSchemas } from './trash'
 import { type VoiceEventSchemas, voiceRequestSchemas } from './voice'
@@ -72,6 +76,8 @@ export const ipcRequestSchemas = {
   ...cherryCloudRequestSchemas,
   ...citationRequestSchemas,
   ...codeCliRequestSchemas,
+  ...commandRequestSchemas,
+  ...conversationImportRequestSchemas,
   ...computerUseRequestSchemas,
   ...deepSeekHarnessRequestSchemas,
   ...diagnosticsRequestSchemas,
@@ -81,6 +87,7 @@ export const ipcRequestSchemas = {
   ...externalAppRequestSchemas,
   ...hermesDashboardRequestSchemas,
   ...fileRequestSchemas,
+  ...fileObservationRequestSchemas,
   ...fileProcessingRequestSchemas,
   ...knowledgeRequestSchemas,
   ...localModelRequestSchemas,
@@ -106,6 +113,7 @@ export const ipcRequestSchemas = {
   ...tabRequestSchemas,
   ...translateRequestSchemas,
   ...toolResultRequestSchemas,
+  ...traceRequestSchemas,
   ...trashRequestSchemas,
   ...webSearchRequestSchemas,
   ...webviewRequestSchemas,
@@ -131,6 +139,7 @@ export type IpcEventSchemas = AiEventSchemas &
   CherryCloudEventSchemas &
   ComputerUseEventSchemas &
   FileEventSchemas &
+  FileObservationEventSchemas &
   McpEventSchemas &
   MiniAppEventSchemas &
   NavigationEventSchemas &

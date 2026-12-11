@@ -4,6 +4,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import {
   findOpenTextTailIndex,
+  type MessagePartLayoutItem,
   type PartEntry,
   projectCompletedMessageParts,
   projectLiveMessageParts
@@ -17,6 +18,14 @@ function indexes(items: readonly PartEntry[]): number[] {
   return items.map((entry) => entry.index)
 }
 
+function historyEntries(items: readonly MessagePartLayoutItem[]): PartEntry[] {
+  return items.flatMap((item) => (item.kind === 'process' ? item.entries : []))
+}
+
+function inlineEntries(items: readonly MessagePartLayoutItem[]): PartEntry[] {
+  return items.flatMap((item) => (item.kind === 'part' ? [item.entry] : []))
+}
+
 function generateImagePart(toolName: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     type: 'dynamic-tool',
@@ -26,6 +35,8 @@ function generateImagePart(toolName: string, overrides: Record<string, unknown> 
     ...overrides
   }
 }
+
+const generatedImagePart = generateImagePart('generate_image', { output: [{ id: 'file-1', name: 'sunset.png' }] })
 
 function entriesWithSpecialParts(): PartEntry[] {
   return entries([
@@ -39,7 +50,7 @@ function entriesWithSpecialParts(): PartEntry[] {
     { type: 'reasoning', text: 'Checking', state: 'done' },
     { type: 'dynamic-tool', toolCallId: 'edit', toolName: 'Edit', state: 'output-available' },
     { type: 'dynamic-tool', toolCallId: 'ask', toolName: 'AskUserQuestion', state: 'output-available' },
-    generateImagePart('generate_image', { output: [{ id: 'file-1', name: 'sunset.png' }] }),
+    generatedImagePart,
     {
       type: 'dynamic-tool',
       toolCallId: 'channel-auth',
@@ -70,6 +81,75 @@ function entriesWithSpecialParts(): PartEntry[] {
 function nonTextIndexes(items: readonly PartEntry[]): number[] {
   return items.filter((entry) => entry.part.type !== 'text').map((entry) => entry.index)
 }
+
+describe('inline result introductions', () => {
+  const options = { keepIntermediateAssistantText: false }
+
+  it('keeps consecutive introductions with the image result between two process groups', () => {
+    const parts = entries([
+      { type: 'reasoning', text: 'Preparing', state: 'done' },
+      { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+      { type: 'text', text: 'I made an image.' },
+      { type: 'step-start' },
+      { type: 'reasoning', text: ' ', state: 'done' },
+      { type: 'text', text: 'Here is the preview:' },
+      { type: 'text', text: '...' },
+      generatedImagePart,
+      { type: 'reasoning', text: 'Checking the result', state: 'done' },
+      { type: 'text', text: 'Done.' }
+    ])
+    parts[2].partId = 'image-intro'
+    const expected: MessagePartLayoutItem[] = [
+      { kind: 'process', key: 0, entries: [parts[0], parts[1]] },
+      { kind: 'part', key: 'image-intro', entry: parts[2] },
+      { kind: 'part', key: 5, entry: parts[5] },
+      { kind: 'part', key: 7, entry: parts[7] },
+      { kind: 'process', key: 8, entries: [parts[8]] },
+      { kind: 'part', key: 9, entry: parts[9] }
+    ]
+
+    expect(projectLiveMessageParts(parts, options)).toEqual(expected)
+    expect(projectCompletedMessageParts(parts, options)).toEqual({ items: expected, reportEntries: [] })
+  })
+
+  it.each([
+    ['reasoning', { type: 'reasoning', text: 'Making another decision', state: 'done' }],
+    [
+      'report_artifacts',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'report',
+        toolName: 'mcp__cherry__report_artifacts',
+        state: 'output-available'
+      }
+    ]
+  ])('keeps prose in process history when %s intervenes before the image', (name, boundary) => {
+    const parts = entries([
+      { type: 'text', text: 'Earlier narration' },
+      boundary,
+      generatedImagePart,
+      { type: 'reasoning', text: 'Checking the result', state: 'done' },
+      { type: 'text', text: 'Done.' }
+    ])
+    const tail: MessagePartLayoutItem[] = [
+      { kind: 'part', key: 2, entry: parts[2] },
+      { kind: 'process', key: 3, entries: [parts[3]] },
+      { kind: 'part', key: 4, entry: parts[4] }
+    ]
+    const hasReport = name === 'report_artifacts'
+    const process = { kind: 'process', key: 0, entries: hasReport ? [parts[0]] : [parts[0], parts[1]] }
+
+    expect(projectLiveMessageParts(parts, options)).toEqual([
+      process,
+      ...(hasReport ? [{ kind: 'part', key: 1, entry: parts[1] }] : []),
+      ...tail
+    ])
+    expect(projectCompletedMessageParts(parts, options)).toEqual({
+      items: [process, ...tail],
+      reportEntries: hasReport ? [parts[1]] : []
+    })
+  })
+})
 
 describe('projectLiveMessageParts', () => {
   it('keeps special parts on their existing side of live process boundaries when enabled', () => {
@@ -108,9 +188,10 @@ describe('projectLiveMessageParts', () => {
       ['part', 0],
       ['process', 1],
       ['part', 2],
+      ['process', 3],
       ['part', 4]
     ])
-    expect(layout[1].kind === 'process' ? indexes(layout[1].entries) : []).toEqual([1, 3])
+    expect(indexes(historyEntries(layout))).toEqual([1, 3])
   })
 
   it('keeps approval-backed AskUserQuestion direct', () => {
@@ -179,6 +260,12 @@ describe('projectLiveMessageParts', () => {
 
     expect(hiddenOnly).toEqual([])
     expect(emptyReasoning).toEqual([])
+  })
+
+  it('keeps an addressed open text row mounted before the first suffix arrives', () => {
+    const entry = { part: { type: 'text', text: '', state: 'streaming' }, index: 0, partId: 'reply' } as const
+    expect(projectLiveMessageParts([entry])).toEqual([{ kind: 'part', key: 'reply', entry }])
+    expect(projectLiveMessageParts([{ ...entry, part: { ...entry.part, state: 'done' } }])).toEqual([])
   })
 
   it('does not let empty settled text or reasoning split a continuous tool run', () => {
@@ -257,6 +344,33 @@ describe('projectLiveMessageParts', () => {
   })
 })
 
+describe('render_ui parts', () => {
+  const genUiParts = (toolName: string, state: string) =>
+    entries([
+      { type: 'text', text: 'Here are the options.' },
+      { type: 'dynamic-tool', toolCallId: 'search', toolName: 'web_search', state: 'output-available' },
+      { type: 'dynamic-tool', toolCallId: 'ui', toolName, state }
+    ])
+
+  // Catches the UI folded into the collapsed tool history, where the user never sees it.
+  it.each(['render_ui', 'mcp__cherry-tools__render_ui', 'mcp__cherry_tools__render_ui'])(
+    'keeps %s in the answer while it streams and after it completes',
+    (toolName) => {
+      expect(indexes(inlineEntries(projectLiveMessageParts(genUiParts(toolName, 'input-streaming'))))).toContain(2)
+      const completed = projectCompletedMessageParts(genUiParts(toolName, 'output-available'))
+      expect(indexes(inlineEntries(completed.items))).toContain(2)
+      expect(indexes(historyEntries(completed.items))).toContain(1)
+      expect(indexes(historyEntries(completed.items))).not.toContain(2)
+    }
+  )
+
+  it('leaves a failed call with the other tool calls', () => {
+    const completed = projectCompletedMessageParts(genUiParts('render_ui', 'output-error'))
+    expect(indexes(historyEntries(completed.items))).toEqual(expect.arrayContaining([1, 2]))
+    expect(indexes(inlineEntries(completed.items))).not.toContain(2)
+  })
+})
+
 describe('findOpenTextTailIndex', () => {
   it('selects only the final text/code tail while ignoring trailing hidden markers', () => {
     expect(
@@ -290,21 +404,46 @@ describe('findOpenTextTailIndex', () => {
 })
 
 describe('projectCompletedMessageParts', () => {
+  it('keeps ACP media in the answer while folding media from thoughts into process history', () => {
+    const parts = entries([
+      { type: 'data-acp-content', data: { content: { type: 'image' }, reasoning: true } },
+      { type: 'text', text: 'Report' },
+      { type: 'data-acp-content', data: { content: { type: 'resource' }, reasoning: false } }
+    ])
+    const completed = projectCompletedMessageParts(parts)
+    expect(indexes(historyEntries(completed.items))).toEqual([0])
+    expect(indexes(inlineEntries(completed.items))).toEqual([1, 2])
+    const live = projectLiveMessageParts(parts)
+    expect(live[0]).toMatchObject({ kind: 'process', entries: [{ index: 0 }] })
+    expect(live.slice(1).map((item) => item.kind)).toEqual(['part', 'part'])
+
+    const externalParts = entries([
+      { type: 'data-external-content', data: { content: { type: 'image' }, reasoning: true } },
+      { type: 'text', text: 'Report' },
+      { type: 'data-external-content', data: { content: { type: 'resource' }, reasoning: false } }
+    ])
+    const externalCompleted = projectCompletedMessageParts(externalParts)
+    expect(indexes(historyEntries(externalCompleted.items))).toEqual([0])
+    expect(indexes(inlineEntries(externalCompleted.items))).toEqual([1, 2])
+  })
+
   it('keeps special parts in their existing completed lanes when enabled', () => {
     const parts = entriesWithSpecialParts()
     const before = projectCompletedMessageParts(parts)
     const after = projectCompletedMessageParts(parts, { keepIntermediateAssistantText: true })
 
-    expect(nonTextIndexes(after.historyEntries)).toEqual(nonTextIndexes(before.historyEntries))
-    expect(nonTextIndexes(after.resultEntries)).toEqual(nonTextIndexes(before.resultEntries))
+    expect(nonTextIndexes(historyEntries(after.items))).toEqual(nonTextIndexes(historyEntries(before.items)))
+    expect(nonTextIndexes(inlineEntries(after.items))).toEqual(nonTextIndexes(inlineEntries(before.items)))
     expect(indexes(after.reportEntries)).toEqual(indexes(before.reportEntries))
-    expect(indexes(after.historyEntries)).toContain(6)
-    expect(indexes(after.resultEntries)).toContain(10)
-    expect(indexes(after.resultEntries)).toContain(11)
+    expect(indexes(historyEntries(after.items))).toContain(6)
+    expect(indexes(inlineEntries(after.items))).toContain(10)
+    expect(indexes(inlineEntries(after.items))).toContain(11)
     expect(indexes(after.reportEntries)).toEqual([15])
-    expect(after.resultEntries.filter((entry) => entry.part.type === 'text').map((entry) => entry.index)).toEqual([
-      0, 16
-    ])
+    expect(
+      inlineEntries(after.items)
+        .filter((entry) => entry.part.type === 'text')
+        .map((entry) => entry.index)
+    ).toEqual([0, 16])
   })
 
   it('keeps prose between successive tools in the response lane when enabled', () => {
@@ -319,8 +458,8 @@ describe('projectCompletedMessageParts', () => {
       { keepIntermediateAssistantText: true }
     )
 
-    expect(indexes(layout.historyEntries)).toEqual([1, 3])
-    expect(indexes(layout.resultEntries)).toEqual([0, 2, 4])
+    expect(indexes(historyEntries(layout.items))).toEqual([1, 3])
+    expect(indexes(inlineEntries(layout.items))).toEqual([0, 2, 4])
   })
 
   it('keeps the existing split with the switch off across two tool calls', () => {
@@ -335,8 +474,8 @@ describe('projectCompletedMessageParts', () => {
       { keepIntermediateAssistantText: false }
     )
 
-    expect(indexes(layout.historyEntries)).toEqual([0, 1, 2, 3])
-    expect(indexes(layout.resultEntries)).toEqual([4])
+    expect(indexes(historyEntries(layout.items))).toEqual([0, 1, 2, 3])
+    expect(indexes(inlineEntries(layout.items))).toEqual([4])
   })
 
   it.each([
@@ -356,11 +495,11 @@ describe('projectCompletedMessageParts', () => {
     const before = projectCompletedMessageParts(original)
     expect(projectCompletedMessageParts([...original, marker])).toEqual({
       ...before,
-      resultEntries: [...before.resultEntries, marker]
+      items: [...before.items, { kind: 'part', key: marker.index, entry: marker }]
     })
   })
 
-  it('keeps the last substantive answer and associated values outside history despite trailing tools', () => {
+  it('keeps prose and attachments in place when a reply ends in further process activity', () => {
     const layout = projectCompletedMessageParts(
       entries([
         { type: 'text', text: 'Initial narration' },
@@ -373,11 +512,11 @@ describe('projectCompletedMessageParts', () => {
       ])
     )
 
-    expect(indexes(layout.resultEntries)).toEqual([2, 3, 4])
-    expect(indexes(layout.historyEntries)).toEqual([0, 1, 5, 6])
+    expect(indexes(inlineEntries(layout.items))).toEqual([])
+    expect(indexes(historyEntries(layout.items))).toEqual([0, 1, 2, 3, 4, 5, 6])
   })
 
-  it('keeps interleaved answer values in the same terminal result run', () => {
+  it('keeps interleaved attachments with prose in a tool-ended process', () => {
     const layout = projectCompletedMessageParts(
       entries([
         { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
@@ -388,8 +527,8 @@ describe('projectCompletedMessageParts', () => {
       ])
     )
 
-    expect(indexes(layout.historyEntries)).toEqual([0, 4])
-    expect(indexes(layout.resultEntries)).toEqual([1, 2, 3])
+    expect(indexes(historyEntries(layout.items))).toEqual([0, 1, 2, 3, 4])
+    expect(indexes(inlineEntries(layout.items))).toEqual([])
   })
 
   it('does not let hidden transport markers split associated final-answer values', () => {
@@ -398,13 +537,12 @@ describe('projectCompletedMessageParts', () => {
         { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
         { type: 'text', text: 'Final answer' },
         { type: 'data-citation', data: {} },
-        { type: 'file', mediaType: 'image/png', url: 'file:///result.png' },
-        { type: 'dynamic-tool', toolCallId: 'cleanup', toolName: 'Cleanup', state: 'output-available' }
+        { type: 'file', mediaType: 'image/png', url: 'file:///result.png' }
       ])
     )
 
-    expect(indexes(layout.historyEntries)).toEqual([0, 4])
-    expect(indexes(layout.resultEntries)).toEqual([1, 2, 3])
+    expect(indexes(historyEntries(layout.items))).toEqual([0])
+    expect(indexes(inlineEntries(layout.items))).toEqual([1, 3])
   })
 
   it('leaves pure text entirely in the result', () => {
@@ -416,8 +554,8 @@ describe('projectCompletedMessageParts', () => {
       ])
     )
 
-    expect(indexes(layout.resultEntries)).toEqual([0, 1, 2])
-    expect(layout.historyEntries).toEqual([])
+    expect(indexes(inlineEntries(layout.items))).toEqual([0, 1, 2])
+    expect(historyEntries(layout.items)).toEqual([])
   })
 
   it('does not let an empty settled tail replace the last substantive answer', () => {
@@ -429,8 +567,8 @@ describe('projectCompletedMessageParts', () => {
       ])
     )
 
-    expect(indexes(layout.resultEntries)).toEqual([1])
-    expect(indexes(layout.historyEntries)).toEqual([0])
+    expect(indexes(inlineEntries(layout.items))).toEqual([1])
+    expect(indexes(historyEntries(layout.items))).toEqual([0])
   })
 
   it('lets an associated result value cross an empty terminal content part', () => {
@@ -443,8 +581,8 @@ describe('projectCompletedMessageParts', () => {
       ])
     )
 
-    expect(indexes(layout.historyEntries)).toEqual([0])
-    expect(indexes(layout.resultEntries)).toEqual([1, 3])
+    expect(indexes(historyEntries(layout.items))).toEqual([0])
+    expect(indexes(inlineEntries(layout.items))).toEqual([1, 3])
   })
 
   it('removes only tool-bound ellipsis fillers from completed projection', () => {
@@ -463,10 +601,10 @@ describe('projectCompletedMessageParts', () => {
       ])
     )
 
-    expect(indexes(layout.historyEntries)).toEqual([0, 2])
-    expect(indexes(layout.resultEntries)).toEqual([3])
-    expect(indexes(ellipsisAnswer.historyEntries)).toEqual([0])
-    expect(indexes(ellipsisAnswer.resultEntries)).toEqual([1])
+    expect(indexes(historyEntries(layout.items))).toEqual([0, 2])
+    expect(indexes(inlineEntries(layout.items))).toEqual([3])
+    expect(indexes(historyEntries(ellipsisAnswer.items))).toEqual([0])
+    expect(indexes(inlineEntries(ellipsisAnswer.items))).toEqual([1])
   })
 
   it('keeps a value-only response and a final value tail outside process history', () => {
@@ -485,13 +623,13 @@ describe('projectCompletedMessageParts', () => {
       ])
     )
 
-    expect(indexes(pureValues.resultEntries)).toEqual([0, 1, 2])
-    expect(pureValues.historyEntries).toEqual([])
-    expect(indexes(trailingValues.historyEntries)).toEqual([0])
-    expect(indexes(trailingValues.resultEntries)).toEqual([1, 2])
+    expect(indexes(inlineEntries(pureValues.items))).toEqual([0, 1, 2])
+    expect(historyEntries(pureValues.items)).toEqual([])
+    expect(indexes(historyEntries(trailingValues.items))).toEqual([0])
+    expect(indexes(inlineEntries(trailingValues.items))).toEqual([2])
   })
 
-  it('preserves an interleaved AskUser boundary inside completed history', () => {
+  it('preserves an interleaved AskUser boundary between completed tool groups', () => {
     const layout = projectCompletedMessageParts(
       entries([
         { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
@@ -506,11 +644,15 @@ describe('projectCompletedMessageParts', () => {
       ])
     )
 
-    expect(indexes(layout.historyEntries)).toEqual([0, 1, 2])
-    expect(indexes(layout.resultEntries)).toEqual([3])
+    expect(layout.items.map((item) => [item.kind, item.key])).toEqual([
+      ['process', 0],
+      ['part', 1],
+      ['process', 2],
+      ['part', 3]
+    ])
   })
 
-  it('does not let AskUserQuestion split adjacent main text', () => {
+  it('keeps the introduction and search narration on either side of AskUserQuestion after Stop', () => {
     const layout = projectCompletedMessageParts(
       entries([
         { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
@@ -521,13 +663,16 @@ describe('projectCompletedMessageParts', () => {
           toolName: 'AskUserQuestion',
           state: 'output-available'
         },
-        { type: 'reasoning', text: 'Waiting for input', state: 'done' },
-        { type: 'text', text: 'Waiting for your choice' }
+        { type: 'text', text: 'I will search now' },
+        { type: 'dynamic-tool', toolCallId: 'search', toolName: 'Search', state: 'output-error' }
       ])
     )
 
-    expect(indexes(layout.historyEntries)).toEqual([0, 2, 3])
-    expect(indexes(layout.resultEntries)).toEqual([1, 4])
+    expect(layout.items.map((item) => (item.kind === 'process' ? indexes(item.entries) : item.entry.index))).toEqual([
+      [0, 1],
+      2,
+      [3, 4]
+    ])
   })
 
   it('extracts report_artifacts without letting it split the final answer result', () => {
@@ -545,8 +690,129 @@ describe('projectCompletedMessageParts', () => {
       ])
     )
 
-    expect(indexes(layout.historyEntries)).toEqual([0])
-    expect(indexes(layout.resultEntries)).toEqual([1, 3])
+    expect(indexes(historyEntries(layout.items))).toEqual([0])
+    expect(indexes(inlineEntries(layout.items))).toEqual([1, 3])
     expect(indexes(layout.reportEntries)).toEqual([2])
   })
+})
+
+// Imported tools must remain between the reasoning steps that surround them.
+it('preserves imported reasoning and tool chronology outside the answer lane', () => {
+  const parts = entries([
+    { type: 'reasoning', text: 'First thought', state: 'done' },
+    {
+      type: 'dynamic-tool',
+      toolName: 'deepseek_search',
+      toolCallId: 'search',
+      state: 'output-available',
+      input: { queries: ['question'] },
+      output: { results: [], status: 'FINISHED' }
+    },
+    { type: 'reasoning', text: 'Second thought', state: 'done' },
+    {
+      type: 'dynamic-tool',
+      toolName: 'deepseek_open',
+      toolCallId: 'open',
+      state: 'output-available',
+      input: { url: 'https://example.com' },
+      output: { status: 'FINISHED' }
+    },
+    { type: 'text', text: 'Final answer' },
+    { type: 'data-imported-status', data: { status: 'INCOMPLETE' } }
+  ])
+  const layout = projectCompletedMessageParts(parts, { keepIntermediateAssistantText: true })
+  expect(indexes(historyEntries(layout.items))).toEqual([0, 1, 2, 3])
+  expect(indexes(inlineEntries(layout.items))).toEqual([4, 5])
+})
+
+it('groups markdown-only agent plans in process history and hides removed plans', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      { type: 'data-agent-plan', data: { markdown: { content: '- Step 1', path: '/tmp/plan.md' } } },
+      { type: 'data-agent-plan', data: { removed: true } },
+      { type: 'text', text: 'Final answer' }
+    ])
+  )
+  expect(indexes(historyEntries(layout.items))).toEqual([0])
+  expect(indexes(inlineEntries(layout.items))).toEqual([2])
+
+  const removedOnly = projectLiveMessageParts(entries([{ type: 'data-agent-plan', data: { removed: true } }]))
+  expect(removedOnly).toEqual([])
+})
+
+it('renders non-empty session messages inline and hides empty ones', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      {
+        type: 'data-acp-session-message',
+        data: {
+          messageId: 'm1',
+          senderSessionId: 'root',
+          recipientSessionId: 'child',
+          content: [{ type: 'text', text: 'Go' }]
+        }
+      },
+      {
+        type: 'data-acp-session-message',
+        data: { messageId: 'm2', senderSessionId: 'child', recipientSessionId: 'root', content: [] }
+      },
+      { type: 'text', text: 'Done' }
+    ])
+  )
+  expect(indexes(historyEntries(layout.items))).toEqual([])
+  expect(indexes(inlineEntries(layout.items))).toEqual([0, 2])
+
+  const emptyOnly = projectLiveMessageParts(
+    entries([{ type: 'data-acp-session-message', data: { messageId: 'm2', content: [] } }])
+  )
+  expect(emptyOnly).toEqual([])
+
+  const canonicalLayout = projectCompletedMessageParts(
+    entries([
+      {
+        type: 'data-agent-session-message',
+        data: {
+          messageId: 'm3',
+          senderSessionId: 'root',
+          recipientSessionId: 'child',
+          content: [{ type: 'text', text: 'Canonical' }]
+        }
+      },
+      {
+        type: 'data-agent-session-message',
+        data: { messageId: 'm4', senderSessionId: 'child', recipientSessionId: 'root', content: [] }
+      },
+      { type: 'text', text: 'Done' }
+    ])
+  )
+  expect(indexes(inlineEntries(canonicalLayout.items))).toEqual([0, 2])
+})
+
+it('keeps persisted ACP AskUserQuestion parts inline instead of folding into process history', () => {
+  const layout = projectCompletedMessageParts(
+    entries([
+      { type: 'reasoning', text: 'Thinking', state: 'done' },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'acp-ask-inline',
+        toolName: 'ACP: AskUserQuestion',
+        state: 'output-available',
+        input: {
+          localAcpTool: {
+            title: 'AskUserQuestion',
+            name: 'AskUserQuestion',
+            status: 'completed',
+            rawInput: {
+              questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+            }
+          }
+        },
+        output: { answers: { 'Deploy target?': 'Prod' } }
+      },
+      { type: 'text', text: 'Proceeding with Prod.' }
+    ])
+  )
+
+  expect(indexes(historyEntries(layout.items))).toEqual([0])
+  expect(indexes(inlineEntries(layout.items))).toEqual([1, 2])
 })

@@ -2,6 +2,7 @@
 // ExportService
 
 import fs from 'fs'
+import { stripVTControlCharacters } from 'node:util'
 
 import type * as Docx from 'docx'
 import type { ExternalHyperlink, Table, TableCell, TableRow, TextRun } from 'docx'
@@ -10,9 +11,16 @@ import type MarkdownIt from 'markdown-it'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { logFailure } from '@main/core/logger/logFailure'
 import { t } from '@main/i18n'
+import { classifyFileFailure } from '@main/services/file'
 
 const logger = loggerService.withContext('ExportService')
+
+// XML 1.0 excludes these code points. Unicode mode preserves valid surrogate pairs.
+// oxlint-disable-next-line no-control-regex
+const INVALID_XML_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu
+
 export class ExportService {
   private convertMarkdownToDocxElements(markdown: string, md: MarkdownIt, docx: typeof Docx) {
     const {
@@ -29,7 +37,8 @@ export class ExportService {
       VerticalAlign,
       WidthType
     } = docx
-    const tokens = md.parse(markdown, {})
+    const xmlText = stripVTControlCharacters(markdown).replace(INVALID_XML_CHARACTERS, ' ')
+    const tokens = md.parse(xmlText, {})
     const elements: any[] = []
     const listCounters: Array<number | null> = []
     let quoteLevel = 0
@@ -427,7 +436,7 @@ export class ExportService {
       logger.debug('Document exported successfully')
       return true
     } catch (error) {
-      logger.error('Export to Word failed:', error as Error)
+      logFailure(logger, 'Export to Word failed:', error, 'export.word', classifyFileFailure(error, true))
       throw error
     }
   }

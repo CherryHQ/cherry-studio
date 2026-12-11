@@ -19,6 +19,24 @@ function photo() {
   return sharp({ create: { width: 32, height: 24, channels: 3, background: '#c85020' } })
 }
 
+function orientedWebp(orientation: number) {
+  const width = 200
+  const height = 160
+  const topRow = Buffer.concat([
+    Buffer.alloc(400, Buffer.from([255, 0, 0, 128])),
+    Buffer.alloc(400, Buffer.from([0, 255, 0, 128]))
+  ])
+  const bottomRow = Buffer.concat([
+    Buffer.alloc(400, Buffer.from([0, 0, 255, 128])),
+    Buffer.alloc(400, Buffer.from([255, 255, 0, 128]))
+  ])
+  const rgba = Buffer.concat([Buffer.alloc(topRow.length * 80, topRow), Buffer.alloc(bottomRow.length * 80, bottomRow)])
+  return sharp(rgba, { raw: { width, height, channels: 4 } })
+    .withMetadata({ orientation })
+    .webp({ lossless: true })
+    .toBuffer()
+}
+
 describe('normalizeImageEditInputs', () => {
   it('does not start reading an image when the request is already cancelled', async () => {
     const signal = AbortSignal.abort()
@@ -94,6 +112,117 @@ describe('normalizeImageEditInputs', () => {
 
     expect(await normalizeImageEditInputs(inputs)).toEqual(inputs)
     expect(await normalizeImageEditInputs([])).toEqual([])
+  })
+
+  it('flattens the first RGBA PNG over white and preserves the second reference byte-for-byte', async () => {
+    const base = await sharp(Buffer.from([10, 20, 30, 0, 0, 0, 255, 128, 40, 50, 60, 255]), {
+      raw: { width: 3, height: 1, channels: 4 }
+    })
+      .png()
+      .toBuffer()
+    const reference = await photo().ensureAlpha(0).png().toBuffer()
+    const inputs = [dataUrl(base, 'image/png'), dataUrl(reference, 'image/png')]
+
+    const result = await normalizeImageEditInputs(inputs, undefined, true)
+
+    expect(result[0]).toMatch(/^data:image\/png;base64,/)
+    const output = sharp(decodeDataUrl(result[0]))
+    expect(await output.metadata()).toMatchObject({ format: 'png', width: 3, height: 1, channels: 3, hasAlpha: false })
+    const pixels = await output.raw().toBuffer()
+    expect([...pixels.subarray(0, 3)]).toEqual([255, 255, 255])
+    expect([
+      [127, 127, 255],
+      [128, 128, 255]
+    ]).toContainEqual([...pixels.subarray(3, 6)])
+    expect([...pixels.subarray(6, 9)]).toEqual([40, 50, 60])
+    expect(result[1]).toBe(inputs[1])
+    expect(inputs).toEqual([dataUrl(base, 'image/png'), dataUrl(reference, 'image/png')])
+  })
+
+  it('removes the alpha channel even when all pixels are opaque and passes through RGB PNG', async () => {
+    const rgba = await photo().ensureAlpha(1).png().toBuffer()
+    const rgb = dataUrl(await photo().png().toBuffer(), 'image/png')
+
+    const [result] = await normalizeImageEditInputs([dataUrl(rgba, 'image/png')], undefined, true)
+    const output = sharp(decodeDataUrl(result))
+    expect(await output.metadata()).toMatchObject({ format: 'png', channels: 3, hasAlpha: false })
+    expect(await output.raw().toBuffer()).toEqual(await photo().raw().toBuffer())
+    expect(await normalizeImageEditInputs([rgb], undefined, true)).toEqual([rgb])
+  })
+
+  it('converts a transparent WebP base image to an opaque PNG', async () => {
+    const webp = await photo().ensureAlpha(0).webp().toBuffer()
+
+    const [result] = await normalizeImageEditInputs([dataUrl(webp, 'image/webp')], undefined, true)
+
+    expect(result).toMatch(/^data:image\/png;base64,/)
+    expect(await sharp(decodeDataUrl(result)).metadata()).toMatchObject({ format: 'png', channels: 3, hasAlpha: false })
+  })
+
+  it.each([2, 3, 4, 5, 6, 7, 8])(
+    'preserves WebP pixel coordinates when EXIF orientation is %i',
+    async (orientation) => {
+      const webp = await orientedWebp(orientation)
+      expect(await sharp(webp).metadata()).toMatchObject({ format: 'webp', hasAlpha: true, orientation })
+
+      const [result] = await normalizeImageEditInputs([dataUrl(webp, 'image/webp')], undefined, true)
+      const output = sharp(decodeDataUrl(result))
+      const metadata = await output.metadata()
+      expect(metadata).toMatchObject({ format: 'png', width: 200, height: 160, channels: 3, hasAlpha: false })
+      expect(metadata.orientation).toBeUndefined()
+      expect(metadata.exif).toBeUndefined()
+
+      const pixels = await output.raw().toBuffer()
+      const corners = [0, 199, 159 * 200, 160 * 200 - 1].map((index) => [...pixels.subarray(index * 3, index * 3 + 3)])
+      expect(
+        [127, 128].map((white) => [
+          [255, white, white],
+          [white, 255, white],
+          [white, white, 255],
+          [255, 255, white]
+        ])
+      ).toContainEqual(corners)
+    }
+  )
+
+  it('keeps actual WebP pixels unrotated when the declared MIME type is PNG', async () => {
+    const webp = await orientedWebp(6)
+
+    const [result] = await normalizeImageEditInputs([dataUrl(webp, 'image/png')], undefined, true)
+    const output = sharp(decodeDataUrl(result))
+    expect(await output.metadata()).toMatchObject({ format: 'png', width: 200, height: 160 })
+  })
+
+  it('rotates the RGBA base image pixels to their display orientation before flattening', async () => {
+    const rgba = Buffer.alloc(3 * 2 * 4)
+    rgba.set([255, 0, 0, 255])
+    const png = await sharp(rgba, { raw: { width: 3, height: 2, channels: 4 } })
+      .withMetadata({ orientation: 6 })
+      .png()
+      .toBuffer()
+
+    const [result] = await normalizeImageEditInputs([dataUrl(png, 'image/png')], undefined, true)
+    const output = sharp(decodeDataUrl(result))
+    const metadata = await output.metadata()
+    expect(metadata).toMatchObject({ format: 'png', width: 2, height: 3, channels: 3, hasAlpha: false })
+    expect(metadata.orientation).toBeUndefined()
+    const pixels = await output.raw().toBuffer()
+    expect([...pixels.subarray(0, 6)]).toEqual([255, 255, 255, 255, 0, 0])
+  })
+
+  it('rejects an unreadable base image when alpha flattening is enabled', async () => {
+    await expect(normalizeImageEditInputs(['data:image/png;base64,AAAA'], undefined, true)).rejects.toThrow()
+  })
+
+  it('does not inspect the base image when alpha flattening is enabled but the request is already cancelled', async () => {
+    const signal = AbortSignal.abort()
+    const metadata = vi.spyOn(sharp.prototype, 'metadata')
+    try {
+      await expect(normalizeImageEditInputs(['data:image/png;base64,AAAA'], signal, true)).rejects.toBe(signal.reason)
+      expect(metadata).not.toHaveBeenCalled()
+    } finally {
+      metadata.mockRestore()
+    }
   })
 
   it('rejects an unreadable JPEG before it can be submitted', async () => {

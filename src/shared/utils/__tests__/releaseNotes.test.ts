@@ -52,6 +52,7 @@ describe('releaseNotes', () => {
   it.each([
     ['invalid JSON', '{'],
     ['prerelease version', JSON.stringify([{ releaseNotes, version: '2.0.0-rc.1' }])],
+    ['out-of-range version', JSON.stringify([{ releaseNotes, version: '9007199254740992.0.0' }])],
     ['incomplete localization', JSON.stringify([{ releaseNotes: 'English only', version: '2.0.0' }])],
     [
       'duplicate version',

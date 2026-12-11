@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { FilePenLine, PinIcon, Archive } from 'lucide-react'
+import { FilePenLine, PinIcon } from 'lucide-react'
 import type { RefObject } from 'react'
 import { memo, useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,9 +8,11 @@ import { Kbd, Tooltip } from '@cherrystudio/ui'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import type {
+  TopicCustomGroupTarget,
   TopicExportMenuOptions,
   TopicMoveAssistantTarget
 } from '@renderer/components/chat/actions/topicContextMenuActions'
+import { useTopicMenuActions } from '@renderer/components/chat/actions/useTopicMenuActions'
 import { useOptionalRightPanelActions, useOptionalRightPanelState } from '@renderer/components/chat/panes/Shell'
 import {
   CONVERSATION_ROW_STATUS_TITLE_CLASS,
@@ -27,7 +29,6 @@ import {
   subscribeChatDraftCache
 } from '@renderer/components/composer/variants/chat/chatDraftCache'
 import EditNameDialog from '@renderer/components/EditNameDialog'
-import { useTopicMenuActions } from '@renderer/hooks/chat/useTopicMenuActions'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import type { Topic } from '@renderer/types/topic'
 import type { TopicDisplayMode } from '@renderer/utils/chat/topicsHelpers'
@@ -87,16 +88,19 @@ const useTopicListStreamStatus = (topicId: string): TopicStreamState =>
 interface TopicListBodyProps {
   activeTopic?: Topic
   assistantMoveTargets: readonly TopicMoveAssistantTarget[]
+  customGroupTargets?: readonly TopicCustomGroupTarget[]
   displayMode: TopicDisplayMode
   exportMenuOptions: TopicExportMenuOptions
   listRef: RefObject<HTMLDivElement | null>
   notesPath: string
   onAutoRename: (topic: Topic) => Promise<void>
   onClearMessages: (topic: Topic) => void
+  onCreateCustomGroup?: (topic: Topic) => void
   onDeleteFromMenu: (topic: Topic) => Promise<void>
   onDeletePermanently: (topic: Topic) => Promise<void>
   permanentDeleteShortcut: string
   onMoveToAssistant: (topic: Topic, assistantId: string) => void | Promise<void>
+  onMoveToCustomGroup?: (topic: Topic, groupId: string | null) => void | Promise<void>
   onOpenInNewTab?: (topic: Topic) => void
   onOpenInNewWindow?: (topic: Topic) => void
   onPinTopic: (topic: Topic) => Promise<void>
@@ -117,16 +121,19 @@ export function TopicListBody(props: TopicListBodyProps) {
   const {
     activeTopic,
     assistantMoveTargets,
+    customGroupTargets,
     displayMode,
     exportMenuOptions,
     listRef,
     notesPath,
     onAutoRename,
     onClearMessages,
+    onCreateCustomGroup,
     onDeleteFromMenu,
     onDeletePermanently,
     permanentDeleteShortcut,
     onMoveToAssistant,
+    onMoveToCustomGroup,
     onOpenInNewTab,
     onOpenInNewWindow,
     onPinTopic,
@@ -143,15 +150,18 @@ export function TopicListBody(props: TopicListBodyProps) {
   const rowProps = useMemo<TopicRowSharedProps>(
     () => ({
       assistantMoveTargets,
+      customGroupTargets,
       displayMode,
       exportMenuOptions,
       notesPath,
       onAutoRename,
       onClearMessages,
+      onCreateCustomGroup,
       onDeleteFromMenu,
       onDeletePermanently,
       permanentDeleteShortcut,
       onMoveToAssistant,
+      onMoveToCustomGroup,
       onOpenInNewTab,
       onOpenInNewWindow,
       onPinTopic,
@@ -165,15 +175,18 @@ export function TopicListBody(props: TopicListBodyProps) {
     }),
     [
       assistantMoveTargets,
+      customGroupTargets,
       displayMode,
       exportMenuOptions,
       notesPath,
       onAutoRename,
       onClearMessages,
+      onCreateCustomGroup,
       onDeleteFromMenu,
       onDeletePermanently,
       permanentDeleteShortcut,
       onMoveToAssistant,
+      onMoveToCustomGroup,
       onOpenInNewTab,
       onOpenInNewWindow,
       onPinTopic,
@@ -227,16 +240,19 @@ type TopicRowProps = TopicRowWithStatusProps
 
 const TopicRow = memo(function TopicRow({
   assistantMoveTargets,
+  customGroupTargets,
   displayMode,
   exportMenuOptions,
   isActive,
   notesPath,
   onAutoRename,
   onClearMessages,
+  onCreateCustomGroup,
   onDeleteFromMenu,
   onDeletePermanently,
   permanentDeleteShortcut,
   onMoveToAssistant,
+  onMoveToCustomGroup,
   onOpenInNewTab,
   onOpenInNewWindow,
   onPinTopic,
@@ -291,8 +307,7 @@ const TopicRow = memo(function TopicRow({
           : null
   const hasTopicStreamIndicator = conversationRowStatus !== null && conversationRowStatus !== 'approval'
   const showPinAction = !rowState.renaming
-  const showLeadingSlot = displayMode !== 'time'
-  const canDeleteTopic = !topic.pinned
+  const showLeadingSlot = displayMode !== 'time' && (topic.pinned === true || !topic.groupId)
   const isArchiveBlocked = isTopicStreamPending || isTopicAwaitingApproval
   const [renameDialogOpen, setRenameDialogOpen] = useState(false)
   const startInlineRename = useCallback(() => actions.startRename(topic.id), [actions, topic.id])
@@ -305,14 +320,17 @@ const TopicRow = memo(function TopicRow({
     isRenaming,
     notesPath,
     assistantMoveTargets,
+    customGroupTargets,
     onAutoRename,
     onClearMessages,
     onCopyImage: (topic) => onRequestTopicImageAction('copy', topic),
+    onCreateCustomGroup,
     onDelete: onDeleteFromMenu,
     onDeletePermanently,
     permanentDeleteShortcut,
     onExportImage: (topic) => onRequestTopicImageAction('export', topic),
     onMoveToAssistant,
+    onMoveToCustomGroup,
     onOpenInNewTab,
     onOpenInNewWindow,
     onPinTopic,
@@ -325,7 +343,6 @@ const TopicRow = memo(function TopicRow({
     topic,
     topicsLength
   })
-  const deleteAction = useMemo(() => getMenuActions().find((action) => action.id === 'topic.delete'), [getMenuActions])
 
   const row = (
     <ResourceList.Item
@@ -387,21 +404,6 @@ const TopicRow = memo(function TopicRow({
                 void onPinTopic(topic)
               }}>
               <PinIcon size={14} className={cn('size-3.5!', topic.pinned && 'fill-current')} />
-            </ResourceList.ItemAction>
-          </Tooltip>
-        )}
-        {canDeleteTopic && (
-          <Tooltip
-            title={isArchiveBlocked ? t('recycle_bin.move.blocked_generation') : t('common.archive')}
-            delay={500}>
-            <ResourceList.ItemAction
-              aria-label={t('common.archive')}
-              disabled={isArchiveBlocked}
-              onClick={(event) => {
-                event.stopPropagation()
-                if (deleteAction) void handleMenuAction(deleteAction)
-              }}>
-              <Archive size={14} className="size-3.5!" />
             </ResourceList.ItemAction>
           </Tooltip>
         )}

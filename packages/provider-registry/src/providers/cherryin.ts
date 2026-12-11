@@ -134,7 +134,8 @@ export default defineProvider({
       id: 'web-search',
       modelScope: 'model-dependent',
       modelIdPrefixes: [...claudeWebToolModels, ...geminiWebToolModels, ...openAIWebSearchModels],
-      imageModelIds: ['gemini-3-pro-image', 'gemini-3-pro-image-preview'],
+      modelIds: ['gemini-nano-banana-3'],
+      imageModelIds: ['gemini-3-pro-image', 'gemini-3-pro-image-preview', 'gemini-nano-banana-3'],
       vendors: ['anthropic', 'gemini', 'openai']
     },
     {
@@ -153,5 +154,14 @@ export default defineProvider({
       official: 'https://open.cherryin.ai'
     }
   },
-  overrides: [...deepSeekModelOverrides, ...qwenAudioCompatibilityOverrides]
+  overrides: [
+    {
+      modelId: 'claude-fable-5-2',
+      apiModelId: 'anthropic/claude-fable-5.2',
+      endpointTypes: ['anthropic-messages', 'openai-chat-completions'],
+      capabilities: { remove: ['structured-output'] }
+    },
+    ...deepSeekModelOverrides,
+    ...qwenAudioCompatibilityOverrides
+  ]
 })

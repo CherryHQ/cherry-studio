@@ -127,7 +127,7 @@ export function AgentSessionDetailsToggle({ children }: { children: ReactNode })
           sideOffset={8}
           collisionPadding={12}
           aria-label={label}
-          className="w-70 max-w-[calc(100vw_-_24px)] overflow-hidden rounded-xl p-0"
+          className="w-70 max-w-[calc(100vw_-_24px)] overflow-hidden p-0"
           onCloseAutoFocus={(event) => {
             if (state.suppressCloseFocusRef.current || !state.available || !state.triggerRef.current?.isConnected)
               event.preventDefault()
@@ -135,7 +135,7 @@ export function AgentSessionDetailsToggle({ children }: { children: ReactNode })
           <ScrollArea
             className="max-h-[min(70vh,var(--radix-popover-content-available-height))]"
             viewportProps={{ className: 'overflow-x-hidden' }}
-            contentProps={{ className: 'pr-3' }}>
+            contentProps={{ className: 'py-1' }}>
             {children}
           </ScrollArea>
         </PopoverContent>
@@ -189,7 +189,7 @@ export function AgentSessionDetailsLayout({ children, details }: { children: Rea
           <ScrollArea
             className="min-h-0"
             viewportProps={{ className: 'overflow-x-hidden' }}
-            contentProps={{ className: 'pr-3' }}>
+            contentProps={{ className: 'py-1' }}>
             {details}
           </ScrollArea>
         </aside>

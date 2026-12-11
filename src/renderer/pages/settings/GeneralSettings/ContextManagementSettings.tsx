@@ -2,7 +2,7 @@ import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
-  InfoTooltip,
+  HelpTooltip,
   InputGroup,
   InputGroupAddon,
   InputGroupInputNumber,
@@ -14,7 +14,6 @@ import { usePreference } from '@data/hooks/usePreference'
 import { DefaultModelSelector } from '@renderer/components/DefaultModelSelector'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import {
-  SettingDescription,
   SettingDivider,
   SettingGroup,
   SettingRow,
@@ -25,6 +24,11 @@ import { useModelById } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { useTheme } from '@renderer/hooks/useTheme'
 import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatGroupClassName
+} from '@renderer/pages/settings/settingsStyles'
+import {
   MAX_COMPRESS_THRESHOLD_PERCENT,
   MIN_COMPRESS_THRESHOLD_PERCENT,
   MIN_TRUNCATE_THRESHOLD
@@ -34,13 +38,9 @@ import { clampThresholdPercent } from '@shared/utils/contextSettings'
 import { isNonChatModel } from '@shared/utils/model'
 
 const SettingRowTitleWithTooltip = ({ title, description }: { title: string; description: string }) => (
-  <SettingRowTitle className="gap-1">
+  <SettingRowTitle>
     {title}
-    <InfoTooltip
-      content={description}
-      ariaLabel={`${title}: ${description}`}
-      iconProps={{ className: 'cursor-pointer' }}
-    />
+    <HelpTooltip content={description} ariaLabel={`${title}: ${description}`} />
   </SettingRowTitle>
 )
 
@@ -73,10 +73,12 @@ export const ContextManagementSettings = () => {
   )
 
   return (
-    <SettingGroup theme={theme}>
-      <SettingTitle>{t('settings.models.context_management.title')}</SettingTitle>
-      <SettingDescription>{t('settings.models.context_management.scope_description')}</SettingDescription>
-      <SettingDivider />
+    <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+      <SettingTitle role="heading" aria-level={2} className="justify-start gap-1.5">
+        {t('settings.models.context_management.title')}{' '}
+        <HelpTooltip content={t('settings.models.context_management.scope_description')} />
+      </SettingTitle>
+      <SettingDivider className={settingsFlatDividerClassName} />
       {/* Outside the master switch: scope is not an overflow policy. */}
       <SettingRow id="setting-general-context-max-messages" className="scroll-mt-6">
         <div className="min-w-0 flex-1">
@@ -85,19 +87,19 @@ export const ContextManagementSettings = () => {
             description={t('settings.models.context_management.max_messages_description')}
           />
         </div>
-        <div className="w-[220px] shrink-0">
+        <div className={settingsControlClasses.compact}>
           <InputNumber
             min={1}
             step={1}
             aria-label={t('settings.models.context_management.max_messages')}
             placeholder={t('settings.models.context_management.max_messages_unlimited')}
-            className="h-8 rounded-lg px-2.5"
+            className="h-8 rounded-lg px-2.5 text-right"
             value={maxMessages}
             onBlur={(value) => void setMaxMessages(value === null ? null : Math.floor(value))}
           />
         </div>
       </SettingRow>
-      <SettingDivider />
+      <SettingDivider className={settingsFlatDividerClassName} />
       <SettingRow id="setting-general-context-enabled" className="scroll-mt-6">
         <div className="min-w-0 flex-1">
           <SettingRowTitleWithTooltip
@@ -115,7 +117,7 @@ export const ContextManagementSettings = () => {
       </SettingRow>
       {enabled && (
         <>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow>
             <div className="min-w-0 flex-1">
               <SettingRowTitleWithTooltip
@@ -123,7 +125,7 @@ export const ContextManagementSettings = () => {
                 description={t('settings.models.context_management.truncate_threshold_description')}
               />
             </div>
-            <div className="w-[220px] shrink-0">
+            <div className={settingsControlClasses.compact}>
               <InputNumber
                 // Floor: this doubles as fs_read's per-call cap, and below it a
                 // single gutter-prefixed line already overflows.
@@ -131,7 +133,7 @@ export const ContextManagementSettings = () => {
                 // step=1000 made the 50000 default a stepMismatch.
                 step={1}
                 aria-label={t('settings.models.context_management.truncate_threshold')}
-                className="h-8 rounded-lg px-2.5"
+                className="h-8 rounded-lg px-2.5 text-right"
                 value={truncateThreshold}
                 onBlur={(value) => {
                   if (typeof value !== 'number' || !Number.isFinite(value)) return
@@ -140,7 +142,7 @@ export const ContextManagementSettings = () => {
               />
             </div>
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow>
             <div className="min-w-0 flex-1">
               <SettingRowTitleWithTooltip
@@ -156,7 +158,7 @@ export const ContextManagementSettings = () => {
           </SettingRow>
           {compressEnabled && (
             <>
-              <SettingDivider />
+              <SettingDivider className={settingsFlatDividerClassName} />
               <SettingRow>
                 <div className="min-w-0 flex-1">
                   <SettingRowTitleWithTooltip
@@ -164,14 +166,14 @@ export const ContextManagementSettings = () => {
                     description={t('settings.models.context_management.compress_threshold_description')}
                   />
                 </div>
-                <div className="w-[220px] shrink-0">
-                  <InputGroup className="h-8 rounded-lg">
+                <div className={settingsControlClasses.compact}>
+                  <InputGroup className="h-8 rounded-lg bg-transparent dark:bg-input/30">
                     <InputGroupInputNumber
                       min={MIN_COMPRESS_THRESHOLD_PERCENT}
                       max={MAX_COMPRESS_THRESHOLD_PERCENT}
                       step={5}
                       aria-label={t('settings.models.context_management.compress_threshold')}
-                      className="px-2.5"
+                      className="px-2.5 text-right"
                       value={compressThreshold}
                       onBlur={(value) => void setCompressThreshold(clampThresholdPercent(value))}
                     />
@@ -181,11 +183,12 @@ export const ContextManagementSettings = () => {
                   </InputGroup>
                 </div>
               </SettingRow>
-              <SettingDivider />
+              <SettingDivider className={settingsFlatDividerClassName} />
               <SettingRow>
                 <SettingRowTitle>{t('settings.models.context_management.compress_model')}</SettingRowTitle>
-                <div className="flex w-[220px] min-w-0 items-center">
+                <div className={`flex min-w-0 items-center ${settingsControlClasses.model}`}>
                   <DefaultModelSelector
+                    className="h-8"
                     model={compressModel}
                     providers={providers}
                     filter={chatModelFilter}
@@ -199,6 +202,7 @@ export const ContextManagementSettings = () => {
           )}
         </>
       )}
+      <SettingDivider className={settingsFlatDividerClassName} />
     </SettingGroup>
   )
 }

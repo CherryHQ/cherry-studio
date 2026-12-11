@@ -1,15 +1,17 @@
-import { CircleXIcon, ExternalLink } from 'lucide-react'
+import { CircleXIcon, ArrowUpRight } from 'lucide-react'
 import type React from 'react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useState } from 'react'
-import type { FallbackProps } from 'react-error-boundary'
 import { useTranslation } from 'react-i18next'
 
+import type { FallbackProps } from '@cherrystudio/ui'
 import { Alert, Badge, Button, Switch, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
 import ContentPopup from '@renderer/components/popups/ContentPopup'
+import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
+import { SettingDivider, SettingRow } from '@renderer/components/SettingsPrimitives'
 import { useMcpRuntimeStatus } from '@renderer/hooks/useMcpRuntimeStatus'
 import { useMcpServerMutations } from '@renderer/hooks/useMcpServer'
 import { getMcpTypeLabelKey } from '@renderer/i18n/label'
@@ -22,7 +24,6 @@ import { cn } from '@renderer/utils/style'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
-import { isQVerisApiKeyMissing, QVerisApiKeyGuide } from './QVerisApiKeyGuide'
 import { useMcpServerTrust } from './useMcpServerTrust'
 
 const logger = loggerService.withContext('McpServerCard')
@@ -65,15 +66,6 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 
   const handleToggleActive = useCallback(
     async (active: boolean) => {
-      if (active && isQVerisApiKeyMissing(server)) {
-        void popup.error({
-          title: t('settings.mcp.startError'),
-          content: <QVerisApiKeyGuide />,
-          centered: true
-        })
-        return
-      }
-
       let serverForUpdate = server
       if (active) {
         const trustedServer = await ensureServerTrusted(server)
@@ -103,7 +95,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
         setLoading(false)
       }
     },
-    [server, ensureServerTrusted, fetchServerVersion, updateMcpServer, t]
+    [server, ensureServerTrusted, fetchServerVersion, updateMcpServer]
   )
 
   const handleDelete = useCallback(async () => {
@@ -216,64 +208,59 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
   )
 
   return (
-    <ErrorBoundary fallbackComponent={Fallback}>
-      <CardContainer onClick={handleRowClick} data-slot="mcp-server-row">
-        <ServerNameCell>
-          {runtimeStatus.state === 'error' && server.isActive ? (
-            <Tooltip content={runtimeStatus.lastError || t('settings.mcp.runtimeStatus.error', 'Error')}>
-              <ActiveDot $state="error" />
-            </Tooltip>
-          ) : (
-            <ActiveDot $state={server.isActive ? runtimeStatus.state : 'disabled'} />
-          )}
-          {server.logoUrl && <ServerLogo src={server.logoUrl} alt={`${server.name} logo`} />}
-          <ServerNameText title={server.name} className={server.isActive ? 'text-foreground' : 'text-muted-foreground'}>
-            {server.name}
-          </ServerNameText>
-        </ServerNameCell>
+    <>
+      <ErrorBoundary fallbackComponent={Fallback}>
+        <SettingRow onClick={handleRowClick} className="cursor-pointer flex-nowrap gap-3" data-slot="mcp-server-row">
+          <ServerNameCell>
+            {server.logoUrl && <ServerLogo src={server.logoUrl} alt={server.name} />}
+            <ServerNameText
+              title={server.name}
+              className={server.isActive ? 'text-foreground' : 'text-muted-foreground'}>
+              {server.name}
+            </ServerNameText>
+            {runtimeStatus.state === 'error' && server.isActive ? (
+              <Tooltip content={runtimeStatus.lastError || t('settings.mcp.runtimeStatus.error', 'Error')}>
+                <ActiveDot $state="error" />
+              </Tooltip>
+            ) : (
+              <ActiveDot $state={server.isActive ? runtimeStatus.state : 'disabled'} />
+            )}
+          </ServerNameCell>
 
-        <MutedCell>{version || '—'}</MutedCell>
+          <MutedCell>{version || '—'}</MutedCell>
 
-        <div className="flex w-24 shrink-0 justify-end">
-          <MetaBadge className={getTypeBadgeClass()}>{typeLabel}</MetaBadge>
-        </div>
+          <div className="flex w-24 shrink-0 justify-end">
+            <MetaBadge className={getTypeBadgeClass()}>{typeLabel}</MetaBadge>
+          </div>
 
-        <SourceCell>
-          {server.providerUrl && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 rounded-md text-muted-foreground shadow-none hover:text-foreground"
-              onClick={handleOpenUrl}>
-              <ExternalLink size={13} />
-            </Button>
-          )}
-        </SourceCell>
+          <SourceCell>
+            {server.providerUrl && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 rounded-md text-muted-foreground shadow-none hover:text-foreground"
+                onClick={handleOpenUrl}>
+                <ArrowUpRight size={13} />
+              </Button>
+            )}
+          </SourceCell>
 
-        <ToolbarWrapper onClick={handleToolbarClick}>
-          <Switch
-            checked={server.isActive}
-            key={server.id}
-            disabled={isLoading}
-            size="xs"
-            className="shadow-none data-[state=checked]:bg-success"
-            onCheckedChange={handleToggleActive}
-          />
-        </ToolbarWrapper>
-      </CardContainer>
-    </ErrorBoundary>
+          <ToolbarWrapper onClick={handleToolbarClick}>
+            <Switch
+              aria-label={server.name}
+              checked={server.isActive}
+              key={server.id}
+              disabled={isLoading}
+              size="xs"
+              onCheckedChange={handleToggleActive}
+            />
+          </ToolbarWrapper>
+        </SettingRow>
+      </ErrorBoundary>
+      <SettingDivider className={settingsFlatDividerClassName} />
+    </>
   )
 }
-
-const CardContainer = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div
-    className={cn(
-      'flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 border-b border-border-subtle px-0 py-1.5 text-sm transition-colors',
-      className
-    )}
-    {...props}
-  />
-)
 
 const ServerNameCell = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
   <div className={cn('flex min-w-0 flex-1 items-center gap-2.5', className)} {...props} />

@@ -8,7 +8,12 @@ import type { PaintingData } from '../types/paintingData'
 
 const { prefetchMock, ipcRequestMock } = vi.hoisted(() => ({ prefetchMock: vi.fn(), ipcRequestMock: vi.fn() }))
 vi.mock('@data/hooks/useDataApi', () => ({ prefetch: prefetchMock }))
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request: ipcRequestMock } }))
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: {
+    request: (route: string, ...args: unknown[]) =>
+      route === 'file.get_physical_path' ? Promise.resolve('/generated.png') : ipcRequestMock(route, ...args)
+  }
+}))
 
 const image = FileEntrySchema.parse({
   id: '00000000-0000-4000-8000-000000000001',
@@ -57,8 +62,7 @@ describe('paintingGenerate', () => {
     Object.assign(window, {
       api: {
         file: {
-          binaryImage: vi.fn().mockResolvedValue({ data: [1, 2, 3], mime: 'image/png' }),
-          getPhysicalPath: vi.fn().mockResolvedValue('/generated.png')
+          binaryImage: vi.fn().mockResolvedValue({ data: [1, 2, 3], mime: 'image/png' })
         }
       }
     })

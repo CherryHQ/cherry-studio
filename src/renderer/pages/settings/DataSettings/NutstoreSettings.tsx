@@ -1,19 +1,18 @@
 import dayjs from 'dayjs'
-import { Check, ExternalLink, FolderOpen, Loader2, RefreshCw } from 'lucide-react'
+import { Check, ArrowUpRight, FolderOpen, Loader2, RefreshCw } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { type FileStat } from 'webdav'
 
-import { Button, Input, RowFlex, Switch, WarnTooltip } from '@cherrystudio/ui'
+import { Button, Input, RowFlex, WarnTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
-import Selector from '@renderer/components/Selector'
 import {
   SettingDivider,
   SettingGroup,
-  SettingHelpText,
   SettingRow,
   SettingRowTitle,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { WebdavBackupManager } from '@renderer/components/WebdavBackupManager'
@@ -22,6 +21,7 @@ import { useBackupSyncState } from '@renderer/hooks/useBackupSyncState'
 import { useNutstoreSso } from '@renderer/hooks/useNutstoreSso'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useTimer } from '@renderer/hooks/useTimer'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import {
   backupToNutstore,
   checkConnection,
@@ -31,8 +31,16 @@ import {
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { cn } from '@renderer/utils/style'
 import { NUTSTORE_HOST } from '@shared/utils/nutstore'
 
+import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
+import {
+  dataSettingsFirstGroupClassName,
+  dataSettingsActionsClassName,
+  dataSettingsFieldActionsClassName,
+  dataSettingsInlineInputClassName
+} from './dataSettingsStyles'
 import NutstorePathPopup from './NutstorePathPopup'
 
 const SYNC_STATUS_COLOR = 'var(--muted-foreground)'
@@ -203,7 +211,8 @@ const NutstoreSettings: FC = () => {
     )
   }
 
-  const isLogin = nutstoreToken && nutstoreUsername
+  const isLogin = Boolean(nutstoreToken && nutstoreUsername)
+  const disabledTitleClassName = isLogin ? undefined : 'text-foreground-disabled'
 
   const showBackupManager = () => {
     setBackupManagerVisible(true)
@@ -214,169 +223,159 @@ const NutstoreSettings: FC = () => {
   }
 
   return (
-    <SettingGroup theme={theme}>
-      <SettingTitle>{t('settings.data.nutstore.title')}</SettingTitle>
-      <SettingDivider />
-      <SettingRow>
-        <SettingRowTitle>
-          {isLogin ? t('settings.data.nutstore.isLogin') : t('settings.data.nutstore.notLogin')}
-        </SettingRowTitle>
-        {isLogin ? (
-          <RowFlex className="items-center justify-between gap-1.25">
-            <Button
-              variant={nsConnected ? 'ghost' : 'outline'}
-              onClick={handleCheckConnection}
-              disabled={checkConnectionLoading}>
-              {checkConnectionLoading ? (
-                <Loader2 className="animate-spin" size={14} />
-              ) : nsConnected ? (
-                <Check size={14} />
-              ) : (
-                t('settings.data.nutstore.checkConnection.name')
-              )}
+    <>
+      <SettingsPageHeader className="mb-5" title={t('settings.data.nutstore.title')} />
+      <SettingGroup theme={theme} variant="plain" className={dataSettingsFirstGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.data.connection.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow>
+          <SettingRowTitle>
+            {isLogin ? t('settings.data.nutstore.isLogin') : t('settings.data.nutstore.notLogin')}
+          </SettingRowTitle>
+          {isLogin ? (
+            <RowFlex className={dataSettingsActionsClassName}>
+              <Button
+                className="relative h-8"
+                variant="outline"
+                aria-label={t('settings.data.nutstore.checkConnection.name')}
+                onClick={handleCheckConnection}
+                disabled={checkConnectionLoading}>
+                <span className={cn((checkConnectionLoading || nsConnected) && 'invisible')}>
+                  {t('settings.data.nutstore.checkConnection.name')}
+                </span>
+                {checkConnectionLoading ? (
+                  <Loader2 className="absolute animate-spin" size={14} />
+                ) : nsConnected ? (
+                  <Check className="absolute" size={14} />
+                ) : null}
+              </Button>
+              <Button className="h-8" variant="destructive" onClick={handleLayout}>
+                {t('settings.data.nutstore.logout.button')}
+              </Button>
+            </RowFlex>
+          ) : (
+            <Button className="ml-auto h-8" onClick={handleClickNutstoreSSO} variant="outline">
+              {t('settings.data.nutstore.login.button')}
+              <ArrowUpRight size={13} />
             </Button>
-            <Button variant="destructive" onClick={handleLayout}>
-              {t('settings.data.nutstore.logout.button')}
+          )}
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        {isLogin && (
+          <>
+            <SettingRow>
+              <SettingRowTitle>{t('settings.data.nutstore.username')}</SettingRowTitle>
+              <span className="ml-auto max-w-full break-all text-right text-foreground-tertiary">
+                {nutstoreUsername}
+              </span>
+            </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
+          </>
+        )}
+      </SettingGroup>
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.data.backup.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow>
+          <SettingRowTitle className={disabledTitleClassName}>{t('settings.data.nutstore.path.label')}</SettingRowTitle>
+          <RowFlex className={dataSettingsFieldActionsClassName}>
+            <Input
+              aria-label={t('settings.data.nutstore.path.label')}
+              placeholder={t('settings.data.nutstore.path.placeholder')}
+              className={dataSettingsInlineInputClassName}
+              value={nutstorePath}
+              disabled={!isLogin}
+              onChange={(e) => {
+                void setNutstorePath(e.target.value)
+              }}
+            />
+            <Button
+              className="size-8"
+              variant="outline"
+              aria-label={t('settings.data.nutstore.pathSelector.title')}
+              onClick={handleClickPathChange}
+              size="icon"
+              disabled={!isLogin}>
+              <FolderOpen size={14} />
             </Button>
           </RowFlex>
-        ) : (
-          <Button onClick={handleClickNutstoreSSO} variant="outline">
-            {t('settings.data.nutstore.login.button')}
-            <ExternalLink size={13} />
-          </Button>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow>
+          <SettingRowTitle className={disabledTitleClassName}>{t('settings.general.backup.title')}</SettingRowTitle>
+          <RowFlex className={dataSettingsActionsClassName}>
+            <Button className="h-8" onClick={showBackupModal} disabled={!isLogin || backuping} variant="outline">
+              {t('settings.general.backup.button')}
+            </Button>
+            <Button className="h-8" onClick={showBackupManager} disabled={!isLogin} variant="outline">
+              {t('settings.general.restore.button')}
+            </Button>
+          </RowFlex>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <BackupIntervalRow
+          backend="webdav"
+          value={nutstoreSyncInterval}
+          onChange={onSyncIntervalChange}
+          disabled={!isLogin}
+        />
+        {isLogin && nutstoreAutoSync && nutstoreSyncInterval > 0 && (
+          <>
+            <SettingDivider className={settingsFlatDividerClassName} />
+            <SettingRow>
+              <SettingRowTitle>{t('settings.data.webdav.syncStatus')}</SettingRowTitle>
+              {renderSyncStatus()}
+            </SettingRow>
+          </>
         )}
-      </SettingRow>
-      <SettingDivider />
-      {isLogin && (
-        <>
-          <SettingRow>
-            <SettingRowTitle>{t('settings.data.nutstore.username')}</SettingRowTitle>
-            <span className="text-foreground-tertiary">{nutstoreUsername}</span>
-          </SettingRow>
-
-          <SettingDivider />
-          <SettingRow>
-            <SettingRowTitle>{t('settings.data.nutstore.path.label')}</SettingRowTitle>
-            <RowFlex className="justify-between gap-1">
-              <Input
-                placeholder={t('settings.data.nutstore.path.placeholder')}
-                style={{ width: 250 }}
-                value={nutstorePath}
-                onChange={(e) => {
-                  void setNutstorePath(e.target.value)
-                }}
-              />
-              <Button variant="outline" onClick={handleClickPathChange} size="icon">
-                <FolderOpen size={14} />
-              </Button>
-            </RowFlex>
-          </SettingRow>
-          <SettingDivider />
-          <SettingRow>
-            <SettingRowTitle>{t('settings.general.backup.title')}</SettingRowTitle>
-            <RowFlex className="justify-between gap-1.25">
-              <Button onClick={showBackupModal} disabled={backuping} variant="outline">
-                {t('settings.data.nutstore.backup.button')}
-              </Button>
-              <Button onClick={showBackupManager} disabled={!nutstoreToken} variant="outline">
-                {t('settings.data.nutstore.restore.button')}
-              </Button>
-            </RowFlex>
-          </SettingRow>
-          <SettingDivider />
-          <SettingRow>
-            <SettingRowTitle>{t('settings.data.webdav.autoSync.label')}</SettingRowTitle>
-            <Selector
-              size={14}
-              value={nutstoreSyncInterval}
-              onChange={onSyncIntervalChange}
-              options={[
-                { label: t('settings.data.webdav.autoSync.off'), value: 0 },
-                { label: t('settings.data.webdav.minute_interval', { count: 1 }), value: 1 },
-                { label: t('settings.data.webdav.minute_interval', { count: 5 }), value: 5 },
-                { label: t('settings.data.webdav.minute_interval', { count: 15 }), value: 15 },
-                { label: t('settings.data.webdav.minute_interval', { count: 30 }), value: 30 },
-                { label: t('settings.data.webdav.hour_interval', { count: 1 }), value: 60 },
-                { label: t('settings.data.webdav.hour_interval', { count: 2 }), value: 120 },
-                { label: t('settings.data.webdav.hour_interval', { count: 6 }), value: 360 },
-                { label: t('settings.data.webdav.hour_interval', { count: 12 }), value: 720 },
-                { label: t('settings.data.webdav.hour_interval', { count: 24 }), value: 1440 }
-              ]}
-            />
-          </SettingRow>
-          {nutstoreAutoSync && nutstoreSyncInterval > 0 && (
-            <>
-              <SettingDivider />
-              <SettingRow>
-                <SettingRowTitle>{t('settings.data.webdav.syncStatus')}</SettingRowTitle>
-                {renderSyncStatus()}
-              </SettingRow>
-            </>
-          )}
-          <SettingDivider />
-          <SettingRow>
-            <SettingRowTitle>{t('settings.data.webdav.maxBackups')}</SettingRowTitle>
-            <Selector
-              size={14}
-              value={nutstoreMaxBackups}
-              onChange={onMaxBackupsChange}
-              disabled={!nutstoreToken}
-              options={[
-                { label: t('settings.data.local.maxBackups.unlimited'), value: 0 },
-                { label: '1', value: 1 },
-                { label: '3', value: 3 },
-                { label: '5', value: 5 },
-                { label: '10', value: 10 },
-                { label: '20', value: 20 },
-                { label: '50', value: 50 }
-              ]}
-            />
-          </SettingRow>
-          <SettingDivider />
-          <SettingRow>
-            <SettingRowTitle>{t('settings.data.backup.skip_file_data_title')}</SettingRowTitle>
-            <Switch
-              checked={nutstoreSkipBackupFile}
-              onCheckedChange={(value) => void setNutstoreSkipBackupFile(value)}
-            />
-          </SettingRow>
-          <SettingRow>
-            <SettingHelpText>{t('settings.data.backup.skip_file_data_help')}</SettingHelpText>
-          </SettingRow>
-        </>
-      )}
-      <>
-        <WebdavBackupModal
-          isModalVisible={isModalVisible}
-          handleBackup={handleBackup}
-          handleCancel={handleCancel}
-          backuping={backuping}
-          customFileName={customFileName}
-          setCustomFileName={setCustomFileName}
-          customLabels={{
-            modalTitle: t('settings.data.nutstore.backup.modal.title'),
-            filenamePlaceholder: t('settings.data.nutstore.backup.modal.filename.placeholder')
-          }}
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <BackupRetentionRow
+          backend="webdav"
+          value={nutstoreMaxBackups}
+          onChange={onMaxBackupsChange}
+          disabled={!isLogin}
         />
-
-        <WebdavBackupManager
-          visible={backupManagerVisible}
-          onClose={closeBackupManager}
-          webdavConfig={{
-            webdavHost: NUTSTORE_HOST,
-            webdavUser: nutstoreUsername,
-            webdavPass: nutstorePass,
-            webdavPath: nutstorePath
-          }}
-          restoreMethod={restoreFromNutstore}
-          customLabels={{
-            restoreConfirmTitle: t('settings.data.nutstore.restore.confirm.title'),
-            restoreConfirmContent: t('settings.data.nutstore.restore.confirm.content'),
-            invalidConfigMessage: t('message.error.invalid.nutstore')
-          }}
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <CompactBackupRow
+          checked={nutstoreSkipBackupFile}
+          onChange={(value) => void setNutstoreSkipBackupFile(value)}
+          disabled={!isLogin}
         />
-      </>
-    </SettingGroup>
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+      <WebdavBackupModal
+        isModalVisible={isModalVisible}
+        handleBackup={handleBackup}
+        handleCancel={handleCancel}
+        backuping={backuping}
+        customFileName={customFileName}
+        setCustomFileName={setCustomFileName}
+        customLabels={{
+          modalTitle: t('settings.data.nutstore.backup.modal.title'),
+          filenamePlaceholder: t('settings.data.nutstore.backup.modal.filename.placeholder')
+        }}
+      />
+      <WebdavBackupManager
+        visible={backupManagerVisible}
+        onClose={closeBackupManager}
+        webdavConfig={{
+          webdavHost: NUTSTORE_HOST,
+          webdavUser: nutstoreUsername,
+          webdavPass: nutstorePass,
+          webdavPath: nutstorePath
+        }}
+        restoreMethod={restoreFromNutstore}
+        customLabels={{
+          restoreConfirmTitle: t('settings.data.nutstore.restore.confirm.title'),
+          restoreConfirmContent: t('settings.data.nutstore.restore.confirm.content'),
+          invalidConfigMessage: t('message.error.invalid.nutstore')
+        }}
+      />
+    </>
   )
 }
 

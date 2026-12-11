@@ -8,36 +8,6 @@ import { cherryCloudAccountPlansSchema, cherryCloudModelFeatureSchema } from '@s
 const base64Url32BytesSchema = z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)
 const utcDateTimeSchema = z.iso.datetime()
 
-function isSecureOrLoopbackUrl(value: string): boolean {
-  const url = new URL(value)
-  if (url.username || url.password) return false
-  if (url.protocol === 'https:') return true
-  return (
-    url.protocol === 'http:' &&
-    (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]')
-  )
-}
-
-// A development backend configured through MAIN_VITE_CHERRY_CLOUD_API_ORIGIN may serve plain HTTP on a LAN
-// address; production builds never set it, so only the exact configured origin is exempt.
-function isConfiguredDevelopmentOrigin(value: string): boolean {
-  const configuredOrigin = import.meta.env.MAIN_VITE_CHERRY_CLOUD_API_ORIGIN?.trim()
-  if (!configuredOrigin) return false
-  const url = new URL(value)
-  return !url.username && !url.password && url.origin === new URL(configuredOrigin).origin
-}
-
-export const createDesktopAuthorizationResponseSchema = z.looseObject({
-  authorization_id: z.uuid(),
-  authorization_url: z
-    .url()
-    .refine(
-      (value) => isSecureOrLoopbackUrl(value) || isConfiguredDevelopmentOrigin(value),
-      'Authorization URL must use HTTPS, loopback HTTP, or the configured development origin'
-    ),
-  expires_at: utcDateTimeSchema
-})
-
 const tokenSetSchema = z.looseObject({
   token_type: z.literal('Bearer'),
   access_token: base64Url32BytesSchema,
@@ -57,7 +27,9 @@ const entitlementSchema = z.looseObject({
 
 const quotaPoolSchema = z.looseObject({
   model_ids: z.array(z.string().min(1)),
-  windows: z.array(z.looseObject({ remaining_units: z.number().int().nonnegative() })).min(1)
+  windows: z
+    .array(z.looseObject({ limit_units: z.number().int().nonnegative(), used_units: z.number().int().nonnegative() }))
+    .min(1)
 })
 
 export const accountSnapshotSchema = z.looseObject({
@@ -85,6 +57,11 @@ export const exchangeDesktopAuthorizationResponseSchema = z.looseObject({
 
 export const refreshProductSessionResponseSchema = z.looseObject({
   token_set: tokenSetSchema
+})
+
+export const amdDesktopEntryResponseSchema = z.looseObject({
+  entry_url: z.url(),
+  expires_in: z.number()
 })
 
 const cloudModelIdSchema = z
@@ -120,7 +97,15 @@ export const cloudModelListSchema = z.looseObject({
       context_window: z.number().int().positive(),
       max_output_tokens: z.number().int().positive(),
       capabilities: cloudModelCapabilitiesSchema,
-      available_features: z.array(cherryCloudModelFeatureSchema).min(1)
+      available_features: z.array(cherryCloudModelFeatureSchema).min(1),
+      /** `amd` marks AMD free models, served with the account's own AMD key instead of a plan entitlement. */
+      provider: z.string().nullish(),
+      activation_required: z.boolean().nullish(),
+      /** Same-origin API path that issues the browser activation link; never a page to open directly. */
+      activation_endpoint: z.string().nullish(),
+      /** Served by a server-side key outside any plan; `requires_login: false` also admits signed-out callers. */
+      standalone: z.boolean().nullish(),
+      requires_login: z.boolean().nullish()
     })
   )
 })

@@ -6,6 +6,78 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.8
+
+### Patch Changes
+
+- [#26677](https://github.com/CherryHQ/cherry-studio/pull/26677) [`daef90b`](https://github.com/CherryHQ/cherry-studio/commit/daef90b5000e72d8887946a024f4184cc5260b61) Thanks [@404-Page-Found](https://github.com/404-Page-Found)! - Use equivalent system font families when legacy Chinese DOCX fonts need a fallback.
+
+## 0.5.7
+
+### Patch Changes
+
+- [#26399](https://github.com/CherryHQ/cherry-studio/pull/26399) [`9a1031e`](https://github.com/CherryHQ/cherry-studio/commit/9a1031e55bb1006c4e56536cc472e3d699e3b43b) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Preserve Excel errors when spreadsheet formulas reference other cells, so functions such as IFERROR return the correct fallback.
+
+## 0.5.6
+
+### Patch Changes
+
+- [#26384](https://github.com/CherryHQ/cherry-studio/pull/26384) [`4536429`](https://github.com/CherryHQ/cherry-studio/commit/45364298ec1cbe31a93c7109eed4213f9933bb7a) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Fix stray punctuation and garbled hyperlink labels when previewing Word RTF documents.
+
+## 0.5.5
+
+### Patch Changes
+
+- [#26143](https://github.com/CherryHQ/cherry-studio/pull/26143) [`0a988f9`](https://github.com/CherryHQ/cherry-studio/commit/0a988f925ce19e0376645f8e20811b1317a2d5ad) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Display cached formula results of zero and false in XLSX previews.
+
+## 0.5.4
+
+### Patch Changes
+
+- [#26054](https://github.com/CherryHQ/cherry-studio/pull/26054) [`8fba99d`](https://github.com/CherryHQ/cherry-studio/commit/8fba99d980e52401ec67381cc4c30a011e98338c) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Fix elapsed hours, minutes, and seconds in spreadsheet previews for workbooks using either the 1900 or 1904 date system.
+
+## 0.5.3
+
+### Patch Changes
+
+- [#25735](https://github.com/CherryHQ/cherry-studio/pull/25735) [`02a4f18`](https://github.com/CherryHQ/cherry-studio/commit/02a4f18878249a77f58cc48c44342957750100a0) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Resolve worksheet names case-insensitively in XLSX formulas and preserve formula text when a referenced formula cannot be evaluated.
+
+## 0.5.2
+
+### Patch Changes
+
+- [#25166](https://github.com/CherryHQ/cherry-studio/pull/25166) [`2335254`](https://github.com/CherryHQ/cherry-studio/commit/2335254bf59c5f34a611511238640b2351b90d43) Thanks [@404-Page-Found](https://github.com/404-Page-Found)! - Bump fast-xml-parser to 5.12.1 for security fixes (Dependabot alerts 689, 687, 677, 678, 679).
+
+## 0.5.1
+
+### Patch Changes
+
+- [#24857](https://github.com/CherryHQ/cherry-studio/pull/24857) [`ccafcca`](https://github.com/CherryHQ/cherry-studio/commit/ccafcca3ac5e69cf1d217137f3fc5718f71adc1d) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Korean translations for document preview controls and messages.
+
+## 0.5.0
+
+### Minor Changes
+
+- [#24796](https://github.com/CherryHQ/cherry-studio/pull/24796) [`067925b`](https://github.com/CherryHQ/cherry-studio/commit/067925b72a369ab590da79afc73aa2a2dbd6cbbd) Thanks [@404-Page-Found](https://github.com/404-Page-Found)! - Add a PPTD slide preview plugin that renders text, shapes, lines, images, icons, tables and charts, with thumbnails, a source/preview toggle and refresh.
+
+## 0.4.0
+
+### Minor Changes
+
+- [#24494](https://github.com/CherryHQ/cherry-studio/pull/24494) [`2130f5e`](https://github.com/CherryHQ/cherry-studio/commit/2130f5ebe23c7d668d49e549200fd147d4f7d580) Thanks [@markiceman](https://github.com/markiceman)! - Add Czech (cs-CZ) translations.
+
+## 0.3.0
+
+### Minor Changes
+
+- [#24255](https://github.com/CherryHQ/cherry-studio/pull/24255) [`90552d6`](https://github.com/CherryHQ/cherry-studio/commit/90552d6e3429725b9df57b5357c7ba18ee0fc2cf) Thanks [@walec51](https://github.com/walec51)! - Add Polish (pl-PL) translations.
+
+## 0.2.7
+
+### Patch Changes
+
+- [#24234](https://github.com/CherryHQ/cherry-studio/pull/24234) [`2e65759`](https://github.com/CherryHQ/cherry-studio/commit/2e6575901a59e6edb5748a2df18713f48635f658) Thanks [@DeJeune](https://github.com/DeJeune)! - Standardize public libraries on MIT and include package-local license files.
+
 ## 0.2.6
 
 ### Patch Changes

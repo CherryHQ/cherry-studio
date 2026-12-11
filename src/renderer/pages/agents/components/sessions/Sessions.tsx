@@ -1,4 +1,4 @@
-import { Folder, FolderOpen, Plus } from 'lucide-react'
+import { Folder, FolderOpen, Monitor, Plus } from 'lucide-react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -23,11 +23,18 @@ import {
   type ResourceListSection,
   SessionListOptionsMenu
 } from '@renderer/components/chat/resourceList/base'
+import {
+  buildCustomGroupMenuItems,
+  CustomGroupHeaderMoreMenu,
+  type CustomGroupMenuTarget
+} from '@renderer/components/chat/resourceList/CustomGroupHeaderMenu'
 import { ResourceRefreshErrorBanner } from '@renderer/components/chat/resourceList/ResourceRefreshErrorBanner'
 import { SessionHoverPreviewGroup } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import { SessionResourceList } from '@renderer/components/chat/resourceList/SessionResourceList'
+import { CreateGroupDialog } from '@renderer/components/CreateGroupDialog'
 import EditNameDialog from '@renderer/components/EditNameDialog'
 import NewConversationIcon from '@renderer/components/icons/NewConversationIcon'
+import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import {
   ResourceEditDialogHost,
   type ResourceEditDialogTarget
@@ -42,6 +49,7 @@ import type { AgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
 import { useConversationNavigation } from '@renderer/hooks/useConversationNavigation'
 import { useCurrentDayStart } from '@renderer/hooks/useCurrentDayStart'
+import { useGroupMutations, useGroupReorder, useGroups } from '@renderer/hooks/useGroups'
 import { useImageCaptureTargets } from '@renderer/hooks/useImageCaptureTargets'
 import { useOptimisticResourceName } from '@renderer/hooks/useOptimisticResourceName'
 import { usePins } from '@renderer/hooks/usePins'
@@ -58,8 +66,13 @@ import {
 } from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
 import { getAgentModelFallbackSnapshot } from '@renderer/utils/agent'
-import { buildAgentFileWorkspaceKey, buildAgentSessionTopicId } from '@renderer/utils/agentSession'
-import { withSoleGroupLabelHidden } from '@renderer/utils/chat/resourceListBase'
+import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
+import { getConversationListSortLocale } from '@renderer/utils/chat/conversationListSort'
+import {
+  buildResourceListGroupDropAnchor,
+  moveResourceListStringGroupAfterDrop,
+  withSoleGroupLabelHidden
+} from '@renderer/utils/chat/resourceListBase'
 import {
   type AgentSessionDisplayMode,
   buildSessionAgentGroupDropAnchor,
@@ -68,13 +81,16 @@ import {
   canDropSessionItemInDisplayGroup,
   deriveSessionListView,
   getAgentIdFromSessionGroupId,
+  getCustomGroupIdFromSessionGroupId,
   getSessionAgentGroupId,
   getWorkdirPathFromSessionGroupId,
   getWorkspaceSessionGroupId,
+  isSessionCustomGroupId,
   moveSessionAgentGroupAfterDrop,
   moveSessionWorkdirGroupAfterDrop,
   normalizeSessionDropPayload,
   SESSION_AGENT_SECTION_ID,
+  SESSION_CUSTOM_SECTION_ID,
   SESSION_NO_PROJECT_GROUP_ID,
   SESSION_NO_PROJECT_SECTION_ID,
   SESSION_NO_WORKDIR_GROUP_ID,
@@ -82,7 +98,8 @@ import {
   SESSION_UNKNOWN_AGENT_GROUP_ID,
   SESSION_WORKDIR_SECTION_ID,
   type SessionListItem,
-  type SessionListViewOptions
+  type SessionListViewOptions,
+  type SessionOptimisticMove
 } from '@renderer/utils/chat/sessionListHelpers'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { applyOptimisticOrder, findLatestActive, pickNeighbourAfterRemoval } from '@renderer/utils/resourceEntity'
@@ -91,6 +108,8 @@ import {
   getSidebarShortcutResourceIds,
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
+import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { classifyTurn } from '@shared/ai/transport'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
@@ -104,11 +123,13 @@ import {
 } from '@shared/ipc/errors/ai'
 
 import { rejectPendingAgentSessionImageActions } from '../../messages/agentSessionImageActionBus'
+import type { CreateAgentSessionDefaults } from '../../types'
 import { useOptionalAgentFileNavigation } from '../AgentRightPane'
 import { type AgentGroupActionContext, executeAgentGroupAction, resolveAgentGroupActions } from './agentGroupActions'
 import { buildCreateSessionSeedIndex } from './createSessionSeed'
 import { AgentGroupMoreMenu, WorkdirGroupMoreMenu } from './groupMoreMenus'
 import { SessionListBody } from './SessionListBody'
+import { EMPTY_SESSION_LIST_ITEM_RECONCILIATION, reconcileSessionListItems } from './sessionListItemSharing'
 import { useSessionCreation } from './useSessionCreation'
 import { useSessionExpansion } from './useSessionExpansion'
 import { useSessionGroupStructure } from './useSessionGroupStructure'
@@ -120,9 +141,8 @@ import {
   resolveWorkdirGroupActions,
   type WorkdirGroupActionContext
 } from './workdirGroupActions'
+
 const AgentSessionImageCaptureHost = lazy(() => import('../../messages/AgentSessionImageCaptureHost'))
-import type { CreateAgentSessionDefaults } from '../../types'
-import { EMPTY_SESSION_LIST_ITEM_RECONCILIATION, reconcileSessionListItems } from './sessionListItemSharing'
 
 type SessionsBaseProps = {
   agentSessionsSource: AgentSessionsSource
@@ -153,10 +173,14 @@ type ControlledSessionsProps = SessionsBaseProps & {
 
 type SessionsProps = ControlledSessionsProps
 
+const EMPTY_CUSTOM_GROUP_TARGETS: readonly { id: string; name: string }[] = []
+
 const logger = loggerService.withContext('AgentSessions')
 
 function isAgentSessionBusy(sessionId: string): boolean {
-  const entry = cacheService.getShared(`topic.stream.statuses.${buildAgentSessionTopicId(sessionId)}` as const)
+  const topicId =
+    cacheService.getShared(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)) ?? buildAgentSessionTopicId(sessionId)
+  const entry = cacheService.getShared(`topic.stream.statuses.${topicId}` as const)
   const flags = classifyTurn(entry?.status)
   return flags.isStreamLive || flags.isAwaitingApproval || (entry?.awaitingApprovalAnchors?.length ?? 0) > 0
 }
@@ -201,6 +225,8 @@ const Sessions = ({
   const groupNow = useCurrentDayStart()
 
   const [sessionDisplayMode, setSessionDisplayMode] = usePreference('agent.session.display_mode')
+  const sortLocale = getConversationListSortLocale()
+  const [sessionSort] = usePreference('agent.session.sort')
   const [storedPanePosition, setStoredPanePosition] = usePreference('agent.session.position')
   // Agent session icon style is stored under its own key so it no longer mutates the assistant's.
   const [assistantIconType, setAssistantIconType] = usePreference('agent.icon_type')
@@ -223,16 +249,34 @@ const Sessions = ({
     isLoadingMore,
     isValidating,
     reload,
+    moveSession,
     reorderSession,
     restoreSession,
     togglePin
   } = agentSessionsSource
   const { agents, error: agentsError, isLoading: isAgentsLoading, refetch: refetchAgents } = useAgents()
+  const {
+    groups: sessionGroups,
+    isLoading: isSessionGroupsLoading,
+    error: sessionGroupsError,
+    refetch: refetchSessionGroups
+  } = useGroups('session', { enabled: dataEnabled })
+  const {
+    createGroup: createSessionGroup,
+    updateGroup: updateSessionGroup,
+    deleteGroup: deleteSessionGroup,
+    isCreating: isCreatingSessionGroup
+  } = useGroupMutations('session', { refreshOnDelete: ['/agent-sessions'] })
+  const { reorderGroup: reorderSessionGroup } = useGroupReorder()
   const listRef = useRef<HTMLDivElement>(null)
-  const [optimisticMove, setOptimisticMove] = useState<ResourceListItemReorderPayload | null>(null)
+  const [optimisticMove, setOptimisticMove] = useState<SessionOptimisticMove | null>(null)
   const [optimisticAgentOrderIds, setOptimisticAgentOrderIds] = useState<string[] | null>(null)
   const [optimisticWorkspaceOrderIds, setOptimisticWorkspaceOrderIds] = useState<string[] | null>(null)
+  const [optimisticSessionGroupOrderIds, setOptimisticSessionGroupOrderIds] = useState<string[] | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
+  const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false)
+  const [pendingGroupSessionId, setPendingGroupSessionId] = useState<string | null>(null)
+  const [renamingSessionGroup, setRenamingSessionGroup] = useState<CustomGroupMenuTarget | null>(null)
   const { queueTarget: queueImageCaptureTarget, targets: imageCaptureTargets } =
     useImageCaptureTargets<AgentSessionEntity>({
       cancelMessage: 'Agent session image export was cancelled',
@@ -255,12 +299,39 @@ const Sessions = ({
     : sessionDisplayMode === 'workdir' || sessionDisplayMode === 'agent'
       ? sessionDisplayMode
       : 'time'
+  const sessionGroupOrderSignature = useMemo(
+    () => sessionGroups.map((group) => `${group.id}:${group.orderKey}`).join('|'),
+    [sessionGroups]
+  )
+
+  useEffect(() => {
+    setOptimisticSessionGroupOrderIds(null)
+  }, [sessionGroupOrderSignature])
+
+  const orderedSessionGroups = useMemo(
+    () =>
+      optimisticSessionGroupOrderIds
+        ? applyOptimisticOrder(sessionGroups, optimisticSessionGroupOrderIds)
+        : sessionGroups,
+    [optimisticSessionGroupOrderIds, sessionGroups]
+  )
+  const sessionGroupById = useMemo(
+    () => new Map(orderedSessionGroups.map((group) => [group.id, group] as const)),
+    [orderedSessionGroups]
+  )
+  const customGroupTargets = useMemo(
+    () =>
+      orderedSessionGroups.length === 0
+        ? EMPTY_CUSTOM_GROUP_TARGETS
+        : orderedSessionGroups.map((group) => ({ id: group.id, name: group.name })),
+    [orderedSessionGroups]
+  )
+
   const defaultGroupVisibleCount =
     !isRightPanel && displayMode === 'time'
       ? LEFT_PANEL_TIME_SESSION_GROUP_VISIBLE_COUNT
       : DEFAULT_SESSION_GROUP_VISIBLE_COUNT
-  const isDraggableMode = displayMode !== 'time'
-  const dragReady = isDraggableMode && isFullyLoaded && !isLoadingAll && !isLoadingMore && !isValidating && !isLoading
+  const baseDragReady = isFullyLoaded && !isLoadingAll && !isLoadingMore && !isValidating && !isLoading
   const {
     isLoading: isAgentPinsLoading,
     isRefreshing: isAgentPinsRefreshing,
@@ -409,10 +480,23 @@ const Sessions = ({
   const workspaceRows = workspaces ?? EMPTY_WORKSPACE_ROWS
   const isWorkdirMetadataLoading = displayMode === 'workdir' && isWorkspacesLoading
   const isWorkdirMetadataRefreshing = displayMode === 'workdir' && isWorkspacesRefreshing
+  const hasPinnedSessions = useMemo(() => sessionItems.some((session) => session.pinned === true), [sessionItems])
+  const isDraggableMode =
+    displayMode !== 'time' || sessionSort.by === 'orderKey' || orderedSessionGroups.length > 0 || hasPinnedSessions
+  const dragReady = isDraggableMode && baseDragReady
+  const modeDragReady =
+    displayMode === 'workdir'
+      ? dragReady && !isWorkdirMetadataLoading && !isWorkdirMetadataRefreshing
+      : displayMode === 'agent'
+        ? dragReady && !isAgentsLoading
+        : dragReady
   const workdirDragReady =
     displayMode === 'workdir' && dragReady && !isWorkdirMetadataLoading && !isWorkdirMetadataRefreshing
   const agentDragReady = displayMode === 'agent' && dragReady && !isAgentsLoading
-  const itemDragReady = displayMode === 'workdir' ? workdirDragReady : agentDragReady
+  const customGroupDragReady = baseDragReady && !isSessionGroupsLoading && orderedSessionGroups.length > 0
+  const regularItemDragReady = sessionSort.by === 'orderKey' && modeDragReady
+  const itemDragReady =
+    modeDragReady && (sessionSort.by === 'orderKey' || orderedSessionGroups.length > 0 || hasPinnedSessions)
   const workspaceRowsForDisplay = useMemo(
     () =>
       optimisticWorkspaceOrderIds ? applyOptimisticOrder(workspaceRows, optimisticWorkspaceOrderIds) : workspaceRows,
@@ -431,6 +515,7 @@ const Sessions = ({
     () => ({
       agentById,
       agentRankById,
+      customGroups: orderedSessionGroups,
       labels: {
         pinned: t('selector.common.pinned_title'),
         time: {
@@ -448,10 +533,24 @@ const Sessions = ({
       },
       mode: displayMode,
       now: groupNow,
+      sort: sessionSort,
+      sortLocale,
       visibleAgentId: isRightPanel ? (agentIdFilter ?? null) : undefined,
       workspaces: workspaceRowsForDisplay
     }),
-    [agentById, agentIdFilter, agentRankById, displayMode, groupNow, isRightPanel, t, workspaceRowsForDisplay]
+    [
+      agentById,
+      agentIdFilter,
+      agentRankById,
+      displayMode,
+      groupNow,
+      isRightPanel,
+      orderedSessionGroups,
+      sessionSort,
+      sortLocale,
+      t,
+      workspaceRowsForDisplay
+    ]
   )
 
   const {
@@ -466,7 +565,10 @@ const Sessions = ({
   const sessionOrderSignature = useMemo(
     () =>
       sessionItems
-        .map((session) => `${session.id}:${session.agentId ?? ''}:${session.orderKey}:${session.pinned ? '1' : '0'}`)
+        .map(
+          (session) =>
+            `${session.id}:${session.agentId ?? ''}:${session.groupId ?? ''}:${session.orderKey}:${session.pinned ? '1' : '0'}`
+        )
         .join('|'),
     [sessionItems]
   )
@@ -486,12 +588,12 @@ const Sessions = ({
   // Time mode only: "Earlier" above a list with nothing newer restates the list itself.
   const sessionGroupByForDisplay = useMemo(
     () =>
-      displayMode === 'time'
+      displayMode === 'time' && orderedSessionGroups.length === 0
         ? withSoleGroupLabelHidden(sessionGroupBy, filteredGroupedSessions, {
             ignoreGroupIds: [SESSION_PINNED_GROUP_ID]
           })
         : sessionGroupBy,
-    [displayMode, filteredGroupedSessions, sessionGroupBy]
+    [displayMode, filteredGroupedSessions, orderedSessionGroups.length, sessionGroupBy]
   )
   const createSessionSeedIndex = useMemo(
     () => buildCreateSessionSeedIndex(filteredGroupedSessions, (session) => sessionGroupBy(session)?.id),
@@ -507,12 +609,20 @@ const Sessions = ({
     [agentIdFilter, createSessionSeedIndex.latest, isRightPanel]
   )
 
+  const visibleHasPinnedSessions = useMemo(
+    () => filteredGroupedSessions.some((session) => session.pinned === true),
+    [filteredGroupedSessions]
+  )
+
   const { sessionGroupSeeds, sessionSectionBy } = useSessionGroupStructure({
     pinnedGroupIds,
     sessionGroupBy,
     agentsForDisplay,
+    customGroups: orderedSessionGroups,
     displayMode,
     filteredGroupedSessions,
+    hasPinnedSessions: visibleHasPinnedSessions,
+    isRightPanel,
     workdirDisplay,
     workspaceRowsForDisplay
   })
@@ -535,12 +645,22 @@ const Sessions = ({
       )
       const deletedSession = allSessions.find((session) => session.id === id)
 
+      const deletedAgentId = deletedSession?.agentId
       const deletedGroupId = deletedSession ? groupBy(deletedSession)?.id : undefined
-      const sameGroupSessions = deletedGroupId
-        ? listedSessions.filter((session) => groupBy(session)?.id === deletedGroupId)
-        : listedSessions
-      const sameGroupNext = pickNeighbourAfterRemoval(sameGroupSessions, id)
-      const replacement = sameGroupNext ?? findLatestActive(allSessions.filter((candidate) => candidate.id !== id))
+      const sameScopeSessions = listedSessions.filter(
+        (session) =>
+          (!deletedGroupId || groupBy(session)?.id === deletedGroupId) &&
+          (!deletedAgentId || session.agentId === deletedAgentId)
+      )
+      const sameGroupNext = pickNeighbourAfterRemoval(sameScopeSessions, id)
+      const replacement =
+        sameGroupNext ??
+        (deletedAgentId
+          ? findLatestActive(
+              allSessions.filter((candidate) => candidate.id !== id && candidate.agentId === deletedAgentId)
+            )
+          : undefined) ??
+        findLatestActive(allSessions.filter((candidate) => candidate.id !== id))
       const wasActive = activeSessionIdRef.current === id
       const activeSession = allSessions.find((session) => session.id === activeSessionIdRef.current)
       const preservesFileWorkspace = Boolean(
@@ -696,6 +816,76 @@ const Sessions = ({
     queueImageCaptureTarget,
     updateSession
   })
+
+  const handleOpenCreateGroupDialog = useCallback((session?: AgentSessionEntity) => {
+    setPendingGroupSessionId(session?.id ?? null)
+    setCreateGroupDialogOpen(true)
+  }, [])
+
+  const handleCreateSessionGroup = useCallback(
+    async (name: string) => {
+      const created = await createSessionGroup(name)
+      const targetSessionId = pendingGroupSessionId
+      setPendingGroupSessionId(null)
+      if (targetSessionId) {
+        const updated = await updateSession({ id: targetSessionId, groupId: created.id }, { showSuccessToast: false })
+        if (!updated) {
+          toast.warning(t('chat.list.custom_groups.error.assign_failed_after_create', { name: created.name }))
+          return created
+        }
+      }
+      toast.success(t('common.saved'))
+      return created
+    },
+    [createSessionGroup, pendingGroupSessionId, t, updateSession]
+  )
+
+  const handleRenameSessionGroup = useCallback(
+    async (name: string) => {
+      const target = renamingSessionGroup
+      const trimmedName = name.trim()
+      if (!target || !trimmedName || trimmedName === target.name) return
+
+      try {
+        await updateSessionGroup(target.id, { name: trimmedName })
+        toast.success(t('common.saved'))
+      } catch (err) {
+        logger.error('Failed to rename session custom group', { err, groupId: target.id })
+        toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.rename_failed')))
+      }
+    },
+    [renamingSessionGroup, t, updateSessionGroup]
+  )
+
+  const handleDeleteSessionGroup = useCallback(
+    async (group: CustomGroupMenuTarget) => {
+      await ConfirmActionPopup.show({
+        title: t('chat.list.custom_groups.delete_confirm_title'),
+        content: t('chat.list.custom_groups.delete_confirm_description', { name: group.name }),
+        okText: t('common.delete'),
+        cancelText: t('common.cancel'),
+        danger: true,
+        action: async () => {
+          try {
+            await deleteSessionGroup(group.id)
+            toast.success(t('common.deleted'))
+          } catch (err) {
+            logger.error('Failed to delete session custom group', { err, groupId: group.id })
+            toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.delete_failed')))
+          }
+        }
+      })
+    },
+    [deleteSessionGroup, t]
+  )
+
+  const handleMoveSessionToCustomGroup = useCallback(
+    async (session: AgentSessionEntity, groupId: string | null) => {
+      if ((session.groupId ?? null) === groupId) return
+      await updateSession({ id: session.id, groupId }, { showSuccessToast: true })
+    },
+    [updateSession]
+  )
 
   const { creatingSession, requestCreateSessionFromSeed } = useSessionCreation({
     activeSessionIdRef,
@@ -1028,7 +1218,15 @@ const Sessions = ({
   // Pinned rows now drag: a pinned task's position is the one thing a user could
   // not choose before. They stay inside the pinned set — crossing the pinned
   // boundary would silently pin or unpin, which only the star button should do.
-  const canDragSessionItem = useCallback(() => itemDragReady, [itemDragReady])
+  const canDragSessionItem = useCallback(
+    ({ group, item }: { group: ResourceListGroup; item: SessionListItem }) =>
+      item.pinned
+        ? modeDragReady
+        : isSessionCustomGroupId(group.id) || orderedSessionGroups.length > 0
+          ? modeDragReady
+          : regularItemDragReady,
+    [modeDragReady, orderedSessionGroups.length, regularItemDragReady]
+  )
 
   const canDropSessionItem = useCallback(
     ({
@@ -1041,17 +1239,41 @@ const Sessions = ({
       overItem?: SessionListItem
       sourceGroupId: string
       targetGroupId: string
-    }) =>
-      itemDragReady &&
-      // A drop onto a group header has no `overItem`; the same-group check below
-      // is what keeps that drop inside the item's own group.
-      (overItem ? activeItem.pinned === overItem.pinned : true) &&
-      canDropSessionItemInDisplayGroup({ mode: displayMode, sourceGroupId, targetGroupId }),
-    [displayMode, itemDragReady]
+    }) => {
+      if (activeItem.pinned || overItem?.pinned || targetGroupId === SESSION_PINNED_GROUP_ID) {
+        return (
+          modeDragReady &&
+          activeItem.pinned === true &&
+          (overItem ? overItem.pinned === true : true) &&
+          sourceGroupId === SESSION_PINNED_GROUP_ID &&
+          targetGroupId === SESSION_PINNED_GROUP_ID
+        )
+      }
+
+      const targetCustomGroupId = getCustomGroupIdFromSessionGroupId(targetGroupId)
+      if (targetCustomGroupId) {
+        return modeDragReady && sessionGroupById.has(targetCustomGroupId)
+      }
+
+      if (isSessionCustomGroupId(sourceGroupId)) {
+        return modeDragReady && sessionGroupBy({ ...activeItem, groupId: null })?.id === targetGroupId
+      }
+
+      return (
+        regularItemDragReady &&
+        canDropSessionItemInDisplayGroup({ mode: displayMode, manualOrder: true, sourceGroupId, targetGroupId })
+      )
+    },
+    [displayMode, modeDragReady, regularItemDragReady, sessionGroupBy, sessionGroupById]
   )
 
   const canDragSessionGroup = useCallback(
     (group: ResourceListGroup) => {
+      const customGroupId = getCustomGroupIdFromSessionGroupId(group.id)
+      if (customGroupId) {
+        return customGroupDragReady && sessionGroupById.has(customGroupId)
+      }
+
       if (displayMode === 'agent') {
         const agentId = getAgentIdFromSessionGroupId(group.id)
         return agentDragReady && !!agentId && agentById.has(agentId)
@@ -1059,11 +1281,24 @@ const Sessions = ({
 
       return workdirDragReady && workdirDisplay.workspaceIdByGroupId.has(group.id)
     },
-    [agentById, agentDragReady, displayMode, workdirDragReady, workdirDisplay]
+    [agentById, agentDragReady, customGroupDragReady, displayMode, sessionGroupById, workdirDragReady, workdirDisplay]
   )
 
   const canDropSessionGroup = useCallback(
     ({ activeGroupId, overGroupId }: { activeGroupId: string; overGroupId: string }) => {
+      const activeCustomGroupId = getCustomGroupIdFromSessionGroupId(activeGroupId)
+      const overCustomGroupId = getCustomGroupIdFromSessionGroupId(overGroupId)
+      if (activeCustomGroupId || overCustomGroupId) {
+        return (
+          customGroupDragReady &&
+          !!activeCustomGroupId &&
+          !!overCustomGroupId &&
+          activeCustomGroupId !== overCustomGroupId &&
+          sessionGroupById.has(activeCustomGroupId) &&
+          sessionGroupById.has(overCustomGroupId)
+        )
+      }
+
       if (pinnedGroupIds.has(activeGroupId) !== pinnedGroupIds.has(overGroupId)) return false
       if (displayMode === 'agent') {
         const activeAgentId = getAgentIdFromSessionGroupId(activeGroupId)
@@ -1084,7 +1319,16 @@ const Sessions = ({
 
       return workdirDragReady && !!activeWorkspaceId && !!overWorkspaceId && activeWorkspaceId !== overWorkspaceId
     },
-    [agentById, agentDragReady, displayMode, pinnedGroupIds, workdirDragReady, workdirDisplay]
+    [
+      agentById,
+      agentDragReady,
+      customGroupDragReady,
+      displayMode,
+      pinnedGroupIds,
+      sessionGroupById,
+      workdirDragReady,
+      workdirDisplay
+    ]
   )
 
   // Pinned order is stored on the pin row, and `applyScopedMoves` resolves both
@@ -1117,6 +1361,40 @@ const Sessions = ({
   const handleSessionReorder = useCallback(
     async (payload: ResourceListReorderPayload) => {
       if (payload.type === 'group') {
+        const activeCustomGroupId = getCustomGroupIdFromSessionGroupId(payload.activeGroupId)
+        const overCustomGroupId = getCustomGroupIdFromSessionGroupId(payload.overGroupId)
+        if (activeCustomGroupId || overCustomGroupId) {
+          if (
+            !customGroupDragReady ||
+            !activeCustomGroupId ||
+            !overCustomGroupId ||
+            activeCustomGroupId === overCustomGroupId ||
+            !sessionGroupById.has(activeCustomGroupId) ||
+            !sessionGroupById.has(overCustomGroupId)
+          ) {
+            return
+          }
+
+          const currentIds = orderedSessionGroups.map((group) => group.id)
+          const nextIds = moveResourceListStringGroupAfterDrop(
+            currentIds,
+            activeCustomGroupId,
+            overCustomGroupId,
+            payload
+          )
+          setOptimisticSessionGroupOrderIds(nextIds)
+
+          try {
+            await reorderSessionGroup(activeCustomGroupId, buildResourceListGroupDropAnchor(payload, overCustomGroupId))
+          } catch (err) {
+            setOptimisticSessionGroupOrderIds(null)
+            logger.error('Failed to reorder session custom group', { activeCustomGroupId, err, overCustomGroupId })
+            toast.error(formatErrorMessageWithPrefix(err, t('agent.session.reorder.error.failed')))
+          }
+
+          return
+        }
+
         if (displayMode === 'agent') {
           if (!agentDragReady) return
 
@@ -1204,30 +1482,70 @@ const Sessions = ({
         return
       }
 
-      if (!itemDragReady) return
-      if (
-        !canDropSessionItemInDisplayGroup({
-          mode: displayMode,
-          sourceGroupId: payload.sourceGroupId,
-          targetGroupId: payload.targetGroupId
-        })
-      ) {
-        return
-      }
+      if (!modeDragReady) return
 
       const session = sessionItems.find((candidate) => candidate.id === payload.activeId)
       if (!session) return
 
-      const normalizedPayload = normalizeSessionDropPayload(payload)
-      setOptimisticMove(normalizedPayload)
+      const sourceIsPinned = payload.sourceGroupId === SESSION_PINNED_GROUP_ID
+      const targetIsPinned = payload.targetGroupId === SESSION_PINNED_GROUP_ID
+      if (sourceIsPinned || targetIsPinned) {
+        if (!sourceIsPinned || !targetIsPinned || !session.pinned) return
+        const overSession =
+          payload.overType === 'item' ? sessionItems.find((candidate) => candidate.id === payload.overId) : undefined
+        if (overSession && !overSession.pinned) return
 
-      if (session.pinned) {
+        const normalizedPayload = normalizeSessionDropPayload(payload)
+        setOptimisticMove(normalizedPayload)
         await reorderPinnedSession(normalizedPayload)
         return
       }
 
+      if (session.pinned) return
+
+      const sourceCustomGroupId = getCustomGroupIdFromSessionGroupId(payload.sourceGroupId)
+      const targetCustomGroupId = getCustomGroupIdFromSessionGroupId(payload.targetGroupId)
+      if (!sourceCustomGroupId && !targetCustomGroupId) {
+        if (
+          !regularItemDragReady ||
+          !canDropSessionItemInDisplayGroup({
+            mode: displayMode,
+            manualOrder: true,
+            sourceGroupId: payload.sourceGroupId,
+            targetGroupId: payload.targetGroupId
+          })
+        ) {
+          return
+        }
+      }
+      if (targetCustomGroupId && !sessionGroupById.has(targetCustomGroupId)) return
+      if (
+        sourceCustomGroupId &&
+        !targetCustomGroupId &&
+        sessionGroupBy({ ...session, groupId: null })?.id !== payload.targetGroupId
+      ) {
+        return
+      }
+
+      const nextCustomGroupId: string | null | undefined = targetCustomGroupId
+        ? targetCustomGroupId
+        : sourceCustomGroupId
+          ? null
+          : undefined
+      const currentGroupId = session.groupId ?? null
+      const groupChanged = nextCustomGroupId !== undefined && nextCustomGroupId !== currentGroupId
+
+      const normalizedPayload = normalizeSessionDropPayload(payload)
+      setOptimisticMove(
+        nextCustomGroupId !== undefined
+          ? { payload: normalizedPayload, targetCustomGroupId: nextCustomGroupId }
+          : normalizedPayload
+      )
+
       const anchor = buildSessionDropAnchor(normalizedPayload)
-      const reordered = await reorderSession(payload.activeId, anchor)
+      const reordered = groupChanged
+        ? await moveSession(payload.activeId, { groupId: nextCustomGroupId, anchor })
+        : await reorderSession(payload.activeId, anchor)
       if (!reordered) {
         setOptimisticMove(null)
       }
@@ -1236,14 +1554,21 @@ const Sessions = ({
       agentById,
       agentDragReady,
       agentsForDisplay,
+      customGroupDragReady,
       displayMode,
-      itemDragReady,
+      modeDragReady,
+      moveSession,
+      orderedSessionGroups,
       refetchAgents,
       refetchWorkspaces,
+      regularItemDragReady,
       reorderAgent,
       reorderPinnedSession,
       reorderSession,
+      reorderSessionGroup,
       reorderWorkspace,
+      sessionGroupBy,
+      sessionGroupById,
       sessionItems,
       t,
       workdirDisplay,
@@ -1257,11 +1582,8 @@ const Sessions = ({
   }, [headerCreateSessionSeed, requestCreateSessionFromSeed])
 
   const handleRetry = useCallback(async () => {
-    await reload()
-    if (displayMode === 'workdir') {
-      await refetchWorkspaces()
-    }
-  }, [displayMode, refetchWorkspaces, reload])
+    await Promise.all([reload(), refetchSessionGroups(), ...(displayMode === 'workdir' ? [refetchWorkspaces()] : [])])
+  }, [displayMode, refetchSessionGroups, refetchWorkspaces, reload])
 
   const openAgentEditor = useCallback((agentId: string) => {
     setEditDialogTarget({ kind: 'agent', id: agentId })
@@ -1286,14 +1608,33 @@ const Sessions = ({
     [setActiveSessionId]
   )
   const getGroupHeaderClickBehavior = useCallback(
-    (group: ResourceListGroup) =>
-      displayMode === 'agent' && group.id !== SESSION_PINNED_GROUP_ID ? 'select-first-then-toggle' : 'toggle',
+    (group: ResourceListGroup) => {
+      if (isSessionCustomGroupId(group.id)) return 'toggle'
+      return displayMode === 'agent' && group.id !== SESSION_PINNED_GROUP_ID ? 'select-first-then-toggle' : 'toggle'
+    },
     [displayMode]
   )
   const [defaultModelId] = usePreference('chat.default_model_id')
   const getGroupHeaderAction = useCallback(
     (group: ResourceListGroup) => {
       if (group.id === SESSION_PINNED_GROUP_ID) return null
+
+      const customGroupId = getCustomGroupIdFromSessionGroupId(group.id)
+      if (customGroupId) {
+        const customGroup = sessionGroupById.get(customGroupId)
+        if (!customGroup) return null
+        return (
+          <Tooltip title={t('common.more')} delay={500}>
+            <CustomGroupHeaderMoreMenu
+              group={{ id: customGroup.id, name: customGroup.name }}
+              onDelete={handleDeleteSessionGroup}
+              onRename={setRenamingSessionGroup}
+              t={t}
+            />
+          </Tooltip>
+        )
+      }
+
       if (displayMode === 'time') return null
 
       const agentGroupId = displayMode === 'agent' ? getAgentIdFromSessionGroupId(group.id) : undefined
@@ -1326,6 +1667,7 @@ const Sessions = ({
             <Tooltip title={t('common.more')} delay={500}>
               <AgentGroupMoreMenu
                 agentId={agentGroupId}
+                isLocalAgent={!!agentById.get(agentGroupId)?.localRuntime}
                 assistantIconType={assistantIconType}
                 deleteAgentDisabled={deletingAgentId !== null}
                 deleteSessionsOnly={isProtectedBuiltinAgentRole(
@@ -1395,6 +1737,7 @@ const Sessions = ({
       createSessionSeedIndex,
       handleArchiveSessions,
       handleDeleteAgent,
+      handleDeleteSessionGroup,
       handlePermanentDeleteAgent,
       isAgentGroupPermanentDeleteEligible,
       handleToggleAgentPin,
@@ -1412,6 +1755,7 @@ const Sessions = ({
       onShowMissingAgentSelection,
       permanentDeleteShortcut,
       requestCreateSessionFromSeed,
+      sessionGroupById,
       setAssistantIconType,
       sidebarAgentFavoriteIdSet,
       t,
@@ -1445,9 +1789,26 @@ const Sessions = ({
     [agentById, createSessionSeedIndex, creatingSession, requestCreateSessionFromSeed, t]
   )
 
+  const getGroupHeaderLabelSuffix = useCallback(
+    (group: ResourceListGroup) => {
+      if (displayMode !== 'agent') return null
+      const agentId = getAgentIdFromSessionGroupId(group.id)
+      if (!agentId || agentById.get(agentId)?.type !== 'local') return null
+      return (
+        <Monitor
+          size={12}
+          className="shrink-0 text-foreground-tertiary"
+          role="img"
+          aria-label={t('local_agents.badge')}
+        />
+      )
+    },
+    [agentById, displayMode, t]
+  )
+
   const getGroupHeaderIcon = useCallback(
     (group: ResourceListGroup, context: { collapsed: boolean }) => {
-      if (group.id === SESSION_PINNED_GROUP_ID) return undefined
+      if (group.id === SESSION_PINNED_GROUP_ID || isSessionCustomGroupId(group.id)) return undefined
 
       if (displayMode === 'workdir') {
         if (group.id === SESSION_NO_WORKDIR_GROUP_ID || group.id === SESSION_NO_PROJECT_GROUP_ID) return null
@@ -1468,13 +1829,14 @@ const Sessions = ({
   // Which headers name a task's owner (an agent, a folder) and which merely gather rows. Declared by
   // id rather than inferred from "does this header happen to have buttons": a group that is still
   // loading, or one that legitimately has no actions, is not thereby a bucket.
-  // Pinned, time, missing-owner and no-workspace groups all use the recessed bucket voice while
-  // staying on the shared row rhythm.
+  // Pinned, custom, time, missing-owner and no-workspace groups all use the recessed bucket voice
+  // while staying on the shared row rhythm.
   const getGroupHeaderKind = useCallback((group: ResourceListGroup): ResourceListGroupHeaderKind => {
     return group.id === SESSION_UNKNOWN_AGENT_GROUP_ID ||
       group.id === SESSION_PINNED_GROUP_ID ||
       group.id === SESSION_NO_PROJECT_GROUP_ID ||
       group.id === SESSION_NO_WORKDIR_GROUP_ID ||
+      isSessionCustomGroupId(group.id) ||
       group.id.startsWith('session:time:')
       ? 'bucket'
       : 'entity'
@@ -1482,7 +1844,7 @@ const Sessions = ({
 
   const isGroupHeaderIconVisible = useCallback(
     (group: ResourceListGroup) => {
-      if (group.id === SESSION_PINNED_GROUP_ID) return false
+      if (group.id === SESSION_PINNED_GROUP_ID || isSessionCustomGroupId(group.id)) return false
 
       if (displayMode === 'workdir') {
         return group.id !== SESSION_NO_WORKDIR_GROUP_ID && group.id !== SESSION_NO_PROJECT_GROUP_ID
@@ -1503,9 +1865,36 @@ const Sessions = ({
     [displayMode, t]
   )
 
+  const hasGroupHeaderContextMenu = useCallback(
+    (group: ResourceListGroup) => {
+      if (group.id === SESSION_PINNED_GROUP_ID) return false
+      const customGroupId = getCustomGroupIdFromSessionGroupId(group.id)
+      if (customGroupId) return sessionGroupById.has(customGroupId)
+      if (displayMode === 'agent') {
+        const agentId = getAgentIdFromSessionGroupId(group.id)
+        return Boolean(agentId && agentById.has(agentId))
+      }
+      if (displayMode !== 'workdir') return false
+      const workdirPath = workdirDisplay.pathByGroupId.get(group.id) ?? getWorkdirPathFromSessionGroupId(group.id)
+      return Boolean(workdirPath)
+    },
+    [agentById, displayMode, sessionGroupById, workdirDisplay]
+  )
+
   const getGroupHeaderContextMenu = useCallback(
     (group: ResourceListGroup) => {
       if (group.id === SESSION_PINNED_GROUP_ID) return null
+      const customGroupId = getCustomGroupIdFromSessionGroupId(group.id)
+      if (customGroupId) {
+        const customGroup = sessionGroupById.get(customGroupId)
+        if (!customGroup) return null
+        return buildCustomGroupMenuItems({
+          group: { id: customGroup.id, name: customGroup.name },
+          onDelete: handleDeleteSessionGroup,
+          onRename: setRenamingSessionGroup,
+          t
+        })
+      }
 
       if (displayMode === 'agent') {
         const agentId = getAgentIdFromSessionGroupId(group.id)
@@ -1513,6 +1902,7 @@ const Sessions = ({
 
         const actionContext: AgentGroupActionContext = {
           agentId,
+          isLocalAgent: !!agentById.get(agentId)?.localRuntime,
           assistantIconType,
           deleteAgentDisabled: deletingAgentId !== null,
           deleteSessionsOnly: isProtectedBuiltinAgentRole(agentById.get(agentId)?.configuration?.builtin_role),
@@ -1572,6 +1962,7 @@ const Sessions = ({
       displayMode,
       handleArchiveSessions,
       handleDeleteAgent,
+      handleDeleteSessionGroup,
       handlePermanentDeleteAgent,
       isAgentGroupPermanentDeleteEligible,
       permanentDeleteShortcut,
@@ -1586,6 +1977,7 @@ const Sessions = ({
       isAgentPinActionDisabled,
       isUpdatingWorkspace,
       openAgentEditor,
+      sessionGroupById,
       setAssistantIconType,
       sidebarAgentFavoriteIdSet,
       t,
@@ -1597,7 +1989,10 @@ const Sessions = ({
     error ?? (displayMode === 'agent' ? agentsError : displayMode === 'workdir' ? workspacesError : undefined)
   const historyLoading = isLoadingAll || !isFullyLoaded
   const metadataLoading =
-    isSessionPinsLoading || isWorkdirMetadataLoading || (displayMode === 'agent' && isAgentsLoading)
+    isSessionPinsLoading ||
+    isSessionGroupsLoading ||
+    isWorkdirMetadataLoading ||
+    (displayMode === 'agent' && isAgentsLoading)
   const listLoading = historyLoading || metadataLoading
   const listValidating = isValidating || isWorkdirMetadataRefreshing
   const visibleGroupedSessions = useMemo(
@@ -1608,7 +2003,7 @@ const Sessions = ({
     ? 'error'
     : listLoading && visibleGroupedSessions.length === 0
       ? 'loading'
-      : visibleGroupedSessions.length === 0
+      : visibleGroupedSessions.length === 0 && (isRightPanel || orderedSessionGroups.length === 0)
         ? 'empty'
         : 'idle'
   const hasActiveCenterSurface = manageAgentsActive || historyRecordsActive
@@ -1635,17 +2030,20 @@ const Sessions = ({
       groupLoadStep={Number.POSITIVE_INFINITY}
       getSectionHeaderAction={getSectionHeaderAction}
       getGroupHeaderAction={getGroupHeaderAction}
+      hasGroupHeaderContextMenu={hasGroupHeaderContextMenu}
       getGroupHeaderContextMenu={getGroupHeaderContextMenu}
+      getGroupHeaderLabelSuffix={getGroupHeaderLabelSuffix}
       getGroupHeaderIcon={getGroupHeaderIcon}
       isGroupHeaderIconVisible={isGroupHeaderIconVisible}
       getGroupHeaderTooltip={getGroupHeaderTooltip}
       getGroupHeaderKind={getGroupHeaderKind}
       groupHeaderClickBehavior={getGroupHeaderClickBehavior}
       dragCapabilities={{
-        groups: displayMode === 'agent' ? agentDragReady : workdirDragReady,
+        groups: (displayMode === 'agent' ? agentDragReady : workdirDragReady) || customGroupDragReady,
         items: itemDragReady,
         itemSameGroup: itemDragReady,
-        itemCrossGroup: false
+        itemOwnGroupHeaderNoop: itemDragReady && orderedSessionGroups.length > 0,
+        itemCrossGroup: itemDragReady && orderedSessionGroups.length > 0
       }}
       canDragGroup={canDragSessionGroup}
       canDropGroup={canDropSessionGroup}
@@ -1692,13 +2090,20 @@ const Sessions = ({
                   manageAgentsActive={manageAgentsActive}
                   mode={displayMode}
                   onChange={(nextMode) => void setSessionDisplayMode(nextMode)}
+                  onCreateGroup={() => handleOpenCreateGroupDialog()}
                   onManageAgents={onManageAgents}
                   onOpenHistoryRecords={onOpenHistoryRecords}
                   sectionIds={
                     displayMode === 'agent'
-                      ? [SESSION_AGENT_SECTION_ID]
+                      ? [
+                          ...(orderedSessionGroups.length > 0 ? [SESSION_CUSTOM_SECTION_ID] : []),
+                          SESSION_AGENT_SECTION_ID
+                        ]
                       : displayMode === 'workdir'
-                        ? [SESSION_WORKDIR_SECTION_ID]
+                        ? [
+                            ...(orderedSessionGroups.length > 0 ? [SESSION_CUSTOM_SECTION_ID] : []),
+                            SESSION_WORKDIR_SECTION_ID
+                          ]
                         : undefined
                   }
                 />
@@ -1707,16 +2112,21 @@ const Sessions = ({
           </>
         )}
       </ResourceList.Header>
-      {refreshError && <ResourceRefreshErrorBanner onRetry={handleRetry} retrying={listValidating} />}
+      {(refreshError || sessionGroupsError) && (
+        <ResourceRefreshErrorBanner onRetry={handleRetry} retrying={listValidating || isSessionGroupsLoading} />
+      )}
       <SessionHoverPreviewGroup enabled={dataEnabled}>
         <SessionListBody
           activeSessionId={activeSessionId}
           channelTypeMap={channelTypeMap}
+          customGroupTargets={customGroupTargets}
           displayMode={displayMode}
           error={listError}
-          isDraggable={isDraggableMode && !isRightPanel}
+          isDraggable={isDraggableMode}
           isValidating={listValidating}
           listRef={listRef}
+          onCreateCustomGroup={handleOpenCreateGroupDialog}
+          onMoveToCustomGroup={handleMoveSessionToCustomGroup}
           onDeleteSession={handleDeleteSession}
           onDeletePermanently={openPermanentDelete}
           permanentDeleteShortcut={permanentDeleteShortcut}
@@ -1753,6 +2163,24 @@ const Sessions = ({
         onSubmit={handleRenameWorkdirGroup}
         onOpenChange={(open) => {
           if (!open) setRenamingWorkspaceGroup(null)
+        }}
+      />
+      <CreateGroupDialog
+        open={createGroupDialogOpen}
+        isSubmitting={isCreatingSessionGroup}
+        onCreate={handleCreateSessionGroup}
+        onOpenChange={(open) => {
+          setCreateGroupDialogOpen(open)
+          if (!open) setPendingGroupSessionId(null)
+        }}
+      />
+      <EditNameDialog
+        open={!!renamingSessionGroup}
+        title={t('chat.list.custom_groups.rename_title')}
+        initialName={renamingSessionGroup?.name ?? ''}
+        onSubmit={handleRenameSessionGroup}
+        onOpenChange={(open) => {
+          if (!open) setRenamingSessionGroup(null)
         }}
       />
       <ResourceEditDialogHost

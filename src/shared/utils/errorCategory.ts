@@ -1,3 +1,5 @@
+import { isContextOverflowMessage } from '@cherrystudio/ai-core/contextOverflow'
+
 // Single source of error-text recognition. Main classifies subprocess stderr, the renderer
 // classifies provider responses; both must agree on precedence (region before 403, quota
 // before 429, feature timeouts before generic network).
@@ -11,6 +13,7 @@ export const ERROR_CATEGORIES = [
   'quota',
   'rate_limit',
   'context_length',
+  'prefill_memory',
   'payload',
   'network',
   'proxy',
@@ -21,6 +24,7 @@ export const ERROR_CATEGORIES = [
   'knowledge',
   'ocr',
   'mcp',
+  'dsh',
   'parse',
   'unknown'
 ] as const
@@ -35,11 +39,16 @@ export function isErrorCategory(value: unknown): value is ErrorCategory {
 
 /**
  * Recover an HTTP status from free text. Only for sources without a structured status
- * (CLI stderr); callers holding a real status field must pass that instead.
+ * (CLI stderr, stored job errors); callers holding a real status field must pass that instead.
+ * The number must sit in HTTP syntax (`HTTP 429`, `API Error: 403`, `Request rejected (429)`,
+ * `API error (401)`, or a leading `403:`), so durations are ignored.
  */
 export function extractHttpStatus(text: string): number | undefined {
-  const match = /\b([45]\d\d)\b/.exec(text)
-  return match ? Number(match[1]) : undefined
+  const match =
+    /(?:\bHTTP(?:\/\d+(?:\.\d+)?)?\s+|\bAPI Error:\s*)([45]\d{2})\b|\b(?:Request rejected|API error) \(([45]\d{2})\)|^\s*([45]\d{2}):/i.exec(
+      text
+    )
+  return match ? Number(match[1] ?? match[2] ?? match[3]) : undefined
 }
 
 // Groq's entitlement response links to billing; the host confines this exception
@@ -59,9 +68,35 @@ function isQuotaExhaustionMessage(message: string): boolean {
     message.includes('insufficient balance') ||
     message.includes('insufficient_credit') ||
     message.includes('insufficient credit') ||
+    message.includes('credit balance is running low') ||
     message.includes('billing_hard_limit_reached') ||
+    message.includes('requires more credits') ||
+    message.includes('fewer max_tokens') ||
+    message.includes('fewer max tokens') ||
+    message.includes('can only afford') ||
     message.includes('余额不足')
   )
+}
+
+/**
+ * OpenRouter pre-authorises `input + max_tokens` at the output price and
+ * rejects with 402 when the remaining credit covers fewer output tokens than
+ * requested, e.g. "This request requires more credits, or fewer max_tokens.
+ * You requested up to 65536 tokens, but can only afford 64571."
+ * Returns the requested/affordable pair so callers can retry with the
+ * affordable budget and surface both numbers instead of a generic
+ * "quota exhausted" message (#25536).
+ */
+export function parseInsufficientCreditMaxTokens(text: string): { requested: number; affordable: number } | undefined {
+  const msg = text.toLowerCase()
+  if (!msg.includes('requires more credits') && !msg.includes('can only afford')) return undefined
+  const match = /you requested up to\s+(\d+)[\s\S]{0,120}?can only afford\s+(\d+)/i.exec(text)
+  if (!match) return undefined
+  const requested = Number(match[1])
+  const affordable = Number(match[2])
+  if (!Number.isSafeInteger(requested) || !Number.isSafeInteger(affordable) || requested <= 0 || affordable < 0)
+    return undefined
+  return { requested, affordable }
 }
 
 export function isQuotaErrorMessage(message: string): boolean {
@@ -72,7 +107,13 @@ export function isQuotaErrorMessage(message: string): boolean {
 export function isMcpErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
 
-  return (
+  // Tool-schema normalization errors mention MCP tool ids (mcp__server__tool) but are
+  // request-validation failures, not connection failures (#26754).
+  if (msg.includes('cannot be removed safely') || msg.includes('has an invalid maxlength')) {
+    return false
+  }
+
+  if (
     msg.includes('mcp server') ||
     msg.includes('mcp connection') ||
     msg.includes('mcp error') ||
@@ -80,8 +121,39 @@ export function isMcpErrorMessage(message: string): boolean {
     msg.includes('mcp transport') ||
     msg.includes('mcp client') ||
     msg.startsWith('mcp:') ||
-    msg.startsWith('[mcp]') ||
-    msg.includes('mcp_')
+    msg.startsWith('[mcp]')
+  ) {
+    return true
+  }
+
+  // Bare tool ids appear in unrelated errors; require failure semantics.
+  if (!msg.includes('mcp_')) return false
+  return (
+    msg.includes('fail') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('connection') ||
+    msg.includes('transport') ||
+    msg.includes('unavailable') ||
+    msg.includes('disconnected') ||
+    msg.includes('refused') ||
+    msg.includes('reset') ||
+    msg.includes('closed') ||
+    msg.includes('not connected') ||
+    msg.includes('error')
+  )
+}
+
+export function isDshErrorMessage(message: string): boolean {
+  const msg = message.toLowerCase()
+  // The harness service has its own startup failure family; these are runtime-local, never network.
+  // Config-class failures (not installed, model disabled, user-cancelled) are deliberately NOT
+  // matched: retry/restart guidance would mislead there.
+  return (
+    msg.includes('deepseek harness startup timed out') ||
+    msg.includes('deepseek harness web ui is unavailable') ||
+    msg.includes('deepseek harness exited before it was ready') ||
+    msg.includes('deepseek harness failed during startup')
   )
 }
 
@@ -131,6 +203,16 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   }
 
   const msg = (text ?? '').toLowerCase()
+
+  // The SDK includes the tool input after this prefix, where arbitrary text can resemble other errors
+  // (e.g. a truncated AskUserQuestion payload containing "connection reset"). Match the diagnostic
+  // anywhere: diagnostics may wrap it with a localized stream banner ("响应传输中断… (Invalid input…)")
+  // or an AI SDK RetryError prefix ("Failed after N attempts. Last error: Invalid input…").
+  // Keeping this before transport branches distinguishes truncated tool output from a network
+  // interruption (#25401).
+  if (status === undefined && /invalid input for tool [^\r\n]+?: json parsing failed:/u.test(msg)) {
+    return 'parse'
+  }
 
   // Geo-block responses often use HTTP 403, so region signals must win over auth.
   if (
@@ -184,11 +266,12 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'auth'
   }
 
-  // Model not found (404)
+  // Model or local provider not found (404 / local DataApiError without HTTP status)
   if (
     status === 404 ||
     msg.includes('model_not_found') ||
-    /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg)
+    /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg) ||
+    (status === undefined && /\bprovider with id '.+?' not found\b/s.test(msg))
   ) {
     return 'model'
   }
@@ -214,20 +297,28 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'rate_limit'
   }
 
-  // Context length exceeded
+  // oMLX can reject prefill within the model's context window when the memory budget is exhausted.
   if (
-    msg.includes('context_length_exceeded') ||
-    msg.includes('too many tokens') ||
-    msg.includes('maximum context length') ||
-    msg.includes('context window') ||
-    msg.includes('prompt is too long') ||
-    msg.includes('input is too long')
+    (status === undefined || status === 400) &&
+    (msg.includes('omlx prefill memory guard rejected this prompt:') ||
+      /(?:^|\n|"(?:code|omlx_code)"\s*:\s*")prefill_memory_exceeded(?=\n|$|")/.test(msg))
   ) {
+    return 'prefill_memory'
+  }
+
+  // Context length exceeded
+  if (isContextOverflowMessage(msg)) {
     return 'context_length'
   }
 
   // Payload too large (413)
-  if (status === 413 || msg.includes('payload too large') || msg.includes('request entity too large')) {
+  if (
+    status === 413 ||
+    /(?<!\bresponse\s+(?:body\s+)?)\bpayload (?:is )?too large/.test(msg) ||
+    msg.includes('request entity too large') ||
+    /request decoded media exceeds vllm_max_media_request_decode_bytes[.=]/.test(msg) ||
+    msg.includes('failed to buffer the request body: length limit exceeded')
+  ) {
     return 'payload'
   }
 
@@ -236,7 +327,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('content_filter') ||
     msg.includes('content_policy') ||
     msg.includes('content_policy_violation') ||
-    msg.includes('safety') ||
+    /safety(?![_ ]?settings?\b)/.test(msg) ||
+    // Bare `safety_settings` / `safety settings` usually names a rejected request field;
+    // match only the standalone response-block declaration (with optional request id).
+    /\bresponse was blocked due to safety[_ ]settings\.?(?:$|"\s*[,}]| \(request id:)/m.test(msg) ||
     msg.includes('prohibited_content') ||
     msg.includes('responsible_ai') ||
     msg.includes('output_blocked') ||
@@ -244,6 +338,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('"safety"') ||
     msg.includes('recitation') ||
     msg.includes('blocked by safety') ||
+    /\bcontent exists risk\b/.test(msg) ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(msg)
   ) {
     return 'content'
@@ -252,6 +347,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   // Feature-specific timeouts must win over generic network classification.
   if (isMcpErrorMessage(msg)) {
     return 'mcp'
+  }
+
+  if (isDshErrorMessage(msg)) {
+    return 'dsh'
   }
 
   if (msg.includes('ocr') || msg.includes('recognition failed') || msg.includes('engine not initialized')) {
@@ -300,6 +399,12 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   // anchors the diagnostics scanner already recognizes (see network.ts).
   if (
     msg.includes('econnrefused') ||
+    msg.includes('econnreset') ||
+    msg.includes('und_err_socket') ||
+    msg.includes('err_incomplete_chunked_encoding') ||
+    msg.includes('err_connection_closed') ||
+    msg.includes('err_connection_reset') ||
+    msg.includes('err_empty_response') ||
     msg.includes('etimedout') ||
     msg.includes('timeout') ||
     msg.includes('timed out') ||
@@ -386,7 +491,8 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||
-    msg.includes('invalid json') ||
+    // Upstream "Invalid JSON payload received" (e.g. Google field rejections) is a request error, not a response parse failure.
+    (msg.includes('invalid json') && !msg.includes('invalid json payload received')) ||
     msg.includes('malformed json') ||
     msg.includes('invalid input: expected object, received undefined') ||
     msg.includes('type validation failed:') ||
@@ -397,5 +503,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'parse'
   }
 
-  return status === 400 ? 'bad_request' : 'unknown'
+  // A provider's validation type marks a rejected request when no structured status survived
+  // (`Unexpected role "tool"` — #24238), so it must not fall through to the stream-interruption label.
+  return status === 400 || (status === undefined && msg.includes('invalid_request_error')) ? 'bad_request' : 'unknown'
 }

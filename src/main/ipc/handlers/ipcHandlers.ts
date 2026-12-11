@@ -14,7 +14,9 @@ import { cherryCloudHandlers } from './cherryCloud'
 import { cherryinHandlers } from './cherryin'
 import { citationHandlers } from './citation'
 import { codeCliHandlers } from './codeCli'
+import { commandHandlers } from './command'
 import { computerUseHandlers } from './computerUse'
+import { conversationImportHandlers } from './conversationImport'
 import { deepSeekHarnessHandlers } from './deepSeekHarness'
 import { diagnosticsHandlers } from './diagnostics'
 import { doctorHandlers } from './doctor'
@@ -22,6 +24,7 @@ import { doctorAgentHandlers } from './doctorAgent'
 import { exportHandlers } from './export'
 import { externalAppHandlers } from './externalApp'
 import { fileHandlers } from './file'
+import { fileObservationHandlers } from './fileObservation'
 import { fileProcessingHandlers } from './fileProcessing'
 import { hermesDashboardHandlers } from './hermesDashboard'
 import { knowledgeHandlers } from './knowledge'
@@ -46,6 +49,7 @@ import { skillHandlers } from './skill'
 import { systemHandlers } from './system'
 import { tabHandlers } from './tab'
 import { toolResultHandlers } from './toolResult'
+import { traceHandlers } from './trace'
 import { translateHandlers } from './translate'
 import { trashHandlers } from './trash'
 import { voiceHandlers } from './voice'
@@ -76,6 +80,8 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...cherryCloudHandlers,
   ...citationHandlers,
   ...codeCliHandlers,
+  ...commandHandlers,
+  ...conversationImportHandlers,
   ...computerUseHandlers,
   ...deepSeekHarnessHandlers,
   ...diagnosticsHandlers,
@@ -84,6 +90,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...exportHandlers,
   ...externalAppHandlers,
   ...fileHandlers,
+  ...fileObservationHandlers,
   ...fileProcessingHandlers,
   ...hermesDashboardHandlers,
   ...knowledgeHandlers,
@@ -110,6 +117,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...tabHandlers,
   ...translateHandlers,
   ...toolResultHandlers,
+  ...traceHandlers,
   ...trashHandlers,
   ...webSearchHandlers,
   ...webviewHandlers,

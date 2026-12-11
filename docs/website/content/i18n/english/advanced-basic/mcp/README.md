@@ -23,7 +23,7 @@ If you only need a fixed workflow, use a Skill; if you only need to search a Che
 
 Path: **Settings → MCP → MCP Servers → Add**.
 
-The **Add** menu provides Quick Create, Import from JSON, Import DXT Package, Import MCPB Bundle and **Export as JSON**. Export saves every eligible server to `mcp-servers.json`, regardless of the current search or filter; built-in and in-memory servers are excluded. Duplicate eligible server names or the name `__proto__` block the entire export. To import on the destination, open **Import from JSON**, paste the file contents and confirm; names already present on the destination still cause import conflicts.
+The **Add** menu provides Quick Create, Import from JSON, Import DXT Package, Import MCPB Bundle and **Export as JSON**. Export saves every eligible server to `mcp-servers.json`, regardless of the current search or filter; built-in and in-memory servers are excluded. Server names may repeat: servers that share a name are exported under keys such as `name-2`, and the file keeps their original names; the name `__proto__` blocks the entire export. To import on the destination, open **Import from JSON**, paste the file contents and confirm; a server whose name already exists on the destination is added as another server.
 
 Export preserves stored credentials in environment variables, headers, URLs, commands and arguments unchanged, without automatic masking. Review the file and remove sensitive information before sharing. Package and local-path servers still require their files, binaries and usable paths on the destination; JSON does not bundle those dependencies.
 
@@ -61,7 +61,7 @@ Open **Work** → the Agent's menu → **Edit** → **MCP**, and enable the serv
 
 <figure><img src="../../../../assets/633967fe8c9224f7d27945a8.webp" alt="The Builtin Servers list in MCP settings, with an Install button for each server"><figcaption><p>① The built-in list shows whether an account, API key or folder configuration is needed; after installing, you still need to finish the configuration and verify the connection.</p></figcaption></figure>
 
-QVeris is under **Built-in Servers** and lets Agents discover, inspect and call external capabilities. After installing it, you need to configure `QVERIS_API_KEY`; don't put the key in Agent prompts, Skills or public screenshots.
+QVeris is under **Built-in Servers** and lets Agents discover, inspect and call external capabilities. It signs in through browser OAuth by default, with optional `QVERIS_API_KEY` as a fallback; don't put the key in Agent prompts, Skills or public screenshots.
 
 ### Use MCP Prompts and Resources in the Input Area
 
@@ -90,9 +90,9 @@ An admin provides a read-only MCP connection. The user verifies the server works
 
 <details>
 
-<summary>What's the difference between MCP and the API Gateway?</summary>
+<summary>What's the difference between MCP and the Unified Gateway?</summary>
 
-MCP brings external tools into Cherry Studio; the API Gateway offers Cherry Studio's model capabilities to other programs through a compatible API. The data flows in opposite directions.
+MCP brings external tools into Cherry Studio; the Unified Gateway offers Cherry Studio's model capabilities to other programs through a compatible API. The data flows in opposite directions.
 </details>
 
 <details>

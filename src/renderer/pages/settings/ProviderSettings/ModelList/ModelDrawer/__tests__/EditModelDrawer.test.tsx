@@ -180,6 +180,63 @@ describe('EditModelDrawer', () => {
     useProviderMock.mockReturnValue({ provider: { id: 'openai', name: 'OpenAI' } })
   })
 
+  it('writes custom parameters only to the model being edited', async () => {
+    const user = userEvent.setup()
+    const initial: Model = {
+      ...modelWithFullPricing,
+      customParameters: [{ name: 'temperature', type: 'number', value: 0.5 }]
+    }
+    const { rerender } = render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={initial} />)
+    const input = screen.getByRole('spinbutton', { name: 'library.config.basic.custom_params_value: temperature' })
+    await user.clear(input)
+    await user.type(input, '-')
+    await user.tab()
+    expect(input).toHaveValue('0.5')
+    await user.click(screen.getByRole('button', { name: 'common.delete' }))
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() =>
+      expect(updateModelMock).toHaveBeenLastCalledWith('openai', 'claude-4-sonnet', { customParameters: [] })
+    )
+
+    const next: Model = {
+      ...initial,
+      id: 'openai::model-b',
+      customParameters: [{ name: 'seed', type: 'number', value: 42 }]
+    }
+    rerender(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={next} />)
+    expect(screen.getByRole('spinbutton', { name: 'library.config.basic.custom_params_value: seed' })).toHaveValue('42')
+  })
+
+  it('saves a default reasoning tier through the existing autosave path', async () => {
+    const user = userEvent.setup()
+    const model: Model = {
+      ...modelWithFullPricing,
+      reasoning: { selectableEfforts: ['none', 'auto', 'low', 'medium', 'high'], defaultEffort: 'medium' }
+    }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await user.click(screen.getByRole('button', { name: 'currency-high' }))
+    await waitFor(() =>
+      expect(updateModelMock.mock.lastCall?.[2]).toMatchObject({ reasoning: { defaultEffort: 'high' } })
+    )
+    expect(screen.queryByRole('button', { name: 'currency-none' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'currency-auto' })).not.toBeInTheDocument()
+  })
+
+  it.each([undefined, { selectableEfforts: [] }, { selectableEfforts: ['none', 'auto'] }])(
+    'hides reasoning when no real tier is exposed (%j)',
+    (reasoning) => {
+      render(
+        <EditModelDrawer
+          providerId="openai"
+          open
+          onClose={vi.fn()}
+          model={{ ...modelWithFullPricing, reasoning: reasoning as Model['reasoning'] }}
+        />
+      )
+      expect(screen.queryByLabelText('settings.models.edit.default_reasoning_effort')).not.toBeInTheDocument()
+    }
+  )
+
   it('saves an image rate without inventing token prices and retains it when editing tokens', async () => {
     const user = userEvent.setup()
     const model = { ...modelWithFullPricing, pricing: undefined }

@@ -5,6 +5,18 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import { buildToolResponseFromPart } from '../toolResponse'
 
 describe('toolResponse adapter', () => {
+  it('preserves ACP tool identity and details instead of classifying native tools as MCP', () => {
+    const input = { localAcpTool: { title: 'Edit example', kind: 'edit', locations: [{ path: '/example', line: 2 }] } }
+    const response = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'acp-edit',
+      toolName: 'ACP: Edit example',
+      state: 'input-available',
+      input
+    })
+    expect(response).toMatchObject({ tool: { name: 'ACP: Edit example', type: 'provider' }, arguments: input })
+  })
+
   it('keeps preliminary tool output visible as running until the final result arrives', () => {
     const part: CherryMessagePart = {
       type: 'dynamic-tool',
@@ -384,6 +396,7 @@ describe('toolResponse adapter', () => {
       output: { content: [{ type: 'text', text: 'Success' }] },
       callProviderMetadata: { cherry: { transport: 'pi-agent' } }
     }
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const original = structuredClone(input)
     expect(buildToolResponseFromPart(part)?.arguments).toMatchObject(expected)
     expect(part.input).toEqual(original)
@@ -422,6 +435,7 @@ describe('toolResponse adapter', () => {
       output: { content: [{ type: 'text', text: 'Success' }] },
       callProviderMetadata: { cherry: { transport: 'pi-agent' } }
     }
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const original = structuredClone(input)
     const response = buildToolResponseFromPart(part)
     expect(response?.tool.name).toBe('MultiEdit')
@@ -556,5 +570,61 @@ describe('toolResponse adapter', () => {
     } as unknown as CherryMessagePart
 
     expect(buildToolResponseFromPart(part)).toBeNull()
+  })
+
+  it('normalizes persisted ACP AskUserQuestion parts while keeping permission prompts on the ACP envelope', () => {
+    const completedAcpAsk = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'acp-ask-1',
+      toolName: 'ACP: AskUserQuestion',
+      state: 'output-available',
+      input: {
+        localAcpTool: {
+          title: 'AskUserQuestion',
+          name: 'AskUserQuestion',
+          status: 'completed',
+          rawInput: {
+            questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+          }
+        }
+      },
+      output: { answers: { 'Deploy target?': 'Prod' } }
+    } as unknown as CherryMessagePart)
+
+    expect(completedAcpAsk).toMatchObject({
+      tool: { name: 'AskUserQuestion', type: 'provider' },
+      arguments: {
+        questions: [{ question: 'Deploy target?', header: 'Deploy target?', multiSelect: false }]
+      },
+      response: {
+        answers: { 'Deploy target?': 'Prod' }
+      }
+    })
+
+    const permissionPrompt = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'acp-ask-perm',
+      toolName: 'ACP: AskUserQuestion',
+      state: 'approval-requested',
+      approval: { id: 'approval-1' },
+      input: {
+        localAcpTool: {
+          title: 'AskUserQuestion',
+          name: 'AskUserQuestion',
+          rawInput: {
+            questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+          }
+        },
+        localPermissionOptions: [{ optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' }]
+      }
+    } as unknown as CherryMessagePart)
+
+    expect(permissionPrompt).toMatchObject({
+      tool: { name: 'ACP: AskUserQuestion', type: 'provider' },
+      arguments: expect.objectContaining({
+        localAcpTool: expect.any(Object),
+        localPermissionOptions: expect.any(Array)
+      })
+    })
   })
 })

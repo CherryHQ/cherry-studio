@@ -27,10 +27,18 @@ import {
   TopicListOptionsMenu,
   useResourceListPinnedState
 } from '@renderer/components/chat/resourceList/base'
+import {
+  buildCustomGroupMenuItems,
+  CustomGroupHeaderMoreMenu,
+  type CustomGroupMenuTarget
+} from '@renderer/components/chat/resourceList/CustomGroupHeaderMenu'
 import { ResourceRefreshErrorBanner } from '@renderer/components/chat/resourceList/ResourceRefreshErrorBanner'
 import { SessionHoverPreviewGroup } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import { TopicResourceList } from '@renderer/components/chat/resourceList/TopicResourceList'
+import { CreateGroupDialog } from '@renderer/components/CreateGroupDialog'
+import EditNameDialog from '@renderer/components/EditNameDialog'
 import NewConversationIcon from '@renderer/components/icons/NewConversationIcon'
+import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import type { ResourceEditDialogTarget } from '@renderer/components/resourceCatalog/dialogs/edit'
 import { useClearTopicMessages } from '@renderer/hooks/chat/useClearTopicMessages'
 import { useConversationExportMenuOptions } from '@renderer/hooks/chat/useConversationExportMenuOptions'
@@ -40,7 +48,7 @@ import { useCloseConversationTabs, useOptionalTabsContext } from '@renderer/hook
 import { useAssistantMutations, useAssistantsApi } from '@renderer/hooks/useAssistant'
 import { useConversationNavigation } from '@renderer/hooks/useConversationNavigation'
 import { useCurrentDayStart } from '@renderer/hooks/useCurrentDayStart'
-import { useGroupReorder, useGroups } from '@renderer/hooks/useGroups'
+import { useGroupMutations, useGroupReorder, useGroups } from '@renderer/hooks/useGroups'
 import { useImageCaptureTargets } from '@renderer/hooks/useImageCaptureTargets'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { useOptimisticResourceName } from '@renderer/hooks/useOptimisticResourceName'
@@ -67,20 +75,30 @@ import {
 import { toast } from '@renderer/services/toast'
 import type { Topic } from '@renderer/types/topic'
 import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
-import { buildResourceListGroupDropAnchor, withSoleGroupLabelHidden } from '@renderer/utils/chat/resourceListBase'
+import { getConversationListSortLocale } from '@renderer/utils/chat/conversationListSort'
+import {
+  buildResourceListGroupDropAnchor,
+  moveResourceListStringGroupAfterDrop,
+  withSoleGroupLabelHidden
+} from '@renderer/utils/chat/resourceListBase'
 import {
   applyOptimisticTopicDisplayMove,
   buildAssistantGroupDropAnchor,
   buildTopicDropAnchor,
   createTopicDisplayGroupResolver,
   getAssistantIdFromTopicGroupId,
+  getCustomGroupIdFromTopicGroupId,
   getTopicAssistantDisplayGroupId,
   getTopicAssistantGroupId,
+  getTopicCustomGroupId,
+  isTopicCustomGroupId,
   moveAssistantGroupAfterDrop,
   normalizeTopicDropPayload,
   sortTopicsForDisplayGroups,
   TOPIC_ASSISTANT_SECTION_ID,
+  TOPIC_CUSTOM_SECTION_ID,
   TOPIC_PINNED_GROUP_ID,
+  TOPIC_PINNED_SECTION_ID,
   TOPIC_UNLINKED_ASSISTANT_GROUP_ID,
   type TopicDisplayMode
 } from '@renderer/utils/chat/topicsHelpers'
@@ -138,6 +156,7 @@ const DEFAULT_TOPIC_GROUP_VISIBLE_COUNT = 5
 const LEFT_PANEL_TIME_TOPIC_GROUP_VISIBLE_COUNT = 50
 const TOPIC_ASSISTANT_GROUP_SECTION_PREFIX = 'topic:section:assistant-group:'
 const TOPIC_ASSISTANT_UNGROUPED_SECTION_ID = `${TOPIC_ASSISTANT_GROUP_SECTION_PREFIX}ungrouped`
+const EMPTY_TOPIC_CUSTOM_GROUP_TARGETS: readonly { id: string; name: string }[] = []
 
 interface Props {
   activeTopic?: Topic
@@ -227,6 +246,8 @@ export function Topics({
   const [storedPanePosition, setStoredPanePosition] = usePreference('topic.tab.position')
   const [assistantIconType, setAssistantIconType] = usePreference('assistant.icon_type')
   const [assistantSortType, setAssistantSortType] = usePreference('assistant.tab.sort_type')
+  const sortLocale = getConversationListSortLocale()
+  const [topicSort] = usePreference('chat.topics.sort')
   const [defaultModelId] = usePreference('chat.default_model_id')
   const resolvedPanePosition = panePosition ?? storedPanePosition
   const setResolvedPanePosition =
@@ -261,6 +282,8 @@ export function Topics({
     isMutating: isPinsMutating,
     isRefreshing: isPinsRefreshing,
     pinnedIds: topicPinnedIds,
+    pinIdByEntityId: topicPinIdByEntityId,
+    reorderPin: reorderTopicPin,
     togglePin: toggleTopicPin
   } = usePins('topic', { enabled: dataEnabled })
   const topicPinState = useResourceListPinnedState({
@@ -330,7 +353,19 @@ export function Topics({
     isLoading: isAssistantGroupsLoading,
     error: assistantGroupsError
   } = useGroups('assistant', { enabled: dataEnabled && isGroupGrouping })
-  const { reorderGroup: reorderAssistantGroup } = useGroupReorder()
+  const {
+    groups: topicGroups,
+    isLoading: isTopicGroupsLoading,
+    error: topicGroupsError,
+    refetch: refetchTopicGroups
+  } = useGroups('topic', { enabled: dataEnabled })
+  const {
+    createGroup: createTopicGroup,
+    updateGroup: updateTopicGroup,
+    deleteGroup: deleteTopicGroup,
+    isCreating: isCreatingTopicGroup
+  } = useGroupMutations('topic', { refreshOnDelete: ['/topics'] })
+  const { reorderGroup: reorderGroupOrder } = useGroupReorder()
   const closeConversationTabs = useCloseConversationTabs()
   const { deleteAssistant, restoreAssistant } = useAssistantMutations()
   const listRef = useRef<HTMLDivElement>(null)
@@ -338,6 +373,9 @@ export function Topics({
   const [deletingAssistantId, setDeletingAssistantId] = useState<string | null>(null)
   const deletingAssistantGroupIdRef = useRef<string | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
+  const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false)
+  const [pendingGroupTopicId, setPendingGroupTopicId] = useState<string | null>(null)
+  const [renamingTopicGroup, setRenamingTopicGroup] = useState<CustomGroupMenuTarget | null>(null)
 
   const handleTopicImageAction = useCallback(
     (type: TopicImageActionType, topic: Topic) => {
@@ -358,9 +396,10 @@ export function Topics({
   const [optimisticMove, setOptimisticMove] = useState<{
     payload: ResourceListItemReorderPayload
     targetAssistantId: string | null
+    targetGroupId?: string | null
   } | null>(null)
   const apiTopicOrderSignature = useMemo(
-    () => `${orderSignature}#${[...topicPinnedIds].sort().join(',')}`,
+    () => `${orderSignature}#${topicPinnedIds.join(',')}`,
     [orderSignature, topicPinnedIds]
   )
   const topicsRef = useRef(topics)
@@ -394,6 +433,37 @@ export function Topics({
   useEffect(() => {
     setOptimisticAssistantOrderIds(null)
   }, [assistantOrderSignature])
+
+  const [optimisticTopicGroupOrderIds, setOptimisticTopicGroupOrderIds] = useState<readonly string[] | null>(null)
+  const topicGroupOrderSignature = useMemo(
+    () => topicGroups.map((group) => `${group.id}:${group.orderKey}`).join('|'),
+    [topicGroups]
+  )
+
+  useEffect(() => {
+    setOptimisticTopicGroupOrderIds(null)
+  }, [topicGroupOrderSignature])
+
+  const orderedTopicGroups = useMemo(
+    () =>
+      optimisticTopicGroupOrderIds ? applyOptimisticOrder(topicGroups, optimisticTopicGroupOrderIds) : topicGroups,
+    [optimisticTopicGroupOrderIds, topicGroups]
+  )
+  const topicGroupById = useMemo(
+    () => new Map(orderedTopicGroups.map((group) => [group.id, group] as const)),
+    [orderedTopicGroups]
+  )
+  const topicGroupRankById = useMemo(
+    () => new Map(orderedTopicGroups.map((group, index) => [group.id, index] as const)),
+    [orderedTopicGroups]
+  )
+  const customGroupTargets = useMemo(
+    () =>
+      orderedTopicGroups.length === 0
+        ? EMPTY_TOPIC_CUSTOM_GROUP_TARGETS
+        : orderedTopicGroups.map((group) => ({ id: group.id, name: group.name })),
+    [orderedTopicGroups]
+  )
 
   const orderedAssistants = useMemo(
     () => (optimisticAssistantOrderIds ? applyOptimisticOrder(assistants, optimisticAssistantOrderIds) : assistants),
@@ -534,6 +604,97 @@ export function Topics({
         toast.success(t('chat.topics.manage.move.success', { count: 1 }))
       } catch (err) {
         logger.error('Failed to move topic to assistant', { assistantId, err, topicId: topic.id })
+        toast.error(formatErrorMessageWithPrefix(err, t('common.error')))
+      }
+    },
+    [patchTopic, setActiveTopic, t]
+  )
+
+  const handleOpenCreateGroupDialog = useCallback((topic?: Topic) => {
+    setPendingGroupTopicId(topic?.id ?? null)
+    setCreateGroupDialogOpen(true)
+  }, [])
+
+  const handleCreateTopicGroup = useCallback(
+    async (name: string) => {
+      const created = await createTopicGroup(name)
+      const targetTopicId = pendingGroupTopicId
+      setPendingGroupTopicId(null)
+      if (targetTopicId) {
+        try {
+          await patchTopic(targetTopicId, { groupId: created.id })
+          const currentActiveTopic = activeTopicRef.current
+          if (currentActiveTopic?.id === targetTopicId) {
+            setActiveTopic({ ...currentActiveTopic, groupId: created.id })
+          }
+        } catch (err) {
+          logger.error('Failed to assign topic to newly created group', { err, groupId: created.id, targetTopicId })
+          toast.warning(t('chat.list.custom_groups.error.assign_failed_after_create', { name: created.name }))
+          return created
+        }
+      }
+      toast.success(t('common.saved'))
+      return created
+    },
+    [createTopicGroup, patchTopic, pendingGroupTopicId, setActiveTopic, t]
+  )
+
+  const handleRenameTopicGroup = useCallback(
+    async (name: string) => {
+      const target = renamingTopicGroup
+      const trimmedName = name.trim()
+      if (!target || !trimmedName || trimmedName === target.name) return
+
+      try {
+        await updateTopicGroup(target.id, { name: trimmedName })
+        toast.success(t('common.saved'))
+      } catch (err) {
+        logger.error('Failed to rename topic custom group', { err, groupId: target.id })
+        toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.rename_failed')))
+      }
+    },
+    [renamingTopicGroup, t, updateTopicGroup]
+  )
+
+  const handleDeleteTopicGroup = useCallback(
+    async (group: CustomGroupMenuTarget) => {
+      await ConfirmActionPopup.show({
+        title: t('chat.list.custom_groups.delete_confirm_title'),
+        content: t('chat.list.custom_groups.delete_confirm_description', { name: group.name }),
+        okText: t('common.delete'),
+        cancelText: t('common.cancel'),
+        danger: true,
+        action: async () => {
+          try {
+            await deleteTopicGroup(group.id)
+            const currentActiveTopic = activeTopicRef.current
+            if (currentActiveTopic?.groupId === group.id) {
+              setActiveTopic({ ...currentActiveTopic, groupId: undefined })
+            }
+            toast.success(t('common.deleted'))
+          } catch (err) {
+            logger.error('Failed to delete topic custom group', { err, groupId: group.id })
+            toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.delete_failed')))
+          }
+        }
+      })
+    },
+    [deleteTopicGroup, setActiveTopic, t]
+  )
+
+  const handleMoveTopicToCustomGroup = useCallback(
+    async (topic: Topic, groupId: string | null) => {
+      if ((topic.groupId ?? null) === groupId) return
+
+      try {
+        await patchTopic(topic.id, { groupId })
+        const currentActiveTopic = activeTopicRef.current
+        if (currentActiveTopic?.id === topic.id) {
+          setActiveTopic({ ...currentActiveTopic, groupId: groupId ?? undefined })
+        }
+        toast.success(t('common.saved'))
+      } catch (err) {
+        logger.error('Failed to move topic to custom group', { err, groupId, topicId: topic.id })
         toast.error(formatErrorMessageWithPrefix(err, t('common.error')))
       }
     },
@@ -683,7 +844,9 @@ export function Topics({
     () =>
       createTopicDisplayGroupResolver<Topic>({
         assistantById,
+        customGroupById: topicGroupById,
         mode: displayMode,
+        pinnedAsSection: isAssistantDisplayMode,
         labels: {
           pinned: t('selector.common.pinned_title'),
           time: {
@@ -698,13 +861,21 @@ export function Topics({
         },
         now: groupNow
       }),
-    [assistantById, displayMode, groupNow, t]
+    [assistantById, displayMode, groupNow, isAssistantDisplayMode, t, topicGroupById]
   )
 
   const topicSectionBy = useMemo(() => {
     if (!isAssistantDisplayMode) return undefined
 
     return (topic: Topic): ResourceListSection => {
+      if (topic.pinned) {
+        return { id: TOPIC_PINNED_SECTION_ID, label: t('selector.common.pinned_title') }
+      }
+
+      if (topic.groupId && topicGroupById.has(topic.groupId)) {
+        return { id: TOPIC_CUSTOM_SECTION_ID, label: t('chat.list.custom_groups.section_title') }
+      }
+
       if (isGroupGrouping) {
         const assistant = topic.assistantId ? assistantById.get(topic.assistantId) : undefined
         const group = assistant?.groupId ? assistantGroupById.get(assistant.groupId) : undefined
@@ -716,12 +887,60 @@ export function Topics({
 
       return { id: TOPIC_ASSISTANT_SECTION_ID, label: t('chat.topics.display.assistant') }
     }
-  }, [assistantById, assistantGroupById, isAssistantDisplayMode, isGroupGrouping, t])
+  }, [assistantById, assistantGroupById, isAssistantDisplayMode, isGroupGrouping, t, topicGroupById])
 
+  const baseGroupedTopics = useMemo(
+    () =>
+      sortTopicsForDisplayGroups(topics, {
+        assistantRankById,
+        customGroupRankById: topicGroupRankById,
+        sort: topicSort,
+        sortLocale,
+        mode: displayMode,
+        now: groupNow
+      }),
+    [assistantRankById, displayMode, groupNow, sortLocale, topicGroupRankById, topicSort, topics]
+  )
+
+  const groupedTopics = useMemo(
+    () =>
+      optimisticMove
+        ? applyOptimisticTopicDisplayMove(
+            baseGroupedTopics,
+            optimisticMove.payload,
+            optimisticMove.targetAssistantId,
+            topicGroupBy,
+            optimisticMove.targetGroupId
+          )
+        : baseGroupedTopics,
+    [baseGroupedTopics, optimisticMove, topicGroupBy]
+  )
+
+  const filteredTopics = useMemo(() => {
+    if (!isRightPanel) return groupedTopics
+    return groupedTopics.filter((topic) => matchesAssistantFilter(topic, assistantIdFilter))
+  }, [assistantIdFilter, groupedTopics, isRightPanel])
+  const hasPinnedTopics = useMemo(() => filteredTopics.some((topic) => topic.pinned === true), [filteredTopics])
+  const showEmptyCustomGroups = !isRightPanel || filteredTopics.length > 0
   const topicGroupSeeds = useMemo<ResourceListGroupSeed[]>(() => {
-    if (!isAssistantDisplayMode) return []
+    const customSeeds = showEmptyCustomGroups
+      ? orderedTopicGroups.map((group) => ({
+          id: getTopicCustomGroupId(group.id),
+          label: group.name,
+          ...(isAssistantDisplayMode
+            ? { section: { id: TOPIC_CUSTOM_SECTION_ID, label: t('chat.list.custom_groups.section_title') } }
+            : {})
+        }))
+      : []
 
-    return assistantsForDisplayOrder.map((assistant) => {
+    if (!isAssistantDisplayMode) {
+      return [
+        ...(hasPinnedTopics ? [{ id: TOPIC_PINNED_GROUP_ID, label: t('selector.common.pinned_title') }] : []),
+        ...customSeeds
+      ]
+    }
+
+    const assistantSeeds = assistantsForDisplayOrder.map((assistant) => {
       const assistantGroup = assistant.groupId ? assistantGroupById.get(assistant.groupId) : undefined
       const section = isGroupGrouping
         ? assistantGroup
@@ -735,43 +954,37 @@ export function Topics({
         section
       }
     })
-  }, [assistantGroupById, assistantsForDisplayOrder, isAssistantDisplayMode, isGroupGrouping, t])
 
-  const baseGroupedTopics = useMemo(
-    () =>
-      sortTopicsForDisplayGroups(topics, {
-        assistantRankById,
-        manualOrder: isRightPanel,
-        mode: displayMode,
-        now: groupNow
-      }),
-    [assistantRankById, displayMode, groupNow, isRightPanel, topics]
-  )
-
-  const groupedTopics = useMemo(
-    () =>
-      optimisticMove
-        ? applyOptimisticTopicDisplayMove(
-            baseGroupedTopics,
-            optimisticMove.payload,
-            optimisticMove.targetAssistantId,
-            topicGroupBy
-          )
-        : baseGroupedTopics,
-    [baseGroupedTopics, optimisticMove, topicGroupBy]
-  )
-
-  const filteredTopics = useMemo(() => {
-    if (!isRightPanel) return groupedTopics
-    return groupedTopics.filter((topic) => matchesAssistantFilter(topic, assistantIdFilter))
-  }, [assistantIdFilter, groupedTopics, isRightPanel])
+    return [
+      ...(hasPinnedTopics
+        ? [
+            {
+              id: TOPIC_PINNED_GROUP_ID,
+              label: '',
+              section: { id: TOPIC_PINNED_SECTION_ID, label: t('selector.common.pinned_title') }
+            }
+          ]
+        : []),
+      ...customSeeds,
+      ...assistantSeeds
+    ]
+  }, [
+    assistantGroupById,
+    assistantsForDisplayOrder,
+    hasPinnedTopics,
+    isAssistantDisplayMode,
+    isGroupGrouping,
+    orderedTopicGroups,
+    showEmptyCustomGroups,
+    t
+  ])
   // Time mode only: "Earlier" above a list with nothing newer restates the list itself.
   const topicGroupByForDisplay = useMemo(
     () =>
-      displayMode === 'time'
+      displayMode === 'time' && orderedTopicGroups.length === 0
         ? withSoleGroupLabelHidden<Topic>(topicGroupBy, filteredTopics, { ignoreGroupIds: [TOPIC_PINNED_GROUP_ID] })
         : topicGroupBy,
-    [displayMode, filteredTopics, topicGroupBy]
+    [displayMode, filteredTopics, orderedTopicGroups.length, topicGroupBy]
   )
   const assistantIdsWithTopics = useMemo(() => {
     const assistantIds = new Set<string>()
@@ -803,6 +1016,7 @@ export function Topics({
   const getGroupHeaderClickBehavior = useCallback(
     (group: { id: string }) => {
       if (isRightPanel) return 'none'
+      if (isTopicCustomGroupId(group.id)) return 'toggle'
 
       return displayMode === 'assistant' && group.id !== TOPIC_PINNED_GROUP_ID ? 'select-first-then-toggle' : 'toggle'
     },
@@ -814,6 +1028,7 @@ export function Topics({
   const historyLoading = isLoadingAll || !isFullyLoaded
   const metadataLoading =
     isTopicPinsLoading ||
+    isTopicGroupsLoading ||
     (isAssistantDisplayMode &&
       (isAssistantsLoading || (isGroupGrouping && isAssistantGroupsLoading) || isAssistantPinsLoading))
   const listLoading = historyLoading || metadataLoading
@@ -825,10 +1040,10 @@ export function Topics({
     ? 'error'
     : listLoading && visibleFilteredTopics.length === 0
       ? 'loading'
-      : visibleFilteredTopics.length === 0
+      : visibleFilteredTopics.length === 0 && (isRightPanel || orderedTopicGroups.length === 0)
         ? 'empty'
         : 'idle'
-  const dragReady = (isAssistantDisplayMode || isRightPanel) && isFullyLoaded && !isLoadingAll && !isRefreshing
+  const dragReady = isFullyLoaded && !isLoadingAll && !isRefreshing
   const hasActiveCenterSurface = manageAssistantsActive || historyRecordsActive
   const openAssistantEditor = useCallback((assistantId: string) => {
     setEditDialogTarget({ kind: 'assistant', id: assistantId })
@@ -1098,6 +1313,24 @@ export function Topics({
       let assistantGroupId: string | undefined
 
       if (group.id === TOPIC_PINNED_GROUP_ID) return null
+
+      const customGroupId = getCustomGroupIdFromTopicGroupId(group.id)
+      if (customGroupId) {
+        const customGroup = topicGroupById.get(customGroupId)
+        if (!customGroup) return null
+
+        return (
+          <Tooltip title={t('common.more')} delay={500}>
+            <CustomGroupHeaderMoreMenu
+              group={{ id: customGroup.id, name: customGroup.name }}
+              onDelete={handleDeleteTopicGroup}
+              onRename={setRenamingTopicGroup}
+              t={t}
+            />
+          </Tooltip>
+        )
+      }
+
       if (displayMode === 'time') return null
 
       const assistantId = getAssistantIdFromTopicGroupId(group.id)
@@ -1161,6 +1394,7 @@ export function Topics({
       displayMode,
       handleDeleteAssistant,
       handleDeleteAssistantTopics,
+      handleDeleteTopicGroup,
       handlePermanentDeleteAssistant,
       permanentDeleteShortcut,
       handleToggleAssistantPin,
@@ -1172,12 +1406,36 @@ export function Topics({
       setAssistantIconType,
       setAssistantSortType,
       sidebarAssistantFavoriteIdSet,
-      t
+      t,
+      topicGroupById
     ]
+  )
+
+  const hasGroupHeaderContextMenu = useCallback(
+    (group: { id: string }) => {
+      const customGroupId = getCustomGroupIdFromTopicGroupId(group.id)
+      if (customGroupId) return topicGroupById.has(customGroupId)
+      if (displayMode !== 'assistant') return false
+      const assistantId = getAssistantIdFromTopicGroupId(group.id)
+      return Boolean(assistantId && assistantById.has(assistantId))
+    },
+    [assistantById, displayMode, topicGroupById]
   )
 
   const getGroupHeaderContextMenu = useCallback(
     (group: { id: string }) => {
+      const customGroupId = getCustomGroupIdFromTopicGroupId(group.id)
+      if (customGroupId) {
+        const customGroup = topicGroupById.get(customGroupId)
+        if (!customGroup) return null
+        return buildCustomGroupMenuItems({
+          group: { id: customGroup.id, name: customGroup.name },
+          onDelete: handleDeleteTopicGroup,
+          onRename: setRenamingTopicGroup,
+          t
+        })
+      }
+
       if (displayMode !== 'assistant') return null
 
       const assistantId = getAssistantIdFromTopicGroupId(group.id)
@@ -1220,6 +1478,7 @@ export function Topics({
       displayMode,
       handleDeleteAssistant,
       handleDeleteAssistantTopics,
+      handleDeleteTopicGroup,
       handlePermanentDeleteAssistant,
       permanentDeleteShortcut,
       handleToggleAssistantPin,
@@ -1230,12 +1489,14 @@ export function Topics({
       setAssistantIconType,
       setAssistantSortType,
       sidebarAssistantFavoriteIdSet,
-      t
+      t,
+      topicGroupById
     ]
   )
 
   const getGroupHeaderIcon = useCallback(
     (group: { id: string; label: string }) => {
+      if (isTopicCustomGroupId(group.id)) return undefined
       if (!isAssistantDisplayMode || group.id === TOPIC_PINNED_GROUP_ID) return undefined
       if (group.id === TOPIC_UNLINKED_ASSISTANT_GROUP_ID) {
         if (assistantIconType === 'none') return undefined
@@ -1260,11 +1521,12 @@ export function Topics({
     },
     [assistantById, assistantIconType, defaultModelId, isAssistantDisplayMode]
   )
-  // See Sessions: assistants are entities; pinned, time and unlinked groups only gather rows, so
-  // they use the recessed bucket voice while staying on the shared row rhythm.
+  // See Sessions: assistants are entities; pinned, custom, time and unlinked groups only gather
+  // rows, so they use the recessed bucket voice while staying on the shared row rhythm.
   const getGroupHeaderKind = useCallback((group: { id: string }): ResourceListGroupHeaderKind => {
     return group.id === TOPIC_UNLINKED_ASSISTANT_GROUP_ID ||
       group.id === TOPIC_PINNED_GROUP_ID ||
+      isTopicCustomGroupId(group.id) ||
       group.id.startsWith('topic:time:')
       ? 'bucket'
       : 'entity'
@@ -1277,6 +1539,7 @@ export function Topics({
   )
   const isGroupHeaderIconVisible = useCallback(
     (group: { id: string; label: string }) => {
+      if (isTopicCustomGroupId(group.id)) return false
       if (!isAssistantDisplayMode || assistantIconType === 'none' || group.id === TOPIC_PINNED_GROUP_ID) return false
       if (group.id === TOPIC_UNLINKED_ASSISTANT_GROUP_ID) return true
 
@@ -1297,16 +1560,16 @@ export function Topics({
           }),
     [filteredTopics, isRightPanel, topicExpansion, topicGroupBy]
   )
-  const topicAssistantSectionIds = useMemo(
-    () =>
-      isGroupGrouping
-        ? [
-            TOPIC_ASSISTANT_UNGROUPED_SECTION_ID,
-            ...assistantGroups.map((group) => `${TOPIC_ASSISTANT_GROUP_SECTION_PREFIX}${group.id}`)
-          ]
-        : [TOPIC_ASSISTANT_SECTION_ID],
-    [assistantGroups, isGroupGrouping]
-  )
+  const topicAssistantSectionIds = useMemo(() => {
+    const customSectionIds = orderedTopicGroups.length > 0 ? [TOPIC_CUSTOM_SECTION_ID] : []
+    return isGroupGrouping
+      ? [
+          ...customSectionIds,
+          TOPIC_ASSISTANT_UNGROUPED_SECTION_ID,
+          ...assistantGroups.map((group) => `${TOPIC_ASSISTANT_GROUP_SECTION_PREFIX}${group.id}`)
+        ]
+      : [...customSectionIds, TOPIC_ASSISTANT_SECTION_ID]
+  }, [assistantGroups, isGroupGrouping, orderedTopicGroups.length])
   const handleTopicCollapsedStateChange = useCallback(
     (nextCollapsedIds: string[]) => {
       if (isRightPanel) return
@@ -1316,53 +1579,107 @@ export function Topics({
     },
     [isAssistantDisplayMode, isRightPanel, setTopicExpansionAssistant, setTopicExpansionTime]
   )
+  const handleRetryTopics = useCallback(async () => {
+    const tasks: Promise<unknown>[] = []
+    if (refreshError || error || !topicGroupsError) tasks.push(refetchTopics())
+    if (topicGroupsError) tasks.push(refetchTopicGroups())
+    await Promise.all(tasks)
+  }, [error, refetchTopicGroups, refetchTopics, refreshError, topicGroupsError])
+
   const handleTopicDisplayModeChange = useCallback(
     (nextMode: TopicDisplayMode) => {
       if (nextMode === 'assistant') {
         const activeAssistantGroupId = activeTopic ? getTopicAssistantDisplayGroupId(activeTopic) : undefined
+        const preservedCustomGroupIds = (topicExpansionAssistant ?? []).filter((groupId) => {
+          const customGroupId = getCustomGroupIdFromTopicGroupId(groupId)
+          return customGroupId ? topicGroupById.has(customGroupId) : false
+        })
         const collapsedAssistantGroupIds = Array.from(
-          new Set(
-            filteredTopics
-              .filter((topic) => !topic.pinned)
+          new Set([
+            ...preservedCustomGroupIds,
+            ...filteredTopics
+              .filter((topic) => !topic.pinned && !(topic.groupId && topicGroupById.has(topic.groupId)))
               .map(getTopicAssistantDisplayGroupId)
               .filter((groupId) => groupId !== activeAssistantGroupId)
-          )
+          ])
         )
         setTopicExpansionAssistant(collapsedAssistantGroupIds)
       }
       void setTopicDisplayMode(nextMode)
     },
-    [activeTopic, filteredTopics, setTopicDisplayMode, setTopicExpansionAssistant]
+    [
+      activeTopic,
+      filteredTopics,
+      setTopicDisplayMode,
+      setTopicExpansionAssistant,
+      topicExpansionAssistant,
+      topicGroupById
+    ]
   )
   const canDragTopicItem = useCallback(
-    ({ item }: { item: Topic }) => (isAssistantDisplayMode || isRightPanel) && !item.pinned,
-    [isAssistantDisplayMode, isRightPanel]
+    ({ group, item }: { group: { id: string }; item: Topic }) =>
+      Boolean(
+        item.pinned || isTopicCustomGroupId(group.id) || topicSort.by === 'orderKey' || orderedTopicGroups.length > 0
+      ),
+    [orderedTopicGroups.length, topicSort.by]
   )
 
   const canDropTopicItem = useCallback(
     ({
+      activeItem,
       overItem,
       sourceGroupId,
       targetGroupId
     }: {
+      activeItem: Topic
       overItem?: Topic
       sourceGroupId: string
       targetGroupId: string
     }) => {
-      if (overItem?.pinned || targetGroupId === TOPIC_PINNED_GROUP_ID) return false
+      if (activeItem.pinned || overItem?.pinned || targetGroupId === TOPIC_PINNED_GROUP_ID) {
+        return (
+          activeItem.pinned === true &&
+          (overItem ? overItem.pinned === true : true) &&
+          sourceGroupId === TOPIC_PINNED_GROUP_ID &&
+          targetGroupId === TOPIC_PINNED_GROUP_ID
+        )
+      }
+
+      const targetCustomGroupId = getCustomGroupIdFromTopicGroupId(targetGroupId)
+      if (targetCustomGroupId) {
+        return topicGroupById.has(targetCustomGroupId)
+      }
+
+      const sourceCustomGroupId = getCustomGroupIdFromTopicGroupId(sourceGroupId)
+      if (sourceCustomGroupId) {
+        if (!isAssistantDisplayMode) {
+          return topicGroupBy({ ...activeItem, groupId: undefined })?.id === targetGroupId
+        }
+        if (targetGroupId === TOPIC_UNLINKED_ASSISTANT_GROUP_ID) {
+          return !activeItem.assistantId
+        }
+        return resolveAssistantIdForTopicGroup(targetGroupId, assistantById) !== undefined
+      }
+
+      if (topicSort.by !== 'orderKey') return false
       // The right panel only reorders inside one time group; groups themselves are derived from activity.
-      if (isRightPanel) return sourceGroupId === targetGroupId
+      if (!isAssistantDisplayMode) return sourceGroupId === targetGroupId
       return (
         isAssistantDisplayMode &&
         targetGroupId !== TOPIC_UNLINKED_ASSISTANT_GROUP_ID &&
         resolveAssistantIdForTopicGroup(targetGroupId, assistantById) !== undefined
       )
     },
-    [assistantById, isAssistantDisplayMode, isRightPanel]
+    [assistantById, isAssistantDisplayMode, topicGroupBy, topicGroupById, topicSort.by]
   )
 
   const canDragTopicGroup = useCallback(
     (group: { id: string }) => {
+      const customGroupId = getCustomGroupIdFromTopicGroupId(group.id)
+      if (customGroupId) {
+        return topicGroupById.has(customGroupId)
+      }
+
       if (!isAssistantDisplayMode) return false
 
       const assistantGroupId = getAssistantGroupIdFromTopicSectionId(group.id)
@@ -1373,7 +1690,7 @@ export function Topics({
       const assistantId = getAssistantIdFromTopicGroupId(group.id)
       return !!assistantId && assistantById.has(assistantId)
     },
-    [assistantById, assistantGroupById, isAssistantDisplayMode, isGroupGrouping]
+    [assistantById, assistantGroupById, isAssistantDisplayMode, isGroupGrouping, topicGroupById]
   )
 
   const canDropTopicGroup = useCallback(
@@ -1387,6 +1704,18 @@ export function Topics({
       sourceIndex: number
       targetIndex: number
     }) => {
+      const activeCustomGroupId = getCustomGroupIdFromTopicGroupId(activeGroupId)
+      const overCustomGroupId = getCustomGroupIdFromTopicGroupId(overGroupId)
+      if (activeCustomGroupId || overCustomGroupId) {
+        return (
+          !!activeCustomGroupId &&
+          !!overCustomGroupId &&
+          activeCustomGroupId !== overCustomGroupId &&
+          topicGroupById.has(activeCustomGroupId) &&
+          topicGroupById.has(overCustomGroupId)
+        )
+      }
+
       if (!isAssistantDisplayMode) return false
 
       const activeAssistantGroupId = getAssistantGroupIdFromTopicSectionId(activeGroupId)
@@ -1412,14 +1741,47 @@ export function Topics({
 
       return !isGroupGrouping || (activeAssistant.groupId ?? null) === (overAssistant.groupId ?? null)
     },
-    [assistantById, assistantGroupById, isAssistantDisplayMode, isGroupGrouping]
+    [assistantById, assistantGroupById, isAssistantDisplayMode, isGroupGrouping, topicGroupById]
   )
 
   const handleTopicReorder = useCallback(
     async (payload: ResourceListReorderPayload) => {
-      if (!isAssistantDisplayMode && !(isRightPanel && payload.type === 'item')) return
-
       if (payload.type === 'group') {
+        const activeCustomGroupId = getCustomGroupIdFromTopicGroupId(payload.activeGroupId)
+        const overCustomGroupId = getCustomGroupIdFromTopicGroupId(payload.overGroupId)
+        if (activeCustomGroupId || overCustomGroupId) {
+          if (
+            !activeCustomGroupId ||
+            !overCustomGroupId ||
+            activeCustomGroupId === overCustomGroupId ||
+            !topicGroupById.has(activeCustomGroupId) ||
+            !topicGroupById.has(overCustomGroupId)
+          ) {
+            return
+          }
+
+          const currentIds = orderedTopicGroups.map((group) => group.id)
+          const nextIds = moveResourceListStringGroupAfterDrop(
+            currentIds,
+            activeCustomGroupId,
+            overCustomGroupId,
+            payload
+          )
+          setOptimisticTopicGroupOrderIds(nextIds)
+
+          try {
+            await reorderGroupOrder(activeCustomGroupId, buildResourceListGroupDropAnchor(payload, overCustomGroupId))
+          } catch (err) {
+            setOptimisticTopicGroupOrderIds(null)
+            logger.error('Failed to reorder topic custom group', { activeCustomGroupId, err, overCustomGroupId })
+            toast.error(formatErrorMessageWithPrefix(err, t('common.error')))
+          }
+
+          return
+        }
+
+        if (!isAssistantDisplayMode) return
+
         const activeGroupId = getAssistantGroupIdFromTopicSectionId(payload.activeGroupId)
         const overGroupId = getAssistantGroupIdFromTopicSectionId(payload.overGroupId)
 
@@ -1435,7 +1797,7 @@ export function Topics({
           }
 
           try {
-            await reorderAssistantGroup(activeGroupId, buildResourceListGroupDropAnchor(payload, overGroupId))
+            await reorderGroupOrder(activeGroupId, buildResourceListGroupDropAnchor(payload, overGroupId))
           } catch (err) {
             logger.error('Failed to reorder assistant group section', { activeGroupId, err, overGroupId })
             toast.error(formatErrorMessageWithPrefix(err, t('assistants.reorder.error.failed')))
@@ -1485,37 +1847,102 @@ export function Topics({
         return
       }
 
-      if (payload.sourceGroupId === TOPIC_PINNED_GROUP_ID || payload.targetGroupId === TOPIC_PINNED_GROUP_ID) return
-      if (payload.targetGroupId === TOPIC_UNLINKED_ASSISTANT_GROUP_ID) return
-
+      const sourceIsPinned = payload.sourceGroupId === TOPIC_PINNED_GROUP_ID
+      const targetIsPinned = payload.targetGroupId === TOPIC_PINNED_GROUP_ID
       const topic = topics.find((candidate) => candidate.id === payload.activeId)
-      if (!topic || topic.pinned) return
+      if (!topic) return
+
+      if (sourceIsPinned || targetIsPinned) {
+        if (!sourceIsPinned || !targetIsPinned || !topic.pinned) return
+        const overTopic =
+          payload.overType === 'item' ? topics.find((candidate) => candidate.id === payload.overId) : undefined
+        if (overTopic && !overTopic.pinned) return
+
+        const activePinId = topicPinIdByEntityId.get(payload.activeId)
+        if (!activePinId) return
+        const overPinId = payload.overType === 'item' ? topicPinIdByEntityId.get(payload.overId) : undefined
+        const pinAnchor =
+          payload.overType === 'item' && overPinId
+            ? payload.position === 'before'
+              ? { before: overPinId }
+              : { after: overPinId }
+            : ({ position: 'last' } as const)
+
+        const normalizedPayload = normalizeTopicDropPayload(payload)
+        setOptimisticMove({ payload: normalizedPayload, targetAssistantId: topic.assistantId ?? null })
+
+        try {
+          await reorderTopicPin(payload.activeId, pinAnchor)
+        } catch (err) {
+          setOptimisticMove(null)
+          logger.error('Failed to reorder pinned topic', { err, topicId: payload.activeId })
+          toast.error(formatErrorMessageWithPrefix(err, t('common.error')))
+        }
+        return
+      }
+
+      if (topic.pinned) return
       const overTopic =
         payload.overType === 'item' ? topics.find((candidate) => candidate.id === payload.overId) : undefined
       if (overTopic?.pinned) return
 
-      const targetAssistantId = isRightPanel
-        ? (topic.assistantId ?? null)
-        : resolveAssistantIdForTopicGroup(payload.targetGroupId, assistantById)
+      const sourceCustomGroupId = getCustomGroupIdFromTopicGroupId(payload.sourceGroupId)
+      const targetCustomGroupId = getCustomGroupIdFromTopicGroupId(payload.targetGroupId)
+      if (!sourceCustomGroupId && !targetCustomGroupId && topicSort.by !== 'orderKey') return
+      if (targetCustomGroupId && !topicGroupById.has(targetCustomGroupId)) return
+      if (!targetCustomGroupId && payload.targetGroupId === TOPIC_UNLINKED_ASSISTANT_GROUP_ID && !sourceCustomGroupId) {
+        return
+      }
+      if (
+        sourceCustomGroupId &&
+        !targetCustomGroupId &&
+        !isAssistantDisplayMode &&
+        topicGroupBy({ ...topic, groupId: undefined })?.id !== payload.targetGroupId
+      ) {
+        return
+      }
+
+      const nextGroupId: string | null | undefined = targetCustomGroupId
+        ? targetCustomGroupId
+        : sourceCustomGroupId
+          ? null
+          : undefined
+
+      let targetAssistantId: string | null | undefined
+      if (targetCustomGroupId || !isAssistantDisplayMode) {
+        targetAssistantId = topic.assistantId ?? null
+      } else if (payload.targetGroupId === TOPIC_UNLINKED_ASSISTANT_GROUP_ID) {
+        if (topic.assistantId) return
+        targetAssistantId = null
+      } else {
+        targetAssistantId = resolveAssistantIdForTopicGroup(payload.targetGroupId, assistantById)
+      }
       if (targetAssistantId === undefined) return
 
       const normalizedPayload = normalizeTopicDropPayload(payload)
       const anchor = buildTopicDropAnchor(normalizedPayload)
       const currentAssistantId = topic.assistantId ?? null
-      setOptimisticMove({ payload: normalizedPayload, targetAssistantId })
-
+      const currentGroupId = topic.groupId ?? null
       const assistantChanged = targetAssistantId !== currentAssistantId
+      const groupChanged = nextGroupId !== undefined && nextGroupId !== currentGroupId
+
+      setOptimisticMove({
+        payload: normalizedPayload,
+        targetAssistantId,
+        ...(nextGroupId !== undefined ? { targetGroupId: nextGroupId } : {})
+      })
 
       try {
         // `moveTopic` owns the atomic write and cache orchestration so the open conversation
-        // follows the new assistant and the optimistic overlay settles at the final position.
+        // follows the new assistant/group and the optimistic overlay settles at the final position.
         await moveTopic(payload.activeId, {
           assistantId: assistantChanged ? targetAssistantId : undefined,
+          ...(groupChanged ? { groupId: nextGroupId } : {}),
           anchor
         })
       } catch (err) {
         setOptimisticMove(null)
-        logger.error('Failed to reorder topic by assistant group', { err, topicId: payload.activeId })
+        logger.error('Failed to reorder topic', { err, topicId: payload.activeId })
       }
     },
     [
@@ -1523,12 +1950,17 @@ export function Topics({
       assistantGroupById,
       isAssistantDisplayMode,
       isGroupGrouping,
-      isRightPanel,
       moveTopic,
       orderedAssistants,
+      orderedTopicGroups,
       refreshAssistants,
-      reorderAssistantGroup,
+      reorderGroupOrder,
+      reorderTopicPin,
       t,
+      topicGroupBy,
+      topicGroupById,
+      topicPinIdByEntityId,
+      topicSort.by,
       topics
     ]
   )
@@ -1557,6 +1989,7 @@ export function Topics({
         defaultGroupVisibleCount={defaultGroupVisibleCount}
         groupLoadStep={Number.POSITIVE_INFINITY}
         getGroupHeaderAction={getGroupHeaderAction}
+        hasGroupHeaderContextMenu={hasGroupHeaderContextMenu}
         getGroupHeaderContextMenu={getGroupHeaderContextMenu}
         getGroupHeaderIcon={getGroupHeaderIcon}
         getGroupHeaderTooltip={getGroupHeaderTooltip}
@@ -1564,10 +1997,12 @@ export function Topics({
         getGroupHeaderKind={getGroupHeaderKind}
         groupHeaderClickBehavior={getGroupHeaderClickBehavior}
         dragCapabilities={{
-          groups: dragReady && isAssistantDisplayMode,
-          items: dragReady,
-          itemSameGroup: dragReady,
-          itemCrossGroup: dragReady && isAssistantDisplayMode
+          groups: dragReady && (isAssistantDisplayMode || orderedTopicGroups.length > 0),
+          items: dragReady && (topicSort.by === 'orderKey' || hasPinnedTopics || orderedTopicGroups.length > 0),
+          itemSameGroup: dragReady && (topicSort.by === 'orderKey' || hasPinnedTopics || orderedTopicGroups.length > 0),
+          itemOwnGroupHeaderNoop: dragReady && (isAssistantDisplayMode || orderedTopicGroups.length > 0),
+          itemCrossGroup:
+            dragReady && ((topicSort.by === 'orderKey' && isAssistantDisplayMode) || orderedTopicGroups.length > 0)
         }}
         canDragGroup={canDragTopicGroup}
         canDropGroup={canDropTopicGroup}
@@ -1600,6 +2035,7 @@ export function Topics({
                   manageAssistantsActive={manageAssistantsActive}
                   mode={displayMode}
                   onChange={handleTopicDisplayModeChange}
+                  onCreateGroup={() => handleOpenCreateGroupDialog()}
                   onManageAssistants={onManageAssistants}
                   onOpenHistoryRecords={onOpenHistoryRecords}
                   sectionIds={topicAssistantSectionIds}
@@ -1621,6 +2057,7 @@ export function Topics({
                   manageAssistantsActive={manageAssistantsActive}
                   mode={displayMode}
                   onChange={handleTopicDisplayModeChange}
+                  onCreateGroup={() => handleOpenCreateGroupDialog()}
                   onManageAssistants={onManageAssistants}
                   onOpenHistoryRecords={onOpenHistoryRecords}
                 />
@@ -1632,6 +2069,7 @@ export function Topics({
               manageAssistantsActive={manageAssistantsActive}
               mode={displayMode}
               onChange={handleTopicDisplayModeChange}
+              onCreateGroup={() => handleOpenCreateGroupDialog()}
               onManageAssistants={onManageAssistants}
               onOpenHistoryRecords={onOpenHistoryRecords}
               sectionIds={isAssistantDisplayMode ? topicAssistantSectionIds : undefined}
@@ -1639,23 +2077,28 @@ export function Topics({
           )}
         </ResourceList.Header>
 
-        {refreshError && <ResourceRefreshErrorBanner onRetry={refetchTopics} retrying={isRefreshing} />}
+        {(refreshError || topicGroupsError) && (
+          <ResourceRefreshErrorBanner onRetry={handleRetryTopics} retrying={isRefreshing || isTopicGroupsLoading} />
+        )}
         <SessionHoverPreviewGroup enabled={dataEnabled}>
           <TopicListBody
             activeTopic={activeTopic}
             assistantMoveTargets={assistantMoveTargets}
+            customGroupTargets={customGroupTargets}
             displayMode={displayMode}
             exportMenuOptions={exportMenuOptions}
             listRef={listRef}
             notesPath={notesPath}
             onAutoRename={handleAutoRename}
             onClearMessages={handleClearMessages}
+            onCreateCustomGroup={handleOpenCreateGroupDialog}
             onDeleteFromMenu={handleDeleteTopicFromMenu}
             onDeletePermanently={handlePermanentDeleteTopic}
             permanentDeleteShortcut={permanentDeleteShortcut}
             onOpenInNewTab={tabs && !isWindowFrame ? openTopicInNewTab : undefined}
             onOpenInNewWindow={tabs ? openTopicInNewWindow : undefined}
             onMoveToAssistant={handleMoveTopicToAssistant}
+            onMoveToCustomGroup={handleMoveTopicToCustomGroup}
             onPinTopic={handlePinTopic}
             onToggleSidebar={handleToggleTopicSidebar}
             onRequestTopicImageAction={handleTopicImageAction}
@@ -1664,7 +2107,15 @@ export function Topics({
             panePosition={canSetPanePosition ? resolvedPanePosition : undefined}
             sidebarTopicFavoriteIdSet={sidebarTopicFavoriteIdSet}
             topicsLength={topics.length}
-            variant={isAssistantDisplayMode || isRightPanel ? 'draggable' : 'plain'}
+            variant={
+              isAssistantDisplayMode ||
+              isRightPanel ||
+              topicSort.by === 'orderKey' ||
+              hasPinnedTopics ||
+              orderedTopicGroups.length > 0
+                ? 'draggable'
+                : 'plain'
+            }
           />
         </SessionHoverPreviewGroup>
 
@@ -1688,6 +2139,24 @@ export function Topics({
       {imageCaptureTargets.map(({ requestId, target: topic }) => (
         <TopicImageCaptureHost key={requestId} topic={topic} />
       ))}
+      <CreateGroupDialog
+        open={createGroupDialogOpen}
+        isSubmitting={isCreatingTopicGroup}
+        onCreate={handleCreateTopicGroup}
+        onOpenChange={(open) => {
+          setCreateGroupDialogOpen(open)
+          if (!open) setPendingGroupTopicId(null)
+        }}
+      />
+      <EditNameDialog
+        open={!!renamingTopicGroup}
+        title={t('chat.list.custom_groups.rename_title')}
+        initialName={renamingTopicGroup?.name ?? ''}
+        onSubmit={handleRenameTopicGroup}
+        onOpenChange={(open) => {
+          if (!open) setRenamingTopicGroup(null)
+        }}
+      />
     </>
   )
 }

@@ -7,11 +7,9 @@ import {
   Download,
   FolderSearch,
   Import,
-  LayoutGrid,
   Library,
   Pencil,
   Plus,
-  Rows2,
   Search,
   Tag,
   Trash2
@@ -45,7 +43,8 @@ import {
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { CreateGroupDialog } from '@renderer/components/CreateGroupDialog'
-import { SettingDescription, SettingTitle } from '@renderer/components/SettingsPrimitives'
+import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
+import { SettingDivider, SettingGroup, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useGroupMutations } from '@renderer/hooks/useGroups'
 import { toast } from '@renderer/services/toast'
 import type { GroupItem, ResourceItem, ResourceType } from '@renderer/types/resourceCatalog'
@@ -60,6 +59,7 @@ const logger = loggerService.withContext('ResourceGrid')
 
 const GRID_GAP_PX = 12
 const RESOURCE_CARD_ROW_ESTIMATE_PX = 92
+const SKILL_LIST_ROW_ESTIMATE_PX = 64
 
 interface Props {
   resources: ResourceItem[]
@@ -90,11 +90,11 @@ interface Props {
   allGroups: Group[]
   toolbarLeading?: ReactNode
   variant?: 'library' | 'settings'
-  /** Settings variant only: page heading rendered above the search row. */
+  /** Page heading for the settings layout. */
   title?: ReactNode
   description?: ReactNode
+  headerActions?: ReactNode
   toolbarFooter?: ReactNode
-  allowColumnToggle?: boolean
 }
 
 function getGridColumnCount(width: number) {
@@ -174,22 +174,24 @@ interface SkillAddActionsProps {
   onSearchMarketplace: () => void
   onSearchSystem?: () => void
   onImportLocal: () => void
+  isSettings: boolean
 }
 
 function SkillAddActions({
   onCreateWithAgent,
   onSearchMarketplace,
   onSearchSystem,
-  onImportLocal
+  onImportLocal,
+  isSettings
 }: SkillAddActionsProps) {
   const { t } = useTranslation()
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="default" size="sm" className="shrink-0">
+        <Button variant="default" size="sm" className={cn('shrink-0', isSettings && 'h-8')}>
           <Plus size={12} className="lucide-custom" />
-          <span>{t('library.skill_add.add')}</span>
+          <span>{t(isSettings ? 'common.add' : 'library.skill_add.add')}</span>
           <ChevronDown size={12} className="text-primary-foreground" />
         </Button>
       </DropdownMenuTrigger>
@@ -247,8 +249,8 @@ export const ResourceGrid: FC<Props> = ({
   variant = 'library',
   title,
   description,
-  toolbarFooter,
-  allowColumnToggle = false
+  headerActions,
+  toolbarFooter
 }) => {
   const { t } = useTranslation()
   const hasNoMatches = Boolean(search) || hasHiddenResources
@@ -259,11 +261,7 @@ export const ResourceGrid: FC<Props> = ({
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const responsiveColumnCount = useGridColumnCount(contentRef)
-  const [preferredColumns, setPreferredColumns] = useState<1 | 2>(1)
-  const columnCount = isSettings
-    ? Math.min(allowColumnToggle ? preferredColumns : 1, responsiveColumnCount)
-    : responsiveColumnCount
-  const layoutLabel = t(columnCount === 1 ? 'common.layout.two_columns' : 'common.layout.single_column')
+  const columnCount = isSettings ? 1 : responsiveColumnCount
   const [showAllGroups, setShowAllGroups] = useState(false)
   const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false)
   const [renamingGroup, setRenamingGroup] = useState<GroupItem | null>(null)
@@ -370,6 +368,7 @@ export const ResourceGrid: FC<Props> = ({
         onSearchMarketplace={onOpenSkillMarketplace}
         onSearchSystem={onOpenSystemSkills}
         onImportLocal={() => onCreate('skill')}
+        isSettings={isSettings}
       />
     ) : (
       <Button
@@ -387,7 +386,17 @@ export const ResourceGrid: FC<Props> = ({
       value={search}
       onValueChange={onSearchChange}
       placeholder={t('library.toolbar.search_placeholder')}
-      className="max-w-64 flex-1"
+      className="max-w-64 min-w-0 flex-1"
+    />
+  )
+
+  const settingsSearchInput = (
+    <CollapsibleSearchBar
+      onSearch={onSearchChange}
+      value={search}
+      placeholder={t('common.search')}
+      tooltip={t('common.search')}
+      variant="settings"
     />
   )
 
@@ -396,65 +405,52 @@ export const ResourceGrid: FC<Props> = ({
       <div
         className={cn(
           'flex shrink-0 flex-col',
-          isSettings ? 'mx-auto w-[calc(100%-3rem)] max-w-3xl' : 'border-b border-border-subtle'
+          isSettings ? 'mx-auto w-full max-w-5xl' : 'border-b border-border-subtle'
         )}>
         {isSettings ? (
-          <div className="flex min-w-0 items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <SettingTitle className="shrink-0">
-                  <span>{title}</span>
-                </SettingTitle>
-                <CollapsibleSearchBar
-                  onSearch={onSearchChange}
-                  value={search}
-                  placeholder={t('library.toolbar.search_placeholder')}
-                  tooltip={t('common.search')}
-                  maxWidth={220}
-                  collapsedSize={30}
-                  style={{ borderRadius: 8 }}
-                />
-              </div>
-              {description ? (
-                <SettingDescription className="mt-1 text-sm leading-5">{description}</SettingDescription>
-              ) : null}
+          <>
+            <SettingsPageHeader
+              title={title}
+              help={description}
+              className={toolbarFooter ? 'mb-3' : 'mb-0'}
+              actionLayout="toolbar"
+              action={
+                <>
+                  {headerActions}
+                  {toolbarLeading}
+                  {settingsSearchInput}
+                  {addActions}
+                </>
+              }
+            />
+            <div className="flex min-w-0 flex-col px-4">
+              {toolbarFooter}
+              <SettingDivider className={cn(settingsFlatDividerClassName, Boolean(toolbarFooter) && 'mt-0')} />
             </div>
-            <div className="shrink-0">{addActions}</div>
-          </div>
+          </>
         ) : (
-          <div className="flex h-12 shrink-0 items-center gap-2 px-5">
-            {toolbarLeading && <div className="flex shrink-0 items-center">{toolbarLeading}</div>}
-            {searchInput}
+          <>
+            <div className="flex h-12 shrink-0 items-center gap-2 px-5">
+              {toolbarLeading && <div className="flex shrink-0 items-center">{toolbarLeading}</div>}
+              {searchInput}
 
-            <div className="flex-1" />
+              <div className="flex-1" />
 
-            <div className="flex shrink-0 items-center gap-2">{addActions}</div>
-          </div>
-        )}
-
-        {toolbarFooter || (isSettings && (toolbarLeading || allowColumnToggle)) ? (
-          <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle">
-            {toolbarFooter}
-            {isSettings && (toolbarLeading || allowColumnToggle) && (
-              <div className="ml-auto flex shrink-0 items-center gap-3">
-                {toolbarLeading}
-                {allowColumnToggle && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={layoutLabel}
-                    title={layoutLabel}
-                    disabled={responsiveColumnCount < 2}
-                    onClick={() => setPreferredColumns(columnCount === 1 ? 2 : 1)}>
-                    {columnCount === 1 ? <Rows2 size={20} aria-hidden /> : <LayoutGrid size={20} aria-hidden />}
-                  </Button>
-                )}
+              <div className="flex shrink-0 items-center gap-2">{addActions}</div>
+            </div>
+            {toolbarFooter ? (
+              <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle">
+                {toolbarFooter}
               </div>
-            )}
-          </div>
-        ) : null}
+            ) : null}
+          </>
+        )}
         {showGroupToolbar && (
-          <div className="flex items-center overflow-x-auto px-2 pt-1 pb-2 [&::-webkit-scrollbar]:h-0">
+          <div
+            className={cn(
+              'flex items-center overflow-x-auto pt-1 pb-2 [&::-webkit-scrollbar]:h-0',
+              !isSettings && toolbarLeading ? 'px-5' : 'px-2'
+            )}>
             <div
               className={
                 toolbarLeading
@@ -473,10 +469,10 @@ export const ResourceGrid: FC<Props> = ({
                       className={`flex h-6 min-h-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs shadow-none ${
                         activeGroupId === group.id
                           ? 'border-border-selected bg-secondary text-secondary-foreground hover:text-secondary-foreground'
-                          : 'text-muted-foreground hover:border-border-strong border-border-subtle hover:bg-accent hover:text-foreground'
+                          : 'border-border-subtle text-muted-foreground hover:border-border-strong hover:bg-accent hover:text-foreground'
                       }`}>
                       <span>{group.name}</span>
-                      <span className="text-foreground-tertiary text-xs tabular-nums">{group.count}</span>
+                      <span className="text-xs text-foreground-tertiary tabular-nums">{group.count}</span>
                     </Button>
                   </ContextMenuTrigger>
                   <ContextMenuContent className="min-w-32">
@@ -499,7 +495,7 @@ export const ResourceGrid: FC<Props> = ({
                   aria-label={t('library.toolbar.all_groups')}
                   title={t('library.toolbar.all_groups')}
                   onClick={() => setShowAllGroups((value) => !value)}
-                  className="text-muted-foreground size-6 shrink-0 rounded-full hover:bg-accent hover:text-foreground">
+                  className="size-6 shrink-0 rounded-full text-muted-foreground hover:bg-accent hover:text-foreground">
                   {showAllGroups ? <ChevronLeft size={13} /> : <ChevronRight size={13} />}
                 </Button>
               )}
@@ -507,7 +503,7 @@ export const ResourceGrid: FC<Props> = ({
               <Button
                 variant="ghost"
                 onClick={() => setCreateGroupDialogOpen(true)}
-                className="text-muted-foreground hover:border-border-strong flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-full border border-dashed border-border-subtle px-2 text-xs shadow-none hover:bg-accent hover:text-foreground">
+                className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-full border border-dashed border-border-subtle px-2 text-xs text-muted-foreground shadow-none hover:border-border-strong hover:bg-accent hover:text-foreground">
                 <Plus size={11} /> {t('library.toolbar.group_button')}
               </Button>
             </div>
@@ -573,13 +569,12 @@ export const ResourceGrid: FC<Props> = ({
       <ScrollArea
         viewportProps={{ ref: scrollRef }}
         className="min-h-0 flex-1"
-        contentProps={{ className: isSettings ? 'px-6 pt-4 pb-6' : 'px-5 py-4' }}>
-        <div ref={contentRef} className={cn(isSettings && 'mx-auto w-full max-w-3xl')}>
+        contentProps={{ className: isSettings ? 'pb-4' : 'px-5 py-4' }}>
+        <div ref={contentRef} className={cn(isSettings && 'mx-auto w-full max-w-5xl px-4')}>
           {isLoading ? (
-            <ResourceGridLoadingState columnCount={columnCount} resourceType={activeResourceType} />
+            <ResourceGridLoadingState columnCount={columnCount} resourceType={activeResourceType} variant={variant} />
           ) : resources.length === 0 ? (
             <EmptyState
-              preset={hasNoMatches ? 'no-result' : 'no-resource'}
               title={hasNoMatches ? t('library.empty_state.no_match_title') : t('library.empty_state.title')}
               description={
                 hasNoMatches ? t('library.empty_state.no_match_description') : t('library.empty_state.description')
@@ -606,28 +601,40 @@ export const ResourceGrid: FC<Props> = ({
   )
 }
 
-function ResourceGridLoadingState({ columnCount, resourceType }: { columnCount: number; resourceType: ResourceType }) {
+function ResourceGridLoadingState({
+  columnCount,
+  resourceType,
+  variant
+}: {
+  columnCount: number
+  resourceType: ResourceType
+  variant: NonNullable<Props['variant']>
+}) {
   const count = Math.max(columnCount, 1) * 4
+  const isSkillList = variant === 'settings' && resourceType === 'skill'
 
   return (
     <div
-      className="grid gap-3"
+      className={cn('grid', !isSkillList && 'gap-3')}
       data-testid="resource-grid-loading"
       style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}>
       {Array.from({ length: count }, (_, index) => (
         <div
           key={index}
-          className="rounded-lg border border-border-subtle bg-card p-3.5"
+          className={cn(!isSkillList && 'rounded-lg border border-border-subtle bg-card p-3.5')}
           style={
-            resourceType === 'skill' ? { backgroundColor: 'var(--settings-group-background, var(--card))' } : undefined
+            resourceType === 'skill' && !isSkillList
+              ? { backgroundColor: 'var(--settings-group-background, var(--card))' }
+              : undefined
           }>
-          <div className="flex items-center gap-3">
-            <Skeleton className="size-10 rounded-lg" />
+          <div className={cn('flex items-center gap-3', isSkillList && 'py-1')}>
+            {!isSkillList && <Skeleton className="size-10 rounded-lg" />}
             <div className="min-w-0 flex-1 space-y-2">
               <Skeleton className="h-4 w-2/3" />
               <Skeleton className="h-3 w-full" />
             </div>
           </div>
+          {isSkillList && <SettingDivider className={settingsFlatDividerClassName} />}
         </div>
       ))}
     </div>
@@ -659,6 +666,7 @@ function VirtualizedResourceGrid({
   onExport,
   onLaunchSkill
 }: VirtualizedResourceGridProps) {
+  const isSkillList = variant === 'settings' && columnCount === 1 && resources[0]?.type === 'skill'
   const rows = useMemo(() => {
     const nextRows: ResourceItem[][] = []
     for (let i = 0; i < resources.length; i += columnCount) {
@@ -670,11 +678,11 @@ function VirtualizedResourceGrid({
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => RESOURCE_CARD_ROW_ESTIMATE_PX + GRID_GAP_PX,
+    estimateSize: () => (isSkillList ? SKILL_LIST_ROW_ESTIMATE_PX : RESOURCE_CARD_ROW_ESTIMATE_PX + GRID_GAP_PX),
     overscan: 4
   })
 
-  return (
+  const grid = (
     <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
       {rowVirtualizer.getVirtualItems().map((virtualRow) => {
         const row = rows[virtualRow.index] ?? []
@@ -683,7 +691,7 @@ function VirtualizedResourceGrid({
             key={virtualRow.key}
             ref={rowVirtualizer.measureElement}
             data-index={virtualRow.index}
-            className="grid gap-3 pb-3"
+            className={cn('grid', !isSkillList && 'gap-3 pb-3')}
             style={{
               position: 'absolute',
               top: 0,
@@ -697,7 +705,6 @@ function VirtualizedResourceGrid({
                 key={resource.id}
                 resource={resource}
                 variant={variant}
-                columnCount={columnCount}
                 allGroups={allGroups}
                 onDelete={onDelete}
                 onDuplicate={onDuplicate}
@@ -706,10 +713,18 @@ function VirtualizedResourceGrid({
                 onLaunchSkill={onLaunchSkill}
               />
             ))}
+            {isSkillList && <SettingDivider className={settingsFlatDividerClassName} />}
           </div>
         )
       })}
     </div>
+  )
+  return isSkillList ? (
+    <SettingGroup variant="plain" className="mt-0 border-t-0 pt-0">
+      {grid}
+    </SettingGroup>
+  ) : (
+    grid
   )
 }
 

@@ -1,41 +1,35 @@
-import { FolderOpen, FolderOutput, SaveIcon } from 'lucide-react'
+import { FolderOpen, SaveIcon } from 'lucide-react'
 import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  Button,
-  RowFlex,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Switch,
-  Tooltip
-} from '@cherrystudio/ui'
+import { Button, RowFlex, Switch, HelpTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
   SettingDivider,
   SettingGroup,
-  SettingHelpText,
   SettingRow,
   SettingRowTitle,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
+import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
 import type { CacheCleanupSizeSnapshot } from '@shared/types/cacheCleanupIpc'
 import { LOG_RETENTION_DAYS } from '@shared/types/logger'
 import type { UserDataRelocationValidationReason } from '@shared/types/userDataRelocation'
 
 import BackupPopup from './BackupPopup'
-import ClearCachePopup, { formatCacheCleanupSize } from './ClearCachePopup'
+import ClearCachePopup from './ClearCachePopup'
+import { DataSettingsSelect } from './DataSettingsSelect'
+import { dataSettingsActionsClassName, dataSettingsFirstGroupClassName } from './dataSettingsStyles'
 import {
   beginLegacyV1Cleanup,
   clearLegacyV1BrowserData,
@@ -43,11 +37,8 @@ import {
   mergeLegacyV1CleanupResults
 } from './legacyV1BrowserData'
 import RestorePopup from './RestorePopup'
-import V1RemigrationPopup from './V1RemigrationPopup'
 
 const DATA_SETTINGS_SUBTLE_TEXT_COLOR = 'var(--foreground-tertiary)'
-const V1_INDEXED_DB_NAME = 'CherryStudio'
-const V1_REDUX_PERSIST_KEY = 'persist:cherry-studio'
 const logger = loggerService.withContext('BasicDataSettings')
 
 const BasicDataSettings: React.FC = () => {
@@ -59,30 +50,6 @@ const BasicDataSettings: React.FC = () => {
   const [skipBackupFile, setSkipBackupFile] = usePreference('data.backup.general.skip_backup_file')
   const [enableDataCollection, setEnableDataCollection] = usePreference('app.privacy.data_collection.enabled')
   const [logRetentionDays, setLogRetentionDays] = usePreference('app.logs.retention_days')
-  const [hasV1MigrationSource, setHasV1MigrationSource] = useState(
-    () => localStorage.getItem(V1_REDUX_PERSIST_KEY) !== null
-  )
-
-  useEffect(() => {
-    if (hasV1MigrationSource) return
-
-    let cancelled = false
-    void indexedDB
-      .databases()
-      .then((databases) => {
-        if (!cancelled && databases.some((database) => database.name === V1_INDEXED_DB_NAME)) {
-          setHasV1MigrationSource(true)
-        }
-      })
-      .catch((error) => {
-        logger.warn('Failed to inspect IndexedDB for retained v1 data', { error: String(error) })
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [hasV1MigrationSource])
-
   const refreshCacheSize = useCallback(async () => {
     try {
       const response = await ipcApi.request('app.cache_cleanup.inspect', { groups: ['normal_cache'] })
@@ -250,30 +217,39 @@ const BasicDataSettings: React.FC = () => {
           if (legacyRequested && legacyMarkerReady) {
             const legacyIndex = results.findIndex(({ group }) => group === 'legacy_v1')
             const mainLegacyResult = results[legacyIndex]
-            if (!mainLegacyResult) throw new Error('Missing main-process v1 cleanup result')
-            results[legacyIndex] = finalizeLegacyV1Cleanup(
-              mergeLegacyV1CleanupResults(
-                mainLegacyResult,
-                await clearLegacyV1BrowserData(() =>
-                  toast.warning(t('settings.data.clear_cache.waiting_for_legacy_database'))
+            if (mainLegacyResult) {
+              try {
+                results[legacyIndex] = finalizeLegacyV1Cleanup(
+                  mergeLegacyV1CleanupResults(
+                    mainLegacyResult,
+                    await clearLegacyV1BrowserData(() =>
+                      toast.warning(t('settings.data.clear_cache.waiting_for_legacy_database'))
+                    )
+                  )
                 )
-              )
-            )
+              } catch (error) {
+                logger.error('Legacy browser data cleanup failed', error as Error)
+                results[legacyIndex] = { group: 'legacy_v1', status: 'failed' }
+              }
+            }
           } else if (legacyRequested) {
             results.push({ group: 'legacy_v1', status: 'failed' })
           }
 
-          const hasFailures = results.some(({ status }) => ['partial', 'skipped', 'failed'].includes(status))
-          if (hasFailures) {
+          const remaining = groups.filter(
+            (group) =>
+              !results.some((result) => result.group === group && ['cleared', 'not_found'].includes(result.status))
+          )
+          if (remaining.length > 0) {
             toast.warning(t('settings.data.clear_cache.partial_success'))
           } else {
             toast.success(t('settings.data.clear_cache.success'))
           }
-          return !hasFailures
+          return remaining
         } catch (error) {
           logger.error('Cache cleanup failed', error as Error)
           toast.error(t('settings.data.clear_cache.error'))
-          return false
+          return groups
         } finally {
           setClearingCache(false)
           void refreshCacheSize()
@@ -304,94 +280,127 @@ const BasicDataSettings: React.FC = () => {
 
   return (
     <>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.data.title')}</SettingTitle>
-        <SettingDivider />
+      <SettingsPageHeader className="mb-5" title={t('settings.data.data.title')} />
+      <SettingGroup theme={theme} variant="plain" className={dataSettingsFirstGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.data.data.backup_restore')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-backup-restore" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.general.backup.title')}</SettingRowTitle>
-          <RowFlex className="justify-between gap-1.25">
-            <Button onClick={() => BackupPopup.show()} variant="outline">
+          <RowFlex className={dataSettingsActionsClassName}>
+            <Button className="h-8" onClick={() => BackupPopup.show()} variant="outline">
               <SaveIcon size={14} />
               {t('settings.general.backup.button')}
             </Button>
-            <Button onClick={() => RestorePopup.show()} variant="outline">
+            <Button className="h-8" onClick={() => RestorePopup.show()} variant="outline">
               <FolderOpen size={14} />
               {t('settings.general.restore.button')}
             </Button>
           </RowFlex>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-skip-file-data" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.data.backup.skip_file_data_title')}</SettingRowTitle>
-          <Switch checked={skipBackupFile} onCheckedChange={(value) => void setSkipBackupFile(value)} />
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.backup.skip_file_data_title')}{' '}
+            <HelpTooltip content={t('settings.data.backup.skip_file_data_help')} />
+          </SettingRowTitle>
+          <Switch
+            className="ml-auto"
+            checked={skipBackupFile}
+            onCheckedChange={(value) => void setSkipBackupFile(value)}
+          />
         </SettingRow>
-        <SettingRow>
-          <SettingHelpText>{t('settings.data.backup.skip_file_data_help')}</SettingHelpText>
-        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.data.data.title')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.data.data.directories_logs')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-app-data" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.data.app_data.label')}</SettingRowTitle>
-          <PathRow>
-            <PathText
-              style={{ color: DATA_SETTINGS_SUBTLE_TEXT_COLOR }}
-              onClick={() => handleOpenPath(appInfo?.appDataPath)}>
-              {appInfo?.appDataPath}
-            </PathText>
-            <Tooltip title={t('settings.data.app_data.select')}>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t('settings.data.app_data.select')}
-                onClick={handleSelectAppDataPath}>
-                <FolderOutput size={16} />
-              </Button>
-            </Tooltip>
-            <RowFlex className="ml-2 gap-1.25">
-              <Button onClick={() => handleOpenPath(appInfo?.appDataPath)} variant="outline">
-                {t('settings.data.app_data.open')}
-              </Button>
-            </RowFlex>
-          </PathRow>
+          <div className="flex min-w-0 flex-1 basis-48 items-baseline gap-3">
+            <SettingRowTitle id="data-management-app-data-label" className="shrink-0 whitespace-nowrap">
+              {t('settings.data.app_data.label')}
+            </SettingRowTitle>
+            {appInfo?.appDataPath && (
+              <DirectoryPath path={appInfo.appDataPath} homePath={appInfo.homePath} onOpen={handleOpenPath} />
+            )}
+          </div>
+          <RowFlex className={dataSettingsActionsClassName}>
+            <Button className="h-8" variant="ghost" disabled={!appInfo?.appDataPath} onClick={handleSelectAppDataPath}>
+              {t('settings.data.app_data.select')}
+            </Button>
+            <Button
+              className="h-8"
+              aria-describedby="data-management-app-data-label"
+              onClick={() => handleOpenPath(appInfo?.appDataPath)}
+              disabled={!appInfo?.appDataPath}
+              variant="outline">
+              {t('common.open')}
+            </Button>
+          </RowFlex>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-app-logs" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.data.app_logs.label')}</SettingRowTitle>
-          <PathRow>
-            <PathText
-              style={{ color: DATA_SETTINGS_SUBTLE_TEXT_COLOR }}
-              onClick={() => handleOpenPath(appInfo?.logsPath)}>
-              {appInfo?.logsPath}
-            </PathText>
-            <RowFlex className="ml-2 gap-1.25">
-              <Button onClick={() => handleOpenPath(appInfo?.logsPath)} variant="outline">
-                {t('settings.data.app_logs.button')}
-              </Button>
-            </RowFlex>
-          </PathRow>
+          <div className="flex min-w-0 flex-1 basis-48 items-baseline gap-3">
+            <SettingRowTitle id="data-management-app-logs-label" className="shrink-0 whitespace-nowrap">
+              {t('settings.data.app_logs.label')}
+            </SettingRowTitle>
+            {appInfo?.logsPath && (
+              <DirectoryPath path={appInfo.logsPath} homePath={appInfo.homePath} onOpen={handleOpenPath} />
+            )}
+          </div>
+          <RowFlex className={dataSettingsActionsClassName}>
+            <Button
+              className="h-8"
+              aria-describedby="data-management-app-logs-label"
+              onClick={() => handleOpenPath(appInfo?.logsPath)}
+              disabled={!appInfo?.logsPath}
+              variant="outline">
+              {t('common.open')}
+            </Button>
+          </RowFlex>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-log-retention" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.data.log_retention.label')}</SettingRowTitle>
-          <Select value={String(logRetentionDays)} onValueChange={(value) => void setLogRetentionDays(Number(value))}>
-            <SelectTrigger className="w-40" aria-label={t('settings.data.log_retention.label')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {LOG_RETENTION_DAYS.map((days) => (
-                <SelectItem key={days} value={String(days)}>
-                  {t('settings.data.log_retention.days', { days })}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.log_retention.label')} <HelpTooltip content={t('settings.data.log_retention.help')} />
+          </SettingRowTitle>
+          <DataSettingsSelect
+            label={t('settings.data.log_retention.label')}
+            value={logRetentionDays}
+            onChange={(value) => void setLogRetentionDays(value)}
+            options={LOG_RETENTION_DAYS.map((days) => ({
+              value: days,
+              label: t('settings.data.log_retention.days', { days })
+            }))}
+          />
         </SettingRow>
-        <SettingRow>
-          <SettingHelpText>{t('settings.data.log_retention.help')}</SettingHelpText>
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.privacy.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-data-data-privacy-mode" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.privacy.enable_privacy_mode')}</SettingRowTitle>
+          <Switch
+            className="ml-auto"
+            checked={enableDataCollection}
+            onCheckedChange={(v) => {
+              void setEnableDataCollection(v)
+            }}
+          />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.data.data.maintenance')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-clear-cache" className="scroll-mt-6">
           <SettingRowTitle>
             {t('settings.data.clear_cache.title')}
@@ -402,56 +411,30 @@ const BasicDataSettings: React.FC = () => {
                   ? t('settings.data.clear_cache.unavailable')
                   : cacheSize.completeness === 'partial'
                     ? t('settings.data.clear_cache.total_partial', {
-                        size: formatCacheCleanupSize(cacheSize.bytes)
+                        size: formatFileSize(cacheSize.bytes)
                       })
                     : t('settings.data.clear_cache.approximately', {
-                        size: formatCacheCleanupSize(cacheSize.bytes)
+                        size: formatFileSize(cacheSize.bytes)
                       })}
                 )
               </CacheText>
             )}
           </SettingRowTitle>
-          <RowFlex className="gap-1.25">
-            <Button onClick={handleClearCache} variant="outline" loading={clearingCache}>
-              {t('settings.data.clear_cache.button')}
-            </Button>
-          </RowFlex>
+          <Button className="ml-auto h-8" onClick={handleClearCache} variant="outline" loading={clearingCache}>
+            {t('common.clear')}
+          </Button>
         </SettingRow>
-        {hasV1MigrationSource && (
-          <>
-            <SettingDivider />
-            <SettingRow>
-              <SettingRowTitle>{t('settings.data.v1_remigration.title')}</SettingRowTitle>
-              <RowFlex className="gap-1.25">
-                <Button onClick={() => V1RemigrationPopup.show()} variant="outline">
-                  {t('settings.data.v1_remigration.button')}
-                </Button>
-              </RowFlex>
-            </SettingRow>
-          </>
-        )}
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-data-reset" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.data_reset.title')}</SettingRowTitle>
-          <RowFlex className="gap-1.25">
-            <Button onClick={handleDataReset} variant="destructive">
-              {t('settings.data.data_reset.button')}
-            </Button>
-          </RowFlex>
+          <Button
+            className="ml-auto h-8 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:border-destructive"
+            onClick={handleDataReset}
+            variant="outline">
+            {t('settings.data.data_reset.button')}
+          </Button>
         </SettingRow>
-      </SettingGroup>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.privacy.title')}</SettingTitle>
-        <SettingDivider />
-        <SettingRow id="setting-data-data-privacy-mode" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.privacy.enable_privacy_mode')}</SettingRowTitle>
-          <Switch
-            checked={enableDataCollection}
-            onCheckedChange={(v) => {
-              void setEnableDataCollection(v)
-            }}
-          />
-        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
     </>
   )
@@ -459,21 +442,33 @@ const BasicDataSettings: React.FC = () => {
 
 const CacheText = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (
   <span
-    className={cn('ml-1.25 inline-block text-left align-middle text-foreground-tertiary text-xs leading-4', className)}
+    className={cn('ml-1.25 inline-block text-left align-middle text-xs leading-4 text-foreground-tertiary', className)}
     {...props}
   />
 )
 
-const PathText = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (
-  <span
-    className={cn('ml-1.25 inline-block min-w-0 flex-1 cursor-pointer truncate text-right align-middle', className)}
-    {...props}
-  />
-)
+function DirectoryPath({
+  path,
+  homePath,
+  onOpen
+}: {
+  path: string
+  homePath?: string
+  onOpen: (path: string) => void
+}) {
+  const relativePath = homePath && path.startsWith(homePath) ? path.slice(homePath.length) : ''
+  const displayPath = relativePath.startsWith('/') || relativePath.startsWith('\\') ? `~${relativePath}` : path
 
-const PathRow = ({ className, ...props }: React.ComponentPropsWithoutRef<typeof RowFlex>) => (
-  <RowFlex className={cn('w-0 min-w-0 flex-1 items-center gap-1.25', className)} {...props} />
-)
+  return (
+    <button
+      type="button"
+      className="min-w-0 cursor-pointer truncate text-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-ring"
+      title={path}
+      onClick={() => onOpen(path)}>
+      {displayPath}
+    </button>
+  )
+}
 
 const MigrationModalContent = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
   <div className={cn('flex flex-col py-5 pb-2.5', className)} {...props} />
@@ -488,13 +483,13 @@ const MigrationPathRow = ({ className, ...props }: React.ComponentPropsWithoutRe
 )
 
 const MigrationPathLabel = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div className={cn('font-semibold text-[15px] text-foreground', className)} {...props} />
+  <div className={cn('text-[15px] font-semibold text-foreground', className)} {...props} />
 )
 
 const MigrationPathValue = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
   <div
     className={cn(
-      'break-all rounded border border-border bg-background-subtle px-3 py-2 text-muted-foreground text-sm',
+      'rounded border border-border bg-background-subtle px-3 py-2 text-sm break-all text-muted-foreground',
       className
     )}
     {...props}
