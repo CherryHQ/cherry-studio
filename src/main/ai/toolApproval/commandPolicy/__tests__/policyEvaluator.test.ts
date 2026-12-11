@@ -296,6 +296,28 @@ describe('structured command policy', () => {
     expect((await evaluate("pwsh -Command 'Remove-Item file'", 'assistant')).effect).toBe('deny')
   })
 
+  it('parses pwsh heredoc bodies with the powershell dialect', async () => {
+    for (const command of [
+      "pwsh <<'EOF'\nRemove-Item file\nEOF",
+      "pwsh - <<'EOF'\nri -Recurse C:\\temp\nEOF",
+      "cat <<'EOF' | pwsh\nRemove-Item file\nEOF",
+      "pwsh -NoProfile -Command - <<'EOF'\nRemove-Item file\nEOF"
+    ]) {
+      expect((await evaluate(command, 'assistant')).effect).toBe('deny')
+    }
+
+    const decision = await evaluate("pwsh <<'EOF'\nRemove-Item file\nEOF")
+    expect(decision.effect).toBe('ask')
+    expect(decision.hits.map(({ ruleId }) => ruleId)).toContain('permanent-deletion')
+
+    const invocation = await resolveInvocationCommands("pwsh <<'EOF'\nri -Recurse C:\\temp\nEOF", 'bash')
+    expect(invocation.commands.map(({ executable }) => executable)).toContain('remove-item')
+
+    expect((await evaluate("pwsh -Command 'Write-Output ok' <<'EOF'\nRemove-Item file\nEOF", 'assistant')).effect).toBe(
+      'ask'
+    )
+  })
+
   it('keeps a proven denial when another branch exceeds the nesting bound', async () => {
     let nested = 'git status'
     for (let index = 0; index < 10; index++) nested = `bash -c '${nested.replace(/'/g, "'\\''")}'`
