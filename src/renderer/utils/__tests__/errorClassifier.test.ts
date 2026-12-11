@@ -552,6 +552,22 @@ required service tier.`
   })
 
   // Permission — 403 means the key was accepted, so it must not read as "invalid API key".
+  it.each([
+    [
+      'permission',
+      { type: 'permission_error', code: 'AMD_ACCESS_DENIED', message: 'AMD denied access to this model.' }
+    ],
+    ['quota', { type: 'new_api_error', message: 'insufficient user quota, remaining balance: $0.000000' }]
+  ] as const)('classifies a Work error with an HTTP status in its text as %s', (category, body) => {
+    const serialized = serializeError(new Error(`403: ${JSON.stringify({ error: body, type: 'error' })}`))
+
+    expect(classifyError(serialized, 'cherryin')).toEqual({
+      category,
+      i18nKey: `error.diagnosis.${category}`,
+      navTarget: '/settings/provider?id=cherryin'
+    })
+  })
+
   it('classifies 403 as permission, not auth', () => {
     const result = classifyError(makeError({ statusCode: 403 }), 'openai')
     expect(result.category).toBe('permission')

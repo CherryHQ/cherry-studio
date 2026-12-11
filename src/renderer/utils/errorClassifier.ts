@@ -294,7 +294,9 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     const model = classify('model')
     return localFailure.providerId && !localFailure.modelId ? { ...model, navTarget: '/settings/provider' } : model
   }
-  const numStatus = getErrorHttpStatus(error)
+  // Work runtimes can carry gateway rejections as a status-prefixed JSON body in a plain Error.
+  const gatewayStatus = /^\s*([45]\d{2}):\s*\{/.exec(error.message ?? '')?.[1]
+  const numStatus = getErrorHttpStatus(error) ?? (gatewayStatus ? Number(gatewayStatus) : undefined)
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''
