@@ -44,6 +44,9 @@ vi.mock('@renderer/hooks/useKnowledgeItems', () => ({
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
     request: vi.fn(async (route: string, handle?: { path?: string }) => {
+      if (route === 'file.select_folder') {
+        return mockSelectFolder(handle)
+      }
       if (route !== 'file.get_metadata') {
         return undefined
       }
@@ -331,7 +334,6 @@ describe('AddKnowledgeItemDialog', () => {
     ;(window as any).api = {
       file: {
         select: mockFileSelect,
-        selectFolder: mockSelectFolder,
         getPathForFile: mockGetPathForFile,
         readExternal: mockReadExternal
       }

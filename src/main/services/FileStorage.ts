@@ -27,7 +27,6 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { assertOutsideManagedStorageMutation } from '@main/services/file'
-import { validateNotesDirectory as validateNotesDirectoryPath } from '@main/services/notesDirectory'
 import { getFileType } from '@main/utils/file'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
 import { checkName, getName, readTextFileWithAutoEncoding, sanitizeFilename } from '@main/utils/legacyFile'
@@ -467,10 +466,6 @@ class FileStorage {
     }
   }
 
-  public validateNotesDirectory = async (_: Electron.IpcMainInvokeEvent, dirPath: string): Promise<boolean> => {
-    return validateNotesDirectoryPath(dirPath)
-  }
-
   public save = async (
     event: Electron.IpcMainInvokeEvent,
     fileName: string,
@@ -523,25 +518,6 @@ class FileStorage {
       logger.error('[IPC - Error] An error occurred saving the image:', error as Error)
     }
     return false
-  }
-
-  public selectFolder = async (_: Electron.IpcMainInvokeEvent, options: OpenDialogOptions): Promise<string | null> => {
-    try {
-      const result: OpenDialogReturnValue = await dialog.showOpenDialog({
-        title: t('dialog.select_folder'),
-        properties: ['openDirectory'],
-        ...options
-      })
-
-      if (!result.canceled && result.filePaths.length > 0) {
-        return result.filePaths[0]
-      }
-
-      return null
-    } catch (err) {
-      logger.error('[IPC - Error] An error occurred selecting the folder:', err as Error)
-      return null
-    }
   }
 
   /**

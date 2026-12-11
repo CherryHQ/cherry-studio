@@ -75,7 +75,6 @@ export async function registerIpc() {
   handleGuarded(IpcChannel.File_Rename, fileManager.renameFile.bind(fileManager))
   handleGuarded(IpcChannel.File_RenameDir, fileManager.renameDir.bind(fileManager))
   handleGuarded(IpcChannel.File_Get, fileManager.getFile.bind(fileManager))
-  handleGuarded(IpcChannel.File_SelectFolder, fileManager.selectFolder.bind(fileManager))
   handleGuarded(IpcChannel.File_CreateTempFile, fileManager.createTempFile.bind(fileManager))
   handleGuarded(IpcChannel.File_Mkdir, fileManager.mkdir.bind(fileManager))
   handleGuarded(IpcChannel.File_Write, fileManager.writeFile.bind(fileManager))
@@ -86,7 +85,6 @@ export async function registerIpc() {
     searchListDirectoryEntries(dirPath, options)
   )
   handleGuarded(IpcChannel.File_CheckFileName, fileManager.fileNameGuard.bind(fileManager))
-  handleGuarded(IpcChannel.File_ValidateNotesDirectory, fileManager.validateNotesDirectory.bind(fileManager))
   handleGuarded(IpcChannel.File_BatchUploadMarkdown, fileManager.batchUploadMarkdownFiles.bind(fileManager))
 
   // fs

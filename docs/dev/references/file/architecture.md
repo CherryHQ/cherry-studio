@@ -159,9 +159,9 @@ optional dialog title, and an option that lets the user create a directory from 
 It returns the selected absolute path or `null` when the user cancels.
 
 `file.validate_notes_directory` is a transport adapter for the existing Notes-directory selection
-policy in `src/main/services/notesDirectory.ts`, shared with legacy `FileStorage`. This stateless
-Notes-owned module belongs to the business tier, outside foundation helpers and the generic
-file-service module; Notes path resolution retains its default-directory fallback.
+policy in `src/main/services/notesDirectory.ts`. This stateless Notes-owned module belongs to the
+business tier, outside foundation helpers and the generic file-service module; Notes path
+resolution retains its default-directory fallback.
 
 The adapter uses `dispatchHandle` for routes that support both handle kinds:
 
