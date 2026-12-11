@@ -242,13 +242,32 @@ describe('SelectedModelsTrigger', () => {
         providers={providers}
         fallbackLabel="Select model"
         compactLabel
+        statusLabel="High"
+        statusFastActive
+        onModelsChange={vi.fn()}
+        onRestore={vi.fn()}
+      />
+    )
+
+    expect(screen.getByTestId('selected-models-trigger-status')).toHaveTextContent('·High')
+    expect(screen.getByTestId('selected-models-trigger-fast')).toBeInTheDocument()
+
+    rerender(
+      <SelectedModelsTrigger
+        models={[modelA]}
+        assistantModel={modelA}
+        providers={providers}
+        fallbackLabel="Select model"
+        compactLabel
         iconOnly
         statusLabel="High"
+        statusFastActive
         onModelsChange={vi.fn()}
         onRestore={vi.fn()}
       />
     )
 
     expect(screen.queryByTestId('selected-models-trigger-status')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('selected-models-trigger-fast')).not.toBeInTheDocument()
   })
 })

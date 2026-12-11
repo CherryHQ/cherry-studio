@@ -348,4 +348,33 @@ describe('ModelSelectorDetailCard', () => {
 
     expect(screen.getByTestId('model-selector-detail-panel').style.transform).toBe('translateY(280px)')
   })
+
+  it('displays read-only service tier and fast mode capability metadata on the detail card', () => {
+    const model = makeModel({
+      supportsFastMode: true,
+      requestControls: {
+        serviceTier: { default: 'standard', options: ['standard', 'fast', 'flex'] }
+      }
+    })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name={model.name}
+        modelIdentifier="gpt-4o"
+        providerName="OpenAI"
+        tags={[]}
+        model={model}
+        layout="panel"
+      />
+    )
+
+    expect(screen.getByText('agent.speed.service_tier.label')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'agent.speed.service_tier.standard, agent.speed.service_tier.fast, agent.speed.service_tier.flex'
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByText('agent.speed.label')).toBeInTheDocument()
+    expect(screen.getByText('agent.speed.fast')).toBeInTheDocument()
+  })
 })

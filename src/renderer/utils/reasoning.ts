@@ -2,7 +2,14 @@ import type { TFunction } from 'i18next'
 
 import type { ThinkingOption } from '@renderer/types/reasoning'
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
-import type { Model } from '@shared/data/types/model'
+import type { Model, ServiceTierSelection } from '@shared/data/types/model'
+
+export const SERVICE_TIER_LABEL_KEYS: Record<ServiceTierSelection, string> = {
+  standard: 'agent.speed.service_tier.standard',
+  auto: 'agent.speed.service_tier.auto',
+  fast: 'agent.speed.service_tier.fast',
+  flex: 'agent.speed.service_tier.flex'
+}
 
 export const REASONING_EFFORT_ORDER: readonly ThinkingOption[] = [
   'default',

@@ -1,4 +1,4 @@
-import { Bot, ChevronDown } from 'lucide-react'
+import { Bot, ChevronDown, Zap } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -113,7 +113,8 @@ export function ChatModelControl({
   const modelLabel = model ? `${model.name} | ${modelProviderName}` : selectModelLabel
   const modelDisplayLabel = model ? (compact ? model.name : modelLabel) : selectModelLabel
   const speedSummary = speedControl ? getModelSpeedSummary(speedControl, t) : null
-  const statusLabel = speedSummary?.hasControls ? speedSummary.label : undefined
+  const statusLabel = speedSummary?.hasControls ? speedSummary.compactLabel || undefined : undefined
+  const statusFastActive = Boolean(speedSummary?.fastActive)
   const speedFooterContent = speedControl ? (
     <ModelSpeedControlPanel
       {...speedControl}
@@ -182,6 +183,7 @@ export function ChatModelControl({
             iconOnly={iconOnly}
             compactLabel={compact}
             statusLabel={statusLabel}
+            statusFastActive={statusFastActive}
             popoverSide={side}
             popoverAlign={align}
             models={selectedMentionedModels}
@@ -216,12 +218,25 @@ export function ChatModelControl({
           <span className={cn(compact ? 'max-w-40' : 'max-w-52', modelLabelClassName)} title={modelLabel}>
             {modelDisplayLabel}
           </span>
-          {statusLabel && !iconOnly ? (
+          {(statusLabel || statusFastActive) && !iconOnly ? (
             <span
               data-testid="model-control-status"
               className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-              <span aria-hidden="true">·</span>
-              <span>{statusLabel}</span>
+              {statusLabel ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{statusLabel}</span>
+                </>
+              ) : null}
+              {statusFastActive ? (
+                <Zap
+                  size={12}
+                  fill="currentColor"
+                  aria-label={t('agent.speed.fast')}
+                  data-testid="model-control-fast"
+                  className="shrink-0 text-primary"
+                />
+              ) : null}
             </span>
           ) : null}
           <ChevronDown

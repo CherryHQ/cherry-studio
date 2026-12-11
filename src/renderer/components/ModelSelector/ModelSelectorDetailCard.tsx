@@ -8,7 +8,7 @@ import { FloatingSurface, HoverCard, HoverCardContent, HoverCardTrigger, ScrollA
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { getModelDisplayTags, ModelTag, type ModelDisplayTag } from '@renderer/components/tags/Model'
 import type { ThinkingOption } from '@renderer/types/reasoning'
-import { reasoningEffortLabel } from '@renderer/utils/reasoning'
+import { reasoningEffortLabel, SERVICE_TIER_LABEL_KEYS } from '@renderer/utils/reasoning'
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -166,9 +166,13 @@ export function ModelSelectorDetailCardContent({
         t
       )
   const imageModes = model ? formatImageGenerationModes(model, t) : undefined
+  const serviceTiers = model?.requestControls?.serviceTier?.options?.length
+    ? model.requestControls.serviceTier.options.map((tier) => t(SERVICE_TIER_LABEL_KEYS[tier])).join(', ')
+    : undefined
+  const fastModeDetail = model?.supportsFastMode ? t('agent.speed.fast') : undefined
   const hasTokenDetails =
     model && (model.contextWindow != null || model.maxInputTokens != null || model.maxOutputTokens != null)
-  const hasCapabilityDetails = Boolean(reasoningEfforts || imageModes)
+  const hasCapabilityDetails = Boolean(reasoningEfforts || imageModes || serviceTiers || fastModeDetail)
   const hasDescription = description != null && description !== '' && typeof description !== 'boolean'
 
   const metadataBody = (
@@ -210,6 +214,8 @@ export function ModelSelectorDetailCardContent({
         <dl className="mt-3 space-y-1.5 border-t border-border pt-3">
           <DetailRow label={t('assistants.settings.reasoning_effort.label')} value={reasoningEfforts} />
           <DetailRow label={t('models.detail.image_modes')} value={imageModes} />
+          <DetailRow label={t('agent.speed.service_tier.label')} value={serviceTiers} />
+          <DetailRow label={t('agent.speed.label')} value={fastModeDetail} />
         </dl>
       ) : null}
     </>

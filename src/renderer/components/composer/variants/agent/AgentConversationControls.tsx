@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, CircleSlash, Folder, Sparkles, TriangleAlert, X } from 'lucide-react'
+import { Bot, ChevronDown, CircleSlash, Folder, Sparkles, TriangleAlert, X, Zap } from 'lucide-react'
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -258,7 +258,8 @@ function ModelControl({
   const modelDisplayLabel = model ? (compact ? model.name : modelLabel) : selectModelLabel
   const avatarSize = compact ? 16 : 20
   const speedSummary = speedControl ? getModelSpeedSummary(speedControl, t) : null
-  const statusLabel = speedSummary?.hasControls ? speedSummary.label : undefined
+  const statusLabel = speedSummary?.hasControls ? speedSummary.compactLabel || undefined : undefined
+  const statusFastActive = Boolean(speedSummary?.fastActive)
   const speedFooterContent = speedControl ? (
     <ModelSpeedControlPanel
       {...speedControl}
@@ -286,12 +287,25 @@ function ModelControl({
         )}>
         {modelDisplayLabel}
       </span>
-      {statusLabel && !iconOnly ? (
+      {(statusLabel || statusFastActive) && !iconOnly ? (
         <span
           data-testid="model-control-status"
           className="inline-flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
-          <span aria-hidden="true">·</span>
-          <span>{statusLabel}</span>
+          {statusLabel ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{statusLabel}</span>
+            </>
+          ) : null}
+          {statusFastActive ? (
+            <Zap
+              size={12}
+              fill="currentColor"
+              aria-label={t('agent.speed.fast')}
+              data-testid="model-control-fast"
+              className="shrink-0 text-primary"
+            />
+          ) : null}
         </span>
       ) : null}
       <ChevronDown

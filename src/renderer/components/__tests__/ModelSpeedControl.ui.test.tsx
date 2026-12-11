@@ -7,6 +7,7 @@ import type { ThinkingOption } from '@renderer/types/reasoning'
 import { type Model, MODEL_CAPABILITY, type ServiceTierSelection } from '@shared/data/types/model'
 
 import {
+  getModelSpeedSummary,
   ModelSpeedControl,
   ModelSpeedControlPanel,
   ReasoningEffortPanel,
@@ -101,7 +102,13 @@ vi.mock('@cherrystudio/ui', () => ({
       </button>
     </div>
   ),
-  ScrollArea: ({ children }: { children: ReactNode }) => <div data-slot="scroll-area">{children}</div>
+  ScrollArea: ({ children }: { children: ReactNode }) => <div data-slot="scroll-area">{children}</div>,
+  Tooltip: ({ children, content }: { children: ReactNode; content?: ReactNode }) => (
+    <div>
+      {children}
+      {content ? <div data-testid="tooltip-content">{content}</div> : null}
+    </div>
+  )
 }))
 
 const codexModel = {
@@ -608,5 +615,143 @@ describe('ModelSpeedControl service tiers', () => {
     const nextIndicator = radiogroup.querySelector<HTMLElement>('[data-testid="compact-reasoning-effort-indicator"]')
     expect(nextIndicator).not.toBeNull()
     expect(nextIndicator).not.toBe(indicator)
+  })
+
+  it('renders compact service tier as a single-row segmented slider with tooltip descriptions and updates on click', async () => {
+    const user = userEvent.setup()
+    const onServiceTierChange = vi.fn()
+    const tierModel: Model = {
+      ...codexModel,
+      requestControls: {
+        serviceTier: {
+          default: 'standard',
+          options: ['standard', 'fast', 'flex'],
+          values: { flex: 'flex' }
+        }
+      }
+    }
+
+    const { rerender } = render(
+      <ModelSpeedControlPanel
+        model={tierModel}
+        reasoningEffort="default"
+        serviceTier="standard"
+        compact
+        onReasoningEffortChange={vi.fn()}
+        onServiceTierChange={onServiceTierChange}
+      />
+    )
+
+    const tierGroup = screen.getByRole('radiogroup', { name: 'agent.speed.service_tier.label' })
+    const indicator = tierGroup.querySelector<HTMLElement>('[data-testid="compact-service-tier-indicator"]')
+    expect(indicator).not.toBeNull()
+    expect(indicator!.style.transform).toBe('translateX(0%)')
+    expect(screen.getByText('agent.speed.service_tier.flex.description')).toBeInTheDocument()
+    expect(screen.getByText('agent.speed.service_tier.provider_value')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
+    expect(onServiceTierChange).toHaveBeenCalledExactlyOnceWith('flex')
+
+    rerender(
+      <ModelSpeedControlPanel
+        model={tierModel}
+        reasoningEffort="default"
+        serviceTier="flex"
+        compact
+        onReasoningEffortChange={vi.fn()}
+        onServiceTierChange={onServiceTierChange}
+      />
+    )
+
+    expect(tierGroup.querySelector('[data-testid="compact-service-tier-indicator"]')).toBe(indicator)
+    expect(indicator!.style.transform).toMatch(/^translateX\([1-9]\d*%/)
+
+    // A stored tier unsupported by the model renders disabled with an explanation tooltip.
+    rerender(
+      <ModelSpeedControlPanel
+        model={tierModel}
+        reasoningEffort="default"
+        serviceTier="auto"
+        compact
+        onReasoningEffortChange={vi.fn()}
+        onServiceTierChange={onServiceTierChange}
+      />
+    )
+    expect(screen.getByRole('radio', { name: 'agent.speed.service_tier.auto' })).toBeDisabled()
+    expect(screen.getByText('agent.speed.service_tier.unsupported')).toBeInTheDocument()
+  })
+
+  it('summarizes non-default service tier in compactLabel and exposes fastActive separately from label text', () => {
+    const t = (key: string) => key
+    const tierModel: Model = {
+      ...codexModel,
+      supportsFastMode: true,
+      requestControls: { serviceTier: { default: 'standard', options: ['standard', 'fast', 'flex'] } }
+    }
+
+    expect(
+      getModelSpeedSummary(
+        {
+          model: tierModel,
+          reasoningEffort: 'high',
+          serviceTier: 'standard',
+          fastMode: true,
+          onServiceTierChange: vi.fn(),
+          onFastModeChange: vi.fn()
+        },
+        t as never
+      )
+    ).toMatchObject({
+      fastActive: true,
+      compactLabel: 'assistants.settings.reasoning_effort.high',
+      label: 'assistants.settings.reasoning_effort.high · agent.speed.fast'
+    })
+
+    expect(
+      getModelSpeedSummary(
+        {
+          model: tierModel,
+          reasoningEffort: 'high',
+          serviceTier: 'flex',
+          fastMode: false,
+          onServiceTierChange: vi.fn(),
+          onFastModeChange: vi.fn()
+        },
+        t as never
+      )
+    ).toMatchObject({
+      fastActive: false,
+      compactLabel: 'assistants.settings.reasoning_effort.high · agent.speed.service_tier.flex',
+      label: 'assistants.settings.reasoning_effort.high · agent.speed.service_tier.flex'
+    })
+
+    const tierOnlyModel: Model = {
+      ...tierModel,
+      capabilities: [],
+      reasoning: undefined,
+      supportsFastMode: false
+    }
+    expect(
+      getModelSpeedSummary(
+        {
+          model: tierOnlyModel,
+          reasoningEffort: 'default',
+          serviceTier: 'standard',
+          onServiceTierChange: vi.fn()
+        },
+        t as never
+      ).compactLabel
+    ).toBe('')
+    expect(
+      getModelSpeedSummary(
+        {
+          model: tierOnlyModel,
+          reasoningEffort: 'default',
+          serviceTier: 'flex',
+          onServiceTierChange: vi.fn()
+        },
+        t as never
+      ).compactLabel
+    ).toBe('agent.speed.service_tier.flex')
   })
 })

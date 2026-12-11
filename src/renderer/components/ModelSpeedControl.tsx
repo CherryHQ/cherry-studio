@@ -20,10 +20,16 @@ import {
   RadioGroup,
   RadioGroupItem,
   ScrollArea,
-  Slider
+  Slider,
+  Tooltip
 } from '@cherrystudio/ui'
 import type { ThinkingOption } from '@renderer/types/reasoning'
-import { getOrderedThinkingOptions, REASONING_EFFORT_ORDER, reasoningEffortLabel } from '@renderer/utils/reasoning'
+import {
+  getOrderedThinkingOptions,
+  REASONING_EFFORT_ORDER,
+  reasoningEffortLabel,
+  SERVICE_TIER_LABEL_KEYS
+} from '@renderer/utils/reasoning'
 import { cn } from '@renderer/utils/style'
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import type { Model, ReasoningSummary, ServiceTierSelection } from '@shared/data/types/model'
@@ -34,13 +40,6 @@ const SUMMARY_LABEL_KEYS: Record<ReasoningSummary, string> = {
   auto: 'agent.speed.summary.auto',
   concise: 'agent.speed.summary.concise',
   detailed: 'agent.speed.summary.detailed'
-}
-
-const SERVICE_TIER_LABEL_KEYS: Record<ServiceTierSelection, string> = {
-  standard: 'agent.speed.service_tier.standard',
-  auto: 'agent.speed.service_tier.auto',
-  fast: 'agent.speed.service_tier.fast',
-  flex: 'agent.speed.service_tier.flex'
 }
 
 const SERVICE_TIER_DESCRIPTION_KEYS: Record<ServiceTierSelection, string> = {
@@ -76,8 +75,10 @@ export interface ModelSpeedSummary {
   supportsReasoning: boolean
   supportsServiceTier: boolean
   supportsFast: boolean
+  fastActive: boolean
   hasControls: boolean
   label: string
+  compactLabel: string
 }
 
 export type ModelSpeedControlPanelProps = Omit<ModelSpeedControlProps, 'side'> & {
@@ -243,29 +244,38 @@ export function resolveSupportedServiceTier(model: Model, tier: ServiceTierSelec
   return control.options.includes(tier) ? tier : control.default
 }
 
-interface CompactReasoningEffortRowProps {
-  supportsReasoning: boolean
-  effortControlLabel: string
+interface CompactSegmentedOption {
+  value: string
+  label: string
+  disabled?: boolean
+  tooltip?: ReactNode
+}
+
+interface CompactSegmentedRowProps {
+  supportsControl: boolean
+  controlLabel: string
   headerFallbackLabel?: string
-  options: readonly { value: string; label: string }[]
+  options: readonly CompactSegmentedOption[]
   currentValue?: string
+  indicatorTestId?: string
   headerExtra?: ReactNode
   disabled?: boolean
   readOnlyNotice?: string
   onSelect: (value: string) => void
 }
 
-function CompactReasoningEffortRow({
-  supportsReasoning,
-  effortControlLabel,
+function CompactSegmentedRow({
+  supportsControl,
+  controlLabel,
   headerFallbackLabel,
   options,
   currentValue,
+  indicatorTestId = 'compact-reasoning-effort-indicator',
   headerExtra,
   disabled = false,
   readOnlyNotice,
   onSelect
-}: CompactReasoningEffortRowProps) {
+}: CompactSegmentedRowProps) {
   const optionCount = options.length
   const activeIndex = currentValue ? options.findIndex((option) => option.value === currentValue) : -1
   const optionsKey = options.map((option) => option.value).join('\0')
@@ -278,16 +288,13 @@ function CompactReasoningEffortRow({
         </p>
       ) : null}
       <div className="flex items-center gap-2">
-        {supportsReasoning || headerFallbackLabel ? (
+        {supportsControl || headerFallbackLabel ? (
           <span className="shrink-0 font-medium text-[11px] text-muted-foreground">
-            {supportsReasoning ? effortControlLabel : headerFallbackLabel}
+            {supportsControl ? controlLabel : headerFallbackLabel}
           </span>
         ) : null}
-        {supportsReasoning ? (
-          <div
-            role="radiogroup"
-            aria-label={effortControlLabel}
-            className="min-w-0 flex-1 rounded-lg bg-muted/70 p-0.5">
+        {supportsControl ? (
+          <div role="radiogroup" aria-label={controlLabel} className="min-w-0 flex-1 rounded-lg bg-muted/70 p-0.5">
             <div
               className="relative grid items-center"
               style={{ gridTemplateColumns: `repeat(${Math.max(optionCount, 1)}, minmax(0, 1fr))` }}>
@@ -295,7 +302,7 @@ function CompactReasoningEffortRow({
                 <span
                   key={optionsKey}
                   aria-hidden="true"
-                  data-testid="compact-reasoning-effort-indicator"
+                  data-testid={indicatorTestId}
                   className={cn(
                     'pointer-events-none absolute inset-y-0 left-0 z-0 rounded-md bg-background shadow-xs will-change-transform',
                     'transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
@@ -309,19 +316,20 @@ function CompactReasoningEffortRow({
               ) : null}
               {options.map((option) => {
                 const selected = option.value === currentValue
-                return (
+                const optionDisabled = disabled || option.disabled
+                const button = (
                   <button
-                    key={option.value}
+                    key={option.tooltip ? undefined : option.value}
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    disabled={disabled}
-                    title={option.label}
+                    disabled={optionDisabled}
+                    title={option.tooltip ? undefined : option.label}
                     onClick={() => {
-                      if (!disabled && option.value !== currentValue) onSelect(option.value)
+                      if (!optionDisabled && option.value !== currentValue) onSelect(option.value)
                     }}
                     className={cn(
-                      'relative z-10 h-6 min-w-0 cursor-pointer truncate rounded-md px-1.5 text-[11px] transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50',
+                      'relative z-10 h-6 w-full min-w-0 cursor-pointer truncate rounded-md px-1.5 text-[11px] transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50',
                       selected
                         ? 'font-medium text-foreground'
                         : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
@@ -329,11 +337,19 @@ function CompactReasoningEffortRow({
                     {option.label}
                   </button>
                 )
+
+                return option.tooltip ? (
+                  <Tooltip key={option.value} content={option.tooltip} delay={300} fullWidthTrigger>
+                    {button}
+                  </Tooltip>
+                ) : (
+                  button
+                )
               })}
             </div>
           </div>
         ) : null}
-        {headerExtra ? <div className={cn('shrink-0', !supportsReasoning && 'ml-auto')}>{headerExtra}</div> : null}
+        {headerExtra ? <div className={cn('shrink-0', !supportsControl && 'ml-auto')}>{headerExtra}</div> : null}
       </div>
     </>
   )
@@ -570,17 +586,26 @@ function computeModelSpeedState(
   const effortLabel = displayedEffort ? reasoningEffortLabel(displayedEffort, t) : ''
   const effectiveServiceTier = resolveSupportedServiceTier(model, serviceTier)
   const serviceTierDiffers = storedServiceTier !== effectiveServiceTier
+  const defaultServiceTier = model.requestControls?.serviceTier?.default ?? 'standard'
+  const hasNonDefaultServiceTier =
+    supportsServiceTier && (serviceTierDiffers || effectiveServiceTier !== defaultServiceTier)
   const serviceTierLabel = serviceTierDiffers
     ? `${t(SERVICE_TIER_LABEL_KEYS[storedServiceTier])} → ${t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])}`
     : t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])
+  const fastActive = supportsFast && fastMode
   const triggerLabel = fastMode ? t('agent.speed.fast') : t('agent.speed.label')
   const hasControls = supportsReasoning || supportsServiceTier || supportsFast
+  const compactLabel = !hasControls
+    ? ''
+    : [supportsReasoning ? effortLabel : null, hasNonDefaultServiceTier ? serviceTierLabel : null]
+        .filter(Boolean)
+        .join(' · ')
   const label = !hasControls
     ? ''
     : supportsReasoning
-      ? fastMode && supportsFast
-        ? `${effortLabel} · ${t('agent.speed.fast')}`
-        : effortLabel
+      ? [effortLabel, hasNonDefaultServiceTier ? serviceTierLabel : null, fastActive ? t('agent.speed.fast') : null]
+          .filter(Boolean)
+          .join(' · ')
       : supportsServiceTier
         ? serviceTierLabel
         : triggerLabel
@@ -589,6 +614,7 @@ function computeModelSpeedState(
     reasoningOptions,
     supportsReasoning,
     supportsFast,
+    fastActive,
     serviceTierOptions,
     supportsServiceTier,
     storedServiceTier,
@@ -606,7 +632,8 @@ function computeModelSpeedState(
     serviceTierDiffers,
     serviceTierLabel,
     hasControls,
-    label
+    label,
+    compactLabel
   }
 }
 
@@ -622,8 +649,10 @@ export function getModelSpeedSummary(
     supportsReasoning: state.supportsReasoning,
     supportsServiceTier: state.supportsServiceTier,
     supportsFast: state.supportsFast,
+    fastActive: state.fastActive,
     hasControls: state.hasControls,
-    label: state.label
+    label: state.label,
+    compactLabel: state.compactLabel
   }
 }
 
@@ -706,16 +735,25 @@ export function ModelSpeedControlPanel({
   }
 
   const fastToggle = supportsFast ? (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      className={cn('rounded-full', compact && 'size-6', fastMode && 'text-primary hover:text-primary')}
-      aria-label={t('agent.speed.fast')}
-      aria-pressed={fastMode}
-      onClick={() => onFastModeChange?.(!fastMode)}>
-      <Zap size={compact ? 13 : 14} fill={fastMode ? 'currentColor' : 'none'} />
-    </Button>
+    <Tooltip content={t('agent.speed.fast')} delay={300}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className={cn(
+          compact ? 'h-6 w-6 rounded-md' : 'rounded-full',
+          compact
+            ? fastMode
+              ? 'bg-primary/12 text-primary hover:bg-primary/16 hover:text-primary'
+              : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+            : fastMode && 'text-primary hover:text-primary'
+        )}
+        aria-label={t('agent.speed.fast')}
+        aria-pressed={fastMode}
+        onClick={() => onFastModeChange?.(!fastMode)}>
+        <Zap size={compact ? 13 : 14} fill={fastMode ? 'currentColor' : 'none'} />
+      </Button>
+    </Tooltip>
   ) : null
 
   const compactEffortOptions = reasoningOptions.map((effort) => ({
@@ -723,13 +761,38 @@ export function ModelSpeedControlPanel({
     label: reasoningEffortLabel(effort, t)
   }))
 
+  const compactServiceTierOptions: CompactSegmentedOption[] = displayedServiceTiers.map((tier) => {
+    const isUnsupportedStoredTier = tier === storedServiceTier && serviceTierDiffers
+    const providerValue = serviceTierValues?.[tier]
+    return {
+      value: tier,
+      label: t(SERVICE_TIER_LABEL_KEYS[tier]),
+      disabled: isUnsupportedStoredTier,
+      tooltip: (
+        <div className="max-w-56 space-y-1 text-xs">
+          <p>{t(SERVICE_TIER_DESCRIPTION_KEYS[tier])}</p>
+          {isUnsupportedStoredTier ? (
+            <p className="opacity-80">
+              {t('agent.speed.service_tier.unsupported', {
+                effective: t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])
+              })}
+            </p>
+          ) : null}
+          {providerValue ? (
+            <p className="opacity-80">{t('agent.speed.service_tier.provider_value', { value: providerValue })}</p>
+          ) : null}
+        </div>
+      )
+    }
+  })
+
   const panelContent = (
     <>
       {supportsReasoning || supportsFast ? (
         compact ? (
-          <CompactReasoningEffortRow
-            supportsReasoning={supportsReasoning}
-            effortControlLabel={effortControlLabel}
+          <CompactSegmentedRow
+            supportsControl={supportsReasoning}
+            controlLabel={effortControlLabel}
             headerFallbackLabel={t('agent.speed.label')}
             options={compactEffortOptions}
             currentValue={effectiveReasoningEffort}
@@ -796,66 +859,83 @@ export function ModelSpeedControlPanel({
         </div>
       ) : null}
       {supportsServiceTier ? (
-        <div
-          className={cn(
-            (supportsReasoning || supportsFast || summaryOptions.length > 0) &&
-              cn('border-frame-border border-t', compact ? 'mt-2 pt-2' : 'mt-3 pt-3')
-          )}>
-          <div className="mb-2 flex items-center justify-between leading-none">
-            <span className="font-medium text-[11px] text-muted-foreground">{serviceTierControlLabel}</span>
-            {serviceTierValues && Object.values(serviceTierValues).some(Boolean) ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-expanded={showServiceTierDetails}
-                className="h-5 px-1 text-[11px] text-muted-foreground hover:text-foreground"
-                onClick={() => setShowServiceTierDetails((shown) => !shown)}>
-                {t('agent.speed.service_tier.details')}
-              </Button>
-            ) : null}
+        compact ? (
+          <div
+            className={cn(
+              (supportsReasoning || supportsFast || summaryOptions.length > 0) &&
+                'mt-2 border-frame-border border-t pt-2'
+            )}>
+            <CompactSegmentedRow
+              supportsControl
+              controlLabel={serviceTierControlLabel}
+              options={compactServiceTierOptions}
+              currentValue={storedServiceTier}
+              indicatorTestId="compact-service-tier-indicator"
+              onSelect={(tier) => onServiceTierChange?.(tier as ServiceTierSelection)}
+            />
           </div>
-          <RadioGroup
-            value={storedServiceTier}
-            aria-label={serviceTierControlLabel}
-            className="gap-0"
-            onValueChange={(tier) => onServiceTierChange?.(tier as ServiceTierSelection)}>
-            {displayedServiceTiers.map((tier) => {
-              const isUnsupportedStoredTier = tier === storedServiceTier && serviceTierDiffers
-              return (
-                <label
-                  key={tier}
-                  className={cn(
-                    'flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors',
-                    isUnsupportedStoredTier ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-accent'
-                  )}>
-                  <RadioGroupItem
-                    value={tier}
-                    size="sm"
-                    disabled={isUnsupportedStoredTier}
-                    aria-label={t(SERVICE_TIER_LABEL_KEYS[tier])}
-                  />
-                  <span className="flex min-w-0 flex-col">
-                    <span>{t(SERVICE_TIER_LABEL_KEYS[tier])}</span>
-                    <span className="text-muted-foreground">{t(SERVICE_TIER_DESCRIPTION_KEYS[tier])}</span>
-                    {isUnsupportedStoredTier ? (
-                      <span className="text-muted-foreground">
-                        {t('agent.speed.service_tier.unsupported', {
-                          effective: t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])
-                        })}
-                      </span>
-                    ) : null}
-                    {showServiceTierDetails && serviceTierValues?.[tier] ? (
-                      <span className="text-muted-foreground">
-                        {t('agent.speed.service_tier.provider_value', { value: serviceTierValues[tier] })}
-                      </span>
-                    ) : null}
-                  </span>
-                </label>
-              )
-            })}
-          </RadioGroup>
-        </div>
+        ) : (
+          <div
+            className={cn(
+              (supportsReasoning || supportsFast || summaryOptions.length > 0) &&
+                'mt-3 border-frame-border border-t pt-3'
+            )}>
+            <div className="mb-2 flex items-center justify-between leading-none">
+              <span className="font-medium text-[11px] text-muted-foreground">{serviceTierControlLabel}</span>
+              {serviceTierValues && Object.values(serviceTierValues).some(Boolean) ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-expanded={showServiceTierDetails}
+                  className="h-5 px-1 text-[11px] text-muted-foreground hover:text-foreground"
+                  onClick={() => setShowServiceTierDetails((shown) => !shown)}>
+                  {t('agent.speed.service_tier.details')}
+                </Button>
+              ) : null}
+            </div>
+            <RadioGroup
+              value={storedServiceTier}
+              aria-label={serviceTierControlLabel}
+              className="gap-0"
+              onValueChange={(tier) => onServiceTierChange?.(tier as ServiceTierSelection)}>
+              {displayedServiceTiers.map((tier) => {
+                const isUnsupportedStoredTier = tier === storedServiceTier && serviceTierDiffers
+                return (
+                  <label
+                    key={tier}
+                    className={cn(
+                      'flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors',
+                      isUnsupportedStoredTier ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-accent'
+                    )}>
+                    <RadioGroupItem
+                      value={tier}
+                      size="sm"
+                      disabled={isUnsupportedStoredTier}
+                      aria-label={t(SERVICE_TIER_LABEL_KEYS[tier])}
+                    />
+                    <span className="flex min-w-0 flex-col">
+                      <span>{t(SERVICE_TIER_LABEL_KEYS[tier])}</span>
+                      <span className="text-muted-foreground">{t(SERVICE_TIER_DESCRIPTION_KEYS[tier])}</span>
+                      {isUnsupportedStoredTier ? (
+                        <span className="text-muted-foreground">
+                          {t('agent.speed.service_tier.unsupported', {
+                            effective: t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])
+                          })}
+                        </span>
+                      ) : null}
+                      {showServiceTierDetails && serviceTierValues?.[tier] ? (
+                        <span className="text-muted-foreground">
+                          {t('agent.speed.service_tier.provider_value', { value: serviceTierValues[tier] })}
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+                )
+              })}
+            </RadioGroup>
+          </div>
+        )
       ) : null}
     </>
   )
@@ -997,9 +1077,9 @@ export function ReasoningEffortPanel({
   return (
     <div className={className}>
       {compact ? (
-        <CompactReasoningEffortRow
-          supportsReasoning
-          effortControlLabel={effortControlLabel}
+        <CompactSegmentedRow
+          supportsControl
+          controlLabel={effortControlLabel}
           options={orderedOptions}
           currentValue={currentValue}
           disabled={disabled}
