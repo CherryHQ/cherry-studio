@@ -244,7 +244,7 @@ releaseInfo:
     🐛 Bug Fixes
     - [Chat] Queued follow-up messages no longer dispatch out of order or pause unexpectedly when another drain trigger fires during an in-flight send.
     - [Chat] Link preview cards load Open Graph images from sites that send a same-origin Cross-Origin-Resource-Policy, and hide broken previews instead of showing a placeholder.
-    - [Mini Apps] cherry.storage now handles keys named like Object.prototype properties (such as constructor, toString, and __proto__) without IPC errors, and saved values persist across reads.
+    - [Mini Apps] cherry.storage now handles keys named like Object.prototype properties (such as constructor, toString, and `__proto__`) without IPC errors, and saved values persist across reads.
     - [Agent] Skills that are restricted to manual selection now work when chosen from the composer skill list, not only when typed as /skill:<name>.
     - [Agent] Pi Durable sessions, including forks, no longer get stuck unable to send, edit, or fork after a failed close.
     - [Agent] Closing a local ACP agent session no longer interrupts approval cancellation.
@@ -301,7 +301,7 @@ releaseInfo:
     🐛 问题修复
     - [对话] 当一次发送尚未完成时又触发排空，排队的后续消息不再乱序发送或无故暂停。
     - [对话] 链接预览卡片可加载发送同源 Cross-Origin-Resource-Policy 的站点上的 Open Graph 图片，并隐藏损坏的预览而不是显示占位图。
-    - [小程序] cherry.storage 现在可处理与 Object.prototype 属性同名的键（如 constructor、toString 和 __proto__），不再出现 IPC 错误，已保存的值在多次读取间保持有效。
+    - [小程序] cherry.storage 现在可处理与 Object.prototype 属性同名的键（如 constructor、toString 和 `__proto__`），不再出现 IPC 错误，已保存的值在多次读取间保持有效。
     - [智能体] 仅限手动选择的技能现在可从输入框技能列表中选择使用，而不只限于输入 /skill:<name>。
     - [智能体] Pi Durable 会话（包括其分叉）在关闭失败后不再卡住，无法发送、编辑或分叉。
     - [智能体] 关闭本地 ACP 智能体会话不再中断审批取消。
