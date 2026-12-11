@@ -1160,32 +1160,35 @@ const commandCodeFetcher: ModelFetcher = {
 const xapikeyFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.xapikey),
   fetch: async (provider, signal) => {
-    const modelsUrl =
-      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
-      `${formatApiHost(getBaseUrl(provider))}/models`
+    const baseUrl = formatApiHost(getBaseUrl(provider))
     const response = await getFromApi({
-      url: modelsUrl,
+      url: `${baseUrl}/models`,
       headers: defaultHeaders(provider),
       responseSchema: XApiKeyModelsResponseSchema,
       abortSignal: signal
     })
+    warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
-      dedup(response.data, (m) => m.id).map((m) => {
-        const { registryOverride } = providerRegistryService.resolveModel(provider, m.id)
-        const endpointTypes = resolveXApiKeyEndpointTypes(
-          m.supported_endpoints,
-          m.supported_endpoint_types,
-          registryOverride?.endpointTypes
-        )
-        const impliedCapability = endpointImpliedCapability(endpointTypes?.[0])
-        return toModel(m.id, provider, {
-          name: m.name || m.id,
-          ownedBy: m.owned_by,
-          ...(m.context_length ? { contextWindow: m.context_length } : {}),
-          endpointTypes,
-          ...(impliedCapability ? { capabilities: [impliedCapability] } : {})
+      dedup(response.data, (m) => m.id)
+        .map((m) => {
+          const { registryOverride } = providerRegistryService.resolveModel(provider, m.id)
+          const endpointTypes = resolveXApiKeyEndpointTypes(
+            m.supported_endpoints,
+            m.supported_endpoint_types,
+            registryOverride?.endpointTypes
+          )
+          if (!endpointTypes) return undefined
+
+          const impliedCapability = endpointImpliedCapability(endpointTypes[0])
+          return toModel(m.id, provider, {
+            name: m.name || m.id,
+            ownedBy: m.owned_by,
+            ...(m.context_length ? { contextWindow: m.context_length } : {}),
+            endpointTypes,
+            ...(impliedCapability ? { capabilities: [impliedCapability] } : {})
+          })
         })
-      })
+        .filter((model): model is Partial<Model> => Boolean(model))
     )
   }
 }

@@ -3011,10 +3011,7 @@
         },
         "openai-chat-completions": {
           "adapterFamily": "openai-compatible",
-          "baseUrl": "https://api.x-apikey.com/v1",
-          "modelsApiUrls": {
-            "default": "https://api.x-apikey.com/v1/models"
-          }
+          "baseUrl": "https://api.x-apikey.com/v1"
         },
         "openai-responses": {
           "adapterFamily": "openai",
@@ -3033,5 +3030,5 @@
       "name": "X-APIKEY"
     }
   ],
-  "version": "9f59df0570ab5496"
+  "version": "c5960a8e0df9b4c8"
 }

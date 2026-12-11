@@ -32,8 +32,7 @@ describe('portable registry', () => {
       endpointConfigs: {
         'openai-chat-completions': {
           adapterFamily: 'openai-compatible',
-          baseUrl: 'https://api.x-apikey.com/v1',
-          modelsApiUrls: { default: 'https://api.x-apikey.com/v1/models' }
+          baseUrl: 'https://api.x-apikey.com/v1'
         },
         'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://api.x-apikey.com/v1' },
         'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://api.x-apikey.com/v1' }

@@ -2340,8 +2340,7 @@ describe('listModels — X-APIKEY advertised routes', () => {
     defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
     endpointConfigs: {
       [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
-        baseUrl: 'https://api.x-apikey.com/v1',
-        modelsApiUrls: { default: 'https://api.x-apikey.com/v1/models' }
+        baseUrl: 'https://api.x-apikey.com/v1'
       },
       [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.x-apikey.com/v1' },
       [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.x-apikey.com/v1' }
@@ -2370,8 +2369,8 @@ describe('listModels — X-APIKEY advertised routes', () => {
       [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
     ],
     ['empty-bot', [], undefined, [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]],
-    ['unknown-bot', ['/v1/systemone'], undefined, undefined]
-  ] satisfies [string, string[] | undefined, string[] | undefined, EndpointType[] | undefined][])(
+    ['no-metadata-bot', undefined, undefined, [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]]
+  ] satisfies [string, string[] | undefined, string[] | undefined, EndpointType[]][])(
     'maps %s (routes=%j, types=%j) to %j',
     async (id, supported_endpoints, supported_endpoint_types, endpointTypes) => {
       aiSdkGetFromApiMock.mockResolvedValueOnce({
@@ -2394,6 +2393,47 @@ describe('listModels — X-APIKEY advertised routes', () => {
       expect(models[0].endpointTypes).toEqual(endpointTypes)
     }
   )
+
+  it('excludes models whose explicit route metadata contains only unsupported routes', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'jev-1.13',
+            name: 'jev-1.13',
+            owned_by: 'x-apikey',
+            supported_endpoints: ['/v1/systemone'],
+            supported_endpoint_types: ['systemone']
+          },
+          {
+            id: 'jev-1.14',
+            name: 'jev-1.14',
+            owned_by: 'x-apikey',
+            supported_endpoint_types: ['systemone']
+          },
+          {
+            id: 'deepseek-v4.1-flash-1017',
+            name: 'deepseek-v4.1-flash-1017',
+            owned_by: 'x-apikey',
+            supported_endpoints: ['/v1/chat/completions', '/v1/messages', '/v1/responses']
+          },
+          {
+            id: 'plain-chat-model',
+            name: 'plain-chat-model',
+            owned_by: 'x-apikey'
+          }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models.map((m) => m.apiModelId)).toEqual(['deepseek-v4.1-flash-1017', 'plain-chat-model'])
+    expect(models[0].endpointTypes).toEqual([
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      ENDPOINT_TYPE.OPENAI_RESPONSES
+    ])
+    expect(models[1].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+  })
 
   it('routes a Messages-only model to the Anthropic endpoint instead of the chat default', async () => {
     aiSdkGetFromApiMock.mockResolvedValueOnce({
@@ -2429,23 +2469,86 @@ describe('listModels — X-APIKEY advertised routes', () => {
     })
   })
 
-  it('uses the configured models URL, credentials and abort signal', async () => {
-    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'bot', supported_endpoints: [] }] } })
+  it('derives /models from the overridden API Host so relay credentials never leak to api.x-apikey.com', async () => {
+    getRotatedApiKeyMock.mockReturnValue('sk-relay-dummy')
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'relay-model', supported_endpoints: [] }] } })
     const signal = new AbortController().signal
-    const { models } = await listModels(
-      makeProvider({
-        ...provider,
-        id: 'xapikey-copy',
-        presetProviderId: 'xapikey',
-        settings: { extraHeaders: { 'X-Custom': 'keep' } }
-      }),
-      signal
-    )
+    const overriddenProvider = makeProvider({
+      ...provider,
+      id: 'xapikey',
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://relay.example.test/v1',
+          // Simulate a merged preset modelsApiUrls alongside a user-overridden baseUrl.
+          modelsApiUrls: { default: 'https://api.x-apikey.com/v1/models' }
+        },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.x-apikey.com/v1' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.x-apikey.com/v1' }
+      },
+      settings: { extraHeaders: { 'X-Custom': 'keep' } }
+    })
+
+    const { models } = await listModels(overriddenProvider, signal)
     expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
     const request = aiSdkGetFromApiMock.mock.calls[0][0]
-    expect(request.url).toBe('https://api.x-apikey.com/v1/models')
+    expect(new URL(request.url).origin).toBe('https://relay.example.test')
+    expect(request.url).toBe('https://relay.example.test/v1/models')
     expect(request.abortSignal).toBe(signal)
-    expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
+    expect(new Headers(request.headers).get('authorization')).toBe('Bearer sk-relay-dummy')
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
+  })
+
+  it('isolates malformed rows and nullable fields through the production response validator', async () => {
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    aiSdkGetFromApiMock.mockImplementationOnce(actual.getFromApi)
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        object: 'list',
+        extra: true,
+        data: [
+          { id: 'bad-context', context_length: 'not-a-number', supported_endpoints: ['/v1/chat/completions'] },
+          { id: 'bad-endpoints', supported_endpoints: '/v1/responses' },
+          { name: 'missing-id' },
+          null,
+          { id: 'jev-1.13', supported_endpoints: ['/v1/systemone'] },
+          {
+            id: 'gpt-6-astra',
+            name: null,
+            owned_by: null,
+            context_length: null,
+            supported_endpoints: ['/v1/chat/completions', '/v1/messages'],
+            extra_meta: { tier: 'standard' }
+          },
+          {
+            id: 'deepseek-v4.1-flash-1017',
+            name: 'DeepSeek V4.1 Flash',
+            owned_by: 'deepseek',
+            context_length: 1048576,
+            supported_endpoints: ['/v1/chat/completions', '/v1/responses']
+          }
+        ]
+      })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const { models } = await listModels(provider, undefined, { throwOnError: true })
+      expect(models.map((m) => m.apiModelId)).toEqual(['gpt-6-astra', 'deepseek-v4.1-flash-1017'])
+      expect(models[0]).toMatchObject({
+        apiModelId: 'gpt-6-astra',
+        name: 'gpt-6-astra',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+      })
+      expect(models[0].contextWindow).toBeUndefined()
+      expect(models[1]).toMatchObject({
+        apiModelId: 'deepseek-v4.1-flash-1017',
+        name: 'DeepSeek V4.1 Flash',
+        ownedBy: 'deepseek',
+        contextWindow: 1048576,
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES]
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

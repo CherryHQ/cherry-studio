@@ -265,28 +265,54 @@ export const CommandCodeModelsResponseSchema = z.object({
 
 // === X-APIKEY (OpenAI-compatible / New API with advertised endpoint routes or types) ===
 
-export const XApiKeyModelsResponseSchema = z.object({
-  data: z.array(
-    z.looseObject({
-      id: z.string(),
-      name: z.string().optional(),
-      created: z.number().optional(),
-      owned_by: z.string().optional(),
-      context_length: z.number().optional(),
-      supported_endpoints: z
-        .array(z.string())
-        .nullable()
-        .optional()
-        .transform((v) => v ?? undefined),
-      supported_endpoint_types: z
-        .array(z.string())
-        .nullable()
-        .optional()
-        .transform((v) => v ?? undefined)
-    })
-  ),
-  object: z.string().optional()
+const XApiKeyModelSchema = z.looseObject({
+  id: z.string(),
+  name: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+  created: z
+    .number()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+  owned_by: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+  context_length: z
+    .number()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+  supported_endpoints: z
+    .array(z.string())
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+  supported_endpoint_types: z
+    .array(z.string())
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined)
 })
+
+const XApiKeyModelItemSchema = z.unknown().transform((model) => {
+  const parsed = XApiKeyModelSchema.safeParse(model)
+  return parsed.success ? parsed.data : undefined
+})
+
+export const XApiKeyModelsResponseSchema = z
+  .looseObject({
+    data: z.array(XApiKeyModelItemSchema),
+    object: z.string().optional()
+  })
+  .transform((response) => {
+    const data = response.data.filter((model): model is z.output<typeof XApiKeyModelSchema> => model !== undefined)
+    return { ...response, data, skippedModelCount: response.data.length - data.length }
+  })
 
 // === OVMS (OpenVINO Model Server) ===
 
