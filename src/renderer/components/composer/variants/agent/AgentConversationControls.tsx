@@ -1,8 +1,8 @@
-import { Bot, ChevronDown, CircleSlash, Folder, Sparkles, TriangleAlert, X, Zap } from 'lucide-react'
+import { Bot, ChevronDown, CircleSlash, Folder, Sparkles, TriangleAlert, X } from 'lucide-react'
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, EmojiIcon, NormalTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
+import { Button, EmojiIcon, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
@@ -12,11 +12,7 @@ import {
   type ModelSelectorFilter,
   type ModelSelectorReasoningConfig
 } from '@renderer/components/ModelSelector'
-import {
-  getModelSpeedSummary,
-  ModelSpeedControlPanel,
-  type ModelSpeedControlProps
-} from '@renderer/components/ModelSpeedControl'
+import { ModelSpeedControl, type ModelSpeedControlProps } from '@renderer/components/ModelSpeedControl'
 import { OpenTargetButton } from '@renderer/components/OpenTarget'
 import { type ResourceEditDialogTarget } from '@renderer/components/resourceCatalog/dialogs/edit'
 import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
@@ -236,7 +232,6 @@ function ModelControl({
   reasoning?: ModelSelectorReasoningConfig
   speedControl?: Omit<ModelSpeedControlProps, 'side'>
 }) {
-  const { t } = useTranslation()
   const baseTriggerClassName = compact
     ? COMPOSER_COMPACT_MODEL_BUTTON_CLASS
     : side === 'bottom'
@@ -257,21 +252,8 @@ function ModelControl({
   const modelLabel = model ? `${model.name} | ${providerName}` : selectModelLabel
   const modelDisplayLabel = model ? (compact ? model.name : modelLabel) : selectModelLabel
   const avatarSize = compact ? 16 : 20
-  const speedSummary = speedControl ? getModelSpeedSummary(speedControl, t) : null
-  const statusLabel = speedSummary?.hasControls ? speedSummary.compactLabel || undefined : undefined
-  const statusFastActive = Boolean(speedSummary?.fastActive)
-  const speedFooterContent = speedControl ? (
-    <ModelSpeedControlPanel
-      {...speedControl}
-      compact
-      className="border-border-subtle border-t bg-popover text-xs"
-      scrollClassName="max-h-52"
-      contentClassName="px-3 py-2"
-    />
-  ) : undefined
-  const lockedSpeedOnly = !canChangeModel && Boolean(speedControl && speedSummary?.hasControls)
   const trigger = (
-    <Button variant="ghost" size="sm" className={triggerClassName} disabled={!canChangeModel && !lockedSpeedOnly}>
+    <Button variant="ghost" size="sm" className={triggerClassName} disabled={!canChangeModel}>
       {model ? (
         <ModelAvatar model={model} size={avatarSize} className="shrink-0" />
       ) : (
@@ -281,33 +263,11 @@ function ModelControl({
         title={modelLabel}
         className={cn(
           'text-xs',
-          !compact &&
-            (canChangeModel || lockedSpeedOnly ? (model ? 'text-foreground' : 'text-muted-foreground') : undefined),
+          !compact && (canChangeModel ? (model ? 'text-foreground' : 'text-muted-foreground') : undefined),
           labelClassName
         )}>
         {modelDisplayLabel}
       </span>
-      {(statusLabel || statusFastActive) && !iconOnly ? (
-        <span
-          data-testid="model-control-status"
-          className="inline-flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
-          {statusLabel ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>{statusLabel}</span>
-            </>
-          ) : null}
-          {statusFastActive ? (
-            <Zap
-              size={12}
-              fill="currentColor"
-              aria-label={t('agent.speed.fast')}
-              data-testid="model-control-fast"
-              className="shrink-0 text-primary"
-            />
-          ) : null}
-        </span>
-      ) : null}
       <ChevronDown
         size={compact ? 13 : 14}
         aria-hidden
@@ -316,33 +276,26 @@ function ModelControl({
     </Button>
   )
 
-  if (lockedSpeedOnly && speedControl) {
-    return (
-      <Popover>
-        <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-        <PopoverContent side={side} align={align} sideOffset={8} className="w-72 p-3 text-xs">
-          <ModelSpeedControlPanel {...speedControl} />
-        </PopoverContent>
-      </Popover>
-    )
-  }
-
   return (
-    <ModelSelector
-      allowPresentationSwitch
-      multiple={false}
-      includeAgentOnlyModels
-      value={model}
-      onSelect={onModelSelect}
-      filter={modelFilter}
-      reasoning={reasoning}
-      footerContent={speedFooterContent}
-      shortcut={canChangeModel ? 'chat.model.select' : undefined}
-      side={side}
-      align={align}
-      mountStrategy="lazy-keep"
-      trigger={trigger}
-    />
+    <div className="inline-flex min-w-0 shrink-0 items-center gap-0.5">
+      <ModelSelector
+        allowPresentationSwitch
+        multiple={false}
+        includeAgentOnlyModels
+        value={model}
+        onSelect={onModelSelect}
+        filter={modelFilter}
+        reasoning={reasoning}
+        shortcut={canChangeModel ? 'chat.model.select' : undefined}
+        side={side}
+        align={align}
+        mountStrategy="lazy-keep"
+        trigger={trigger}
+      />
+      {speedControl && !iconOnly ? (
+        <ModelSpeedControl {...speedControl} side={side} align={align} compact={compact} />
+      ) : null}
+    </div>
   )
 }
 

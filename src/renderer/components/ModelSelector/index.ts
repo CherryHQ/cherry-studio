@@ -2,7 +2,6 @@ export type { ModelSelectorTag } from './filters'
 export { MODEL_SELECTOR_TAGS, useModelTagFilter } from './filters'
 export {
   MODEL_SELECTOR_CONTENT_HEIGHT,
-  MODEL_SELECTOR_WITH_FOOTER_HEIGHT,
   MODEL_SELECTOR_GROUPED_WIDTH,
   MODEL_SELECTOR_WIDTH,
   ModelSelector,

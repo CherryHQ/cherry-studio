@@ -405,7 +405,6 @@ vi.mock('../SelectedModelsTrigger', () => ({
     providers,
     assistantModel,
     fallbackLabel,
-    statusLabel,
     iconOnly,
     className,
     disabled,
@@ -418,7 +417,6 @@ vi.mock('../SelectedModelsTrigger', () => ({
       className={className}
       data-assistant-model-id={assistantModel?.id ?? ''}
       data-model-count={String(models.length)}
-      data-status-label={statusLabel ?? ''}
       data-disabled={String(Boolean(disabled))}
       data-suppress-selection-popover={String(Boolean(suppressSelectionPopover))}>
       <span className={iconOnly ? 'sr-only' : undefined}>
@@ -426,7 +424,6 @@ vi.mock('../SelectedModelsTrigger', () => ({
           ? fallbackLabel
           : `${models[0].name} | ${providers.find((provider: Provider) => provider.id === models[0].providerId)?.name}`}
       </span>
-      {statusLabel ? <span data-testid="selected-models-trigger-status">{statusLabel}</span> : null}
       <button
         type="button"
         onClick={() => onModelsChange(models.filter((currentModel: Model) => currentModel.id !== modelB.id))}>
@@ -511,7 +508,6 @@ vi.mock('@renderer/components/ModelSelector', () => ({
             </button>
           </>
         ) : null}
-        {props.footerContent}
       </div>
     )
   }
@@ -6650,7 +6646,7 @@ describe('ChatComposer', () => {
     expect(mocks.setModel).toHaveBeenCalledWith(modelBWithReasoning, { reasoning_effort: 'high' })
   })
 
-  it('merges reasoning status into the composer model trigger without a standalone speed button', () => {
+  it('renders a standalone compact speed control beside the composer model trigger', () => {
     mocks.model = {
       ...model,
       capabilities: ['reasoning'],
@@ -6666,11 +6662,11 @@ describe('ChatComposer', () => {
 
     render(<ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector />)
 
-    expect(screen.queryByRole('button', { name: 'agent.speed.title' })).not.toBeInTheDocument()
-    expect(screen.getByTestId('selected-models-trigger')).toHaveAttribute(
-      'data-status-label',
-      'assistants.settings.reasoning_effort.high'
-    )
+    expect(screen.getByTestId('selected-models-trigger')).not.toHaveAttribute('data-status-label')
     expect(screen.getByTestId('chat-speed-control')).toBeInTheDocument()
+    expect(mocks.speedControlProps).toMatchObject({
+      reasoningEffort: 'high',
+      compact: true
+    })
   })
 })

@@ -121,7 +121,6 @@ vi.mock('@renderer/components/SelectorShell', () => ({
     headerEnd,
     filterContent,
     multiSelect,
-    footerContent,
     sideContent,
     bottomAction,
     children,
@@ -169,7 +168,6 @@ vi.mock('@renderer/components/SelectorShell', () => ({
               />
             ) : null}
             {content}
-            {footerContent ? <div data-selector-shell-chrome="footer-content">{footerContent}</div> : null}
             {resolvedSideContent}
             {actions.map((action) => (
               <button type="button" key={String(action.label)} disabled={action.disabled} onClick={action.onClick}>
@@ -805,10 +803,9 @@ describe('ModelSelector', () => {
     expect(onSelect).not.toHaveBeenCalled()
   })
 
-  it('keeps the hover detail panel node stable across rows, closes when pointer leaves, and preserves footer controls', async () => {
+  it('keeps the hover detail panel node stable across rows and closes when pointer leaves', async () => {
     const user = userEvent.setup()
     const onSelect = vi.fn()
-    const onSliderKeyDown = vi.fn()
     const reasoningModel: Model = {
       ...makeModel('openai::o3'),
       capabilities: ['reasoning'],
@@ -840,12 +837,6 @@ describe('ModelSelector', () => {
         onSelect={onSelect}
         onOpenChange={vi.fn()}
         reasoning={{ value: 'high', onSelect: vi.fn() }}
-        footerContent={
-          <div>
-            <span>Active model speed controls</span>
-            <input type="range" role="slider" aria-label="Thinking Effort" onKeyDown={onSliderKeyDown} />
-          </div>
-        }
         trigger={<button type="button">open</button>}
       />
     )
@@ -867,13 +858,6 @@ describe('ModelSelector', () => {
 
     fireEvent(window, new Event('blur'))
     expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument()
-
-    expect(screen.getByText('Active model speed controls')).toBeInTheDocument()
-    const slider = screen.getByRole('slider', { name: 'Thinking Effort' })
-    slider.focus()
-    await user.keyboard('{ArrowDown}')
-
-    expect(onSliderKeyDown).toHaveBeenCalled()
     expect(onSelect).not.toHaveBeenCalled()
   })
 

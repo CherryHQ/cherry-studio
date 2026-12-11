@@ -62,6 +62,8 @@ export interface ModelSpeedControlProps {
   fastMode?: boolean
   /** Which way the popover opens; defaults to 'top', but a top bar wants 'bottom'. */
   side?: ComponentProps<typeof PopoverContent>['side']
+  align?: ComponentProps<typeof PopoverContent>['align']
+  compact?: boolean
   /** Omit both to hide the summary row — surfaces where the selection has nowhere to persist. */
   reasoningSummary?: ReasoningSummary
   onReasoningEffortChange: (effort: ThinkingOption) => void
@@ -108,6 +110,8 @@ export interface ReasoningEffortControlProps {
   disabled?: boolean
   readOnlyNotice?: string
   side?: ComponentProps<typeof PopoverContent>['side']
+  align?: ComponentProps<typeof PopoverContent>['align']
+  compact?: boolean
   onChange: (value: string) => void
 }
 
@@ -597,9 +601,11 @@ function computeModelSpeedState(
   const hasControls = supportsReasoning || supportsServiceTier || supportsFast
   const compactLabel = !hasControls
     ? ''
-    : [supportsReasoning ? effortLabel : null, hasNonDefaultServiceTier ? serviceTierLabel : null]
-        .filter(Boolean)
-        .join(' · ')
+    : supportsReasoning
+      ? [effortLabel, hasNonDefaultServiceTier ? serviceTierLabel : null].filter(Boolean).join(' · ')
+      : supportsServiceTier
+        ? serviceTierLabel
+        : triggerLabel
   const label = !hasControls
     ? ''
     : supportsReasoning
@@ -873,6 +879,19 @@ export function ModelSpeedControlPanel({
               indicatorTestId="compact-service-tier-indicator"
               onSelect={(tier) => onServiceTierChange?.(tier as ServiceTierSelection)}
             />
+            <div className="mt-1.5 space-y-0.5 text-[11px] text-muted-foreground leading-snug">
+              <p>{t(SERVICE_TIER_DESCRIPTION_KEYS[storedServiceTier])}</p>
+              {serviceTierDiffers ? (
+                <p>
+                  {t('agent.speed.service_tier.unsupported', {
+                    effective: t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])
+                  })}
+                </p>
+              ) : null}
+              {serviceTierValues?.[storedServiceTier] ? (
+                <p>{t('agent.speed.service_tier.provider_value', { value: serviceTierValues[storedServiceTier] })}</p>
+              ) : null}
+            </div>
           </div>
         ) : (
           <div
@@ -963,6 +982,8 @@ export function ModelSpeedControl({
   serviceTier = 'standard',
   fastMode = false,
   side = 'top',
+  align = 'end',
+  compact = false,
   onReasoningEffortChange,
   onReasoningSummaryChange,
   onServiceTierChange,
@@ -991,24 +1012,54 @@ export function ModelSpeedControl({
   return (
     <Popover onOpenChange={() => setResetSignal((signal) => signal + 1)}>
       <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
-          aria-label={t('agent.speed.title')}>
-          <Gauge size={14} className="shrink-0" />
-          <span>{summary.label}</span>
-          <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
-        </Button>
+        {compact ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="model-speed-trigger"
+            className="h-7 shrink-0 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
+            aria-label={t('agent.speed.title')}>
+            {!summary.supportsReasoning && !summary.supportsServiceTier && !summary.fastActive ? (
+              <Zap size={12} aria-hidden className="shrink-0" />
+            ) : null}
+            <span>{summary.compactLabel}</span>
+            {summary.fastActive ? (
+              <Zap
+                size={12}
+                fill="currentColor"
+                aria-label={t('agent.speed.fast')}
+                data-testid="model-speed-trigger-fast"
+                className="shrink-0 text-primary"
+              />
+            ) : null}
+            <ChevronDown size={12} aria-hidden className="shrink-0 text-muted-foreground" />
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
+            aria-label={t('agent.speed.title')}>
+            <Gauge size={14} className="shrink-0" />
+            <span>{summary.label}</span>
+            <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
+          </Button>
+        )}
       </PopoverTrigger>
-      <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
+      <PopoverContent
+        side={side}
+        align={align}
+        sideOffset={8}
+        className={compact ? 'w-80 p-2.5 text-xs' : 'w-72 p-3 text-xs'}>
         <ModelSpeedControlPanel
           model={model}
           reasoningEffort={reasoningEffort}
           reasoningSummary={reasoningSummary}
           serviceTier={serviceTier}
           fastMode={fastMode}
+          compact={compact}
           resetSignal={resetSignal}
           onReasoningEffortChange={onReasoningEffortChange}
           onReasoningSummaryChange={onReasoningSummaryChange}
@@ -1124,6 +1175,8 @@ export function ReasoningEffortControl({
   disabled = false,
   readOnlyNotice,
   side = 'top',
+  align = 'end',
+  compact = false,
   onChange
 }: ReasoningEffortControlProps) {
   const { t } = useTranslation()
@@ -1138,23 +1191,41 @@ export function ReasoningEffortControl({
   return (
     <Popover onOpenChange={() => setResetSignal((signal) => signal + 1)}>
       <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
-          aria-label={t('agent.speed.title')}>
-          <Gauge size={14} className="shrink-0" />
-          <span>{effortLabel}</span>
-          <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
-        </Button>
+        {compact ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="reasoning-effort-trigger"
+            className="h-7 shrink-0 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
+            aria-label={t('agent.speed.title')}>
+            <span>{effortLabel}</span>
+            <ChevronDown size={12} aria-hidden className="shrink-0 text-muted-foreground" />
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
+            aria-label={t('agent.speed.title')}>
+            <Gauge size={14} className="shrink-0" />
+            <span>{effortLabel}</span>
+            <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
+          </Button>
+        )}
       </PopoverTrigger>
-      <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
+      <PopoverContent
+        side={side}
+        align={align}
+        sideOffset={8}
+        className={compact ? 'w-72 p-2.5 text-xs' : 'w-72 p-3 text-xs'}>
         <ReasoningEffortPanel
           options={orderedOptions}
           currentValue={currentValue}
           disabled={disabled}
           readOnlyNotice={readOnlyNotice}
+          compact={compact}
           resetSignal={resetSignal}
           onChange={onChange}
         />

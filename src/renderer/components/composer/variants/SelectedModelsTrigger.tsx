@@ -1,4 +1,4 @@
-import { ChevronDown, RotateCcw, X, Zap } from 'lucide-react'
+import { ChevronDown, RotateCcw, X } from 'lucide-react'
 import {
   type ComponentPropsWithoutRef,
   type FocusEvent,
@@ -28,8 +28,6 @@ interface SelectedModelsTriggerProps extends Omit<ComponentPropsWithoutRef<typeo
   fallbackLabel: string
   iconOnly?: boolean
   compactLabel?: boolean
-  statusLabel?: string
-  statusFastActive?: boolean
   popoverSide?: 'top' | 'bottom'
   popoverAlign?: 'start' | 'center' | 'end'
   suppressSelectionPopover?: boolean
@@ -71,8 +69,6 @@ export const SelectedModelsTrigger = ({
   fallbackLabel,
   iconOnly = false,
   compactLabel = false,
-  statusLabel,
-  statusFastActive = false,
   popoverSide = 'bottom',
   popoverAlign = 'start',
   suppressSelectionPopover = false,
@@ -311,27 +307,6 @@ export const SelectedModelsTrigger = ({
                 title={singleModelLabel}>
                 {singleModelDisplayLabel}
               </span>
-              {singleModel && (statusLabel || statusFastActive) && !iconOnly ? (
-                <span
-                  data-testid="selected-models-trigger-status"
-                  className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-                  {statusLabel ? (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{statusLabel}</span>
-                    </>
-                  ) : null}
-                  {statusFastActive ? (
-                    <Zap
-                      size={12}
-                      fill="currentColor"
-                      aria-label={t('agent.speed.fast')}
-                      data-testid="selected-models-trigger-fast"
-                      className="shrink-0 text-primary"
-                    />
-                  ) : null}
-                </span>
-              ) : null}
             </>
           )}
           <ChevronDown

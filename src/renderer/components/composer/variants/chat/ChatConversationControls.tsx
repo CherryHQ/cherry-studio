@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, Zap } from 'lucide-react'
+import { Bot, ChevronDown } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -12,11 +12,7 @@ import {
   type ModelSelectorFilter,
   type ModelSelectorReasoningConfig
 } from '@renderer/components/ModelSelector'
-import {
-  getModelSpeedSummary,
-  ModelSpeedControlPanel,
-  type ModelSpeedControlProps
-} from '@renderer/components/ModelSpeedControl'
+import { ModelSpeedControl, type ModelSpeedControlProps } from '@renderer/components/ModelSpeedControl'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { AssistantSelector } from '@renderer/components/resourceCatalog/selectors'
 import { getLeadingEmoji, getProviderDisplayNameById } from '@renderer/utils/naming'
@@ -81,7 +77,6 @@ export function ChatModelControl({
   onMentionedModelMultiSelectModeChange,
   onMentionedModelSelectorRestore
 }: ChatModelControlProps) {
-  const { t } = useTranslation()
   const chatModelFilter = useCallback<ModelSelectorFilter>((candidate) => !isNonChatModel(candidate), [])
   const triggerClassName = compact
     ? COMPOSER_COMPACT_MODEL_BUTTON_CLASS
@@ -112,18 +107,10 @@ export function ChatModelControl({
     : undefined
   const modelLabel = model ? `${model.name} | ${modelProviderName}` : selectModelLabel
   const modelDisplayLabel = model ? (compact ? model.name : modelLabel) : selectModelLabel
-  const speedSummary = speedControl ? getModelSpeedSummary(speedControl, t) : null
-  const statusLabel = speedSummary?.hasControls ? speedSummary.compactLabel || undefined : undefined
-  const statusFastActive = Boolean(speedSummary?.fastActive)
-  const speedFooterContent = speedControl ? (
-    <ModelSpeedControlPanel
-      {...speedControl}
-      compact
-      className="border-border-subtle border-t bg-popover text-xs"
-      scrollClassName="max-h-52"
-      contentClassName="px-3 py-2"
-    />
-  ) : undefined
+  const speedControlNode =
+    speedControl && !iconOnly ? (
+      <ModelSpeedControl {...speedControl} side={side} align={align} compact={compact} />
+    ) : null
   const [mentionedModelSelectorOpen, setMentionedModelSelectorOpen] = useState(false)
   const handleMentionedModelSelect = useCallback(
     (nextModels: Model[]) => {
@@ -160,93 +147,74 @@ export function ChatModelControl({
 
   if (useMentionedModelSelector) {
     return (
+      <div className="inline-flex min-w-0 shrink-0 items-center gap-0.5">
+        <ModelSelector
+          allowPresentationSwitch
+          multiple
+          value={mentionedModelSelectorValue}
+          onSelect={handleMentionedModelSelect}
+          open={mentionedModelSelectorOpen}
+          onOpenChange={setMentionedModelSelectorOpen}
+          multiSelectMode={mentionedModelMultiSelectMode}
+          onMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
+          filter={chatModelFilter}
+          reasoning={reasoning}
+          shortcut="chat.model.select"
+          side={side}
+          align={align}
+          mountStrategy="lazy-keep"
+          trigger={
+            <SelectedModelsTrigger
+              className={mentionedModelTriggerClassName}
+              disabled={modelPending}
+              iconOnly={iconOnly}
+              compactLabel={compact}
+              popoverSide={side}
+              popoverAlign={align}
+              models={selectedMentionedModels}
+              assistantModel={model}
+              providers={providers}
+              fallbackLabel={selectModelLabel}
+              suppressSelectionPopover={mentionedModelSelectorOpen}
+              onModelsChange={handleMentionedModelSelect}
+              onRestore={onMentionedModelSelectorRestore}
+            />
+          }
+        />
+        {speedControlNode}
+      </div>
+    )
+  }
+
+  return (
+    <div className="inline-flex min-w-0 shrink-0 items-center gap-0.5">
       <ModelSelector
         allowPresentationSwitch
-        multiple
-        value={mentionedModelSelectorValue}
-        onSelect={handleMentionedModelSelect}
-        open={mentionedModelSelectorOpen}
-        onOpenChange={setMentionedModelSelectorOpen}
-        multiSelectMode={mentionedModelMultiSelectMode}
-        onMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
+        multiple={false}
+        value={model}
+        onSelect={onModelSelect}
         filter={chatModelFilter}
         reasoning={reasoning}
-        footerContent={speedFooterContent}
         shortcut="chat.model.select"
         side={side}
         align={align}
         mountStrategy="lazy-keep"
         trigger={
-          <SelectedModelsTrigger
-            className={mentionedModelTriggerClassName}
-            disabled={modelPending}
-            iconOnly={iconOnly}
-            compactLabel={compact}
-            statusLabel={statusLabel}
-            statusFastActive={statusFastActive}
-            popoverSide={side}
-            popoverAlign={align}
-            models={selectedMentionedModels}
-            assistantModel={model}
-            providers={providers}
-            fallbackLabel={selectModelLabel}
-            suppressSelectionPopover={mentionedModelSelectorOpen}
-            onModelsChange={handleMentionedModelSelect}
-            onRestore={onMentionedModelSelectorRestore}
-          />
+          <Button variant="ghost" size="sm" className={modelTriggerClassName} disabled={modelPending}>
+            {model ? <ModelAvatar model={model} size={compact ? 16 : 20} className="shrink-0" /> : null}
+            <span className={cn(compact ? 'max-w-40' : 'max-w-52', modelLabelClassName)} title={modelLabel}>
+              {modelDisplayLabel}
+            </span>
+            <ChevronDown
+              size={compact ? 13 : 14}
+              aria-hidden
+              className={cn('text-muted-foreground', iconOnly && model && 'hidden')}
+            />
+          </Button>
         }
       />
-    )
-  }
-
-  return (
-    <ModelSelector
-      allowPresentationSwitch
-      multiple={false}
-      value={model}
-      onSelect={onModelSelect}
-      filter={chatModelFilter}
-      reasoning={reasoning}
-      footerContent={speedFooterContent}
-      shortcut="chat.model.select"
-      side={side}
-      align={align}
-      mountStrategy="lazy-keep"
-      trigger={
-        <Button variant="ghost" size="sm" className={modelTriggerClassName} disabled={modelPending}>
-          {model ? <ModelAvatar model={model} size={compact ? 16 : 20} className="shrink-0" /> : null}
-          <span className={cn(compact ? 'max-w-40' : 'max-w-52', modelLabelClassName)} title={modelLabel}>
-            {modelDisplayLabel}
-          </span>
-          {(statusLabel || statusFastActive) && !iconOnly ? (
-            <span
-              data-testid="model-control-status"
-              className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-              {statusLabel ? (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>{statusLabel}</span>
-                </>
-              ) : null}
-              {statusFastActive ? (
-                <Zap
-                  size={12}
-                  fill="currentColor"
-                  aria-label={t('agent.speed.fast')}
-                  data-testid="model-control-fast"
-                  className="shrink-0 text-primary"
-                />
-              ) : null}
-            </span>
-          ) : null}
-          <ChevronDown
-            size={compact ? 13 : 14}
-            aria-hidden
-            className={cn('text-muted-foreground', iconOnly && model && 'hidden')}
-          />
-        </Button>
-      }
-    />
+      {speedControlNode}
+    </div>
   )
 }
 

@@ -10,6 +10,7 @@ import {
   getModelSpeedSummary,
   ModelSpeedControl,
   ModelSpeedControlPanel,
+  ReasoningEffortControl,
   ReasoningEffortPanel,
   resolveSupportedReasoningEffort,
   resolveSupportedServiceTier
@@ -678,7 +679,7 @@ describe('ModelSpeedControl service tiers', () => {
       />
     )
     expect(screen.getByRole('radio', { name: 'agent.speed.service_tier.auto' })).toBeDisabled()
-    expect(screen.getByText('agent.speed.service_tier.unsupported')).toBeInTheDocument()
+    expect(screen.getAllByText('agent.speed.service_tier.unsupported').length).toBeGreaterThanOrEqual(1)
   })
 
   it('summarizes non-default service tier in compactLabel and exposes fastActive separately from label text', () => {
@@ -741,7 +742,7 @@ describe('ModelSpeedControl service tiers', () => {
         },
         t as never
       ).compactLabel
-    ).toBe('')
+    ).toBe('agent.speed.service_tier.standard')
     expect(
       getModelSpeedSummary(
         {
@@ -753,5 +754,122 @@ describe('ModelSpeedControl service tiers', () => {
         t as never
       ).compactLabel
     ).toBe('agent.speed.service_tier.flex')
+  })
+
+  it('renders compact ModelSpeedControl trigger and opens unified effort/serviceTier/fast popover', async () => {
+    const user = userEvent.setup()
+    const onEffortChange = vi.fn()
+    const onServiceTierChange = vi.fn()
+    const onFastModeChange = vi.fn()
+    const fullModel: Model = {
+      ...codexModel,
+      supportsFastMode: true,
+      requestControls: {
+        serviceTier: {
+          default: 'standard',
+          options: ['standard', 'fast', 'flex']
+        }
+      }
+    }
+
+    const { rerender } = render(
+      <ModelSpeedControl
+        model={fullModel}
+        reasoningEffort="high"
+        serviceTier="standard"
+        fastMode={false}
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onServiceTierChange={onServiceTierChange}
+        onFastModeChange={onFastModeChange}
+      />
+    )
+
+    const trigger = screen.getByTestId('model-speed-trigger')
+    expect(trigger).toHaveTextContent('assistants.settings.reasoning_effort.high')
+    expect(screen.queryByTestId('model-speed-trigger-fast')).not.toBeInTheDocument()
+
+    await user.click(trigger)
+    expect(screen.getByRole('radiogroup', { name: 'agent.speed.effort' })).toBeInTheDocument()
+    expect(screen.getByRole('radiogroup', { name: 'agent.speed.service_tier.label' })).toBeInTheDocument()
+    expect(screen.getAllByText('agent.speed.service_tier.standard.description').length).toBeGreaterThanOrEqual(1)
+
+    await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
+    expect(onServiceTierChange).toHaveBeenCalledWith('flex')
+
+    await user.click(screen.getByRole('button', { name: 'agent.speed.fast' }))
+    expect(onFastModeChange).toHaveBeenCalledWith(true)
+
+    rerender(
+      <ModelSpeedControl
+        model={fullModel}
+        reasoningEffort="high"
+        serviceTier="flex"
+        fastMode
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onServiceTierChange={onServiceTierChange}
+        onFastModeChange={onFastModeChange}
+      />
+    )
+
+    expect(trigger).toHaveTextContent('assistants.settings.reasoning_effort.high · agent.speed.service_tier.flex')
+    expect(screen.getByTestId('model-speed-trigger-fast')).toBeInTheDocument()
+
+    // Fast-only model displays speed/fast label cleanly
+    const fastOnlyModel: Model = {
+      ...codexModel,
+      capabilities: [],
+      reasoning: undefined,
+      supportsFastMode: true,
+      requestControls: undefined
+    }
+    rerender(
+      <ModelSpeedControl
+        model={fastOnlyModel}
+        reasoningEffort="default"
+        fastMode={false}
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onFastModeChange={onFastModeChange}
+      />
+    )
+    expect(screen.getByTestId('model-speed-trigger')).toHaveTextContent('agent.speed.label')
+
+    rerender(
+      <ModelSpeedControl
+        model={fastOnlyModel}
+        reasoningEffort="default"
+        fastMode
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onFastModeChange={onFastModeChange}
+      />
+    )
+    expect(screen.getByTestId('model-speed-trigger')).toHaveTextContent('agent.speed.fast')
+    expect(screen.getByTestId('model-speed-trigger-fast')).toBeInTheDocument()
+  })
+
+  it('renders compact ReasoningEffortControl trigger and opens compact segmented popover', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+
+    render(
+      <ReasoningEffortControl
+        options={[
+          { value: 'low', label: 'Low' },
+          { value: 'high', label: 'High' }
+        ]}
+        currentValue="low"
+        compact
+        onChange={onChange}
+      />
+    )
+
+    const trigger = screen.getByTestId('reasoning-effort-trigger')
+    expect(trigger).toHaveTextContent('Low')
+    await user.click(trigger)
+    await user.click(screen.getByRole('radio', { name: 'High' }))
+    expect(onChange).toHaveBeenCalledWith('high')
   })
 })

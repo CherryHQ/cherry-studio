@@ -19,7 +19,6 @@ import { groupLocalAgentModels } from '@renderer/components/localAgent/groupLoca
 import { LocalAgentModelAvatar } from '@renderer/components/localAgent/LocalAgentModelAvatar'
 import {
   MODEL_SELECTOR_CONTENT_HEIGHT,
-  MODEL_SELECTOR_WITH_FOOTER_HEIGHT,
   MODEL_SELECTOR_GROUPED_WIDTH,
   MODEL_SELECTOR_TAGS,
   MODEL_SELECTOR_WIDTH,
@@ -91,7 +90,6 @@ interface LocalAgentModelSelectorProps {
   error?: string
   onOpenSettings?: () => void
   footer?: ReactNode
-  footerContent?: ReactNode
   side?: 'top' | 'bottom'
   align?: 'start' | 'center' | 'end'
   onLoad: () => void | Promise<void>
@@ -111,7 +109,6 @@ export function LocalAgentModelSelector({
   error,
   onOpenSettings,
   footer,
-  footerContent,
   side = 'bottom',
   align = 'start',
   onLoad,
@@ -262,10 +259,9 @@ export function LocalAgentModelSelector({
         if (next && !loaded && !loading && !disabled) void onLoad()
       }}
       width={showGroupSidebar ? MODEL_SELECTOR_GROUPED_WIDTH : MODEL_SELECTOR_WIDTH}
-      contentHeight={footerContent ? MODEL_SELECTOR_WITH_FOOTER_HEIGHT : MODEL_SELECTOR_CONTENT_HEIGHT}
+      contentHeight={MODEL_SELECTOR_CONTENT_HEIGHT}
       side={side}
       align={align}
-      footerContent={footerContent}
       search={{
         value: searchText,
         onChange: (text) => {

@@ -1,18 +1,23 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ChatConversationControls } from '../ChatConversationControls'
+import type { Model } from '@shared/data/types/model'
+
+import { ChatConversationControls, ChatModelControl } from '../ChatConversationControls'
 
 vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', () => ({
   CherryCloudModelSelector: ({ trigger }: { trigger: React.ReactNode }) => trigger
 }))
 
-const renderControls = (props: {
-  assistantEmoji?: string
-  assistantAvatarSrc?: string
-  onAvatarClick?: () => void
-  showModelControl?: boolean
-}) =>
+const renderControls = (
+  props: {
+    assistantEmoji?: string
+    assistantAvatarSrc?: string
+    onAvatarClick?: () => void
+    showModelControl?: boolean
+  } = {}
+) =>
   render(
     <ChatConversationControls
       assistantId="assistant-1"
@@ -70,5 +75,56 @@ describe('ChatConversationControls', () => {
 
     expect(screen.getByRole('button', { name: /Translator/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Select model' })).not.toBeInTheDocument()
+  })
+
+  it('renders a separate compact speed trigger beside the model button and updates effort via its menu', async () => {
+    const user = userEvent.setup()
+    const onReasoningEffortChange = vi.fn()
+    const model: Model = {
+      id: 'openai::gpt-5',
+      providerId: 'openai',
+      apiModelId: 'gpt-5',
+      name: 'GPT-5',
+      capabilities: ['reasoning'],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false,
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high'] }],
+        selectableEfforts: ['low', 'high']
+      }
+    }
+
+    render(
+      <ChatModelControl
+        model={model}
+        providers={[]}
+        mentionedModels={[]}
+        mentionedModelSelectorValue={[]}
+        lockedMentionedModels={[]}
+        mentionedModelMultiSelectMode={false}
+        useMentionedModelSelector={false}
+        selectModelLabel="Select model"
+        side="top"
+        compact
+        speedControl={{
+          model,
+          reasoningEffort: 'low',
+          onReasoningEffortChange
+        }}
+        onModelSelect={vi.fn()}
+        onMentionedModelsSelect={vi.fn()}
+        onMentionedModelMultiSelectModeChange={vi.fn()}
+        onMentionedModelSelectorRestore={vi.fn()}
+      />
+    )
+
+    expect(screen.getByRole('button', { name: /GPT-5/ })).toBeInTheDocument()
+    const speedTrigger = screen.getByTestId('model-speed-trigger')
+    expect(speedTrigger).toBeInTheDocument()
+
+    await user.click(speedTrigger)
+    await user.click(screen.getByRole('radio', { name: /high|高/i }))
+    expect(onReasoningEffortChange).toHaveBeenCalledWith('high')
   })
 })

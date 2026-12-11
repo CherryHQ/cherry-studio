@@ -44,7 +44,6 @@ interface ModelSelectorCommonProps {
   shortcut?: CommandId
   composition?: ModelSelectorComposition
   reasoning?: ModelSelectorReasoningConfig
-  footerContent?: ReactNode
 }
 
 export interface ModelSelectorSingleModelProps extends ModelSelectorCommonProps {

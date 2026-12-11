@@ -114,7 +114,6 @@ export type SelectorShellProps = {
   presentation?: 'popover' | 'dialog'
   dialogLabel?: string
   footerEnd?: ReactNode
-  footerContent?: ReactNode
   sideContent?: ReactNode | ((layout: Pick<SelectorShellLayout, 'contentElement'>) => ReactNode)
   bottomAction?: SelectorShellBottomAction | SelectorShellBottomAction[]
   children: ReactNode | ((layout: SelectorShellLayout) => ReactNode)
@@ -203,7 +202,6 @@ export function SelectorShell({
   presentation = 'popover',
   dialogLabel,
   footerEnd,
-  footerContent,
   sideContent,
   children,
   contentClassName,
@@ -243,7 +241,6 @@ export function SelectorShell({
   // The visible panel owns padding after the positioning/animation split, so measurement must include it.
   const panelRef = useRef<HTMLDivElement | null>(null)
   const listBodyRef = useRef<HTMLDivElement | null>(null)
-  const footerContentRef = useRef<HTMLDivElement | null>(null)
   const bottomActionRef = useRef<HTMLDivElement | null>(null)
   const internalSearchInputRef = useRef<HTMLInputElement | null>(null)
   const localPortalRootRef = useRef<HTMLDivElement | null>(null)
@@ -258,7 +255,6 @@ export function SelectorShell({
   const renderMultiSelectAsSearchBadge = Boolean(search && multiSelect?.placement === 'search-badge')
   const renderMultiSelectRow = Boolean(multiSelect && !renderMultiSelectAsSearchBadge)
   const resolvedBottomActions = Array.isArray(bottomAction) ? bottomAction : bottomAction ? [bottomAction] : []
-  const hasFooterContent = Boolean(footerContent)
   const hasBottomAction = resolvedBottomActions.length > 0 || Boolean(footerEnd)
 
   const measureAvailableListHeight = useCallback(() => {
@@ -281,13 +277,10 @@ export function SelectorShell({
       (parsePixelValue(contentStyles.paddingBottom) ?? 0) +
       (parsePixelValue(panelStyles?.paddingTop) ?? 0) +
       (parsePixelValue(panelStyles?.paddingBottom) ?? 0)
-    const chromeHeight = [
-      searchRef.current,
-      filterRef.current,
-      multiSelectRef.current,
-      footerContentRef.current,
-      bottomActionRef.current
-    ].reduce((height, element) => height + (element?.getBoundingClientRect().height ?? 0), 0)
+    const chromeHeight = [searchRef.current, filterRef.current, multiSelectRef.current, bottomActionRef.current].reduce(
+      (height, element) => height + (element?.getBoundingClientRect().height ?? 0),
+      0
+    )
     const nextListHeight = Math.max(0, Math.floor(availablePopoverHeight - chromeHeight - verticalPadding))
 
     setAvailableListHeight((previousHeight) => (previousHeight === nextListHeight ? previousHeight : nextListHeight))
@@ -376,14 +369,6 @@ export function SelectorShell({
     [scheduleMeasureAvailableListHeight]
   )
 
-  const setFooterContentElement = useCallback(
-    (element: HTMLDivElement | null) => {
-      footerContentRef.current = element
-      scheduleMeasureAvailableListHeight()
-    },
-    [scheduleMeasureAvailableListHeight]
-  )
-
   const setLocalPortalRootElement = useCallback((element: HTMLDivElement | null) => {
     localPortalRootRef.current = element
   }, [])
@@ -427,7 +412,6 @@ export function SelectorShell({
       filterRef.current,
       multiSelectRef.current,
       listBodyRef.current,
-      footerContentRef.current,
       bottomActionRef.current
     ].filter((element): element is HTMLDivElement => Boolean(element))
 
@@ -446,7 +430,6 @@ export function SelectorShell({
     contentHeight,
     hasBottomAction,
     hasFilterContent,
-    hasFooterContent,
     hasSearch,
     maxContentHeight,
     measureAvailableListHeight,
@@ -590,14 +573,6 @@ export function SelectorShell({
       <div ref={setListBodyElement} className="min-h-0 flex-1 overflow-hidden" data-selector-shell-body="true">
         {body}
       </div>
-      {hasFooterContent ? (
-        <div
-          ref={setFooterContentElement}
-          className="relative z-1 shrink-0"
-          data-selector-shell-chrome="footer-content">
-          {footerContent}
-        </div>
-      ) : null}
       {hasBottomAction ? (
         <div
           ref={setBottomActionElement}

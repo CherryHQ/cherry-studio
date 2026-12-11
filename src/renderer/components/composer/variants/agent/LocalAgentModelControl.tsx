@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { LocalAgentModelAvatar } from '@renderer/components/localAgent/LocalAgentModelAvatar'
 import { LocalAgentModelSelector } from '@renderer/components/LocalAgentModelSelector'
-import { ReasoningEffortPanel } from '@renderer/components/ModelSpeedControl'
+import { ReasoningEffortControl } from '@renderer/components/ModelSpeedControl'
 import { useLocalAgentModelCatalog } from '@renderer/hooks/agent/useLocalAgentModelCatalog'
 import { useLocalAgentModelSelection } from '@renderer/hooks/agent/useLocalAgentModelSelection'
 import { ipcApi } from '@renderer/ipc'
@@ -146,55 +146,55 @@ export function LocalAgentModelControl({
 
   if (!agent.localRuntime) return null
   return (
-    <LocalAgentModelSelector
-      models={models}
-      presetId={presetId}
-      sourceRestrictions={{ ...selection.sourceRestrictions, native: nativeRestriction }}
-      followCliLabel={followCliLabel}
-      value={awaitingSession && !selectedModel ? undefined : value}
-      disabled={disabled || saving}
-      loading={awaitingSession ? awaitingModelOptions : !sessionPicker && loading}
-      loaded={
-        separateProvider ||
-        awaitingSession ||
-        sessionPicker ||
-        !!freshCatalog ||
-        !!liveModels?.some((model) => model.registryModel)
-      }
-      error={sessionPicker || awaitingSession ? undefined : refreshError}
-      onOpenSettings={() => openRoute('/settings/local-agents', { id: agent.localRuntime?.presetId ?? agent.id })}
-      side={side}
-      align={align}
-      onLoad={() => refresh().catch(() => {})}
-      onSelect={selectModel}
-      footer={footer && <p className="text-xs text-muted-foreground">{footer}</p>}
-      footerContent={
-        thoughtState ? (
-          <ReasoningEffortPanel
-            options={thoughtState.options}
-            currentValue={thoughtState.currentValue}
-            disabled={thoughtState.disabled}
-            readOnlyNotice={thoughtState.readOnlyNotice}
-            compact
-            onChange={thoughtState.onChange}
-            className="border-border-subtle border-t bg-popover px-3 py-2 text-xs"
+    <div className="inline-flex min-w-0 shrink-0 items-center gap-0.5">
+      <LocalAgentModelSelector
+        models={models}
+        presetId={presetId}
+        sourceRestrictions={{ ...selection.sourceRestrictions, native: nativeRestriction }}
+        followCliLabel={followCliLabel}
+        value={awaitingSession && !selectedModel ? undefined : value}
+        disabled={disabled || saving}
+        loading={awaitingSession ? awaitingModelOptions : !sessionPicker && loading}
+        loaded={
+          separateProvider ||
+          awaitingSession ||
+          sessionPicker ||
+          !!freshCatalog ||
+          !!liveModels?.some((model) => model.registryModel)
+        }
+        error={sessionPicker || awaitingSession ? undefined : refreshError}
+        onOpenSettings={() => openRoute('/settings/local-agents', { id: agent.localRuntime?.presetId ?? agent.id })}
+        side={side}
+        align={align}
+        onLoad={() => refresh().catch(() => {})}
+        onSelect={selectModel}
+        footer={footer && <p className="text-xs text-muted-foreground">{footer}</p>}
+        trigger={
+          <ModelControlButton
+            model={selectedModel ?? (value ? { id: value, name: label } : undefined)}
+            presetId={presetId}
+            label={label}
+            saving={saving}
+            disabled={disabled || saving}
+            side={side}
+            compact={compact}
+            iconOnly={iconOnly}
           />
-        ) : undefined
-      }
-      trigger={
-        <ModelControlButton
-          model={selectedModel ?? (value ? { id: value, name: label } : undefined)}
-          presetId={presetId}
-          label={label}
-          statusLabel={thoughtState?.currentLabel}
-          saving={saving}
-          disabled={disabled || saving}
+        }
+      />
+      {thoughtState && !iconOnly ? (
+        <ReasoningEffortControl
+          options={thoughtState.options}
+          currentValue={thoughtState.currentValue}
+          disabled={thoughtState.disabled}
+          readOnlyNotice={thoughtState.readOnlyNotice}
           side={side}
+          align={align}
           compact={compact}
-          iconOnly={iconOnly}
+          onChange={thoughtState.onChange}
         />
-      }
-    />
+      ) : null}
+    </div>
   )
 }
 
@@ -202,7 +202,6 @@ function ModelControlButton({
   model,
   presetId,
   label,
-  statusLabel,
   saving,
   disabled,
   side,
@@ -214,7 +213,6 @@ function ModelControlButton({
   model?: ComponentProps<typeof LocalAgentModelAvatar>['model']
   presetId?: string
   label: string
-  statusLabel?: string
   saving: boolean
   disabled: boolean
   side: 'top' | 'bottom'
@@ -246,14 +244,6 @@ function ModelControlButton({
       <span title={label} className={cn('max-w-40 truncate text-xs', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
         {label}
       </span>
-      {statusLabel && !iconOnly ? (
-        <span
-          data-testid="model-control-status"
-          className="inline-flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
-          <span aria-hidden="true">·</span>
-          <span>{statusLabel}</span>
-        </span>
-      ) : null}
       <ChevronDown size={14} className={cn('text-muted-foreground', iconOnly && 'hidden')} />
     </Button>
   )

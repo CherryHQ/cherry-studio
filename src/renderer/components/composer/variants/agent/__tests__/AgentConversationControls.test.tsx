@@ -8,7 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
 
-import { AgentConversationControls, type AgentConversationControlsProps } from '../AgentConversationControls'
+import {
+  AgentConversationControls,
+  type AgentConversationControlsProps,
+  AgentModelControl
+} from '../AgentConversationControls'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
@@ -158,5 +162,55 @@ describe('locked conversation workspace', () => {
     expect(screen.getByRole('button', { name: /Researcher/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'My workspace' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Select model' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the speed menu trigger enabled even when canChangeModel is false', async () => {
+    const user = userEvent.setup()
+    const onServiceTierChange = vi.fn()
+    const model = {
+      id: 'openai::gpt-5',
+      providerId: 'openai',
+      apiModelId: 'gpt-5',
+      name: 'GPT-5',
+      capabilities: ['reasoning'],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false,
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high'] }],
+        selectableEfforts: ['low', 'high']
+      },
+      requestControls: {
+        serviceTier: { default: 'standard', options: ['standard', 'flex'] }
+      }
+    } as NonNullable<AgentConversationControlsProps['model']>
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <AgentModelControl
+          agent={undefined}
+          canChangeModel={false}
+          model={model}
+          selectModelLabel="Select model"
+          side="top"
+          compact
+          onModelSelect={vi.fn()}
+          speedControl={{
+            model,
+            reasoningEffort: 'low',
+            serviceTier: 'standard',
+            onReasoningEffortChange: vi.fn(),
+            onServiceTierChange
+          }}
+        />
+      </SWRConfig>
+    )
+
+    expect(screen.getByRole('button', { name: /GPT-5/ })).toBeDisabled()
+    const speedTrigger = screen.getByTestId('model-speed-trigger')
+    expect(speedTrigger).toBeEnabled()
+    await user.click(speedTrigger)
+    await user.click(screen.getByRole('radio', { name: /flex|弹性/i }))
+    expect(onServiceTierChange).toHaveBeenCalledWith('flex')
   })
 })

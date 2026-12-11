@@ -73,7 +73,6 @@ const DETAIL_HOVER_CLOSE_DELAY_MS = 140
 const PREVIEW_AIM_INTENT_DELAY_MS = 140
 const PREVIEW_AIM_PADDING_PX = 24
 export const MODEL_SELECTOR_CONTENT_HEIGHT = 440
-export const MODEL_SELECTOR_WITH_FOOTER_HEIGHT = 480
 export const MODEL_SELECTOR_WIDTH = 400
 export const MODEL_SELECTOR_GROUPED_WIDTH = 456
 const MODEL_SELECTOR_DIALOG_WIDTH = 560
@@ -519,8 +518,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     onSettingsNavigate,
     shortcut,
     composition,
-    reasoning,
-    footerContent
+    reasoning
   } = props
   const { t } = useTranslation()
   const [savedPresentation, setPresentation] = usePersistCache('ui.model_selector.presentation')
@@ -1651,14 +1649,7 @@ export function ModelSelector(props: ModelSelectorProps) {
         portalContainer={portalContainer}
         contentClassName={contentClassName}
         mountStrategy={mountStrategy}
-        contentHeight={
-          isDialog
-            ? MODEL_SELECTOR_DIALOG_HEIGHT
-            : footerContent
-              ? MODEL_SELECTOR_WITH_FOOTER_HEIGHT
-              : MODEL_SELECTOR_CONTENT_HEIGHT
-        }
-        footerContent={footerContent}
+        contentHeight={isDialog ? MODEL_SELECTOR_DIALOG_HEIGHT : MODEL_SELECTOR_CONTENT_HEIGHT}
         sideContent={renderSideContent}
         bottomAction={bottomActions.length > 0 ? bottomActions : undefined}
         data-testid="model-selector-content">

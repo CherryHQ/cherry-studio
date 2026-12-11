@@ -23,7 +23,7 @@ function isInteractiveControlTarget(target: EventTarget | null) {
     target instanceof HTMLElement &&
     Boolean(
       target.closest(
-        '[data-selector-shell-chrome="footer-content"], [data-selector-shell-side-panel], [data-selector-shell-submenu], [role="slider"], [role="radiogroup"], [role="menu"]'
+        '[data-selector-shell-side-panel], [data-selector-shell-submenu], [role="slider"], [role="radiogroup"], [role="menu"]'
       )
     )
   )

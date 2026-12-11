@@ -633,7 +633,7 @@ vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () =>
 })
 
 vi.mock('@renderer/components/ModelSelector', () => ({
-  ModelSelector: ({ onSelect, trigger, open, onOpenChange, shortcut, reasoning, footerContent }: any) => (
+  ModelSelector: ({ onSelect, trigger, open, onOpenChange, shortcut, reasoning }: any) => (
     <div data-testid="agent-model-selector" data-open={String(Boolean(open))} data-shortcut={shortcut ?? ''}>
       {trigger}
       {onOpenChange ? (
@@ -707,18 +707,12 @@ vi.mock('@renderer/components/ModelSelector', () => ({
           select reasoning model with high effort
         </button>
       ) : null}
-      {footerContent}
     </div>
   )
 }))
 
 vi.mock('@renderer/components/LocalAgentModelSelector', () => ({
-  LocalAgentModelSelector: ({ trigger, footerContent }: { trigger: ReactNode; footerContent?: ReactNode }) => (
-    <>
-      {trigger}
-      {footerContent}
-    </>
-  )
+  LocalAgentModelSelector: ({ trigger }: { trigger: ReactNode }) => trigger
 }))
 
 vi.mock('@renderer/components/resourceCatalog/selectors', () => ({
@@ -1401,10 +1395,9 @@ describe('AgentComposer', () => {
     const view = render(<AgentComposer {...props} />)
 
     try {
-      expect(screen.queryByRole('button', { name: 'agent.speed.title' })).not.toBeInTheDocument()
-      await user.click(screen.getByRole('button', { name: /Claude Sonnet 4\.5/ }))
-      screen.getByRole('slider', { name: 'agent.speed.effort' }).focus()
-      await user.keyboard('{End}')
+      expect(screen.getByRole('button', { name: /Claude Sonnet 4\.5/ })).toBeDisabled()
+      await user.click(screen.getByRole('button', { name: 'agent.speed.title' }))
+      await user.click(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' }))
       await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
       // Publish the saved Agent configuration as the owning page would.
       view.rerender(<AgentComposer {...props} />)
@@ -1886,9 +1879,9 @@ describe('AgentComposer', () => {
     const getControls = () => within(screen.getByTestId('composer-send-accessory'))
     expect(getControls().queryByRole('button', { name: 'code.adv.permission_mode' })).not.toBeInTheDocument()
     expect(getControls().queryByRole('button', { name: 'local_agents.configuration' })).not.toBeInTheDocument()
-    expect(getControls().queryByRole('button', { name: 'agent.speed.title' })).not.toBeInTheDocument()
-    const mergedModelBtn = await getControls().findByRole('button', { name: 'button.select_model' })
-    expect(mergedModelBtn).toHaveTextContent('assistants.settings.reasoning_effort.medium')
+    expect(getControls().getByRole('button', { name: 'button.select_model' })).toBeInTheDocument()
+    const effortBtn = await getControls().findByRole('button', { name: 'agent.speed.title' })
+    expect(effortBtn).toHaveTextContent('assistants.settings.reasoning_effort.medium')
   })
 
   it('keeps native execution options available without adding an input control', async () => {
@@ -2023,9 +2016,9 @@ describe('AgentComposer', () => {
     )
 
     const accessory = within(screen.getByTestId('composer-send-accessory'))
-    expect(accessory.queryByRole('button', { name: 'agent.speed.title' })).not.toBeInTheDocument()
+    expect(accessory.getByRole('button', { name: 'button.select_model' })).toBeInTheDocument()
     await waitFor(() =>
-      expect(accessory.getByRole('button', { name: 'button.select_model' })).toHaveTextContent(
+      expect(accessory.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
         'assistants.settings.reasoning_effort.high'
       )
     )
