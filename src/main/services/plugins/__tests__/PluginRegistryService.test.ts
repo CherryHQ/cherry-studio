@@ -33,12 +33,16 @@ const pingContract = {
 describe('PluginRegistryService', () => {
   let service: PluginRegistryService
   let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
+  let setPersistSpy: ReturnType<typeof vi.fn>
   let disabledPluginIds: string[]
   let broadcastSpy: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     BaseService.resetInstances()
     persistStore = {}
+    setPersistSpy = vi.fn((key: string, val: typeof persistStore) => {
+      if (key === 'plugin.persist_cache') persistStore = val
+    })
     disabledPluginIds = []
     broadcastSpy = vi.fn()
     const container = application.getContainer()
@@ -46,9 +50,7 @@ describe('PluginRegistryService', () => {
       if (name === 'CacheService') {
         return {
           getPersist: (key: string) => (key === 'plugin.persist_cache' ? persistStore : undefined),
-          setPersist: (key: string, val: typeof persistStore) => {
-            if (key === 'plugin.persist_cache') persistStore = val
-          }
+          setPersist: setPersistSpy
         } as any
       }
       if (name === 'PreferenceService') {
@@ -420,5 +422,82 @@ describe('PluginRegistryService', () => {
       ok: true,
       data: 'alive-gen-3'
     })
+  })
+
+  it('isolates persistCache keys from Object.prototype across get, set, delete, and eviction', async () => {
+    let ctx!: ServerPluginContext
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.persist-proto',
+        setup(pluginCtx) {
+          ctx = pluginCtx
+        }
+      })
+    )
+
+    expect(ctx.persistCache.get('toString')).toBeUndefined()
+    expect(ctx.persistCache.get('constructor')).toBeUndefined()
+    expect(ctx.persistCache.get('__proto__')).toBeUndefined()
+
+    setPersistSpy.mockClear()
+    ctx.persistCache.delete('toString')
+    ctx.persistCache.delete('__proto__')
+    expect(setPersistSpy).not.toHaveBeenCalled()
+
+    ctx.persistCache.set('__proto__', { token: 'proto-secret' })
+    ctx.persistCache.set('toString', 'str-val')
+    ctx.persistCache.set('constructor', 'ctor-val')
+    expect(ctx.persistCache.get('__proto__')).toEqual({ token: 'proto-secret' })
+    expect(ctx.persistCache.get('toString')).toBe('str-val')
+    expect(ctx.persistCache.get('constructor')).toBe('ctor-val')
+
+    persistStore = JSON.parse(JSON.stringify(persistStore)) as typeof persistStore
+    expect(ctx.persistCache.get('__proto__')).toEqual({ token: 'proto-secret' })
+    expect(ctx.persistCache.get('toString')).toBe('str-val')
+
+    ctx.persistCache.delete('__proto__')
+    ctx.persistCache.delete('toString')
+    expect(ctx.persistCache.get('__proto__')).toBeUndefined()
+    expect(ctx.persistCache.get('toString')).toBeUndefined()
+    expect(ctx.persistCache.get('constructor')).toBe('ctor-val')
+
+    ctx.persistCache.clear()
+    for (let i = 0; i < 500; i++) {
+      ctx.persistCache.set(`entry:${i}`, i)
+    }
+    ctx.persistCache.set('toString', 'cap-str')
+    ctx.persistCache.set('__proto__', 'cap-proto')
+    expect(Object.keys(persistStore['fixture.persist-proto'])).toHaveLength(500)
+    expect(ctx.persistCache.get('entry:0')).toBeUndefined()
+    expect(ctx.persistCache.get('entry:1')).toBeUndefined()
+    expect(ctx.persistCache.get('toString')).toBe('cap-str')
+    expect(ctx.persistCache.get('__proto__')).toBe('cap-proto')
+  })
+
+  it('isolates persistCache buckets when pluginId matches an Object.prototype property', async () => {
+    let ctx!: ServerPluginContext
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: 'constructor',
+        setup(pluginCtx) {
+          ctx = pluginCtx
+        }
+      })
+    )
+
+    persistStore = {}
+    expect(ctx.persistCache.get('k')).toBeUndefined()
+
+    setPersistSpy.mockClear()
+    service.clearPluginCache('constructor')
+    expect(setPersistSpy).not.toHaveBeenCalled()
+
+    ctx.persistCache.set('k', 'v')
+    expect(ctx.persistCache.get('k')).toBe('v')
+
+    setPersistSpy.mockClear()
+    service.clearPluginCache('constructor')
+    expect(setPersistSpy).toHaveBeenCalledTimes(1)
+    expect(ctx.persistCache.get('k')).toBeUndefined()
   })
 })

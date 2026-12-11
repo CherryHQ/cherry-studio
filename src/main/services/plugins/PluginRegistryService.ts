@@ -448,12 +448,16 @@ export class PluginRegistryService extends BaseService {
   private createPersistCacheHandle(pluginId: string, isStale: () => boolean): PluginCacheHandle {
     const readBucket = (): Record<string, MemoryCacheEntry> => {
       const all = application.get('CacheService').getPersist('plugin.persist_cache')
-      return { ...all?.[pluginId] }
+      const existing = all && Object.hasOwn(all, pluginId) ? all[pluginId] : undefined
+      return Object.assign(Object.create(null) as Record<string, MemoryCacheEntry>, existing)
     }
 
     const writeBucket = (bucket: Record<string, MemoryCacheEntry>): void => {
       const cacheService = application.get('CacheService')
-      const all = { ...cacheService.getPersist('plugin.persist_cache') }
+      const all = Object.assign(
+        Object.create(null) as Record<string, Record<string, MemoryCacheEntry>>,
+        cacheService.getPersist('plugin.persist_cache')
+      )
       all[pluginId] = bucket
       cacheService.setPersist('plugin.persist_cache', all)
     }
@@ -526,8 +530,9 @@ export class PluginRegistryService extends BaseService {
 
   private clearPersistedPluginCache(pluginId: string): void {
     const cacheService = application.get('CacheService')
-    const all = { ...cacheService.getPersist('plugin.persist_cache') }
-    if (!(pluginId in all)) return
+    const current = cacheService.getPersist('plugin.persist_cache')
+    if (!current || !Object.hasOwn(current, pluginId)) return
+    const all = Object.assign(Object.create(null) as Record<string, Record<string, MemoryCacheEntry>>, current)
     delete all[pluginId]
     cacheService.setPersist('plugin.persist_cache', all)
   }
