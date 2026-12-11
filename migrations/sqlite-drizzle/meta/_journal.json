@@ -364,6 +364,13 @@
       "when": 1796612468409,
       "tag": "0051_slim_blade",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1796739756981,
+      "tag": "0052_silky_nighthawk",
+      "breakpoints": true
     }
   ],
   "version": "7"

@@ -15,6 +15,7 @@
  */
 
 import { loggerService } from '@logger'
+import { t } from '@main/i18n'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 const logger = loggerService.withContext('ClaudeCodeToolGuards')
@@ -36,6 +37,8 @@ export interface ToolGuardContext {
   readonly pluginDirectories: ReadonlyMap<string, string>
   readonly cwd: string
   readonly agentDataPath: string
+  /** Canonical roots for the enabled managed Skills in this connection. */
+  readonly skillRoots?: readonly string[]
   readonly signal?: AbortSignal
   /** Whether the connection model accepts native image input. Undefined preserves legacy behavior. */
   readonly supportsImages?: boolean
@@ -118,6 +121,21 @@ export function runsInSandbox(ctx: Pick<ToolGuardContext, 'toolName' | 'input' |
 /** A Bash call that asks to leave the connection's verified sandbox. */
 export function requestsSandboxEscape(ctx: ToolGuardContext): boolean {
   return ctx.toolName === 'Bash' && ctx.sandboxed === true && !runsInSandbox(ctx)
+}
+
+/** Asks before a Bash call leaves the sandbox, on any runtime and for any sandboxed Agent. */
+export const SANDBOX_ESCAPE_GUARD_RULE: ToolGuardRule = {
+  id: 'sandbox-escape',
+  bypassBehavior: 'skipInteractiveEffect',
+  match: { tool: 'Bash', when: (ctx) => (requestsSandboxEscape(ctx) ? {} : null) },
+  effect: 'ask',
+  reason: () => t('command_approval.sandbox_escape'),
+  headless: {
+    predicate: 'either',
+    reason:
+      'No one can approve running this command outside the sandbox in this turn. Keep it inside the sandbox, or leave the step for an interactive turn.',
+    skipHeadlessDenyInBypass: true
+  }
 }
 
 function appliesToAgent(rule: ToolGuardRule, ctx: ToolGuardContext): boolean {

@@ -62,6 +62,7 @@ export interface ClaudeCodeHookContext {
   sessionId: string
   cwd: string
   agentDataPath: string
+  skillRoots?: readonly string[]
   /** Static per-session agent facts consumed by the guard table's `appliesTo` scoping. */
   builtinRole: string | undefined
   /** Cherry-owned MCP servers mounted for this session. */
@@ -98,6 +99,7 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
       pluginDirectories: ctx.pluginDirectories,
       cwd,
       agentDataPath,
+      skillRoots: ctx.skillRoots,
       signal: options?.signal,
       supportsImages: ctx.supportsImages,
       interaction,

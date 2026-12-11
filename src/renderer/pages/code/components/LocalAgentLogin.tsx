@@ -8,7 +8,7 @@ import {
   CircleUserRound,
   Cloud,
   Copy,
-  ExternalLink,
+  ArrowUpRight,
   Globe,
   KeyRound,
   Loader2,
@@ -97,6 +97,7 @@ export function LocalAgentLogin({
   authenticationError,
   onRefresh,
   available,
+  autoProbe = true,
   disabled,
   helpUrl,
   canLogout,
@@ -114,6 +115,8 @@ export function LocalAgentLogin({
   authenticationError?: string
   onRefresh?: () => Promise<void>
   available: boolean
+  /** Disable background account/auth probing while the agent itself is turned off. */
+  autoProbe?: boolean
   disabled: boolean
   helpUrl?: string
   canLogout?: boolean
@@ -126,6 +129,8 @@ export function LocalAgentLogin({
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [discovering, setDiscovering] = useState(false)
+  const [terminalAuthSignature, setTerminalAuthSignature] = useState<string>()
   const [discovered, setDiscovered] = useState<{
     signature: string
     methods: LocalAgentAuthMethod[]
@@ -137,6 +142,10 @@ export function LocalAgentLogin({
   const authFailed = !!authenticationError && classifyLocalAgentError(authenticationError).kind === 'authentication'
   const shouldDiscoverAuthMethods = authMethods === undefined || (authFailed && authMethods.length === 0)
   const discoveredMatches = discovered?.signature === signature ? discovered : undefined
+  const watchAccount = autoProbe || terminalAuthSignature === signature
+  const canDiscover = autoProbe || open
+  const needsDiscovery = shouldDiscoverAuthMethods && !discoveredMatches
+  const canDiscoverOnDemand = !autoProbe && needsDiscovery
   const discoveredMethods =
     authMethods && (authMethods.length > 0 || !authFailed) ? authMethods : (discoveredMatches?.methods ?? authMethods)
   const methods: readonly LocalAgentAuthMethod[] | undefined = account?.methods ?? discoveredMethods
@@ -180,7 +189,9 @@ export function LocalAgentLogin({
   const hasFallbackTerminalLogin = Boolean(hiddenTerminalMethod || onTerminalLogin)
   const canAuthenticate = Boolean(usableMethods?.length || terminalMethods?.length || hasCliLoginFlow)
   const supportsLogout = Boolean(onLogout && (canLogout || discoveredMatches?.canLogout))
-  const hasLoginAction = Boolean(canAuthenticate || hasFallbackTerminalLogin || onConfigureCredentials)
+  const hasLoginAction = Boolean(
+    canAuthenticate || hasFallbackTerminalLogin || onConfigureCredentials || canDiscoverOnDemand
+  )
   const [provider, setProvider] = useState('')
   const [accountRead, setAccountRead] = useState<{
     signature: string
@@ -211,7 +222,7 @@ export function LocalAgentLogin({
   }, [canReadAccount, sessionRequiresLogin, authFailed, signature])
 
   useEffect(() => {
-    if (!available || busy) return
+    if (!available || !watchAccount || busy) return
     let active = true
     let pending = false
     let refreshRequested = false
@@ -236,24 +247,33 @@ export function LocalAgentLogin({
       else cachedAccounts.delete(signature)
       setAccountRead({ signature, result })
     }
-    void refresh()
+    if (autoProbe) void refresh()
     const onFocus = () => {
       void refresh()
-      void onRefresh?.().catch(() => undefined)
+      if (autoProbe) void onRefresh?.().catch(() => undefined)
     }
     window.addEventListener('focus', onFocus)
     return () => {
       active = false
       window.removeEventListener('focus', onFocus)
     }
-  }, [available, canReadAccount, busy, signature, authenticationError, onRefresh])
+  }, [available, autoProbe, watchAccount, canReadAccount, busy, signature, authenticationError, onRefresh])
   useEffect(() => {
-    if (!available || modelsLoading || !shouldDiscoverAuthMethods) return
+    if (!available || modelsLoading || !canDiscover || !needsDiscovery) {
+      setDiscovering(false)
+      return
+    }
     let active = true
+    setDiscovering(true)
     void ipcApi
       .request('ai.local_agents.check', JSON.parse(signature)[1])
       .then((result) => {
-        if (!active || !result.protocolInfo) return
+        if (!active) return
+        setDiscovering(false)
+        if (!result.protocolInfo) {
+          if (open && result.error) setError(result.error)
+          return
+        }
         const authCapabilities = result.protocolInfo.capabilities?.auth
         const supportsProtocolLogout =
           typeof authCapabilities === 'object' &&
@@ -266,11 +286,16 @@ export function LocalAgentLogin({
           canLogout: supportsProtocolLogout
         })
       })
-      .catch(() => undefined)
+      .catch((discoveryError) => {
+        if (!active) return
+        setDiscovering(false)
+        if (open) setError(String(discoveryError))
+      })
     return () => {
       active = false
+      setDiscovering(false)
     }
-  }, [available, modelsLoading, shouldDiscoverAuthMethods, signature])
+  }, [available, canDiscover, modelsLoading, needsDiscovery, open, signature])
 
   const [method, setMethod] = useState<string>()
   const [apiKey, setApiKey] = useState('')
@@ -479,6 +504,7 @@ export function LocalAgentLogin({
     try {
       await launch()
       if (generation.current === current) {
+        setTerminalAuthSignature(signature)
         setMethod(undefined)
         setOpen(false)
       }
@@ -545,6 +571,7 @@ export function LocalAgentLogin({
   if (!available) return null
   if (
     !open &&
+    autoProbe &&
     ((canReadAccount && currentAccount === undefined) ||
       (sessionRequiresLogin && status === 'unknown' && modelsLoading))
   ) {
@@ -567,7 +594,10 @@ export function LocalAgentLogin({
     ) : null
   }
   const triggerLogin = () => {
-    if (!canAuthenticate && hasFallbackTerminalLogin && !onConfigureCredentials) void terminalLogin()
+    if (canDiscoverOnDemand) {
+      setError(undefined)
+      setOpen(true)
+    } else if (!canAuthenticate && hasFallbackTerminalLogin && !onConfigureCredentials) void terminalLogin()
     else if (!canAuthenticate && !hasFallbackTerminalLogin && onConfigureCredentials) onConfigureCredentials()
     else if (
       needsLogin &&
@@ -650,9 +680,9 @@ export function LocalAgentLogin({
         <div className="flex shrink-0 items-center gap-1.5">
           {hasLoginAction && (
             <Button
-              variant="default"
+              variant="outline"
               size="sm"
-              className="h-8 shrink-0 gap-1.5 rounded-lg border border-transparent text-xs shadow-none"
+              className="h-8 shrink-0 gap-1.5 rounded-lg border-border-subtle text-xs shadow-none"
               disabled={disabled || busy}
               onClick={triggerLogin}>
               <LogIn className="size-3.5" />
@@ -692,7 +722,7 @@ export function LocalAgentLogin({
                   <p className="select-all break-all text-xs text-muted-foreground">{authConsent.url}</p>
                   <div className="flex flex-wrap gap-2">
                     <Button variant="outline" size="sm" onClick={() => respondToBrowserConsent('accept')}>
-                      <ExternalLink className="size-4" />
+                      <ArrowUpRight className="size-4" />
                       {t('local_agents.auth_open_browser')}
                     </Button>
                     <Button variant="ghost" size="sm" onClick={() => respondToBrowserConsent('decline')}>
@@ -728,12 +758,17 @@ export function LocalAgentLogin({
               {authPrompt?.url && (
                 <Button asChild variant="outline" className="w-full justify-center gap-2">
                   <a href={authPrompt.url} target="_blank" rel="noreferrer">
-                    <ExternalLink className="size-4" />
+                    <ArrowUpRight className="size-4" />
                     {t('local_agents.auth_open_browser')}
                   </a>
                 </Button>
               )}
             </div>
+          ) : discovering ? (
+            <p role="status" className="flex items-start gap-2.5 text-sm leading-relaxed text-muted-foreground">
+              <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin" />
+              <span>{t('common.loading')}</span>
+            </p>
           ) : providerLogin ? (
             <form
               id="pi-provider-login"
@@ -944,7 +979,7 @@ export function LocalAgentLogin({
               <Button asChild variant="ghost" size="sm">
                 <a href={helpUrl} target="_blank" rel="noreferrer">
                   {t('local_agents.login_help')}
-                  <ExternalLink className="size-3.5" />
+                  <ArrowUpRight className="size-3.5" />
                 </a>
               </Button>
             )}

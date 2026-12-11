@@ -2868,6 +2868,11 @@ export class AgentSessionRuntimeService extends BaseService {
     const driver = runtimeDriverRegistry.getAgentSessionDriver(entry.agentType)
     if (!driver) throw new Error(`Unsupported agent runtime type: ${entry.agentType}`)
 
+    // Retry earlier failed closes here so the close_failed gate observes the result. Pi Durable reconnects
+    // to the old owner, so it must not connect while that owner's close still fails.
+    for (const failed of [...(this.failedClosures.get(entry.sessionId) ?? [])]) {
+      await this.closeRuntimeConnection(failed, entry.sessionId, entry.agentType === 'pi-durable')
+    }
     this.hydrateResumeToken(entry)
     if (!this.isCurrentEntry(entry)) return false
     // A prewarmed native session belongs to its original directory, even before the first input.
@@ -2893,7 +2898,14 @@ export class AgentSessionRuntimeService extends BaseService {
       trace: this.sessionTraceContext(entry, target.modelId),
       nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
       branchHead: entry.branchHead,
-      ...this.inputCallbacks(entry, attemptId)
+      ...this.inputCallbacks(entry, attemptId),
+      // The owner's entry may still be closing; passing it lets a successful retry finish that close.
+      retryClose: (connection, sessionId) =>
+        this.closeRuntimeConnection(
+          connection,
+          [...this.allEntries()].find((owner) => this.currentConnection(owner) === connection) ?? sessionId,
+          true
+        )
     }
     const connection = await driver.connect(request).catch((error: unknown) => {
       if (error instanceof LocalAgentSessionRestoreError)

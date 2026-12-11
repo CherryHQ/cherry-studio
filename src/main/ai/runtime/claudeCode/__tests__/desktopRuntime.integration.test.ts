@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -13,12 +14,15 @@ import { eq } from 'drizzle-orm'
 import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { runtimeId, type InputState } from '@cherrystudio/agent-runtime'
 import type { ClaudeThreadHandle } from '@cherrystudio/agent-runtime-claude-code'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable as sessionMessagesTable } from '@data/db/schemas/agentSessionMessage'
+import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -51,6 +55,9 @@ import { ClaudeCodeRuntimeDriver } from '../ClaudeCodeRuntimeDriver'
 import type { ClaudeCodeProcessDiagnostics } from '../processExitDiagnostics'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SettingsBuilder from '../settingsBuilder'
+
+// Live tests start the CLI with its sandbox on; Linux CI jobs that install its dependencies set this flag.
+const hostCanSandbox = isMac || process.env.AGENT_SANDBOX_LINUX_TESTS === '1'
 
 vi.mock(
   '@cherrystudio/agent-runtime-claude-code',
@@ -400,8 +407,269 @@ it('settles the original Main reply when the CLI background wake is rejected', a
   expect(unexpected).toEqual([])
 }, 30000)
 
-// The live CLI has to start with its sandbox on, which needs a host that can sandbox.
-it.runIf(isMac)('re-checks sandbox settings before each turn on a live connection', async () => {
+it('expands explicit skill chips through Claude send and steer while model invocation stays restricted', async () => {
+  const target = 'ask-matt'
+  const ordinary = 'ordinary'
+  const promptText = 'Use the ask-matt skill.'
+  const prompt = `${promptText} Help with this type.`
+
+  async function skillDesktop(userOnly: boolean) {
+    const test = await desktop({
+      settingSources: ['project'],
+      tools: ['Skill'],
+      allowedTools: ['Skill'],
+      skills: [target, ordinary]
+    })
+    const workspace = test.options.cwd
+    for (const name of [target, ordinary]) {
+      const directory = path.join(workspace, '.claude', 'skills', name)
+      await mkdir(directory, { recursive: true })
+      await writeFile(
+        path.join(directory, 'SKILL.md'),
+        `---
+name: ${name}
+description: A native test skill.
+disable-model-invocation: ${name === target && userOnly}
+---
+Instructions for ${name}.
+`
+      )
+    }
+    const agentId = randomUUID()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+      .run()
+    dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, test.sessionId)).run()
+    const connection = await test.connect(undefined, undefined, true, {
+      sessionId: test.sessionId,
+      agentId,
+      modelId: 'native-test::claude-sonnet-4-6'
+    })
+    const skillPath = path.join(workspace, '.claude', 'skills', target, 'SKILL.md')
+    return { ...test, connection, skillPath }
+  }
+
+  type Desktop = Awaited<ReturnType<typeof desktop>>
+  type Request = Awaited<ReturnType<Desktop['request']>>
+
+  function currentText(request: Request) {
+    const content = request.body.messages.findLast((message) => message.role === 'user')?.content
+    return typeof content === 'string'
+      ? content
+      : content?.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
+  }
+
+  async function invokeSkill(test: Desktop, request: Request, name: string) {
+    const id = `toolu_skill_${name}`
+    request.reply.block({ type: 'tool_use', name: 'Skill', id, input: { skill: name } })
+    request.reply.finish('tool_use')
+    const response = await test.request()
+    const result = response.body.messages
+      .flatMap(({ content }) => (typeof content === 'string' ? [] : content))
+      .find((block) => block.type === 'tool_result' && block.tool_use_id === id)
+    expect(result).toBeDefined()
+    return { response, result }
+  }
+
+  const test = await skillDesktop(true)
+  const selected = () =>
+    messages.saveMessage({
+      sessionId: test.sessionId,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'text',
+              text: prompt,
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [
+                      { kind: 'skill', id: 'skill:ask-matt', label: 'ask-matt', promptText, index: 0, textOffset: 0 }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    })
+
+  const first = selected()
+  await test.connection.send({ message: first, context: [{ type: 'text', text: 'Historical requirement' }] })
+  const sent = await test.request()
+  expect(currentText(sent)).toContain('Historical requirement')
+  expect(currentText(sent)).toContain(JSON.stringify(test.skillPath))
+  expect(currentText(sent)).toContain('Help with this type.')
+  sent.reply.block({ type: 'text', text: 'Initial response' })
+  sent.reply.finish()
+  await test.wait('turn-complete')
+
+  const second = selected()
+  bindNativeInput(test.sessionId, test.connection.contextId!, second)
+  await expect(
+    test.connection.threadInput!.steer!.submit({
+      inputId: runtimeId(second.id),
+      message: second,
+      systemReminder: true
+    })
+  ).resolves.toMatchObject({ status: 'acknowledged' })
+  const steered = await test.request()
+  expect(currentText(steered)).toContain('The user sent the following message:')
+  expect(currentText(steered)).toContain(JSON.stringify(test.skillPath))
+  expect(currentText(steered)).toContain('Help with this type.')
+  steered.reply.block({ type: 'text', text: 'Steer response' })
+  steered.reply.finish()
+  await expect
+    .poll(() => test.events.filter((event) => event.type === 'turn-complete').length, { timeout: 15000 })
+    .toBe(2)
+  for (const { id, data } of [first, second]) {
+    expect(messages.getSessionMessage(test.sessionId, id).data.parts).toEqual(data.parts)
+  }
+
+  await test.connection.send(test.input(prompt))
+  const plain = await test.request()
+  expect(currentText(plain)).toContain(prompt)
+  expect(currentText(plain)).not.toContain(JSON.stringify(test.skillPath))
+  const rejected = await invokeSkill(test, plain, target)
+  expect(rejected.result).toMatchObject({ is_error: true })
+  const control = await invokeSkill(test, rejected.response, ordinary)
+  expect(control.result).not.toHaveProperty('is_error', true)
+  control.response.reply.block({ type: 'text', text: 'Tool checks complete' })
+  control.response.reply.finish()
+
+  if (!/disable-model-invocation|user.invocable|only.*(?:user|manual)/i.test(JSON.stringify(rejected.result))) {
+    const sameName = await skillDesktop(false)
+    await sameName.connection.send(sameName.input(prompt))
+    const enabled = await invokeSkill(sameName, await sameName.request(), target)
+    expect(enabled.result).not.toHaveProperty('is_error', true)
+    enabled.response.reply.block({ type: 'text', text: 'Same-name tool check complete' })
+    enabled.response.reply.finish()
+    await sameName.wait('turn-complete')
+  }
+  await expect
+    .poll(() => test.events.filter((event) => event.type === 'turn-complete').length, { timeout: 15000 })
+    .toBe(3)
+  expect(test.events.filter((event) => event.type === 'error')).toEqual([])
+}, 90000)
+
+it('expands an installed managed skill chip outside cwd while model invocation stays restricted', async () => {
+  const target = 'managed-ask-matt'
+  const managedRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'cherry-managed-skills-')))
+  cleanups.push(() => rm(managedRoot, { recursive: true, force: true }))
+  const getPathSpy = vi.spyOn(application, 'getPath')
+  const defaultGetPath = getPathSpy.getMockImplementation()
+  getPathSpy.mockImplementation((key, file) => {
+    if (key === 'feature.agents.skills') return file ? path.join(managedRoot, file) : managedRoot
+    return defaultGetPath ? defaultGetPath(key, file) : path.resolve('/mock', key, file ?? '')
+  })
+  cleanups.push(async () => {
+    if (defaultGetPath) getPathSpy.mockImplementation(defaultGetPath)
+    else getPathSpy.mockRestore()
+  })
+
+  const test = await desktop({
+    settingSources: ['user'],
+    tools: ['Skill'],
+    allowedTools: ['Skill'],
+    skills: [target]
+  })
+  const skillContent = `---
+name: ${target}
+description: A managed user-only skill.
+disable-model-invocation: true
+---
+Managed instructions.
+`
+  const managedSkillDir = path.join(managedRoot, target)
+  const managedSkillPath = path.join(managedSkillDir, 'SKILL.md')
+  await mkdir(managedSkillDir, { recursive: true })
+  await writeFile(managedSkillPath, skillContent)
+  // Mirror into CLAUDE_CONFIG_DIR/skills so the real Claude SDK enforces disable-model-invocation from user settings.
+  const mirrorDir = path.join(test.configDir, 'skills', target)
+  await mkdir(mirrorDir, { recursive: true })
+  await writeFile(path.join(mirrorDir, 'SKILL.md'), skillContent)
+
+  const agentId = randomUUID()
+  dbh.db
+    .insert(agentTable)
+    .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentGlobalSkillTable)
+    .values({ id: target, folderName: target, name: target, source: 'local', isEnabled: true, contentHash: 'test' })
+    .run()
+  dbh.db.insert(agentSkillTable).values({ agentId, skillId: target, isEnabled: true }).run()
+  dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, test.sessionId)).run()
+
+  const connection = await test.connect(undefined, undefined, true, {
+    sessionId: test.sessionId,
+    agentId,
+    modelId: 'native-test::claude-sonnet-4-6'
+  })
+  const promptText = `Use the ${target} skill.`
+  const prompt = `${promptText} Help with this type.`
+  const selected = messages.saveMessage({
+    sessionId: test.sessionId,
+    message: {
+      role: 'user',
+      status: 'success',
+      data: {
+        parts: [
+          {
+            type: 'text',
+            text: prompt,
+            providerMetadata: {
+              cherry: {
+                composer: {
+                  version: 1,
+                  tokens: [{ kind: 'skill', id: `skill:${target}`, label: target, promptText, index: 0, textOffset: 0 }]
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  })
+
+  await connection.send({ message: selected })
+  const sent = await test.request()
+  const sentContent = sent.body.messages.findLast((message) => message.role === 'user')?.content
+  const sentText =
+    typeof sentContent === 'string'
+      ? sentContent
+      : sentContent?.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
+  expect(sentText).toContain(JSON.stringify(managedSkillPath))
+  expect(sentText).toContain('Help with this type.')
+  sent.reply.block({ type: 'text', text: 'Managed skill response' })
+  sent.reply.finish()
+  await test.wait('turn-complete')
+
+  await connection.send(test.input(prompt))
+  const plain = await test.request()
+  const toolCallId = `toolu_skill_${target}`
+  plain.reply.block({ type: 'tool_use', name: 'Skill', id: toolCallId, input: { skill: target } })
+  plain.reply.finish('tool_use')
+  const toolResponse = await test.request()
+  const toolResult = toolResponse.body.messages
+    .flatMap(({ content }) => (typeof content === 'string' ? [] : content))
+    .find((block) => block.type === 'tool_result' && block.tool_use_id === toolCallId)
+  expect(toolResult).toMatchObject({ is_error: true })
+  toolResponse.reply.block({ type: 'text', text: 'Tool rejected' })
+  toolResponse.reply.finish()
+  await expect
+    .poll(() => test.events.filter((event) => event.type === 'turn-complete').length, { timeout: 15000 })
+    .toBe(2)
+  expect(test.events.filter((event) => event.type === 'error')).toEqual([])
+}, 60000)
+
+it.runIf(hostCanSandbox)('re-checks sandbox settings before each turn on a live connection', async () => {
   const test = await desktop()
   const request = await ports.build()
   ports.build.mockResolvedValue({
@@ -419,7 +687,7 @@ it.runIf(isMac)('re-checks sandbox settings before each turn on a live connectio
   await expect(connection.send(test.input('List the workspace'))).resolves.toBeUndefined()
 })
 
-it.runIf(isMac)(
+it.runIf(hostCanSandbox)(
   're-checks sandbox settings before a steer on a live turn and rejects a refused steer before dispatch',
   async () => {
     const test = await desktop()
@@ -959,11 +1227,12 @@ it('submits native image blocks and local document paths through the common owne
   const managedPath = path.join(test.directory, `${fileEntryId}.txt`)
   await writeFile(managedPath, 'Managed attachment')
   MockApplicationUtils.setService('FileManager', { getPhysicalPath: () => managedPath })
-  const image = (
-    await sharp({ create: { width: 20, height: 20, channels: 3, background: '#123456' } })
-      .png()
-      .toBuffer()
-  ).toString('base64')
+  const imageBuffer = await sharp({ create: { width: 20, height: 20, channels: 3, background: '#123456' } })
+    .png()
+    .toBuffer()
+  const image = imageBuffer.toString('base64')
+  const imageAttachment = `${test.options.cwd}/diagram.png`
+  await writeFile(imageAttachment, imageBuffer)
   const input = {
     message: messages.saveMessage({
       sessionId: test.sessionId,
@@ -991,7 +1260,7 @@ it('submits native image blocks and local document paths through the common owne
               url: '',
               providerMetadata: { cherry: { fileEntryId, fileTokenSourceId: 'report' } }
             },
-            { type: 'file', mediaType: 'image/png', url: `data:image/png;base64,${image}` },
+            { type: 'file', mediaType: 'image/png', filename: 'diagram.png', url: pathToFileURL(imageAttachment).href },
             { type: 'file', mediaType: 'text/plain', filename: 'details.txt', url: pathToFileURL(attachment).href }
           ]
         }
@@ -1004,6 +1273,7 @@ it('submits native image blocks and local document paths through the common owne
   const content = request.body.messages.flatMap((message) => (Array.isArray(message.content) ? message.content : []))
   const sentText = content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
   expect(sentText).toContain(path.resolve(attachment))
+  expect(sentText).toContain(`"diagram.png": ${path.resolve(imageAttachment)}`)
   expect(content).toContainEqual(
     expect.objectContaining({
       type: 'image',

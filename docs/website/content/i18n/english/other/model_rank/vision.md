@@ -4,7 +4,7 @@ This page shows the top 30 models on the [Arena AI](https://arena.ai/leaderboard
 
 This leaderboard measures how multimodal models perform on image-understanding tasks.
 
-> **Data updated**: 2026-12-04 16:44:51 UTC / 2026-12-05 00:44:51 CST (Beijing time)
+> **Data updated**: 2026-12-09 23:14:59 UTC / 2026-12-10 07:14:59 CST (Beijing time)
 
 {% hint style="info" %}
 A leaderboard reflects one particular evaluation and the preferences of its voters, so a high rank does not mean a model will do better on your tasks. Weigh price, speed, context, tool calling, privacy and regional availability as well.
@@ -30,7 +30,7 @@ A leaderboard reflects one particular evaluation and the preferences of its vote
 |     14 | 2-36          | GPT-6.1 Sol (Max) [<sup>1</sup>](https://openai.com/index/introducing-gpt-6-1-sol/)                                                                              | 1289 (±9)  |   5,555 | $2 / $10      | 1.1M      |
 |     15 | 2-35          | Gemini 3 Pro [<sup>1</sup>](https://aistudio.google.com/app/prompts/new_chat?model=gemini-3-pro-preview)                                                         | 1289 (±7)  |  13,465 | $2 / $12      | 1M        |
 |     16 | 2-36          | Claude Fable 5.1 (Max) [<sup>1</sup>](https://www.anthropic.com/claude-fable-and-mythos-5-1)                                                                     | 1289 (±8)  |   7,598 | $10 / $50     | 1M        |
-|     17 | 2-36          | GPT-5.6 Sol (xHigh) [<sup>1</sup>](https://openai.com/index/gpt-5-6/)                                                                                            | 1288 (±7)  |  12,237 | $4 / $20      | N/A       |
+|     17 | 2-36          | GPT-5.6 Sol (xHigh) [<sup>1</sup>](https://openai.com/index/gpt-5-6/)                                                                                            | 1288 (±7)  |  12,237 | $5 / $30      | N/A       |
 |     18 | 2-36          | Muse Spark 1.3 (Max) [<sup>1</sup>](https://developer.meta.com/ai/models/muse-spark/)                                                                            | 1287 (±7)  |  10,036 | N/A           | N/A       |
 |     19 | 4-37          | Claude Opus 4.8 (High) [<sup>1</sup>](https://www.anthropic.com/news/claude-opus-4-8)                                                                            | 1285 (±6)  |  18,104 | $5 / $25      | 1M        |
 |     20 | 5-37          | Claude Opus 5 (High) [<sup>1</sup>](https://www.anthropic.com/news/claude-opus-5)                                                                                | 1285 (±6)  |  19,202 | $5 / $25      | 1M        |

@@ -267,6 +267,7 @@ export function buildPathRegistry() {
     'feature.agents.skills.builtin': path.join(appRootResources, 'skills'), // bundled skill templates (read-only)
     'feature.agents.skills': path.join(appUserDataData, 'Skills'), // installed skills storage
     'feature.agents.skills.install.temp': path.join(appTemp, 'skill-install'),
+    'feature.agents.claude.sandbox_status.temp': path.join(appTemp, 'claude-sandbox-status'),
     'feature.agents.claude.root': path.join(appUserDataData, 'Agents', '.claude'), // v1 userData/.claude is copied here during v2 migration
     'feature.agents.claude.skills': path.join(appUserDataData, 'Agents', '.claude', 'skills'), // symlinks → feature.agents.skills
     // Claude Code's own session transcripts under Cherry's config dir. A registry key
@@ -488,7 +489,6 @@ export function buildPathRegistry() {
     'external.kimi.home': path.join(sysHome, '.kimi-code'),
     'external.qwen.projects': path.join(sysHome, '.qwen', 'projects'),
     'external.deepseek_harness.config': path.join(sysHome, '.dsh'),
-    'external.pi.settings_file': path.join(sysHome, '.pi', 'agent', 'settings.json'),
     'external.grok.version_file': path.join(sysHome, '.grok', 'version.json'),
     'external.hermes.default_home': isWin
       ? path.join(process.env.LOCALAPPDATA?.trim() || path.join(sysHome, 'AppData', 'Local'), 'hermes')
@@ -539,6 +539,7 @@ const NO_ENSURE = [
   'app.root',
   'app.install',
   'app.exe_file',
+  'app.portable_executable',
   'app.extra_resources',
   'feature.voice.helper_file',
   'feature.external_app.native_file',

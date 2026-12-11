@@ -159,6 +159,16 @@ function decodeAssignment(node: Node, dialect: CommandDialect, source: number): 
   return { ...word, quoted, value: value === undefined ? undefined : `${name.text}=${value}` }
 }
 
+function isSplitHerestringPrefix(node: Node, dialect: CommandDialect): boolean {
+  if (dialect !== 'bash' || node.type !== 'ERROR' || node.text !== '<<') return false
+  const next = node.nextSibling
+  if (!next || next.type !== 'file_redirect' || next.startIndex !== node.endIndex) return false
+  const nextOperator = next.children
+    .filter((child): child is Node => child !== null)
+    .find((child) => !child.isNamed)?.text
+  return nextOperator === '<'
+}
+
 /** Parses syntax without executing input. Call initializeCommandParser before the synchronous bridge. */
 export function parseCommandSyntax(text: string, dialect: CommandDialect, source = 0): CommandAnalysis {
   if (!languages) throw new Error('Command parser has not been initialized')
@@ -206,7 +216,8 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
         controls = [...controls, node.type]
         heredocPipeline = false
       }
-      if (node.isError || node.isMissing) diagnostic('syntax-error', range(node))
+      if ((node.isError || node.isMissing) && !isSplitHerestringPrefix(node, dialect))
+        diagnostic('syntax-error', range(node))
       if ((node.type === 'pipeline' || node.type === 'pipeline_chain') && !heredocPipeline)
         pipeline = `${source}:${node.startIndex}`
       if (pipeline === `${source}:root` && (node.type === 'command' || node.type === 'redirected_statement'))
@@ -258,12 +269,22 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
         const owner = node.parent?.childForFieldName('body')
         const redirectPipeline = owner?.type === 'pipeline' ? `${source}:${owner.startIndex}` : pipeline
         const destination = node.childForFieldName('destination') ?? children(node).at(-1)
-        const operator =
+        const rawOperator =
           node.children.filter((child): child is Node => child !== null).find((child) => !child.isNamed)?.text ??
           node.text.split(/\s/)[0]
+        const splitPrefix =
+          dialect === 'bash' &&
+          node.type === 'file_redirect' &&
+          rawOperator === '<' &&
+          node.previousSibling?.type === 'ERROR' &&
+          node.previousSibling.text === '<<' &&
+          node.previousSibling.endIndex === node.startIndex
+            ? node.previousSibling
+            : undefined
+        const operator = splitPrefix ? '<<<' : rawOperator
         result.redirections.push({
-          raw: node.text,
-          range: range(node),
+          raw: splitPrefix ? `${splitPrefix.text}${node.text}` : node.text,
+          range: splitPrefix ? { start: splitPrefix.startIndex, end: node.endIndex, source } : range(node),
           operator,
           pipeline: redirectPipeline,
           ...(destination ? { target: decodeWord(destination, dialect, source) } : {})

@@ -10,6 +10,7 @@ import { useLocalAgentModelSelection } from '@renderer/hooks/agent/useLocalAgent
 import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { getErrorMessage } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import {
   getLocalRuntimeCapabilities,
@@ -128,7 +129,7 @@ export function LocalAgentModelControl({
       }
       return !!config && !!(await selection.select(agent, modelId))
     } catch (error) {
-      toast.error(String(error))
+      toast.error(getErrorMessage(error))
       return false
     } finally {
       setSaving(false)
