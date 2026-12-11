@@ -1,0 +1,1053 @@
+{
+  "version": 1,
+  "roots": [
+    "packages/aiCore/src",
+    "src/main/ai/messages",
+    "src/main/ai/provider",
+    "src/main/ai/replay",
+    "src/main/ai/runtime/aiSdk",
+    "src/main/ai/utils",
+    "src/main/utils/http.ts"
+  ],
+  "files": {
+    "packages/aiCore/src/contextOverflow.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Legacy aiCore barrel; delegate to @cherrystudio/model-runtime/errors after aiCore split"
+    },
+    "packages/aiCore/src/core/agents/createAgent.ts": {
+      "status": "desktop-only",
+      "reason": "Couples AI SDK ToolLoopAgent loop wrapper to aiCore"
+    },
+    "packages/aiCore/src/core/agents/index.ts": {
+      "status": "desktop-only",
+      "reason": "Agent wrapper barrel"
+    },
+    "packages/aiCore/src/core/context/adapter.ts": {
+      "status": "desktop-only",
+      "reason": "Conversation history & VFS context engine stays out of model-runtime"
+    },
+    "packages/aiCore/src/core/context/compaction.ts": {
+      "status": "desktop-only",
+      "reason": "Conversation compaction policy stays out of model-runtime"
+    },
+    "packages/aiCore/src/core/context/contextOverflow.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Legacy aiCore context overflow helper; delegate to @cherrystudio/model-runtime/errors"
+    },
+    "packages/aiCore/src/core/context/durableCompaction.ts": {
+      "status": "desktop-only",
+      "reason": "Durable session compaction stays out of model-runtime"
+    },
+    "packages/aiCore/src/core/context/ensureValidHistory.ts": {
+      "status": "desktop-only",
+      "reason": "Session history invariant checker stays out of model-runtime"
+    },
+    "packages/aiCore/src/core/context/index.ts": {
+      "status": "desktop-only",
+      "reason": "Context engine barrel"
+    },
+    "packages/aiCore/src/core/context/janitor.ts": {
+      "status": "desktop-only",
+      "reason": "Context cleanup worker stays out of model-runtime"
+    },
+    "packages/aiCore/src/core/context/middleware.ts": {
+      "status": "desktop-only",
+      "reason": "Session context middleware uses TransformStream and VFS offloading"
+    },
+    "packages/aiCore/src/core/context/modelMessageAdapter.ts": {
+      "status": "desktop-only",
+      "reason": "Context message adapter stays out of model-runtime"
+    },
+    "packages/aiCore/src/core/context/offloader.ts": {
+      "status": "desktop-only",
+      "reason": "Uses crypto.subtle and VFS blob offloading"
+    },
+    "packages/aiCore/src/core/context/prompts.ts": {
+      "status": "desktop-only",
+      "reason": "Compaction prompt templates stay out of model-runtime"
+    },
+    "packages/aiCore/src/core/context/tokenUtils.ts": {
+      "status": "desktop-only",
+      "reason": "Context token estimation stays with context engine"
+    },
+    "packages/aiCore/src/core/context/truncator.ts": {
+      "status": "desktop-only",
+      "reason": "History truncation stays out of model-runtime"
+    },
+    "packages/aiCore/src/core/context/types.ts": {
+      "status": "desktop-only",
+      "reason": "Context engine types"
+    },
+    "packages/aiCore/src/core/context/usage.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Legacy aiCore getContextTokens; delegate to @cherrystudio/model-runtime/usage"
+    },
+    "packages/aiCore/src/core/errors/index.ts": {
+      "status": "desktop-only",
+      "reason": "Legacy aiCore internal error classes with zero external consumers"
+    },
+    "packages/aiCore/src/core/index.ts": {
+      "status": "desktop-only",
+      "reason": "Legacy internal barrel in aiCore"
+    },
+    "packages/aiCore/src/core/models/index.ts": {
+      "status": "desktop-only",
+      "reason": "Legacy aiCore model helpers"
+    },
+    "packages/aiCore/src/core/models/types.ts": {
+      "status": "desktop-only",
+      "reason": "Legacy aiCore model types"
+    },
+    "packages/aiCore/src/core/models/utils.ts": {
+      "status": "desktop-only",
+      "reason": "Legacy aiCore V3 model guard"
+    },
+    "packages/aiCore/src/core/options/factory.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Provider options merge helper planned for Phase 1C aiCore cutover"
+    },
+    "packages/aiCore/src/core/options/index.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Provider options barrel planned for Phase 1C aiCore cutover"
+    },
+    "packages/aiCore/src/core/options/types.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Provider options types planned for Phase 1C aiCore cutover"
+    },
+    "packages/aiCore/src/core/plugins/built-in/index.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Built-in plugin barrel"
+    },
+    "packages/aiCore/src/core/plugins/built-in/providerToolPlugin.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Provider tool plugin planned alongside cloud extensions"
+    },
+    "packages/aiCore/src/core/plugins/index.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Plugin SDK exports planned for Phase 1C executor cutover"
+    },
+    "packages/aiCore/src/core/plugins/manager.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "PluginManager planned for Phase 1C executor cutover"
+    },
+    "packages/aiCore/src/core/plugins/types.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Plugin interfaces planned for Phase 1C executor cutover"
+    },
+    "packages/aiCore/src/core/providers/core/ExtensionRegistry.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Registry implementation planned alongside cloud extensions"
+    },
+    "packages/aiCore/src/core/providers/core/ProviderExtension.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "ProviderExtension base planned alongside cloud extensions"
+    },
+    "packages/aiCore/src/core/providers/core/initialization.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Core SDK extensions planned for Phase 1B-2 explicit registration"
+    },
+    "packages/aiCore/src/core/providers/core/utils.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Private key and creation helpers planned for Phase 1B-2"
+    },
+    "packages/aiCore/src/core/providers/index.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Provider exports barrel"
+    },
+    "packages/aiCore/src/core/providers/openaiCompatible/rerankingModel.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "OpenAI-compatible reranking re-export"
+    },
+    "packages/aiCore/src/core/providers/types/index.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Provider extension types"
+    },
+    "packages/aiCore/src/core/providers/types/toolFactory.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Provider tool factory types"
+    },
+    "packages/aiCore/src/core/runtime/errors.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Runtime image error types planned for Phase 1C executor cutover"
+    },
+    "packages/aiCore/src/core/runtime/executor.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Core RuntimeExecutor planned for Phase 1C"
+    },
+    "packages/aiCore/src/core/runtime/index.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Runtime exports planned for Phase 1C"
+    },
+    "packages/aiCore/src/core/runtime/pluginEngine.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Plugin execution engine planned for Phase 1C"
+    },
+    "packages/aiCore/src/core/runtime/types.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Runtime execution types planned for Phase 1C"
+    },
+    "packages/aiCore/src/core/runtime/voice.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Portable speech/transcription runner planned for Phase 1C"
+    },
+    "packages/aiCore/src/core/types/index.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Core shared types"
+    },
+    "packages/aiCore/src/core/utils/index.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Object utilities in aiCore"
+    },
+    "packages/aiCore/src/index.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Legacy aiCore entry"
+    },
+    "packages/aiCore/src/types.ts": {
+      "status": "desktop-only",
+      "reason": "Unused legacy aiCore stub"
+    },
+    "src/main/ai/messages/AcceptedToolResults.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop message/session persistence layer"
+    },
+    "src/main/ai/messages/MessageProjection.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop UIMessage/DB projection"
+    },
+    "src/main/ai/messages/ProjectionSubscriptions.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop IPC window subscription bridge"
+    },
+    "src/main/ai/messages/agentSessionAttachments.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop workspace attachment resolution"
+    },
+    "src/main/ai/messages/anthropicThinking.ts": {
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/anthropicThinking.ts"
+    },
+    "src/main/ai/messages/assistantFileAttachments.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop FileManager attachment loader"
+    },
+    "src/main/ai/messages/attachmentBudget.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop attachment policy"
+    },
+    "src/main/ai/messages/attachmentInlineBudget.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop attachment inline size policy"
+    },
+    "src/main/ai/messages/attachmentRouting.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop attachment routing"
+    },
+    "src/main/ai/messages/attachmentTextExtraction.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop local file text extraction"
+    },
+    "src/main/ai/messages/attachmentTypes.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop attachment types"
+    },
+    "src/main/ai/messages/attachmentWorker.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop utility/worker extraction process"
+    },
+    "src/main/ai/messages/attachmentWorkerClient.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop attachment worker IPC client"
+    },
+    "src/main/ai/messages/attachmentWorkerTypes.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop attachment worker protocol types"
+    },
+    "src/main/ai/messages/composerFileParts.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop FileManager composer part builder"
+    },
+    "src/main/ai/messages/conversationEvidence.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop conversation evidence persistence"
+    },
+    "src/main/ai/messages/fileProcessor.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop local filesystem/OCR processor"
+    },
+    "src/main/ai/messages/geminiTextSignature.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/wire/geminiTextSignature.ts"
+    },
+    "src/main/ai/messages/mcpToolResources.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop MCP resource adapter"
+    },
+    "src/main/ai/messages/messageCapabilities.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Needs hoisted shared Model/TokenDialect contract before sinking"
+    },
+    "src/main/ai/messages/messageRules.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop UI message visibility rules"
+    },
+    "src/main/ai/messages/persistedOutputRendering.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop FileManager persisted output renderer"
+    },
+    "src/main/ai/messages/persistedToolOutput.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop FileManager tool output persistence"
+    },
+    "src/main/ai/messages/readConversation.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop DataApi conversation reader"
+    },
+    "src/main/ai/messages/retainedContext.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop compacted history storage"
+    },
+    "src/main/ai/messages/toolResultImageResources.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop FileManager tool image extractor"
+    },
+    "src/main/ai/messages/toolResultRead.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop DataApi tool result reader"
+    },
+    "src/main/ai/provider/ark.ts": {
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/ark.ts"
+    },
+    "src/main/ai/provider/cherryCloud.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop CherryCloudService session auth integration"
+    },
+    "src/main/ai/provider/cherryai.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop HMAC signing with import.meta env client secret"
+    },
+    "src/main/ai/provider/codex.ts": {
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/codex.ts"
+    },
+    "src/main/ai/provider/config.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure base provider SDK config core planned for Phase 1C with host adapters"
+    },
+    "src/main/ai/provider/constants.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Provider constants"
+    },
+    "src/main/ai/provider/credential.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop AiUsageRecordService credential receipt adapter"
+    },
+    "src/main/ai/provider/custom/aihubmix/aihubmixFlux.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure transport after injecting fallback error text"
+    },
+    "src/main/ai/provider/custom/aihubmix/aihubmixImageModel.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Image model using injected logger and fallback text"
+    },
+    "src/main/ai/provider/custom/aihubmix/aihubmixProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure custom provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/comfyui/comfyuiHttp.ts": {
+      "status": "desktop-only",
+      "reason": "Local ComfyUI HTTP client"
+    },
+    "src/main/ai/provider/custom/comfyui/comfyuiProvider.ts": {
+      "status": "desktop-only",
+      "reason": "Local ComfyUI provider"
+    },
+    "src/main/ai/provider/custom/comfyui/comfyuiTransport.ts": {
+      "status": "desktop-only",
+      "reason": "Local ComfyUI transport using node:crypto and Buffer"
+    },
+    "src/main/ai/provider/custom/comfyui/comfyuiWorkflowDiscovery.ts": {
+      "status": "desktop-only",
+      "reason": "Local ComfyUI workflow filesystem/server discovery"
+    },
+    "src/main/ai/provider/custom/comfyui/comfyuiWorkflows.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop ComfyUI workflow definitions"
+    },
+    "src/main/ai/provider/custom/comfyui/uiToApiPrompt.ts": {
+      "status": "desktop-only",
+      "reason": "ComfyUI desktop workflow graph converter"
+    },
+    "src/main/ai/provider/custom/dashscope/dashscopeProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure custom provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/dashscope/dashscopeTransport.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Image transport after injecting host fetch to drop undici Agent"
+    },
+    "src/main/ai/provider/custom/dashscope/dashscopeWebExtractor.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure response extractor planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/dmxapi/dmxapiImageRouting.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure image routing planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/dmxapi/dmxapiProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure custom provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/dmxapi/dmxapiTransport.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Image transport after injecting fallback error text"
+    },
+    "src/main/ai/provider/custom/gateway/gatewayImageModel.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure gateway image model planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/gateway/gatewayProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure gateway provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/imageGenerationModel.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Portable image generation model wrapper planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/imageTransportRegistry.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Portable transport router with Desktop-pluggable ComfyUI planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/localEmbedding/localEmbeddingProvider.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop local ONNX embedding provider"
+    },
+    "src/main/ai/provider/custom/localEmbedding/localEmbeddingRuntime.ts": {
+      "status": "desktop-only",
+      "reason": "Calls EmbeddingInferenceService via @application"
+    },
+    "src/main/ai/provider/custom/minimax/minimaxImageModel.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure minimax image model planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/minimax/minimaxProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure minimax provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/modelscope/modelscopeProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure modelscope provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/modelscope/modelscopeTransport.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Image transport after injecting host fetch to drop undici Agent"
+    },
+    "src/main/ai/provider/custom/moonshotProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure moonshot provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/newapiProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure newapi provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/ollama/ollamaProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure ollama provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/ollama/ollamaTransport.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Image transport after injecting host fetch to drop undici Agent"
+    },
+    "src/main/ai/provider/custom/ovms/ovmsProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "OpenVINO provider module"
+    },
+    "src/main/ai/provider/custom/ovms/ovmsTransport.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "OpenVINO transport module"
+    },
+    "src/main/ai/provider/custom/ppio/ppioProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure PPIO provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/ppio/ppioTransport.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Image transport after injecting host fetch to drop undici Agent"
+    },
+    "src/main/ai/provider/custom/readErrorMessage.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure HTTP error message extractor planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/silicon/SiliconImageModel.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure SiliconFlow image model planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/silicon/siliconProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure SiliconFlow provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop background JobHandler with FileManager and SQLite services"
+    },
+    "src/main/ai/provider/custom/tasks/jobTypes.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop image job queue types"
+    },
+    "src/main/ai/provider/custom/tokenhub/tokenhubProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure TokenHub provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/tokenhub/tokenhubTransport.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Image transport after injecting host fetch & fallback error text"
+    },
+    "src/main/ai/provider/custom/transportUtils.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure transport utilities planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/wire/buildImageRequest.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure image request builder planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/wire/wireProfile.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure wire profile registry planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/custom/zhipuProvider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure zhipu provider planned for Phase 1B-2"
+    },
+    "src/main/ai/provider/endpoint.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure endpoint selection once shared Model/Provider wire types are hoisted"
+    },
+    "src/main/ai/provider/extensions.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Split cloud coreRuntimeExtensions from Desktop localEmbedding/comfyui in Phase 1B-2"
+    },
+    "src/main/ai/provider/factory.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Registry initialization planned with explicit Desktop extension registration"
+    },
+    "src/main/ai/provider/gatewayRouting.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure gateway routing once shared presets are hoisted"
+    },
+    "src/main/ai/provider/grokCli.ts": {
+      "status": "desktop-only",
+      "reason": "Local Grok CLI binary & filesystem config detection"
+    },
+    "src/main/ai/provider/listModels.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure listModels parsers & URL builders planned for Phase 1C with host fetch"
+    },
+    "src/main/ai/provider/listModels/vertex.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop GCP Vertex IAM JWT credential service"
+    },
+    "src/main/ai/provider/listModelsSchemas.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Zod response schemas sunk together with listModels core in Phase 1C"
+    },
+    "src/main/ai/provider/lmstudio.ts": {
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/lmstudio.ts"
+    },
+    "src/main/ai/provider/sdkConfig.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Resolved SdkConfig wrapper planned together with config.ts in Phase 1C"
+    },
+    "src/main/ai/provider/vertex.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Vertex publisher model helpers planned with config/listModels in Phase 1C"
+    },
+    "src/main/ai/provider/zhipuWebSearch.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure zhipu web search helper planned for Phase 1B-2"
+    },
+    "src/main/ai/replay/contracts.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure contract resolution once shared Model/SystemProviderIds predicates are hoisted"
+    },
+    "src/main/ai/replay/middleware.ts": {
+      "status": "sunk",
+      "target": "packages/model-runtime/src/middlewares/conversationReplay.ts"
+    },
+    "src/main/ai/replay/routePolicy.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/wire/replayTypes.ts"
+    },
+    "src/main/ai/replay/types.ts": {
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/replayTypes.ts"
+    },
+    "src/main/ai/runtime/aiSdk/Agent.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop multi-step interactive chat & durable agent runner"
+    },
+    "src/main/ai/runtime/aiSdk/failureFacts.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Error classification planned alongside single-step & retry wrappers in Phase 1C"
+    },
+    "src/main/ai/runtime/aiSdk/index.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop AI SDK runtime barrel"
+    },
+    "src/main/ai/runtime/aiSdk/loop/hookRunner.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Loop hook runner planned for Phase 1C with injectable logger"
+    },
+    "src/main/ai/runtime/aiSdk/loop/localToolTerminalOutcome.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop local tool execution terminal outcome tracking"
+    },
+    "src/main/ai/runtime/aiSdk/loop/toolLoopTermination.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop steer-yield & local tool loop termination stops"
+    },
+    "src/main/ai/runtime/aiSdk/loop/types.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop AgentLoop hook & state types"
+    },
+    "src/main/ai/runtime/aiSdk/observers/usage.ts": {
+      "status": "desktop-only",
+      "reason": "Coupled to Desktop Agent loop & Message persistence"
+    },
+    "src/main/ai/runtime/aiSdk/params/assembleSystemPrompt.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop genUi, language preference, and prompt assembly"
+    },
+    "src/main/ai/runtime/aiSdk/params/buildAgentParams.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop Assistant/Topic/MCP/Preference orchestrator"
+    },
+    "src/main/ai/runtime/aiSdk/params/buildTelemetry.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop OpenTelemetry tracer integration"
+    },
+    "src/main/ai/runtime/aiSdk/params/capabilities.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Capability resolution core after injecting webSearch/urlContext flags"
+    },
+    "src/main/ai/runtime/aiSdk/params/collectFromFeatures.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Feature adapter collector planned with RequestScope narrowing in Phase 1C"
+    },
+    "src/main/ai/runtime/aiSdk/params/composeHooks.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Hook composition helper planned for Phase 1C with injectable logger"
+    },
+    "src/main/ai/runtime/aiSdk/params/customParamsFetch.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure custom params fetch wrapper planned after removing AsyncLocalStorage in Phase 1C"
+    },
+    "src/main/ai/runtime/aiSdk/params/feature.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "RequestFeature interface planned alongside ModelRequestScope narrowing"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/anthropicCache.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/anthropicCache.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/anthropicHeaders.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/wire/anthropicHeaders.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/anthropicThinkingBinding.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/anthropicThinkingBinding.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/bedrockAnthropicCache.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/bedrockAnthropicCache.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/contextBuild.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop MessageService and FileManager context builder"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/contextOverflowRecovery.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/contextOverflowRecovery.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/conversationStateReplay.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/conversationReplay.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/deepseekDsmlParserPlugin.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/deepseekDsml.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/deepseekResponsesReasoningReplay.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/deepseekResponses.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/deepseekResponsesToolOrder.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/deepseekResponses.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/devtools.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop Electron devToolsMiddleware gated by isDev and process.env"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/gatewayUsageNormalize.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/gatewayUsageNormalize.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/geminiHistorySignatureReplay.ts": {
+      "status": "sunk",
+      "target": "packages/model-runtime/src/middlewares/geminiSignatureReplay.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/grokReasoningReplay.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/grokReasoningReplay.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/inLoopCompaction.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop TemporaryChatService & local tokenizer loop compaction"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop RequestFeature catalog registry"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/noThink.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/noThink.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/openrouterReasoning.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/openrouterReasoning.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/providerErrorBoundary.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/providerErrorBoundary.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/providerUrlContext.ts": {
+      "status": "desktop-only",
+      "reason": "Thin RequestFeature wiring built-in providerToolPlugin"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/providerWebSearch.ts": {
+      "status": "desktop-only",
+      "reason": "Thin RequestFeature wiring built-in providerToolPlugin"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/qwenAnthropicWebTools.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/qwenAnthropicWebTools.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/qwenEnableThinking.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/qwenThinking.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/qwenThinking.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/qwenThinking.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/reasoningExtraction.ts": {
+      "status": "desktop-only",
+      "reason": "Thin RequestFeature delegating middleware to reasoningExtractionMiddleware"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/reasoningExtractionMiddleware.ts": {
+      "status": "sunk",
+      "target": "packages/model-runtime/src/middlewares/reasoningExtraction.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/simulateStreaming.ts": {
+      "status": "desktop-only",
+      "reason": "Thin RequestFeature wrapping AI SDK built-in simulateStreamingMiddleware"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/steerYield.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop AiStreamManager pending-steer loop stop condition"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/stripReasoningReplay.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/stripReasoningReplay.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/terminalToolFailure.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop local tool loop terminal stop condition"
+    },
+    "src/main/ai/runtime/aiSdk/params/features/toolSchemaCompatibility.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/middlewares/toolSchemaCompatibility.ts"
+    },
+    "src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure native file capability predicate"
+    },
+    "src/main/ai/runtime/aiSdk/params/scope.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop RequestScope bundling Assistant, MCP, and Topic state"
+    },
+    "src/main/ai/runtime/aiSdk/prompts/citations.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop knowledge citation system prompt fragments"
+    },
+    "src/main/ai/runtime/aiSdk/prompts/deferredTools.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop deferred MCP/agent tool listing prompt builder"
+    },
+    "src/main/ai/runtime/aiSdk/retry/buildApiKeyFallbackModels.ts": {
+      "status": "desktop-only",
+      "reason": "Reads rotated keys from Desktop providerService"
+    },
+    "src/main/ai/runtime/aiSdk/retry/buildFallbackModels.ts": {
+      "status": "desktop-only",
+      "reason": "Reads fallback models/providers from Desktop SQLite services"
+    },
+    "src/main/ai/runtime/aiSdk/retry/chatStreamOptionsRetry.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure stream_options retry middleware planned for Phase 1C"
+    },
+    "src/main/ai/runtime/aiSdk/retry/chatTokenFieldRetry.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Remove node:async_hooks AsyncLocalStorage and sink in Phase 1C"
+    },
+    "src/main/ai/runtime/aiSdk/retry/createRetryableWrap.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Core retry wrapper planned for Phase 1C with injectable logger"
+    },
+    "src/main/ai/runtime/aiSdk/retry/insufficientCreditRetry.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure 402 fallback retry policy planned for Phase 1C"
+    },
+    "src/main/ai/runtime/aiSdk/retry/outputTokenRetry.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure output-token clamping retry planned for Phase 1C"
+    },
+    "src/main/ai/runtime/aiSdk/retry/resolveApiKeyFallbacks.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure fallback resolution planned for Phase 1C"
+    },
+    "src/main/ai/runtime/aiSdk/retry/responsesDeveloperRoleRetry.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure Responses developer-role fallback retry planned for Phase 1C"
+    },
+    "src/main/ai/runtime/aiSdk/retry/retryEvents.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Retry event emitter planned for Phase 1C with injectable logger"
+    },
+    "src/main/ai/runtime/aiSdk/retry/retryPolicy.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure planModelTransportRetry core planned for Phase 1C; PreferenceService stays in Desktop"
+    },
+    "src/main/ai/runtime/aiSdk/runSingleStepStream.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Portable single-step stream execution planned for Phase 1C"
+    },
+    "src/main/ai/runtime/aiSdk/runSingleStepText.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Portable single-step text execution planned for Phase 1C"
+    },
+    "src/main/ai/utils/agentLanguage.ts": {
+      "status": "desktop-only",
+      "reason": "Reads Desktop PreferenceService language settings"
+    },
+    "src/main/ai/utils/aiSdkNativeBindings.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure native provider binding helper planned for Phase 1C"
+    },
+    "src/main/ai/utils/anthropicHeaders.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/wire/anthropicHeaders.ts"
+    },
+    "src/main/ai/utils/billingCost.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure provider cost computation planned for Phase 1C"
+    },
+    "src/main/ai/utils/chatErrorContext.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure error context enrichment planned for Phase 1C"
+    },
+    "src/main/ai/utils/citationIds.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Replace node:crypto randomUUID with host randomUUID in Phase 1C"
+    },
+    "src/main/ai/utils/customFetch.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/errors/transportError.ts"
+    },
+    "src/main/ai/utils/image.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure image payload helpers planned with custom image providers in Phase 1B-2"
+    },
+    "src/main/ai/utils/imageOptions.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Pure image generation options planned with custom image providers in Phase 1B-2"
+    },
+    "src/main/ai/utils/knowledgeScope.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop KnowledgeBase service scope resolution"
+    },
+    "src/main/ai/utils/maskedGoogleInlineLimit.ts": {
+      "status": "desktop-only",
+      "reason": "Uses native sharp and Buffer for Desktop Google inline image compression"
+    },
+    "src/main/ai/utils/modelParameters.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure sampling parameter normalization planned for Phase 1C with injectable logger"
+    },
+    "src/main/ai/utils/normalizeImageEditInputs.ts": {
+      "status": "desktop-only",
+      "reason": "Uses native sharp and Buffer for Desktop image edit normalization"
+    },
+    "src/main/ai/utils/options.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure providerOptions builders planned for Phase 1C"
+    },
+    "src/main/ai/utils/provider.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "Split pure URL/header helpers from DB-backed credential lookup"
+    },
+    "src/main/ai/utils/reasoning.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Reasoning model configuration resolution planned for Phase 1C"
+    },
+    "src/main/ai/utils/reasoningSerializers.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Reasoning parameter encoders planned for Phase 1C with injectable logger"
+    },
+    "src/main/ai/utils/redactToShape.ts": {
+      "status": "adapter",
+      "target": "packages/model-runtime/src/wire/utf8.ts"
+    },
+    "src/main/ai/utils/retryError.ts": {
+      "status": "sunk",
+      "target": "packages/model-runtime/src/errors/retryError.ts"
+    },
+    "src/main/ai/utils/serializeError.ts": {
+      "status": "pending",
+      "phase": "1C",
+      "reason": "Pure error serializer planned for Phase 1C"
+    },
+    "src/main/ai/utils/textPaging.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop file/tool read output paging helper"
+    },
+    "src/main/ai/utils/toolSchema.ts": {
+      "status": "sunk",
+      "target": "packages/model-runtime/src/tools/toolSchema.ts"
+    },
+    "src/main/ai/utils/usageCapture.ts": {
+      "status": "desktop-only",
+      "reason": "Desktop CherryCloudService and AiUsageRecordService persistence"
+    },
+    "src/main/ai/utils/usageNormalize.ts": {
+      "status": "sunk",
+      "target": "packages/model-runtime/src/usage/usageNormalize.ts"
+    },
+    "src/main/ai/utils/websearch.ts": {
+      "status": "pending",
+      "phase": "1B-2",
+      "reason": "WebSearch configuration helper planned with provider extensions in Phase 1B-2"
+    },
+    "src/main/utils/http.ts": {
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/http.ts"
+    }
+  }
+}

@@ -1,7 +1,8 @@
-import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { APICallError, type LanguageModelMiddleware } from 'ai'
 
-import { definePlugin, isContextOverflowError } from '@cherrystudio/ai-core'
+import { definePlugin } from '@cherrystudio/ai-core'
+import { isContextOverflowError } from '@cherrystudio/model-runtime/errors'
+import { createProviderErrorBoundaryMiddleware } from '@cherrystudio/model-runtime/middlewares'
 import { getSafeProviderErrorMessage, ProviderContextOverflowError } from '@shared/ai/providerError'
 
 export function normalizeProviderError(error: unknown): unknown {
@@ -30,32 +31,8 @@ export function normalizeProviderError(error: unknown): unknown {
   })
 }
 
-export const providerErrorBoundaryMiddleware: LanguageModelMiddleware = {
-  specificationVersion: 'v3',
-  async wrapGenerate({ doGenerate }) {
-    try {
-      return await doGenerate()
-    } catch (error) {
-      throw normalizeProviderError(error)
-    }
-  },
-  async wrapStream({ doStream }) {
-    try {
-      const result = await doStream()
-      const boundary = new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
-        transform(part, controller) {
-          controller.enqueue(part.type === 'error' ? { ...part, error: normalizeProviderError(part.error) } : part)
-        }
-      })
-      void result.stream
-        .pipeTo(boundary.writable, { preventAbort: true })
-        .catch((error: unknown) => boundary.writable.abort(normalizeProviderError(error)).catch(() => {}))
-      return { ...result, stream: boundary.readable }
-    } catch (error) {
-      throw normalizeProviderError(error)
-    }
-  }
-}
+export const providerErrorBoundaryMiddleware: LanguageModelMiddleware =
+  createProviderErrorBoundaryMiddleware(normalizeProviderError)
 
 export const providerErrorBoundaryPlugin = definePlugin({
   name: 'provider-error-boundary',

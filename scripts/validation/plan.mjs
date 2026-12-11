@@ -65,6 +65,10 @@ export const checkTasks = {
     group: 'repository',
     args: ['--filter', '@cherrystudio/model-runtime', 'check:boundaries']
   },
+  'model-runtime-migration': {
+    group: 'repository',
+    args: ['--filter', '@cherrystudio/model-runtime', 'check:migration']
+  },
   theme: { group: 'repository', args: ['--filter', '@cherrystudio/ui', 'theme:check'] },
   lint: { group: 'lint', args: ['lint'] },
   'types-sandbox': { group: 'types', args: ['--filter', '@cherrystudio/sandbox', 'typecheck'] },
@@ -259,6 +263,7 @@ export function createPlan(files, fullReason) {
     if (affected.includes('web-search')) add('types-web-search', file)
     if (affected.includes('model-runtime')) {
       add('model-runtime-boundaries', file)
+      add('model-runtime-migration', file)
       add('types-model-runtime', file)
     }
     if (affected.includes('file-preview')) add('types-file-preview', file)
