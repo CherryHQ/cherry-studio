@@ -1553,6 +1553,7 @@
   "common.go_to_settings": "Перейти в настройки",
   "common.group.create": "Новая группа",
   "common.group.create_failed": "Не удалось создать группу",
+  "common.group.name_max_length": "Название группы должно содержать не более {{max}} символов",
   "common.group.name_placeholder": "Введите название группы...",
   "common.group.name_required": "Название группы обязательно",
   "common.help": "Помощь",

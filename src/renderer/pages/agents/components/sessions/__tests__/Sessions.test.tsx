@@ -604,6 +604,8 @@ vi.mock('react-i18next', () => ({
         'assistants.groups.create': 'New Group',
         'common.add': 'Add',
         'common.group.create': 'New Group',
+        'common.group.name_max_length': `Group name must be ${options?.max} characters or fewer`,
+        'chat.list.custom_groups.error.rename_failed': 'Failed to rename group',
         'chat.list.options': 'List options',
         'chat.list.custom_groups.section_title': 'Custom Groups',
         'chat.list.custom_groups.move_to': 'Move to Group',
@@ -4970,6 +4972,49 @@ describe('Sessions', () => {
         expect(screen.getAllByText('Grouped session')).toHaveLength(1)
       }
     )
+
+    it('keeps custom group rename open with a length hint or a fixed write failure message', async () => {
+      const user = userEvent.setup()
+      const groupId = '203e4567-e89b-42d3-a456-426614174000'
+      preferenceMocks.values.set('agent.session.display_mode', 'time')
+      dataApiMocks.groups = [{ ...SESSION_GROUP_A, id: groupId }]
+      setupSessions()
+      render(<SessionsForTest />)
+
+      const groupHeader = screen
+        .getAllByRole('button', { name: 'Priority Group' })
+        .find((element) => element.hasAttribute('aria-expanded'))!
+        .closest('div')!
+      await user.click(within(groupHeader).getByRole('button', { name: 'More' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Rename Group' })
+      const input = within(dialog).getByRole('textbox')
+      const save = within(dialog).getByRole('button', { name: 'Save' })
+      const longName = 'A'.repeat(65)
+      await user.clear(input)
+      await user.paste(longName)
+      await user.click(save)
+
+      expect(dataApiMocks.updateGroup).toHaveBeenCalledTimes(0)
+      expect(dialog).toBeInTheDocument()
+      expect(input).toHaveValue(longName)
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('Group name must be 64 characters or fewer')
+      expect(toast.error).not.toHaveBeenCalled()
+
+      dataApiMocks.updateGroup.mockRejectedValueOnce(new Error(`Write failed in PATCH /groups/${groupId}`))
+      await user.clear(input)
+      await user.type(input, 'Top Priority')
+      await user.click(save)
+
+      expect(dataApiMocks.updateGroup).toHaveBeenCalledExactlyOnceWith({
+        params: { id: groupId },
+        body: { name: 'Top Priority' }
+      })
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to rename group')
+      expect(dialog).toBeInTheDocument()
+      expect(input).toHaveValue('Top Priority')
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+    })
 
     it('creates, renames, deletes custom groups, and moves sessions via context menu', async () => {
       const user = userEvent.setup()

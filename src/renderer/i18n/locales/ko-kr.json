@@ -1529,6 +1529,7 @@
   "common.go_to_settings": "설정으로 이동",
   "common.group.create": "새 그룹",
   "common.group.create_failed": "그룹을 만들지 못했습니다",
+  "common.group.name_max_length": "그룹 이름은 {{max}}자 이하여야 합니다",
   "common.group.name_placeholder": "그룹 이름 입력...",
   "common.group.name_required": "그룹 이름은 필수입니다",
   "common.help": "도움말",

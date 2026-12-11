@@ -1529,6 +1529,7 @@
   "common.go_to_settings": "前往設定",
   "common.group.create": "新群組",
   "common.group.create_failed": "建立群組失敗",
+  "common.group.name_max_length": "群組名稱不得超過 {{max}} 個字元",
   "common.group.name_placeholder": "輸入群組名稱...",
   "common.group.name_required": "群組名稱為必填欄位",
   "common.help": "幫助",

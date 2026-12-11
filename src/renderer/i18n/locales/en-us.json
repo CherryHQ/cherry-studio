@@ -1529,6 +1529,7 @@
   "common.go_to_settings": "Go to settings",
   "common.group.create": "New Group",
   "common.group.create_failed": "Failed to create group",
+  "common.group.name_max_length": "Group name must be {{max}} characters or fewer",
   "common.group.name_placeholder": "Enter group name...",
   "common.group.name_required": "Group name is required",
   "common.help": "Help",

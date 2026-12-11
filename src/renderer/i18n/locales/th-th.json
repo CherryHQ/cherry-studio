@@ -1529,6 +1529,7 @@
   "common.go_to_settings": "ไปที่การตั้งค่า",
   "common.group.create": "กลุ่มใหม่",
   "common.group.create_failed": "สร้างกลุ่มไม่สำเร็จ",
+  "common.group.name_max_length": "ชื่อกลุ่มต้องมีความยาวไม่เกิน {{max}} อักขระ",
   "common.group.name_placeholder": "ป้อนชื่อกลุ่ม...",
   "common.group.name_required": "ต้องระบุชื่อกลุ่ม",
   "common.help": "ช่วยเหลือ",

@@ -1529,6 +1529,7 @@
   "common.go_to_settings": "Vai alle impostazioni",
   "common.group.create": "Nuovo gruppo",
   "common.group.create_failed": "Impossibile creare il gruppo",
+  "common.group.name_max_length": "Il nome del gruppo non può superare {{max}} caratteri",
   "common.group.name_placeholder": "Inserisci il nome del gruppo...",
   "common.group.name_required": "Il nome del gruppo è obbligatorio",
   "common.help": "Aiuto",

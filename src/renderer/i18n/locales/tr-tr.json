@@ -1529,6 +1529,7 @@
   "common.go_to_settings": "Ayarlara git",
   "common.group.create": "Yeni Grup",
   "common.group.create_failed": "Grup oluşturulamadı",
+  "common.group.name_max_length": "Grup adı en fazla {{max}} karakter olabilir",
   "common.group.name_placeholder": "Grup adını girin...",
   "common.group.name_required": "Grup adı gereklidir",
   "common.help": "Yardım",

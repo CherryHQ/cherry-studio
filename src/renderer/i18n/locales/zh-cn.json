@@ -1529,6 +1529,7 @@
   "common.go_to_settings": "前往设置",
   "common.group.create": "新建分组",
   "common.group.create_failed": "创建分组失败",
+  "common.group.name_max_length": "分组名称不能超过 {{max}} 个字符",
   "common.group.name_placeholder": "请输入分组名称...",
   "common.group.name_required": "请输入分组名称",
   "common.help": "帮助",

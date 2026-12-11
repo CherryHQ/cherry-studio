@@ -1531,6 +1531,7 @@
   "common.go_to_settings": "Mergi la setări",
   "common.group.create": "Grup Nou",
   "common.group.create_failed": "Nu s-a putut crea grupul",
+  "common.group.name_max_length": "Numele grupului nu poate depăși {{max}} de caractere",
   "common.group.name_placeholder": "Introdu numele grupului...",
   "common.group.name_required": "Numele grupului este obligatoriu",
   "common.help": "Ajutor",
