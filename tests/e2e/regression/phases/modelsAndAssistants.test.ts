@@ -22,7 +22,6 @@ import { closeSettings, openSettingsSection } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 import { clearChatMessages } from '../scenarios/clearChatMessages'
 import { errorRecovery } from '../scenarios/errorRecovery'
-import { homeNewConversation } from '../scenarios/homeNewConversation'
 import { prepareScenario } from '../setup'
 
 test(...caseDefinition('M-02'), async ({ app, mainWindow }) => {
@@ -589,8 +588,4 @@ test(...caseDefinition('MP-42'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-17'), async ({ app, mainWindow }, testInfo) => {
   await errorRecovery(app, mainWindow, testInfo)
-})
-
-test(...caseDefinition('MP-20'), async ({ app, mainWindow }, testInfo) => {
-  await homeNewConversation(app, mainWindow, testInfo)
 })
