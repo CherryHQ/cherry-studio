@@ -1480,6 +1480,20 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
+  /**
+   * Clean up connections, caches, and OAuth/DXT state for a server whose
+   * database row has already been deleted inside an enclosing transaction.
+   */
+  public async cleanupRemovedServer(server: McpServer): Promise<void> {
+    this.removedServerIds.add(server.id)
+    try {
+      await this.closeConnectionsForServer(server.id)
+    } finally {
+      await this.cleanupPostRemovalCaches(server, true)
+    }
+    await this.cleanupServerExternalState(server)
+  }
+
   private async doRemoveServer(serverId: string): Promise<void> {
     const server = this.getServerById(serverId)
     this.removedServerIds.add(serverId)
@@ -1492,19 +1506,27 @@ export class McpRuntimeService extends BaseService {
       if (this.serverRowMayExist(serverId)) this.removedServerIds.delete(serverId)
       throw error
     } finally {
-      try {
-        application.get('McpCatalogService').clearSharedToolsCache(server.id)
-      } catch (error) {
-        getServerLogger(server).error('Post-removal tools cache cleanup failed', error as Error)
-      }
-      try {
-        if (rowDeleted) application.get('CacheService').deleteShared(mcpStatusCacheKey(server.id))
-        else this.setServerStatus(server.id, 'disabled')
-      } catch (error) {
-        getServerLogger(server).error('Post-removal status cleanup failed', error as Error)
-      }
+      await this.cleanupPostRemovalCaches(server, rowDeleted)
     }
 
+    await this.cleanupServerExternalState(server)
+  }
+
+  private async cleanupPostRemovalCaches(server: McpServer, rowDeleted: boolean): Promise<void> {
+    try {
+      application.get('McpCatalogService').clearSharedToolsCache(server.id)
+    } catch (error) {
+      getServerLogger(server).error('Post-removal tools cache cleanup failed', error as Error)
+    }
+    try {
+      if (rowDeleted) application.get('CacheService').deleteShared(mcpStatusCacheKey(server.id))
+      else this.setServerStatus(server.id, 'disabled')
+    } catch (error) {
+      getServerLogger(server).error('Post-removal status cleanup failed', error as Error)
+    }
+  }
+
+  private async cleanupServerExternalState(server: McpServer): Promise<void> {
     if (server.baseUrl) {
       try {
         const { items } = mcpServerService.list({})

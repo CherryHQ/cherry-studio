@@ -466,6 +466,24 @@ describe('McpRuntimeService connection ownership', () => {
     await removed
     expect(create).not.toHaveBeenCalled()
   })
+
+  it('cleans up live connections and caches via cleanupRemovedServer after DB row is already deleted', async () => {
+    const service = new McpRuntimeService()
+    const close = vi.fn().mockResolvedValue(undefined)
+    ;(service as any).connections.set(service.getServerKey(server), { health: vi.fn(), close })
+    service.setServerStatus(server.id, 'connected')
+
+    getByIdMock.mockImplementation(() => {
+      throw new Error(`McpServer ${server.id} not found`)
+    })
+
+    await service.cleanupRemovedServer(server)
+
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(deleteServerMock).not.toHaveBeenCalled()
+    expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith(server.id)
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}` as any)).toBeUndefined()
+  })
 })
 
 describe('McpRuntimeService tools/list legacy fallback', () => {

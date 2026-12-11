@@ -118,7 +118,11 @@ export class McpServerService {
   }
 
   listBySourcePluginId(sourcePluginId: string): McpServer[] {
-    const rows = this.db
+    return this.listBySourcePluginIdTx(this.db, sourcePluginId)
+  }
+
+  listBySourcePluginIdTx(tx: DbOrTx, sourcePluginId: string): McpServer[] {
+    const rows = tx
       .select()
       .from(mcpServerTable)
       .where(eq(mcpServerTable.sourcePluginId, sourcePluginId))
@@ -329,40 +333,30 @@ export class McpServerService {
     return rowToMcpServer(row)
   }
 
-  restorePluginProjectedTx(tx: DbOrTx, id: string, snapshot: McpServer): McpServer {
-    const [row] = tx
-      .update(mcpServerTable)
-      .set({
-        name: snapshot.name,
-        type: snapshot.type ?? null,
-        isActive: snapshot.isActive,
-        command: snapshot.command ?? null,
-        args: snapshot.args ? [...snapshot.args] : null,
-        env: snapshot.env ? { ...snapshot.env } : null,
-        cwd: snapshot.cwd ?? null,
-        baseUrl: snapshot.baseUrl ?? null,
-        headers: snapshot.headers ? { ...snapshot.headers } : null,
-        reference: snapshot.reference ?? null,
-        installSource: snapshot.installSource ?? null,
-        sourcePluginId: snapshot.sourcePluginId ?? null,
-        updatedAt: Date.now()
-      })
-      .where(eq(mcpServerTable.id, id))
-      .returning()
-      .all()
-    if (!row) {
-      throw DataApiErrorFactory.notFound('McpServer', id)
-    }
-    return rowToMcpServer(row)
-  }
-
-  deleteTx(tx: DbOrTx, id: string): void {
-    agentService.removeMcpFromAllAgentsTx(tx, id)
+  deleteTx(tx: DbOrTx, id: string): string[] {
+    const affectedAgentIds = agentService.removeMcpFromAllAgentsTx(tx, id)
     tx.delete(mcpServerTable).where(eq(mcpServerTable.id, id)).run()
+    return affectedAgentIds
   }
 
   notifyChanged(id: string): void {
     this._onChanged.fire(id)
+  }
+
+  notifyDeleted(id: string, affectedAgentIds: readonly string[]): void {
+    // Delete already committed; agent refresh is best-effort and must not reject after row removal.
+    try {
+      agentService.emitAgentUpdatedForIds([...affectedAgentIds], 'mcps')
+    } catch (error) {
+      logger.error('MCP server deleted but agent refresh failed; affected agents may retain stale tool policy', {
+        mcpServerId: id,
+        affectedAgentIds: [...affectedAgentIds],
+        error
+      })
+    }
+
+    this._onChanged.fire(id)
+    logger.info('Deleted MCP server', { id })
   }
 
   /**
@@ -389,26 +383,10 @@ export class McpServerService {
 
     let affectedAgentIds: string[] = []
     application.get('DbService').withWriteTx((tx) => {
-      affectedAgentIds = agentService.removeMcpFromAllAgentsTx(tx, id)
-      tx.delete(mcpServerTable).where(eq(mcpServerTable.id, id)).run()
+      affectedAgentIds = this.deleteTx(tx, id)
     })
 
-    // The delete has already committed. `emitAgentUpdatedForIds` runs a
-    // best-effort post-commit refresh (fresh reads) whose failure must NOT
-    // reject delete() — the server row is already gone. Log the un-refreshed
-    // agents so warm sessions can be reconciled, then swallow.
-    try {
-      agentService.emitAgentUpdatedForIds(affectedAgentIds, 'mcps')
-    } catch (error) {
-      logger.error('MCP server deleted but agent refresh failed; affected agents may retain stale tool policy', {
-        mcpServerId: id,
-        affectedAgentIds,
-        error
-      })
-    }
-
-    this._onChanged.fire(id)
-    logger.info('Deleted MCP server', { id })
+    this.notifyDeleted(id, affectedAgentIds)
   }
 
   /**

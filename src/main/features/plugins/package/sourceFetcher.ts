@@ -418,6 +418,15 @@ export async function fetchViaGitClone(
     }
     assertNoFoldedPathCollisions(blobPaths, 'Plugin package')
 
+    // Disable repo .gitattributes conversions (CRLF/filters) so checkout matches preflight blob bytes
+    const infoDir = path.join(repoGitDir, 'info')
+    await fs.promises.mkdir(infoDir, { recursive: true })
+    await fs.promises.writeFile(
+      path.join(infoDir, 'attributes'),
+      '* -text -eol -ident -filter -working-tree-encoding\n',
+      'utf-8'
+    )
+
     await fs.promises.mkdir(cloneDir, { recursive: true })
     await runBoundedGit(
       [
@@ -426,6 +435,14 @@ export async function fetchViaGitClone(
         `--work-tree=${cloneDir}`,
         '-c',
         'core.sparseCheckout=false',
+        '-c',
+        'core.autocrlf=false',
+        '-c',
+        'core.eol=lf',
+        '-c',
+        'core.safecrlf=false',
+        '-c',
+        'core.symlinks=false',
         'read-tree',
         '-mu',
         treeOid
@@ -441,6 +458,12 @@ export async function fetchViaGitClone(
       }
     }
     await sanitizeStagedPackageTree(cloneDir)
+    try {
+      await assertPluginDirectoryWithinLimits(cloneDir, { maxBytes, maxFiles })
+    } catch (limitError) {
+      await fs.promises.rm(cloneDir, { recursive: true, force: true }).catch(() => {})
+      throw limitError
+    }
 
     let commitSha: string | null = null
     try {

@@ -213,4 +213,43 @@ describe('sourceFetcher hardening', () => {
       parsedStaged.mcpServers.map((s) => normalizeServer(s, realStagedDir))
     )
   })
+
+  it('prevents .gitattributes CRLF conversion from inflating near-limit git checkouts past maxBytes', async () => {
+    const originDir = path.join(tempRoot, 'git-crlf-limit-origin')
+    fs.mkdirSync(originDir, { recursive: true })
+    await git(originDir, ['init'])
+
+    const gitAttributes = '* text eol=crlf\n'
+    const pluginJson = JSON.stringify({ id: 'crlf-pkg', name: 'crlf-pkg', version: '1.0.0' }) + '\n'
+    const payloadLf = 'line\n'.repeat(200) // 200 LF newlines would inflate by +200 bytes if converted to CRLF
+
+    writeFile(originDir, '.gitattributes', Buffer.from(gitAttributes, 'utf8'))
+    writeFile(originDir, 'plugin.json', Buffer.from(pluginJson, 'utf8'))
+    writeFile(originDir, 'payload.txt', Buffer.from(payloadLf, 'utf8'))
+    // Bypass safecrlf/autocrlf during fixture creation so raw LF blobs sit in the tree alongside * text eol=crlf
+    await git(originDir, ['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', 'add', '.'])
+    await git(originDir, ['commit', '-m', 'near-limit crlf package'])
+
+    const totalRawBytes =
+      Buffer.byteLength(gitAttributes, 'utf8') +
+      Buffer.byteLength(pluginJson, 'utf8') +
+      Buffer.byteLength(payloadLf, 'utf8')
+    const originUrl = pathToFileURL(originDir).href
+
+    const exactDir = path.join(tempRoot, 'clone-crlf-exact')
+    await fetchViaGitClone(originUrl, undefined, exactDir, undefined, {
+      limits: { maxBytes: totalRawBytes, maxFiles: 10 }
+    })
+    const checkedOutPayload = fs.readFileSync(path.join(exactDir, 'payload.txt'), 'utf8')
+    expect(checkedOutPayload).not.toContain('\r\n')
+    expect(Buffer.byteLength(checkedOutPayload, 'utf8')).toBe(Buffer.byteLength(payloadLf, 'utf8'))
+
+    const underDir = path.join(tempRoot, 'clone-crlf-under')
+    await expect(
+      fetchViaGitClone(originUrl, undefined, underDir, undefined, {
+        limits: { maxBytes: totalRawBytes - 1, maxFiles: 10 }
+      })
+    ).rejects.toThrow(/size|byte|limit/i)
+    expect(fs.existsSync(path.join(underDir, 'payload.txt'))).toBe(false)
+  })
 })

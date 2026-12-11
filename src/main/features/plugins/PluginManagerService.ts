@@ -23,10 +23,11 @@ import { computeDirectoryDigest, isPathWithinAnyRoot } from './package/containme
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
 import { type FetchedPluginSource, fetchPluginSource } from './package/sourceFetcher'
 import {
-  type PreparedPluginMcpProjection,
-  preparePluginMcpProjection,
+  applyPluginMcpProjectionTx,
+  finalizePluginMcpProjection,
   removePluginMcpProjection,
-  setPluginMcpProjectionEnabled
+  setPluginMcpProjectionEnabled,
+  type StagedPluginMcpProjection
 } from './projection/mcpProjector'
 import {
   type PreparedPluginSkillsProjection,
@@ -195,8 +196,8 @@ export class PluginManagerService extends BaseService {
         diagnostics: []
       }))
     const rows = pluginInstallationService.listAll()
-    const installed = await Promise.all(
-      rows.map(async (row) => buildCatalogItem(row, await this.resolveCatalogMetadata(row)))
+    const installed = (await Promise.all(rows.map((row) => this.resolveCatalogItem(row)))).filter(
+      (item): item is PluginCatalogItem => item !== null
     )
     return [...builtins, ...installed]
   }
@@ -315,7 +316,7 @@ export class PluginManagerService extends BaseService {
         let swapped = false
         let hasBackup = false
         let preparedSkills: PreparedPluginSkillsProjection | null = null
-        let preparedMcp: PreparedPluginMcpProjection | null = null
+        let stagedMcp!: StagedPluginMcpProjection
         let savedRow!: ReturnType<typeof pluginInstallationService.upsertTx>
         let finalParsed!: Awaited<ReturnType<typeof parsePluginPackage>>
 
@@ -348,10 +349,10 @@ export class PluginManagerService extends BaseService {
             entry.fetched.sourceUrl,
             enabled
           )
-          preparedMcp = preparePluginMcpProjection(pluginId, finalParsed.mcpServers, enabled)
 
-          savedRow = application.get('DbService').withWriteTx((tx) =>
-            pluginInstallationService.upsertTx(tx, {
+          savedRow = application.get('DbService').withWriteTx((tx) => {
+            stagedMcp = applyPluginMcpProjectionTx(tx, pluginId, finalParsed.mcpServers, enabled)
+            return pluginInstallationService.upsertTx(tx, {
               id: pluginId,
               source: entry.fetched.sourceKind,
               sourceUrl: entry.fetched.sourceUrl,
@@ -360,11 +361,9 @@ export class PluginManagerService extends BaseService {
               digest: entry.digest,
               installState: enabled ? 'installed-enabled' : 'installed-disabled'
             })
-          )
+          })
         } catch (error) {
-          if (preparedMcp) {
-            await preparedMcp.rollback()
-          }
+          this.metadataCache.delete(pluginId)
           if (preparedSkills) {
             await preparedSkills.rollback().catch((rollbackError) => {
               logger.warn('Failed to roll back plugin skill projections', { pluginId, error: rollbackError })
@@ -384,7 +383,7 @@ export class PluginManagerService extends BaseService {
         await preparedSkills.commit().catch((err) => {
           logger.warn('Failed to finalize plugin skill projection after install', { pluginId, error: err })
         })
-        await preparedMcp.commit().catch((err) => {
+        await finalizePluginMcpProjection(pluginId, stagedMcp, enabled).catch((err) => {
           logger.warn('Failed to finalize plugin MCP projection after install', { pluginId, error: err })
         })
 
@@ -522,42 +521,50 @@ export class PluginManagerService extends BaseService {
     })
   }
 
-  private async resolveCatalogMetadata(row: PluginInstallationRow): Promise<ResolvedPackageMetadata> {
+  private async resolveCatalogItem(row: PluginInstallationRow): Promise<PluginCatalogItem | null> {
     const cached = this.metadataCache.get(row.id)
     if (cached && cached.digest === row.digest) {
-      return cached.metadata
+      return buildCatalogItem(row, cached.metadata)
     }
 
-    const packageDir = application.getPath('feature.plugins.packages', row.id)
-    const dataDir = application.getPath('feature.plugins.data', row.id)
-    try {
-      const parsed = await parsePluginPackage(packageDir, { pluginDataDir: dataDir, fallbackName: row.id })
-      const metadata = toCatalogMetadata(parsed)
+    // Serialize cold disk reads per plugin so in-flight swaps/rollbacks cannot poison metadataCache.
+    return this.getPluginLock(row.id).runExclusive(async () => {
       const current = pluginInstallationService.getById(row.id)
-      if (current && current.digest === row.digest) {
-        this.metadataCache.set(row.id, { digest: row.digest, metadata })
+      if (!current) return null
+
+      const cachedAfterLock = this.metadataCache.get(current.id)
+      if (cachedAfterLock && cachedAfterLock.digest === current.digest) {
+        return buildCatalogItem(current, cachedAfterLock.metadata)
       }
-      return metadata
-    } catch (error) {
-      logger.warn('Failed to parse installed plugin package metadata from disk', {
-        pluginId: row.id,
-        packageDir,
-        error
-      })
-      return {
-        manifestSource: 'plugin.json',
-        display: { displayName: titleCaseId(row.id) },
-        skills: [],
-        mcpServers: [],
-        diagnostics: [
-          {
-            level: 'error',
-            code: 'PACKAGE_UNREADABLE',
-            message: error instanceof Error ? error.message : String(error)
-          }
-        ]
+
+      const packageDir = application.getPath('feature.plugins.packages', current.id)
+      const dataDir = application.getPath('feature.plugins.data', current.id)
+      try {
+        const parsed = await parsePluginPackage(packageDir, { pluginDataDir: dataDir, fallbackName: current.id })
+        const metadata = toCatalogMetadata(parsed)
+        this.metadataCache.set(current.id, { digest: current.digest, metadata })
+        return buildCatalogItem(current, metadata)
+      } catch (error) {
+        logger.warn('Failed to parse installed plugin package metadata from disk', {
+          pluginId: current.id,
+          packageDir,
+          error
+        })
+        return buildCatalogItem(current, {
+          manifestSource: 'plugin.json',
+          display: { displayName: titleCaseId(current.id) },
+          skills: [],
+          mcpServers: [],
+          diagnostics: [
+            {
+              level: 'error',
+              code: 'PACKAGE_UNREADABLE',
+              message: error instanceof Error ? error.message : String(error)
+            }
+          ]
+        })
       }
-    }
+    })
   }
 
   private assertUniqueProjectedSkillFolders(pluginId: string, skills: ParsedPluginPackage['skills']): void {
