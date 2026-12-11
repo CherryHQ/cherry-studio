@@ -8,7 +8,6 @@ import useSWR from 'swr'
 import { directEndpointUrl } from '@cherrystudio/remote-protocol'
 import type { PairingQr, RemoteCapability } from '@cherrystudio/remote-protocol'
 import {
-  Alert,
   Button,
   Checkbox,
   ConfirmDialog,
@@ -33,6 +32,8 @@ import {
 import { usePersistCache, useSharedCacheValue } from '@data/hooks/useCache'
 import { useDataChange, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { usePreference } from '@data/hooks/usePreference'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import {
   SettingDivider,
   SettingGroup,
@@ -50,8 +51,8 @@ import {
   settingsFlatGroupClassName,
   settingsSelectContentClassName
 } from '@renderer/pages/settings/settingsStyles'
+import { toastAppError } from '@renderer/services/AppErrorDetailService'
 import { toast } from '@renderer/services/toast'
-import { getErrorMessage } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
 import { isOfficialRelayOrigin } from '@shared/utils/officialRelay'
@@ -232,7 +233,10 @@ const DeviceConnectionsSettings: FC = () => {
       if (requestId === invitationRequestId.current && Date.parse(result.expiresAt) > Date.now()) setInvitation(result)
     } catch (error) {
       if (requestId === invitationRequestId.current) {
-        toast.error(t('deviceConnections.pairing.error', { message: getErrorMessage(error) }))
+        toastAppError(t('deviceConnections.pairing.error'), error, {
+          source: 'settings.devices',
+          operation: 'device.pairing.invite'
+        })
       }
     } finally {
       if (requestId === invitationRequestId.current) setIsCreatingInvitation(false)
@@ -286,7 +290,11 @@ const DeviceConnectionsSettings: FC = () => {
       setClaims((current) => current.filter((item) => item.claimId !== claim.claimId))
       clearInvitation()
     } catch (error) {
-      toast.error(t('deviceConnections.claims.error', { message: getErrorMessage(error) }))
+      toastAppError(t('deviceConnections.claims.error'), error, {
+        source: 'settings.devices',
+        operation: 'device.pairing.decide',
+        recordId: claim.claimId
+      })
     } finally {
       setDecidingClaimId(undefined)
     }
@@ -315,7 +323,7 @@ const DeviceConnectionsSettings: FC = () => {
       if (enabled && !isGatewayAvailable && !(await startApiGateway())) return
       await ipcApi.request('api_gateway.lan.set_enabled', { enabled })
     } catch (error) {
-      toast.error(t('deviceConnections.lan.error', { message: getErrorMessage(error) }))
+      toastAppError(t('deviceConnections.lan.error'), error, { source: 'settings.devices', operation: 'device.lan' })
     } finally {
       setIsUpdatingLan(false)
     }
@@ -637,18 +645,21 @@ const DeviceConnectionsSettings: FC = () => {
       </div>
     )
   const pairedDevicesBody = devicesError ? (
-    <Alert
-      type="error"
-      showIcon
-      message={t('deviceConnections.devices.loadError')}
-      action={
-        <Button
-          variant="outline"
-          size="sm"
-          loading={isRefreshingDevices}
-          onClick={() => void refetchDevices().catch(() => {})}>
-          {t('common.retry')}
-        </Button>
+    <ErrorNotice
+      variant="inline"
+      title={t('deviceConnections.devices.loadError')}
+      action={{
+        label: t('common.retry'),
+        disabled: isRefreshingDevices,
+        onClick: () => void refetchDevices().catch(() => {})
+      }}
+      detail={
+        <ErrorDetailAction
+          error={devicesError}
+          message={t('deviceConnections.devices.loadError')}
+          source="settings.devices"
+          operation="device.list"
+        />
       }
     />
   ) : isLoadingDevices ? (

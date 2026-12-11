@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Checkbox, EmptyState, ItemGroup } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { SettingDivider, SettingRow } from '@renderer/components/SettingsPrimitives'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
@@ -238,12 +240,19 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
           <Loader size={16} className="animate-spin text-muted-foreground" />
         </div>
       ) : error ? (
-        <SettingRow className="py-2">
-          <span className="text-sm text-destructive">{t('settings.data.trash.error.load')}</span>
-          <Button variant="outline" size="sm" className="ml-auto h-8" onClick={onRetry}>
-            {t('common.retry')}
-          </Button>
-        </SettingRow>
+        <ErrorNotice
+          variant="inline"
+          title={t('settings.data.trash.error.load')}
+          action={{ label: t('common.retry'), onClick: onRetry }}
+          detail={
+            <ErrorDetailAction
+              error={error}
+              message={t('settings.data.trash.error.load')}
+              source="settings.archive"
+              operation="archive.load"
+            />
+          }
+        />
       ) : (
         <>
           {items.length === 0 ? (
