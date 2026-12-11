@@ -285,6 +285,31 @@ describe('isUsableDataDir', () => {
   })
 })
 
+describe('MSIX data directory identity', () => {
+  it.each(['2.2.7.0_x64', '2.2.8.0_arm64'])('uses the same configured directory in package %s', async (versionArch) => {
+    stubConstants({ isLinux: false, isWin: true, isPortable: false })
+    stubElectron({
+      exePath:
+        'C:\\Program Files\\WindowsApps\\com.kangfenmao.CherryStudio_' +
+        versionArch +
+        '__3r717x6e8sahj\\app\\Cherry Studio.exe'
+    })
+    const dataPath = resolvePath('/custom/msix-data')
+    stubBootConfig({ 'app.user_data_path': { 'msix:com.kangfenmao.cherrystudio_3r717x6e8sahj': dataPath } })
+    stubFs()
+    const previous = Object.getOwnPropertyDescriptor(process, 'windowsStore')
+    Object.defineProperty(process, 'windowsStore', { value: true, configurable: true })
+    try {
+      const { resolveUserDataLocation } = await loadModule()
+      resolveUserDataLocation()
+      expect(setPathMock).toHaveBeenCalledWith('userData', dataPath)
+    } finally {
+      if (previous) Object.defineProperty(process, 'windowsStore', previous)
+      else Reflect.deleteProperty(process, 'windowsStore')
+    }
+  })
+})
+
 describe('resolveUserDataLocation', () => {
   describe('normal resolution (no pending relocation)', () => {
     it('app.isPackaged=false: appends Dev suffix and ignores BootConfig', async () => {
@@ -314,7 +339,8 @@ describe('resolveUserDataLocation', () => {
     })
 
     it('app.isPackaged=false: creates and selects the configured dev profile userData', async () => {
-      vi.stubEnv('CS_DEV_PROFILE_ROOT', '/private/tmp/cherry-profile')
+      const profileRoot = resolvePath('/private/tmp/cherry-profile')
+      vi.stubEnv('CS_DEV_PROFILE_ROOT', profileRoot)
       stubConstants({ isLinux: false, isWin: false, isPortable: false })
       stubElectron({ isPackaged: false, userData: '/mock/userData' })
       stubBootConfig({ 'app.user_data_path': { '/mock/exe': '/real/user/data' } })
@@ -323,10 +349,10 @@ describe('resolveUserDataLocation', () => {
       const { resolveUserDataLocation } = await loadModule()
       resolveUserDataLocation()
 
-      expect(mkdirSync).toHaveBeenCalledWith('/private/tmp/cherry-profile/userData', { recursive: true })
-      expect(mkdirSync).toHaveBeenCalledWith('/private/tmp/cherry-profile/home/temp', { recursive: true })
-      expect(setPathMock).toHaveBeenCalledWith('temp', '/private/tmp/cherry-profile/home/temp')
-      expect(setPathMock).toHaveBeenCalledWith('userData', '/private/tmp/cherry-profile/userData')
+      expect(mkdirSync).toHaveBeenCalledWith(join(profileRoot, 'userData'), { recursive: true })
+      expect(mkdirSync).toHaveBeenCalledWith(join(profileRoot, 'home', 'temp'), { recursive: true })
+      expect(setPathMock).toHaveBeenCalledWith('temp', join(profileRoot, 'home', 'temp'))
+      expect(setPathMock).toHaveBeenCalledWith('userData', join(profileRoot, 'userData'))
       expect(bootConfigGetMock).not.toHaveBeenCalled()
     })
 

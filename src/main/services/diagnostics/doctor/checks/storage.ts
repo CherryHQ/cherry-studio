@@ -1,7 +1,7 @@
 import { app } from 'electron'
 
 import { application } from '@application'
-import { getNormalizedExecutablePath, isUsableDataDir } from '@main/core/preboot/userDataLocation'
+import { getUserDataLocationKey, isUsableDataDir } from '@main/core/preboot/userDataLocation'
 import { bootConfigService } from '@main/data/bootConfig'
 import { inspectDiagnosticData } from '@main/services/cacheCleanup'
 import { GB } from '@shared/utils/constants'
@@ -20,7 +20,7 @@ export const userDataLocation = defineDoctorCheck({
   async run() {
     const actual = application.getPath('app.userdata')
     const configured = app.isPackaged
-      ? bootConfigService.get('app.user_data_path')?.[getNormalizedExecutablePath()]
+      ? bootConfigService.get('app.user_data_path')?.[getUserDataLocationKey()]
       : undefined
     if (!configured || configured === actual) return { status: 'pass' }
     return {

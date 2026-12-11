@@ -83,7 +83,7 @@ const startApp = async () => {
    * @why electron-toolkit substitutes process.execPath in development, which can exceed Windows' 128-character no-space AppUserModelID limit
    * @revisit Permanent Windows Shell AUMID specification constraint
    */
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && !process.windowsStore) {
     app.setAppUserModelId(`${getApplicationId()}${app.isPackaged ? '' : '.Development'}`)
   }
 

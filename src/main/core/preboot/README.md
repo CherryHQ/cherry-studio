@@ -134,6 +134,12 @@ preboot/
 The directory is intentionally flat. New domains add a sibling file rather
 than a subdirectory.
 
+### Packaged Windows profile keys
+
+MSIX records the configured `userData` directory by package family so a new
+package version resolves the same profile. NSIS and portable installations
+continue to use their existing executable-derived keys.
+
 ### Development profile isolation
 
 Unpackaged development runs never read the BootConfig userData mapping

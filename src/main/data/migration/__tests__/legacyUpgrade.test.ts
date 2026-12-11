@@ -25,7 +25,8 @@ import { MIGRATION_V2_STATUS, readMigrationV2CompletedAt } from '../migrationSta
 vi.mock('@main/data/bootConfig', () => ({ bootConfigService: { get: vi.fn() } }))
 vi.mock('@main/core/preboot/userDataLocation', async (importOriginal) => ({
   ...(await importOriginal<typeof UserDataLocationModule>()),
-  getNormalizedExecutablePath: vi.fn(() => '/app/cherry')
+  getNormalizedExecutablePath: vi.fn(() => '/app/cherry'),
+  getUserDataLocationKey: vi.fn(() => '/app/cherry')
 }))
 
 describe('legacy profile detection', () => {
