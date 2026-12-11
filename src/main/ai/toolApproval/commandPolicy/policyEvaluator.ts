@@ -170,7 +170,11 @@ function appendSource(
     )
       continue
     consumer.inline = {
-      language: SHELLS.has(consumer.executable) ? 'bash' : consumer.executable,
+      language: SHELLS.has(consumer.executable)
+        ? 'bash'
+        : consumer.executable === 'pwsh'
+          ? 'powershell'
+          : consumer.executable,
       code: heredoc.body,
       word: { raw: heredoc.body, value: heredoc.body, quoted: heredoc.quoted, range: heredoc.range }
     }
