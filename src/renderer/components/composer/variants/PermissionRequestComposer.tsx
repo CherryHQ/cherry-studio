@@ -819,7 +819,7 @@ export default function PermissionRequestComposer({
             </>
           ) : null}
         </div>
-        {request.commandPolicy ? null : (
+        {request.commandPolicy || isMcpToolResponse(request.toolResponse) ? null : (
           <PermissionRiskSummary
             toolName={request.toolResponse.tool.name}
             args={
