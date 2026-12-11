@@ -172,6 +172,30 @@ describe('useCherryCloudModelAvailability', () => {
     expect(result.current.isModelHidden(regular, false)).toBe(false)
   })
 
+  it('reports first-snapshot hydration and settles without changing main visibility rules', async () => {
+    let resolve!: (value: CherryCloudModelSyncResult) => void
+    mocks.ipcRequest.mockReturnValue(
+      new Promise<CherryCloudModelSyncResult>((done) => {
+        resolve = done
+      })
+    )
+    const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
+    await waitFor(() => expect(result.current.isAvailabilityReady).toBe(false))
+    expect(result.current.isModelHidden(cloud('work-only'), true)).toBe(true)
+    await act(async () => resolve(snapshot({ availableModelIds: { agent: [cloud('work-only').id], general: [] } })))
+    await waitFor(() => expect(result.current.isAvailabilityReady).toBe(true))
+    expect(result.current.isModelHidden(cloud('work-only'), true)).toBe(false)
+    expect(result.current.isModelHidden(cloud('work-only'), false)).toBe(true)
+  })
+
+  it('keeps receipt availability unready on failure while unknown Cloud models stay hidden', async () => {
+    mocks.ipcRequest.mockRejectedValue(new Error('offline'))
+    const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
+    await waitFor(() => expect(result.current.availabilityError?.message).toBe('offline'))
+    expect(result.current.isAvailabilityReady).toBe(false)
+    expect(result.current.isModelHidden(cloud('unknown'), true)).toBe(true)
+  })
+
   it('allows gateway models from the entitlement list regardless of feature and excludes old local records', async () => {
     const entitled = cloud('entitled')
     const delisted = cloud('delisted')
