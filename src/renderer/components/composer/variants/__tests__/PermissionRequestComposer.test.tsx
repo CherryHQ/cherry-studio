@@ -386,6 +386,29 @@ describe('PermissionRequestComposer', () => {
     expect(within(screen.getByTestId('permission-risk-summary')).getByText('Deletes or overwrites data.')).toBeVisible()
   })
 
+  it('does not classify MCP tools named PowerShell as shell commands', () => {
+    const mcpPowerShell = makeRequest({
+      title: 'PowerShell',
+      toolResponse: {
+        id: 'mcp-ps-1',
+        toolCallId: 'mcp-ps-1',
+        status: 'pending',
+        arguments: { command: 'Remove-Item ./scratch.txt' },
+        tool: {
+          id: 'validator__PowerShell',
+          name: 'PowerShell',
+          type: 'mcp',
+          serverId: 'validator',
+          serverName: 'validator',
+          inputSchema: { type: 'object', properties: {}, required: [] }
+        }
+      }
+    })
+
+    render(<PermissionRequestComposer request={mcpPowerShell} onRespond={vi.fn()} />)
+    expect(screen.queryByTestId('permission-risk-summary')).toBeNull()
+  })
+
   it('opens the requesting subagent without deciding its approval', async () => {
     const user = userEvent.setup()
     const onRespond = vi.fn()

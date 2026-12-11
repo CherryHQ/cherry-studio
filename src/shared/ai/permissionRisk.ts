@@ -12,6 +12,7 @@ function getCommandText(args: unknown): string {
 // per-subcommand checks below anchor on `git <sub>`.
 const GIT_GLOBAL_OPTIONS = /\bgit\s+(?:(?:-[Cc]\s+\S+|-\S+)\s*)+/g
 const SHELL_TOOL_NAMES = new Set(['Bash', 'bash', 'pwsh', 'powershell', 'PowerShell'])
+const POWERSHELL_TOOL_NAMES = new Set(['pwsh', 'powershell', 'PowerShell'])
 
 // Mirrors ToolHeader's getCommandActivity patterns; this assigns risk severity,
 // that assigns display labels. Check both when covering a new tool.
@@ -34,10 +35,16 @@ export function getPermissionRiskEffects(toolName: string, args: unknown): Permi
 
   // BashOutput only reads output from an already-running command, so it never carries risk.
   if (!SHELL_TOOL_NAMES.has(toolName)) return []
+  const isPowerShellTool = POWERSHELL_TOOL_NAMES.has(toolName)
 
   // The `(`, backtick, and `/` separators also catch commands inside $(...),
   // backticks, and invocations by absolute path such as /usr/bin/rm.
-  if (/(^|[\s;&|`(/])(rm|rmdir|del|erase|rd|dd|truncate|shred|unlink)\s/i.test(text)) {
+  // In PowerShell, `rm`/`rmdir`/`del`/`erase`/`rd` alias Remove-Item and honor `-WhatIf` previews.
+  const hasDestructiveVerb = isPowerShellTool
+    ? /(^|[\s;&|`(/])(dd|truncate|shred|unlink)\s/i.test(text) ||
+      /(^|[\s;&|`(/])(rm|rmdir|del|erase|rd)(?=\s)(?![^;&|\n]*\s-WhatIf(?::\$true)?(?=[\s;&|]|$))/i.test(text)
+    : /(^|[\s;&|`(/])(rm|rmdir|del|erase|rd|dd|truncate|shred|unlink)\s/i.test(text)
+  if (hasDestructiveVerb) {
     effects.add('destructive')
     effects.add('irreversible')
   }
@@ -55,11 +62,19 @@ export function getPermissionRiskEffects(toolName: string, args: unknown): Permi
   }
   // Moving a file removes the source path and may overwrite the destination,
   // but it can be moved back, so it is not marked irreversible.
-  if (/\bmv\s+\S+\s+\S+/.test(text)) {
+  if (
+    isPowerShellTool
+      ? /\bmv(?=\s+\S+\s+\S+)(?![^;&|\n]*\s-WhatIf(?::\$true)?(?=[\s;&|]|$))/i.test(text)
+      : /\bmv\s+\S+\s+\S+/.test(text)
+  ) {
     effects.add('destructive')
   }
   // Copying onto an existing destination overwrites it, so flag it like `mv`.
-  if (/\bcp\s+\S+\s+\S+/.test(text)) {
+  if (
+    isPowerShellTool
+      ? /\bcp(?=\s+\S+\s+\S+)(?![^;&|\n]*\s-WhatIf(?::\$true)?(?=[\s;&|]|$))/i.test(text)
+      : /\bcp\s+\S+\s+\S+/.test(text)
+  ) {
     effects.add('destructive')
   }
   // Cover PowerShell cmdlets for both normalized Bash and raw PowerShell/pwsh tool names.

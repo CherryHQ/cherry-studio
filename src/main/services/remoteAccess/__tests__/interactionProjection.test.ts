@@ -604,5 +604,15 @@ describe('remote interaction projection', () => {
       command: 'Remove-Item -Recurse -Force ./dist'
     })
     expect(form?.notices).toEqual(expect.arrayContaining([{ tone: 'danger', text: expect.any(String) }]))
+
+    const aliasAction = describeInteraction(identity, toolName, {
+      command: 'rm ./scratch.txt'
+    })
+    expect(aliasAction.form?.notices).toEqual(expect.arrayContaining([{ tone: 'danger', text: expect.any(String) }]))
+
+    const aliasDryRun = describeInteraction(identity, toolName, {
+      command: 'rm ./scratch.txt -WhatIf'
+    })
+    expect(aliasDryRun.form?.notices).toBeUndefined()
   })
 })
