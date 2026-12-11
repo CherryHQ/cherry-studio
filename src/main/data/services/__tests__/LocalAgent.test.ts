@@ -365,7 +365,7 @@ describe('local agents on migrated SQLite', () => {
     ).rejects.toThrow('cannot be restored')
   })
 
-  it('keeps a used session directory immutable and rejects generic model resources', async () => {
+  it('keeps a used session directory rebindable and rejects generic model resources', async () => {
     const agent = await createAgent(request())
     const session = agentSessionService.create({
       name: 'Test session',
@@ -380,7 +380,8 @@ describe('local agents on migrated SQLite', () => {
       sessionId: session.id,
       message: { role: 'user', data: { parts: [{ type: 'text', text: 'lock directory' }] } }
     })
-    expect(() => agentSessionService.setWorkspace(session.id, { type: 'system' })).toThrow('after messages')
+    // Rebinding a started conversation is allowed; an already-system session is a no-op.
+    expect(() => agentSessionService.setWorkspace(session.id, { type: 'system' })).not.toThrow()
     expect(agentService.getAgent(agent.id)?.localRuntime).toMatchObject(config)
   })
 

@@ -6,11 +6,13 @@ import { fileURLToPath } from 'node:url'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -758,16 +760,60 @@ it('opens the first native session after failed dispatches have already written 
   expect(wire.some((message) => message.method === 'session/load')).toBe(false)
 })
 
-it('keeps a started conversation bound to its existing workspace', async () => {
+it('rebinds a started conversation to a new workspace', async () => {
   setup('acp')
-  agentSessionMessageService.saveMessage({
+  await service.refreshSessionCommands('session')
+  const first = agentSessionMessageService.saveMessage({
     sessionId: 'session',
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'hello' }] } }
   })
-  expect(() => agentSessionService.setWorkspace('session', { type: 'user', workspaceId: 'B' })).toThrow(
-    'workspace cannot be changed after messages are sent'
-  )
-  expect(agentSessionService.getById('session').workspace.path).toBe(path.join(directory, 'A'))
+  await connections[0].send({ message: first })
+  expect(resolveLocalContext('session')?.context.nativeThreadId).toBe('native-session')
+  agentSessionService.setWorkspace('session', { type: 'user', workspaceId: 'B' })
+  expect(agentSessionService.getById('session').workspace.path).toBe(path.join(directory, 'B'))
+  // The fixture reuses one native id for every session; a real agent issues a new id for the fresh session in B.
+  dbh.db
+    .update(agentSessionContextTable)
+    .set({ nativeThreadId: 'native-session-in-a' })
+    .where(eq(agentSessionContextTable.sessionId, 'session'))
+    .run()
+
+  // The local root context is superseded, so the next turn starts a fresh native session in B.
+  const userMessage = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'after move' }] } }
+  })
+  const assistant = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const turn = service.beginTurn({
+    sessionId: 'session',
+    topicId: buildAgentSessionTopicId('session'),
+    agentId: 'agent',
+    agentType: 'local',
+    modelId: 'runtime:agent',
+    assistantMessageId: assistant.id,
+    userMessage
+  })
+  const { stream } = service.openTurnStream({
+    sessionId: 'session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  for await (const event of stream) {
+    if (event.type === 'error') throw event.error
+  }
+  service.markTurnTerminal('session', 'success', turn.turnId)
+
+  const wire = (await readFile(path.join(directory, 'wire.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  const starts = wire.filter((message) => message.method === 'session/new')
+  expect(starts.map((message) => message.params.cwd)).toEqual([path.join(directory, 'A'), path.join(directory, 'B')])
+  expect(wire.filter((message) => ['session/load', 'session/resume'].includes(message.method))).toEqual([])
+  expect(connections).toHaveLength(2)
 })
 
 it.each(['acp', 'codex'] as const)('rebuilds a warmed %s session in B without resuming A', async (protocol) => {
