@@ -1,4 +1,9 @@
-import { getRawModelId, isNonChatModel } from '@cherrystudio/model-runtime/types'
+import {
+  getRawModelId,
+  isExternalCliProvider,
+  isNonChatModel,
+  type RuntimeProvider
+} from '@cherrystudio/model-runtime/types'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
 import type { Model } from '@shared/data/types/model'
 
@@ -77,7 +82,8 @@ export const isFreeModel = (model: Pick<Model, 'id' | 'name' | 'providerId'>): b
   return (model.id + model.name).toLowerCase().includes('free')
 }
 
-export const isGatewayRoutableModel = (model: Model): boolean => {
+export const isGatewayRoutableModel = (model: Model, provider?: Pick<RuntimeProvider, 'authMethods'>): boolean => {
+  if (provider && isExternalCliProvider(provider)) return false
   if (model.providerId.includes(':') || isNonChatModel(model)) return false
   return !isManagedCherryAiDefaultModel(model.providerId, getRawModelId(model))
 }

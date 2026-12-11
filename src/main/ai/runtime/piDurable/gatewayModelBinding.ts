@@ -10,12 +10,11 @@ import { getPiTraceContext } from '@main/ai/observability'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { CallOverrides } from '@main/ai/types'
 import { resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
-import { isPiCompatibleModel, mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
-import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type EndpointType, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
-import { getRawModelId } from '@shared/utils/model'
+import { getRawModelId, isGatewayRoutableModel } from '@shared/utils/model'
 
 import {
   resolveAiSdkProviderId,
@@ -31,6 +30,32 @@ import { loadPiAi, loadPiSdk } from './piSdk'
 import { getPendingPiReplay } from './replayHistory'
 
 const INTERNAL_MODEL_API_KEY = 'cherry-internal'
+
+function resolvePiModelApi(endpointType: EndpointType | undefined, adapterFamily: string | undefined): string {
+  // Cloud adapters retain the Cherry endpoint type on binding.model.api rather than generic Pi wire aliases.
+  if (
+    adapterFamily === 'azure' ||
+    adapterFamily === 'azure-responses' ||
+    adapterFamily === 'bedrock' ||
+    adapterFamily === 'google-vertex' ||
+    adapterFamily === 'google-vertex-anthropic'
+  ) {
+    return endpointType ?? 'openai-completions'
+  }
+
+  switch (endpointType) {
+    case ENDPOINT_TYPE.ANTHROPIC_MESSAGES:
+      return 'anthropic-messages'
+    case ENDPOINT_TYPE.OPENAI_RESPONSES:
+      return 'openai-responses'
+    case ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS:
+      return 'openai-completions'
+    case ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT:
+      return 'google-generative-ai'
+    default:
+      return endpointType ?? 'openai-completions'
+  }
+}
 
 /** Direct Pi <-> AI SDK model binding backed by `AiService.streamSingleStep`. */
 export async function createPiGatewayModelBinding(
@@ -60,7 +85,7 @@ export async function createPiGatewayModelBinding(
   model: NonNullable<ReturnType<ModelRuntime['getModel']>>
   onRetry?: typeof onRetry
 }> {
-  if (!isPiCompatibleModel(provider, model)) {
+  if (!isGatewayRoutableModel(model, provider)) {
     throw new Error(`Provider "${provider.id}" cannot be routed through the internal gateway for pi agents`)
   }
   const preferredEndpoint =
@@ -70,7 +95,7 @@ export async function createPiGatewayModelBinding(
       : undefined
   const { endpointType } = resolveEffectiveEndpoint(provider, model, preferredEndpoint)
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
-  const api = mapEndpointToPiApi(endpointType, adapterFamily) ?? endpointType ?? 'openai-completions'
+  const api = resolvePiModelApi(endpointType, adapterFamily)
   const gateway = application.get('ApiGatewayService')
   const { nativeProviders, transportFailures, recordUsage } = bindingOptions ?? {}
   const modelId = formatGatewayModelId(provider.id, getRawModelId(model))

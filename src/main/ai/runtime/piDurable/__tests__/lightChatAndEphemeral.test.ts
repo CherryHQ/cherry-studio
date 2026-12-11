@@ -24,7 +24,7 @@ import { getShellEnv } from '@main/utils/shellEnv'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, type Model, ModelSchema } from '@shared/data/types/model'
-import { type Provider, ProviderSchema } from '@shared/data/types/provider'
+import { type AuthConfig, type Provider, ProviderSchema } from '@shared/data/types/provider'
 import { getRawModelId } from '@shared/utils/model'
 
 import { prepareDurableDesktop } from '../durableDesktop'
@@ -71,7 +71,12 @@ vi.mock('@earendil-works/pi-codemode', async (original) => {
 
 const TEST_MODEL_ID = 'wire::default-model'
 
-function registerGatewayModels(dbh: ReturnType<typeof setupTestDatabase>, provider: Provider, models: Model[]) {
+function registerGatewayModels(
+  dbh: ReturnType<typeof setupTestDatabase>,
+  provider: Provider,
+  models: Model[],
+  authConfig?: AuthConfig
+) {
   dbh.db
     .insert(userProviderTable)
     .values({
@@ -79,6 +84,7 @@ function registerGatewayModels(dbh: ReturnType<typeof setupTestDatabase>, provid
       name: provider.name,
       isEnabled: true,
       apiKeys: [{ id: 'fixture-key-1', key: 'fixture-secret', isEnabled: true }],
+      authConfig,
       defaultChatEndpoint: provider.defaultChatEndpoint,
       endpointConfigs: provider.endpointConfigs,
       orderKey: 'a0'
@@ -1125,6 +1131,210 @@ describe('Pi Durable light-chat, inference forwarding, and ephemeral session', (
         abortChunks.push(value)
       }
       expect(abortChunks.some((chunk) => (chunk as { type: string }).type === 'abort')).toBe(true)
+    })
+
+    it.each([
+      ['bedrock', 'bedrock', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      ['azure', 'azure', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      ['azure-responses', 'azure-responses', ENDPOINT_TYPE.OPENAI_RESPONSES],
+      ['google-vertex', 'google-vertex', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT],
+      ['google-vertex-anthropic', 'google-vertex-anthropic', ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      ['ollama', 'ollama', ENDPOINT_TYPE.OLLAMA_CHAT]
+    ])(
+      'routes %s protocol through createPiGatewayModelBinding and createEphemeralPiDurableStreamSource',
+      async (providerId, adapterFamily, endpointType) => {
+        const isVertex = adapterFamily.startsWith('google-vertex')
+        const modelId = `${providerId}::model-1`
+        const provider = ProviderSchema.parse({
+          id: providerId,
+          name: `${providerId} Provider`,
+          isEnabled: true,
+          apiKeys: [],
+          authType: isVertex ? 'iam-gcp' : 'api-key',
+          settings: {},
+          reportsActualCost: false,
+          defaultChatEndpoint: endpointType,
+          endpointConfigs: {
+            [endpointType]: {
+              baseUrl: 'https://provider.test/v1',
+              adapterFamily
+            }
+          }
+        })
+        const model = ModelSchema.parse({
+          id: modelId,
+          providerId,
+          name: 'Proto Model',
+          capabilities: [],
+          endpointTypes: [endpointType],
+          isEnabled: true,
+          isHidden: false,
+          supportsStreaming: true
+        })
+        registerGatewayModels(
+          dbh,
+          provider,
+          [model],
+          isVertex ? { type: 'iam-gcp', project: 'fixture-project', location: 'global' } : undefined
+        )
+
+        const binding = await createPiGatewayModelBinding({ sessionId: `proto-${providerId}` }, provider, model)
+        expect(binding.model.id).toBe(`${providerId}:model-1`)
+
+        MockApplicationUtils.setService('AiService', {
+          streamSingleStep: async (): Promise<AiSingleStepStreamResult> => ({
+            fullStream: makeTextFullStream([`ok:${adapterFamily}`]),
+            endpointType,
+            adapter: adapterFamily,
+            providerOptionsKey: adapterFamily,
+            replayRouteId: `${adapterFamily}::${providerId}::model-1`,
+            requiresPlainToolReasoning: false
+          })
+        })
+
+        const source = await createEphemeralPiDurableStreamSource({
+          sessionId: `temp-proto-${providerId}`,
+          messageId: `msg-${providerId}`,
+          provider,
+          model,
+          prompt: 'hello'
+        })
+        if (source.kind !== 'chunks') throw new Error('Expected chunks source')
+        const msgs: CherryUIMessage[] = []
+        for await (const msg of readUIMessageStream<CherryUIMessage>({ stream: source.stream })) {
+          msgs.push(msg)
+        }
+        expect(msgs.at(-1)?.parts).toContainEqual(
+          expect.objectContaining({ type: 'text', text: `ok:${adapterFamily}` })
+        )
+      }
+    )
+
+    it('preserves provider source (url + document) and generated file parts end-to-end through createEphemeralPiDurableStreamSource', async () => {
+      const provider = ProviderSchema.parse({
+        id: 'wire',
+        name: 'Wire provider',
+        isEnabled: true,
+        apiKeys: [],
+        authType: 'api-key',
+        settings: {},
+        reportsActualCost: false,
+        defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
+            baseUrl: 'https://gemini.test/v1beta',
+            adapterFamily: 'google'
+          }
+        }
+      })
+      const model = ModelSchema.parse({
+        id: TEST_MODEL_ID,
+        providerId: 'wire',
+        name: 'Default Model',
+        capabilities: [],
+        endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT],
+        isEnabled: true,
+        isHidden: false,
+        supportsStreaming: true
+      })
+      registerGatewayModels(dbh, provider, [model])
+
+      const pngBase64 = Buffer.from('fake-png-bytes').toString('base64')
+      MockApplicationUtils.setService('AiService', {
+        streamSingleStep: async (): Promise<AiSingleStepStreamResult> => {
+          const parts = [
+            { type: 'start' },
+            { type: 'text-start', id: 't-1' },
+            { type: 'text-delta', id: 't-1', text: 'Grounded reply.' },
+            { type: 'text-end', id: 't-1' },
+            {
+              type: 'source',
+              sourceType: 'url',
+              id: 'src-url-1',
+              url: 'https://example.com/docs',
+              title: 'Example Docs'
+            },
+            {
+              type: 'source',
+              sourceType: 'document',
+              id: 'src-doc-1',
+              mediaType: 'application/pdf',
+              title: 'Spec PDF',
+              filename: 'spec.pdf'
+            },
+            {
+              type: 'file',
+              file: {
+                base64: pngBase64,
+                uint8Array: new Uint8Array(Buffer.from('fake-png-bytes')),
+                mediaType: 'image/png'
+              }
+            },
+            {
+              type: 'finish',
+              finishReason: 'stop',
+              rawFinishReason: 'stop',
+              totalUsage: {
+                inputTokens: 10,
+                outputTokens: 5,
+                totalTokens: 15,
+                inputTokenDetails: { noCacheTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 },
+                outputTokenDetails: { textTokens: 5, reasoningTokens: 0 }
+              }
+            }
+          ] as unknown as Array<TextStreamPart<ToolSet>>
+          return {
+            fullStream: {
+              async *[Symbol.asyncIterator]() {
+                for (const part of parts) yield part
+              }
+            },
+            endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+            adapter: 'google',
+            providerOptionsKey: 'google',
+            replayRouteId: 'google::wire::default-model',
+            requiresPlainToolReasoning: false
+          }
+        }
+      })
+
+      const source = await createEphemeralPiDurableStreamSource({
+        sessionId: 'temp-sources-files',
+        messageId: 'assistant-sources-files',
+        provider,
+        model,
+        prompt: 'Search and draw'
+      })
+      if (source.kind !== 'chunks') throw new Error('Expected chunks source')
+
+      const accumulated: CherryUIMessage[] = []
+      for await (const msg of readUIMessageStream<CherryUIMessage>({ stream: source.stream })) {
+        accumulated.push(msg)
+      }
+      const finalMsg = accumulated.at(-1)!
+      expect(finalMsg.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'text', text: 'Grounded reply.' }),
+          expect.objectContaining({
+            type: 'source-url',
+            sourceId: 'src-url-1',
+            url: 'https://example.com/docs',
+            title: 'Example Docs'
+          }),
+          expect.objectContaining({
+            type: 'source-document',
+            sourceId: 'src-doc-1',
+            mediaType: 'application/pdf',
+            title: 'Spec PDF',
+            filename: 'spec.pdf'
+          }),
+          expect.objectContaining({
+            type: 'file',
+            mediaType: 'image/png',
+            url: `data:image/png;base64,${pngBase64}`
+          })
+        ])
+      )
     })
   })
 })

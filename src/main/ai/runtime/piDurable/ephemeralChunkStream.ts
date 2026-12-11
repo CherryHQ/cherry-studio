@@ -12,14 +12,12 @@ import type { UserInput } from '@earendil-works/pi-durable'
 import { isToolUIPart, type UIMessage } from 'ai'
 
 import type { AiStreamSource } from '@main/ai/streamManager'
-import { mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
 import { type CherryUIMessageChunk } from '@shared/data/types/message'
 import type { Model, ReasoningSummary, ServiceTierSelection } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { getRawModelId } from '@shared/utils/model'
+import { getRawModelId, isGatewayRoutableModel } from '@shared/utils/model'
 
-import { resolveEffectiveEndpoint } from '../../provider/endpoint'
 import { createEphemeralPiDurableSession, type EphemeralSessionEvent } from './ephemeralSession'
 
 const ZERO_USAGE: AssistantMessage['usage'] = {
@@ -167,9 +165,7 @@ export async function createEphemeralPiDurableStreamSource(
   options: EphemeralPiDurableStreamOptions
 ): Promise<AiStreamSource> {
   // Validate Pi compatibility eagerly before opening the in-memory harness.
-  const { endpointType } = resolveEffectiveEndpoint(options.provider, options.model)
-  const adapterFamily = endpointType ? options.provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
-  if (!mapEndpointToPiApi(endpointType, adapterFamily)) {
+  if (!isGatewayRoutableModel(options.model, options.provider)) {
     throw new Error(`Provider "${options.provider.id}" is not Pi-compatible for ephemeral durable streaming`)
   }
 
@@ -251,6 +247,33 @@ export async function createEphemeralPiDurableStreamSource(
               safeEnqueue({ type: 'text-start', id: textId })
             }
             safeEnqueue({ type: 'text-delta', id: textId, delta: event.delta })
+            break
+          }
+          case 'source': {
+            if (event.source.sourceType === 'url') {
+              safeEnqueue({
+                type: 'source-url',
+                sourceId: event.source.id,
+                url: event.source.url,
+                ...(event.source.title !== undefined && { title: event.source.title })
+              })
+            } else {
+              safeEnqueue({
+                type: 'source-document',
+                sourceId: event.source.id,
+                mediaType: event.source.mediaType,
+                title: event.source.title,
+                ...(event.source.filename !== undefined && { filename: event.source.filename })
+              })
+            }
+            break
+          }
+          case 'file': {
+            safeEnqueue({
+              type: 'file',
+              mediaType: event.file.mediaType,
+              url: `data:${event.file.mediaType};base64,${event.file.base64}`
+            })
             break
           }
           case 'turn-complete': {

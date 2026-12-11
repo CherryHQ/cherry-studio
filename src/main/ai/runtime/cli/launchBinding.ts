@@ -25,7 +25,6 @@ import {
   validateCliConfigDraftForWrite
 } from '@shared/utils/cliConfig'
 import { isGatewayRoutableModel } from '@shared/utils/model'
-import { isAgentOnlyProvider } from '@shared/utils/provider'
 
 const GATEWAY_PATHS = ['/v1/chat/completions', '/v1/responses', '/v1/messages']
 const GROK_SUMMARY_PATH = `/v1${GROK_SESSION_SUMMARY_PATH}/chat/completions`
@@ -69,7 +68,7 @@ export function resolveGatewayModel(sourceModelId: UniqueModelId) {
   const { providerId, modelId } = parseUniqueModelId(sourceModelId)
   const model = modelService.getByKey(providerId, modelId)
   const provider = providerService.getByProviderId(providerId)
-  if (!model.isEnabled || !provider.isEnabled || isAgentOnlyProvider(provider) || !isGatewayRoutableModel(model))
+  if (!model.isEnabled || !provider.isEnabled || !isGatewayRoutableModel(model, provider))
     throw new Error(t('code_cli.model.model_config_missing'))
   return { model, address: formatGatewayModelId(providerId, model.apiModelId ?? modelId) }
 }

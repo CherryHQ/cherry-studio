@@ -36,7 +36,7 @@ import type { AppProviderId } from '@main/ai/types'
 import { keepsSystemMessagesInPlace } from '@main/features/apiGateway/utils/inlineSystemMessages'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
-import type { ReplayAssistantMessage } from './replayHistory'
+import type { ReplayAssistantFile, ReplayAssistantMessage, ReplayAssistantSource } from './replayHistory'
 import { sanitizeNullBytes } from './replayHistory'
 
 type PiAiModule = typeof PiAiTypes
@@ -788,6 +788,39 @@ export async function pipeAiSdkFullStreamToPi(
             entry.ended = true
             toolBlocks.delete(part.toolCallId)
             output.push({ type: 'toolcall_end', contentIndex: entry.index, toolCall: block, partial })
+          }
+          break
+        }
+
+        case 'source': {
+          ensureStarted()
+          const source: ReplayAssistantSource =
+            part.sourceType === 'url'
+              ? {
+                  sourceType: 'url',
+                  id: part.id,
+                  url: part.url,
+                  ...(part.title !== undefined && { title: part.title })
+                }
+              : {
+                  sourceType: 'document',
+                  id: part.id,
+                  mediaType: part.mediaType,
+                  title: part.title,
+                  ...(part.filename !== undefined && { filename: part.filename })
+                }
+          ;(partial.cherrySources ??= []).push(source)
+          break
+        }
+
+        case 'file': {
+          ensureStarted()
+          if (part.file?.base64 && part.file?.mediaType) {
+            const generatedFile: ReplayAssistantFile = {
+              mediaType: part.file.mediaType,
+              base64: part.file.base64
+            }
+            ;(partial.cherryFiles ??= []).push(generatedFile)
           }
           break
         }

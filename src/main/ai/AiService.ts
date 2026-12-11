@@ -53,7 +53,6 @@ import {
   meetsNanoBanana3Upscale8kInputSize
 } from '@shared/ai/nanoBanana3Upscale'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
-import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import {
   isSeedream5xTargetModel,
   sanitizeSeedreamImageParams,
@@ -75,6 +74,7 @@ import {
   getRawModelId,
   isEmbeddingModel,
   isFunctionCallingModel,
+  isGatewayRoutableModel,
   isGenerateImageModel,
   isNonChatModel,
   isRerankModel
@@ -843,7 +843,7 @@ export class AiService extends BaseService {
         const parsed = parseUniqueModelId(request.uniqueModelId)
         const provider = providerService.getByProviderId(parsed.providerId)
         const model = modelService.getByKey(parsed.providerId, parsed.modelId)
-        if (isPiCompatibleModel(provider, model)) {
+        if (isGatewayRoutableModel(model, provider)) {
           return createEphemeralPiDurableStreamSource({
             sessionId: request.conversation.topicId,
             messageId: request.messageId,

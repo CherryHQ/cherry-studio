@@ -3,9 +3,20 @@ import type { AssistantMessage, TranscriptContext } from '@earendil-works/pi-ai'
 import { decideContinuationRoute } from '../../replay/routePolicy'
 import type { ActiveToolStep, ReplayBinding } from '../../replay/types'
 
+export type ReplayAssistantSource =
+  | { sourceType: 'url'; id: string; url: string; title?: string }
+  | { sourceType: 'document'; id: string; mediaType: string; title: string; filename?: string }
+
+export type ReplayAssistantFile = {
+  mediaType: string
+  base64: string
+}
+
 export type ReplayAssistantMessage = AssistantMessage & {
   cherryReplayRouteId?: string
   cherryRequiresToolReasoning?: boolean
+  cherrySources?: ReplayAssistantSource[]
+  cherryFiles?: ReplayAssistantFile[]
 }
 
 export function getPendingPiReplay(

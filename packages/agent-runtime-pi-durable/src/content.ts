@@ -44,12 +44,63 @@ export function messagePart(part: NativePart, state: 'streaming' | 'done'): Runt
   }
 }
 
-export function previewMessage(id: string, content: AssistantMessage['content']): RuntimeMessage {
+type AssistantAuxiliarySource =
+  | { sourceType: 'url'; id: string; url: string; title?: string }
+  | { sourceType: 'document'; id: string; mediaType: string; title: string; filename?: string }
+
+type AssistantAuxiliaryFile = {
+  mediaType: string
+  base64: string
+}
+
+type AssistantWithAuxiliary = AssistantMessage & {
+  cherrySources?: AssistantAuxiliarySource[]
+  cherryFiles?: AssistantAuxiliaryFile[]
+}
+
+function auxiliaryParts(
+  message?: Pick<AssistantWithAuxiliary, 'cherrySources' | 'cherryFiles'>
+): RuntimeMessage['parts'] {
+  if (!message) return []
+  const parts: RuntimeMessage['parts'] = []
+  for (const source of message.cherrySources ?? []) {
+    if (source.sourceType === 'url') {
+      parts.push({
+        type: 'source-url',
+        sourceId: source.id,
+        url: source.url,
+        ...(source.title !== undefined && { title: source.title })
+      })
+    } else {
+      parts.push({
+        type: 'source-document',
+        sourceId: source.id,
+        mediaType: source.mediaType,
+        title: source.title,
+        ...(source.filename !== undefined && { filename: source.filename })
+      })
+    }
+  }
+  for (const file of message.cherryFiles ?? []) {
+    parts.push({
+      type: 'file',
+      mediaType: file.mediaType,
+      url: `data:${file.mediaType};base64,${file.base64}`
+    })
+  }
+  return parts
+}
+
+export function previewMessage(
+  id: string,
+  content: AssistantMessage['content'],
+  auxiliary?: Pick<AssistantWithAuxiliary, 'cherrySources' | 'cherryFiles'>
+): RuntimeMessage {
   return {
     id,
     role: 'assistant',
     metadata: { completeness: 'partial' },
-    parts: content.map((part) => messagePart(part, 'streaming'))
+    parts: [...content.map((part) => messagePart(part, 'streaming')), ...auxiliaryParts(auxiliary)]
   }
 }
 
@@ -116,10 +167,13 @@ export class ContentProjection {
     const parts: RuntimeMessage['parts'] =
       typeof message.content === 'string'
         ? [{ type: 'text', text: message.content, state }]
-        : message.content.map((part, index) => {
-            if (part.type === 'toolCall') this.calls.set(part.id, { message: owner, index })
-            return messagePart(part, state)
-          })
+        : [
+            ...message.content.map((part, index) => {
+              if (part.type === 'toolCall') this.calls.set(part.id, { message: owner, index })
+              return messagePart(part, state)
+            }),
+            ...(message.role === 'assistant' ? auxiliaryParts(message as AssistantWithAuxiliary) : [])
+          ]
     this.messages.push({ id, role: message.role, metadata, parts })
   }
 
@@ -173,7 +227,9 @@ export class ContentProjection {
       !live?.tools?.some((slot) => hasToolProgress(slot) || slot.nestedCalls?.calls.length) &&
       !live?.nestedTools?.some((slot) => !slot.summary)
     )
-      return assistant && previewId ? [...messages, previewMessage(previewId, assistant.content)] : messages
+      return assistant && previewId
+        ? [...messages, previewMessage(previewId, assistant.content, assistant as AssistantWithAuxiliary)]
+        : messages
     const draft = new ContentProjection(messages.slice())
     if (assistant && previewId) draft.append(assistant, previewId, { completeness: 'partial' })
     const location = (id: string) => draft.calls.get(id) ?? this.calls.get(id)

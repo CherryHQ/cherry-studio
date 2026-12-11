@@ -33,7 +33,6 @@ import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/fil
 import { formatApiHost, hasApiVersion, withoutTrailingSlash } from '@shared/utils/api'
 import { formatGatewayModelId, INTERNAL_CREDENTIAL_PREFIX } from '@shared/utils/apiGateway'
 import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
-import { isAgentOnlyProvider } from '@shared/utils/provider'
 import { redactSecretText } from '@shared/utils/redaction'
 
 import type { Model, Provider, ProviderType, VertexProvider } from './openClawProviderTypes'
@@ -1592,7 +1591,7 @@ export class OpenClawService extends BaseService {
     const { providerId, modelId } = parseUniqueModelId(parsed.data)
     const provider = providerService.getByProviderId(providerId)
     const model = modelService.getByKey(providerId, modelId)
-    if (!provider.isEnabled || !model.isEnabled || isAgentOnlyProvider(provider) || !isGatewayRoutableModel(model)) {
+    if (!provider.isEnabled || !model.isEnabled || !isGatewayRoutableModel(model, provider)) {
       throw new Error(t('code_cli.model.model_config_missing'))
     }
     return { uniqueModelId: parsed.data, providerId, modelId, model }
