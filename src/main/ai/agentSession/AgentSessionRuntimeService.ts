@@ -4156,13 +4156,11 @@ export class AgentSessionRuntimeService extends BaseService {
         if (!cached.modelId || cached.modelId === entry.modelId) return
       }
     }
-    application
-      .get('CacheService')
-      .setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), {
-        modelId: entry.modelId,
-        sessionId: entry.sessionId,
-        result
-      })
+    application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), {
+      modelId: entry.modelId,
+      sessionId: entry.sessionId,
+      result
+    })
   }
 
   /**

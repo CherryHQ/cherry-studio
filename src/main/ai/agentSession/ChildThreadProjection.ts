@@ -33,7 +33,10 @@ import { loggerService } from '@logger'
 import { MessageProjection } from '@main/ai/messages/MessageProjection'
 import { projectAgentNonTextPart, type PublishedPartPatch } from '@main/utils/messageOutputProjection'
 import type { AgentChildUpdate, AgentChildView } from '@shared/ai/agentChildProjection'
-import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY, isExplicitContextUsageInvalidation } from '@shared/ai/agentSessionContextUsage'
+import {
+  AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY,
+  isExplicitContextUsageInvalidation
+} from '@shared/ai/agentSessionContextUsage'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { updatedPartValue, type ChildProjectionState, type ChildPartPlacement } from '@shared/ai/messageProjection'
 import { toolResultValue, type DeferredToolResultRef } from '@shared/ai/transport'

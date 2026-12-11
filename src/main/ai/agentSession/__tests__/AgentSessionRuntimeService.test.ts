@@ -5550,6 +5550,7 @@ describe('AgentSessionRuntimeService', () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
       const entry = getEntry(service)
+      entry.contextUsageModel = baseTurnInput.modelId
       const confirmed = reading(42)
       mocks.cacheGetShared.mockImplementation((key: string) =>
         key === 'agent.session.context_usage.session-1'
@@ -5577,6 +5578,7 @@ describe('AgentSessionRuntimeService', () => {
         const service = new AgentSessionRuntimeService()
         service.beginTurn(baseTurnInput)
         const entry = getEntry(service)
+        entry.contextUsageModel = baseTurnInput.modelId
         const confirmed = reading(42)
         mocks.cacheGetShared.mockImplementation((key: string) =>
           key === 'agent.session.context_usage.session-1'
@@ -6338,6 +6340,66 @@ describe('AgentSessionRuntimeService', () => {
 
     expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
       modelId: baseTurnInput.modelId,
+      sessionId: 'session-1',
+      result: invalidation
+    })
+  })
+
+  it('retains a confirmed reading when a transient Claude Code failure arrives as both a read result and a context.changed event (#26743)', async () => {
+    // A normal Claude Code turn-completion refresh that fails transiently both returns `unknown`
+    // and publishes it as `context.changed`; the forwarded event reaches the same cache write as
+    // the poll result, so both routes must retain the cached confirmed reading for the same model.
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn(baseTurnInput)
+    const entry = getEntry(service)
+    entry.contextUsageModel = baseTurnInput.modelId
+    mocks.cacheGetShared.mockImplementation((key: string) =>
+      key === 'agent.session.context_usage.session-1'
+        ? { modelId: baseTurnInput.modelId, sessionId: 'session-1', result: contextReading(42) }
+        : undefined
+    )
+    const transient = {
+      status: 'unknown',
+      error: {
+        operation: 'contextUsage',
+        code: 'native-error',
+        message: 'Claude Code contextUsage: native-error'
+      }
+    }
+    entry.connection = { getContextUsage: vi.fn().mockResolvedValue(transient) } as any
+
+    ;(service as any).refreshContextUsage(entry)
+    ;(service as any).handleRuntimeEvent(entry, { type: 'context-usage', result: transient })
+    await vi.waitFor(() => expect(entry.contextUsageRefresh).toBeUndefined())
+    expect(mocks.cacheSetShared).not.toHaveBeenCalled()
+  })
+
+  it('clears a confirmed reading on an explicit Claude Code model-change invalidation event (#26743)', () => {
+    // Explicit invalidations (model change, compaction, reset) describe a context that is no
+    // longer valid, so they must clear the previous confirmed reading instead of retaining it.
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn(baseTurnInput)
+    const entry = getEntry(service)
+    entry.contextUsageModel = baseTurnInput.modelId
+    mocks.cacheGetShared.mockImplementation((key: string) =>
+      key === 'agent.session.context_usage.session-1'
+        ? { modelId: baseTurnInput.modelId, sessionId: 'session-1', result: contextReading(42) }
+        : undefined
+    )
+    const invalidation = {
+      status: 'unknown',
+      error: {
+        operation: 'contextUsage',
+        code: 'model-changed',
+        message: 'Claude Code contextUsage: model-changed'
+      }
+    }
+
+    ;(service as any).handleRuntimeEvent(entry, { type: 'context-usage', result: invalidation })
+
+    expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
+      modelId: baseTurnInput.modelId,
+      sessionId: 'session-1',
       result: invalidation
     })
   })
