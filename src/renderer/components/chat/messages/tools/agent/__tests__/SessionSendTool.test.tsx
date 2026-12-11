@@ -1,9 +1,11 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { SWRConfig } from 'swr'
+import { SWRConfig, type SWRConfiguration } from 'swr'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -34,8 +36,28 @@ function Harness(props: Parameters<typeof SessionSendTool>[0]) {
   )
 }
 
-function renderWithSWR(ui: ReactNode) {
-  return render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{ui}</SWRConfig>)
+function renderWithSWR(ui: ReactNode, swrOptions?: SWRConfiguration) {
+  return render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, ...swrOptions }}>{ui}</SWRConfig>)
+}
+
+function acceptedOutput(requestId: string) {
+  return {
+    content: [
+      {
+        type: 'text',
+        text: JSON.stringify({
+          ok: true,
+          requestId,
+          status: 'accepted',
+          delivery: {
+            sender: { agentId: 'agent-a', sessionId: 'session-1' },
+            receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+            receiverSnapshot: { agentName: 'Builder', sessionName: 'Build session' }
+          }
+        })
+      }
+    ]
+  }
 }
 
 describe('SessionSendTool', () => {
@@ -126,5 +148,58 @@ describe('SessionSendTool', () => {
       originSessionId: 'session-1',
       requestId: 'request-1'
     })
+  })
+
+  it('labels a consumed row with a failed outcome as failed', async () => {
+    vi.mocked(ipcApi.request).mockResolvedValue({
+      requestId: 'request-1',
+      originSessionId: 'session-1',
+      sessionId: 'session-build',
+      terminal: true,
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'session-1' },
+        receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+        replyPolicy: 'none',
+        sourceMessageId: null,
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
+        statusAt: new Date().toISOString(),
+        status: 'consumed',
+        inReplyTo: 'request-1',
+        turnRef: null
+      }
+    })
+    renderWithSWR(
+      <Harness
+        input={{ target_session_id: 'session-build', message: 'Implement it.' }}
+        output={acceptedOutput('request-1')}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText('Failed')).toBeInTheDocument())
+    expect(screen.queryByText('Accepted')).toBeNull()
+  })
+
+  it('keeps the accept-time presentation and stops retrying a deleted row', async () => {
+    const read = vi
+      .mocked(ipcApi.request)
+      .mockRejectedValue(new IpcError(aiErrorCodes.AI_AGENT_DELIVERY_NOT_FOUND, 'gone'))
+    renderWithSWR(
+      <Harness
+        input={{ target_session_id: 'session-build', message: 'Implement it.' }}
+        output={acceptedOutput('request-deleted')}
+      />,
+      { errorRetryInterval: 10 }
+    )
+
+    await waitFor(() => expect(screen.getByText('Sent to')).toBeInTheDocument())
+    expect(screen.getByText('Accepted')).toBeInTheDocument()
+    expect(read).toHaveBeenCalledWith('ai.agent.delivery.read', {
+      originSessionId: 'session-1',
+      requestId: 'request-deleted'
+    })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(read).toHaveBeenCalledTimes(1)
   })
 })

@@ -13,6 +13,7 @@ import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
 import type { MessageToolApprovalInput } from '../types'
+import { shouldPollSessionDelivery } from './agent/sessionDeliveryStatus'
 import { parseSessionCreateResult } from './agent/sessionToolResult'
 
 export function AgentDelegationCard({ output }: { output: unknown }) {
@@ -26,7 +27,14 @@ export function AgentDelegationCard({ output }: { output: unknown }) {
   const { data, error, mutate } = useSWR(
     originSessionId && requestId ? ['agent-delegation', originSessionId, requestId] : null,
     () => ipcApi.request('ai.agent.delegation.read', { originSessionId: originSessionId!, requestId: requestId! }),
-    { refreshInterval: (snapshot) => (snapshot?.terminal ? 0 : 1000), shouldRetryOnError: false }
+    // The read resolves the live retry through the original receipt, so a
+    // retryable failure keeps polling: a retry from a detached target window
+    // then un-stales this mounted card without refocus or remount. Permanent
+    // failures the service refuses to retry stop polling instead.
+    {
+      refreshInterval: (snapshot) => (shouldPollSessionDelivery(snapshot?.delivery) ? 1000 : 0),
+      shouldRetryOnError: false
+    }
   )
   if (!originSessionId || !requestId) return null
 
