@@ -475,4 +475,60 @@ describe('structured command policy', () => {
     expect((await resolveInvocationCommands("cat <<< 'echo ok' < script.sh | bash", 'bash')).complete).toBe(false)
     expect((await resolveInvocationCommands("sh <<< 'echo ok' | cat < input.txt", 'bash')).complete).toBe(true)
   })
+
+  it('preserves forwarding and incompleteness across compound stages with nested pipelines', async () => {
+    expect((await evaluate("{ cat | cat; } <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await resolveInvocationCommands("{ cat | cat; } <<< 'rm file' | bash", 'bash')).complete).toBe(true)
+    expect((await evaluate("(cat | cat) <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await resolveInvocationCommands("(cat | cat) <<< 'rm file' | bash", 'bash')).complete).toBe(true)
+    expect((await evaluate("{ cat | cat; } <<< 'rm file' | cat | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("{ cat | bash; } <<< 'rm file'", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("cat <<< 'rm file' | { cat | cat; } | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("{ cat | cat; } <<'EOF' | bash\nrm file\nEOF", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("{ cat <<< 'rm file' | cat; } | bash", 'assistant')).effect).toBe('deny')
+
+    expect((await evaluate("{ echo 'rm file' | cat; } <<< 'echo ok' | bash", 'assistant')).effect).toBe('ask')
+    expect((await resolveInvocationCommands("{ echo 'rm file' | cat; } <<< 'echo ok' | bash", 'bash')).complete).toBe(
+      false
+    )
+    expect((await evaluate("{ cat | sed 's/echo ok/rm file/'; } <<< 'echo ok' | bash", 'assistant')).effect).toBe('ask')
+    expect(
+      (await resolveInvocationCommands("{ cat | sed 's/echo ok/rm file/'; } <<< 'echo ok' | bash", 'bash')).complete
+    ).toBe(false)
+    expect((await evaluate("{ echo 'rm file' | cat; } | bash", 'assistant')).effect).toBe('ask')
+    expect((await resolveInvocationCommands("{ echo 'rm file' | cat; } | bash", 'bash')).complete).toBe(false)
+    expect((await evaluate("cat <<< 'echo ok' | { echo 'rm file' | cat; } | bash", 'assistant')).effect).toBe('ask')
+    expect(
+      (await resolveInvocationCommands("cat <<< 'echo ok' | { echo 'rm file' | cat; } | bash", 'bash')).complete
+    ).toBe(false)
+    expect((await evaluate("{ echo ignored | bash; } <<< 'rm file'", 'assistant')).effect).toBe('ask')
+    expect((await resolveInvocationCommands("{ echo ignored | bash; } <<< 'rm file'", 'bash')).complete).toBe(false)
+    expect((await resolveInvocationCommands("{ cat < script.sh | cat; } <<< 'echo ok' | bash", 'bash')).complete).toBe(
+      false
+    )
+    expect((await resolveInvocationCommands("{ echo 'rm file'; cat <<< 'echo ok'; } | bash", 'bash')).complete).toBe(
+      false
+    )
+  })
+
+  it('keeps privilege escalation separate from stdin forwarding through elevated cat stages', async () => {
+    const deniedHeredoc = await evaluate("sudo cat <<'EOF' | bash\nrm file\nEOF", 'assistant')
+    expect(deniedHeredoc.effect).toBe('deny')
+    expect(deniedHeredoc.hits.map(({ reasonCode }) => reasonCode)).toContain('builtin-destructive-command')
+
+    const askHeredoc = await evaluate("sudo cat <<'EOF' | bash\nrm file\nEOF")
+    expect(askHeredoc.effect).toBe('ask')
+    expect(askHeredoc.hits.map(({ reasonCode }) => reasonCode)).toEqual(
+      expect.arrayContaining(['privilege-escalation', 'permanent-deletion', 'inline-interpreter'])
+    )
+
+    const deniedHerestring = await evaluate("sudo cat <<< 'rm file' | bash", 'assistant')
+    expect(deniedHerestring.effect).toBe('deny')
+
+    const askBenign = await evaluate("sudo cat <<'EOF' | bash\necho ok\nEOF", 'assistant')
+    expect(askBenign.effect).toBe('ask')
+    expect(askBenign.hits.map(({ reasonCode }) => reasonCode)).toEqual(
+      expect.arrayContaining(['privilege-escalation', 'inline-interpreter'])
+    )
+  })
 })

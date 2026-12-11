@@ -22,6 +22,7 @@ export interface ExecutableCommand {
   raw: string
   range: CommandRange
   pipeline: string
+  pipelines?: string[]
   words: CommandWord[]
   controls: string[]
   substitutions: string[]
@@ -34,17 +35,20 @@ export interface CommandRedirection {
   target?: CommandWord
   operator: string
   pipeline: string
+  pipelines?: string[]
   owner?: number
   ownerRange?: CommandRange
 }
 export interface CommandHeredoc {
   owner?: number
+  ownerRange?: CommandRange
   delimiter: string
   body: string
   quoted: boolean
   stripTabs: boolean
   line: string
   pipeline: string
+  pipelines?: string[]
   range: CommandRange
 }
 export interface CommandAnalysis {
@@ -231,6 +235,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
     const walk = (
       node: Node,
       pipeline: string,
+      pipelines: string[],
       controls: string[],
       depth: number,
       functionSource?: string,
@@ -244,15 +249,20 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
       if (node.type === 'heredoc_redirect') heredocPipeline = true
       if (node.type === 'command_substitution' || node.type === 'process_substitution') {
         pipeline = `${source}:root`
+        pipelines = []
         controls = [...controls, node.type]
         heredocPipeline = false
       }
       if ((node.isError || node.isMissing) && !isSplitHerestringPrefix(node, dialect))
         diagnostic('syntax-error', range(node))
-      if ((node.type === 'pipeline' || node.type === 'pipeline_chain') && !heredocPipeline)
+      if ((node.type === 'pipeline' || node.type === 'pipeline_chain') && !heredocPipeline) {
         pipeline = `${source}:${node.startIndex}`
-      if (pipeline === `${source}:root` && (node.type === 'command' || node.type === 'redirected_statement'))
+        pipelines = [...pipelines, pipeline]
+      }
+      if (pipeline === `${source}:root` && (node.type === 'command' || node.type === 'redirected_statement')) {
         pipeline = `${source}:statement:${node.startIndex}`
+        pipelines = [pipeline]
+      }
       if (node.type === 'list')
         controls = [
           ...controls,
@@ -284,6 +294,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
             raw: node.text,
             range: range(node),
             pipeline,
+            pipelines: [...pipelines],
             words,
             controls,
             assignments: children(node)
@@ -299,6 +310,12 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
       if (node.type === 'file_redirect' || node.type === 'redirection' || node.type === 'herestring_redirect') {
         const owner = node.parent?.childForFieldName('body')
         const redirectPipeline = owner?.type === 'pipeline' ? `${source}:${owner.startIndex}` : pipeline
+        const redirectPipelines =
+          owner?.type === 'pipeline'
+            ? [...pipelines, redirectPipeline]
+            : pipelines.length
+              ? [...pipelines]
+              : [redirectPipeline]
         let ownerNode =
           node.parent?.type === 'redirected_statement'
             ? owner
@@ -330,6 +347,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
           range: splitPrefix ? { start: splitPrefix.startIndex, end: node.endIndex, source } : range(node),
           operator,
           pipeline: redirectPipeline,
+          pipelines: redirectPipelines,
           ...(ownerNode?.type === 'command' ? { owner: ownerNode.startIndex } : {}),
           ...(ownerNode ? { ownerRange: range(ownerNode) } : {}),
           ...(destination ? { target: decodeWord(destination, dialect, source) } : {})
@@ -338,20 +356,33 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
       if (node.type === 'heredoc_redirect') {
         const owner = node.parent?.childForFieldName('body')
         const redirectPipeline = owner?.type === 'pipeline' ? `${source}:${owner.startIndex}` : pipeline
+        const redirectPipelines =
+          owner?.type === 'pipeline'
+            ? [...pipelines, redirectPipeline]
+            : pipelines.length
+              ? [...pipelines]
+              : [redirectPipeline]
+        let ownerNode = owner
+        while (ownerNode?.type === 'pipeline' || ownerNode?.type === 'redirected_statement') {
+          ownerNode =
+            ownerNode.type === 'pipeline' ? (children(ownerNode).at(-1) ?? null) : ownerNode.childForFieldName('body')
+        }
         const start = children(node).find((child) => child.type === 'heredoc_start')
         const body = children(node).find((child) => child.type === 'heredoc_body')
         if (start && body) {
           const lineStart = text.lastIndexOf('\n', node.startIndex) + 1
           const lineEnd = text.indexOf('\n', node.startIndex)
           result.heredocs.push({
-            owner: owner?.type === 'command' ? owner.startIndex : undefined,
+            ...(ownerNode?.type === 'command' ? { owner: ownerNode.startIndex } : {}),
+            ...(ownerNode ? { ownerRange: range(ownerNode) } : {}),
             delimiter: start.text.replace(/['"\\]/g, ''),
             body: body.text,
             quoted: /['"\\]/.test(start.text),
             stripTabs: node.text.startsWith('<<-'),
             line: text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd),
             range: range(node),
-            pipeline: redirectPipeline
+            pipeline: redirectPipeline,
+            pipelines: redirectPipelines
           })
         }
       }
@@ -372,9 +403,10 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
       }
       if (dialect === 'powershell' && node.type === 'invokation_expression')
         diagnostic('dynamic-executable-input', range(node))
-      for (const child of children(node)) walk(child, pipeline, controls, depth + 1, functionSource, heredocPipeline)
+      for (const child of children(node))
+        walk(child, pipeline, pipelines, controls, depth + 1, functionSource, heredocPipeline)
     }
-    walk(tree.rootNode, `${source}:root`, [], 0)
+    walk(tree.rootNode, `${source}:root`, [], [], 0)
   } finally {
     tree.delete()
     parser.delete()
