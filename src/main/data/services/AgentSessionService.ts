@@ -33,7 +33,6 @@ import { getAppLanguage } from '@main/i18n'
 import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import { type LocalAgentModelSelection, LocalAgentModelSelectionSchema } from '@shared/ai/localAgent'
-import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
@@ -55,6 +54,7 @@ import type { CursorPaginationResponse, DataApiDataChangeEffect } from '@shared/
 import type { AgentSessionImportMetadata } from '@shared/data/types/conversationImport'
 import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { sanitizeConversationTitle } from '@shared/utils/conversationTitle'
+import { isGatewayRoutableModel } from '@shared/utils/model'
 import { createNameComparator } from '@shared/utils/nameOrdering'
 
 import { ensureAgentSessionRootTx } from './agentSessionMessageTree'
@@ -212,7 +212,10 @@ function isPiServableUniqueModel(uniqueModelId: string): boolean {
   try {
     if (!isUniqueModelId(uniqueModelId)) return false
     const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
-    return isPiCompatibleModel(providerService.getByProviderId(providerId), modelService.getByKey(providerId, modelId))
+    return isGatewayRoutableModel(
+      modelService.getByKey(providerId, modelId),
+      providerService.getByProviderId(providerId)
+    )
   } catch {
     return false
   }

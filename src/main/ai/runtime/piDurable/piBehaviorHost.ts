@@ -9,10 +9,9 @@ import type { JsonValue, ThreadId, Thread } from '@cherrystudio/agent-runtime'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
-import { getRawModelId } from '@shared/utils/model'
+import { getRawModelId, isGatewayRoutableModel } from '@shared/utils/model'
 
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
@@ -62,7 +61,7 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
         const candidates = modelService
           .list({ enabled: true })
           .map((model) => ({ model, provider: providerService.getByProviderId(model.providerId) }))
-          .filter(({ model, provider }) => provider.isEnabled && isPiCompatibleModel(provider, model))
+          .filter(({ model, provider }) => provider.isEnabled && isGatewayRoutableModel(model, provider))
         return candidates.flatMap(({ model, provider }) => {
           const raw = getRawModelId(model)
           const key =

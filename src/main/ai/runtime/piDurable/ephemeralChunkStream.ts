@@ -12,12 +12,11 @@ import type { UserInput } from '@earendil-works/pi-durable'
 import { isToolUIPart, type UIMessage } from 'ai'
 
 import type { AiStreamSource } from '@main/ai/streamManager'
-import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { type CherryUIMessageChunk } from '@shared/data/types/message'
 import type { Model, ReasoningSummary, ServiceTierSelection } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { getRawModelId } from '@shared/utils/model'
+import { getRawModelId, isGatewayRoutableModel } from '@shared/utils/model'
 
 import { createEphemeralPiDurableSession, type EphemeralSessionEvent } from './ephemeralSession'
 
@@ -166,7 +165,7 @@ export async function createEphemeralPiDurableStreamSource(
   options: EphemeralPiDurableStreamOptions
 ): Promise<AiStreamSource> {
   // Validate Pi compatibility eagerly before opening the in-memory harness.
-  if (!isPiCompatibleModel(options.provider, options.model)) {
+  if (!isGatewayRoutableModel(options.model, options.provider)) {
     throw new Error(`Provider "${options.provider.id}" is not Pi-compatible for ephemeral durable streaming`)
   }
 

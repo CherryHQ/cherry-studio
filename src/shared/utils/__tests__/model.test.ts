@@ -155,6 +155,13 @@ describe('shared model capability helpers', () => {
       }
       expect(isGatewayRoutableModel(colonProvider)).toBe(false)
     })
+
+    it('keeps non-CLI HTTP providers (including api-key/oauth) and excludes external-cli providers', () => {
+      expect(isGatewayRoutableModel(createModel(), { authMethods: ['api-key'] })).toBe(true)
+      expect(isGatewayRoutableModel(createModel(), { authMethods: ['oauth'] })).toBe(true)
+      expect(isGatewayRoutableModel(createModel(), { authMethods: undefined })).toBe(true)
+      expect(isGatewayRoutableModel(createModel(), { authMethods: ['external-cli'] })).toBe(false)
+    })
   })
 
   describe('supportsDynamicallyLoadedTools', () => {
