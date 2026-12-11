@@ -348,11 +348,14 @@ describe('error', () => {
       ).toBe(expected)
     })
 
-    it('extracts the final provider message from a retry error', () => {
+    it.each([
+      'Failed after retries. Last error:',
+      'Failed after retries. Last error: Invalid input for tool codemode: JSON parsing failed: Text: {"code":"unfinished'
+    ])('extracts the final provider message from a retry error (%s)', (message) => {
       expect(
         providerErrorText({
           name: 'AI_RetryError',
-          message: 'Failed after retries. Last error:',
+          message,
           stack: null,
           cause: null,
           reason: 'maxRetriesExceeded',

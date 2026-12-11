@@ -1773,6 +1773,7 @@
   "error.diagnosis.region": "현재 지역에서 서비스를 사용할 수 없습니다. 프록시를 설정하거나 해당 지역에서 사용 가능한 제공자로 전환하세요",
   "error.diagnosis.server": "서버 오류입니다. 나중에 다시 시도하세요",
   "error.diagnosis.stream": "응답이 중단되었습니다. 네트워크 안정성을 확인하거나 다시 시도하세요",
+  "error.diagnosis.tool_arguments": "도구 인수를 파싱할 수 없습니다",
   "error.diagnosis.unknown": "오류가 발생했습니다",
   "error.diagnosis.view_details": "상세 정보 보기",
   "error.diagnostic_report.action": "문제 신고",

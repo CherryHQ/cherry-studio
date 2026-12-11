@@ -1773,6 +1773,7 @@
   "error.diagnosis.region": "Η υπηρεσία δεν είναι διαθέσιμη στην περιοχή σας. Διαμορφώστε ένα proxy ή μεταβείτε σε πάροχο διαθέσιμο στην περιοχή σας",
   "error.diagnosis.server": "Σφάλμα διακομιστή, δοκιμάστε ξανά αργότερα",
   "error.diagnosis.stream": "Η απάντηση διακόπηκε, ελέγξτε τη σταθερότητα του δικτύου ή δοκιμάστε ξανά",
+  "error.diagnosis.tool_arguments": "Δεν ήταν δυνατή η ανάλυση των ορισμάτων του εργαλείου",
   "error.diagnosis.unknown": "Παρουσιάστηκε σφάλμα",
   "error.diagnosis.view_details": "Προβολή λεπτομερειών",
   "error.diagnostic_report.action": "Αναφορά προβλήματος",

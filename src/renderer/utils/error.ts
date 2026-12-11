@@ -18,6 +18,7 @@ import { isSerializedAiSdkApiCallError, isSerializedAiSdkRetryError } from '@ren
 import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
 import { aiErrorDetail, aiStreamAdmissionReason, isAgentSessionArchiveBusyError } from '@shared/ipc/errors/ai'
 import { CliConfigError } from '@shared/utils/cliConfig'
+import { getToolArgumentParseDiagnostic } from '@shared/utils/errorCategory'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 import { safeSerialize } from '@shared/utils/serialize'
 
@@ -350,7 +351,10 @@ export function providerErrorText(error: SerializedError | undefined): string {
   if (!error) return ''
   if (error.errorSource === 'local') return getSafeLocalErrorMessage(error.message)
   const payload = getSafeProviderErrorMessage({ responseBody: error.responseBody, data: error.data })
-  return payload || retryProviderText(error) || getSafeProviderErrorMessage({ message: error.message })
+  const toolDiagnostic = getSafeLocalErrorMessage(getToolArgumentParseDiagnostic(error.message ?? ''))
+  return (
+    payload || retryProviderText(error) || toolDiagnostic || getSafeProviderErrorMessage({ message: error.message })
+  )
 }
 
 export const formatAgentServerError = (error: AgentServerError) =>

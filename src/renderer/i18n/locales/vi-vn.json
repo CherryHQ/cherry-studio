@@ -1773,6 +1773,7 @@
   "error.diagnosis.region": "Dịch vụ không khả dụng tại khu vực của bạn. Hãy cấu hình proxy hoặc chuyển sang nhà cung cấp có sẵn trong khu vực của bạn",
   "error.diagnosis.server": "Lỗi máy chủ, vui lòng thử lại sau",
   "error.diagnosis.stream": "Phản hồi bị gián đoạn, kiểm tra độ ổn định mạng hoặc thử lại",
+  "error.diagnosis.tool_arguments": "Không thể phân tích cú pháp đối số của công cụ",
   "error.diagnosis.unknown": "Đã xảy ra lỗi",
   "error.diagnosis.view_details": "Xem Chi Tiết",
   "error.diagnostic_report.action": "Báo cáo sự cố",

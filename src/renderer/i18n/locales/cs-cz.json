@@ -1775,6 +1775,7 @@
   "error.diagnosis.region": "Služba ve vašem regionu není dostupná. Nastavte proxy nebo přepněte na poskytovatele dostupného ve vaší oblasti",
   "error.diagnosis.server": "Chyba serveru, zkuste to prosím později",
   "error.diagnosis.stream": "Odpověď byla přerušena, zkontrolujte stabilitu sítě nebo to zkuste znovu",
+  "error.diagnosis.tool_arguments": "Argumenty nástroje se nepodařilo zpracovat",
   "error.diagnosis.unknown": "Došlo k chybě",
   "error.diagnosis.view_details": "Zobrazit podrobnosti",
   "error.diagnostic_report.action": "Nahlásit problém",
