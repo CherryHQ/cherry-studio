@@ -40,10 +40,10 @@ If `REVIEW_TARGET` is a URL, extract the PR number from it.
 Validate PR target:
 ```bash
 gh repo view --json nameWithOwner --jq .nameWithOwner
-gh pr view {number} --json headRefName,baseRefName,headRefOid,state,body
+gh pr view {number} --json headRefName,baseRefName,headRefOid,state,title,body
 ```
 Record `OWNER_REPO` and split it into `OWNER` and `REPO`. Extract: `PR_BRANCH`,
-`BASE_BRANCH`, `HEAD_SHA`, `STATE`, `PR_BODY`.
+`BASE_BRANCH`, `HEAD_SHA`, `STATE`, `PR_TITLE`, `PR_BODY`.
 If either command fails, inform the user and abort.
 If `REVIEW_TARGET` is a URL containing `{owner}/{repo}`, verify it matches
 `OWNER_REPO`. If not, inform the user that cross-repo PR review is not
@@ -224,9 +224,10 @@ Coordinator duties around the selected engine:
    awaiting human confirmation.
    This coordinator gate satisfies stage 1 for the selected engine; do not run
    it a second time inside local-review or teams-review.
-1. Read `PR_BODY` to understand the stated motivation and include it in
-   the review context. Verify the implementation actually achieves what the
-   author describes.
+1. Read `PR_TITLE`, `PR_BODY` (`Before`, `After`, `Out of scope`, linked issues),
+   and `BASE_BRANCH` to understand the stated motivation and include them in
+   the review context passed to the selected engine. Verify the implementation
+   actually achieves what the author describes and stays within declared scope.
 2. Apply the selected engine's checklist and reference-loading rules, including
    `cherry-review-guidance.md` and mandatory baseline docs read from the
    worktree, reviewing architecture-first.
@@ -275,6 +276,34 @@ Read the PR body's `Agent Note`, `Spec PR`, and `Acceptance criteria` fields.
 - A proposed note is an approved target, not a frozen implementation. A factual implementation detail may differ and must be reflected in the final note. A change to behavior, ownership, ACs, alternatives, or risks belongs on the Spec branch and requires re-approval.
 - Implemented notes describe shipped reality in present tense. Never require a worse implementation merely to preserve stale note prose.
 - Verify every new note searched for existing owners and handled partial/full supersession without erasing unique rationale.
+
+### PR scope alignment (Out-of-Scope audit)
+
+Compare every logical changed hunk against `PR_TITLE`, `PR_BODY` (`Before`,
+`After`, `Out of scope`), and linked issues to detect changes outside the
+stated PR scope:
+
+- **Scope-creep categories** (`[B9]` in `code-checklist.md`):
+  `drive-by-refactor`, `undocumented-behavior-change`, `unrelated-fix`,
+  `extra-feature`, and `conflict-drift`.
+- **Verification discipline**: inspect actual callers, types, imports, and tests
+  before reporting so supporting edits strictly required by the stated change
+  are not flagged as false positives. In `teams-review`, every candidate `[B9]`
+  finding must pass through the independent adversarial verifier with
+  `PR_TITLE`, `PR_BODY`, and any `release/v*` source-PR reference.
+- **Target-branch rules**:
+  - `main` PRs: report confirmed out-of-scope edits (`Medium` risk for localized
+    `drive-by-refactor` or `unrelated-fix`, `High` risk for
+    `undocumented-behavior-change` or risky unrelated refactors) with options to
+    split/revert the extra change or document and justify it in `PR_BODY`.
+  - `release/v*` PRs (automated, conflict-adapted, or manual): when
+    `<!-- release-backport-source-pr: N -->` is present in `PR_BODY`, inspect the
+    referenced source PR (`gh pr view N --json title,body,files` and source
+    diff) and report any `conflict-drift` or unattributed change beyond the
+    stated fix or source PR as a **High-risk Blocker**.
+- **Anchoring**: line-specific out-of-scope hunks use standard inline anchors
+  with `[B9]`; cross-cutting scope drift without a single anchor is reported as
+  a PR-level finding in the review body.
 
 **Output rule**: only present the final confirmed issues to the user. Do not
 output analysis process, exclusion reasoning, or issues that were considered
@@ -336,9 +365,10 @@ Where `{priority}` is the checklist item ID (e.g., A2, B1, C7).
 For Medium/High risk, fix guidance lists feasible options, key trade-offs, and
 an optional reviewer recommendation; it never presents an option as chosen.
 
-Include PR-level findings such as missing verification or invalid Agent Note
-transitions in the issue list and, for an authorized submission, in the review
-body. These findings require no inline anchor.
+Include PR-level findings such as missing verification, cross-cutting scope-alignment
+findings (`[B9]`), or invalid Agent Note transitions in the issue list and, for
+an authorized submission, in the review body. These findings require no inline
+anchor.
 
 - **`AUTHORIZED_SUBMIT` = false** (default): stop here — no GitHub writes.
   If the user then asks to submit, that grants authorization; continue below.

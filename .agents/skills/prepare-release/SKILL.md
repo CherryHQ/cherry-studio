@@ -22,15 +22,14 @@ Defaults to `patch` if no version is specified. Always echo the resolved target 
 
 ### Step 1: Determine Version
 
-1. For an interactive local run, fetch `origin/main` and all tags, then verify that the checkout is a clean `main` at exactly `origin/main`:
+1. For an interactive local run, fetch `origin/main`, active `release/v*` refs, and all tags, then verify a clean checkout and resolve the target route (`cut-minor` from `main` or `advance-line` from the active `release/v<major>.<minor>` line in `Accumulating` state):
    ```bash
-   git fetch origin refs/heads/main:refs/remotes/origin/main --tags
-   test "$(git branch --show-current)" = main
+   git fetch origin refs/heads/main:refs/remotes/origin/main 'refs/heads/release/v*:refs/remotes/origin/release/v*' --tags
    test -z "$(git status --porcelain)"
-   test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
    ```
-   Stop before editing files if any check fails. This prevents a standalone run from creating a release branch from an arbitrary or stale checkout.
-   In GitHub Actions, use the workflow's frozen dispatch SHA and leave checkout validation to the workflow. Do not fetch or compare the later `origin/main` head.
+   - Use `scripts/release/release-line.js` (`selectActiveReleaseLine`, `resolvePreparationRoute`) to determine whether the requested version cuts a new `release/v<major>.<minor>` line from `main` (`cut-minor`) or advances the active `release/v<major>.<minor>` line (`advance-line`).
+   - Stop before editing files if the checkout is dirty, out of date with the selected source branch head (`origin/main` for `cut-minor`, `origin/release/v<X>.<Y>` for `advance-line`), or if an `advance-line` branch is still in `Releasing` state.
+   In GitHub Actions, use the workflow's resolved route, source SHA, baseline tag, and collection base without repeating these checks.
 2. Read the current version from `package.json`. Use it for version increments even if that release has since been withdrawn; never reuse the withdrawn version.
 3. Select the latest published, non-draft GitHub Release whose tag is strict `v<semver>` as the release-note baseline. Non-semver preview releases and drafts are never a baseline:
    ```bash
@@ -45,11 +44,11 @@ Defaults to `patch` if no version is specified. Always echo the resolved target 
 
 ### Step 2: Collect Commits
 
-1. Determine the release-note collection base from the published baseline selected in Step 1, not from the package version:
-   - If the baseline tag is an ancestor of `HEAD`, use the tag.
-   - Otherwise, use the latest commit whose full message contains the exact marker `release-metadata-boundary: <baseline-tag>`. This machine marker is added to the Post Release pull request body and survives the required squash merge.
-   - For metadata pull requests created before the machine marker existed, accept a subject exactly equal to `chore(release): sync <baseline-tag> metadata` or that subject followed only by GitHub's squash suffix ` (#<PR-number>)`.
-   - Stop with an error if the tag is not an ancestor and its metadata sync commit is missing; otherwise already-released hotfixes could be included again.
+1. Determine the release-note collection base from the resolved route and published baseline selected in Step 1, not from the package version:
+   - For `advance-line` (patch or RC-to-GA on `release/v<X>.<Y>`): use the baseline tag directly on `release/v<X>.<Y>` (`v<prev-patch>..HEAD`, or latest published stable tag when graduating RC to stable).
+   - For `cut-minor` when the baseline tag is an ancestor of `HEAD`: use the tag.
+   - For `cut-minor` when the baseline tag lives on the previous minor `release/v<prev-major>.<prev-minor>` line: use `git merge-base HEAD <baseline-tag>` and exclude PRs carrying `backported/<previous-line>` (already shipped on the previous minor line).
+   - Otherwise (legacy single-version tags): use the latest commit whose full message contains `release-metadata-boundary: <baseline-tag>` (or legacy exact subject `chore(release): sync <baseline-tag> metadata` with optional ` (#<PR-number>)` suffix). Stop with an error if missing.
 2. List all commits since that base:
    ```bash
    git log <collection-base>..HEAD --format="%H %s" --no-merges
@@ -172,39 +171,16 @@ Otherwise, ask the user to confirm before proceeding to Step 6.
 
 ### Step 6: Create Release Branch
 
-1. For an interactive local run, repeat Step 1 items 1-3 immediately before creating the branch, reading the original package version from `HEAD:package.json`. Require the published baseline to still match the one used to collect release notes; otherwise regenerate the notes before proceeding. Because Step 4 has intentionally prepared and validated release metadata, replace Step 1's clean-worktree assertion with `git status --short` and stop unless every listed path is one of the four allowed release metadata files. Then create and push a signed, DCO-compliant release commit:
-   ```bash
-   git fetch origin refs/heads/main:refs/remotes/origin/main --tags
-   test "$(git branch --show-current)" = main
-   test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
-   test "$(node -p "require('./package.json').version")" = "{version}"
-   CURRENT_VERSION="$(git show HEAD:package.json | jq -r .version)"
-   LATEST_PUBLISHED="$(gh release list --limit 1000 --json isDraft,publishedAt,tagName --jq '[.[] | select(.isDraft == false and (.tagName | test("^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$")))] | sort_by(.publishedAt) | last | .tagName // empty')"
-   test "$LATEST_PUBLISHED" = "{baseline-tag}"
-   git rev-parse --verify "refs/tags/$LATEST_PUBLISHED"
-   node -e "const semver = require('semver'); process.exit(semver.gte(process.argv[1], process.argv[2]) ? 0 : 1)" "$CURRENT_VERSION" "${LATEST_PUBLISHED#v}"
-   REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
-   gh api --paginate --slurp "repos/$REPO/releases?per_page=100" | TAG="v{version}" node scripts/release/validate-release-state.js prepare
-   test -z "$(git ls-remote --heads origin refs/heads/release/v{version})"
-   git status --short
-   UNEXPECTED_RELEASE_PATHS="$(git status --porcelain | cut -c4- | grep -Ev '^(package\.json|electron-builder\.yml|resources/cherry-studio/release-history\.json|resources/builtin-agents/cherry-assistant/product-manifest\.json)$' || true)"
-   test -z "$UNEXPECTED_RELEASE_PATHS"
-   git checkout -b release/v{version}
-   git add package.json electron-builder.yml resources/cherry-studio/release-history.json resources/builtin-agents/cherry-assistant/product-manifest.json
-   git commit -S --signoff -m "chore(release): prepare v{version}"
-   git cat-file commit HEAD | grep -q '^gpgsig '
-   git log -1 --format=%B | grep -q '^Signed-off-by: '
-   git push -u origin release/v{version}
-   ```
-2. In GitHub Actions, stop after updating `package.json` and `electron-builder.yml`. Temporary helper files and local Git operations are allowed; the workflow extracts those two file changes, restores the frozen source SHA, and discards everything else. It then derives the release history, validates, generates the product manifest, creates the branch, and uses GitHub's API to create and verify the signed, DCO-compliant commit. Never push from the Claude step.
+1. For an interactive local run, repeat Step 1 validation immediately before creating or advancing the two-segment `release/v<X>.<Y>` branch, reading the original package version from `HEAD:package.json`. Require the published baseline to still match the one used to collect release notes; otherwise regenerate the notes before proceeding. Verify `git status --short` lists only the four allowed release metadata files, then create (for `cut-minor`) or advance (for `advance-line`) `release/v<X>.<Y>` with a signed, DCO-compliant release commit (`chore(release): prepare v{version}`).
+2. In GitHub Actions, stop after updating `package.json` and `electron-builder.yml`. Temporary helper files and local Git operations are allowed; the workflow extracts those two file changes, restores the frozen source SHA, and discards everything else. It then derives the release history, validates, generates the product manifest, creates or advances `release/v<X>.<Y>`, and uses GitHub's API to create and verify the signed, DCO-compliant commit. Never push from the Claude step.
 3. Report the release branch and next steps. Do not create a PR yet: the release must be built and published from this branch first.
 
 ## CI Trigger Chain
 
-- Wait for the **CI** push run on the new `release/v{version}` commit to succeed. **`auto-release-build.yml`** revalidates that exact live branch head and dispatches **`release.yml`** with `all`; it builds macOS, Windows, and Linux and creates or updates the draft GitHub Release. Use **`release.yml`** manually only to retry a failed all-platform build or one platform for the unchanged tagged commit.
-- While a single draft semantic-version release is active, **`backport-release-fixes.yml`** opens a backport PR for the first merged `hotfix: <description>` or `hotfix(<kebab-case-scope>): <description>` PR from `main`, applies any optional bilingual release note, then appends consecutive hotfixes and source markers to that same open topic branch. It manages every source PR's `hotfix` and backport-status labels and reports failures on the source PR; never merge `main` into the release branch.
-- Review the backport PR, wait for its CI, and merge it. After the resulting release-branch push passes CI, the exact-head all-platform draft rebuild starts automatically.
-- A successful exact-head all-platform build starts **`publish-release.yml`**. Approve the `release` Environment deployment after inspecting the draft. Publication then acquires the release-state lock, revalidates the approved run, release branch, tag, draft, artifacts, open PRs, and pending hotfixes, and publishes only if they still agree. The draft body contains the bilingual `electron-builder.yml` notes followed by GitHub's generated changes. The final fetched `main` SHA is the hotfix cutoff; a hotfix merged after that snapshot belongs to the next release. Publication triggers **`post-release.yml`**, which uses the published tag as its source, applies only the release metadata delta to the latest `main`, and creates a `release-sync/v{version}` metadata-only PR.
+- Wait for the **CI** push run on the `release/v<X>.<Y>` commit to succeed. **`auto-release-build.yml`** checks that `package.json` on that exact live branch head records an unpublished version (`Releasing` state) and dispatches **`release.yml`** with `all`, `tag`, `branch`, and `expected_sha`; it builds macOS, Windows, and Linux and creates or updates the draft GitHub Release. When `package.json` matches an already-published version (`Accumulating` state), **`auto-release-build.yml`** skips building.
+- While a single active `release/v<X>.<Y>` line exists, **`backport-release-fixes.yml`** triggers on merged `main` PRs carrying a matching minor Milestone (at merge time or retroactively) or a `hotfix:` / `hotfix(<scope>):` title. A read-only Agent job runs a semantic Out-of-Scope audit and deterministic apply or conflict adaptation, and a trusted control job validates deterministic guardrails and opens the backport PR (per-PR in `Accumulating` state; aggregated with bilingual release notes in `Releasing` state).
+- Review the backport PR, wait for its CI (including deterministic `release-guardrails`), and merge it. In `Releasing` state, successful push CI on the updated release head automatically triggers the exact-head all-platform draft rebuild.
+- A successful exact-head all-platform build starts **`publish-release.yml`**. Approve the `release` Environment deployment after inspecting the draft. Publication acquires `release-state`, revalidates the approved run, release branch, tag, draft, artifacts, open PRs, pending hotfixes, and pending Milestone backports, and publishes only if they still agree, returning `release/v<X>.<Y>` to `Accumulating` state. Publication triggers **`post-release.yml`**, which applies structured metadata updates to `main`, creates a `release-sync/v{version}` metadata-only PR, and closes the matching Milestone.
 - The metadata PR synchronizes only `package.json`, `electron-builder.yml`, release history, and the generated product manifest. It triggers **`ci.yml`**; merge it only after CI passes.
 - When squash-merging the metadata PR, set the commit title to exactly `chore(release): sync v{version} metadata` with only GitHub's optional PR-number suffix, and keep `release-metadata-boundary: v{version}` on its own line in the squash commit body so the next release can find the boundary reliably.
 

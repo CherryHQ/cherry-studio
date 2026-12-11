@@ -9,6 +9,10 @@ Before this PR:
 
 After this PR:
 
+<!-- List intentionally untouched areas or write `None`. Keep the diff strictly within the stated scope above; split unrelated refactors or fixes into separate PRs. -->
+
+Out of scope:
+
 <!-- (optional, in `fixes #<issue number>(, fixes #<issue_number>, ...)` format, will close the issue(s) when PR gets merged)*: -->
 
 Fixes #
@@ -60,6 +64,7 @@ Approvers are expected to review this list.
 
 - [ ] Branch: This PR targets `main`
 - [ ] PR: The PR description is expressive enough and will help future contributors
+- [ ] Scope: The diff stays within the stated Before/After and Out of scope boundaries (no drive-by refactors or unrelated fixes), and the PR title follows Conventional Commits (`PR Title Lint`)
 - [ ] Code: [Write code that humans can understand](https://en.wikiquote.org/wiki/Martin_Fowler#code-for-humans) and [Keep it simple](https://en.wikipedia.org/wiki/KISS_principle)
 - [ ] Refactor: You have [left the code cleaner than you found it (Boy Scout Rule)](https://learning.oreilly.com/library/view/97-things-every/9780596809515/ch08.html)
 - [ ] Upgrade: Impact of this change on upgrade flows was considered and addressed if required

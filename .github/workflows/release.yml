@@ -1,5 +1,5 @@
 name: Release
-run-name: ${{ inputs.mode == 'sync-only' && format('GitCode sync {0} from run {1}', inputs.tag, inputs.run_id) || format('Release build {0} {1} @ {2}', inputs.platform, format('release/{0}', inputs.tag), inputs.expected_sha) }}
+run-name: ${{ inputs.mode == 'sync-only' && format('GitCode sync {0} from run {1}', inputs.tag, inputs.run_id) || format('Release build {0} {1} @ {2}', inputs.platform, inputs.branch || format('release/{0}', inputs.tag), inputs.expected_sha) }}
 
 on:
   workflow_dispatch:
@@ -12,6 +12,10 @@ on:
       tag:
         description: "Release tag (required for both modes)"
         required: true
+        type: string
+      branch:
+        description: "Release line branch (optional; defaults to release/v<major>.<minor> derived from tag)"
+        required: false
         type: string
       run_id:
         description: "Original all-platform release run ID (required for sync-only)"
@@ -50,7 +54,6 @@ permissions:
 
 env:
   RELEASE_SHA: ${{ inputs.expected_sha }}
-  RELEASE_BRANCH: release/${{ inputs.tag }}
 
 jobs:
   prepare:
@@ -67,15 +70,18 @@ jobs:
       contents: write
       pull-requests: read
     outputs:
+      branch: ${{ steps.selection.outputs.branch }}
       remote-tag-sha: ${{ steps.release-state.outputs.remote-tag-sha }}
       tag: ${{ steps.release-ref.outputs.tag }}
       targets: ${{ steps.release-ref.outputs.targets }}
       draft-id: ${{ steps.draft.outputs.id }}
     steps:
       - name: Validate release selection
+        id: selection
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_BRANCH: ${{ inputs.branch }}
           TAG: ${{ inputs.tag }}
         run: |
           if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] ||
@@ -83,11 +89,17 @@ jobs:
             echo "Release mode requires a semantic-version tag and exact expected_sha" >&2
             exit 1
           fi
+          RELEASE_BRANCH="release/v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+          if [ -n "$INPUT_BRANCH" ] && [ "$INPUT_BRANCH" != "$RELEASE_BRANCH" ]; then
+            echo "Release branch input $INPUT_BRANCH does not match tag $TAG ($RELEASE_BRANCH)" >&2
+            exit 1
+          fi
           BRANCH_SHA="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$RELEASE_BRANCH" --jq '.object.sha')"
           if [ "$BRANCH_SHA" != "$RELEASE_SHA" ]; then
             echo "Release branch moved away from $RELEASE_SHA" >&2
             exit 1
           fi
+          echo "branch=$RELEASE_BRANCH" >> "$GITHUB_OUTPUT"
 
       - name: Check out workflow scripts
         uses: actions/checkout@v7
@@ -125,6 +137,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ steps.selection.outputs.branch }}
         run: |
           CI_RUN="$(gh api --method GET \
             "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
@@ -156,6 +169,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ steps.selection.outputs.branch }}
           REPO: ${{ github.repository }}
           TAG: ${{ steps.release-ref.outputs.tag }}
         run: |
@@ -424,7 +438,7 @@ jobs:
       - name: Revalidate current release head
         shell: bash
         env:
-          BRANCH: ${{ env.RELEASE_BRANCH }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TENCENT_CLOUD_SECRET_ID: ${{ secrets.TENCENT_CLOUD_SECRET_ID }}
@@ -475,7 +489,7 @@ jobs:
         id: uploaded-draft
         shell: bash
         env:
-          BRANCH: ${{ env.RELEASE_BRANCH }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ steps.draft-release.outputs.id }}
           REPO: ${{ github.repository }}
@@ -490,7 +504,7 @@ jobs:
       - name: Move draft tag with lease after artifact upload
         shell: bash
         env:
-          BRANCH: ${{ env.RELEASE_BRANCH }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
           EXPECTED_TAG_SHA: ${{ needs.prepare.outputs.remote-tag-sha }}
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ github.event.inputs.platform }}
@@ -562,7 +576,7 @@ jobs:
       - name: Add generated changes to release notes
         shell: bash
         env:
-          BRANCH: ${{ env.RELEASE_BRANCH }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ contains(needs.prepare.outputs.tag, '-') }}
           RELEASE_ID: ${{ steps.draft-release.outputs.id }}
@@ -694,7 +708,7 @@ jobs:
       - name: Validate and publish current draft
         shell: bash
         env:
-          BRANCH: ${{ env.RELEASE_BRANCH }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
           BUILD_RUN_ID: ${{ github.run_id }}
           BUILD_SHA: ${{ inputs.expected_sha }}
           GH_TOKEN: ${{ secrets.TOKEN_GITHUB_WRITE }}
@@ -705,7 +719,7 @@ jobs:
           git fetch origin "refs/heads/main:refs/remotes/origin/main"
 
           collect_pending_hotfixes() {
-            local main_sha="$1" fork_point hotfix_prs pending merge_sha pr_json
+            local main_sha="$1" line="$2" fork_point hotfix_prs pending merge_sha pr_json
             fork_point="$(git merge-base "$BUILD_SHA" "$main_sha")"
             hotfix_prs="$(gh pr list --repo "$REPO" --base main --state merged --limit 1000 --json labels,mergeCommit,title,url)"
             pending=""
@@ -725,7 +739,7 @@ jobs:
                  ! git merge-base --is-ancestor "$merge_sha" "$main_sha"; then
                 continue
               fi
-              if ! jq -e --arg label "backported/$TAG" 'any(.labels[]; .name == $label)' <<< "$pr_json" >/dev/null; then
+              if ! jq -e --arg label "backported/$line" 'any(.labels[]; .name == $label)' <<< "$pr_json" >/dev/null; then
                 pending+="${pending:+$'\n'}$(jq -r '.url' <<< "$pr_json")"
               fi
             done < <(jq -c '.[]' <<< "$hotfix_prs")
@@ -733,7 +747,34 @@ jobs:
             printf '%s' "$pending"
           }
 
-          TAG="${BRANCH#release/}"
+          collect_pending_milestone_backports() {
+            local main_sha="$1" tag="$2" line="$3" fork_point milestone_prs pending merge_sha pr_json
+            fork_point="$(git merge-base "$BUILD_SHA" "$main_sha")"
+            milestone_prs="$(gh pr list --repo "$REPO" --base main --state merged --limit 1000 --json labels,mergeCommit,milestone,url)"
+            pending=""
+
+            while IFS= read -r pr_json; do
+              if ! jq -e --arg tag "$tag" '.milestone != null and .milestone.title == $tag' <<< "$pr_json" >/dev/null; then
+                continue
+              fi
+              merge_sha="$(jq -r '.mergeCommit.oid // ""' <<< "$pr_json")"
+              if [ -z "$merge_sha" ] || [ "$merge_sha" = "$fork_point" ]; then
+                continue
+              fi
+              if ! git merge-base --is-ancestor "$fork_point" "$merge_sha" || \
+                 ! git merge-base --is-ancestor "$merge_sha" "$main_sha"; then
+                continue
+              fi
+              if ! jq -e --arg label "backported/$line" 'any(.labels[]; .name == $label)' <<< "$pr_json" >/dev/null; then
+                pending+="${pending:+$'\n'}$(jq -r '.url' <<< "$pr_json")"
+              fi
+            done < <(jq -c '.[]' <<< "$milestone_prs")
+
+            printf '%s' "$pending"
+          }
+
+          TAG="${{ needs.prepare.outputs.tag }}"
+          LINE="${BRANCH#release/}"
           HOTFIX_CUTOFF_SHA="$(git rev-parse origin/main)"
           RELEASE_PAGES="$(gh api --paginate --slurp "repos/$REPO/releases?per_page=100")"
           RELEASE="$(jq -c --arg tag "$TAG" '
@@ -744,7 +785,8 @@ jobs:
           TAG_SHA="$(git ls-remote origin "refs/tags/$TAG" | awk 'NR == 1 { print $1 }')"
           BRANCH_SHA="$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')"
           OPEN_RELEASE_PRS="$(gh pr list --repo "$REPO" --base "$BRANCH" --state open --limit 1000 --json url --jq '.[].url')"
-          PENDING_HOTFIXES="$(collect_pending_hotfixes "$HOTFIX_CUTOFF_SHA")"
+          PENDING_HOTFIXES="$(collect_pending_hotfixes "$HOTFIX_CUTOFF_SHA" "$LINE")"
+          PENDING_BACKPORTS="$(collect_pending_milestone_backports "$HOTFIX_CUTOFF_SHA" "$TAG" "$LINE")"
           EXPECTED_BUILD="Release build all $BRANCH @ $BUILD_SHA"
           BUILD_RUN="$(gh api "repos/$REPO/actions/runs/$BUILD_RUN_ID")"
 
@@ -758,6 +800,7 @@ jobs:
           BUILD_RUN_JSON="$BUILD_RUN" \
           EXPECTED_BUILD_TITLE="$EXPECTED_BUILD" \
           OPEN_RELEASE_PULL_REQUESTS="$OPEN_RELEASE_PRS" \
+          PENDING_BACKPORTS="$PENDING_BACKPORTS" \
           PENDING_HOTFIXES="$PENDING_HOTFIXES" \
           RELEASE_JSON="$RELEASE" \
           TAG="$TAG" \

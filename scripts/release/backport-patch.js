@@ -108,8 +108,19 @@ function resolvePatchBase({ cwd, mergeSha, prCommitCount, prNumber, getAssociate
   return patchBase
 }
 
-function applyBackportPatch({ cwd, mergeSha, patchBase, patchFile }) {
+function listPatchFiles({ cwd, mergeSha, patchBase }) {
+  return execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', patchBase, mergeSha, '--'], {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: MAX_BUFFER
+  })
+    .split('\0')
+    .filter(Boolean)
+}
+
+function applyBackportPatch({ cwd, mergeSha, patchBase, patchFile, allowConflict = false }) {
   validatePatchModes({ cwd, mergeSha, patchBase })
+  const sourceFiles = listPatchFiles({ cwd, mergeSha, patchBase })
   const patch = execFileSync('git', ['diff', '--binary', '--full-index', patchBase, mergeSha, '--'], {
     cwd,
     maxBuffer: MAX_BUFFER
@@ -117,7 +128,7 @@ function applyBackportPatch({ cwd, mergeSha, patchBase, patchFile }) {
   fs.writeFileSync(patchFile, patch)
 
   if (patch.length === 0 || succeeds('git', ['apply', '--reverse', '--check', patchFile], cwd)) {
-    return { hasChanges: false, status: 'already-present' }
+    return { hasChanges: false, status: 'already-present', sourceFiles }
   }
 
   const application = spawnSync('git', ['apply', '--3way', '--index', patchFile], {
@@ -137,13 +148,16 @@ function applyBackportPatch({ cwd, mergeSha, patchBase, patchFile }) {
       .join('\n')
       .slice(-8000)
     execFileSync('git', ['reset', '--hard', 'HEAD'], { cwd, stdio: 'ignore' })
+    if (allowConflict) {
+      return { hasChanges: false, status: 'conflict', diagnostics, sourceFiles }
+    }
     throw new Error(
       `The merged hotfix result conflicts with the active release branch.${diagnostics ? `\n${diagnostics}` : ''}`
     )
   }
 
   if (succeeds('git', ['diff', '--cached', '--quiet'], cwd)) {
-    return { hasChanges: false, status: 'already-present' }
+    return { hasChanges: false, status: 'already-present', sourceFiles }
   }
 
   try {
@@ -153,16 +167,24 @@ function applyBackportPatch({ cwd, mergeSha, patchBase, patchFile }) {
     throw error
   }
 
-  return { hasChanges: true, status: 'applied' }
+  return { hasChanges: true, status: 'applied', sourceFiles }
 }
 
-function prepareBackport({ cwd, mergeSha, prCommitCount, prNumber, patchFile, getAssociatedPullRequests }) {
+function prepareBackport({
+  cwd,
+  mergeSha,
+  prCommitCount,
+  prNumber,
+  patchFile,
+  getAssociatedPullRequests,
+  allowConflict = false
+}) {
   if (!succeeds('git', ['merge-base', '--is-ancestor', mergeSha, 'origin/main'], cwd)) {
     throw new Error(`Merged commit ${mergeSha} is not on origin/main`)
   }
 
   const patchBase = resolvePatchBase({ cwd, mergeSha, prCommitCount, prNumber, getAssociatedPullRequests })
-  return { patchBase, ...applyBackportPatch({ cwd, mergeSha, patchBase, patchFile }) }
+  return { patchBase, ...applyBackportPatch({ cwd, mergeSha, patchBase, patchFile, allowConflict }) }
 }
 
 function appendOutput(outputFile, key, value) {
@@ -170,17 +192,19 @@ function appendOutput(outputFile, key, value) {
 }
 
 function main() {
-  const { GITHUB_OUTPUT, MERGE_SHA, PR_COMMIT_COUNT, PR_NUMBER, REPO, RUNNER_TEMP } = process.env
+  const { ALLOW_CONFLICT, GITHUB_OUTPUT, MERGE_SHA, PR_COMMIT_COUNT, PR_NUMBER, REPO, RUNNER_TEMP } = process.env
   if (!GITHUB_OUTPUT || !MERGE_SHA || !PR_COMMIT_COUNT || !PR_NUMBER || !REPO || !RUNNER_TEMP) {
     throw new Error('Missing required backport workflow environment')
   }
 
+  const allowConflict = ALLOW_CONFLICT === 'true'
   const result = prepareBackport({
     cwd: process.cwd(),
     mergeSha: MERGE_SHA,
     prCommitCount: Number(PR_COMMIT_COUNT),
     prNumber: Number(PR_NUMBER),
     patchFile: `${RUNNER_TEMP}/hotfix.patch`,
+    allowConflict,
     getAssociatedPullRequests(commitSha) {
       const response = run(
         'gh',
@@ -194,7 +218,14 @@ function main() {
   })
 
   appendOutput(GITHUB_OUTPUT, 'has-changes', String(result.hasChanges))
+  appendOutput(GITHUB_OUTPUT, 'status', result.status)
   appendOutput(GITHUB_OUTPUT, 'patch-base', result.patchBase)
+  if (Array.isArray(result.sourceFiles)) {
+    fs.writeFileSync(`${RUNNER_TEMP}/source-files.json`, JSON.stringify(result.sourceFiles))
+  }
+  if (result.diagnostics) {
+    fs.writeFileSync(`${RUNNER_TEMP}/conflict-diagnostics.txt`, result.diagnostics)
+  }
 }
 
 if (require.main === module) {
@@ -211,6 +242,7 @@ if (require.main === module) {
 
 module.exports = {
   applyBackportPatch,
+  listPatchFiles,
   prepareBackport,
   resolvePatchBase,
   validateBackportChanges,
