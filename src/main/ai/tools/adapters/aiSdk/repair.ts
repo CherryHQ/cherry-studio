@@ -7,6 +7,7 @@ import {
   type ToolCallRepairFunction,
   type ToolSet
 } from 'ai'
+import { and, createRetryableModel, finishReason, result } from 'ai-retry/language-model'
 
 import { type AiPlugin, createExecutor } from '@cherrystudio/ai-core'
 import type { StringKeys } from '@cherrystudio/ai-core/provider'
@@ -29,6 +30,7 @@ export interface AiRepairContext<T extends AppProviderId = AppProviderId> {
   /** Per-call headers from the owning chat request. */
   headers?: Record<string, string | undefined>
   signal?: AbortSignal
+  retryInvalidOutput?: boolean
   /** Reuse the request's usage middleware so repair is its own invocation. */
   getUsagePlugins?: () => AiPlugin[]
 }
@@ -112,6 +114,15 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
       `Validation error: ${error.message}`
     ].join('\n')
 
+    const retryInvalidArguments = and(
+      finishReason('stop'),
+      result(async ({ content }, { current }) => {
+        if (current.options.abortSignal?.aborted) return false
+        const text = content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
+        const parsed = await safeParseJSON({ text })
+        return !parsed.success || (await canonicalize(parsed.value)) === undefined
+      })
+    ).retry({ maxAttempts: 2 })
     let repaired: unknown
     try {
       const executor = await createExecutor<AppProviderSettingsMap, T>(
@@ -119,15 +130,18 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
         ctx.providerSettings,
         ctx.getUsagePlugins?.()
       )
-      const generated = await executor.generateText({
-        model: ctx.modelId,
-        headers: ctx.headers,
-        abortSignal: ctx.signal,
-        prompt,
-        // Repair is a side request inside the tool loop; SDK retries would multiply it per bad call.
-        maxRetries: 0,
-        output: Output.object({ schema: jsonSchema(schemaJson) })
-      })
+      const generated = await executor.generateText(
+        {
+          model: ctx.modelId,
+          headers: ctx.headers,
+          abortSignal: ctx.signal,
+          prompt,
+          output: Output.object({ schema: jsonSchema(schemaJson) })
+        },
+        ctx.retryInvalidOutput
+          ? (model) => createRetryableModel({ model, retries: [retryInvalidArguments] })
+          : undefined
+      )
       repaired = generated.output
     } catch (err) {
       logger.warn('AI repair generateText failed', err as Error, {
