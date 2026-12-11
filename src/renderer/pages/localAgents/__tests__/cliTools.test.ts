@@ -75,7 +75,7 @@ describe('OMP provider support', () => {
   it('offers the Unified Gateway plus Anthropic, OpenAI-compatible and Gemini providers', () => {
     expect(GATEWAY_CAPABLE_CLI_TOOLS.has(CodeCli.OMP)).toBe(true)
     expect(LOGIN_CAPABLE_CLI_TOOLS.has(CodeCli.OMP)).toBe(true)
-    const supported = CLI_TOOL_PROVIDER_MAP[CodeCli.OMP]([
+    const supported = filterSupportedProvidersForCliTool(CodeCli.OMP, [
       provider({ id: 'anthropic', endpointConfigs: { 'anthropic-messages': { baseUrl: 'https://api.example' } } }),
       provider({
         id: 'chat',

@@ -7,7 +7,6 @@ import {
 } from '@main/ai/runtime/cli/installedCli'
 import { readInstalledPackageVersion } from '@main/ai/runtime/cli/installedVersion'
 import { resolveLocalRuntimeCliPolicy, resolveLocalRuntimeTerminalAuth } from '@main/ai/runtime/LocalRuntimeDriver'
-import { describeClaudeStartupFailure, probeClaudeExecutable } from '@main/services/cliHost/claudeHealthProbe'
 import { getEnvironmentValue, mergeEnvironment } from '@main/utils/env'
 import {
   LOCAL_CLI_AGENT_PRESETS,
