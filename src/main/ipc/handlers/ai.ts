@@ -464,6 +464,35 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, reason, { reason })
     }
   },
+  'ai.agent.session.multi_fork.start': async (input, { senderId }) =>
+    exposeAiStreamAdmission(async () => {
+      try {
+        const handle = await application.get('AgentSessionRuntimeService').startMultiModelForkRun({
+          ...input,
+          onEvent: (event) => {
+            if (!senderId) return
+            const wc = senderWebContents(senderId)
+            if (!wc || wc.isDestroyed()) return
+            application.get('IpcApiService').send(senderId, 'ai.agent.session.multi_fork.event', event)
+          }
+        })
+        return handle.snapshot()
+      } catch (error) {
+        if (error instanceof AgentSessionForkError || error instanceof AgentSessionForkSourceError) {
+          const reason = isAgentSessionForkFailureReason(error.reason) ? error.reason : 'operation_failed'
+          throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, reason, { reason })
+        }
+        throw error
+      }
+    }),
+  'ai.agent.session.multi_fork.get': async ({ runId }) =>
+    application.get('AgentSessionRuntimeService').getMultiModelForkRun(runId) ?? null,
+  'ai.agent.session.multi_fork.list': async ({ sourceSessionId }) =>
+    application.get('AgentSessionRuntimeService').listMultiModelForkRuns(sourceSessionId),
+  'ai.agent.session.multi_fork.cancel_branch': ({ runId, target }) =>
+    application.get('AgentSessionRuntimeService').cancelMultiModelForkBranch(runId, target),
+  'ai.agent.session.multi_fork.cancel': ({ runId }) =>
+    application.get('AgentSessionRuntimeService').cancelMultiModelForkRun(runId),
   'ai.agent.workspace.register': async ({ path, name }) =>
     agentWorkspaceStorageService.registerWorkspace(path, { name }),
   'ai.agent.workspace.delete': ({ workspaceId }) =>
