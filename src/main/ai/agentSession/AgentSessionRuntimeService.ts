@@ -8,6 +8,8 @@ import { application } from '@application'
 import { hasProductInputId, runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { resolveClaudeConfigDirectory } from '@main/ai/runtime/claudeCode/queryOptions'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as childContexts } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
@@ -478,6 +480,7 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
   'RuntimeActivityService'
 ])
 export class AgentSessionRuntimeService extends BaseService {
+  private readonly rewinding = new Set<string>()
   private readonly forks = new AgentSessionForkOperations()
   private readonly interactiveLocalSessions = new Map<WindowId, string>()
   private readonly failedClosures = new Map<string, Set<AgentRuntimeConnection>>()
@@ -487,7 +490,8 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly autoSettledBeforePresentation = new Set<string>()
 
   assertSessionWritable(sessionId: string): void {
-    if (this.forks.edits.has(sessionId) || this.entries.get(sessionId)?.closing) throw new AgentSessionEditError('busy')
+    if (this.rewinding.has(sessionId) || this.forks.edits.has(sessionId) || this.entries.get(sessionId)?.closing)
+      throw new AgentSessionEditError('busy')
   }
 
   assertSessionEditable(sessionId: string, ownEdit = false): void {
@@ -2097,7 +2101,7 @@ export class AgentSessionRuntimeService extends BaseService {
    * `beginTurn`.
    */
   isSessionBusy(sessionId: string): boolean {
-    if (this.forks.edits.has(sessionId)) return true
+    if (this.rewinding.has(sessionId) || this.forks.edits.has(sessionId)) return true
     const entry = this.entries.get(sessionId)
     if (!entry) return false
     return entry.closing === true || !!entry.slashCommandRequestId || isAgentSessionRuntimeBusy(entry.runtimeState)
@@ -2108,7 +2112,7 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   isSessionBusyForArchive(sessionId: string): boolean {
-    if (this.forks.edits.has(sessionId)) return true
+    if (this.rewinding.has(sessionId) || this.forks.edits.has(sessionId)) return true
     return Iterator.from(this.allEntries()).some((entry) => entry.sessionId === sessionId && this.entryCanWrite(entry))
   }
 
@@ -2130,7 +2134,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
   /** Whether any agent session can still mutate its DB row or external runtime files. */
   hasBusySessions(): boolean {
-    if (this.forks.edits.size || this.failedClosures.size) return true
+    if (this.rewinding.size || this.forks.edits.size || this.failedClosures.size) return true
     if (this.closingSessions.size > 0) return true
     if (this.inFlightSessionWrites.size > 0) return true
     if (this.recovery || this.replyRecoveries.size) return true
@@ -3792,6 +3796,82 @@ export class AgentSessionRuntimeService extends BaseService {
     this.refreshContextUsage(entry)
   }
 
+  async rewindConversation(sessionId: string, messageId: string, generation?: string, fileHead?: string) {
+    this.assertSessionEditable(sessionId)
+    const entry = this.entries.get(sessionId)
+    const connection = entry && this.currentConnection(entry)
+    const target = agentSessionMessageService.inputTarget(sessionId, messageId)
+    if (!target?.threadId || target.locallyHandled)
+      throw new Error('No Claude Code history is associated with this prompt.')
+    const connected = connection?.rewindConfigDir && target.contextId === connection.contextId
+    const provider = target.localProviderId && agentProviderService.getProviderConfiguration(target.localProviderId)
+    const configDir = connected
+      ? connection.rewindConfigDir
+      : target.kind === 'claude-code'
+        ? target.runtimeMeta?.configDir
+        : provider && getLocalAgentProtocol(provider.presetId) === 'claude'
+          ? resolveClaudeConfigDirectory({ ...process.env, ...provider.env })
+          : undefined
+    if (!configDir || (fileHead && (!entry || !connected || entry.connectionGeneration !== generation)))
+      throw new Error('Reconnect the Claude Code session and preview the rewind again.')
+    const inputId = target.nativeInputId ?? messageId
+    if (fileHead && fileHead !== agentSessionMessageService.captureHead(sessionId))
+      throw new Error('Session changed. Preview the rewind again.')
+    this.rewinding.add(sessionId)
+    try {
+      return await this.forks.fork(sessionId, messageId, {
+        configDir,
+        nativeId: target.threadId,
+        contextId: target.contextId,
+        inputId,
+        restoreFiles: fileHead
+          ? async () => {
+              if (
+                !entry ||
+                !connection?.rewindFiles ||
+                this.currentConnection(entry) !== connection ||
+                fileHead !== agentSessionMessageService.captureHead(sessionId)
+              )
+                throw new Error('Session changed. Preview the rewind again.')
+              const result = await connection.rewindFiles!(inputId, false)
+              if (result.skipped)
+                throw new Error(
+                  `File restore skipped ${result.skipped} paths. Some files may already have been restored.`
+                )
+            }
+          : undefined
+      })
+    } finally {
+      this.rewinding.delete(sessionId)
+    }
+  }
+
+  async rewindFiles(sessionId: string, messageId: string, generation: string, expectedHead?: string) {
+    this.assertSessionEditable(sessionId)
+    const entry = this.entries.get(sessionId)
+    const connection = entry && this.currentConnection(entry)
+    const target = agentSessionMessageService.inputTarget(sessionId, messageId)
+    if (
+      !entry ||
+      entry.connectionGeneration !== generation ||
+      !connection?.rewindFiles ||
+      !target ||
+      target.contextId !== connection.contextId ||
+      target.locallyHandled
+    )
+      throw new Error('This input has no file checkpoint in the connected Claude Code session')
+    const head = agentSessionMessageService.captureHead(sessionId)
+    if (expectedHead !== undefined && expectedHead !== head)
+      throw new Error('Session changed. Preview the rewind again.')
+    this.rewinding.add(sessionId)
+    try {
+      const result = await connection.rewindFiles(target.nativeInputId ?? messageId, expectedHead === undefined)
+      return { ...result, head }
+    } finally {
+      this.rewinding.delete(sessionId)
+    }
+  }
+
   async compactSession(sessionId: string, expectedConnection: string, instructions?: string): Promise<boolean> {
     return (await this.runStandaloneCompaction(sessionId, expectedConnection, instructions)).accepted
   }
@@ -3873,6 +3953,7 @@ export class AgentSessionRuntimeService extends BaseService {
         ? {
             generation,
             compact: !!compact,
+            ...(connection.rewindFiles && { rewindFiles: true as const }),
             compactionSummary,
             promptSuggestion,
             ...(compact && connection.compactWithInstructions && { compactWithInstructions: true }),

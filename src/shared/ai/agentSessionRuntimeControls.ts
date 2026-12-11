@@ -32,6 +32,7 @@ export function resolveAgentPromptSuggestionCapability(
 
 export type AgentSessionRuntimeControls = {
   generation: string
+  rewindFiles?: true
   compact: boolean
   compactWithInstructions?: true
   compactionSummary: CompactionSummaryCapability

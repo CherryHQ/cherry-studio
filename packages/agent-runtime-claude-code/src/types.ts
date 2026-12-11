@@ -129,6 +129,7 @@ export interface ClaudeInput {
 }
 export interface ClaudeThreadHandle extends ThreadHandle {
   readonly claude: {
+    rewindFiles(id: string, dryRun: boolean): Promise<OperationResult<Awaited<ReturnType<Query['rewindFiles']>>>>
     state(): { readonly active: boolean }
     relation(): Subagent | undefined
     openChild(

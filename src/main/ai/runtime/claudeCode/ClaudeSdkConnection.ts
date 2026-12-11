@@ -373,6 +373,18 @@ export abstract class ClaudeSdkConnection<
     }
   }
 
+  get rewindConfigDir() {
+    return resolveClaudeConfigDirectory(this.spawnOptions?.env)
+  }
+
+  async rewindFiles(id: string, dryRun: boolean) {
+    if (!this.handle || this.closing) throw new Error('Claude Code session is unavailable')
+    const result = await this.handle.claude.rewindFiles(id, dryRun)
+    if (result.status !== 'confirmed') throw new Error(result.error.message)
+    if (!result.value.canRewind) throw new Error(result.value.error || 'File checkpoint unavailable')
+    return { files: result.value.filesChanged ?? [], skipped: result.value.skippedLinks ?? 0 }
+  }
+
   readonly compactWithInstructions = true as const
 
   get compact() {

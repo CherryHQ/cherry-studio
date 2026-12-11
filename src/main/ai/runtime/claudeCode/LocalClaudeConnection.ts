@@ -234,6 +234,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       ...localClaudeOptions(launch, this.abortController, createSpawnClaudeCodeProcess(this.processDiagnostics)),
       model,
       promptSuggestions,
+      enableFileCheckpointing: !headless,
       settingSources: headless ? [] : ['user', 'project', 'local'],
       ...(headless
         ? { permissionMode: 'dontAsk', tools: ['Read', 'Glob', 'Grep'], strictMcpConfig: true }

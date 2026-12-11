@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, mkdtempSync, renameSync } from 'node:fs'
-import { lstat, mkdir, rm } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 
 import { application } from '@application'
@@ -22,6 +22,7 @@ import { isOutsidePath } from '@main/utils/file'
 import type { AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
 import { Sequencer } from '@shared/utils/async'
 
+import { findClaudeRewindBoundary, forkClaudeSession } from '../../runtime/claudeCode/claudeFork'
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import type { AgentSessionRuntimeDriver } from '../../runtime/types'
 import { isLiveRuntimeKind } from '../threadOwnership'
@@ -41,6 +42,14 @@ function assertArtifactSource(directory: string, source: string): void {
   if (!relative || isOutsidePath(relative)) throw new Error('Unowned SDK fork artifact')
 }
 
+interface ClaudeRewind {
+  configDir: string
+  nativeId: string
+  contextId: string
+  inputId: string
+  restoreFiles?: () => Promise<void>
+}
+
 /** Owns native history publication for forks and in-place edits. */
 export class AgentSessionForkOperations {
   private readonly recoveryQueue = new Sequencer()
@@ -50,15 +59,15 @@ export class AgentSessionForkOperations {
     { sourceSessionId: string; operationId: string; promise: Promise<string>; controller: AbortController }
   >()
 
-  fork(sourceSessionId: string, messageId: string): Promise<string> {
-    const key = JSON.stringify([sourceSessionId, messageId])
+  fork(sourceSessionId: string, messageId: string, rewind?: ClaudeRewind): Promise<string> {
+    const key = JSON.stringify([sourceSessionId, messageId, !!rewind])
     const current = this.pending.get(key)
     if (current) return current.promise
     const controller = new AbortController()
     const operationId = randomUUID()
     // Register before any asynchronous work can escape the host's backup/shutdown drain.
     const promise = Promise.resolve()
-      .then(() => this.run(sourceSessionId, messageId, operationId, controller.signal))
+      .then(() => this.run(sourceSessionId, messageId, operationId, controller.signal, rewind))
       .finally(() => this.pending.delete(key))
     this.pending.set(key, { sourceSessionId, operationId, promise, controller })
     return promise
@@ -269,34 +278,37 @@ export class AgentSessionForkOperations {
     sourceSessionId: string,
     messageId: string,
     operationId: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    rewind?: ClaudeRewind
   ): Promise<string> {
     signal.throwIfAborted()
-    const preliminary = agentSessionForkService.read(sourceSessionId, messageId)
-    const selected = preliminary.messages.find((row) => row.id === messageId)!
+    const preliminary = agentSessionForkService.read(sourceSessionId, messageId, [], !!rewind)
     const agent = agentService.getAgent(preliminary.agent.id)
     if (!agent) throw new AgentSessionForkSourceError('source_missing')
     const driver = runtimeDriverRegistry.getAgentSessionDriver(agent.type)
-    const boundary = resolveForkBoundary(driver, { ...selected, anchor: selected.forkAnchor })
-    if (boundary.reason) throw new AgentSessionForkError(boundary.reason)
-    const { anchor } = boundary
-    const excludedIds = [
-      ...new Set([
-        ...(anchor.excludedMessageIds ?? []),
-        ...preliminary.messages
-          .filter(
-            (row) =>
-              row.id !== messageId &&
-              (row.status === 'pending' ||
-                row.status === 'streaming' ||
-                row.deliveryStatus === 'accepted' ||
-                row.deliveryStatus === 'delivering')
-          )
-          .map((row) => row.id)
-      ])
-    ]
-    const source = agentSessionForkService.read(sourceSessionId, messageId, excludedIds)
-    const groups = groupNativeHistory(source.messages, source.contexts, driver)
+    let excludedIds: string[] = []
+    if (!rewind) {
+      const selected = preliminary.messages.find((row) => row.id === messageId)!
+      const boundary = resolveForkBoundary(driver, { ...selected, anchor: selected.forkAnchor })
+      if (boundary.reason) throw new AgentSessionForkError(boundary.reason)
+      excludedIds = [
+        ...new Set([
+          ...(boundary.anchor.excludedMessageIds ?? []),
+          ...preliminary.messages
+            .filter(
+              (row) =>
+                row.id !== messageId &&
+                (row.status === 'pending' ||
+                  row.status === 'streaming' ||
+                  row.deliveryStatus === 'accepted' ||
+                  row.deliveryStatus === 'delivering')
+            )
+            .map((row) => row.id)
+        ])
+      ]
+    }
+    const source = rewind ? preliminary : agentSessionForkService.read(sourceSessionId, messageId, excludedIds)
+    const groups = rewind ? [] : groupNativeHistory(source.messages, source.contexts, driver)
     const resources: AgentSessionForkResources = {
       version: 1,
       operationId,
@@ -305,9 +317,13 @@ export class AgentSessionForkOperations {
       artifactDirectory: path.join(application.getPath('feature.agents.forks'), operationId),
       published: []
     }
+    let restoredFiles = false
     let targetCwd = source.workspace.path
     try {
       await this.prepareResources(resources)
+      const previous = rewind && (await findClaudeRewindBoundary(rewind.configDir, rewind.nativeId, rewind.inputId))
+      if (rewind && !previous && source.messages.some((row) => row.inputContextId === rewind.contextId))
+        throw new AgentSessionForkError('history_missing')
       if (source.workspace.type === 'system') {
         targetCwd = agentWorkspaceService.buildSystemWorkspacePath(
           application.getPath('feature.agents.system_workspaces'),
@@ -317,13 +333,50 @@ export class AgentSessionForkOperations {
         resources.workspace = targetCwd
         await writeForkResources(resources)
         await mkdir(path.dirname(targetCwd), { recursive: true })
+      }
+      signal.throwIfAborted()
+      const prepared: PreparedContext[] = []
+      const nativeInputIds = new Map<string, string>()
+      if (rewind && previous) {
+        const context = source.contexts.find(
+          (row) => row.id === rewind.contextId && row.nativeThreadId === rewind.nativeId
+        )
+        if (!context) throw new AgentSessionForkError('history_changed')
+        const result = await forkClaudeSession(
+          {
+            sourceSessionId,
+            targetSessionId: resources.targetSessionId,
+            targetCwd,
+            checkpoint: {
+              runtime: 'claude-code',
+              configDir: rewind.configDir,
+              runtimeSessionId: rewind.nativeId,
+              messageUuid: previous
+            },
+            checkpoints: [],
+            artifactDirectory: resources.artifactDirectory,
+            signal
+          },
+          rewind.inputId
+        )
+        for (const line of (await readFile(result.publish[0].source, 'utf8')).trim().split('\n')) {
+          const item = JSON.parse(line)
+          if (item.type === 'user' && item.forkedFrom?.sessionId === rewind.nativeId)
+            nativeInputIds.set(item.forkedFrom.messageUuid, item.uuid)
+        }
+        prepared.push({ group: { context, rows: [] }, result: { ...result, contextId: randomUUID() } })
+      }
+      signal.throwIfAborted()
+      if (rewind?.restoreFiles) {
+        await rewind.restoreFiles()
+        restoredFiles = true
+      }
+      if (source.workspace.type === 'system') {
         await copyForkWorkspace(source.workspace.path, targetCwd, signal, async (identity) => {
           resources.workspaceIdentity = identity
           await writeForkResources(resources)
         })
       }
-      signal.throwIfAborted()
-      const prepared: PreparedContext[] = []
       for (const group of groups) {
         signal.throwIfAborted()
         if (group.context.runtimeKind !== driver?.type) throw new AgentSessionForkError('unsupported_checkpoint')
@@ -358,6 +411,16 @@ export class AgentSessionForkOperations {
       signal.throwIfAborted()
       const cloned = cloneMessages(source.messages, resources.targetSessionId, prepared, messageId)
       const messages = cloned.messages
+      if (rewind && prepared.length) {
+        source.messages.forEach((row, index) => {
+          if (row.inputContextId !== rewind.contextId) return
+          const nativeId = nativeInputIds.get(row.nativeInputId ?? row.id)
+          if (nativeId) {
+            messages[index].nativeInputId = nativeId
+            messages[index].inputContextId = prepared[0].result.contextId!
+          }
+        })
+      }
       const contexts = prepared.map(({ group, result }) => ({
         id: result.contextId,
         runtimeKind: group.context.runtimeKind,
@@ -377,6 +440,7 @@ export class AgentSessionForkOperations {
           targetSessionId: resources.targetSessionId,
           createdAt: resources.createdAt,
           source,
+          beforeInput: !!rewind,
           excludedIds,
           messages,
           contexts,
@@ -394,6 +458,10 @@ export class AgentSessionForkOperations {
           logger.warn('Fork rollback requires recovery', { operationId, error: cleanupError })
         }
       }
+      if (restoredFiles)
+        throw new Error('Files were restored, but the conversation could not be opened: ' + String(error), {
+          cause: error
+        })
       throw error
     }
   }

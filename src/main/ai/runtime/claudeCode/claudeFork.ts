@@ -24,11 +24,35 @@ async function findSession(configDir: string, sessionId: string): Promise<string
   return files[0]
 }
 
-export async function forkClaudeSession(input: RuntimeForkInput): Promise<RuntimeForkResult> {
-  return readNativeForkHistory(() => prepareClaudeFork(input))
+export async function findClaudeRewindBoundary(configDir: string, sessionId: string, inputId: string) {
+  const bytes = await readForkPrefix(await findSession(configDir, sessionId))
+  const entries = new Map<string, SessionStoreEntry>()
+  for (const line of bytes.toString('utf8').split('\n')) {
+    if (!line.trim()) continue
+    const entry = JSON.parse(line) as SessionStoreEntry
+    if (entry.isSidechain || !entry.uuid) continue
+    if (entry.uuid === inputId && entry.type === 'user') {
+      let parent = entry.parentUuid
+      while (typeof parent === 'string') {
+        const ancestor = entries.get(parent)
+        if (!ancestor) throw new AgentSessionForkError('history_missing')
+        if (ancestor.type === 'assistant') return parent
+        if (ancestor.type === 'user') throw new AgentSessionForkError('unsupported_checkpoint')
+        entries.delete(parent)
+        parent = ancestor.parentUuid
+      }
+      return null
+    }
+    entries.set(entry.uuid, entry)
+  }
+  throw new AgentSessionForkError('history_missing')
 }
 
-async function prepareClaudeFork(input: RuntimeForkInput): Promise<RuntimeForkResult> {
+export async function forkClaudeSession(input: RuntimeForkInput, beforeInputId?: string): Promise<RuntimeForkResult> {
+  return readNativeForkHistory(() => prepareClaudeFork(input, beforeInputId))
+}
+
+async function prepareClaudeFork(input: RuntimeForkInput, beforeInputId?: string): Promise<RuntimeForkResult> {
   const checkpoint = parseClaudeForkCheckpoint(input.checkpoint)
   const file = await findSession(checkpoint.configDir, checkpoint.runtimeSessionId)
   const bytes = await readForkPrefix(file)
@@ -40,8 +64,9 @@ async function prepareClaudeFork(input: RuntimeForkInput): Promise<RuntimeForkRe
     start = end + 1
     if (line.trim().length === 0) continue
     const entry = JSON.parse(line) as SessionStoreEntry
+    if (beforeInputId && entry.uuid === beforeInputId && entry.type === 'user' && !entry.isSidechain) break
     entries.push(entry)
-    if (entry.uuid === checkpoint.messageUuid && entry.type === 'assistant' && !entry.isSidechain) break
+    if (!beforeInputId && entry.uuid === checkpoint.messageUuid && entry.type === 'assistant' && !entry.isSidechain) break
   }
   if (end < 0) throw new AgentSessionForkError('history_missing')
   if (!bytes.subarray(0, start).equals(await readForkPrefix(file, start)))
