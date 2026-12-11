@@ -4,6 +4,7 @@ import type * as NodeFs from 'node:fs'
 import type { Display } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as LifecycleModule from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
 import type { DetectedWindow } from '@shared/types/screenshot'
 
@@ -32,7 +33,7 @@ vi.mock('@main/utils/screenCapturePermission', () => capture)
 const enumerator = vi.hoisted(() => ({ listWindowsOffThread: vi.fn() }))
 vi.mock('../windowEnumerator', () => enumerator)
 
-const localModel = vi.hoisted(() => ({ isDefaultModelReady: vi.fn(() => true) }))
+const localModel = vi.hoisted(() => ({ isModelReady: vi.fn(() => true) }))
 vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
 
 const nativeOcr = vi.hoisted(() => ({ recognize: vi.fn(), OcrAccuracy: { Accurate: 1 } }))
@@ -94,7 +95,8 @@ vi.mock('node:fs', async (importOriginal) => {
 
 // ─── Lifecycle base ───────────────────────────────────────────────────────────
 
-vi.mock('@main/core/lifecycle', () => {
+vi.mock('@main/core/lifecycle', async (importOriginal) => {
+  const { Emitter } = await importOriginal<typeof LifecycleModule>()
   class MockBaseService {
     protected registerDisposable<T>(disposable: T): T {
       return disposable
@@ -102,6 +104,7 @@ vi.mock('@main/core/lifecycle', () => {
   }
   return {
     BaseService: MockBaseService,
+    Emitter,
     Injectable: () => (target: unknown) => target,
     ServicePhase: () => (target: unknown) => target,
     DependsOn: () => (target: unknown) => target,
@@ -368,7 +371,7 @@ describe('ScreenshotOverlayService', () => {
     enumerator.listWindowsOffThread.mockResolvedValue([])
     capture.listMonitors.mockReturnValue([])
     capture.captureAllMonitors.mockReturnValue(new Map())
-    localModel.isDefaultModelReady.mockReturnValue(true)
+    localModel.isModelReady.mockReturnValue(true)
     nativeOcr.recognize.mockReset().mockResolvedValue({ text: '', confidence: 1, lines: [] })
     container.ocrInferenceService.recognize.mockResolvedValue({ text: '', lines: [] })
     startService()
@@ -1629,7 +1632,7 @@ describe('ScreenshotOverlayService', () => {
         platform.isMac = os === 'macOS'
         platform.isWin = os === 'Windows'
         platform.isLinux = false
-        localModel.isDefaultModelReady.mockReturnValue(false)
+        localModel.isModelReady.mockReturnValue(false)
         nativeOcr.recognize.mockResolvedValue({
           text: 'native',
           confidence: 1,
@@ -1717,7 +1720,7 @@ describe('ScreenshotOverlayService', () => {
       // later, and reporting "no text" there sends them looking for the wrong problem.
       singleDisplaySetup()
       await service.startCapture()
-      localModel.isDefaultModelReady.mockReturnValue(false)
+      localModel.isModelReady.mockReturnValue(false)
 
       const result = await service.recognizeText('overlay-0-0', initDataOf('overlay-0-0').mediaId, ocrRegion(1))
 
