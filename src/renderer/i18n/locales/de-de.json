@@ -980,6 +980,8 @@
   "chat.input.slash_commands.subcommands.goal_rounds": "Gesamtzahl der Runden begrenzen (rounds 10)",
   "chat.input.slash_commands.subcommands.plan_off": "Planungsmodus beenden",
   "chat.input.slash_commands.title": "Schrägstrich-Befehle",
+  "chat.input.subscription_notice.message": "Du hast Cherry AI abonniert. Wechsle zu einem Abo-Modell, um weiterzumachen.",
+  "chat.input.subscription_notice.switch": "Abo-Modell verwenden",
   "chat.input.toolbar.customize": "Symbolleiste anpassen",
   "chat.input.toolbar.drag.cancelled": "Die Neuanordnung für {{name}} wurde abgebrochen.",
   "chat.input.toolbar.drag.dropped": "{{name}} wurde fallen gelassen.",

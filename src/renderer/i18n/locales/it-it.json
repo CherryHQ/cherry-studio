@@ -980,6 +980,8 @@
   "chat.input.slash_commands.subcommands.goal_rounds": "Imposta il numero totale massimo di cicli (rounds 10)",
   "chat.input.slash_commands.subcommands.plan_off": "Esci dalla modalità Piano",
   "chat.input.slash_commands.title": "Comandi con barra",
+  "chat.input.subscription_notice.message": "Hai un abbonamento a Cherry AI. Passa a un modello dell'abbonamento per continuare.",
+  "chat.input.subscription_notice.switch": "Usa un modello dell'abbonamento",
   "chat.input.toolbar.customize": "Personalizza barra degli strumenti",
   "chat.input.toolbar.drag.cancelled": "Riordinamento annullato per {{name}}.",
   "chat.input.toolbar.drag.dropped": "{{name}} rilasciato.",

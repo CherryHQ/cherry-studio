@@ -980,6 +980,8 @@
   "chat.input.slash_commands.subcommands.goal_rounds": "设置总轮数上限（如 rounds 10）",
   "chat.input.slash_commands.subcommands.plan_off": "退出计划模式",
   "chat.input.slash_commands.title": "斜杠命令",
+  "chat.input.subscription_notice.message": "你已订阅 CherryAI，可改用订阅模型继续",
+  "chat.input.subscription_notice.switch": "改用订阅模型",
   "chat.input.toolbar.customize": "自定义工具栏",
   "chat.input.toolbar.drag.cancelled": "已取消对 {{name}} 的重新排序。",
   "chat.input.toolbar.drag.dropped": "已放下 {{name}}。",

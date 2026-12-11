@@ -980,6 +980,8 @@
   "chat.input.slash_commands.subcommands.goal_rounds": "Nastavit celkový limit kol (rounds 10)",
   "chat.input.slash_commands.subcommands.plan_off": "Ukončit režim plánování",
   "chat.input.slash_commands.title": "Lomítková příkazy",
+  "chat.input.subscription_notice.message": "Máte předplatné Cherry AI. Pokračujte s modelem z předplatného.",
+  "chat.input.subscription_notice.switch": "Použít model z předplatného",
   "chat.input.toolbar.customize": "Přizpůsobit panel nástrojů",
   "chat.input.toolbar.drag.cancelled": "Změna pořadí pro {{name}} byla zrušena.",
   "chat.input.toolbar.drag.dropped": "{{name}} byl(a) umístěn(a).",

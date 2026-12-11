@@ -980,6 +980,8 @@
   "chat.input.slash_commands.subcommands.goal_rounds": "Set the total round limit (rounds 10)",
   "chat.input.slash_commands.subcommands.plan_off": "Exit Plan mode",
   "chat.input.slash_commands.title": "Slash Commands",
+  "chat.input.subscription_notice.message": "You're subscribed to Cherry AI. Switch to a subscription model to keep going.",
+  "chat.input.subscription_notice.switch": "Use a subscription model",
   "chat.input.toolbar.customize": "Customize toolbar",
   "chat.input.toolbar.drag.cancelled": "Reordering cancelled for {{name}}.",
   "chat.input.toolbar.drag.dropped": "{{name}} dropped.",

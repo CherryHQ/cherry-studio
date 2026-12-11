@@ -980,6 +980,8 @@
   "chat.input.slash_commands.subcommands.goal_rounds": "총 라운드 수 제한 설정(rounds 10)",
   "chat.input.slash_commands.subcommands.plan_off": "계획 모드 종료",
   "chat.input.slash_commands.title": "슬래시 명령",
+  "chat.input.subscription_notice.message": "Cherry AI를 구독 중입니다. 구독 모델로 전환해 계속하세요.",
+  "chat.input.subscription_notice.switch": "구독 모델 사용",
   "chat.input.toolbar.customize": "도구 모음 사용자 지정",
   "chat.input.toolbar.drag.cancelled": "{{name}} 순서 변경이 취소되었습니다.",
   "chat.input.toolbar.drag.dropped": "{{name}}을(를) 놓았습니다.",

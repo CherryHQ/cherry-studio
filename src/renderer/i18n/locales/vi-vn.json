@@ -980,6 +980,8 @@
   "chat.input.slash_commands.subcommands.goal_rounds": "Đặt giới hạn tổng số vòng (rounds 10)",
   "chat.input.slash_commands.subcommands.plan_off": "Thoát chế độ lập kế hoạch",
   "chat.input.slash_commands.title": "Lệnh gạch chéo",
+  "chat.input.subscription_notice.message": "Bạn đã đăng ký Cherry AI. Hãy chuyển sang mô hình trong gói đăng ký để tiếp tục.",
+  "chat.input.subscription_notice.switch": "Dùng mô hình trong gói đăng ký",
   "chat.input.toolbar.customize": "Tùy chỉnh thanh công cụ",
   "chat.input.toolbar.drag.cancelled": "Đã hủy sắp xếp lại cho {{name}}.",
   "chat.input.toolbar.drag.dropped": "{{name}} đã rơi.",

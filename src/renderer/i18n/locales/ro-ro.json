@@ -980,6 +980,8 @@
   "chat.input.slash_commands.subcommands.goal_rounds": "Setează limita totală de runde (rounds 10)",
   "chat.input.slash_commands.subcommands.plan_off": "Ieși din modul de planificare",
   "chat.input.slash_commands.title": "Comenzi slash",
+  "chat.input.subscription_notice.message": "Ai abonament Cherry AI. Treci la un model din abonament pentru a continua.",
+  "chat.input.subscription_notice.switch": "Folosește un model din abonament",
   "chat.input.toolbar.customize": "Personalizați bara de instrumente",
   "chat.input.toolbar.drag.cancelled": "Reordonarea a fost anulată pentru {{name}}.",
   "chat.input.toolbar.drag.dropped": "{{name}} a căzut.",

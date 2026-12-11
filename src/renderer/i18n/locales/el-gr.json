@@ -980,6 +980,8 @@
   "chat.input.slash_commands.subcommands.goal_rounds": "Ορισμός μέγιστου συνολικού αριθμού γύρων (rounds 10)",
   "chat.input.slash_commands.subcommands.plan_off": "Έξοδος από τη λειτουργία σχεδιασμού",
   "chat.input.slash_commands.title": "Εντολές Κάθετης Γραμμής",
+  "chat.input.subscription_notice.message": "Έχετε συνδρομή στο Cherry AI. Αλλάξτε σε μοντέλο της συνδρομής για να συνεχίσετε.",
+  "chat.input.subscription_notice.switch": "Χρήση μοντέλου συνδρομής",
   "chat.input.toolbar.customize": "Προσαρμογή γραμμής εργαλείων",
   "chat.input.toolbar.drag.cancelled": "Η αναδιάταξη ακυρώθηκε για {{name}}.",
   "chat.input.toolbar.drag.dropped": "{{name}} αποσύνδεθηκε.",
