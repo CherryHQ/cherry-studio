@@ -144,7 +144,7 @@ const consumers = {
   'file-preview': ['file-preview', 'renderer'],
   'provider-registry': ['provider-registry', 'shared', 'scripts', 'main', 'preload', 'renderer'],
   'web-search': ['web-search', 'shared', 'main', 'preload', 'renderer'],
-  'model-runtime': ['model-runtime', 'main', 'preload'],
+  'model-runtime': ['model-runtime', 'aiCore', 'main', 'preload'],
   'extension-table-plus': ['renderer'],
   'remote-protocol': ['remote-protocol', 'remote-transport', 'shared', 'scripts', 'main', 'preload', 'renderer'],
   'remote-transport': ['remote-transport', 'main', 'preload', 'renderer'],

@@ -3,7 +3,9 @@ import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { LanguageModelMiddleware } from 'ai'
 import { estimateTokenCount } from 'tokenx'
 
-export type AnthropicCacheTtl = '5m' | '1h'
+import type { AnthropicCacheTtl } from '../types/provider'
+
+export type { AnthropicCacheTtl }
 
 export interface AnthropicCacheOptions {
   readonly enabled: boolean

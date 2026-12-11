@@ -138,6 +138,51 @@
         "default": "./dist/providers.cjs"
       },
       "default": "./dist/providers.mjs"
+    },
+    "./types": {
+      "react-native": {
+        "types": "./dist/types.d.mts",
+        "default": "./dist/types.mjs"
+      },
+      "import": {
+        "types": "./dist/types.d.mts",
+        "default": "./dist/types.mjs"
+      },
+      "require": {
+        "types": "./dist/types.d.cts",
+        "default": "./dist/types.cjs"
+      },
+      "default": "./dist/types.mjs"
+    },
+    "./retry": {
+      "react-native": {
+        "types": "./dist/retry.d.mts",
+        "default": "./dist/retry.mjs"
+      },
+      "import": {
+        "types": "./dist/retry.d.mts",
+        "default": "./dist/retry.mjs"
+      },
+      "require": {
+        "types": "./dist/retry.d.cts",
+        "default": "./dist/retry.cjs"
+      },
+      "default": "./dist/retry.mjs"
+    },
+    "./runtime": {
+      "react-native": {
+        "types": "./dist/runtime.d.mts",
+        "default": "./dist/runtime.mjs"
+      },
+      "import": {
+        "types": "./dist/runtime.d.mts",
+        "default": "./dist/runtime.mjs"
+      },
+      "require": {
+        "types": "./dist/runtime.d.cts",
+        "default": "./dist/runtime.cjs"
+      },
+      "default": "./dist/runtime.mjs"
     }
   },
   "publishConfig": {
@@ -155,14 +200,19 @@
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.125",
+    "@ai-sdk/azure": "^3.0.116",
+    "@ai-sdk/deepseek": "2.0.79",
     "@ai-sdk/gateway": "^3.0.104",
     "@ai-sdk/google": "3.0.146",
     "@ai-sdk/openai": "^3.0.137",
     "@ai-sdk/openai-compatible": "^2.0.72",
     "@ai-sdk/provider": "^3.0.15",
     "@ai-sdk/provider-utils": "^4.0.48",
+    "@ai-sdk/xai": "^3.0.126",
     "@cherrystudio/ai-sdk-provider": "workspace:*",
     "@cherrystudio/provider-registry": "workspace:*",
+    "@openrouter/ai-sdk-provider": "^2.10.0",
+    "ai-retry": "^1.11.0",
     "ollama-ai-provider-v2": "3.3.1",
     "tokenx": "^1.1.0",
     "zod": "4.6.6"

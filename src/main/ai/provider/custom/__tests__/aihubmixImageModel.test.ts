@@ -419,4 +419,26 @@ describe('AihubmixImageModel', () => {
       })
     }
   })
+
+  describe('Desktop extensionRegistry override', () => {
+    it('preserves localized fallback error and Desktop logger for empty-body V_3 failures', async () => {
+      const { extensionRegistry } = await import('@cherrystudio/model-runtime/runtime')
+      await import('../../factory')
+      const { loggerService } = await import('@logger')
+      const errorSpy = vi.spyOn(loggerService, 'error').mockImplementation(() => {})
+
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 500 })))
+
+      const provider = await extensionRegistry.createProvider('aihubmix', {
+        apiKey: 'sk-test-desktop',
+        baseURL
+      })
+
+      await expect(provider.imageModel('V_3').doGenerate(callOptions())).rejects.toMatchObject({
+        code: 'REMOTE_ERROR',
+        message: 'paintings.generate_failed'
+      })
+      expect(errorSpy).toHaveBeenCalled()
+    })
+  })
 })
