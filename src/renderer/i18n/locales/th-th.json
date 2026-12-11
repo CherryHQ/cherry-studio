@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "สร้างผู้ช่วย",
   "agent.toolPermission.agent_config.title.self_update": "เปลี่ยนการตั้งค่าของฉัน",
   "agent.toolPermission.agent_config.title.update": "เปลี่ยนการตั้งค่าเอเจนต์",
+  "agent.toolPermission.agent_config.unknown_skills": "ทักษะที่ไม่พร้อมใช้งาน ({{ids}}) ให้นำเข้าทักษะเหล่านี้ไปยังคลังทักษะ หรือขอให้เอเจนต์แก้ไขคำขอ หลังนำเข้า ให้ขอให้เอเจนต์ส่งคำขอใหม่",
   "agent.toolPermission.background": "งานเบื้องหลัง",
   "agent.toolPermission.button.allow": "อนุญาต",
   "agent.toolPermission.button.allowOnce": "อนุญาตการเรียกครั้งนี้",

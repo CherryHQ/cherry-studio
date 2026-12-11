@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "Créer un assistant",
   "agent.toolPermission.agent_config.title.self_update": "Modifier mes réglages",
   "agent.toolPermission.agent_config.title.update": "Modifier les réglages de l’agent",
+  "agent.toolPermission.agent_config.unknown_skills": "Compétences indisponibles ({{ids}}). Importez-les dans la bibliothèque de compétences ou demandez à l’agent de modifier sa demande. Après l’importation, demandez à l’agent de soumettre une nouvelle demande.",
   "agent.toolPermission.background": "Tâche en arrière-plan",
   "agent.toolPermission.button.allow": "Autoriser",
   "agent.toolPermission.button.allowOnce": "Autoriser cette exécution",

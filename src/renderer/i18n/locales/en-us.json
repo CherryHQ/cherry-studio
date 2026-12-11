@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "Create Assistant",
   "agent.toolPermission.agent_config.title.self_update": "Change my settings",
   "agent.toolPermission.agent_config.title.update": "Change Agent settings",
+  "agent.toolPermission.agent_config.unknown_skills": "Unavailable skills ({{ids}}). Import them into the skill library or ask the agent to revise the request. After importing, ask the agent to submit a new request.",
   "agent.toolPermission.background": "Background task",
   "agent.toolPermission.button.allow": "Allow",
   "agent.toolPermission.button.allowOnce": "Allow this invocation",

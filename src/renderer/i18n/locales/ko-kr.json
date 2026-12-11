@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "어시스턴트 만들기",
   "agent.toolPermission.agent_config.title.self_update": "내 설정 변경",
   "agent.toolPermission.agent_config.title.update": "에이전트 설정 변경",
+  "agent.toolPermission.agent_config.unknown_skills": "사용할 수 없는 스킬이 있습니다({{ids}}). 스킬 라이브러리로 가져오거나 에이전트에게 요청을 수정해 달라고 하세요.가져온 후에는 에이전트에게 새 요청을 제출해 달라고 하세요.",
   "agent.toolPermission.background": "백그라운드 작업",
   "agent.toolPermission.button.allow": "허용",
   "agent.toolPermission.button.allowOnce": "이번 호출 허용",

@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "Crear asistente",
   "agent.toolPermission.agent_config.title.self_update": "Cambiar mi configuración",
   "agent.toolPermission.agent_config.title.update": "Cambiar la configuración del agente",
+  "agent.toolPermission.agent_config.unknown_skills": "Habilidades no disponibles ({{ids}}). Impórtalas a la biblioteca de habilidades o pide al agente que modifique la solicitud. Después de importarlas, pide al agente que envíe una nueva solicitud.",
   "agent.toolPermission.background": "Tarea en segundo plano",
   "agent.toolPermission.button.allow": "Permitir",
   "agent.toolPermission.button.allowOnce": "Permitir esta ejecución",

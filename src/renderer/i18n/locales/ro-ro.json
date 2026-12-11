@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "Creează asistent",
   "agent.toolPermission.agent_config.title.self_update": "Schimbă setările mele",
   "agent.toolPermission.agent_config.title.update": "Schimbă setările agentului",
+  "agent.toolPermission.agent_config.unknown_skills": "Competențe indisponibile ({{ids}}). Importați-le în biblioteca de competențe sau cereți agentului să modifice solicitarea. După import, cereți agentului să trimită o nouă solicitare.",
   "agent.toolPermission.background": "Sarcină în fundal",
   "agent.toolPermission.button.allow": "Permite",
   "agent.toolPermission.button.allowOnce": "Permite această execuție",

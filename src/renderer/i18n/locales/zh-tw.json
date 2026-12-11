@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "建立助理",
   "agent.toolPermission.agent_config.title.self_update": "修改自己的設定",
   "agent.toolPermission.agent_config.title.update": "修改智能體設定",
+  "agent.toolPermission.agent_config.unknown_skills": "下列技能無法使用（{{ids}}）。請將它們匯入技能庫，或請代理修改要求。匯入後，請讓代理重新提交要求。",
   "agent.toolPermission.background": "背景任務",
   "agent.toolPermission.button.allow": "允許",
   "agent.toolPermission.button.allowOnce": "僅允許本次",

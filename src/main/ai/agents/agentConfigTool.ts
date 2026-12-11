@@ -76,13 +76,24 @@ type SettingsInput = z.infer<typeof SelfUpdateToolInputSchema> & { name?: string
 
 type CatalogItem = { id: string; name: string }
 
+class UnknownSkillIdsError extends Error {
+  constructor(
+    message: string,
+    readonly ids: string[]
+  ) {
+    super(message)
+  }
+}
+
 function assertKnownIds(kind: string, ids: readonly string[], catalog: readonly CatalogItem[]): void {
   const known = new Set(catalog.map((item) => item.id))
   const unknown = ids.filter((id) => !known.has(id))
   if (unknown.length === 0) return
   const available =
     catalog.map((item) => (item.name === item.id ? item.id : `${item.id} (${item.name})`)).join(', ') || 'none'
-  throw new Error(`Unknown ${kind} ID: ${unknown.join(', ')}. Installed ${kind}s: ${available}.`)
+  const message = `Unknown ${kind} ID: ${unknown.join(', ')}. Installed ${kind}s: ${available}.`
+  if (kind === 'skill') throw new UnknownSkillIdsError(message, unknown)
+  throw new Error(message)
 }
 
 function requireCapability(supported: boolean, field: string, agentType: AgentType): void {
@@ -822,6 +833,7 @@ export function previewAgentConfigChange(approvalId: string): AgentConfigChangeP
     return prepared.preview
   } catch (error) {
     logger.warn('Agent config preview failed', { approvalId, error })
+    if (error instanceof UnknownSkillIdsError) return { ok: false, unknownSkillIds: error.ids }
     return { ok: false }
   }
 }

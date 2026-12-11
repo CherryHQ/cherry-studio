@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "Asistan oluştur",
   "agent.toolPermission.agent_config.title.self_update": "Kendi ayarlarımı değiştir",
   "agent.toolPermission.agent_config.title.update": "Ajan ayarlarını değiştir",
+  "agent.toolPermission.agent_config.unknown_skills": "Kullanılamayan beceriler ({{ids}}). Bunları beceri kitaplığına aktarın veya ajandan isteği değiştirmesini isteyin. İçe aktardıktan sonra ajandan yeni bir istek göndermesini isteyin.",
   "agent.toolPermission.background": "Arka plan görevi",
   "agent.toolPermission.button.allow": "İzin ver",
   "agent.toolPermission.button.allowOnce": "Bu çalıştırmaya izin ver",

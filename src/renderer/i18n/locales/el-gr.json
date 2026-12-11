@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "Δημιουργία βοηθού",
   "agent.toolPermission.agent_config.title.self_update": "Αλλαγή των ρυθμίσεών μου",
   "agent.toolPermission.agent_config.title.update": "Αλλαγή ρυθμίσεων πράκτορα",
+  "agent.toolPermission.agent_config.unknown_skills": "Μη διαθέσιμες δεξιότητες ({{ids}}). Εισαγάγετέ τες στη βιβλιοθήκη δεξιοτήτων ή ζητήστε από τον πράκτορα να τροποποιήσει το αίτημα. Μετά την εισαγωγή, ζητήστε από τον πράκτορα να υποβάλει νέο αίτημα.",
   "agent.toolPermission.background": "Εργασία παρασκηνίου",
   "agent.toolPermission.button.allow": "Επιτρέπεται",
   "agent.toolPermission.button.allowOnce": "Να επιτραπεί αυτή η εκτέλεση",

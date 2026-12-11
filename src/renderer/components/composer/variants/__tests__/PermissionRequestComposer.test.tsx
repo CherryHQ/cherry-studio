@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
 import { describe, expect, it, vi } from 'vitest'
 
+import enUS from '@renderer/i18n/locales/en-us.json'
 import { toast } from '@renderer/services/toast'
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -25,6 +26,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
           'agent.toolPermission.risk.irreversible': 'Cannot be undone automatically.',
           'agent.toolPermission.risk.network': 'Sends data over the network or fetches remote content.',
           'agent.toolPermission.confirmation': 'Allow tool call?',
+          'agent.toolPermission.agent_config.unknown_skills': enUS['agent.toolPermission.agent_config.unknown_skills'],
           'agent.toolPermission.inputPreview': 'Tool input preview',
           'agent.toolPermission.button.allow': 'Allow',
           'local_agents.allow_always': '始终允许',
@@ -795,6 +797,28 @@ describe('PermissionRequestComposer', () => {
       expect(screen.getByText('agent.toolPermission.agent_config.loading')).toBeInTheDocument()
       expect(screen.getByText('wire::other')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: /Allow/ })).toBeDisabled()
+    })
+
+    it('explains which skill prevents approval and leaves Deny available', async () => {
+      vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({
+        ok: true,
+        data: { ok: false, unknownSkillIds: ['missing-skill'] }
+      })
+      render(
+        <PermissionRequestComposer
+          request={agentConfigRequest('approval-missing-skill', 'assistant', 'update_agent', {
+            skillIds: ['installed-skill', 'missing-skill']
+          })}
+          requiresAgentConfigPreview
+          onRespond={vi.fn()}
+        />
+      )
+
+      expect(
+        await screen.findByText(/Unavailable skills \(missing-skill\).*Import them into the skill library/)
+      ).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled()
     })
 
     it('falls back to the raw arguments when main cannot preview the change', async () => {

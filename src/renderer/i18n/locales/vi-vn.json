@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "Tạo trợ lý",
   "agent.toolPermission.agent_config.title.self_update": "Thay đổi cài đặt của tôi",
   "agent.toolPermission.agent_config.title.update": "Thay đổi cài đặt Agent",
+  "agent.toolPermission.agent_config.unknown_skills": "Các kỹ năng không khả dụng ({{ids}}). Hãy nhập chúng vào thư viện kỹ năng hoặc yêu cầu tác nhân sửa lại yêu cầu. Sau khi nhập, hãy yêu cầu tác nhân gửi yêu cầu mới.",
   "agent.toolPermission.background": "Tác vụ nền",
   "agent.toolPermission.button.allow": "Cho phép",
   "agent.toolPermission.button.allowOnce": "Cho phép lần gọi này",
