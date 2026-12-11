@@ -22,6 +22,9 @@ export const WEB_SEARCH_PROVIDER_CATALOG: Readonly<Record<RemoteProviderId, WebS
       capability('searchKeywords', 'required', 'https://open.bigmodel.cn/api/paas/v4/web_search')
     ]),
     tavily: provider('tavily', 'Tavily', [capability('searchKeywords', 'required', 'https://api.tavily.com')]),
+    srezai: provider('srezai', 'срезAI', [
+      capability('searchKeywords', 'required', 'https://srezai.ru')
+    ]),
     searxng: provider('searxng', 'Searxng', [capability('searchKeywords', 'unused')]),
     exa: provider('exa', 'Exa', [
       capability('searchKeywords', 'required', 'https://api.exa.ai'),
