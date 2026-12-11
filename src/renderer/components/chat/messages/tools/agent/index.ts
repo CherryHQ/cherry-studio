@@ -16,7 +16,14 @@ export {
   parseSessionSendResult,
   type SessionToolTarget
 } from './sessionToolResult'
-export { getSessionDeliveryStatus, shouldPollSessionDelivery } from './sessionDeliveryStatus'
+export {
+  getDeliveryFailureMessageKey,
+  getSessionDeliveryFailureReason,
+  getSessionDeliveryStatus,
+  isAgentDeliveryMissing,
+  shouldPollDelegationRead,
+  shouldPollSessionDelivery
+} from './sessionDeliveryStatus'
 export {
   getTaskActiveText,
   getTaskId,

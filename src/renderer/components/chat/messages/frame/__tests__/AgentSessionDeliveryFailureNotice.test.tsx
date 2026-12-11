@@ -163,6 +163,32 @@ describe('AgentSessionDeliveryFailureNotice', () => {
     expect(ipcApi.request).not.toHaveBeenCalled()
   })
 
+  it('headlines a post-admission failure as a run failure instead of a turn that never ran', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'a', sessionId: 'session-a' },
+          receiver: { agentId: 'b', sessionId: 'session-b' },
+          replyPolicy: 'none',
+          sourceMessageId: null,
+          outcome: 'failed',
+          error: { code: 'TARGET_EXECUTION_FAILED', message: 'boom' },
+          admittedBeforeFailure: true,
+          statusAt: new Date().toISOString(),
+          status: 'failed',
+          inReplyTo: null,
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('agent.session_delivery.error.generic')).toBeInTheDocument()
+    expect(screen.queryByText('agent.session_delivery.failed.message')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+  })
+
   it('hides retry once the failed attempt already produced a follow-up request', () => {
     render(
       <AgentSessionDeliveryFailureNotice

@@ -51,7 +51,15 @@ export const aiErrorCodes = {
    * `JOB_SCHEDULE_TRIGGER_INVALID` by the `ai.agent.task.create/update`
    * handlers so the renderer keeps a branchable code instead of `INTERNAL`.
    */
-  AI_AGENT_TASK_TRIGGER_INVALID: 'AI_AGENT_TASK_TRIGGER_INVALID'
+  AI_AGENT_TASK_TRIGGER_INVALID: 'AI_AGENT_TASK_TRIGGER_INVALID',
+  /**
+   * An `ai.agent.delivery.read` / `ai.agent.delegation.read` referenced a
+   * delivery whose row is gone (or never belonged to the origin session). The
+   * sender cards branch on it to stop polling and error-retries and fall back
+   * to the frozen accept-time presentation instead of retrying a row that can
+   * never come back.
+   */
+  AI_AGENT_DELIVERY_NOT_FOUND: 'AI_AGENT_DELIVERY_NOT_FOUND'
 } as const
 
 export function agentSessionForkFailureReason(e: unknown) {
@@ -94,4 +102,8 @@ export function isAgentSessionArchiveBusyError(e: unknown): e is IpcError {
 
 export function isAgentSessionPinnedError(e: unknown): e is IpcError {
   return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_SESSION_PINNED
+}
+
+export function isAgentDeliveryNotFoundError(e: unknown): e is IpcError {
+  return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_DELIVERY_NOT_FOUND
 }

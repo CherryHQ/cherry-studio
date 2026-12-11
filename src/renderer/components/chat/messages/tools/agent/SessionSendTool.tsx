@@ -10,7 +10,12 @@ import type { ToolInput, ToolOutput } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { extractToolErrorText } from '../toolError'
-import { getSessionDeliveryStatus, shouldPollSessionDelivery } from './sessionDeliveryStatus'
+import {
+  getSessionDeliveryFailureReason,
+  getSessionDeliveryStatus,
+  isAgentDeliveryMissing,
+  shouldPollSessionDelivery
+} from './sessionDeliveryStatus'
 import { parseSessionSendResult } from './sessionToolResult'
 
 interface SessionSendInput {
@@ -49,14 +54,27 @@ export function SessionSendTool({
   const requestId = result?.requestId
   const { data: live } = useSWR(
     originSessionId && requestId ? ['agent-delivery', originSessionId, requestId] : null,
-    () => ipcApi.request('ai.agent.delivery.read', { originSessionId: originSessionId!, requestId: requestId! }),
+    () =>
+      ipcApi
+        .request('ai.agent.delivery.read', { originSessionId: originSessionId!, requestId: requestId! })
+        // A deleted row can never come back: report it as an explicit miss so
+        // the card stops polling and keeps the frozen accept-time presentation.
+        // Other read errors keep SWR's default retry behavior for transient failures.
+        .catch((error: unknown) => {
+          if (isAgentDeliveryMissing(error)) return null
+          throw error
+        }),
     // Keep polling failed deliveries: a retry from the target window flips them back to
     // accepted, and a stopped cache would leave this card stale until remount or focus.
     // Permanent failures the service refuses to retry stop polling instead.
-    { refreshInterval: (snapshot) => (shouldPollSessionDelivery(snapshot?.delivery) ? 1000 : 0) }
+    {
+      refreshInterval: (snapshot) => (snapshot === null ? 0 : shouldPollSessionDelivery(snapshot?.delivery) ? 1000 : 0)
+    }
   )
   const liveDelivery = live?.delivery
-  const liveStatus = liveDelivery?.status ?? result?.status
+  // A failed outcome outranks the row status: a consumed row reporting the
+  // target's failure is still a failure, not a completed send.
+  const liveStatus = liveDelivery?.outcome === 'failed' ? 'failed' : (liveDelivery?.status ?? result?.status)
   const isLiveFailed = liveDelivery?.status === 'failed' || liveDelivery?.outcome === 'failed'
   const targetSessionName = result
     ? result.delivery?.receiverSnapshot?.sessionName?.trim() || t('message.tools.sessionCreate.untitled')
@@ -65,7 +83,9 @@ export function SessionSendTool({
   const targetLabel = [targetAgentName, targetSessionName].filter(Boolean).join(' / ')
   const message = sessionInput.message?.trim()
   const toolErrorText = hasError ? extractToolErrorText(output) : undefined
-  const liveErrorText = isLiveFailed ? liveDelivery?.error?.message : undefined
+  // Fall back to the mapped failure copy when the row carries no error text so
+  // a failed delivery never renders its badge with an empty explanation.
+  const liveErrorText = isLiveFailed ? getSessionDeliveryFailureReason(liveDelivery, t) : undefined
   const errorText = toolErrorText ?? liveErrorText
   const deliveryStatus = liveStatus ? getSessionDeliveryStatus(liveStatus, t) : undefined
   const actionLabel = isStreaming

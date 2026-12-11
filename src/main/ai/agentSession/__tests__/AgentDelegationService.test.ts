@@ -10,6 +10,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { KeyedMutex } from '@shared/utils/async'
 
 import { AgentDelegationService } from '../AgentDelegationService'
@@ -282,5 +283,16 @@ describe('delegation ownership and terminal results', () => {
     expect(service.read(owner, task.message.id).approvals).toMatchObject([{ approvalId: 'approval' }])
     expect(service.respond(owner, task.message.id, 'approval', { approved: false })).toBe(true)
     expect(resolved).toBe(false)
+  })
+
+  it('reports a deleted delegation row as not found instead of a generic error', () => {
+    let error: unknown
+    try {
+      service.read(owner, 'deleted-request')
+    } catch (cause) {
+      error = cause
+    }
+    expect(isDataApiError(error)).toBe(true)
+    expect(isDataApiError(error) && error.code).toBe(ErrorCode.NOT_FOUND)
   })
 })

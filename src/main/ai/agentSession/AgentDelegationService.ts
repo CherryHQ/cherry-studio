@@ -7,7 +7,7 @@ import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApprov
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 
 const logger = loggerService.withContext('AgentDelegationService')
@@ -56,7 +56,7 @@ export class AgentDelegationService extends BaseService {
           message.delivery?.delegation &&
           message.delivery.sender.sessionId === originSessionId
       )
-    if (!request) throw new Error('Delegation does not belong to this Session')
+    if (!request) throw DataApiErrorFactory.notFound('Agent delegation', requestId)
     // A retry mints a follow-up request and links it from the failed attempt.
     // Resolve the live attempt so read, cancel, and respond keep working through
     // the original receipt. The seen set is the cycle protection: retry links

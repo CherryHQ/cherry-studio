@@ -10,9 +10,11 @@ import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
 import {
-  getSessionToolTargets,
-  parseSessionSendResult,
+  getSessionDeliveryFailureReason,
   getSessionDeliveryStatus,
+  getSessionToolTargets,
+  isAgentDeliveryMissing,
+  parseSessionSendResult,
   shouldPollSessionDelivery,
   type SessionToolTarget
 } from './agent'
@@ -121,20 +123,36 @@ function SessionSendResultCard({
   const requestId = result?.requestId
   const { data: live } = useSWR(
     originSessionId && requestId ? ['agent-delivery', originSessionId, requestId] : null,
-    () => ipcApi.request('ai.agent.delivery.read', { originSessionId: originSessionId!, requestId: requestId! }),
+    () =>
+      ipcApi
+        .request('ai.agent.delivery.read', { originSessionId: originSessionId!, requestId: requestId! })
+        // A deleted row can never come back: report it as an explicit miss so
+        // the card stops polling and keeps the frozen "Sent to". Other read
+        // errors keep SWR's default retry behavior for transient failures.
+        .catch((error: unknown) => {
+          if (isAgentDeliveryMissing(error)) return null
+          throw error
+        }),
     // Permanent failures the service refuses to retry stop polling instead of
     // refreshing forever; retryable failures keep polling so a target-side retry
     // un-stales this card.
-    { refreshInterval: (snapshot) => (shouldPollSessionDelivery(snapshot?.delivery) ? 1000 : 0) }
+    {
+      refreshInterval: (snapshot) => (snapshot === null ? 0 : shouldPollSessionDelivery(snapshot?.delivery) ? 1000 : 0)
+    }
   )
   const liveDelivery = live?.delivery
   const isLiveFailed = liveDelivery?.status === 'failed' || liveDelivery?.outcome === 'failed'
+  // A failed outcome outranks the row status: a consumed row reporting the
+  // target's failure is still a failure, not a completed send.
+  const displayStatus = liveDelivery?.outcome === 'failed' ? 'failed' : liveDelivery?.status
   const label = isLiveFailed
-    ? liveDelivery?.status
-      ? getSessionDeliveryStatus(liveDelivery.status, t).label
+    ? displayStatus
+      ? getSessionDeliveryStatus(displayStatus, t).label
       : t('message.tools.error')
     : t(KIND_LABEL_KEYS.send)
-  const errorText = isLiveFailed ? liveDelivery?.error?.message : undefined
+  // Fall back to the mapped failure copy when the row carries no error text so
+  // a failed delivery never renders its label with an empty explanation.
+  const errorText = isLiveFailed ? getSessionDeliveryFailureReason(liveDelivery, t) : undefined
   const openLabel = t('message.tools.sessionCreate.open')
   const sessionName = target.sessionName || t('message.tools.sessionCreate.untitled')
   const targetLabel = [target.agentName, sessionName].filter(Boolean).join(' / ')

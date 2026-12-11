@@ -6,27 +6,8 @@ import { ipcApi } from '@renderer/ipc'
 import { hasPreAdmissionFailureProof, isDeliveryErrorRetryable } from '@shared/ai/agentSessionDelivery'
 import { extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 
+import { getDeliveryFailureMessageKey } from '../tools/agent'
 import type { MessageListItem } from '../types'
-
-const ERROR_I18N_KEYS: Record<string, string> = {
-  TARGET_UNAVAILABLE: 'agent.session_delivery.error.target_unavailable',
-  TARGET_AGENT_DELETED: 'agent.session_delivery.error.target_agent_deleted',
-  TARGET_SESSION_DELETED: 'agent.session_delivery.error.target_session_deleted',
-  TARGET_SESSION_NOT_FOUND: 'agent.session_delivery.error.target_session_deleted',
-  TARGET_SESSION_ORPHANED: 'agent.session_delivery.error.target_session_deleted',
-  CALLER_SESSION_DELETED: 'agent.session_delivery.error.caller_session_deleted',
-  DELIVERY_TURN_DELETED: 'agent.session_delivery.error.delivery_turn_deleted',
-  SENDER_FORBIDDEN: 'agent.session_delivery.error.sender_forbidden',
-  SESSION_TOOL_FORBIDDEN: 'agent.session_delivery.error.sender_forbidden',
-  CANCELLED: 'agent.session_delivery.error.cancelled',
-  TURN_START_INTERRUPTED: 'agent.session_delivery.error.interrupted',
-  INTERNAL_ERROR: 'agent.session_delivery.error.generic'
-}
-
-export function getDeliveryFailureMessageKey(code?: string | null): string {
-  if (code && ERROR_I18N_KEYS[code]) return ERROR_I18N_KEYS[code]
-  return 'agent.session_delivery.error.generic'
-}
 
 export function AgentSessionDeliveryFailureNotice({ message }: { message: MessageListItem }) {
   const { t } = useTranslation()
@@ -42,6 +23,11 @@ export function AgentSessionDeliveryFailureNotice({ message }: { message: Messag
     reasonKey === 'agent.session_delivery.error.generic' && delivery.error?.message
       ? delivery.error.message
       : t(reasonKey)
+  // A failure recorded after admission means the target turn started and then
+  // failed: headline it as a run failure, not as a turn that never ran.
+  const failureHeadlineKey = hasPreAdmissionFailureProof(delivery)
+    ? 'agent.session_delivery.failed.message'
+    : 'agent.session_delivery.error.generic'
   // Only rows still in failed status can requeue. A result row reporting the target's
   // failure (accepted + outcome failed) has nothing to retry from this session, and
   // neither do permanent failures the service refuses to retry, failures recorded
@@ -78,8 +64,8 @@ export function AgentSessionDeliveryFailureNotice({ message }: { message: Messag
     <div
       role="alert"
       className="mt-2 rounded-md border border-error-border bg-error-subtle px-2.5 py-2 text-error-subtle-foreground text-xs">
-      <div className="font-medium">{t('agent.session_delivery.failed.message')}</div>
-      <div className="mt-0.5 break-words">{reason}</div>
+      <div className="font-medium">{t(failureHeadlineKey)}</div>
+      {reason ? <div className="mt-0.5 break-words">{reason}</div> : null}
       {delivery.error?.code ? (
         <div className="mt-0.5 font-mono text-[10px] opacity-70">{delivery.error.code}</div>
       ) : null}

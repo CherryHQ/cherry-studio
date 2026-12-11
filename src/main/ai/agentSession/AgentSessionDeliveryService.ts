@@ -5,7 +5,7 @@ import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorks
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { AgentSessionDeliveryReadSnapshot } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
@@ -426,7 +426,7 @@ export class AgentSessionDeliveryService extends BaseService {
       candidates.find(
         (message) => message.id === requestId && message.delivery?.sender.sessionId === originSessionId
       ) ?? candidates.find((message) => message.delivery?.sender.sessionId === originSessionId)
-    if (!request?.delivery) throw new Error('Delivery does not belong to this Session')
+    if (!request?.delivery) throw DataApiErrorFactory.notFound('Agent Session delivery', requestId)
     // A retry mints a follow-up request and links it from the failed attempt. Follow
     // the chain so the sender card tracks the live attempt instead of going stale.
     // The seen set is the cycle protection: retry links only ever point forward,
@@ -446,7 +446,7 @@ export class AgentSessionDeliveryService extends BaseService {
       if (!next?.delivery || next.delivery.sender.sessionId !== originSessionId) break
       request = next
     }
-    if (!request?.delivery) throw new Error('Delivery does not belong to this Session')
+    if (!request?.delivery) throw DataApiErrorFactory.notFound('Agent Session delivery', requestId)
     const delivery = request.delivery
     return {
       requestId: request.id,

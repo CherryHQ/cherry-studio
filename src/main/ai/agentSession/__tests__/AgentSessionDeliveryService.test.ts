@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { agentService } from '@data/services/AgentService'
 import type { agentSessionService } from '@data/services/AgentSessionService'
 import { BaseService } from '@main/core/lifecycle/BaseService'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { KeyedMutex } from '@shared/utils/async'
 
 const mocks = vi.hoisted(() => ({
@@ -1392,7 +1392,25 @@ describe('AgentSessionDeliveryService', () => {
     mocks.listSessionDeliveries.mockReturnValue([])
     const service = new AgentSessionDeliveryService()
 
-    expect(() => service.readDelivery('other', 'missing')).toThrow('Delivery does not belong to this Session')
+    const error = (() => {
+      try {
+        service.readDelivery('other', 'missing')
+      } catch (cause) {
+        return cause
+      }
+      return undefined
+    })()
+    expect(isDataApiError(error)).toBe(true)
+    expect(isDataApiError(error) && error.code).toBe(ErrorCode.NOT_FOUND)
+  })
+
+  it('reports a deleted delivery row as not found instead of a generic error', async () => {
+    mocks.listSessionDeliveries.mockReturnValue([])
+    const service = new AgentSessionDeliveryService()
+
+    expect(() => service.readDelivery('sender', 'request-1')).toThrow(
+      DataApiErrorFactory.notFound('Agent Session delivery', 'request-1')
+    )
   })
 
   it('follows a retried delivery chain for the live sender card', async () => {
