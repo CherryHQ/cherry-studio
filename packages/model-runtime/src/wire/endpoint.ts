@@ -59,39 +59,57 @@ export function resolveEmbeddingEndpoint(
   return resolveEffectiveEndpoint(provider, model)
 }
 
-export function resolveProviderVariant<TProviderId extends string = string>(
+export type ResolvedProviderVariantId<
+  TProviderId extends string,
+  TKnown extends Readonly<Record<string, string>> = typeof registeredProviderIds
+> = TProviderId | Extract<`${TProviderId}-chat` | `${TProviderId}-responses`, keyof TKnown>
+
+export function resolveProviderVariant<
+  TProviderId extends string = string,
+  TKnown extends Readonly<Record<string, string>> = typeof registeredProviderIds
+>(
   baseProviderId: TProviderId,
   endpointType: EndpointType | undefined,
-  knownProviderIds: Readonly<Record<string, string>> = registeredProviderIds
-): TProviderId {
+  knownProviderIds: TKnown = registeredProviderIds as unknown as TKnown
+): ResolvedProviderVariantId<TProviderId, TKnown> {
   if (!endpointType) return baseProviderId
 
   if (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === ENDPOINT_TYPE.OLLAMA_CHAT) {
     const chatVariant = `${baseProviderId}-chat`
-    if (chatVariant in knownProviderIds) return chatVariant as TProviderId
+    if (chatVariant in knownProviderIds) return chatVariant as ResolvedProviderVariantId<TProviderId, TKnown>
   }
 
   if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) {
     const responsesVariant = `${baseProviderId}-responses`
-    if (responsesVariant in knownProviderIds) return responsesVariant as TProviderId
+    if (responsesVariant in knownProviderIds) return responsesVariant as ResolvedProviderVariantId<TProviderId, TKnown>
   }
 
   return baseProviderId
 }
 
-export function resolveAiSdkProviderId<TProviderId extends string = string>(
+export function resolveAiSdkProviderId<TKnown extends Readonly<Record<string, string>> = typeof registeredProviderIds>(
   provider: Pick<RuntimeProvider, 'endpointConfigs'>,
   endpointType: EndpointType | undefined,
-  knownProviderIds: Readonly<Record<string, string>> = registeredProviderIds
-): TProviderId {
+  knownProviderIds: TKnown = registeredProviderIds as unknown as TKnown
+): ResolvedProviderVariantId<TKnown[keyof TKnown] & string, TKnown> | 'openai' | 'openai-compatible' {
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
   if (adapterFamily && adapterFamily in knownProviderIds) {
-    return resolveProviderVariant(knownProviderIds[adapterFamily] as TProviderId, endpointType, knownProviderIds)
+    return resolveProviderVariant(
+      knownProviderIds[adapterFamily] as TKnown[keyof TKnown] & string,
+      endpointType,
+      knownProviderIds
+    )
   }
   if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) {
-    return ('open-responses' in knownProviderIds ? 'open-responses' : 'openai') as TProviderId
+    return (knownProviderIds['open-responses'] ?? 'openai') as
+      | ResolvedProviderVariantId<TKnown[keyof TKnown] & string, TKnown>
+      | 'openai'
+      | 'openai-compatible'
   }
-  return (knownProviderIds['openai-compatible'] ?? 'openai-compatible') as TProviderId
+  return (knownProviderIds['openai-compatible'] ?? 'openai-compatible') as
+    | ResolvedProviderVariantId<TKnown[keyof TKnown] & string, TKnown>
+    | 'openai'
+    | 'openai-compatible'
 }
 
 export function resolveProviderOptionsKey(

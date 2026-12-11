@@ -183,7 +183,9 @@ describe('@cherrystudio/model-runtime/runtime', () => {
   })
 
   it('keeps registered variant IDs and maps generic OPENAI_RESPONSES to openai when open-responses is absent', () => {
-    expect(resolveProviderVariant('openai', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe('openai-chat')
+    const openaiChatVariant = resolveProviderVariant('openai', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const matchedOpenaiChat: boolean = openaiChatVariant === 'openai-chat'
+    expect(matchedOpenaiChat).toBe(true)
     expect(resolveProviderVariant('azure', ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('azure-responses')
     expect(resolveProviderVariant('xai', ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('xai-responses')
 
@@ -191,9 +193,9 @@ describe('@cherrystudio/model-runtime/runtime', () => {
     expect(
       resolveAiSdkProviderId({ endpointConfigs: {} }, ENDPOINT_TYPE.OPENAI_RESPONSES, {
         openai: 'openai',
-        'open-responses': 'open-responses'
+        'open-responses': 'custom-responses'
       })
-    ).toBe('open-responses')
+    ).toBe('custom-responses')
   })
 
   it('seeds default extensionRegistry with core and portable custom extensions', async () => {

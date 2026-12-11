@@ -28,6 +28,7 @@ export {
   resolveEmbeddingEndpoint,
   resolveEndpointProviderOptionsKey,
   type ResolvedEndpoint,
+  type ResolvedProviderVariantId,
   resolveGatewayRoute,
   resolveProviderOptionsKey,
   resolveProviderVariant,
