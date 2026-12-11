@@ -22,7 +22,9 @@ The runtime emits this same reference on first binding and through `documentatio
    ambiguous targets, and print its result to choose an explicit identity.
 2. Follow the live platform capabilities. macOS with the matching SDK can launch an
    installed app; other platforms may require it to be running. An unavailable window
-   is not a ready input target. Report unsupported launch without a shell workaround.
+   is not a ready input target. An untitled 1x1 helper surface (for example an
+   `explorer.exe` helper instead of a folder window) is also not a ready target:
+   open or focus a visible window and observe again. Report unsupported launch without a shell workaround.
 3. Prefer observed AX refs. Request a screenshot when AX is insufficient. Coordinates
    require a fresh screenshot and its coordinate system; never guess refs or locations.
 4. Batch only already-determined actions, then request the observation needed for the

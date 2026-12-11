@@ -16,6 +16,7 @@ import { BaseService, Emitter, Injectable, Phase, ServicePhase } from '@main/cor
 import { computerUseAppIconSchema, type ComputerUseControl, type ControlStatus } from '@shared/ipc/schemas/computerUse'
 
 import { ComputerUseApproval, type ComputerUseAuthorization } from './ComputerUseApproval'
+import { assertUsableSnapshot } from './computerUseSnapshotGuard'
 
 const logger = loggerService.withContext('ComputerUseService')
 
@@ -264,7 +265,7 @@ export class ComputerUseService extends BaseService {
     const client = await this.getClient(task)
     this.assertAvailable(task, control.app.id)
     const { includeScreenshot, ...observation } = input
-    return client.getAppState(
+    const snapshot = await client.getAppState(
       {
         ...observation,
         ...('perform' in client && includeScreenshot !== undefined ? { includeScreenshot } : {}),
@@ -272,6 +273,8 @@ export class ComputerUseService extends BaseService {
       },
       { signal: this.signal(task, signal) }
     )
+    assertUsableSnapshot(snapshot)
+    return snapshot
   }
 
   async act(context: ComputerUseTask, action: Action, signal?: AbortSignal) {

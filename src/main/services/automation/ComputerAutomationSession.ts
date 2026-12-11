@@ -5,6 +5,7 @@ import * as z from 'zod'
 import { type Action, type AppInfo, ComputerUseError, type Element, type Snapshot } from '@cherrystudio/computer-use'
 
 import type { ComputerUseService, ComputerUseTask } from '../ComputerUseService'
+import { assertUsableSnapshot, hasUsableScreenshot } from '../computerUseSnapshotGuard'
 
 const ref = z.string().min(1)
 const observationSchema = z
@@ -73,12 +74,18 @@ export class ComputerAutomationSession {
       try {
         return await this.observe(binding, query, 'getAXState', signal, observationSchema.parse({}), 4_000)
       } catch (cause) {
-        if (cause instanceof ComputerUseError)
+        if (cause instanceof ComputerUseError) {
+          // Initial observation runs before any action, so preserve a `none`
+          // effect (for example the hidden helper window). Only default to
+          // `possible` when the underlying failure does not carry an effect
+          // (for example a launch that may have happened).
+          const effect = cause.effect ?? 'possible'
           throw new ComputerUseError(
             cause.code,
             `Application was resolved; initial observation failed: ${cause.message}`,
-            { effect: 'possible', cause }
+            { effect, cause }
           )
+        }
         throw cause
       }
     }
@@ -188,6 +195,9 @@ export class ComputerAutomationSession {
       { ...options, appSessionId: binding.sessionId, includeScreenshot: mode !== 'getAXState' },
       signal
     )
+    // Defense in depth: ComputerUseService already rejects helper windows,
+    // but session mocks in tests (and future callers) may bypass it.
+    assertUsableSnapshot(state)
     binding.snapshot = state
     binding.page = { id: randomUUID(), offset: 0 }
     try {
@@ -282,7 +292,7 @@ export class ComputerAutomationSession {
           })
           .join('\n')
       : undefined
-    if (screenshot) binding.coordinates = Boolean(image)
+    if (screenshot) binding.coordinates = Boolean(image) && hasUsableScreenshot(state)
     return {
       observation: true,
       value: { ...displayValue, ...(text !== undefined ? { text } : {}) },

@@ -4,6 +4,8 @@ Bind a known application directly: `var app = await computer.getApp('Calculator'
 
 The SDK resolves running applications by name/ID. With the new SDK/native runtime, macOS also resolves bundle IDs and paths and can launch an installed app without activation. Windows/Linux currently require running applications. An older SDK explicitly reports that launch is unavailable; do not use a terminal to bypass that limit.
 
+A 1x1 untitled surface is not a usable window. When an observation reports an untitled window with a single empty pane and a 1x1 screenshot (notably `explorer.exe` binding to a hidden helper instead of a folder window), treat it as no actionable window: open or focus a visible window, observe again, and do not click the 1x1 surface. Coordinate input requires a fresh screenshot larger than 1x1.
+
 ## API
 
 ```ts

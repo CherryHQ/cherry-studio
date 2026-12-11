@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-11-computer-use-hidden-helper-window.md
+2026-12-11-computer-use-hidden-helper-window.md: b69717d0fef35c4e3716127078270d0feb649b1c
+2026-12-11-computer-use-hidden-helper-window.zh.md: cc93ffac72e6e05d5304d8e28ee540a9df245061
