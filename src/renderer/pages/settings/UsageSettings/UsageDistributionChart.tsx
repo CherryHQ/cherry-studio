@@ -3,7 +3,7 @@ import { lazy, memo, Suspense, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState, Skeleton } from '@cherrystudio/ui'
-import type { ChartClickParams } from '@renderer/components/Chart'
+import type { ChartClickParams } from '@cherrystudio/ui/chart'
 import { formatCompactNumber } from '@renderer/utils/number'
 import { getLocaleFirstDayOfWeek } from '@renderer/utils/time'
 import type {
@@ -29,7 +29,7 @@ import {
 } from './usageAnalytics'
 import { formatCost, parseDateKey } from './usageDisplay'
 
-const Chart = lazy(() => import('@renderer/components/Chart').then((module) => ({ default: module.Chart })))
+const Chart = lazy(() => import('@cherrystudio/ui/chart').then((module) => ({ default: module.Chart })))
 
 export interface UsageChartPointSelection {
   periodKey?: string

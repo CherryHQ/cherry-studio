@@ -13,7 +13,7 @@ import { ipcApi } from '@renderer/ipc'
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
-import { extractLocalAcpRawInputPaths, LocalAcpToolSchema } from '@shared/ai/localAgent'
+import { extractExternalToolRawInputPaths, readExternalTool } from '@shared/ai/externalTool'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -86,24 +86,19 @@ export function getLocalWrittenFilePaths(parts: readonly CherryMessagePart[]): s
     const input = (part as { input?: unknown }).input
     const output = (part as { output?: unknown }).output
 
-    if (isRecord(input) && 'localAcpTool' in input) {
-      const acp = LocalAcpToolSchema.safeParse(input.localAcpTool)
-      if (acp.success && acp.data.status !== 'failed') {
-        for (const path of acp.data.diffPaths ?? []) addPath(path)
-        for (const item of acp.data.content ?? []) {
+    const externalTool = readExternalTool(toolName, input)
+    if (externalTool) {
+      if (externalTool.status !== 'failed') {
+        for (const path of externalTool.diffPaths ?? []) addPath(path)
+        for (const item of externalTool.content ?? []) {
           if (isRecord(item) && item.type === 'diff') addPath(item.path)
         }
-        const kind = acp.data.kind?.trim().toLowerCase()
+        const kind = externalTool.kind?.trim().toLowerCase()
         if (kind && LOCAL_ACP_WRITE_KINDS.has(kind)) {
-          for (const location of acp.data.locations ?? []) addPath(location.path)
-          for (const rawPath of extractLocalAcpRawInputPaths(acp.data.rawInput)) addPath(rawPath)
+          for (const location of externalTool.locations ?? []) addPath(location.path)
+          for (const rawPath of extractExternalToolRawInputPaths(externalTool.rawInput)) addPath(rawPath)
         }
       }
-      continue
-    }
-
-    if (toolName === 'ACP: Write' && isRecord(input)) {
-      addPath(input.path)
       continue
     }
 

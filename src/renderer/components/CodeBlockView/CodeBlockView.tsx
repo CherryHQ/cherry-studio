@@ -500,7 +500,11 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
         <StatusBar>
           {executionResult.text}
           {executionResult.image && (
-            <ImageViewer src={executionResult.image} alt="Matplotlib plot" style={{ cursor: 'pointer' }} />
+            <ImageViewer
+              src={executionResult.image}
+              alt={t('code_block.execution.plot_alt')}
+              style={{ cursor: 'pointer' }}
+            />
           )}
         </StatusBar>
       )}

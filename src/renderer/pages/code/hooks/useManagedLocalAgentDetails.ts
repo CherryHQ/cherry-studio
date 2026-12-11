@@ -123,6 +123,7 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
     setCurrentProvider
   })
   const webUi = isDeepSeekHarnessTool ? deepSeekHarness : openClawGateway
+  const hasOwnedProcess = !isDeepSeekHarnessTool && openClawGateway.canStop
   const providerActionsDisabled = modelSaving || webUi.running || webUi.starting || webUi.stopping
 
   const providerById = new Map(providers.map((p) => [p.id, p]))
@@ -188,9 +189,14 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
     },
     webUi: {
       canLaunch,
-      canStop: isDeepSeekHarnessTool || openClawGateway.canStop,
+      canStop: isDeepSeekHarnessTool || hasOwnedProcess,
+      hasOwnedProcess,
       running: webUi.running,
-      pending: (!webUi.running && waitingForDefaultModel) || webUi.launching || webUi.starting || webUi.stopping,
+      pending:
+        (!webUi.running && !hasOwnedProcess && waitingForDefaultModel) ||
+        webUi.launching ||
+        webUi.starting ||
+        webUi.stopping,
       onLaunch: () => {
         if (defaultGatewayProvider && !defaultGatewayConfig) configPanel.onToggleCurrent(defaultGatewayProvider)
         else void webUi.onLaunch()
