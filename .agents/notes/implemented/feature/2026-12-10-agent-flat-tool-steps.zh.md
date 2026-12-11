@@ -12,7 +12,7 @@ Agent 的一轮回复会执行大量工具调用和思考。共享消息渲染�
 
 - `MessageRenderConfig.flatToolSteps`（`src/renderer/components/chat/messages/types.ts`）是一个展示开关，只由 `agentMessageListAdapter.tsx` 开启；右侧子代理 Flow 通过展开 Agent 配置继承它。Home 聊天保持 `false` 和嵌套分组，共享组件读取该开关而不是页面模式布尔值。
 - 开关开启时，`MessagePartsRenderer.tsx` 在投影条目路径（`renderNestedHistory`）和 addressed 布局路径（`AddressedHistoryRun`）上都直接渲染为行：没有嵌套 `ToolBlockGroup`，没有同类折叠。每行高 22px：`ToolStepStatusIcon`（完成、运行中、等待、失败、取消）、前景色标签、可选品牌 logo、`·` 以及弱化的单行摘要。各行挂在 `MessageProcessGroup.tsx` 中带边框方形折叠按钮下方的左侧导轨上；点击某行仍然展开原有的详情面板。
-- `ToolHeader.tsx` 将 shell 命令命名为 `终端命令 已运行|运行中`，以原始命令作为摘要，去掉推测的用途描述，并跳过开头的 `cd` 片段和环境变量赋值，根据第一个程序解析品牌 logo（`getCommandKindIcon`）：Git、GitHub CLI、pnpm、npm/npx 和 Node 的图形位于 `tools/shared/CommandBrandIcons.tsx`。在扁平行中，`AgentToolCallCard.tsx` 只在出错时保留状态文字，其 tooltip 带有错误信息。
+- `ToolHeader.tsx` 将 shell 命令命名为 `终端命令 已运行|运行中`，以原始命令作为摘要，去掉推测的用途描述，并跳过开头的 `cd` 片段和环境变量赋值，根据第一个程序解析品牌 logo（`getCommandKindIcon`）：Git、GitHub CLI、pnpm、npm/npx 和 Node 的图形位于 `tools/shared/CommandBrandIcons.tsx`。`getFlatToolIntent` 在 `ToolHeader.tsx` 和 `MessageMcpTool.tsx` 中将模型提供的 `intent`（shell 命令在与原始命令不同时回退到 `description`）内联在同一行中，同时 `ToolBlockGroupRow` 在扁平模式下抑制行上方的独立 `<p data-testid="tool-intent">` 段落。在扁平行中，`AgentToolCallCard.tsx` 只在出错时保留状态文字，其 tooltip 带有错误信息。
 - `ThinkingBlock.tsx` 将 `已思考|思考中 · <预览>` 渲染为时间线中的一行，使用同样的状态标记且没有箭头。
 - Agent/Task 子代理调用在两条渲染路径上都保持时间顺序；其行仍然打开右侧 Flow。
 - 执行中的分组可以折叠且默认展开；结束的分组默认折叠，并忽略思考自动折叠偏好。展开分组时各行短暂依次出现（`animate-in`，间隔 30ms，最多 12 行），只在用户切换时触发，在减少动态效果设置下关闭。
@@ -37,7 +37,7 @@ Agent 的一轮回复会执行大量工具调用和思考。共享消息渲染�
 ## Verification
 
 - AC1 — `MessagePartsRenderer.test.tsx` 的 "lists flat tool steps as direct rows instead of a nested group"，以及默认配置下未改动的嵌套分组测试，加上 Agent 回复改动前后的 Electron 截图。
-- AC2 — `ToolHeader.test.ts` 覆盖 `cd`/环境变量/路径/管道处理和品牌映射；Electron 截图显示 Git 和 GitHub CLI 的 logo 以及原始命令摘要。
+- AC2 — `ToolHeader.test.tsx`（10 个用例）覆盖 `cd`/环境变量/路径/管道的品牌映射、`getFlatToolIntent` 以及 Bash 与非 Bash 行的内联 `intent`/`description` 渲染，`ToolBlockGroup.test.tsx` 验证扁平模式下抑制独立 `<p data-testid="tool-intent">` 段落，`MessageMcpTool.test.tsx` 验证 MCP 内联意图，Electron 截图显示 `List my open PRs`、`Get my GitHub login`、`Check local git state` 以及 Git/GitHub CLI logo 与原始命令同行展示。
 - AC3 — `MessagePartsRenderer.test.tsx` 的 "keeps flat-step subagents inline in timeline order"。
 - AC4 — `MessagePartsRenderer.test.tsx` 的 "folds finished flat steps even when thinking auto-collapse is disabled"；展开过程中的 Electron 透明度采样从前几行依次读到 0.22 → 0.01 → 0，80ms 后所有行均为 1.00。
 - AC5 — `MessagePartsRenderer.test.tsx` 的 "folds a settled flat-step turn behind one header and keeps the final answer visible" 和 "does not fold the turn history outside flat steps"；Electron 截图显示 `用时 3 分钟 27 秒` 的折叠和展开状态。
