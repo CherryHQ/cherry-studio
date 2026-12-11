@@ -1,3 +1,4 @@
+import { isEqual } from 'es-toolkit/compat'
 import { ChevronDown } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useMemo, useState } from 'react'
@@ -10,11 +11,13 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger
 } from '@cherrystudio/ui'
+import { dataApiService } from '@data/DataApiService'
+import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { fieldClasses } from '@renderer/pages/settings/ProviderSettings/primitives/ProviderSettingsPrimitives'
 import { replaceEndpointConfigDomain } from '@renderer/pages/settings/ProviderSettings/utils/providerDisplay'
-import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
+import type { EndpointType } from '@shared/data/types/model'
 import { getProviderHostTopology } from '@shared/utils/providerTopology'
 
 interface CherryInSettingsProps {
@@ -55,15 +58,43 @@ const CherryInSettings: FC<CherryInSettingsProps> = ({ providerId }) => {
   const handleHostChange = useCallback(
     async (value: string) => {
       setOpen(false)
-      if (!currentUrl || value === currentUrl.hostname) return
-      const newEndpointConfigs = replaceEndpointConfigDomain(provider?.endpointConfigs, value, currentUrl.origin)
-      try {
-        await updateProvider({ endpointConfigs: newEndpointConfigs })
-      } catch {
-        toast.error(t('settings.provider.save_failed'))
-      }
+      if (!provider || !currentUrl || value === currentUrl.hostname) return
+      const endpointConfigs = replaceEndpointConfigDomain(provider.endpointConfigs, value, currentUrl.origin)
+      const changedEndpoints = Object.entries(endpointConfigs).filter(
+        ([type, config]) => config.baseUrl !== provider.endpointConfigs?.[type as EndpointType]?.baseUrl
+      )
+      if (changedEndpoints.length === 0) return
+
+      const nextUrl = new URL(currentUrl.href)
+      nextUrl.hostname = value
+      await ConfirmActionPopup.show({
+        title: t('settings.provider.api_host'),
+        content: (
+          <>
+            <p className="font-mono">
+              {currentUrl.origin} → {nextUrl.origin}
+            </p>
+            <ul className="mt-2 list-disc pl-5">
+              {changedEndpoints.map(([type]) => (
+                <li key={type}>{type}</li>
+              ))}
+            </ul>
+          </>
+        ),
+        action: async () => {
+          const fresh = await dataApiService.get(`/providers/${providerId}`)
+          if (
+            !fresh ||
+            !isEqual(fresh.endpointConfigs, provider.endpointConfigs) ||
+            fresh.defaultChatEndpoint !== provider.defaultChatEndpoint
+          ) {
+            throw new Error(t('settings.provider.save_failed'))
+          }
+          await updateProvider({ endpointConfigs })
+        }
+      })
     },
-    [currentUrl, provider?.endpointConfigs, t, updateProvider]
+    [currentUrl, provider, providerId, t, updateProvider]
   )
 
   return (

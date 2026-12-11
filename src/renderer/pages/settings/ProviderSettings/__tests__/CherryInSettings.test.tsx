@@ -1,11 +1,18 @@
-import { render, screen } from '@testing-library/react'
+import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { PopupHost } from '@renderer/components/PopupHost'
+import i18n from '@renderer/i18n/resolver'
+import { POPUP_EXIT_MS, popupService } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
 
 import CherryInSettings from '../ProviderSpecific/CherryInSettings'
 
 // The global renderer mock renders the trigger as a span and drops `aria-checked`.
 vi.unmock('@cherrystudio/ui')
+vi.mock('@renderer/services/popup', async (importOriginal) => await importOriginal())
 
 const useProviderMock = vi.fn()
 
@@ -15,12 +22,19 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 
 function renderProvider(provider: Record<string, unknown>) {
   const updateProvider = vi.fn()
-  useProviderMock.mockReturnValue({
-    provider: { id: 'cherryin', ...provider },
-    updateProvider
-  })
+  const snapshot = { id: 'cherryin', ...provider }
+  useProviderMock.mockReturnValue({ provider: snapshot, updateProvider })
+  MockDataApiUtils.setCustomResponse('/providers/cherryin', 'GET', snapshot)
 
-  return { ...render(<CherryInSettings providerId="cherryin" />), updateProvider }
+  return {
+    ...render(
+      <>
+        <CherryInSettings providerId="cherryin" />
+        <PopupHost />
+      </>
+    ),
+    updateProvider
+  }
 }
 
 function renderWithBaseUrl(baseUrl: string) {
@@ -30,6 +44,15 @@ function renderWithBaseUrl(baseUrl: string) {
 function checkedHostOptions() {
   return screen.queryAllByRole('menuitemradio').filter((item) => item.getAttribute('aria-checked') === 'true')
 }
+
+afterEach(() => {
+  cleanup()
+  vi.useFakeTimers()
+  for (const entry of [...popupService.getSnapshot()]) popupService.settle(entry.instanceId, false)
+  vi.advanceTimersByTime(POPUP_EXIT_MS)
+  vi.useRealTimers()
+  MockDataApiUtils.resetMocks()
+})
 
 describe('CherryInSettings', () => {
   it('switches co-hosted endpoints while keeping independently configured origins', async () => {
@@ -47,6 +70,15 @@ describe('CherryInSettings', () => {
     await user.click(screen.getByRole('button'))
     await user.click(await screen.findByRole('menuitemradio', { name: /open\.cherryin\.ai/ }))
 
+    expect(updateProvider).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('https://open.cherryin.cc → https://open.cherryin.ai')).toBeInTheDocument()
+    expect(within(dialog).getByText('openai-chat-completions')).toBeInTheDocument()
+    expect(within(dialog).getByText('openai-responses')).toBeInTheDocument()
+    expect(within(dialog).queryByText('anthropic-messages')).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: i18n.t('common.confirm') }))
+
+    await waitFor(() => expect(updateProvider).toHaveBeenCalledTimes(1))
     expect(updateProvider).toHaveBeenCalledExactlyOnceWith({
       endpointConfigs: {
         'openai-chat-completions': { baseUrl: 'https://open.cherryin.ai/v1' },
@@ -55,6 +87,45 @@ describe('CherryInSettings', () => {
         'google-generate-content': { baseUrl: 'https://open.cherryin.cc:8443/google' }
       }
     })
+  })
+
+  it('keeps the original host when the confirmation is canceled', async () => {
+    const user = userEvent.setup()
+    const { updateProvider } = renderWithBaseUrl('https://open.cherryin.cc')
+
+    await user.click(screen.getByRole('button'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /open\.cherryin\.ai/ }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: i18n.t('common.cancel') }))
+
+    expect(updateProvider).not.toHaveBeenCalled()
+  })
+
+  it.each(['endpoint URL', 'default endpoint'])('rejects confirmation after the %s changes', async (changed) => {
+    const user = userEvent.setup()
+    const { updateProvider } = renderWithBaseUrl('https://open.cherryin.cc')
+
+    await user.click(screen.getByRole('button'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /open\.cherryin\.ai/ }))
+    const dialog = await screen.findByRole('dialog')
+    MockDataApiUtils.setCustomResponse('/providers/cherryin', 'GET', {
+      id: 'cherryin',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          baseUrl: changed === 'endpoint URL' ? 'https://proxy.example' : 'https://open.cherryin.cc'
+        }
+      },
+      ...(changed === 'default endpoint' && { defaultChatEndpoint: 'openai-responses' })
+    })
+    await user.click(within(dialog).getByRole('button', { name: i18n.t('common.confirm') }))
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.objectContaining({ description: i18n.t('settings.provider.save_failed') })
+      )
+    )
+    expect(dialog).toBeInTheDocument()
+    expect(updateProvider).not.toHaveBeenCalled()
   })
 
   it.each([undefined, 'invalid-url'])('leaves other endpoints alone when the primary URL is %s', async (baseUrl) => {
