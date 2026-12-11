@@ -4,6 +4,7 @@ import React, { createContext, use, useCallback, useEffect, useId, useMemo, useS
 import { cn } from '@renderer/utils/style'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
+import { useIsMessageCaptureMode } from './MessageCaptureModeContext'
 import { useScrollAnchor } from './useScrollAnchor'
 
 export interface MessageDisclosureContextValue {
@@ -28,6 +29,7 @@ interface RootProps {
   messageId?: string
   defaultExpanded?: boolean
   expanded?: boolean
+  expandInCapture?: boolean
   onExpandedChange?: (next: boolean) => void
   settleAfterMs?: number
   className?: string
@@ -40,6 +42,7 @@ function Root({
   messageId,
   defaultExpanded = false,
   expanded,
+  expandInCapture = false,
   onExpandedChange,
   settleAfterMs,
   className,
@@ -47,12 +50,13 @@ function Root({
   children
 }: RootProps) {
   const contentId = useId()
+  const inCaptureMode = useIsMessageCaptureMode()
   const [uncontrolledExpanded, setUncontrolledExpanded] = useMessageDisclosureState(
     disclosureKey,
     defaultExpanded,
     messageId
   )
-  const isExpanded = expanded ?? uncontrolledExpanded
+  const isExpanded = inCaptureMode && expandInCapture ? true : (expanded ?? uncontrolledExpanded)
   const { anchorRef, withScrollAnchor } = useScrollAnchor<HTMLDivElement>()
 
   const setExpanded = useCallback(
@@ -186,19 +190,20 @@ interface ContentProps {
 
 function Content({ lazy = true, deferMount = false, className, style, 'data-testid': testId, children }: ContentProps) {
   const { isExpanded, contentId } = useMessageDisclosure()
+  const inCaptureMode = useIsMessageCaptureMode()
   const [deferredReady, setDeferredReady] = useState(isExpanded)
 
   useEffect(() => {
-    if (!deferMount) return
+    if (!deferMount || inCaptureMode) return
     if (!isExpanded) {
       setDeferredReady(false)
       return
     }
     const timer = window.setTimeout(() => setDeferredReady(true), 0)
     return () => window.clearTimeout(timer)
-  }, [deferMount, isExpanded])
+  }, [deferMount, inCaptureMode, isExpanded])
 
-  const shouldRender = deferMount ? deferredReady : !lazy || isExpanded
+  const shouldRender = deferMount && !inCaptureMode ? deferredReady : !lazy || isExpanded
 
   return (
     <div id={contentId} hidden={!isExpanded} data-testid={testId} className={className} style={style}>

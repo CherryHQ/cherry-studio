@@ -1366,6 +1366,69 @@ describe('MessageGroup', () => {
     expect(screen.getByTestId('message-parts-content')).toBeVisible()
   })
 
+  it('expands unopened multiline delivered messages and attachments in capture mode without altering interactive state', () => {
+    mocks.messageListActions.mockReturnValue({
+      openFile: vi.fn(),
+      updateMessageUiState: vi.fn()
+    })
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const message = {
+      ...createMessage('delivered-capture-1', 0, 'vertical'),
+      role: 'user',
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'sender' },
+        receiver: { agentId: 'agent-b', sessionId: 'target' },
+        senderSnapshot: { agentName: 'Agent A', sessionName: 'Sender' },
+        receiverSnapshot: { agentName: 'Agent B', sessionName: 'Target' },
+        replyPolicy: 'none',
+        turnRef: null,
+        sourceMessageId: null,
+        outcome: 'success',
+        error: null,
+        statusAt: new Date().toISOString(),
+        status: 'consumed',
+        inReplyTo: null
+      }
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+    const parts: Record<string, CherryMessagePart[]> = {
+      'delivered-capture-1': [
+        { type: 'text', text: 'First line preview\nSecond line details\nThird line details' },
+        { type: 'file', url: 'file:///tmp/report.pdf', mediaType: 'application/pdf', filename: 'report.pdf' }
+      ]
+    }
+
+    render(
+      <>
+        <MessageGroup messages={[message]} partsByMessageId={parts} />
+        <MessageGroup captureMode messages={[message]} partsByMessageId={parts} />
+      </>
+    )
+
+    const cards = screen.getAllByTestId('delivered-agent-message')
+    expect(cards).toHaveLength(2)
+
+    const [interactiveCard, captureCard] = cards
+    expect(within(interactiveCard).getByRole('button', { expanded: false })).toHaveAttribute('aria-expanded', 'false')
+    expect(within(interactiveCard).queryByTestId('message-parts-content')).not.toBeInTheDocument()
+    expect(within(interactiveCard).queryByTestId('hoisted-attachment')).not.toBeInTheDocument()
+
+    expect(within(captureCard).getByRole('button', { expanded: true })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(captureCard).getByTestId('message-parts-content')).toHaveAttribute(
+      'data-part-text',
+      'First line preview\nSecond line details\nThird line details'
+    )
+    expect(within(captureCard).getByTestId('hoisted-attachment')).toHaveTextContent('report.pdf')
+  })
+
   it('selects a message when clicking message content in multi-select mode', () => {
     const selectMessage = vi.fn()
     mocks.messageListActions.mockReturnValue({

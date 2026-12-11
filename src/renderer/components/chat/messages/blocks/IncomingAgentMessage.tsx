@@ -3,6 +3,7 @@ import React from 'react'
 
 import { cn } from '@renderer/utils/style'
 
+import { useIsMessageCaptureMode } from './MessageCaptureModeContext'
 import { MessageDisclosure, useMessageDisclosure } from './MessageDisclosure'
 
 export function extractMessagePreview(text: string | undefined): string | undefined {
@@ -58,11 +59,14 @@ export function IncomingAgentMessage({
   'data-testid': testId,
   children
 }: IncomingAgentMessageProps) {
+  const inCaptureMode = useIsMessageCaptureMode()
+
   return (
     <MessageDisclosure.Root
       disclosureKey={disclosureKey}
       messageId={messageId}
       defaultExpanded={defaultExpanded}
+      expandInCapture
       data-testid={testId}>
       <MessageDisclosure.Header>
         <MessageDisclosure.Trigger>
@@ -83,7 +87,8 @@ export function IncomingAgentMessage({
       </MessageDisclosure.Header>
       <MessageDisclosure.Content
         className={cn(
-          'mt-1.5 max-h-[min(32rem,60dvh)] overflow-auto rounded-xl bg-muted px-4 py-3 text-[13px] leading-5',
+          'mt-1.5 rounded-xl bg-muted px-4 py-3 text-[13px] leading-5',
+          inCaptureMode ? 'overflow-visible' : 'max-h-[min(32rem,60dvh)] overflow-auto',
           bodyClassName
         )}
         style={bodyStyle}>

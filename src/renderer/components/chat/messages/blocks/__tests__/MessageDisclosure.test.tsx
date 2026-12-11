@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 
+import { MessageCaptureModeProvider } from '../MessageCaptureModeContext'
 import { MessageDisclosure, useMessageDisclosure } from '../MessageDisclosure'
 import { MessagePartsScopeProvider } from '../MessagePartsContext'
 
@@ -154,5 +155,72 @@ describe('MessageDisclosure', () => {
     expect(trigger).not.toHaveAttribute('aria-controls')
     fireEvent.click(trigger)
     expect(screen.queryByText('Never shown')).not.toBeInTheDocument()
+  })
+
+  it('expands opt-in disclosures in capture mode without mutating shared interactive state', () => {
+    render(
+      <>
+        <MessageDisclosure.Root disclosureKey="capture-opt-in" expandInCapture>
+          <MessageDisclosure.Header>
+            <MessageDisclosure.Trigger data-testid="interactive-trigger">Interactive</MessageDisclosure.Trigger>
+          </MessageDisclosure.Header>
+          <MessageDisclosure.Content>
+            <div>Interactive body</div>
+          </MessageDisclosure.Content>
+        </MessageDisclosure.Root>
+        <MessageCaptureModeProvider captureMode>
+          <MessageDisclosure.Root disclosureKey="capture-opt-in" expandInCapture>
+            <MessageDisclosure.Header>
+              <MessageDisclosure.Trigger data-testid="capture-opt-in-trigger">Capture Opt In</MessageDisclosure.Trigger>
+            </MessageDisclosure.Header>
+            <MessageDisclosure.Content>
+              <div>Capture opt-in body</div>
+            </MessageDisclosure.Content>
+          </MessageDisclosure.Root>
+          <MessageDisclosure.Root disclosureKey="capture-opt-out">
+            <MessageDisclosure.Header>
+              <MessageDisclosure.Trigger data-testid="capture-opt-out-trigger">
+                Capture Default
+              </MessageDisclosure.Trigger>
+            </MessageDisclosure.Header>
+            <MessageDisclosure.Content>
+              <div>Capture default body</div>
+            </MessageDisclosure.Content>
+          </MessageDisclosure.Root>
+        </MessageCaptureModeProvider>
+      </>
+    )
+
+    expect(screen.getByTestId('capture-opt-in-trigger')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Capture opt-in body')).toBeVisible()
+    expect(screen.getByTestId('interactive-trigger')).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Interactive body')).not.toBeInTheDocument()
+    expect(screen.getByTestId('capture-opt-out-trigger')).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Capture default body')).not.toBeInTheDocument()
+  })
+
+  it('bypasses deferMount async delay in capture mode', () => {
+    vi.useFakeTimers()
+    try {
+      render(
+        <MessageCaptureModeProvider captureMode>
+          <MessageDisclosure.Root expandInCapture>
+            <MessageDisclosure.Header>
+              <MessageDisclosure.Trigger data-testid="capture-deferred-trigger">
+                Deferred in Capture
+              </MessageDisclosure.Trigger>
+            </MessageDisclosure.Header>
+            <MessageDisclosure.Content deferMount>
+              <div>Immediate capture body</div>
+            </MessageDisclosure.Content>
+          </MessageDisclosure.Root>
+        </MessageCaptureModeProvider>
+      )
+
+      expect(screen.getByTestId('capture-deferred-trigger')).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByText('Immediate capture body')).toBeVisible()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

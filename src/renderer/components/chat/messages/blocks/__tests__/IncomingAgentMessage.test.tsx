@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { extractMessagePreview, IncomingAgentMessage } from '../IncomingAgentMessage'
+import { MessageCaptureModeProvider } from '../MessageCaptureModeContext'
 
 describe('IncomingAgentMessage', () => {
   it('extracts the first non-empty preview line without markdown prefixes', () => {
@@ -40,5 +41,30 @@ describe('IncomingAgentMessage', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     expect(trigger).not.toHaveTextContent('Short preview')
     expect(screen.getByText('Full message body')).toBeVisible()
+  })
+
+  it('expands unopened messages without scroll clipping in capture mode', () => {
+    render(
+      <MessageCaptureModeProvider captureMode>
+        <IncomingAgentMessage
+          disclosureKey="msg:capture"
+          data-testid="incoming-capture"
+          title="From Agent A"
+          previewText="Short preview"
+          bodyClassName="custom-body-class">
+          <div>Full capture message body</div>
+        </IncomingAgentMessage>
+      </MessageCaptureModeProvider>
+    )
+
+    const root = screen.getByTestId('incoming-capture')
+    const trigger = within(root).getByRole('button', { expanded: true })
+    expect(trigger).not.toHaveTextContent('Short preview')
+
+    const body = screen.getByText('Full capture message body')
+    expect(body).toBeVisible()
+    const scrollWrapper = body.parentElement as HTMLElement
+    expect(scrollWrapper).toHaveClass('overflow-visible', 'custom-body-class')
+    expect(scrollWrapper).not.toHaveClass('overflow-auto')
   })
 })
