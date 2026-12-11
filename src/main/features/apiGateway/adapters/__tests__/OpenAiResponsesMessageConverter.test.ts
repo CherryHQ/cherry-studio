@@ -1,4 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { convertToModelMessages, generateText } from 'ai'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -32,6 +34,99 @@ describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
       schema
     })
     expect(converter.toUIMessages(request)[0]?.parts).toEqual([{ type: 'file', mediaType: 'application/pdf', url }])
+  })
+
+  it('normalizes the PDF data URL prefix on user input_file and preserves parameters and payload', () => {
+    const request = params({
+      input: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'input_file',
+              filename: 'report.pdf',
+              file_data: 'DATA:Application/PDF;charset=UTF-8;BASE64,JVBERg=='
+            }
+          ]
+        }
+      ] as ResponsesCreateParams['input']
+    })
+
+    expect(converter.toUIMessages(request)[0]?.parts).toEqual([
+      {
+        type: 'file',
+        filename: 'report.pdf',
+        mediaType: 'application/pdf',
+        url: 'data:application/pdf;charset=UTF-8;BASE64,JVBERg=='
+      }
+    ])
+  })
+
+  it.each(['data:application/pdf', 'DATA:application/pdf', 'DATA:Application/PDF'])(
+    'sends a single user input_file PDF attachment to the OpenAI-compatible provider for %s',
+    async (prefix) => {
+      const request = params({
+        input: [
+          {
+            role: 'user',
+            content: [{ type: 'input_file', filename: 'report.pdf', file_data: `${prefix};base64,JVBERg==` }]
+          }
+        ] as ResponsesCreateParams['input']
+      })
+      let sent: unknown
+      const model = createOpenAICompatible({
+        name: 'fixture',
+        baseURL: 'https://example.test/v1',
+        fetch: async (_url, init) => {
+          sent = JSON.parse(String(init?.body))
+          return Response.json({
+            choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+          })
+        }
+      }).chatModel('fixture')
+
+      const result = await generateText({
+        model,
+        messages: await convertToModelMessages(converter.toUIMessages(request)),
+        maxRetries: 0
+      })
+
+      expect(result.text).toBe('OK')
+      expect(sent).toMatchObject({
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'file', file: { file_data: 'data:application/pdf;base64,JVBERg==' } }]
+          }
+        ]
+      })
+    }
+  )
+
+  it('retains the original media type when the OpenAI-compatible provider rejects a PNG user input_file attachment', async () => {
+    const fileData =
+      'DATA:IMAGE/PNG;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+    const request = params({
+      input: [
+        { role: 'user', content: [{ type: 'input_file', filename: 'image.png', file_data: fileData }] }
+      ] as ResponsesCreateParams['input']
+    })
+    const model = createOpenAICompatible({
+      name: 'fixture',
+      baseURL: 'https://example.test/v1',
+      fetch: async () => {
+        throw new Error('Unexpected upstream request for a PNG file attachment')
+      }
+    }).chatModel('fixture')
+
+    const generation = generateText({
+      model,
+      messages: await convertToModelMessages(converter.toUIMessages(request)),
+      maxRetries: 0
+    })
+
+    await expect(generation).rejects.toThrow(UnsupportedFunctionalityError)
+    await expect(generation).rejects.toThrow('file part media type IMAGE/PNG')
   })
 
   it('emits a leading system message from instructions and a user message from a string input', () => {
@@ -263,6 +358,78 @@ describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
         { type: 'text', text: expect.stringContaining('call_id="c1"') },
         { type: 'file', mediaType: 'application/pdf', url: 'https://files.example/doc.pdf' }
       ]
+    })
+  })
+
+  it('sends a relocated function_call_output PDF input_file with mixed-case prefix to the OpenAI-compatible provider', async () => {
+    const request = params({
+      input: [
+        { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
+        {
+          type: 'function_call_output',
+          call_id: 'c1',
+          output: [{ type: 'input_file', filename: 'report.pdf', file_data: 'DATA:Application/PDF;base64,JVBERg==' }]
+        }
+      ] as ResponsesCreateParams['input']
+    })
+    let sent: unknown
+    const model = createOpenAICompatible({
+      name: 'fixture',
+      baseURL: 'https://example.test/v1',
+      fetch: async (_url, init) => {
+        sent = JSON.parse(String(init?.body))
+        return Response.json({
+          choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+        })
+      }
+    }).chatModel('fixture')
+
+    const result = await generateText({
+      model,
+      messages: await convertToModelMessages(converter.toUIMessages(request)),
+      maxRetries: 0
+    })
+
+    expect(result.text).toBe('OK')
+    expect(sent).toMatchObject({
+      messages: expect.arrayContaining([
+        expect.objectContaining({
+          role: 'user',
+          content: expect.arrayContaining([
+            expect.objectContaining({
+              type: 'file',
+              file: expect.objectContaining({ file_data: 'data:application/pdf;base64,JVBERg==' })
+            })
+          ])
+        })
+      ])
+    })
+  })
+
+  it('does not double-wrap media-type-less data URLs in input_file items', () => {
+    const rawDataUrl = 'data:;base64,JVBERg=='
+    const msgs = converter.toUIMessages(
+      params({
+        input: [
+          { role: 'user', content: [{ type: 'input_file', filename: 'report.pdf', file_data: rawDataUrl }] },
+          { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
+          {
+            type: 'function_call_output',
+            call_id: 'c1',
+            output: [{ type: 'input_file', filename: 'output.pdf', file_data: rawDataUrl }]
+          }
+        ] as ResponsesCreateParams['input']
+      })
+    )
+
+    expect(msgs[0]?.parts).toEqual([
+      { type: 'file', mediaType: 'application/pdf', url: rawDataUrl, filename: 'report.pdf' }
+    ])
+    expect(msgs[2]?.parts[1]).toEqual({
+      type: 'file',
+      mediaType: 'application/pdf',
+      url: rawDataUrl,
+      filename: 'output.pdf'
     })
   })
 
