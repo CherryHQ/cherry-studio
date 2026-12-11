@@ -22,6 +22,7 @@ type TestModel = {
 
 const state = vi.hoisted(() => ({
   quickAssistantId: '',
+  providers: [] as Array<{ id: string; name: string }>,
   assistant: undefined as { id: string; name: string } | undefined,
   defaultModel: {
     id: 'cherryai::qwen',
@@ -105,6 +106,10 @@ vi.mock('@renderer/utils/platform', () => ({
   }
 }))
 
+vi.mock('@renderer/hooks/useProvider', () => ({
+  useProviders: () => ({ providers: state.providers })
+}))
+
 vi.mock('@renderer/hooks/useAssistant', () => ({
   useAssistant: () => ({ assistant: state.assistant, model: undefined })
 }))
@@ -160,7 +165,11 @@ vi.mock('@renderer/components/chat/messages/utils/messageListItem', () => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, string>) =>
-      key === 'quickAssistant.input.placeholder.empty' ? `Ask ${options?.model ?? ''}` : key
+      key === 'quickAssistant.input.placeholder.empty'
+        ? `Ask ${options?.model ?? ''}`
+        : key === 'error.chat.provider_sign_in_required'
+          ? `Sign in to ${options?.provider} again`
+          : key
   })
 }))
 
@@ -478,6 +487,24 @@ describe('QuickAssistantView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
     await waitFor(() => expect(state.openDetail).toHaveBeenCalled())
     expect(state.openDetail.mock.calls.at(-1)?.[0].error).toMatchObject({ message: 'unmapped quick failure' })
+  })
+
+  it('names the provider that must sign in again instead of leaving the placeholder', async () => {
+    state.providers = [{ id: 'my-oauth', name: 'My OAuth' }]
+    state.sendMessage.mockImplementation(() => {
+      throw Object.assign(new Error('sign in required'), {
+        i18nKey: 'chat.provider_sign_in_required',
+        providerId: 'my-oauth'
+      })
+    })
+    render(<QuickAssistantView draggable={false} />)
+
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'hello' } })
+    fireEvent.keyDown(screen.getByTestId('quick-input'), { code: 'Enter', key: 'Enter' })
+
+    expect(await screen.findByText('Sign in to My OAuth again')).toBeInTheDocument()
+    expect(screen.queryByText(/\{\{provider\}\}/)).not.toBeInTheDocument()
+    state.providers = []
   })
 
   // Doctor needs the failed model and the provider status to diagnose a stream failure.
