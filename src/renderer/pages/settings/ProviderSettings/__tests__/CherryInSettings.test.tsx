@@ -14,12 +14,13 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 }))
 
 function renderProvider(provider: Record<string, unknown>) {
+  const updateProvider = vi.fn()
   useProviderMock.mockReturnValue({
     provider: { id: 'cherryin', ...provider },
-    updateProvider: vi.fn()
+    updateProvider
   })
 
-  return render(<CherryInSettings providerId="cherryin" />)
+  return { ...render(<CherryInSettings providerId="cherryin" />), updateProvider }
 }
 
 function renderWithBaseUrl(baseUrl: string) {
@@ -31,6 +32,47 @@ function checkedHostOptions() {
 }
 
 describe('CherryInSettings', () => {
+  it('switches co-hosted endpoints while keeping independently configured origins', async () => {
+    const user = userEvent.setup()
+    const { updateProvider } = renderProvider({
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': { baseUrl: 'https://open.cherryin.cc/v1' },
+        'openai-responses': { baseUrl: 'https://open.cherryin.cc/responses' },
+        'anthropic-messages': { baseUrl: 'https://relay.example/v1' },
+        'google-generate-content': { baseUrl: 'https://open.cherryin.cc:8443/google' }
+      }
+    })
+
+    await user.click(screen.getByRole('button'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /open\.cherryin\.ai/ }))
+
+    expect(updateProvider).toHaveBeenCalledExactlyOnceWith({
+      endpointConfigs: {
+        'openai-chat-completions': { baseUrl: 'https://open.cherryin.ai/v1' },
+        'openai-responses': { baseUrl: 'https://open.cherryin.ai/responses' },
+        'anthropic-messages': { baseUrl: 'https://relay.example/v1' },
+        'google-generate-content': { baseUrl: 'https://open.cherryin.cc:8443/google' }
+      }
+    })
+  })
+
+  it.each([undefined, 'invalid-url'])('leaves other endpoints alone when the primary URL is %s', async (baseUrl) => {
+    const user = userEvent.setup()
+    const { updateProvider } = renderProvider({
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': { baseUrl },
+        'anthropic-messages': { baseUrl: 'https://relay.example/v1' }
+      }
+    })
+
+    await user.click(screen.getByRole('button'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /open\.cherryin\.ai/ }))
+
+    expect(updateProvider).not.toHaveBeenCalled()
+  })
+
   it('shows a stored custom host instead of marking the first preset', async () => {
     const user = userEvent.setup()
     renderWithBaseUrl('https://open.cherryin.cc')

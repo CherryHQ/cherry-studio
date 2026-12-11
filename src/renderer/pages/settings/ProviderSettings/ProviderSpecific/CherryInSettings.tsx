@@ -39,29 +39,31 @@ const CherryInSettings: FC<CherryInSettingsProps> = ({ providerId }) => {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
 
-  const currentHost = useMemo(() => {
+  const currentUrl = useMemo(() => {
     // Use the primary endpoint's host: registry merge order is not stable, and a
     // non-default endpoint (e.g. anthropic-messages) may list a custom host first.
     const primaryBaseUrl = getProviderHostTopology(provider).primaryBaseUrl
-    if (!primaryBaseUrl) return API_HOST_OPTIONS[0].value
+    if (!primaryBaseUrl) return undefined
     try {
-      return new URL(primaryBaseUrl).hostname
+      return new URL(primaryBaseUrl)
     } catch {
-      return API_HOST_OPTIONS[0].value
+      return undefined
     }
   }, [provider])
+  const currentHost = currentUrl?.hostname ?? API_HOST_OPTIONS[0].value
 
   const handleHostChange = useCallback(
     async (value: string) => {
       setOpen(false)
-      const newEndpointConfigs = replaceEndpointConfigDomain(provider?.endpointConfigs, value)
+      if (!currentUrl || value === currentUrl.hostname) return
+      const newEndpointConfigs = replaceEndpointConfigDomain(provider?.endpointConfigs, value, currentUrl.origin)
       try {
         await updateProvider({ endpointConfigs: newEndpointConfigs })
       } catch {
         toast.error(t('settings.provider.save_failed'))
       }
     },
-    [provider?.endpointConfigs, t, updateProvider]
+    [currentUrl, provider?.endpointConfigs, t, updateProvider]
   )
 
   return (
