@@ -760,6 +760,13 @@ export const REGRESSION_CASES = [
     tasks: ['daily-20261211'],
     phase: 'modelsAndAssistants',
     capabilities: []
+  },
+  {
+    id: 'MP-181',
+    title: 'Send a generated image to the composer as a reference',
+    tasks: ['images', 'daily-20261211'],
+    phase: 'images',
+    capabilities: []
   }
 ] as const
 
