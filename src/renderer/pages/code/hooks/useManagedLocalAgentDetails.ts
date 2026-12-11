@@ -16,12 +16,15 @@ import { CodeCli, GATEWAY_CAPABLE_CLI_TOOLS, isApiGatewayProviderId } from '@sha
 import { useConfigMetadata } from './useConfigMetadata'
 import { useConfigPanelController } from './useConfigPanelController'
 import { useDeepSeekHarnessController } from './useDeepSeekHarnessController'
-import { useOpenClawGatewayController } from './useOpenClawGatewayController'
+import { useOpenClawGatewayController, type OpenClawStartupErrorState } from './useOpenClawGatewayController'
 import { useSortedSupportedProviders } from './useSortedSupportedProviders'
 
 const logger = loggerService.withContext('CodeCliPage')
 
-export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | CodeCli.DEEPSEEK_HARNESS) {
+export function useManagedLocalAgentDetails(
+  selectedCliTool: CodeCli.OPENCLAW | CodeCli.DEEPSEEK_HARNESS,
+  openClawStartupErrorState?: OpenClawStartupErrorState
+) {
   const { t } = useTranslation()
   const {
     currentToolState,
@@ -110,6 +113,7 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
   })
   const openClawGateway = useOpenClawGatewayController({
     selectedCliTool,
+    startupErrorState: openClawStartupErrorState,
     enabledProvider,
     currentProviderConfig: enabledProviderConfig,
     upsertProviderConfig,
@@ -202,7 +206,10 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
         else void webUi.onLaunch()
       },
       onStop: () => void webUi.onStop(),
-      onOpen: isDeepSeekHarnessTool ? deepSeekHarness.onOpenWebUi : openClawGateway.onOpenDashboard
+      onOpen: isDeepSeekHarnessTool ? deepSeekHarness.onOpenWebUi : openClawGateway.onOpenDashboard,
+      startupError: isDeepSeekHarnessTool ? null : openClawGateway.startupError,
+      onCopyStartupError: isDeepSeekHarnessTool ? undefined : openClawGateway.onCopyStartupError,
+      onDismissStartupError: isDeepSeekHarnessTool ? undefined : openClawGateway.onDismissStartupError
     },
     dialogs: {
       configPanelKey: configPanel.configPanelKey,
