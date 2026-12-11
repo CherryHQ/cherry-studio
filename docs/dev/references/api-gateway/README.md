@@ -320,7 +320,8 @@ rejects internal credentials. The public gateway lists enabled CherryAI subscrip
 chat models as `cherryai-subscription:<apiModelId>` only when the current Cherry
 Cloud snapshot both grants them and lists them in the server's gateway catalog
 (`gatewayModelIds`). Public requests and Code tool credentials are refused a Cloud
-model outside that catalog; an unreadable catalog opens none. If the snapshot
+model outside that catalog; an unreadable catalog opens none. Token-count
+endpoints skip the catalog and estimate from the stored model. If the snapshot
 refresh fails or takes longer than one second, the directory returns the other
 providers' models. The provider checks entitlements before sending
 requests, and the server enforces quota. Internal consumers still apply

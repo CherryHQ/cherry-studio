@@ -125,7 +125,8 @@ function transformModelToOpenAi(model: Model, provider?: Provider): ApiModel {
  * Resolve an enabled gateway model by its `providerId:apiModelId` address.
  *
  * @param options.cloudGatewayCatalog limit Cherry Cloud models to the server's gateway catalog; on by default
- *   for public requests and set for internal callers that stand in for an external client
+ *   for public requests and set for internal callers that stand in for an external client; token estimates turn it
+ *   off because they only read stored model metadata
  */
 export async function resolveGatewayModelAddress(
   modelAddress: string,

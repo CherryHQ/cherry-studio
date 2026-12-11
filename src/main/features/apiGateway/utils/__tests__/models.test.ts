@@ -360,6 +360,15 @@ describe('api gateway model listing', () => {
       await expect(resolveGatewayModelAddress(address, true)).resolves.toMatchObject({ model: cloudModel })
     })
 
+    it('resolves a Cloud model for token estimates without waiting on the Cloud sync', async () => {
+      mocks.syncEntitledModelsIfStale.mockReturnValue(new Promise(() => undefined))
+
+      await expect(
+        resolveGatewayModelAddress(`${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`, false, { cloudGatewayCatalog: false })
+      ).resolves.toMatchObject({ model: cloudModel })
+      expect(mocks.syncEntitledModelsIfStale).not.toHaveBeenCalled()
+    })
+
     it('opens no Cloud model to gateway clients while the gateway catalog is unreadable', async () => {
       mocks.syncEntitledModelsIfStale.mockResolvedValue({ entitledModelIds: [cloudModel.id], gatewayModelIds: null })
       expect((await getModels()).data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
