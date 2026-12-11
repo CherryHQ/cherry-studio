@@ -4,8 +4,15 @@ const { parse } = require('yaml')
 
 const { getExpectedReleaseArtifacts } = require('./artifacts')
 
-function validateReleaseArtifacts({ distDirectory, platform, productName, version, architecture }) {
-  const expected = getExpectedReleaseArtifacts({ platform, productName, version, architecture })
+function validateReleaseArtifacts({
+  distDirectory,
+  platform,
+  productName,
+  version,
+  architecture,
+  previewOnly = false
+}) {
+  const expected = getExpectedReleaseArtifacts({ platform, productName, version, architecture, previewOnly })
 
   for (const fileName of expected.files) {
     const filePath = path.join(distDirectory, fileName)

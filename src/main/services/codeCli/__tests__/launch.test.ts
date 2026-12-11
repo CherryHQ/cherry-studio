@@ -79,7 +79,10 @@ function installSystemCommands(...names: string[]) {
 
 describe('local agent installation resolution', () => {
   let directory: string
-  const sdkBinary = { getInstalledExecutable: vi.fn<() => string | undefined>() }
+  const sdkBinary = {
+    getInstalledExecutable: vi.fn<() => string | undefined>(),
+    getStatus: vi.fn<() => { version?: string } | undefined>()
+  }
   it.each([
     [{}, 'http://saved.invalid', undefined, 'saved-token'],
     [{ ANTHROPIC_BASE_URL: 'http://custom.invalid' }, 'http://custom.invalid', undefined, undefined],
@@ -138,6 +141,7 @@ describe('local agent installation resolution', () => {
     inventory.snapshots = {}
     inventory.bundledGitDir = null
     sdkBinary.getInstalledExecutable.mockReset()
+    sdkBinary.getStatus.mockReset()
     MockApplicationUtils.setService('ClaudeCodeBinaryService', sdkBinary)
   })
   afterEach(async () => {
@@ -153,10 +157,12 @@ describe('local agent installation resolution', () => {
     await expect(resolveLocalAgentCli(claude)).rejects.toMatchObject({ code: 'LOCAL_AGENT_NOT_INSTALLED' })
 
     sdkBinary.getInstalledExecutable.mockReturnValue(sdkExecutable)
+    sdkBinary.getStatus.mockReturnValue({ version: '2.1.100' })
     expect((await detectLocalAgents()).find(({ presetId }) => presetId === 'claude')).toMatchObject({
       source: 'bundled',
       path: sdkExecutable,
-      terminalPath: sdkExecutable
+      terminalPath: sdkExecutable,
+      version: '2.1.100'
     })
     await expect(resolveLocalAgentCli(claude)).resolves.toMatchObject({ executable: sdkExecutable })
     await expect(resolveClaudeLaunch(claude, directory, signal, 'models')).resolves.toMatchObject({
@@ -1063,5 +1069,32 @@ agent_servers:
     } finally {
       statSpy.mockRestore()
     }
+  })
+
+  it('disables self-updater for bundled Claude terminal launches unless overridden', async () => {
+    const sdkExecutable = path.join(directory, 'Toolchain', process.platform === 'win32' ? 'claude.exe' : 'claude')
+    inventory.snapshots.claude = { name: 'claude', availability: { source: 'none' } }
+    sdkBinary.getInstalledExecutable.mockReturnValue(sdkExecutable)
+
+    await openLocalAgentTerminal({ ...config, presetId: 'claude' })
+    expect(inventory.openTerminal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        executable: sdkExecutable,
+        env: expect.objectContaining({ DISABLE_AUTOUPDATER: '1' })
+      })
+    )
+
+    await openLocalAgentTerminal({ ...config, presetId: 'claude', env: { DISABLE_AUTOUPDATER: '0' } })
+    expect(inventory.openTerminal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        executable: sdkExecutable,
+        env: expect.objectContaining({ DISABLE_AUTOUPDATER: '0' })
+      })
+    )
+
+    installSystemCommands('claude')
+    await openLocalAgentTerminal({ ...config, presetId: 'claude' })
+    const systemEnv = inventory.openTerminal.mock.calls.at(-1)?.[0]?.env
+    expect(systemEnv).not.toHaveProperty('DISABLE_AUTOUPDATER')
   })
 })

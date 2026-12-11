@@ -19,7 +19,10 @@ const installerMock = vi.hoisted(() => ({
   installCli: vi.fn(),
   uninstallCli: vi.fn()
 }))
-const claudeBinaryMock = vi.hoisted(() => ({ getInstalledExecutable: vi.fn<() => string | undefined>() }))
+const claudeBinaryMock = vi.hoisted(() => ({
+  getInstalledExecutable: vi.fn<() => string | undefined>(),
+  getStatus: vi.fn<() => { version?: string } | undefined>()
+}))
 const deepSeekHarnessMock = vi.hoisted(() => ({ writeConfigFiles: vi.fn() }))
 const hermesDashboardMock = vi.hoisted(() => ({ writeConfigFiles: vi.fn() }))
 const antigravityLaunchMock = vi.hoisted(() => vi.fn())
@@ -197,6 +200,7 @@ describe('CodeCliService', () => {
     installerMock.installCli.mockResolvedValue({ ok: true, reused: false, path: '/usr/local/bin/codex' })
     installerMock.uninstallCli.mockResolvedValue({ ok: true })
     claudeBinaryMock.getInstalledExecutable.mockReset()
+    claudeBinaryMock.getStatus.mockReset()
     binaryManagerMock.removeTool.mockResolvedValue({ status: 'removed' })
     skillServiceMock.syncBuiltinSkill.mockReset().mockResolvedValue(false)
     skillServiceMock.uninstallBuiltinSkill.mockReset().mockResolvedValue(false)
@@ -580,6 +584,57 @@ describe('CodeCliService', () => {
         const script = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
         expect(script).toContain('OPENCODE_DISABLE_AUTOUPDATE=')
         expect(script).not.toContain('_cherry_mise_key')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
+  describe('run (bundled Claude launch)', () => {
+    const originalPlatform = process.platform
+
+    beforeEach(async () => {
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+      const fs = (await import('node:fs')).default
+      vi.mocked(fs.existsSync).mockReturnValue(true)
+    })
+
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    })
+
+    it('sets DISABLE_AUTOUPDATER=1 only when launching bundled Claude binary', async () => {
+      vi.useFakeTimers()
+      try {
+        const fs = (await import('node:fs')).default
+        const { codeCliService } = await loadModules()
+
+        binaryManagerMock.getToolSnapshots.mockResolvedValueOnce({
+          claude: { name: 'claude', availability: { source: 'none' } }
+        })
+        claudeBinaryMock.getInstalledExecutable.mockReturnValue('/mock/sdk/claude')
+        claudeBinaryMock.getStatus.mockReturnValue({ version: '2.1.100' })
+
+        const bundledResult = await codeCliService.run({
+          mode: 'own-login',
+          cliTool: CodeCli.CLAUDE_CODE,
+          directory: '/tmp/project'
+        })
+        expect(bundledResult.success).toBe(true)
+        const bundledScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        expect(bundledScript).toContain("export DISABLE_AUTOUPDATER='1'")
+
+        binaryManagerMock.getToolSnapshots.mockResolvedValueOnce({
+          claude: { name: 'claude', availability: { source: 'system', path: '/usr/bin/claude' } }
+        })
+        const systemResult = await codeCliService.run({
+          mode: 'own-login',
+          cliTool: CodeCli.CLAUDE_CODE,
+          directory: '/tmp/project'
+        })
+        expect(systemResult.success).toBe(true)
+        const systemScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        expect(systemScript).not.toContain('DISABLE_AUTOUPDATER')
       } finally {
         vi.useRealTimers()
       }
@@ -978,6 +1033,57 @@ describe('CodeCliService', () => {
     })
   })
 
+  describe('run (bundled Claude launch)', () => {
+    const originalPlatform = process.platform
+
+    beforeEach(async () => {
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+      const fs = (await import('node:fs')).default
+      vi.mocked(fs.existsSync).mockReturnValue(true)
+    })
+
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    })
+
+    it('sets DISABLE_AUTOUPDATER=1 only when launching bundled Claude binary', async () => {
+      vi.useFakeTimers()
+      try {
+        const fs = (await import('node:fs')).default
+        const { codeCliService } = await loadModules()
+
+        binaryManagerMock.getToolSnapshots.mockResolvedValueOnce({
+          claude: { name: 'claude', availability: { source: 'none' } }
+        })
+        claudeBinaryMock.getInstalledExecutable.mockReturnValue('/mock/sdk/claude')
+        claudeBinaryMock.getStatus.mockReturnValue({ version: '2.1.100' })
+
+        const bundledResult = await codeCliService.run({
+          mode: 'own-login',
+          cliTool: CodeCli.CLAUDE_CODE,
+          directory: '/tmp/project'
+        })
+        expect(bundledResult.success).toBe(true)
+        const bundledScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        expect(bundledScript).toContain("export DISABLE_AUTOUPDATER='1'")
+
+        binaryManagerMock.getToolSnapshots.mockResolvedValueOnce({
+          claude: { name: 'claude', availability: { source: 'system', path: '/usr/bin/claude' } }
+        })
+        const systemResult = await codeCliService.run({
+          mode: 'own-login',
+          cliTool: CodeCli.CLAUDE_CODE,
+          directory: '/tmp/project'
+        })
+        expect(systemResult.success).toBe(true)
+        const systemScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        expect(systemScript).not.toContain('DISABLE_AUTOUPDATER')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
   describe('run (win32 launch assembles a temp .bat and hands it to the terminal)', () => {
     const originalPlatform = process.platform
 
@@ -1255,6 +1361,57 @@ describe('CodeCliService', () => {
         // The user's own mise settings pass through untouched; Cherry's isolated
         // MISE_DATA_DIR must never redirect a system CLI's shims.
         expect(spawnEnv.MISE_DATA_DIR).toBe('C:\\Users\\me\\mise-data')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
+  describe('run (bundled Claude launch)', () => {
+    const originalPlatform = process.platform
+
+    beforeEach(async () => {
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+      const fs = (await import('node:fs')).default
+      vi.mocked(fs.existsSync).mockReturnValue(true)
+    })
+
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    })
+
+    it('sets DISABLE_AUTOUPDATER=1 only when launching bundled Claude binary', async () => {
+      vi.useFakeTimers()
+      try {
+        const fs = (await import('node:fs')).default
+        const { codeCliService } = await loadModules()
+
+        binaryManagerMock.getToolSnapshots.mockResolvedValueOnce({
+          claude: { name: 'claude', availability: { source: 'none' } }
+        })
+        claudeBinaryMock.getInstalledExecutable.mockReturnValue('/mock/sdk/claude')
+        claudeBinaryMock.getStatus.mockReturnValue({ version: '2.1.100' })
+
+        const bundledResult = await codeCliService.run({
+          mode: 'own-login',
+          cliTool: CodeCli.CLAUDE_CODE,
+          directory: '/tmp/project'
+        })
+        expect(bundledResult.success).toBe(true)
+        const bundledScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        expect(bundledScript).toContain("export DISABLE_AUTOUPDATER='1'")
+
+        binaryManagerMock.getToolSnapshots.mockResolvedValueOnce({
+          claude: { name: 'claude', availability: { source: 'system', path: '/usr/bin/claude' } }
+        })
+        const systemResult = await codeCliService.run({
+          mode: 'own-login',
+          cliTool: CodeCli.CLAUDE_CODE,
+          directory: '/tmp/project'
+        })
+        expect(systemResult.success).toBe(true)
+        const systemScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        expect(systemScript).not.toContain('DISABLE_AUTOUPDATER')
       } finally {
         vi.useRealTimers()
       }

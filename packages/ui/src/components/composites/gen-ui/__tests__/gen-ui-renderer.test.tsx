@@ -3,11 +3,13 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // @vitest-environment jsdom
+import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
 import comparison from '@cherrystudio/gen-ui-protocol/fixtures/comparison.json'
 import dashboard from '@cherrystudio/gen-ui-protocol/fixtures/dashboard.json'
 import form from '@cherrystudio/gen-ui-protocol/fixtures/form.json'
 
 import { GenUiRenderer, type GenUiRendererProps } from '..'
+import { toRenderSpec } from '../registry'
 
 // ECharts needs a canvas jsdom lacks; the chart's own tests cover drawing.
 vi.mock('../../chart', () => ({
@@ -31,6 +33,31 @@ const askCity = {
   ]
 }
 
+function pieInput(values: number[]) {
+  return {
+    elements: [
+      { id: 'card', type: 'Card', props: {}, children: ['chart'] },
+      {
+        id: 'chart',
+        type: 'Chart',
+        props: {
+          type: 'pie',
+          title: 'Sales by region',
+          categories: ['East', 'West'],
+          series: [{ name: 'Sales', values }]
+        }
+      }
+    ]
+  }
+}
+
+function expectZeroValues() {
+  expect(screen.getAllByRole('term').map((term) => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
+    ['East', '0'],
+    ['West', '0']
+  ])
+}
+
 describe('GenUiRenderer', () => {
   it('renders the stored fixtures with Cherry Studio components', () => {
     renderUi(comparison)
@@ -50,6 +77,39 @@ describe('GenUiRenderer', () => {
     expect(screen.getByRole('textbox', { name: 'Destination' })).toBeTruthy()
     expect(screen.getByRole('radio', { name: 'Moderate' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByRole('button', { name: 'Plan my trip' })).toBeTruthy()
+  })
+
+  it('shows each zero value in a pie chart with complete all-zero data', () => {
+    renderUi(pieInput([0, 0]))
+
+    expect(screen.getByText('Sales by region').tagName).toBe('FIGCAPTION')
+    expectZeroValues()
+    expect(screen.queryByRole('img', { name: 'Sales by region' })).toBeNull()
+  })
+
+  it('renders the pie chart for mixed zero and positive values', () => {
+    renderUi(pieInput([2, 0]))
+
+    expect(screen.getByRole('img', { name: 'Sales by region' })).toBeTruthy()
+    expect(screen.queryByRole('term')).toBeNull()
+  })
+
+  it('updates the pie chart as streamed values become complete and then positive', () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<GenUiRenderer input={pieInput([0])} interactive={false} onSend={onSend} />)
+
+    expect(screen.getByRole('img', { name: 'Sales by region' })).toBeTruthy()
+    expect(screen.queryByRole('term')).toBeNull()
+
+    rerender(<GenUiRenderer input={pieInput([0, 0])} interactive={false} onSend={onSend} />)
+
+    expectZeroValues()
+    expect(screen.queryByRole('img', { name: 'Sales by region' })).toBeNull()
+
+    rerender(<GenUiRenderer input={pieInput([0, 0.5])} interactive={false} onSend={onSend} />)
+
+    expect(screen.getByRole('img', { name: 'Sales by region' })).toBeTruthy()
+    expect(screen.queryByRole('term')).toBeNull()
   })
 
   it('selects the last of 12 tabs by mouse and keyboard', async () => {
@@ -147,5 +207,237 @@ describe('GenUiRenderer', () => {
     renderUi({ elements: [{ id: 'pin', type: 'Icon', props: { name: 'location', tone: 'success' } }] })
     expect(screen.queryByRole('img')).toBeNull()
     expect(document.querySelector('[data-slot="gen-ui"] svg')?.getAttribute('class')).toContain('text-success')
+  })
+
+  // #26800: Long unbroken strings overflow GenUI cards unless they can wrap within the available width.
+  describe('long unbroken content', () => {
+    const longToken = '0123456789abcdef'.repeat(12)
+
+    function getExactText(text: string) {
+      const element = screen.getByText(text, { normalizer: (value) => value })
+      expect(element.textContent).toBe(text)
+      return element
+    }
+
+    it('preserves card and Text content, including explicit whitespace', () => {
+      const title = `CardTitle${longToken}`
+      const description = `CardDescription${longToken}`
+      const text = `Text  title\n${longToken}`
+      const code = `code_${longToken}`
+      renderUi({
+        elements: [
+          { id: 'card', type: 'Card', props: { title, description }, children: ['row'] },
+          { id: 'row', type: 'Stack', props: { direction: 'horizontal' }, children: ['title', 'code'] },
+          { id: 'title', type: 'Text', props: { variant: 'title', text } },
+          { id: 'code', type: 'Text', props: { variant: 'code', text: code } }
+        ]
+      })
+
+      const heading = screen.getByRole('heading', { name: title })
+      expect(heading.textContent).toBe(title)
+      const header = heading.closest('header')
+      expect(getExactText(description).closest('header')).toBe(header)
+      expect(header?.classList.contains('wrap-anywhere')).toBe(true)
+
+      const codeText = getExactText(code)
+      for (const paragraph of [getExactText(text), codeText]) {
+        expect(paragraph.tagName).toBe('P')
+        expect([...paragraph.classList]).toEqual(
+          expect.arrayContaining(['min-w-0', 'wrap-anywhere', 'whitespace-pre-wrap'])
+        )
+      }
+      expect(codeText.classList.contains('w-fit')).toBe(true)
+    })
+
+    it('keeps Metric text on its colored node and reserves space for the trend icon and percentage', () => {
+      const metricLabel = `Metric${longToken}`
+      const value = '123456789012'.repeat(4)
+      const delta = `+${longToken}%`
+      const progressLabel = `Progress${longToken}`
+      renderUi({
+        elements: [
+          { id: 'metric', type: 'Metric', props: { label: metricLabel, value, delta, trend: 'up' } },
+          { id: 'progress', type: 'Progress', props: { label: progressLabel, value: 73 } }
+        ]
+      })
+
+      const deltaText = screen.getByText(delta)
+      expect(deltaText.textContent).toBe(delta)
+      expect(deltaText.tagName).toBe('SPAN')
+      expect(deltaText.classList.contains('text-success')).toBe(true)
+      expect(deltaText.querySelector('svg')?.classList.contains('shrink-0')).toBe(true)
+      const metric = deltaText.parentElement
+      expect(getExactText(metricLabel).parentElement).toBe(metric)
+      expect(getExactText(value).parentElement).toBe(metric)
+      expect(metric?.classList.contains('min-w-0')).toBe(true)
+      expect(metric?.classList.contains('wrap-anywhere')).toBe(true)
+
+      const label = getExactText(progressLabel)
+      const percentage = getExactText('73%')
+      expect(label.tagName).toBe('SPAN')
+      expect(label.classList.contains('min-w-0')).toBe(true)
+      expect(label.classList.contains('wrap-anywhere')).toBe(true)
+      expect(percentage.classList.contains('shrink-0')).toBe(true)
+      expect(label.parentElement).toBe(percentage.parentElement)
+    })
+
+    it('preserves both Alert text mappings, list items and chart captions', () => {
+      const message = `AlertMessage${longToken}`
+      const title = `AlertTitle${longToken}`
+      const description = `AlertDescription${longToken}`
+      const item = `ListItem${longToken}`
+      const chartTitle = `ChartTitle${longToken}`
+      renderUi({
+        elements: [
+          { id: 'message', type: 'Alert', props: { text: message } },
+          { id: 'details', type: 'Alert', props: { title, text: description } },
+          { id: 'list', type: 'List', props: { items: [item] } },
+          {
+            id: 'chart',
+            type: 'Chart',
+            props: { type: 'bar', title: chartTitle, categories: ['A'], series: [{ name: 'Count', values: [1] }] }
+          }
+        ]
+      })
+
+      const messageNode = getExactText(message)
+      const titleNode = getExactText(title)
+      const descriptionNode = getExactText(description)
+      expect(messageNode.getAttribute('data-slot')).toBe('alert-message')
+      expect(titleNode.getAttribute('data-slot')).toBe('alert-message')
+      expect(descriptionNode.getAttribute('data-slot')).toBe('alert-description')
+      const detailsAlert = titleNode.closest('[data-slot="alert"]')
+      expect(descriptionNode.closest('[data-slot="alert"]')).toBe(detailsAlert)
+      for (const alert of [messageNode.closest('[data-slot="alert"]'), detailsAlert]) {
+        expect(alert?.classList.contains('min-w-0')).toBe(true)
+        expect(alert?.classList.contains('wrap-anywhere')).toBe(true)
+      }
+
+      expect(screen.getByRole('listitem').textContent).toBe(item)
+      expect(screen.getByRole('list').classList.contains('wrap-anywhere')).toBe(true)
+      const caption = getExactText(chartTitle)
+      expect(caption.tagName).toBe('FIGCAPTION')
+      expect(caption.classList.contains('wrap-anywhere')).toBe(true)
+    })
+
+    it('preserves field titles and horizontal radio and checkbox option labels', () => {
+      const inputLabel = `Input${longToken}`
+      const selectLabel = `Select${longToken}`
+      const radioLabel = `RadioGroup${longToken}`
+      const checkboxLabel = `CheckboxGroup${longToken}`
+      const radioOption = `RadioOption${longToken}`
+      const checkboxOption = `CheckboxOption${longToken}`
+      renderUi({
+        elements: [
+          { id: 'input', type: 'Input', props: { name: 'input', label: inputLabel } },
+          { id: 'select', type: 'Select', props: { name: 'select', label: selectLabel, options: ['A'] } },
+          {
+            id: 'radio',
+            type: 'RadioGroup',
+            props: { name: 'radio', label: radioLabel, direction: 'horizontal', options: [radioOption] }
+          },
+          {
+            id: 'checkbox',
+            type: 'CheckboxGroup',
+            props: { name: 'checkbox', label: checkboxLabel, options: [checkboxOption] }
+          }
+        ]
+      })
+
+      for (const text of [inputLabel, selectLabel, radioLabel, checkboxLabel, radioOption, checkboxOption]) {
+        const label = getExactText(text)
+        expect(label.tagName).toBe('LABEL')
+        expect(label.classList.contains('wrap-anywhere')).toBe(true)
+      }
+      for (const option of [radioOption, checkboxOption]) {
+        expect(screen.getByText(option).classList.contains('font-normal')).toBe(true)
+      }
+    })
+  })
+
+  it('treats missing Object.prototype table column keys as empty and preserves own values', () => {
+    const input = {
+      elements: [
+        {
+          id: 'table',
+          type: 'Table',
+          props: {
+            columns: [
+              { key: 'name', label: 'Name' },
+              { key: '__proto__', label: '__proto__' },
+              { key: 'constructor', label: 'constructor' },
+              { key: 'toString', label: 'toString' },
+              { key: 'valueOf', label: 'valueOf' },
+              { key: 'hasOwnProperty', label: 'hasOwnProperty' }
+            ],
+            rows: [{ name: 'Sparse' }, { name: 'Own', constructor: 'Custom', toString: 'own()' }] as Record<
+              string,
+              string
+            >[]
+          }
+        }
+      ]
+    }
+
+    renderUi(input)
+    const rows = screen.getAllByRole('row')
+    expect(rows).toHaveLength(3)
+    expect(Array.from(rows[1].querySelectorAll('td'), (cell) => cell.textContent)).toEqual([
+      'Sparse',
+      '',
+      '',
+      '',
+      '',
+      ''
+    ])
+    expect(Array.from(rows[2].querySelectorAll('td'), (cell) => cell.textContent)).toEqual([
+      'Own',
+      '',
+      'Custom',
+      'own()',
+      '',
+      ''
+    ])
+
+    const spec = toRenderSpec(buildGenUiView(input)!)
+    expect(spec.elements.table.props.cells).toEqual([
+      ['Sparse', null, null, null, null, null],
+      ['Own', null, 'Custom', 'own()', null, null]
+    ])
+
+    const directSpec = toRenderSpec({
+      root: 'table',
+      fields: new Map(),
+      elements: {
+        table: {
+          id: 'table',
+          type: 'Table',
+          children: [],
+          props: {
+            columns: [
+              { key: 'name', label: 'Name' },
+              { key: '__proto__', label: '__proto__' }
+            ],
+            rows: [
+              Object.fromEntries([
+                ['name', 'Own'],
+                ['__proto__', 'null']
+              ])
+            ]
+          }
+        }
+      }
+    })
+    expect(directSpec.elements.table.props.cells).toEqual([['Own', 'null']])
+  })
+
+  it('preserves an element with id "__proto__" as an own spec entry', () => {
+    const input = { elements: [{ id: '__proto__', type: 'Text', props: { text: 'Prototype key' } }] }
+    renderUi(input)
+    expect(screen.getByText('Prototype key')).toBeTruthy()
+
+    const spec = toRenderSpec(buildGenUiView(input)!)
+    expect(Object.hasOwn(spec.elements, '__proto__')).toBe(true)
+    expect(Object.getPrototypeOf(spec.elements)).toBe(Object.prototype)
   })
 })

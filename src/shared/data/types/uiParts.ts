@@ -205,7 +205,8 @@ export interface CommandApprovalDetails {
   cwd?: string
   revision: string
   reason: string
-  rules: { ruleId: string; reasonCode: string; evidence: string }[]
+  /** `label` is the localized rule name; approvals persisted before it existed omit it. */
+  rules: { ruleId: string; reasonCode: string; evidence: string; label?: string }[]
 }
 
 /** A single actionable step in an AI error diagnosis. */

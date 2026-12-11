@@ -26,21 +26,18 @@
         margin: 0;
       }
 
-      /* The boot overlay owns the background until the app's theme styles have loaded. */
+      /* Keep the window material visible while the startup logo is shown. */
       body:has(> #spinner) {
         background-color: transparent;
       }
 
       #spinner {
         position: fixed;
-        width: 100vw;
-        height: 100vh;
-        flex-direction: row;
+        inset: 0;
+        display: flex;
         justify-content: center;
         align-items: center;
-        display: flex;
-        color-scheme: light dark;
-        background: Canvas;
+        app-region: drag;
       }
 
       #spinner img {

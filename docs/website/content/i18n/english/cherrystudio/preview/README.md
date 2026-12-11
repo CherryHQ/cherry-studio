@@ -14,7 +14,7 @@ The table below lists the main features covered in this section and where to fin
 | [Work](../../advanced-basic/agent.md) | Work is the agent: it carries out tasks on its own — reading files, running commands, multi-step reasoning | **Launchpad → Work** |
 | [Paintings](drawing.md) | Use text-to-image models | **Launchpad → Paintings** |
 | [Translation](translation.md) | Fast side-by-side translation | **Launchpad → Translation** |
-| [Mini Apps](../../cherry-studio/preview/app/README.md) | Run frequently used websites, or install local mini apps that can call Cherry AI | **Launchpad → MiniApp** |
+| [Mini Apps](../../cherry-studio/preview/app/README.md) | Run frequently used websites, or install local mini apps that can call Cherry AI | **Launchpad → Mini Apps** |
 | [Knowledge Base](knowledge-base.md) | Vector search over documents, URLs and notes | **Launchpad → Knowledge Base** |
 | [Files](files.md) | View attachments from chats, paintings, knowledge bases and more in one place | **Launchpad → Files** |
 | [Agent services](../../advanced-basic/developer-tools/code-cli.md) | Install, configure and launch AI coding CLI tools | **Settings → Agent services** |

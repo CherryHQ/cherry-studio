@@ -949,9 +949,12 @@ it.each([
       .filter(({ method }) => method === promptMethod)
       .map(({ params }) => (params.prompt ?? params.input)?.map(({ text }) => text))
     expect(prompts).toHaveLength(2)
+    expect(prompts[0]).toHaveLength(1)
     expect(prompts[0]?.[0]).toContain('Keep the blue notebook')
     expect(prompts[0]?.[0]).toContain('Notebook saved')
-    expect(prompts[0]?.at(-1)).toBe('What did we save?')
+    expect(prompts[0]?.[0]).toMatch(
+      /End of previous conversation\. Continue with the new user message below\.\nWhat did we save\?$/
+    )
     expect(prompts[1]).toEqual(['Next question'])
     expect(agentSessionMessageService.getSessionMessage('session', remembered.id).data.parts).toEqual([
       { type: 'text', text: 'Keep the blue notebook' }
