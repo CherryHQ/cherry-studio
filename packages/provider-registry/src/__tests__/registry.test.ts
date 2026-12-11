@@ -49,6 +49,33 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Vuto as a keyed provider with chat, responses and Anthropic endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('vuto')
+
+    expect(provider).toMatchObject({
+      name: 'Vuto',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://vuto.ai/v2',
+          modelsApiUrls: { default: 'https://vuto.ai/v2/models' }
+        },
+        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://vuto.ai/v2' },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://vuto.ai/v2' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://vuto.ai/console/keys',
+          docs: 'https://vuto.ai/developers',
+          models: 'https://vuto.ai/developers',
+          official: 'https://vuto.ai'
+        }
+      }
+    })
+  })
+
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
     const provider = createRegistry(bundledCatalog).findProvider('rapid-mlx')
 

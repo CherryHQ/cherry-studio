@@ -43,6 +43,7 @@ import { CloudflareIcon } from './cloudflare'
 import { CohereIcon } from './cohere'
 import { ComfyuiIcon } from './comfyui/comfyui'
 import { CommandcodeIcon } from './commandcode/commandcode'
+import { VutoIcon } from './vuto/vuto'
 import { ComposioIcon } from './composio'
 import { CozeIcon } from './coze'
 import { DangbeiIcon } from './dangbei'
@@ -222,6 +223,7 @@ export const PROVIDER_ICON_CATALOG = {
   cohere: CohereIcon,
   comfyui: ComfyuiIcon,
   commandcode: CommandcodeIcon,
+  vuto: VutoIcon,
   composio: ComposioIcon,
   coze: CozeIcon,
   dangbei: DangbeiIcon,

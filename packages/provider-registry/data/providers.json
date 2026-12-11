@@ -2999,7 +2999,39 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Vuto - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://vuto.ai/v2"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://vuto.ai/v2",
+          "modelsApiUrls": {
+            "default": "https://vuto.ai/v2/models"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://vuto.ai/v2"
+        }
+      },
+      "id": "vuto",
+      "metadata": {
+        "website": {
+          "apiKey": "https://vuto.ai/console/keys",
+          "docs": "https://vuto.ai/developers",
+          "models": "https://vuto.ai/developers",
+          "official": "https://vuto.ai"
+        }
+      },
+      "name": "Vuto"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "c688238c68b03dc5"
 }

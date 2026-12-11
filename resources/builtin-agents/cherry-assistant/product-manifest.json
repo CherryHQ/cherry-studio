@@ -1181,6 +1181,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "vuto",
+        "name": "Vuto"
       }
     ]
   },

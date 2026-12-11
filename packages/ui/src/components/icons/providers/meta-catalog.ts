@@ -41,6 +41,7 @@ import { meta as cloudflareMeta } from './cloudflare/meta'
 import { meta as cohereMeta } from './cohere/meta'
 import { meta as comfyuiMeta } from './comfyui/meta'
 import { meta as commandcodeMeta } from './commandcode/meta'
+import { meta as vutoMeta } from './vuto/meta'
 import { meta as composioMeta } from './composio/meta'
 import { meta as cozeMeta } from './coze/meta'
 import { meta as dangbeiMeta } from './dangbei/meta'
@@ -219,6 +220,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   cohere: cohereMeta,
   comfyui: comfyuiMeta,
   commandcode: commandcodeMeta,
+  vuto: vutoMeta,
   composio: composioMeta,
   coze: cozeMeta,
   dangbei: dangbeiMeta,

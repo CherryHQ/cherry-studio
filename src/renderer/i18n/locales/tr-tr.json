@@ -4030,6 +4030,7 @@
   "provider.claude-code": "Claude Code",
   "provider.comfyui": "ComfyUI",
   "provider.commandcode": "Command Code",
+  "provider.vuto": "Vuto",
   "provider.copilot": "GitHub Copilot",
   "provider.dashscope": "Qianwen AI platform - CN",
   "provider.deepseek": "DeepSeek",
