@@ -103,11 +103,15 @@ describe('Artboard iterate action (#25593)', () => {
   })
 
   it('hides the iterate action for SVG outputs that cannot be sent as image input', () => {
-    const binaryImage = vi.fn().mockResolvedValue({
-      data: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'),
-      mime: 'image/svg'
-    })
-    ;(window as unknown as { api: unknown }).api = { file: { binaryImage } }
+    const svgContent = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>')
+    ;(window as unknown as { api: unknown }).api = {
+      ipcApi: {
+        request: async (route: string) => {
+          if (route !== 'file.read') throw new Error(`Unexpected request: ${route}`)
+          return { ok: true, data: { content: svgContent, mime: 'image/svg+xml' } }
+        }
+      }
+    }
     const onIterateAsInput = vi.fn()
     render(
       <Artboard
