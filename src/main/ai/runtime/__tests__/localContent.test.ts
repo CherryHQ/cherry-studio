@@ -45,6 +45,16 @@ describe('localContent and acpContent', () => {
     await rm(cwd, { recursive: true, force: true })
   })
 
+  it.each(['p2p', 'group'])('delivers Feishu %s text unchanged with source chat metadata', async (chatType) => {
+    const input = userInput([
+      { type: 'text', text: '/skill:example' },
+      { type: 'data-channel-context', data: { channel: 'feishu', chatId: 'oc_chat', chatType } }
+    ])
+    const expected = [{ type: 'text', text: '/skill:example' }]
+    await expect(localContent(input, true)).resolves.toEqual(expected)
+    await expect(acpContent(input, { image: true, audio: false, embeddedContext: true })).resolves.toEqual(expected)
+  })
+
   describe('localContent', () => {
     it('sends both Attached files path and native image block for local images when images=true', async () => {
       const imagePath = path.join(cwd, 'shot.png')

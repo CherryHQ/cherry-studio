@@ -37,6 +37,7 @@ export type ChannelMessageEvent = {
 
 export type ChannelCommandEvent = {
   chatId: string
+  chatType?: string
   /** Stable external conversation identity. Defaults to chatId for platforms without threads. */
   conversationId?: string
   userId: string

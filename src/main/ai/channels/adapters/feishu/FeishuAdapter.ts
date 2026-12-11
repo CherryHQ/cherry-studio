@@ -504,6 +504,7 @@ class FeishuAdapter extends ChannelAdapter {
       const parts = text.split(/\s+/)
       this.emit('command', {
         chatId: message.chatId,
+        chatType: message.chatType,
         ...conversation,
         userId: message.senderId,
         userName: message.senderName ?? '',

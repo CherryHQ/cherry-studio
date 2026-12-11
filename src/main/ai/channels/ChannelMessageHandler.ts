@@ -578,9 +578,19 @@ export class ChannelMessageHandler {
             TYPING_INTERVAL_MS
           )
           try {
+            const userParts: CherryMessagePart[] = [{ type: 'text', text: '/compact' }]
+            if (command.chatType) {
+              userParts.push(
+                createChannelContextPart({
+                  channel: adapter.channelType,
+                  chatId: command.chatId,
+                  chatType: command.chatType
+                })
+              )
+            }
             const response = await this.collectStreamResponse(
               session,
-              [{ type: 'text', text: '/compact' }],
+              userParts,
               abortController,
               adapter,
               command.chatId,

@@ -49,7 +49,7 @@ export async function buildLocalPromptContent(
   const attachments: Array<{ filename?: string; path: string }> = []
 
   for (const part of message.data.parts ?? []) {
-    if (part.type === 'data-knowledge-scope') continue
+    if (part.type === 'data-knowledge-scope' || part.type === 'data-channel-context') continue
     if (part.type === 'text') {
       textParts.push(part.text)
       continue

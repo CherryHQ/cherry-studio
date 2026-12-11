@@ -665,7 +665,7 @@ describe('ChannelMessageHandler', () => {
     expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'New session created.', { replyToMessageId: undefined })
   })
 
-  it('handleCommand /compact sends /compact with the bound channel permission mode', async () => {
+  it('handleCommand /compact preserves the command text, chat identity and bound channel permission mode', async () => {
     const channel = channelService.getChannel('channel-1')!
     vi.mocked(channelService.getChannel)
       .mockReturnValueOnce({ ...channel, permissionMode: 'plan' })
@@ -685,6 +685,7 @@ describe('ChannelMessageHandler', () => {
 
     await channelMessageHandler.handleCommand(adapter, {
       chatId: 'chat-1',
+      chatType: 'group',
       userId: 'user-1',
       userName: 'User',
       command: 'compact'
@@ -694,7 +695,10 @@ describe('ChannelMessageHandler', () => {
     expect(mockStartAgentSessionRun).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId: createdSessionId,
-        userParts: [{ type: 'text', text: '/compact' }],
+        userParts: [
+          { type: 'text', text: '/compact' },
+          { type: 'data-channel-context', data: { channel: adapter.channelType, chatId: 'chat-1', chatType: 'group' } }
+        ],
         // Channel-triggered runs have no interactive responder — headless keeps AskUserQuestion
         // disallowed so the run can't stall on an approval prompt.
         headless: true,
