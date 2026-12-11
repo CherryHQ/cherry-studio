@@ -5,6 +5,7 @@ import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 
 import type * as MessageListProviderModule from '../../MessageListProvider'
 import type { ToolRenderItem } from '../../tools/toolResponse'
+import { SubagentStatusContext } from '../SubagentStatusContext'
 import {
   ToolBlockGroup,
   ToolBlockGroupContent,
@@ -352,5 +353,40 @@ describe('ToolBlockGroup', () => {
 
     expect(screen.queryByTestId('tool-intent')).toBeNull()
     expect(screen.getByTestId('mock-message-tools')).toHaveTextContent('Read')
+  })
+
+  it('uses the resolved child subagent status for the flat step icon after an async Agent launch returns', () => {
+    mockFlatToolSteps.current = true
+    const agentLaunchItem = {
+      id: 'agent-1',
+      toolResponse: {
+        id: 'agent-1',
+        toolCallId: 'agent-1',
+        tool: { id: 'Agent', name: 'Agent', type: 'builtin' },
+        arguments: { prompt: 'Run audit' },
+        status: 'done',
+        response: { status: 'async_launched' }
+      }
+    } as ToolRenderItem
+
+    try {
+      const { rerender } = render(
+        <SubagentStatusContext value={() => 'invoking'}>
+          <ToolBlockGroupContent items={[agentLaunchItem]} />
+        </SubagentStatusContext>
+      )
+
+      expect(screen.getByTestId('tool-step-status').querySelector('svg')).toHaveClass('motion-safe:animate-spin')
+
+      rerender(
+        <SubagentStatusContext value={() => 'error'}>
+          <ToolBlockGroupContent items={[agentLaunchItem]} />
+        </SubagentStatusContext>
+      )
+
+      expect(screen.getByTestId('tool-step-status').querySelector('svg')).toHaveClass('text-error')
+    } finally {
+      mockFlatToolSteps.current = false
+    }
   })
 })

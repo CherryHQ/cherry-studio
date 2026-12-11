@@ -17,8 +17,7 @@ import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/trans
 import {
   useMessageRenderConfig,
   useOptionalMessageListActions,
-  useOptionalMessageListUi,
-  useOptionalMessageRenderConfig
+  useOptionalMessageListUi
 } from '../../MessageListProvider'
 import { useToolApproval } from '../hooks/useToolApproval'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, ResponseSection } from '../shared/ArgsTable'
@@ -50,7 +49,7 @@ const MessageMcpTool: FC<Props> = ({ toolResponse }) => {
   const [activeKeys, setActiveKeys] = useState<string[]>([])
   const [copiedMap, setCopiedMap] = useState<Record<string, boolean>>({})
   const { t } = useTranslation()
-  const { messageFont, fontSize } = useMessageRenderConfig()
+  const { flatToolSteps, messageFont, fontSize } = useMessageRenderConfig()
   const [progress, setProgress] = useState<number>(0)
   const { setTimeoutTimer } = useTimer()
   const actions = useOptionalMessageListActions()
@@ -58,7 +57,6 @@ const MessageMcpTool: FC<Props> = ({ toolResponse }) => {
   const notifyError = actions?.notifyError
   const subscribeToolProgress = actions?.subscribeToolProgress
   const { isToolAutoApproved } = useOptionalMessageListUi() ?? {}
-  const { flatToolSteps } = useOptionalMessageRenderConfig()
   const flatIntent = flatToolSteps ? getFlatToolIntent(toolResponse.arguments, false) : undefined
 
   // Use the unified approval hook

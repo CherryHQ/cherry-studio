@@ -422,6 +422,73 @@ describe('MessageListSearch', () => {
     scope.remove()
   })
 
+  it('expands a collapsed assistant turn-history disclosure before highlighting intermediate narration', async () => {
+    const user = userEvent.setup()
+    const customHighlights = installCustomHighlightsMock()
+    const scope = document.createElement('div')
+    const messageEl = document.createElement('div')
+    messageEl.dataset.messageId = 'a1'
+    const toggle = document.createElement('button')
+    toggle.dataset.turnHistoryToggle = 'a1'
+    toggle.setAttribute('aria-expanded', 'false')
+    toggle.addEventListener('click', () => {
+      toggle.setAttribute('aria-expanded', 'true')
+      const partElement = document.createElement('div')
+      partElement.dataset.messagePartId = 'a1-part-0'
+      partElement.textContent = 'Checking the hidden apple before tool'
+      messageEl.appendChild(partElement)
+    })
+    messageEl.appendChild(toggle)
+    scope.appendChild(messageEl)
+    document.body.appendChild(scope)
+
+    const view = render(
+      <MessageListSearch
+        messages={[
+          {
+            id: 'a1',
+            role: 'assistant',
+            status: 'success',
+            topicId: 'topic-1',
+            createdAt: '2026-01-01T00:00:00.000Z'
+          }
+        ]}
+        partsByMessageId={{
+          a1: [
+            { type: 'text', text: 'Checking the hidden apple before tool' },
+            { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+            { type: 'text', text: 'Final summary' }
+          ] as CherryMessagePart[]
+        }}
+        renderUserTextAsMarkdown={false}
+        keepIntermediateAssistantText
+        excludedMessageIds={NO_EXCLUDED_MESSAGE_IDS}
+        isStreaming={false}
+        locateMessage={vi.fn()}
+        scrollToRange={vi.fn()}
+        getOuterScroller={() => scope}
+        scopeRef={{ current: scope }}
+      />
+    )
+
+    try {
+      act(() => commandMock.handler?.())
+      await user.type(screen.getByRole('textbox'), 'hidden apple')
+      const next = screen.getByRole('button', { name: 'common.next' })
+      await waitFor(() => expect(next).toBeEnabled())
+      await user.click(next)
+
+      await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'true'))
+      await waitFor(() =>
+        expect(customHighlights.highlights.set).toHaveBeenCalledWith('message-search-current', expect.anything())
+      )
+    } finally {
+      view.unmount()
+      scope.remove()
+      customHighlights.restore()
+    }
+  })
+
   it('navigates a multi-model result at message-group granularity', async () => {
     const user = userEvent.setup()
     const scope = document.createElement('div')

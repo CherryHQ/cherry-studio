@@ -63,4 +63,31 @@ describe('SessionSendTool', () => {
     expect(screen.getByText(label)).toBeInTheDocument()
     expect(screen.queryByText('Sent to')).toBeNull()
   })
+
+  it('renders DeepSeek intent inline on the custom row in flat mode', () => {
+    render(
+      <Harness
+        flatToolSteps
+        input={{ target_session_id: 'session-build', intent: 'Ask builder to patch tests', message: 'Patch tests.' }}
+        output={{
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                ok: true,
+                status: 'accepted',
+                delivery: {
+                  receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+                  receiverSnapshot: { agentName: 'Builder', sessionName: 'Build session' }
+                }
+              })
+            }
+          ]
+        }}
+      />
+    )
+
+    expect(screen.getByTestId('tool-intent')).toHaveTextContent('Ask builder to patch tests')
+    expect(screen.getAllByText('Builder / Build session')).toHaveLength(2)
+  })
 })

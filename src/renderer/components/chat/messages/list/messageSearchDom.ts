@@ -33,6 +33,18 @@ export function requestUserMessagePartExpansion(partElement: HTMLElement): boole
   return true
 }
 
+export function requestAssistantTurnHistoryExpansion(scope: HTMLElement, messageId: string): boolean {
+  for (const toggle of scope.querySelectorAll<HTMLButtonElement>('[data-turn-history-toggle]')) {
+    const matchesMessage =
+      toggle.dataset.turnHistoryToggle === messageId ||
+      toggle.closest<HTMLElement>('[data-message-id]')?.dataset.messageId === messageId
+    if (!matchesMessage || toggle.getAttribute('aria-expanded') !== 'false') continue
+    toggle.click()
+    return true
+  }
+  return false
+}
+
 function canScrollAxis(element: HTMLElement, axis: 'x' | 'y'): boolean {
   const style = window.getComputedStyle(element)
   const overflow = axis === 'x' ? style.overflowX : style.overflowY

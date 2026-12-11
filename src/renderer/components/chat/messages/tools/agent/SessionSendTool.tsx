@@ -8,6 +8,7 @@ import type { ToolInput, ToolOutput } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { extractToolErrorText } from '../toolError'
+import { getFlatToolIntent } from '../ToolHeader'
 import { getSessionDeliveryStatus } from './sessionDeliveryStatus'
 import { parseSessionSendResult } from './sessionToolResult'
 
@@ -32,16 +33,19 @@ export function SessionSendTool({
   output,
   hasError = false,
   isStreaming = false,
-  status
+  status,
+  flatToolSteps = false
 }: {
   input?: ToolInput | Record<string, unknown>
   output?: ToolOutput
   hasError?: boolean
   isStreaming?: boolean
   status?: ToolStatus
+  flatToolSteps?: boolean
 }): ToolDisclosureItem {
   const { t } = useTranslation()
   const sessionInput = getInput(input)
+  const flatIntent = flatToolSteps ? getFlatToolIntent(input, false) : undefined
   const result = parseSessionSendResult(output)
   const targetSessionName = result
     ? result.delivery?.receiverSnapshot?.sessionName?.trim() || t('message.tools.sessionCreate.untitled')
@@ -67,10 +71,29 @@ export function SessionSendTool({
           <Send aria-hidden="true" size={12} strokeWidth={1.9} />
         </span>
         <span className="shrink-0">{actionLabel}</span>
+        {flatIntent ? (
+          <>
+            <span aria-hidden="true" className="shrink-0 text-foreground-tertiary">
+              ·
+            </span>
+            <span data-testid="tool-intent" title={flatIntent} className="min-w-0 shrink truncate text-foreground">
+              {flatIntent}
+            </span>
+          </>
+        ) : null}
         {targetLabel ? (
-          <span className="truncate text-foreground" title={targetLabel}>
-            {targetLabel}
-          </span>
+          <>
+            {flatIntent ? (
+              <span aria-hidden="true" className="shrink-0 text-foreground-tertiary">
+                ·
+              </span>
+            ) : null}
+            <span
+              className={flatIntent ? 'min-w-0 flex-1 truncate text-foreground-tertiary' : 'truncate text-foreground'}
+              title={targetLabel}>
+              {targetLabel}
+            </span>
+          </>
         ) : null}
       </div>
     ),

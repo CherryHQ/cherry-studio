@@ -1256,6 +1256,81 @@ function findLastProcessItemIndex(items: readonly MessagePartLayoutItem[]): numb
   return -1
 }
 
+function hasProcessErrorOutcome(
+  entries: readonly PartEntry[],
+  messageId: string,
+  tail?: readonly PartEntry[]
+): boolean {
+  const shouldCheckOutcome = (entry: PartEntry) =>
+    !isReasoningMessagePart(entry.part) && isPotentiallyVisibleEntry(entry, messageId)
+  const lastOutcome = tail?.findLast(shouldCheckOutcome) ?? entries.findLast(shouldCheckOutcome)
+  const lastPart = lastOutcome?.part
+  const lastTool =
+    lastOutcome && lastPart && isToolUIPart(lastPart)
+      ? getCachedToolProjection(lastPart, lastOutcome.partId ?? `${messageId}-part-${lastOutcome.index}`).toolResponse
+      : undefined
+  return lastPart?.type === 'data-error' || lastTool?.status === 'error' || lastTool?.response?.isError === true
+}
+
+function isReasoningOnlyProcessItem(item: MessagePartLayoutItem): boolean {
+  return item.kind === 'process' && item.entries.every(({ part }) => part.type === 'reasoning' || isHiddenPart(part))
+}
+
+function findTurnHistoryFoldBoundary(
+  items: readonly MessagePartLayoutItem[],
+  boundary: number,
+  messageId: string
+): number {
+  if (boundary < 0) return -1
+
+  let foldBoundary = boundary
+  // Trailing reasoning stays after the projected final answer; keep that answer visible outside TurnHistoryDisclosure.
+  let scan = items.length - 1
+  let hasTrailingReasoning = false
+  while (scan >= 0) {
+    const item = items[scan]
+    if (item.kind === 'part' && item.entry.part.type === 'data-agent-session-fork') {
+      scan--
+      continue
+    }
+    if (isReasoningOnlyProcessItem(item)) {
+      hasTrailingReasoning = true
+      scan--
+      continue
+    }
+    break
+  }
+  if (hasTrailingReasoning && scan >= 0) {
+    const candidate = items[scan]
+    if (
+      candidate.kind === 'part' &&
+      candidate.entry.part.type === 'text' &&
+      isSubstantiveAnswerPart(candidate.entry.part)
+    ) {
+      while (scan >= 0) {
+        const item = items[scan]
+        if (item.kind !== 'part' || item.entry.part.type !== 'text') break
+        scan--
+      }
+      foldBoundary = findLastProcessItemIndex(items.slice(0, scan + 1))
+    }
+  }
+
+  // Keep a terminal failed process group visible outside TurnHistoryDisclosure so its Error header stays exposed.
+  if (
+    foldBoundary >= 0 &&
+    foldBoundary === boundary &&
+    !items.slice(boundary + 1).some((item) => item.kind === 'part' && isPotentiallyVisibleEntry(item.entry, messageId))
+  ) {
+    const lastFoldItem = items[foldBoundary]
+    if (lastFoldItem?.kind === 'process' && hasProcessErrorOutcome(lastFoldItem.entries, messageId)) {
+      foldBoundary = findLastProcessItemIndex(items.slice(0, foldBoundary))
+    }
+  }
+
+  return foldBoundary
+}
+
 type NestedHistoryItem =
   | { kind: 'process'; key: string | number; entries: PartEntry[] }
   | { kind: 'content'; key: string | number; entry: GroupedEntry }
@@ -1609,19 +1684,16 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
   const resultOptions = isActive ? activeResultRenderOptions : completedRenderOptions
   const openTextTailIndex = isActive && isStreamLive && !liveLayout ? findOpenTextTailIndex(entries) : null
   const { flatToolSteps } = useMessageRenderConfig()
-  const foldsTurnHistory =
-    flatToolSteps && !isActive && !isStreamLive && (liveLayout ? !!liveLayout.history : boundary >= 0)
+  const canFoldTurnHistory = flatToolSteps && !isActive && !isStreamLive
+  const foldBoundary = useMemo(
+    () => (canFoldTurnHistory && !liveLayout ? findTurnHistoryFoldBoundary(items, boundary, message.id) : -1),
+    [boundary, canFoldTurnHistory, items, liveLayout, message.id]
+  )
+  const foldsTurnHistory = canFoldTurnHistory && (liveLayout ? !!liveLayout.history : foldBoundary >= 0)
 
-  const history = liveLayout ? (
-    <AddressedProcessHistory
-      layout={liveLayout}
-      collapseHistory={collapseHistory}
-      isStreamLive={isStreamLive}
-      message={message}
-      options={renderOptions}
-    />
-  ) : (
-    items.slice(0, boundary + 1).map((item, position) => {
+  const renderLayoutItems = (slice: readonly MessagePartLayoutItem[], startPosition: number) =>
+    slice.map((item, offset) => {
+      const position = startPosition + offset
       if (item.kind === 'part') {
         return (
           <MessageContentEntryView
@@ -1661,11 +1733,37 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
         />
       )
     })
-  )
+
+  const addressedHistory = liveLayout ? (
+    <AddressedProcessHistory
+      layout={liveLayout}
+      collapseHistory={collapseHistory}
+      isStreamLive={isStreamLive}
+      message={message}
+      options={renderOptions}
+    />
+  ) : null
+
+  const foldedHistory = liveLayout
+    ? addressedHistory
+    : foldsTurnHistory
+      ? renderLayoutItems(items.slice(0, foldBoundary + 1), 0)
+      : null
+
+  const exposedHistory = liveLayout
+    ? foldsTurnHistory
+      ? null
+      : addressedHistory
+    : foldsTurnHistory
+      ? renderLayoutItems(items.slice(foldBoundary + 1, boundary + 1), foldBoundary + 1)
+      : renderLayoutItems(items.slice(0, boundary + 1), 0)
 
   return (
     <>
-      {foldsTurnHistory ? <TurnHistoryDisclosure message={message}>{history}</TurnHistoryDisclosure> : history}
+      {foldsTurnHistory && foldedHistory ? (
+        <TurnHistoryDisclosure message={message}>{foldedHistory}</TurnHistoryDisclosure>
+      ) : null}
+      {exposedHistory}
       <MessageResultParts
         key="results"
         addressed={liveLayout?.tail}
@@ -1712,16 +1810,7 @@ function CompletedProcessHistory({
   if (!collapseHistory) return renderHistory(true)
 
   const toolItems = buildToolRenderItems(entries, message.id, true)
-  const shouldCheckOutcome = (entry: PartEntry) =>
-    !isReasoningMessagePart(entry.part) && isPotentiallyVisibleEntry(entry, message.id)
-  const lastOutcome = tail?.findLast(shouldCheckOutcome) ?? entries.findLast(shouldCheckOutcome)
-  const lastPart = lastOutcome?.part
-  const lastTool =
-    lastOutcome && lastPart && isToolUIPart(lastPart)
-      ? getCachedToolProjection(lastPart, lastOutcome.partId ?? `${message.id}-part-${lastOutcome.index}`).toolResponse
-      : undefined
-  const hasError =
-    lastPart?.type === 'data-error' || lastTool?.status === 'error' || lastTool?.response?.isError === true
+  const hasError = hasProcessErrorOutcome(entries, message.id, tail)
 
   return (
     <MessageProcessGroup
@@ -1926,16 +2015,18 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   )
   const placeholderDetail = useMemo(() => {
     if (!flatToolSteps || placeholderStatus !== 'usingTools') return undefined
-    const entry = partEntries.findLast(({ part }) => isToolUIPart(part))
-    if (!entry) return undefined
-    const response = getCachedToolProjection(
-      entry.part,
-      entry.partId ?? `${message.id}-part-${entry.index}`
-    ).toolResponse
+    const response = liveLayout
+      ? liveLayout.lastTool?.toolResponse
+      : (() => {
+          const entry = partEntries.findLast(({ part }) => isToolUIPart(part))
+          return entry
+            ? getCachedToolProjection(entry.part, entry.partId ?? `${message.id}-part-${entry.index}`).toolResponse
+            : undefined
+        })()
     if (!response || ['done', 'error', 'cancelled'].includes(response.status)) return undefined
     const activity = getReadableToolActivity(response.tool.name, response.arguments, true, t)
     return activity && (activity.description ? `${activity.label} ${activity.description}` : activity.label)
-  }, [flatToolSteps, message.id, partEntries, placeholderStatus, t])
+  }, [flatToolSteps, liveLayout, message.id, partEntries, placeholderStatus, t])
   const nextReportArtifactToolResponses = useMemo(
     () => getReportArtifactToolResponses(partEntries, message.id),
     [partEntries, message.id]
@@ -2262,6 +2353,21 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
 })
 
 const NO_TOOLS: ToolRenderItem[] = []
+function getSectionToolItems(runs: Extract<HistorySection, { kind: 'process' }>['runs']): ToolRenderItem[] {
+  const allRuns = [runs.first, ...collect(runs.middle), ...(runs.last ? [runs.last] : [])]
+  const items: ToolRenderItem[] = []
+  const seen = new Set<ToolRenderItem>()
+  for (const run of allRuns) {
+    if (run.kind !== 'process') continue
+    for (const item of [run.firstTool, run.running, run.waiting, run.lastTool]) {
+      if (item && !seen.has(item)) {
+        seen.add(item)
+        items.push(item)
+      }
+    }
+  }
+  return items.length > 0 ? items : NO_TOOLS
+}
 const renderToolRow = (item: ToolRenderItem) => <ToolBlockGroupRow key={item.id} item={item} />
 const renderFold = (fold: ToolFold) =>
   fold.first === fold.last ? (
@@ -2384,7 +2490,7 @@ function AddressedProcessHistory({
           message={message}
           options={options}
           showElapsed={last}
-          toolItems={NO_TOOLS}>
+          toolItems={getSectionToolItems(section.runs)}>
           {() => <PartRuns runs={section.runs} render={renderHistory} last={last && isStreamLive && !hasTail} />}
         </LiveProcessSection>
       ),

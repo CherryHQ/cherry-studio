@@ -96,10 +96,10 @@ function AgentToolCallCardContent({
     ? getExternalToolDisclosure({ tool: externalTool, output: output ?? externalTool.rawOutput, toolCallId })
     : isCherrySessionTool &&
         (toolName === SESSION_CREATE_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`)
-      ? SessionCreateTool({ input, output, hasError, isStreaming, status })
+      ? SessionCreateTool({ input, output, hasError, isStreaming, status, flatToolSteps })
       : isCherrySessionTool &&
           (toolName === SESSION_SEND_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_SEND_TOOL_NAME}`)
-        ? SessionSendTool({ input, output, hasError, isStreaming, status })
+        ? SessionSendTool({ input, output, hasError, isStreaming, status, flatToolSteps })
         : isValidAgentToolsType(toolName)
           ? renderTool(toolName, input ?? {}, output, hasError)
           : toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME

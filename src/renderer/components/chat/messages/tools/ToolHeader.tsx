@@ -606,13 +606,86 @@ const COMMAND_BRAND_ICONS: Array<[RegExp, FC<{ className?: string }>]> = [
   [/^node$/, NodeBrandIcon]
 ]
 
+const ENV_ASSIGNMENT_PATTERN = /^[A-Za-z_]\w*=/
+
+function splitShellCommandSegments(command: string): string[][] {
+  const segments: string[][] = [[]]
+  let word = ''
+  let hasWord = false
+  let quote: "'" | '"' | null = null
+  let escaped = false
+
+  const flushWord = () => {
+    if (!hasWord) return
+    segments.at(-1)!.push(word)
+    word = ''
+    hasWord = false
+  }
+
+  const startSegment = () => {
+    flushWord()
+    if (segments.at(-1)!.length > 0) segments.push([])
+  }
+
+  for (let index = 0; index < command.length; index++) {
+    const ch = command[index]
+    if (escaped) {
+      word += ch
+      hasWord = true
+      escaped = false
+      continue
+    }
+    if (quote === "'") {
+      if (ch === "'") quote = null
+      else {
+        word += ch
+        hasWord = true
+      }
+      continue
+    }
+    if (quote === '"') {
+      if (ch === '\\' && index + 1 < command.length) {
+        escaped = true
+        continue
+      }
+      if (ch === '"') quote = null
+      else {
+        word += ch
+        hasWord = true
+      }
+      continue
+    }
+    if (ch === '\\') {
+      escaped = true
+      hasWord = true
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      hasWord = true
+      continue
+    }
+    if (/\s/.test(ch)) {
+      if (ch === '\n') startSegment()
+      else flushWord()
+      continue
+    }
+    if (ch === ';' || ch === '|' || (ch === '&' && command[index + 1] === '&')) {
+      startSegment()
+      if ((ch === '|' || ch === '&') && command[index + 1] === ch) index++
+      continue
+    }
+    word += ch
+    hasWord = true
+  }
+  flushWord()
+  return segments
+}
+
 /** Brand mark of the program a shell command runs, skipping leading `cd` and env assignments. */
 export function getCommandKindIcon(command: string): FC<{ className?: string }> | undefined {
-  for (const segment of command.split(/&&|\|\||;|\|/)) {
-    const words = segment
-      .trim()
-      .split(/\s+/)
-      .filter((word) => word && !/^\w+=/.test(word))
+  for (const tokens of splitShellCommandSegments(command)) {
+    const words = tokens.filter((word) => word && !ENV_ASSIGNMENT_PATTERN.test(word))
     const program = words[0]?.split('/').at(-1)
     if (!program || program === 'cd') continue
     return COMMAND_BRAND_ICONS.find(([pattern]) => pattern.test(program))?.[1]

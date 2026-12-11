@@ -3299,6 +3299,107 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
     })
 
+    it('keeps the final answer visible outside TurnHistoryDisclosure when followed by trailing reasoning', () => {
+      const config = { ...defaultMessageRenderConfig, keepIntermediateAssistantText: true, flatToolSteps: true }
+      const { rerender } = renderParts(
+        [
+          { type: 'text', text: 'I will look up the draft.', state: 'done' },
+          toolPart('read'),
+          { type: 'text', text: 'The draft is ready.', state: 'done' },
+          { type: 'text', text: 'Please review section two.', state: 'done' },
+          { type: 'reasoning', text: 'Final verification', state: 'done' }
+        ] as unknown as CherryMessagePart[],
+        msg(),
+        {},
+        config
+      )
+
+      expect(screen.getByTestId('turn-history-trigger')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByText('I will look up the draft.')).toBeNull()
+      expect(screen.getByText('The draft is ready.')).toBeVisible()
+      expect(screen.getByText('Please review section two.')).toBeVisible()
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByText('Final verification')).toBeNull()
+
+      rerender(
+        renderPartsTree(
+          [
+            { type: 'step-start' },
+            { type: 'text', text: 'Only final answer.', state: 'done' },
+            { type: 'reasoning', text: 'Trailing thought', state: 'done' }
+          ] as unknown as CherryMessagePart[],
+          msg({ id: 'msg-trailing-only' }),
+          {},
+          config
+        )
+      )
+
+      expect(screen.queryByTestId('turn-history-trigger')).toBeNull()
+      expect(screen.getByText('Only final answer.')).toBeVisible()
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('keeps the Error header visible outside TurnHistoryDisclosure for a terminal error grouped with reasoning', () => {
+      const config = { ...defaultMessageRenderConfig, keepIntermediateAssistantText: true, flatToolSteps: true }
+      renderParts(
+        [
+          { type: 'text', text: 'partial answer' },
+          { type: 'reasoning', text: 'Investigating', state: 'done' },
+          { type: 'data-error', data: { name: 'Err', message: 'failed after reasoning' } }
+        ] as unknown as CherryMessagePart[],
+        msg(),
+        {},
+        config
+      )
+
+      expect(screen.queryByTestId('turn-history-trigger')).toBeNull()
+      const historyTrigger = screen.getByRole('button', { name: 'Error' })
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(historyTrigger)
+      expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Investigating')
+      expect(screen.getByTestId('mock-error-block')).toHaveAttribute('data-error-message', 'failed after reasoning')
+    })
+
+    it('feeds active Bash tool activity to both live header and bottom status bar on the addressed path', async () => {
+      const ipc = projectionIpc()
+      const store = new MessageProjectionService()
+      const target = { kind: 'topic', topicId: 't' } as const
+      const stop = store.subscribe(target, () => {})
+      const attachment = ipc.attachments[0]
+      const bashCall = {
+        type: 'dynamic-tool',
+        toolName: 'Bash',
+        toolCallId: 'bash-1',
+        state: 'input-available',
+        input: { command: 'gh pr list' }
+      } as CherryMessagePart
+      const row = {
+        id: 'msg-1',
+        role: 'assistant' as const,
+        parts: [bashCall],
+        partIds: ['bash-part-1']
+      }
+      await act(async () => attachment.resolve({ ...target, revision: 0, executions: [], messages: [row] }))
+      activateTurn('streaming')
+      const config = { ...defaultMessageRenderConfig, keepIntermediateAssistantText: true, flatToolSteps: true }
+      const tree = render(
+        <ProjectionReaderProvider reader={store.partsFor(target)}>
+          {renderPartsTree(row.parts, msg({ status: 'pending', partIds: row.partIds }), {}, config)}
+        </ProjectionReaderProvider>
+      )
+      try {
+        expect(screen.getByTestId('live-tool-group-header')).toHaveTextContent(
+          'message.tools.activity.viewing message.tools.activity.codeHostInfo'
+        )
+        expect(screen.getByTestId('message-status-text')).toHaveTextContent(
+          'message.tools.activity.viewing message.tools.activity.codeHostInfo'
+        )
+      } finally {
+        tree.unmount()
+        stop()
+      }
+    })
+
     it('keeps mixed reasoning visible before any click when thinking auto-collapse is disabled', () => {
       renderParts(
         [

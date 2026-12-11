@@ -37,6 +37,8 @@ describe('getCommandKindIcon', () => {
 
   it('skips env assignments and resolves program paths', () => {
     expect(getCommandKindIcon('CI=1 /usr/local/bin/pnpm test')).toBe(PnpmBrandIcon)
+    expect(getCommandKindIcon('LABEL="two words" git status')).toBe(GitBrandIcon)
+    expect(getCommandKindIcon("LABEL='a && b' gh pr list")).toBe(GitHubBrandIcon)
   })
 
   it('tells the GitHub CLI apart from git and maps npx to npm', () => {

@@ -46,6 +46,7 @@ export interface PartLayout {
   pending?: Range<string>
   visible?: boolean
   status?: PlaceholderStatus
+  lastTool?: ToolRenderItem
 }
 
 export function joinToolFolds(left: ToolFold, right: ToolFold): ToolFold | undefined {
@@ -115,6 +116,7 @@ export function joinPartLayout(left: PartLayout, right: PartLayout): PartLayout 
     side: concat(left.side, right.side),
     pending: concat(left.pending, right.pending),
     status: right.status ?? left.status,
+    lastTool: right.lastTool ?? left.lastTool,
     visible: left.visible || right.visible
   }
 }
@@ -154,7 +156,8 @@ export function layoutPart(
     tail: process || kind === 'barrier' ? undefined : entries,
     lastProcess: process ? key : undefined,
     lastBody: key,
-    openTail: part.type === 'data-code' || (part.type === 'text' && part.state === 'streaming') ? key : undefined
+    openTail: part.type === 'data-code' || (part.type === 'text' && part.state === 'streaming') ? key : undefined,
+    lastTool: tool
   }
 }
 

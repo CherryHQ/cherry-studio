@@ -21,6 +21,7 @@ import { computeMessageSearchMatches, type MessageSearchMatch, type MessageTextS
 import {
   createMessageSearchNodeFilter,
   getMountedMessagePartElements,
+  requestAssistantTurnHistoryExpansion,
   requestUserMessagePartExpansion,
   revealRangeInNestedScrollContainers
 } from './messageSearchDom'
@@ -211,7 +212,12 @@ export const MessageListSearch: FC<Props> = ({
     if (!pending || pending.isWaitingForHighlight || pending.criteriaKey !== criteriaKey || !scope) return
 
     const partElement = getMountedMessagePartElements(scope).get(pending.match.partId)
-    if (!partElement) return
+    if (!partElement) {
+      if (pending.match.role === 'assistant') {
+        requestAssistantTurnHistoryExpansion(scope, pending.match.messageId)
+      }
+      return
+    }
 
     const partMatchCount = matchesByPartId.get(pending.match.partId)?.length ?? 0
     const ranges = findRangesInScope(

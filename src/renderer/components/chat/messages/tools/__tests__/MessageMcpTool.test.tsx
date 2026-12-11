@@ -23,8 +23,7 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMessageListActions: () => mockActions(),
   useOptionalMessageListTopicId: () => undefined,
   useOptionalMessageListUi: () => ({ isToolAutoApproved: mockIsToolAutoApproved }),
-  useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14 }),
-  useOptionalMessageRenderConfig: () => ({ flatToolSteps: mockFlatToolSteps.current })
+  useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14, flatToolSteps: mockFlatToolSteps.current })
 }))
 
 vi.mock('@renderer/hooks/useTimer', () => ({

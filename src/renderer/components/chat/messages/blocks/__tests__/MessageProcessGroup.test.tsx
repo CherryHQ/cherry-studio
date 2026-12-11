@@ -282,5 +282,45 @@ describe('MessageProcessGroup', () => {
         'Ran tools 2 times · View code host info, View project changes'
       )
     })
+
+    it('gates flat-step reveal animations with motion-safe and skips reveal under reduced motion', () => {
+      mockFlatToolSteps.current = true
+      const originalMatchMedia = window.matchMedia
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(prefers-reduced-motion: reduce)',
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      }))
+
+      const message = {
+        id: 'message-1',
+        role: 'assistant',
+        topicId: 'topic-1',
+        createdAt: '2026-01-01T00:00:00Z',
+        status: 'success'
+      } as MessageListItem
+
+      try {
+        const { container } = render(
+          <MessageProcessGroup
+            phase="completed"
+            outcome="success"
+            message={message}
+            toolItems={[bashItem('1', 'git status')]}>
+            {() => <div data-flat-step>Row</div>}
+          </MessageProcessGroup>
+        )
+
+        const groupRoot = container.querySelector('.group\\/completed-tool-history') as HTMLElement
+        expect(groupRoot.className).toContain('motion-safe:[&[data-flat-steps-reveal]_[data-flat-step]]:animate-in')
+        expect(groupRoot.className).not.toContain(' [&[data-flat-steps-reveal]_[data-flat-step]]:animate-in')
+
+        fireEvent.click(screen.getByTestId('completed-process-trigger'))
+        expect(groupRoot).not.toHaveAttribute('data-flat-steps-reveal')
+      } finally {
+        window.matchMedia = originalMatchMedia
+      }
+    })
   })
 })

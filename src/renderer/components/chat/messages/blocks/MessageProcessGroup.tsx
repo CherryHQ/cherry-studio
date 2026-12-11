@@ -50,7 +50,7 @@ const FLAT_TRIGGER_TOGGLE_CLASS_NAME =
   'gap-3 [&>svg]:size-5 [&>svg]:rounded-[5px] [&>svg]:border [&>svg]:border-border [&>svg]:bg-background [&>svg]:p-[3px] [&>svg]:text-foreground-tertiary [&>svg]:opacity-100'
 // Rows fade in one after another while the group opens; delays cap so long lists still finish fast.
 const FLAT_STEP_REVEAL_CLASS_NAME =
-  '[&[data-flat-steps-reveal]_[data-flat-step]]:animate-in [&[data-flat-steps-reveal]_[data-flat-step]]:fade-in-0 [&[data-flat-steps-reveal]_[data-flat-step]]:slide-in-from-top-1 [&[data-flat-steps-reveal]_[data-flat-step]]:duration-200 [&[data-flat-steps-reveal]_[data-flat-step]]:[animation-fill-mode:both] [&[data-flat-steps-reveal]_[data-flat-step]]:[animation-delay:calc(var(--flat-step-index,0)*30ms)] motion-reduce:[&_[data-flat-step]]:animate-none'
+  'motion-safe:[&[data-flat-steps-reveal]_[data-flat-step]]:animate-in motion-safe:[&[data-flat-steps-reveal]_[data-flat-step]]:fade-in-0 motion-safe:[&[data-flat-steps-reveal]_[data-flat-step]]:slide-in-from-top-1 motion-safe:[&[data-flat-steps-reveal]_[data-flat-step]]:duration-200 motion-safe:[&[data-flat-steps-reveal]_[data-flat-step]]:[animation-fill-mode:both] motion-safe:[&[data-flat-steps-reveal]_[data-flat-step]]:[animation-delay:calc(var(--flat-step-index,0)*30ms)]'
 const FLAT_STEP_REVEAL_MAX_INDEX = 12
 const FLAT_STEP_REVEAL_MS = 700
 
@@ -61,6 +61,7 @@ function useStaggeredStepReveal(rootRef: React.RefObject<HTMLElement | null>, is
     const root = rootRef.current
     if (!isExpanded || !requestedRef.current || !root) return
     requestedRef.current = false
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
     root.querySelectorAll<HTMLElement>('[data-flat-step]').forEach((step, index) => {
       step.style.setProperty('--flat-step-index', String(Math.min(index, FLAT_STEP_REVEAL_MAX_INDEX)))
     })
@@ -148,6 +149,7 @@ export const TurnHistoryDisclosure = React.memo(function TurnHistoryDisclosure({
       <button
         type="button"
         data-testid="turn-history-trigger"
+        data-turn-history-toggle={message.id}
         aria-expanded={isExpanded}
         onClick={() =>
           withScrollAnchor(() => setIsExpanded(!isExpanded), { enterReadingMode: !isExpanded, settleAfterMs: 220 })

@@ -56,6 +56,7 @@ import {
   usePartsMap
 } from './MessagePartsContext'
 import { PlaceholderShimmerText } from './PlaceholderShimmerText'
+import { SubagentStatusContext } from './SubagentStatusContext'
 import { useMinimumDisplayDuration } from './useMinimumDisplayDuration'
 import { useScrollAnchor } from './useScrollAnchor'
 
@@ -693,17 +694,24 @@ const ScopedToolItem = React.memo(function ScopedToolItem({ item }: { item: Tool
   const messageId = useMessagePartsScopeId()
   const partsMap = usePartsMap()
   const { flatToolSteps } = useOptionalMessageRenderConfig()
+  const readSubagentStatus = React.use(SubagentStatusContext)
   const part = useProjectionPart(item.id, item.part)
   const response = part && part !== item.part ? buildToolResponseFromPart(part, item.id) : item.toolResponse
   const toolResponse = response ?? item.toolResponse
+  const rawStatus = getItemEffectiveStatus({ ...item, part: part ?? item.part, toolResponse }, partsMap)
+  const toolName = toolResponse.tool.name
+  const isSubagentTool = toolName === AgentToolsType.Agent || toolName === AgentToolsType.Task
+  const effectiveStatus = isSubagentTool
+    ? (readSubagentStatus(toolResponse.toolCallId, rawStatus) ?? rawStatus)
+    : rawStatus
   const tool = <MessageTools toolResponse={toolResponse} />
   return (
     <ToolPartScopeProvider messageId={messageId} part={part}>
       {flatToolSteps ? (
         <div data-flat-step className="flex w-full min-w-0 items-start gap-2.5">
           <ToolStepStatusIcon
-            status={getItemEffectiveStatus({ ...item, part: part ?? item.part, toolResponse }, partsMap)}
-            hasError={toolResponse.response?.isError === true}
+            status={effectiveStatus}
+            hasError={effectiveStatus === 'error' || toolResponse.response?.isError === true}
           />
           <div className="min-w-0 flex-1">{tool}</div>
         </div>
