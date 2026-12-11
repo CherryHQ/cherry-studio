@@ -122,6 +122,7 @@ patchedDependencies:
   "@ai-sdk/amazon-bedrock@4.0.96": patches/@ai-sdk__amazon-bedrock@4.0.96.patch
   "@ai-sdk/openai@3.0.137": patches/@ai-sdk__openai@3.0.137.patch
   "@ai-sdk/google@3.0.146": patches/@ai-sdk__google@3.0.146.patch
+  "@ai-sdk/google-vertex@4.0.188": patches/@ai-sdk__google-vertex@4.0.188.patch
   "@ai-sdk/anthropic": patches/@ai-sdk__anthropic.patch
   "@tiptap/extension-drag-handle@3.26.1": patches/@tiptap__extension-drag-handle@3.26.1.patch
   "@tiptap/markdown@3.26.1": patches/@tiptap__markdown@3.26.1.patch

@@ -1646,6 +1646,7 @@ describe('AiService', () => {
       ['cherryin-chat', { resolution: '4K' }],
       ['aihubmix', { resolution: '4K' }],
       ['gateway', { imageResolution: '4K' }],
+      ['google-vertex', { imageResolution: '4K' }],
       ['dmxapi', { imageResolution: '4K', size: '2K' }],
       ['newapi', { imageResolution: '2K', size: '4K' }]
     ] as const)('rejects masked edits on %s for %j before calling the provider', async (providerId, paramValues) => {
@@ -1668,7 +1669,7 @@ describe('AiService', () => {
       ['aihubmix', { imageResolution: '2K', resolution: '4K' }],
       ['aihubmix', { imageResolution: 'auto', resolution: '4K' }],
       ['gateway', { resolution: '4K' }],
-      ['google-vertex', { imageResolution: '4K' }]
+      ['google-vertex', { imageResolution: '2K' }]
     ] as const)('passes masked edits on %s through for %j', async (providerId, paramValues) => {
       mockGenerateImage.mockResolvedValue({ images: [] })
 

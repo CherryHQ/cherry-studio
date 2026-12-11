@@ -1,6 +1,7 @@
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { createVertex } from '@ai-sdk/google-vertex/edge'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 const SVG_BASE64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>').toString(
   'base64'
@@ -124,6 +125,64 @@ describe('Nano Banana 3 (gemini-nano-banana-3)', () => {
     )
 
     expect(requests[0].body.generationConfig.responseModalities).toEqual(['IMAGE'])
+  })
+
+  it('sends a tagged base and mask while preserving untagged references through Vertex', async () => {
+    const requests: Array<{ url: string; body: unknown }> = []
+    const baseURL = 'https://aiplatform.googleapis.com/v1/projects/test-project/locations/global/publishers/google'
+    const vertex = createVertex({
+      apiKey: 'test-key',
+      baseURL,
+      fetch: async (input, init) => {
+        requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+        const parts = [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }]
+        return Response.json({ candidates: [{ content: { parts } }] })
+      }
+    })
+    const reference = { ...baseImage, data: 'UkVG' }
+
+    const result = await vertex
+      .image(modelId)
+      .doGenerate(callOptions({ files: [baseImage, reference], mask: maskImage }))
+
+    expect(result.images).toEqual(['AQID'])
+    expect(requests).toEqual([
+      {
+        url: `${baseURL}/models/${modelId}:generateContent`,
+        body: expect.objectContaining({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: 'a banana' },
+                {
+                  inlineData: { mimeType: 'image/png', data: baseImage.data },
+                  imageMetadata: { referenceType: 'BASE_IMAGE' }
+                },
+                { inlineData: { mimeType: 'image/png', data: reference.data } },
+                {
+                  inlineData: { mimeType: 'image/png', data: maskImage.data },
+                  imageMetadata: { referenceType: 'MASK' }
+                }
+              ]
+            }
+          ]
+        })
+      }
+    ])
+  })
+
+  it.each([
+    ['gemini-nano-banana-3', [], 'requires a base image file'],
+    ['gemini-nano-banana-2.1', [baseImage], 'do not support mask-based image editing']
+  ] as const)('rejects invalid Vertex mask input for %s before fetching', async (id, files, message) => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    const vertex = createVertex({ project: 'test-project', location: 'global', fetch })
+
+    await expect(vertex.image(id).doGenerate(callOptions({ files: [...files], mask: maskImage }))).rejects.toThrow(
+      message
+    )
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('sends a hard mask as BASE_IMAGE + MASK imageMetadata parts', async () => {

@@ -401,8 +401,9 @@ function resolveEffectiveNanoBanana3ImageSize(
   wireProviderId: string,
   providerOptions: Record<string, Record<string, JSONValue>>
 ): string | undefined {
-  if (wireProviderId === 'google' || wireProviderId === 'dmxapi') {
-    const imageConfig = providerOptions.google?.imageConfig as Record<string, JSONValue> | undefined
+  if (wireProviderId === 'google' || wireProviderId === 'dmxapi' || wireProviderId === 'google-vertex') {
+    const optionsKey = wireProviderId === 'google-vertex' ? 'vertex' : 'google'
+    const imageConfig = providerOptions[optionsKey]?.imageConfig as Record<string, JSONValue> | undefined
     const value = imageConfig?.imageSize
     return typeof value === 'string' ? value : undefined
   }
