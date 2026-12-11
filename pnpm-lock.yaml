@@ -260,7 +260,7 @@ patchedDependencies:
   '@aiden0z/pptx-renderer@1.2.2': cef8fdac29413f0b6e59df97fe5c874f536c1bc064d77aa88f7d5028f78a6329
   '@anthropic-ai/claude-agent-sdk@0.3.311': b89b3f4bbaf29e79be6f1de79f027ab65862b7656ce3d1c3ae7481f016093abe
   '@earendil-works/pi-agent-core@1.7.0': a1a59f3fc259d9f2b2a3b92033339d1196661a644a617d1d4442a83f95e47d1e
-  '@earendil-works/pi-ai@1.7.0': 7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e
+  '@earendil-works/pi-ai@1.7.0': 5bc338edcbe0b398c01091db6c2c5c8593d15b1fa3def1a5084ff273aaead7f9
   '@earendil-works/pi-coding-agent@1.7.0': 086be50f8961ae08f5a9a4cf6831bafe9c779ebea0261a75e583dafd28c7b0b4
   '@earendil-works/pi-durable@1.7.0': 85c4a2398af0dbf99b19ca6f898ed20b27d0b60de98aaf3e74a16ff88c127641
   '@electron/asar@3.4.1': 47d36f3bd4b2f543b9d6e194660ab397f6269ba7b41b4ab0f3ea7599d6255119
@@ -337,7 +337,7 @@ importers:
         version: 1.7.0(esbuild@0.25.12)(react@19.3.1)(ws@8.23.1)
       '@earendil-works/pi-ai':
         specifier: 1.7.0
-        version: 1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
+        version: 1.7.0(patch_hash=5bc338edcbe0b398c01091db6c2c5c8593d15b1fa3def1a5084ff273aaead7f9)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-codemode':
         specifier: 1.7.0
         version: 1.7.0
@@ -2390,7 +2390,7 @@ importers:
     devDependencies:
       '@earendil-works/pi-ai':
         specifier: 1.7.0
-        version: 1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)
+        version: 1.7.0(patch_hash=5bc338edcbe0b398c01091db6c2c5c8593d15b1fa3def1a5084ff273aaead7f9)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)
       '@earendil-works/pi-durable':
         specifier: 1.7.0
         version: 1.7.0(patch_hash=85c4a2398af0dbf99b19ca6f898ed20b27d0b60de98aaf3e74a16ff88c127641)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)
@@ -19116,7 +19116,7 @@ snapshots:
 
   '@earendil-works/pi-agent-core@1.7.0(patch_hash=a1a59f3fc259d9f2b2a3b92033339d1196661a644a617d1d4442a83f95e47d1e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
     dependencies:
-      '@earendil-works/pi-ai': 1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
+      '@earendil-works/pi-ai': 1.7.0(patch_hash=5bc338edcbe0b398c01091db6c2c5c8593d15b1fa3def1a5084ff273aaead7f9)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-schema': 1.7.0
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
@@ -19127,7 +19127,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)':
+  '@earendil-works/pi-ai@1.7.0(patch_hash=5bc338edcbe0b398c01091db6c2c5c8593d15b1fa3def1a5084ff273aaead7f9)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.6)
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
@@ -19149,7 +19149,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
+  '@earendil-works/pi-ai@1.7.0(patch_hash=5bc338edcbe0b398c01091db6c2c5c8593d15b1fa3def1a5084ff273aaead7f9)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.6)
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
@@ -19178,7 +19178,7 @@ snapshots:
   '@earendil-works/pi-coding-agent@1.7.0(patch_hash=086be50f8961ae08f5a9a4cf6831bafe9c779ebea0261a75e583dafd28c7b0b4)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
     dependencies:
       '@earendil-works/pi-agent-core': 1.7.0(patch_hash=a1a59f3fc259d9f2b2a3b92033339d1196661a644a617d1d4442a83f95e47d1e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
-      '@earendil-works/pi-ai': 1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
+      '@earendil-works/pi-ai': 1.7.0(patch_hash=5bc338edcbe0b398c01091db6c2c5c8593d15b1fa3def1a5084ff273aaead7f9)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-codemode': 1.7.0
       '@earendil-works/pi-mcp': 1.7.0
       '@earendil-works/pi-tui': 1.7.0
@@ -19211,7 +19211,7 @@ snapshots:
   '@earendil-works/pi-durable@1.7.0(patch_hash=85c4a2398af0dbf99b19ca6f898ed20b27d0b60de98aaf3e74a16ff88c127641)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)':
     dependencies:
       '@earendil-works/chord': 1.7.0(esbuild@0.25.12)(react@19.3.1)(ws@8.21.3)
-      '@earendil-works/pi-ai': 1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)
+      '@earendil-works/pi-ai': 1.7.0(patch_hash=5bc338edcbe0b398c01091db6c2c5c8593d15b1fa3def1a5084ff273aaead7f9)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)
       '@earendil-works/pi-codemode': 1.7.0
       '@earendil-works/pi-schema': 1.7.0
       '@earendil-works/pi-telemetry': 1.7.0
@@ -19231,7 +19231,7 @@ snapshots:
   '@earendil-works/pi-durable@1.7.0(patch_hash=85c4a2398af0dbf99b19ca6f898ed20b27d0b60de98aaf3e74a16ff88c127641)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
     dependencies:
       '@earendil-works/chord': 1.7.0(esbuild@0.25.12)(react@19.3.1)(ws@8.23.1)
-      '@earendil-works/pi-ai': 1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
+      '@earendil-works/pi-ai': 1.7.0(patch_hash=5bc338edcbe0b398c01091db6c2c5c8593d15b1fa3def1a5084ff273aaead7f9)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-codemode': 1.7.0
       '@earendil-works/pi-schema': 1.7.0
       '@earendil-works/pi-telemetry': 1.7.0

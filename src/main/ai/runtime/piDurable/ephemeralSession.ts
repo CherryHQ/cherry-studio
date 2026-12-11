@@ -16,10 +16,13 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { buildDurablePrompt } from './durablePrompt'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import { loadPiSdk } from './piSdk'
+import type { ReplayAssistantFile, ReplayAssistantMessage, ReplayAssistantSource } from './replayHistory'
 
 export type EphemeralSessionEvent =
   | { type: 'text-delta'; delta: string; text: string }
   | { type: 'thinking-delta'; delta: string; thinking: string }
+  | { type: 'source'; source: ReplayAssistantSource }
+  | { type: 'file'; file: ReplayAssistantFile }
   | { type: 'turn-complete'; submissionId: string; answerEntryId: EntryId; message?: AssistantMessage; text: string }
   | { type: 'aborted'; text: string }
   | { type: 'error'; error: Error }
@@ -208,6 +211,8 @@ export async function createEphemeralPiDurableSession(
     let processedEntryCount = 0
     let currentGenText = ''
     let currentGenThinking = ''
+    let emittedSourceCount = 0
+    let emittedFileCount = 0
     let activeGenKey: string | undefined
     let turnFinalText = ''
     let disposed = false
@@ -216,6 +221,23 @@ export async function createEphemeralPiDurableSession(
     const emit = (event: EphemeralSessionEvent) => {
       for (const listener of turnListeners) {
         listener(event)
+      }
+    }
+
+    const emitAuxiliaryDeltas = (msg: ReplayAssistantMessage) => {
+      const sources = msg.cherrySources
+      if (sources && sources.length > emittedSourceCount) {
+        for (let i = emittedSourceCount; i < sources.length; i++) {
+          emit({ type: 'source', source: sources[i] })
+        }
+        emittedSourceCount = sources.length
+      }
+      const files = msg.cherryFiles
+      if (files && files.length > emittedFileCount) {
+        for (let i = emittedFileCount; i < files.length; i++) {
+          emit({ type: 'file', file: files[i] })
+        }
+        emittedFileCount = files.length
       }
     }
 
@@ -228,7 +250,7 @@ export async function createEphemeralPiDurableSession(
         if (seenEntryIds.has(entry.id)) continue
         seenEntryIds.add(entry.id)
         if (entry.kind !== 'pi.assistant' || entry.model?.[0]?.role !== 'assistant') continue
-        const msg = entry.model[0]
+        const msg = entry.model[0] as ReplayAssistantMessage
         const fullText = extractAssistantText(msg)
         if (fullText.length > currentGenText.length && fullText.startsWith(currentGenText)) {
           const delta = fullText.slice(currentGenText.length)
@@ -239,11 +261,14 @@ export async function createEphemeralPiDurableSession(
           const delta = fullThinking.slice(currentGenThinking.length)
           emit({ type: 'thinking-delta', delta, thinking: fullThinking })
         }
+        emitAuxiliaryDeltas(msg)
         turnFinalText = fullText
         // Each committed assistant entry closes its generation so the next tool round
         // starts fresh offsets instead of requiring a shared prefix.
         currentGenText = ''
         currentGenThinking = ''
+        emittedSourceCount = 0
+        emittedFileCount = 0
         activeGenKey = undefined
         assistantByEntry.set(entry.id, msg)
       }
@@ -256,8 +281,10 @@ export async function createEphemeralPiDurableSession(
           activeGenKey = genKey
           currentGenText = ''
           currentGenThinking = ''
+          emittedSourceCount = 0
+          emittedFileCount = 0
         }
-        const partial = live.generation.message as AssistantMessage
+        const partial = live.generation.message as ReplayAssistantMessage
         const currentText = extractAssistantText(partial)
         if (currentText.length > currentGenText.length && currentText.startsWith(currentGenText)) {
           const delta = currentText.slice(currentGenText.length)
@@ -271,6 +298,7 @@ export async function createEphemeralPiDurableSession(
           currentGenThinking = currentThinking
           emit({ type: 'thinking-delta', delta, thinking: currentThinking })
         }
+        emitAuxiliaryDeltas(partial)
       }
     }
 
@@ -303,6 +331,8 @@ export async function createEphemeralPiDurableSession(
 
       currentGenText = ''
       currentGenThinking = ''
+      emittedSourceCount = 0
+      emittedFileCount = 0
       activeGenKey = undefined
       turnFinalText = ''
       const listener = opts?.onEvent

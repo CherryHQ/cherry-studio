@@ -1001,3 +1001,38 @@ it('retains exact input answer positions while another native Run remains active
   await vi.waitFor(() => expect(reopened[0]?.answers).toEqual([{ inputId, entryId: '11' }]))
   await reattached.stop()
 })
+
+it('projects cherrySources and cherryFiles from live preview and committed assistant entries into RuntimeMessage parts', () => {
+  const assistant = {
+    ...fauxAssistantMessage('Grounded image answer'),
+    cherrySources: [
+      { sourceType: 'url' as const, id: 'u1', url: 'https://example.com', title: 'Example' },
+      { sourceType: 'document' as const, id: 'd1', mediaType: 'application/pdf', title: 'Doc', filename: 'doc.pdf' }
+    ],
+    cherryFiles: [{ mediaType: 'image/png', base64: 'AQID' }]
+  }
+  const expectedParts = [
+    { type: 'text', text: 'Grounded image answer', state: 'streaming' },
+    { type: 'source-url', sourceId: 'u1', url: 'https://example.com', title: 'Example' },
+    { type: 'source-document', sourceId: 'd1', mediaType: 'application/pdf', title: 'Doc', filename: 'doc.pdf' },
+    { type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AQID' }
+  ]
+
+  const { projection, update } = setup(
+    view([], {
+      run: { taskId, inputs: [], turns: 0 },
+      generation: { attempt: 1, message: JSON.parse(JSON.stringify(assistant)) }
+    })
+  )
+  expect(projection.feed.snapshot.messages.map((m) => m.parts)).toEqual([expectedParts])
+
+  update(view([{ id: 12 as EntryId, conversationId, kind: 'pi.assistant', byTaskId: taskId, model: [assistant] }]))
+  expect(projection.feed.snapshot.messages.map((m) => m.parts)).toEqual([
+    [
+      { type: 'text', text: 'Grounded image answer', state: 'done' },
+      expectedParts[1],
+      expectedParts[2],
+      expectedParts[3]
+    ]
+  ])
+})
