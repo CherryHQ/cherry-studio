@@ -3990,6 +3990,8 @@ describe('buildClaudeCodeSessionSettings', () => {
       // Relative PATH entries must resolve in the probe as they will for the CLI.
       expect(mocks.sandboxAvailability).toHaveBeenCalledWith(expect.any(String), expect.any(Object), settings.cwd)
       await expect(preToolUseDecision(settings, { command: 'ls -la' })).resolves.toBeUndefined()
+      // A blocked file access reports no violation the escape hook can read, so the prompt states the limits.
+      expect(JSON.stringify(settings.systemPrompt)).toContain('dangerouslyDisableSandbox')
     })
 
     it('shows the Bash card with the sandbox reason when a command asks to leave (AC3)', async () => {
@@ -4036,6 +4038,7 @@ describe('buildClaudeCodeSessionSettings', () => {
 
       expect(settings.sandbox).toBeUndefined()
       await expect(preToolUseDecision(settings, { command: 'ls -la' })).resolves.toBe('ask')
+      expect(JSON.stringify(settings.systemPrompt)).not.toContain('dangerouslyDisableSandbox')
     })
 
     it.each([

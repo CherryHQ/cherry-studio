@@ -43,6 +43,7 @@ artifact or excerpt is explicitly required as evidence.
 | `code-checklist.md` | Code review checklist |
 | `doc-checklist.md` | Document review checklist |
 | `cherry-review-guidance.md` | Cherry Studio project-specific review boundaries |
+| `engineering-principles.md` | First-principles operational review tests and rationalization guards |
 | `judgment-matrix.md` | Risk levels, worth-fixing criteria, special rules |
 | `checklist-evolution.md` | Checklist update flow and rules |
 
@@ -136,6 +137,10 @@ has:
 Launch agents with the coordination tools exposed by the current runtime:
 
 - One independent reviewer per module.
+- One dedicated **principles reviewer** for code or mixed scopes, reviewing the
+  whole diff through `engineering-principles.md` so cross-file design,
+  root-cause, concurrency/idempotency, reader-load, and test-behavior checks are
+  not diluted by per-module checklists.
 - One fresh independent **verifier** in a separate session, launched after all
   reviewers complete.
 
@@ -186,6 +191,20 @@ Each reviewer receives:
   path/line no longer exists, locate the correct file/path via `git diff --name-only`
   or file search before reporting.
 - **Output format**: `[file:line] [A/B/C] — [description] — [key lines]`
+
+**Principles reviewer** (for code or mixed scopes): one additional agent
+focused exclusively on cross-cutting first-principles design and verification
+quality without loading the full module checklist:
+- **Scope**: full changed file list and diff overview/stat (fetches diffs and
+  surrounding context itself as needed, same as module reviewers).
+- **References**: include `engineering-principles.md` verbatim, plus
+  `cherry-review-guidance.md` § Fix Recommendation Policy (for fix altitude) and
+  the `code-checklist.md` priority ID table (`A1`–`A7`, `B1`–`B8`, `C3`) so
+  every finding maps cleanly into the unified report and Phase 3 pipeline.
+- **Rules**: same evidence requirement (`file:line` + snippet), self-check,
+  and output format `[file:line] [A/B/C] — [description] — [key lines]`.
+  Findings enter the same fresh adversarial **verifier** and Phase 3.1
+  cross-reviewer de-duplication pipeline.
 
 **PR conversation reviewer** (when prior review threads exist): one additional
 agent to verify each whole thread's current conclusion against current code,

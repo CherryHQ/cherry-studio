@@ -34,7 +34,7 @@ vi.mock('react-i18next', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => ({
-  PageHeader: (await importOriginal<typeof CherryStudioUi>()).PageHeader,
+  ...(await importOriginal<typeof CherryStudioUi>()),
   HelpTooltip: () => null,
   Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   Button: ({

@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { addNote as AddNote, addNoteInDirectory as AddNoteInDirectory, ResolvedNotesPath } from '../NotesService'
+import type {
+  addDir as AddDir,
+  addDirInDirectory as AddDirInDirectory,
+  addNote as AddNote,
+  addNoteInDirectory as AddNoteInDirectory,
+  ResolvedNotesPath
+} from '../NotesService'
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
@@ -28,6 +34,53 @@ let resolveNotesPath: (parentPath: string) => Promise<ResolvedNotesPath>
 describe('renameNode', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it.each([
+    ['file', 'Existing.md', 'Existing.MD', 'Existing.md'],
+    ['file', 'New.md', 'Renamed.md', 'Renamed.md'],
+    ['folder', 'New', 'Folder.md', 'Folder.md']
+  ] as const)('handles a .md title when renaming a %s (%s)', async (type, sourceName, title, targetName) => {
+    const { renameNode } = await import('../NotesService')
+    const externalPath = `/notes/${sourceName}`
+    const targetPath = `/notes/${targetName}`
+    const collides = externalPath === targetPath
+    const files = new Map([[externalPath, 'Content']])
+    const rename = async (source: string, name: string) => {
+      const content = files.get(source)
+      if (content === undefined || files.has(name)) throw new Error('Invalid move')
+      files.delete(source)
+      files.set(name, content)
+    }
+    vi.stubGlobal('api', {
+      file: {
+        checkFileName: async (dir: string, name: string, isFile: boolean) => {
+          const exists = files.has(`${dir}/${name}${isFile ? '.md' : ''}`)
+          return { safeName: exists ? `${name}1` : name, exists }
+        },
+        rename: async (source: string, name: string) => rename(source, `/notes/${name}.md`),
+        renameDir: async (source: string, name: string) => rename(source, `/notes/${name}`)
+      }
+    })
+    const result = renameNode(
+      {
+        type,
+        externalPath,
+        id: externalPath,
+        name: sourceName,
+        treePath: `/${sourceName}`,
+        createdAt: '',
+        updatedAt: ''
+      },
+      title
+    )
+
+    if (collides) {
+      await expect(result).rejects.toThrow('Target name already exists')
+    } else {
+      await expect(result).resolves.toEqual({ path: targetPath, name: type === 'file' ? 'Renamed' : targetName })
+    }
+    expect([...files]).toEqual([[targetPath, 'Content']])
+  })
+
   it.each(['file', 'folder'] as const)(
     'keeps a %s at its current path when the new name would hide it',
     async (type) => {
@@ -51,6 +104,107 @@ describe('renameNode', () => {
       expect(rename).not.toHaveBeenCalled()
     }
   )
+})
+
+describe('addDir', () => {
+  let addDir: typeof AddDir
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    vi.resetModules()
+    ;({ addDir } = await import('../NotesService'))
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['', '/protected-notes'])('falls back to the default notes root for preference %j', async (preference) => {
+    mocks.request.mockImplementation(async (channel: string) => {
+      if (channel === 'app.get_info') return { notesPath: '/default-notes' }
+      if (channel === 'file.validate_notes_directory') return false
+      throw new Error(`Unexpected IPC route: ${channel}`)
+    })
+    const checkFileName = vi.fn().mockResolvedValue({ safeName: 'Folder' })
+    const mkdir = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('api', { file: { checkFileName, mkdir } })
+
+    await expect(addDir('Folder', preference)).resolves.toEqual({
+      path: '/default-notes/Folder',
+      name: 'Folder'
+    })
+    expect(checkFileName).toHaveBeenCalledWith('/default-notes', 'Folder', false)
+    expect(mkdir).toHaveBeenCalledExactlyOnceWith('/default-notes/Folder')
+  })
+})
+
+describe('addDirInDirectory', () => {
+  let addDirInDirectory: typeof AddDirInDirectory
+  const checkFileName = vi.fn()
+  const mkdir = vi.fn()
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    vi.resetModules()
+    ;({ addDirInDirectory } = await import('../NotesService'))
+    checkFileName.mockReset().mockResolvedValue({ safeName: 'Folder' })
+    mkdir.mockReset().mockResolvedValue(undefined)
+    vi.stubGlobal('api', { file: { checkFileName, mkdir } })
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('creates a subfolder inside the specified directory and keeps an existing folder with the same name', async () => {
+    mocks.request.mockImplementation(async (channel: string) => {
+      if (channel === 'app.get_info') return { notesPath: '/default-notes' }
+      if (channel === 'file.validate_notes_directory') return false
+      throw new Error(`Unexpected IPC route: ${channel}`)
+    })
+    const directory = '/default-notes/Projects'
+    const existing = new Set(['/default-notes/Projects/Untitled Folder'])
+    const newPath = '/default-notes/Projects/Untitled Folder1'
+    checkFileName.mockImplementation(async (dir: string, name: string) => ({
+      safeName: existing.has(`${dir}/${name}`) ? `${name}1` : name
+    }))
+    mkdir.mockImplementation(async (path: string) => {
+      existing.add(path)
+    })
+
+    await expect(addDirInDirectory('Untitled Folder', directory)).resolves.toEqual({
+      path: newPath,
+      name: 'Untitled Folder1'
+    })
+    expect(mocks.request).not.toHaveBeenCalled()
+    expect(checkFileName).toHaveBeenCalledExactlyOnceWith(directory, 'Untitled Folder', false)
+    expect(mkdir).toHaveBeenCalledExactlyOnceWith(newPath)
+    expect(existing.has('/default-notes/Projects/Untitled Folder')).toBe(true)
+  })
+
+  it('propagates the mkdir error from the specified subdirectory', async () => {
+    const error = new Error('Permission denied')
+    mkdir.mockRejectedValueOnce(error)
+
+    await expect(addDirInDirectory('Folder', '/default-notes/Projects')).rejects.toBe(error)
+    expect(mkdir).toHaveBeenCalledExactlyOnceWith('/default-notes/Projects/Folder')
+  })
+
+  it.each(['', '   '])('rejects an empty directory %j before any file or IPC call', async (directory) => {
+    await expect(addDirInDirectory('Folder', directory)).rejects.toThrow('Target notes directory is required')
+    expect(checkFileName).not.toHaveBeenCalled()
+    expect(mkdir).not.toHaveBeenCalled()
+    expect(mocks.request).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['C:\\Users\\Alice\\Notes\\Folder\\', 'C:/Users/Alice/Notes/Folder', 'C:/Users/Alice/Notes/Folder/Folder'],
+    ['/', '/', '/Folder'],
+    ['C:\\', 'C:/', 'C:/Folder'],
+    ['C:/', 'C:/', 'C:/Folder'],
+    ['\\\\server\\share\\', '//server/share', '//server/share/Folder'],
+    ['\\\\server\\share\\Notes\\Sub\\', '//server/share/Notes/Sub', '//server/share/Notes/Sub/Folder']
+  ])('uses the normalized directory for lookup and creation for %j', async (directory, basePath, folderPath) => {
+    await expect(addDirInDirectory('Folder', directory)).resolves.toEqual({ path: folderPath, name: 'Folder' })
+    expect(checkFileName).toHaveBeenCalledExactlyOnceWith(basePath, 'Folder', false)
+    expect(mkdir).toHaveBeenCalledExactlyOnceWith(folderPath)
+  })
 })
 
 describe('addNote', () => {
@@ -118,30 +272,33 @@ describe('addNoteInDirectory', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
-  it('writes to the specified subdirectory and keeps the existing note with the same name', async () => {
-    mocks.request.mockImplementation(async (channel: string) => {
-      if (channel === 'app.get_info') return { notesPath: '/default-notes' }
-      if (channel === 'file.validate_notes_directory') return false
-      throw new Error(`Unexpected IPC route: ${channel}`)
-    })
-    const directory = '/default-notes/Projects'
-    const existingPath = '/default-notes/Projects/Untitled Note.md'
-    const newPath = '/default-notes/Projects/Untitled Note1.md'
-    const saved = new Map([[existingPath, 'Original']])
-    checkFileName.mockImplementation(async (dir: string, name: string) => ({
-      safeName: saved.has(`${dir}/${name}.md`) ? `${name}1` : name
-    }))
-    write.mockImplementation(async (path: string, content: string) => saved.set(path, content))
+  it.each(['Untitled Note', 'Untitled Note.md', 'Untitled Note.MD'])(
+    'creates a unique Markdown file for the title %s',
+    async (title) => {
+      mocks.request.mockImplementation(async (channel: string) => {
+        if (channel === 'app.get_info') return { notesPath: '/default-notes' }
+        if (channel === 'file.validate_notes_directory') return false
+        throw new Error(`Unexpected IPC route: ${channel}`)
+      })
+      const directory = '/default-notes/Projects'
+      const existingPath = '/default-notes/Projects/Untitled Note.md'
+      const newPath = '/default-notes/Projects/Untitled Note1.md'
+      const saved = new Map([[existingPath, 'Original']])
+      checkFileName.mockImplementation(async (dir: string, name: string) => ({
+        safeName: saved.has(`${dir}/${name}.md`) ? `${name}1` : name
+      }))
+      write.mockImplementation(async (path: string, content: string) => saved.set(path, content))
 
-    await expect(addNoteInDirectory('Untitled Note', 'Second', directory)).resolves.toEqual({
-      path: newPath,
-      name: 'Untitled Note1'
-    })
-    expect(mocks.request).not.toHaveBeenCalled()
-    expect(checkFileName).toHaveBeenCalledExactlyOnceWith(directory, 'Untitled Note', true)
-    expect(write).toHaveBeenCalledExactlyOnceWith(newPath, 'Second')
-    expect(saved.get(existingPath)).toBe('Original')
-  })
+      await expect(addNoteInDirectory(title, 'Second', directory)).resolves.toEqual({
+        path: newPath,
+        name: 'Untitled Note1'
+      })
+      expect(mocks.request).not.toHaveBeenCalled()
+      expect(checkFileName).toHaveBeenCalledExactlyOnceWith(directory, 'Untitled Note', true)
+      expect(write).toHaveBeenCalledExactlyOnceWith(newPath, 'Second')
+      expect(saved.get(existingPath)).toBe('Original')
+    }
+  )
 
   it('propagates the write error from the specified subdirectory', async () => {
     const error = new Error('Permission denied')

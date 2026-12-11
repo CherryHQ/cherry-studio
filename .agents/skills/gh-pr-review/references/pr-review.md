@@ -28,6 +28,7 @@ this run did not confirm.
 | `code-checklist.md` | Code review checklist |
 | `doc-checklist.md` | Document review checklist |
 | `cherry-review-guidance.md` | Cherry Studio project-specific review boundaries and reference routing |
+| `engineering-principles.md` | First-principles operational review tests and rationalization guards |
 | `judgment-matrix.md` | Worth-fixing criteria and special rules |
 | `checklist-evolution.md` | Checklist update flow and rules |
 
@@ -259,6 +260,12 @@ accessible conversation for the evidence required under
   under comparable conditions and measure the claimed improvement. Timing
   estimates, code inspection, and a passing CI status leave the measurement
   requirement unmet.
+- Verify claimed behavior and fallback paths directly against the diff and real
+  end-to-end evidence rather than mock-only tests or passing CI alone; report
+  contradictions between PR claims and code as PR-level findings.
+- For performance results, check run count, spread/noise, and profiler or
+  counter attribution ("why not double?") to rule out skipped work, caching
+  artifacts, or narrow proxy measurements.
 - Report missing, inaccessible, stale, or non-comparable evidence as a
   PR-level verification finding and state what the author needs to supply.
   Continue the code review. In an authorized submission, put PR-level
@@ -275,6 +282,15 @@ Read the PR body's `Agent Note`, `Spec PR`, and `Acceptance criteria` fields.
 - A proposed note is an approved target, not a frozen implementation. A factual implementation detail may differ and must be reflected in the final note. A change to behavior, ownership, ACs, alternatives, or risks belongs on the Spec branch and requires re-approval.
 - Implemented notes describe shipped reality in present tense. Never require a worse implementation merely to preserve stale note prose.
 - Verify every new note searched for existing owners and handled partial/full supersession without erasing unique rationale.
+
+### PR scope and unit granularity
+
+Evaluate reviewability and unit coherence separately from `SMALL_SCOPE` engine
+selection. Report a PR-level finding (and recommend splitting into independent
+verifiable units or stacked PRs) when a PR bundles unrelated features or fixes,
+mixes large refactors with new behavior so units cannot be independently
+verified, or embeds an unapproved `proposed/` Agent Note inside an
+implementation PR.
 
 **Output rule**: only present the final confirmed issues to the user. Do not
 output analysis process, exclusion reasoning, or issues that were considered

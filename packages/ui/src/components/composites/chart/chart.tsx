@@ -1,4 +1,5 @@
 import { useReducedMotion } from 'motion/react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { buildCartesianChart } from './charts/build-cartesian-chart'
 import { buildPieChart } from './charts/build-pie-chart'
@@ -9,10 +10,18 @@ import { useChartTheme } from './use-chart-theme'
 export function Chart(props: ChartProps) {
   const theme = useChartTheme()
   const animation = !useReducedMotion()
-  const option =
-    props.type === 'pie' ? buildPieChart(props, animation, theme) : buildCartesianChart(props, animation, theme)
+  // Memoized so a legend toggle (which only changes local state) does not
+  // rebuild the option and reset the chart's legend selection.
+  const option = useMemo(
+    () =>
+      props.type === 'pie' ? buildPieChart(props, animation, theme) : buildCartesianChart(props, animation, theme),
+    [props, animation, theme]
+  )
+  const [legendAllDeselected, setLegendAllDeselected] = useState(false)
+  // A rebuilt option replaces the legend, which reselects every category.
+  useEffect(() => setLegendAllDeselected(false), [option])
 
-  return (
+  const chart = (
     <Echarts
       ariaLabel={props.ariaLabel}
       className={props.className}
@@ -22,9 +31,25 @@ export function Chart(props: ChartProps) {
       loadingLabel={props.loadingLabel}
       loadingTextColor={theme.mutedForeground}
       onClick={props.onDataPointClick}
+      onLegendAllDeselectedChange={props.type === 'pie' ? setLegendAllDeselected : undefined}
       onTimelineChange={props.type === 'pie' ? props.onTimelineChange : undefined}
       option={option}
       timelineIndex={props.type === 'pie' ? props.timeline?.currentIndex : undefined}
     />
+  )
+
+  if (props.type !== 'pie') return chart
+
+  return (
+    <div className="relative">
+      {chart}
+      {legendAllDeselected && (
+        <div
+          role="status"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center pb-8 text-sm text-muted-foreground">
+          {props.emptyLabel ?? 'No categories selected'}
+        </div>
+      )}
+    </div>
   )
 }

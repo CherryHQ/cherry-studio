@@ -26,6 +26,7 @@ no additional prompt category.
 | `code-checklist.md` | Code review checklist |
 | `doc-checklist.md` | Document review checklist |
 | `cherry-review-guidance.md` | Cherry Studio project-specific review boundaries |
+| `engineering-principles.md` | First-principles operational review tests and rationalization guards |
 | `judgment-matrix.md` | Risk levels, worth-fixing criteria, special rules |
 | `checklist-evolution.md` | Checklist update flow and rules |
 
@@ -56,10 +57,11 @@ Run the review stages defined in `SKILL.md` § Review Stages in order.
 3. **Architecture-First, Implementation, Style** — as follows.
 
 Review the diff. Apply `code-checklist.md` to code files,
-`doc-checklist.md` to documentation files. Apply `cherry-review-guidance.md` to
-code, mixed, Cherry architecture documentation, and project-skill changes:
-first read the docs its "Mandatory Baseline Docs" section requires for the
-touched processes, then load only the on-demand references it routes to.
+`doc-checklist.md` to documentation files. Apply `cherry-review-guidance.md` and
+`engineering-principles.md` to code, mixed, Cherry architecture documentation,
+and project-skill changes: first read the docs `cherry-review-guidance.md`
+§ Mandatory Baseline Docs requires for the touched processes, then load only
+the on-demand references it routes to.
 Review architecture-first — settle placement, ownership, and
 abstraction-integrity findings against those docs before line-level detail;
 doc violations are Warning minimum. For React component changes, also consult

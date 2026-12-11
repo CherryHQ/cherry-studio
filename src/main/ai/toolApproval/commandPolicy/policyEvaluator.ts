@@ -1,5 +1,6 @@
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
+import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
 
 import { detectBuiltinDestructiveCommand } from './builtinDestructiveDetector'
 import bundledPolicy from './command-policy.json'
@@ -80,6 +81,10 @@ const ruleReasons = {
   'service-mutation': () => t('command_approval.service-mutation'),
   truncation: () => t('command_approval.truncation')
 } satisfies Record<CommandPolicyRule['reasonCode'], () => string>
+
+export function commandRuleLabel(reasonCode: CommandPolicyRule['reasonCode']): string {
+  return ruleReasons[reasonCode]()
+}
 
 export function matchesCommandSelector(selector: CommandSelector, command: CommandSemantics): boolean {
   if (!selector.executables.includes(command.executable)) return false
@@ -165,7 +170,11 @@ function appendSource(
     )
       continue
     consumer.inline = {
-      language: SHELLS.has(consumer.executable) ? 'bash' : consumer.executable,
+      language: SHELLS.has(consumer.executable)
+        ? 'bash'
+        : consumer.executable === 'pwsh'
+          ? 'powershell'
+          : consumer.executable,
       code: heredoc.body,
       word: { raw: heredoc.body, value: heredoc.body, quoted: heredoc.quoted, range: heredoc.range }
     }
@@ -449,7 +458,7 @@ export async function evaluateCommandPolicy(
       ...(effect !== 'allow'
         ? {
             reason: relevant.length
-              ? relevant.map(({ reasonCode }) => ruleReasons[reasonCode]()).join('; ')
+              ? joinCommandRuleLabels(relevant.map(({ reasonCode }) => commandRuleLabel(reasonCode)))
               : t('command_approval.incomplete')
           }
         : {})

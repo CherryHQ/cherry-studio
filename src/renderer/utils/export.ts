@@ -1,4 +1,5 @@
 import type { ExportableMessage } from '@renderer/types/messageExport'
+import { readTextFile } from '@renderer/utils/file'
 import { markdownToPlainText } from '@renderer/utils/markdown'
 import { readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message/composerFileTokenSource'
 import { getComposerTextFromMessage, getComposerTokenClipboardText } from '@renderer/utils/message/composerTokens'
@@ -131,7 +132,7 @@ async function readPastedTextFileContents(messages: readonly ExportableMessage[]
     [...candidatesBySourceId].map(async ([sourceId, paths]) => {
       for (const path of paths) {
         try {
-          contents.set(sourceId, await window.api.fs.readText(path))
+          contents.set(sourceId, await readTextFile(path, { detectEncoding: true }))
           return
         } catch {
           // Leave the token's display label as the copy output for this file.

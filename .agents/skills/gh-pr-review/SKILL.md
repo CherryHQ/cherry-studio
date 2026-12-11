@@ -18,12 +18,14 @@ that limitation disclosed. PR targets add worktree setup and GitHub submission
 (`references/pr-review.md`) around the same engine-selection contract.
 
 Cherry Studio-specific review rules live in
-`references/cherry-review-guidance.md`. Target review flows must load that file
-for code, mixed, architecture-doc, and project-skill reviews so reviewers can
-apply DataApi, service-boundary, renderer hook, React, UI, and type-contract
-checks without relying on memory. That reference also defines which internal
-docs, internal skills, external skills, and official websites to consult for
-each changed area; load only the relevant subset.
+`references/cherry-review-guidance.md`, and operational first-principles review
+tests live in `references/engineering-principles.md`. Target review flows must
+load both for code, mixed, architecture-doc, and project-skill reviews so
+reviewers can apply DataApi, service-boundary, renderer hook, React, UI,
+type-contract, root-cause, and test-behavior checks without relying on memory.
+`references/cherry-review-guidance.md` also defines which internal docs,
+internal skills, external skills, and official websites to consult for each
+changed area; load only the relevant subset.
 
 All user-facing text matches the user's language.
 
@@ -66,8 +68,8 @@ leaf flow may not widen, narrow, or re-reference a stage.
 |---|-------|-----------|-----------|
 | 1 | **Product Demand** (gate) | any change whose semantics affect the product | below |
 | 2 | **Consumer** | any change that adds or expands shared surface | `references/consumer-review.md` |
-| 3 | **Architecture-First** | code, mixed, Cherry architecture docs, project skills | `references/cherry-review-guidance.md` |
-| 4 | **Implementation** | code, mixed | `references/code-checklist.md` (A/B) |
+| 3 | **Architecture-First** | code, mixed, Cherry architecture docs, project skills | `references/cherry-review-guidance.md`, `references/engineering-principles.md` |
+| 4 | **Implementation** | code, mixed | `references/code-checklist.md` (A/B), `references/engineering-principles.md` |
 | 4 | **Implementation** | docs | `references/doc-checklist.md` (A/B) |
 | 5 | **Style / conventions** | code, mixed | `references/code-checklist.md` (C) |
 | 5 | **Style / conventions** | docs | `references/doc-checklist.md` (C) |
