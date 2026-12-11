@@ -767,6 +767,13 @@ export const REGRESSION_CASES = [
     tasks: ['images', 'daily-20261211'],
     phase: 'images',
     capabilities: []
+  },
+  {
+    id: 'MP-176',
+    title: 'Knowledge file sources accept OpenDocument and RTF documents',
+    tasks: ['knowledge', 'daily-20261211'],
+    phase: 'knowledge',
+    capabilities: ['desktopAutomation']
   }
 ] as const
 
