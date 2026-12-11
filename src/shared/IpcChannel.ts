@@ -64,9 +64,6 @@ export enum IpcChannel {
   Backup_ListS3Files = 'backup:listS3Files',
   Backup_DeleteS3File = 'backup:deleteS3File',
 
-  // system
-  System_GetHostname = 'system:getHostname',
-
   // events
   BackupProgress = 'backup-progress',
   RestoreProgress = 'restore-progress',
