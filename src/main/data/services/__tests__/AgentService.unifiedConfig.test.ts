@@ -26,7 +26,7 @@ const TEST_MODEL_ID = 'anthropic::claude-3-5-sonnet'
 const TEST_GROUP_ID = '11111111-1111-4111-8111-111111111111'
 const TEST_GROUP_ID_2 = '22222222-2222-4222-8222-222222222222'
 
-describe('AgentService unified configuration, groupId, and emoji', () => {
+describe('AgentService unified configuration and groupId', () => {
   const dbh = setupTestDatabase()
 
   beforeEach(() => {
@@ -59,18 +59,18 @@ describe('AgentService unified configuration, groupId, and emoji', () => {
       .run()
   })
 
-  it('persists groupId, emoji, and unified configuration fields on create and normalizes null columns to undefined', () => {
+  it('persists groupId and unified configuration fields on create and normalizes null columns to undefined', () => {
     const created = agentService.createAgentWithId(randomUUID(), {
       type: 'claude-code',
       name: 'Unified Agent',
       model: TEST_MODEL_ID,
       groupId: TEST_GROUP_ID,
-      emoji: '🦊',
       configuration: {
+        avatar: '🦊',
         temperature: 0.4,
         enable_temperature: true,
         prompt_mode: 'instructions-only',
-        reply_language: { mode: 'custom', language: 'Simplified Chinese' },
+        language: 'Simplified Chinese',
         context_settings: {
           enabled: true,
           truncateThreshold: 25_000,
@@ -81,12 +81,12 @@ describe('AgentService unified configuration, groupId, and emoji', () => {
     })
 
     expect(created.groupId).toBe(TEST_GROUP_ID)
-    expect(created.emoji).toBe('🦊')
     expect(created.configuration).toMatchObject({
+      avatar: '🦊',
       temperature: 0.4,
       enable_temperature: true,
       prompt_mode: 'instructions-only',
-      reply_language: { mode: 'custom', language: 'Simplified Chinese' },
+      language: 'Simplified Chinese',
       context_settings: {
         enabled: true,
         truncateThreshold: 25_000,
@@ -106,18 +106,17 @@ describe('AgentService unified configuration, groupId, and emoji', () => {
       model: TEST_MODEL_ID
     })
     expect(bare.groupId).toBeUndefined()
-    expect(bare.emoji).toBeUndefined()
     expect(AgentEntitySchema.parse(bare)).toEqual(bare)
   })
 
-  it('updates and clears groupId, emoji, and context_settings via PATCH while preserving maxMessages: null', () => {
+  it('updates and clears groupId, language, and context_settings via PATCH while preserving maxMessages: null', () => {
     const created = agentService.createAgentWithId(randomUUID(), {
       type: 'claude-code',
       name: 'Patchable Agent',
       model: TEST_MODEL_ID,
       groupId: TEST_GROUP_ID,
-      emoji: '🤖',
       configuration: {
+        avatar: '🤖',
         temperature: 0.7,
         enable_temperature: true,
         prompt_mode: 'composed',
@@ -127,45 +126,42 @@ describe('AgentService unified configuration, groupId, and emoji', () => {
 
     const updated = agentService.updateAgent(created.id, {
       groupId: TEST_GROUP_ID_2,
-      emoji: '🦉',
       configuration: {
+        avatar: '🦉',
         temperature: 0.2,
         enable_temperature: false,
         prompt_mode: 'instructions-only',
-        reply_language: { mode: 'off' },
+        language: null,
         context_settings: { maxMessages: null }
       }
     })
 
     expect(updated?.groupId).toBe(TEST_GROUP_ID_2)
-    expect(updated?.emoji).toBe('🦉')
     expect(updated?.configuration).toMatchObject({
+      avatar: '🦉',
       temperature: 0.2,
       enable_temperature: false,
       prompt_mode: 'instructions-only',
-      reply_language: { mode: 'off' },
+      language: null,
       context_settings: { maxMessages: null }
     })
     expect(AgentEntitySchema.parse(updated)).toEqual(updated)
 
-    // Clear groupId, emoji, and context_settings via explicit null PATCH
+    // Clear groupId and context_settings via explicit null PATCH
     const cleared = agentService.updateAgent(created.id, {
       groupId: null,
-      emoji: null,
       configuration: {
         context_settings: null
       }
     })
 
     expect(cleared?.groupId).toBeUndefined()
-    expect(cleared?.emoji).toBeUndefined()
     expect(cleared?.configuration?.context_settings).toBeUndefined()
     expect(cleared?.configuration).not.toHaveProperty('context_settings')
     expect(AgentEntitySchema.parse(cleared)).toEqual(cleared)
 
     const [rawRow] = dbh.db.select().from(agentTable).where(eq(agentTable.id, created.id)).all()
     expect(rawRow.groupId).toBeNull()
-    expect(rawRow.emoji).toBeNull()
     expect(rawRow.configuration).not.toHaveProperty('context_settings')
     expect(sanitizeAgentConfiguration(rawRow.configuration).data).not.toHaveProperty('context_settings')
   })

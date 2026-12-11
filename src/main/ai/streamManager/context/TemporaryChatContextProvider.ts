@@ -8,13 +8,13 @@ import { v7 as uuidv7 } from 'uuid'
 
 import { assistantDataService } from '@data/services/AssistantService'
 import { loggerService } from '@logger'
-import { resolveContextSettings } from '@main/ai/contextBuild/resolveContextSettings'
 import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
 import { temporaryChatService } from '@main/data/services/TemporaryChatService'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { toContentRole } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
+import { resolveEffectiveContextSettings } from '@shared/utils/contextSettings'
 
 import type { AiStreamRequest } from '../../types'
 import { PersistenceListener } from '../listeners/PersistenceListener'
@@ -105,10 +105,10 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
 
     // Same scope rule as the persistent provider, and likewise independent of
     // the `enabled` kill-switch, which owns the overflow policy instead.
-    const contextSettings = resolveContextSettings({
-      globals: resolveGlobalContextSettings(),
-      assistant: assistant?.settings?.contextSettings
-    })
+    const contextSettings = resolveEffectiveContextSettings(
+      resolveGlobalContextSettings(),
+      assistant?.settings?.contextSettings
+    )
     const history: CherryUIMessage[] = temporaryChatService
       .listMessages(req.topicId, contextSettings.maxMessages)
       .map((m) => ({

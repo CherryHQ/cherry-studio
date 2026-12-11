@@ -15,7 +15,7 @@ const mockResolveCompressionModel = vi.fn(async (id: string) => ({
 vi.mock('../resolveCompressionModel', () => ({
   resolveCompressionModel: (id: string) => mockResolveCompressionModel(id)
 }))
-// resolveContextSettings runs for real — it is a pure 3-layer merge.
+// resolveEffectiveContextSettings runs for real — it is a pure merge.
 
 import { resolveRequestContextSettings } from '../resolveRequestContextSettings'
 

@@ -17,7 +17,6 @@ export const agentTable = sqliteTable(
     planModel: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     smallModel: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     groupId: text().references(() => groupTable.id, { onDelete: 'set null' }),
-    emoji: text(),
     disabledTools: text({ mode: 'json' })
       .$type<string[]>()
       .notNull()

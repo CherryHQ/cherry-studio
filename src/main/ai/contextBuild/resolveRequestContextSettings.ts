@@ -1,23 +1,27 @@
 import { application } from '@application'
-import type { ContextSettingsOverride, EffectiveContextSettings } from '@shared/data/types/contextSettings'
+import {
+  DEFAULT_CONTEXT_SETTINGS,
+  type ContextSettingsOverride,
+  type EffectiveContextSettings
+} from '@shared/data/types/contextSettings'
 import type { Model } from '@shared/data/types/model'
-import { clampThresholdPercent } from '@shared/utils/contextSettings'
+import { clampThresholdPercent, resolveEffectiveContextSettings } from '@shared/utils/contextSettings'
 
 import type { ConversationRef } from '../types'
 import { type CompressionModelDescriptor, resolveCompressionModel } from './resolveCompressionModel'
-import { resolveContextSettings } from './resolveContextSettings'
 
 /** The global layer: the `chat.context_settings.*` preferences. Shared
- *  with the persist-time trimmer so both lanes resolve identically. */
+ *  with the persist-time trimmer and Pi-Durable runtime so all lanes resolve identically. */
 export function resolveGlobalContextSettings(): EffectiveContextSettings {
   const prefs = application.get('PreferenceService')
   return {
-    enabled: prefs.get('chat.context_settings.enabled'),
-    truncateThreshold: prefs.get('chat.context_settings.truncate_threshold'),
-    maxMessages: prefs.get('chat.context_settings.max_messages'),
+    enabled: prefs.get('chat.context_settings.enabled') ?? DEFAULT_CONTEXT_SETTINGS.enabled,
+    truncateThreshold:
+      prefs.get('chat.context_settings.truncate_threshold') ?? DEFAULT_CONTEXT_SETTINGS.truncateThreshold,
+    maxMessages: prefs.get('chat.context_settings.max_messages') ?? DEFAULT_CONTEXT_SETTINGS.maxMessages,
     compress: {
-      enabled: prefs.get('chat.context_settings.compress.enabled'),
-      modelId: prefs.get('chat.context_settings.compress.model_id'),
+      enabled: prefs.get('chat.context_settings.compress.enabled') ?? DEFAULT_CONTEXT_SETTINGS.compress.enabled,
+      modelId: prefs.get('chat.context_settings.compress.model_id') ?? DEFAULT_CONTEXT_SETTINGS.compress.modelId,
       // The generated preference schema carries no min/max, so a hand-edited
       // config could park the trigger at 0 and compact on every step.
       thresholdPercent: clampThresholdPercent(prefs.get('chat.context_settings.compress.threshold_percent'))
@@ -36,10 +40,7 @@ export async function resolveRequestContextSettings(
   conversation: ConversationRef,
   assistantOverride?: ContextSettingsOverride | null
 ): Promise<{ contextSettings: EffectiveContextSettings; compressionModel: CompressionModelDescriptor | null }> {
-  const contextSettings = resolveContextSettings({
-    globals: resolveGlobalContextSettings(),
-    assistant: assistantOverride
-  })
+  const contextSettings = resolveEffectiveContextSettings(resolveGlobalContextSettings(), assistantOverride)
 
   let compressionModel: CompressionModelDescriptor | null = null
   if (contextSettings.enabled && contextSettings.compress.enabled) {

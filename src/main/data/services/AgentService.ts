@@ -458,7 +458,6 @@ export class AgentService {
       planModel: req.planModel,
       smallModel: req.smallModel,
       groupId: req.groupId,
-      emoji: req.emoji,
       disabledTools: req.disabledTools,
       configuration
     }

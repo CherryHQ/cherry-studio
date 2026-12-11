@@ -5,7 +5,7 @@
  * - `ContextSettingsOverride` — the assistant-level PARTIAL. Every field
  *   optional; `undefined` means "inherit from the globals".
  * - `EffectiveContextSettings` — the fully-resolved object the request
- *   pipeline consumes (no undefineds), produced by `resolveContextSettings`.
+ *   pipeline consumes (no undefineds), produced by `resolveEffectiveContextSettings`.
  * - `DEFAULT_CONTEXT_SETTINGS` — the hardcoded floor under the global prefs.
  *
  * `compress.modelId` is a plain `string | null` (NOT `UniqueModelId`) so it

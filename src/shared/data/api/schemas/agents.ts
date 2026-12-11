@@ -13,12 +13,7 @@ import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@sh
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
-import {
-  AssistantReplyLanguageSchema,
-  MAX_TOOL_CALLS,
-  McpModeSchema,
-  MIN_TOOL_CALLS
-} from '@shared/data/types/assistant'
+import { MAX_TOOL_CALLS, MIN_TOOL_CALLS } from '@shared/data/types/assistant'
 import { ContextSettingsOverrideSchema } from '@shared/data/types/contextSettings'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import { GroupIdSchema } from '@shared/data/types/group'
@@ -102,15 +97,9 @@ export const AgentConfigurationSchema = z
     enable_top_p: z.boolean().optional(),
     max_tokens: z.number().int().positive().optional(),
     enable_max_tokens: z.boolean().optional(),
-    stream_output: z.boolean().optional(),
     reasoning_summary: ReasoningSummarySchema.optional(),
-    mcp_mode: McpModeSchema.optional(),
-    enable_browser: z.boolean().optional(),
     max_tool_calls: z.number().int().min(MIN_TOOL_CALLS).max(MAX_TOOL_CALLS).optional(),
     enable_max_tool_calls: z.boolean().optional(),
-    enable_web_search: z.boolean().optional(),
-    enable_generate_image: z.boolean().optional(),
-    reply_language: AssistantReplyLanguageSchema.optional(),
     context_settings: ContextSettingsOverrideSchema.nullable().optional(),
     prompt_mode: z.enum(['composed', 'instructions-only']).optional()
   })
@@ -169,7 +158,6 @@ export const AgentBaseSchema = z.strictObject({
   planModel: UniqueModelIdSchema.optional(),
   smallModel: UniqueModelIdSchema.optional(),
   groupId: GroupIdSchema.nullable().optional(),
-  emoji: z.string().nullable().optional(),
   mcps: z.array(z.string()).optional(),
   /** Knowledge base IDs linked through agent_knowledge_base. Empty = kb_* tools are not exposed to the agent. */
   knowledgeBaseIds: AgentKnowledgeBaseIdSetSchema.optional(),
@@ -188,7 +176,6 @@ export const AGENT_MUTABLE_FIELDS = {
   planModel: true,
   smallModel: true,
   groupId: true,
-  emoji: true,
   mcps: true,
   knowledgeBaseIds: true,
   disabledTools: true,

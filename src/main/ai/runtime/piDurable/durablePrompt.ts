@@ -13,7 +13,6 @@ import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
 
 import { buildPiAgentPrompt } from './piPrompt'
 import type { loadPiSdk } from './piSdk'
@@ -49,42 +48,6 @@ export function resolvePromptMode(configuration: AgentEntity['configuration']): 
   return raw === 'instructions-only' ? 'instructions-only' : 'composed'
 }
 
-function normalizeLanguage(value: unknown): string | null {
-  const parsed = AgentLanguageSchema.safeParse(value)
-  return parsed.success ? parsed.data : null
-}
-
-export function resolveReplyLanguageOverride(
-  configuration: AgentEntity['configuration'],
-  inheritedLanguage: () => string | null
-): string | null | undefined {
-  const replyLanguage = configuration?.reply_language
-  if (replyLanguage === undefined) return undefined
-  if (replyLanguage === null) return null
-  if (typeof replyLanguage === 'string') return normalizeLanguage(replyLanguage)
-  if (typeof replyLanguage === 'object' && !Array.isArray(replyLanguage)) {
-    const rl = replyLanguage as { mode?: unknown; language?: unknown }
-    if (rl.mode === 'off') return null
-    if (rl.mode === 'custom') return normalizeLanguage(rl.language)
-    if (rl.mode === 'inherit') return inheritedLanguage()
-  }
-  return undefined
-}
-
-function resolveInstructionsOnlyLanguage(
-  agent: Pick<AgentEntity, 'configuration'>,
-  effectiveLanguage: string | null
-): string | null {
-  const replyOverride = resolveReplyLanguageOverride(
-    agent.configuration,
-    () => effectiveLanguage ?? normalizeLanguage(application.get('PreferenceService').get('agent.language'))
-  )
-  if (replyOverride !== undefined) return replyOverride
-  const config = agent.configuration
-  if (config?.language === null) return null
-  return normalizeLanguage(config?.language) ?? effectiveLanguage
-}
-
 /** Cherry's part of a Pi Durable system prompt, shared by the runtime and the prompt preview. */
 export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOptions) {
   const { agent, cwd, agentDataPath } = options
@@ -95,7 +58,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     const instructionsText = resolvedInstructions.trim()
       ? (options.instructionsSlot ?? resolvedInstructions)
       : options.instructionsSlot
-    const language = resolveInstructionsOnlyLanguage(agent, options.effectiveLanguage)
+    const language = options.effectiveLanguage
     const languageInstruction = language
       ? `By default, respond in ${language}. If the Agent System Prompt specifies a different language, follow that instruction instead.`
       : ''

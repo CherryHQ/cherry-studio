@@ -1,72 +1,43 @@
 import { randomUUID } from 'node:crypto'
 
-import type { AssistantMessage, Message, TextContent, ThinkingContent, Usage } from '@earendil-works/pi-ai'
-import type {
-  ConversationView,
-  EntryId,
-  Extension,
-  Harness as DurableHarness,
-  LiveState
-} from '@earendil-works/pi-durable'
+import type { AssistantMessage, TextContent, ThinkingContent } from '@earendil-works/pi-ai'
+import type { ConversationView, EntryId, Harness as DurableHarness, LiveState } from '@earendil-works/pi-durable'
 
-import { modelService } from '@data/services/ModelService'
-import { providerService } from '@data/services/ProviderService'
-import { replacePromptVariables } from '@main/utils/prompt'
-import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import {
-  type Model,
-  parseUniqueModelId,
-  type ReasoningSummary,
-  type ServiceTierSelection,
-  type UniqueModelId
-} from '@shared/data/types/model'
+import type { Model, ReasoningSummary, ServiceTierSelection } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import type { RetryPartData } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
-import { buildDurablePrompt, type PromptMode } from './durablePrompt'
+import { buildDurablePrompt } from './durablePrompt'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import { loadPiSdk } from './piSdk'
 
 export type EphemeralSessionEvent =
   | { type: 'text-delta'; delta: string; text: string }
   | { type: 'thinking-delta'; delta: string; thinking: string }
-  | { type: 'message-update'; message: AssistantMessage }
-  | { type: 'assistant-message'; entryId: EntryId; message: AssistantMessage }
   | { type: 'turn-complete'; submissionId: string; answerEntryId: EntryId; message?: AssistantMessage; text: string }
   | { type: 'aborted'; text: string }
   | { type: 'error'; error: Error }
 
-export interface EphemeralSendPromptOptions {
+interface EphemeralSendPromptOptions {
   requestId?: string
   signal?: AbortSignal
   onEvent?: (event: EphemeralSessionEvent) => void
 }
 
-export interface EphemeralTurnResult {
+interface EphemeralTurnResult {
   status: 'done' | 'aborted'
   submissionId: string
   answerEntryId?: EntryId
   message?: AssistantMessage
   text: string
-  messages: Message[]
 }
 
-export interface CreateEphemeralPiDurableSessionOptions {
+interface CreateEphemeralPiDurableSessionOptions {
   sessionId?: string
-  provider?: Provider
-  model?: Model
-  modelId?: UniqueModelId
+  provider: Provider
+  model: Model
   instructions?: string
-  promptMode?: PromptMode
-  agent?: Pick<AgentEntity, 'name' | 'instructions' | 'configuration' | 'modelName' | 'type'>
-  cwd?: string
-  agentDataPath?: string
   effectiveLanguage?: string | null
-  mcpInstructions?: string
-  knowledgeBaseScope?: readonly string[]
-  skillPaths?: readonly string[]
-  disabledTools?: ReadonlySet<string>
   temperature?: number
   topP?: number
   maxOutputTokens?: number
@@ -74,17 +45,12 @@ export interface CreateEphemeralPiDurableSessionOptions {
   reasoningSummary?: ReasoningSummary
   serviceTier?: ServiceTierSelection
   fastMode?: boolean
-  extensions?: readonly Extension[]
-  onEvent?: (event: EphemeralSessionEvent) => void
-  onUsage?: (usage: Usage, nativeSessionId: string | undefined, responseId?: string) => void
-  onRetry?: (event: RetryPartData, nativeSessionId: string) => void
 }
 
-export interface EphemeralPiDurableSession {
+interface EphemeralPiDurableSession {
   readonly sessionId: string
   sendPrompt(text: string, opts?: EphemeralSendPromptOptions): Promise<EphemeralTurnResult>
   abort(): Promise<void>
-  getMessages(): Promise<Message[]>
   dispose(): Promise<void>
 }
 
@@ -102,23 +68,6 @@ function extractAssistantThinking(message: Pick<AssistantMessage, 'content'>): s
     .join('')
 }
 
-function resolveProviderAndModel(options: CreateEphemeralPiDurableSessionOptions): {
-  provider: Provider
-  model: Model
-} {
-  if (options.provider && options.model) {
-    return { provider: options.provider, model: options.model }
-  }
-  if (!options.modelId) {
-    throw new Error('createEphemeralPiDurableSession requires either provider+model or modelId')
-  }
-  const parsed = parseUniqueModelId(options.modelId)
-  return {
-    provider: providerService.getByProviderId(parsed.providerId),
-    model: modelService.getByKey(parsed.providerId, parsed.modelId)
-  }
-}
-
 /**
  * In-memory Pi Durable session backed by `MemoryStorage` and Cherry's unified `AiService.streamSingleStep` gateway.
  * Writes zero SQLite files and creates no workspace directories on disk.
@@ -127,77 +76,35 @@ export async function createEphemeralPiDurableSession(
   options: CreateEphemeralPiDurableSessionOptions
 ): Promise<EphemeralPiDurableSession> {
   const sessionId = options.sessionId ?? randomUUID()
-  const { provider, model } = resolveProviderAndModel(options)
-  const promptMode: PromptMode = options.promptMode ?? 'instructions-only'
+  const { provider, model } = options
 
-  const [{ BACKGROUND_CONTEXT }, { createRegistry, defineExtension, Harness }, { MemoryStorage }, pi] =
-    await Promise.all([
-      import('@earendil-works/chord/context'),
-      import('@earendil-works/pi-durable'),
-      import('@earendil-works/pi-durable/storage/memory'),
-      loadPiSdk()
-    ])
+  const [{ BACKGROUND_CONTEXT }, { createRegistry, Harness }, { MemoryStorage }, pi] = await Promise.all([
+    import('@earendil-works/chord/context'),
+    import('@earendil-works/pi-durable'),
+    import('@earendil-works/pi-durable/storage/memory'),
+    loadPiSdk()
+  ])
 
-  const effectiveAgent: Pick<AgentEntity, 'name' | 'instructions' | 'configuration' | 'modelName' | 'type'> =
-    options.agent
-      ? {
-          ...options.agent,
-          ...(options.instructions !== undefined && { instructions: options.instructions }),
-          configuration: {
-            ...options.agent.configuration,
-            prompt_mode: promptMode
-          }
-        }
-      : {
-          type: 'pi-durable',
-          name: '',
-          instructions: options.instructions,
-          modelName: model.name ?? model.id,
-          configuration: { prompt_mode: promptMode }
-        }
-
-  let resolvedInstructions: string | undefined
-  let promptSections: Extension['sections']
-
-  if (promptMode === 'instructions-only' || (options.cwd !== undefined && options.agentDataPath !== undefined)) {
-    const prompt = await buildDurablePrompt(pi, {
-      agent: effectiveAgent,
-      cwd: options.cwd ?? '',
-      agentDataPath: options.agentDataPath ?? '',
-      effectiveLanguage: options.effectiveLanguage ?? null,
+  const prompt = await buildDurablePrompt(pi, {
+    agent: {
+      type: 'pi-durable',
+      name: '',
+      instructions: options.instructions,
       modelName: model.name ?? model.id,
-      channelLinked: false,
-      disabledTools: options.disabledTools ?? new Set(),
-      knowledgeBaseScope: options.knowledgeBaseScope ?? [],
-      skillPaths: options.skillPaths ?? [],
-      mcpInstructions: options.mcpInstructions
-    })
-    resolvedInstructions = prompt.instructions || undefined
-    promptSections = prompt.sections.length > 0 ? prompt.sections : undefined
-  } else {
-    resolvedInstructions = effectiveAgent.instructions?.trim()
-      ? await replacePromptVariables(effectiveAgent.instructions, model.name ?? model.id)
-      : undefined
-    promptSections = options.mcpInstructions
-      ? [
-          {
-            key: 'mcp_instructions',
-            render: () => ({ text: options.mcpInstructions!, source: { kind: 'mcp-instructions' } })
-          }
-        ]
-      : undefined
-  }
+      configuration: { prompt_mode: 'instructions-only' }
+    },
+    cwd: '',
+    agentDataPath: '',
+    effectiveLanguage: options.effectiveLanguage ?? null,
+    modelName: model.name ?? model.id,
+    channelLinked: false,
+    disabledTools: new Set(),
+    knowledgeBaseScope: [],
+    skillPaths: []
+  })
+  const resolvedInstructions = prompt.instructions || undefined
 
   const registry = createRegistry()
-  const extensions: Extension[] = [...(options.extensions ?? [])]
-  if (promptSections?.length) {
-    const promptExt = defineExtension({ name: 'cherry.ephemeral', sections: promptSections })
-    extensions.push(promptExt)
-  }
-  for (const extension of extensions) {
-    registry.install(extension)
-  }
-
   const binding = await createPiGatewayModelBinding(
     {
       sessionId,
@@ -211,9 +118,9 @@ export async function createEphemeralPiDurableSession(
     },
     provider,
     model,
-    options.onUsage,
     undefined,
-    options.onRetry,
+    undefined,
+    undefined,
     { recordUsage: false }
   )
 
@@ -238,9 +145,7 @@ export async function createEphemeralPiDurableSession(
         ownership: { kind: 'ownerless' },
         agent: {
           model: { provider: binding.model.provider, modelId: binding.model.id },
-          ...(resolvedInstructions !== undefined && { instructions: resolvedInstructions }),
-          ...(options.cwd !== undefined && { cwd: options.cwd }),
-          ...(extensions.length > 0 && { extensions })
+          ...(resolvedInstructions !== undefined && { instructions: resolvedInstructions })
         }
       },
       BACKGROUND_CONTEXT
@@ -253,12 +158,10 @@ export async function createEphemeralPiDurableSession(
     let currentGenThinking = ''
     let activeGenKey: string | undefined
     let turnFinalText = ''
-    let cachedMessages: Message[] = []
     let disposed = false
     let disposePromise: Promise<void> | undefined
 
     const emit = (event: EphemeralSessionEvent) => {
-      options.onEvent?.(event)
       for (const listener of turnListeners) {
         listener(event)
       }
@@ -287,7 +190,6 @@ export async function createEphemeralPiDurableSession(
         currentGenThinking = ''
         activeGenKey = undefined
         assistantByEntry.set(entry.id, msg)
-        emit({ type: 'assistant-message', entryId: entry.id, message: msg })
       }
 
       const live = view.docs['pi.live'] as LiveState | undefined
@@ -312,7 +214,6 @@ export async function createEphemeralPiDurableSession(
           currentGenThinking = currentThinking
           emit({ type: 'thinking-delta', delta, thinking: currentThinking })
         }
-        emit({ type: 'message-update', message: partial })
       }
     }
 
@@ -332,13 +233,6 @@ export async function createEphemeralPiDurableSession(
     const abort = async (): Promise<void> => {
       if (disposed) return
       await conversation.abort(BACKGROUND_CONTEXT)
-    }
-
-    const getMessages = async (): Promise<Message[]> => {
-      if (disposed) return [...cachedMessages]
-      const contextView = await conversation.context(BACKGROUND_CONTEXT)
-      cachedMessages = contextView.messages.filter((message) => message.role !== 'system')
-      return [...cachedMessages]
     }
 
     const sendPrompt = async (text: string, opts?: EphemeralSendPromptOptions): Promise<EphemeralTurnResult> => {
@@ -365,13 +259,10 @@ export async function createEphemeralPiDurableSession(
           BACKGROUND_CONTEXT
         )
         const settled = await submission.wait(BACKGROUND_CONTEXT)
-        const messages = await getMessages()
 
         if (settled.status === 'done' && settled.type === 'input') {
           const answerEntryId = settled.answer
-          const message =
-            assistantByEntry.get(answerEntryId) ??
-            [...messages].reverse().find((item): item is AssistantMessage => item.role === 'assistant')
+          const message = assistantByEntry.get(answerEntryId)
           const finalText = message ? extractAssistantText(message) : turnFinalText
           emit({ type: 'turn-complete', submissionId: String(settled.id), answerEntryId, message, text: finalText })
           return {
@@ -379,8 +270,7 @@ export async function createEphemeralPiDurableSession(
             submissionId: String(settled.id),
             answerEntryId,
             message,
-            text: finalText,
-            messages
+            text: finalText
           }
         }
 
@@ -390,8 +280,7 @@ export async function createEphemeralPiDurableSession(
           return {
             status: 'aborted',
             submissionId: String(settled.id),
-            text: turnFinalText,
-            messages
+            text: turnFinalText
           }
         }
 
@@ -421,7 +310,6 @@ export async function createEphemeralPiDurableSession(
       sessionId,
       sendPrompt,
       abort,
-      getMessages,
       dispose
     }
   } catch (error) {

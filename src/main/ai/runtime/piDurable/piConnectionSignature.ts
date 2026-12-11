@@ -19,12 +19,11 @@ import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { taskCompactionPercent } from '../taskCompaction'
-import { resolvePromptMode, resolveReplyLanguageOverride } from './durablePrompt'
+import { resolvePromptMode } from './durablePrompt'
 
 function stableValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stableValue)
@@ -49,14 +48,6 @@ export interface PiConnectionSnapshot {
   mcpInstructions?: string
   compactionPercent?: number
   signature: string
-}
-
-function resolveSnapshotLanguage(agent: AgentEntity): string | null {
-  const replyOverride = resolveReplyLanguageOverride(agent.configuration, () => {
-    const parsed = AgentLanguageSchema.safeParse(application.get('PreferenceService').get('agent.language'))
-    return parsed.success ? parsed.data : null
-  })
-  return replyOverride !== undefined ? replyOverride : getEffectiveAgentLanguage(agent)
 }
 
 export class PiInvalidConnectionSnapshotError extends Error {}
@@ -113,7 +104,7 @@ export async function capturePiConnectionSnapshot(
   const notificationContext = resolveAgentNotificationContext(sessionId, agent.id, linkedChannel)
   const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
   const configuration = { ...agent.configuration, permission_mode: undefined, prompt_mode: promptMode }
-  const effectiveLanguage = resolveSnapshotLanguage(agent)
+  const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const compactionPercent = taskCompactionPercent(session)
   const signature = createHash('sha256')
     .update(

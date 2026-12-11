@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "6f918723-ab03-4476-9ec8-efa0afb4ecf6",
+  "id": "97e34611-cb0f-402c-b827-6d8737eff514",
   "prevId": "66aed307-960c-4d7f-bf1f-26ab448a7e80",
   "tables": {
     "agent": {
@@ -66,13 +66,6 @@
         },
         "group_id": {
           "name": "group_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "emoji": {
-          "name": "emoji",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

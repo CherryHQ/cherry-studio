@@ -15,7 +15,7 @@ import { groupTable } from '@data/db/schemas/group'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 describe('migration 0053 migrate-forward', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0053_old_dazzler' })
+  const dbh = setupTestDatabase({ beforeMigration: '0053_tidy_gamma_corps' })
 
   it('adds unified columns without dropping legacy tables or auto-backfilling live rows', () => {
     const groupId = uuidv4()
@@ -74,11 +74,10 @@ describe('migration 0053 migrate-forward', () => {
 
     applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
 
-    // Pre-existing agent survives and accepts new groupId / emoji columns + ON DELETE SET NULL.
-    dbh.db.update(agentTable).set({ groupId, emoji: '🦊' }).where(eq(agentTable.id, agentId)).run()
+    // Pre-existing agent survives and accepts new groupId column + ON DELETE SET NULL.
+    dbh.db.update(agentTable).set({ groupId }).where(eq(agentTable.id, agentId)).run()
     const [updatedAgent] = dbh.db.select().from(agentTable).where(eq(agentTable.id, agentId)).all()
     expect(updatedAgent.groupId).toBe(groupId)
-    expect(updatedAgent.emoji).toBe('🦊')
 
     dbh.db.delete(groupTable).where(eq(groupTable.id, groupId)).run()
     const [afterGroupDelete] = dbh.db.select().from(agentTable).where(eq(agentTable.id, agentId)).all()
