@@ -152,6 +152,7 @@ Use `--destructive` for a dangerous action. Use the `--error*` family for error 
 | Markdown alerts | `--markdown-important` | Important alert title and icon accent |
 | Conversation surfaces | `--chat-message-well`, `--chat-message-well-solid` | Recessed message-well surface (translucent, so it keeps the window's vibrancy), and the tone it resolves to over the rails — image exports have no window behind them and need the solid one |
 | User message | `--chat-user` | User-message surface |
+| Assistant message | `--chat-assistant` | Explicit assistant-message surface, used only when the user forces an assistant background fill; defaults to `--chat-user` |
 | Composer | `--composer-surface` | Composer surface floating above its page, in every domain that mounts one (chat, agent, painting) |
 | Resource-list rows | `--resource-list-row-hover`, `--resource-list-row-active`, `--resource-list-row-active-foreground`, `--resource-list-row-selected`, `--resource-list-row-selected-foreground` | Cross-surface resource navigation row states; hover preserves the row's existing foreground hierarchy, while active and selected use explicit surface pairs |
 

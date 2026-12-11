@@ -16,6 +16,13 @@ export function useMessageListRenderConfig() {
   const [keepIntermediateAssistantText] = usePreference('chat.message.keep_intermediate_text')
   const [mathEnableSingleDollar] = usePreference('chat.message.math.single_dollar')
   const [showMessageOutline] = usePreference('chat.message.show_outline')
+  const [showUserAvatar] = usePreference('chat.message.chrome.avatar.user')
+  const [showAssistantAvatar] = usePreference('chat.message.chrome.avatar.assistant')
+  const [showProviderName] = usePreference('chat.message.chrome.provider_name')
+  const [userBackground] = usePreference('chat.message.chrome.background.user')
+  const [assistantBackground] = usePreference('chat.message.chrome.background.assistant')
+  const [showUserTimestamp] = usePreference('chat.message.chrome.timestamp.user')
+  const [showAssistantTimestamp] = usePreference('chat.message.chrome.timestamp.assistant')
   const [showEstimatedTokens] = usePreference('chat.input.show_estimated_tokens')
   const [multiModelMessageStyle] = usePreference('chat.message.multi_model.style')
   const [multiModelFoldDisplayMode, setMultiModelFoldDisplayMode] = usePreference(
@@ -44,6 +51,13 @@ export function useMessageListRenderConfig() {
       mathEnableSingleDollar,
       showMessageOutline,
       showEstimatedTokens,
+      showUserAvatar,
+      showAssistantAvatar,
+      showProviderName,
+      userBackground,
+      assistantBackground,
+      showUserTimestamp,
+      showAssistantTimestamp,
       multiModelMessageStyle,
       multiModelFoldDisplayMode,
       multiModelGridColumns,
@@ -65,6 +79,13 @@ export function useMessageListRenderConfig() {
       userMessageDefaultExpanded,
       showEstimatedTokens,
       showMessageOutline,
+      showUserAvatar,
+      showAssistantAvatar,
+      showProviderName,
+      userBackground,
+      assistantBackground,
+      showUserTimestamp,
+      showAssistantTimestamp,
       thoughtAutoCollapse,
       userName
     ]

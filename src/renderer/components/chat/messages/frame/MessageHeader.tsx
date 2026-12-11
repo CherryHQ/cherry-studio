@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { Badge, Checkbox, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
+import { useProviderById } from '@renderer/hooks/useProvider'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { Model } from '@renderer/types/model'
 import { getModelLogoRef } from '@renderer/utils/model'
@@ -160,6 +161,14 @@ const MessageHeader: FC<Props> = memo(
     }, [authorName, displayModel, message.role, t, userName])
 
     const isAssistantMessage = message.role === 'assistant'
+    const showChromeAvatar = isAssistantMessage ? renderConfig.showAssistantAvatar : renderConfig.showUserAvatar
+    const showChromeTimestamp = isAssistantMessage
+      ? renderConfig.showAssistantTimestamp
+      : renderConfig.showUserTimestamp
+    const { provider: chromeProvider } = useProviderById(
+      isAssistantMessage && renderConfig.showProviderName ? (displayModel?.provider ?? undefined) : undefined
+    )
+    const providerLabel = renderConfig.showProviderName ? chromeProvider?.name?.trim() : undefined
     const delivery = message.delivery
     const hiddenContentHoverClass = isAssistantMessage
       ? 'group-hover/header:opacity-100'
@@ -204,7 +213,7 @@ const MessageHeader: FC<Props> = memo(
     return (
       <div
         className={`${showHeader ? 'message-header' : 'message-continuation'} group/header relative flex gap-2.5 ${hasBodySlot ? 'mb-0 items-start' : 'mb-2 items-center'}`}>
-        {!showHeader ? (
+        {!showChromeAvatar ? null : !showHeader ? (
           <span aria-hidden className="w-8 shrink-0" />
         ) : message.role === 'system' ? (
           <MessageAvatarFrame className="bg-muted text-muted-foreground">
@@ -238,6 +247,11 @@ const MessageHeader: FC<Props> = memo(
               {isAssistantMessage && message.turnOrigin?.kind === 'goal-round' && (
                 <GoalRoundBadge round={message.turnOrigin.round} />
               )}
+              {isAssistantMessage && providerLabel && (
+                <span className="message-header-provider-name text-foreground-tertiary flex min-w-0 shrink items-center text-xs leading-5">
+                  <span className="truncate">{providerLabel}</span>
+                </span>
+              )}
               {isAssistantMessage && showModelIdentity && displayModelName && (
                 <span className="text-foreground-tertiary flex min-w-0 shrink items-center gap-1 text-xs leading-5">
                   <span aria-hidden="true" className="shrink-0">
@@ -253,13 +267,15 @@ const MessageHeader: FC<Props> = memo(
               )}
               <div
                 className={`message-header-info-wrap text-foreground-tertiary flex shrink-0 items-center gap-1 text-[10px] leading-none opacity-0 transition-opacity duration-150 focus-within:opacity-100 no-hover:opacity-100 ${hiddenContentHoverClass}`}>
-                <span>{dayjs(message?.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>
+                {showChromeTimestamp && (
+                  <span>{dayjs(message?.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>
+                )}
                 {renderConfig.showEstimatedTokens &&
                   isBubbleStyle &&
                   !isAssistantMessage &&
                   message.stats !== undefined && (
                     <>
-                      |
+                      {showChromeTimestamp && '|'}
                       <MessageTokens message={message} />
                     </>
                   )}
