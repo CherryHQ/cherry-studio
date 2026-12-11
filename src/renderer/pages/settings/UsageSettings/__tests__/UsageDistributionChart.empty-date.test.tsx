@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { act, render, screen } from '@testing-library/react'
 import type * as EchartsCore from 'echarts/core'
-import { init, use } from 'echarts/core'
+import { init, use as registerEChartsComponents } from 'echarts/core'
 import { SVGRenderer } from 'echarts/renderers'
 import { t } from 'i18next'
 import { expect, it, vi } from 'vitest'
@@ -19,7 +19,7 @@ vi.mock('echarts/core', async (importOriginal) => {
   }
 })
 
-use([SVGRenderer])
+registerEChartsComponents([SVGRenderer])
 
 it('shows only the empty-date explanation when all legend categories are deselected on an empty date', async ({
   onTestFinished
@@ -61,7 +61,9 @@ it('shows only the empty-date explanation when all legend categories are deselec
   await screen.findByRole('img')
   const chart = vi.mocked(init).mock.results[0]?.value
   if (!chart) throw new Error('Expected ECharts to be initialized')
-  act(() => chart.dispatchAction({ type: 'legendUnSelect', name: 'Provider A' }))
+  act(() => {
+    chart.dispatchAction({ type: 'legendUnSelect', name: 'Provider A' })
+  })
   expect(screen.getByText('No categories selected')).toBeVisible()
 
   act(() => {
