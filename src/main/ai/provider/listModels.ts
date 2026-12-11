@@ -19,6 +19,9 @@ import {
 } from '@ai-sdk/provider-utils'
 import * as z from 'zod'
 
+import { getVoiceVendor } from '@cherrystudio/voice-runtime/catalog'
+import type { VoiceCapabilityKind, VoiceVendorId } from '@cherrystudio/voice-runtime/contracts'
+import { classifyVoiceModel } from '@cherrystudio/voice-runtime/discovery'
 import { loggerService } from '@logger'
 import { providerRegistryService } from '@main/data/services/ProviderRegistryService'
 import { providerService } from '@main/data/services/ProviderService'
@@ -214,6 +217,34 @@ function toModel(apiModelId: string, provider: Provider, extra?: Partial<Model>)
   }
 }
 
+function voiceModelMetadata(capabilities: readonly VoiceCapabilityKind[]): Partial<Model> {
+  const stt = capabilities.includes('stt-batch')
+  const tts = capabilities.includes('tts-stream') || capabilities.includes('tts-batch')
+  const realtime = capabilities.includes('realtime-s2s')
+  if (!stt && !tts && !realtime) return {}
+
+  return {
+    capabilities: [
+      ...(stt ? [MODEL_CAPABILITY.AUDIO_TRANSCRIPT] : []),
+      ...(tts ? [MODEL_CAPABILITY.AUDIO_GENERATION] : []),
+      ...(realtime ? [MODEL_CAPABILITY.REALTIME] : [])
+    ],
+    endpointTypes: [
+      ...(stt ? [ENDPOINT_TYPE.OPENAI_AUDIO_TRANSCRIPTION] : []),
+      ...(tts ? [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH] : [])
+    ],
+    inputModalities: [...(tts || realtime ? [MODALITY.TEXT] : []), ...(stt || realtime ? [MODALITY.AUDIO] : [])],
+    outputModalities: [...(stt || realtime ? [MODALITY.TEXT] : []), ...(tts || realtime ? [MODALITY.AUDIO] : [])],
+    supportsStreaming: realtime || capabilities.includes('tts-stream')
+  }
+}
+
+function curatedVoiceModels(vendorId: VoiceVendorId, provider: Provider) {
+  return getVoiceVendor(vendorId).builtinModels.map(({ id, name, capabilities }) =>
+    toModel(id, provider, { name, ...voiceModelMetadata(capabilities) })
+  )
+}
+
 function dedup<T>(items: T[], getId: (item: T) => string | undefined): T[] {
   const seen = new Set<string>()
   return items.filter((item) => {
@@ -307,8 +338,11 @@ const ollamaFetcher: ModelFetcher = {
   }
 }
 
+const GEMINI_REALTIME_METADATA: Partial<Model> = voiceModelMetadata(['realtime-s2s'])
+
 const GEMINI_MODEL_TYPES: Array<{ methods: string[]; metadata: Partial<Model> | null }> = [
-  { methods: ['predictLongRunning', 'bidiGenerateContent', 'bidiGenerateMusic'], metadata: null },
+  { methods: ['bidiGenerateContent'], metadata: GEMINI_REALTIME_METADATA },
+  { methods: ['predictLongRunning', 'bidiGenerateMusic'], metadata: null },
   {
     methods: ['embedContent', 'batchEmbedContents', 'asyncBatchEmbedContent'],
     metadata: {
@@ -337,8 +371,12 @@ function getGeminiModelMetadata(
   if (EXCLUDED_GEMINI_MODEL_KEYWORDS.some((keyword) => id.includes(keyword))) return null
 
   const methods = model.supportedGenerationMethods ?? []
+  const voice = classifyVoiceModel('gemini', id)
+  const type = GEMINI_MODEL_TYPES.find((entry) => entry.methods.some((method) => methods.includes(method)))
+  if (type?.metadata === GEMINI_REALTIME_METADATA || type?.metadata === null) return type.metadata
+  if (voice.includes('realtime-s2s')) return GEMINI_REALTIME_METADATA
   if (methods.length === 0) return {}
-  return GEMINI_MODEL_TYPES.find((type) => type.methods.some((method) => methods.includes(method)))?.metadata ?? null
+  return type?.metadata ?? null
 }
 
 const geminiFetcher: ModelFetcher = {
@@ -659,11 +697,17 @@ const newApiFetcher: ModelFetcher = {
       dedup(response.data, (m) => m.id).map((m: NewApiModelResponseItem) => {
         const endpointTypes = normalizeEndpointTypes(m.supported_endpoint_types)
         const impliedCapability = endpointImpliedCapability(endpointTypes?.[0])
+        const classified = classifyVoiceModel('openai-compatible', m.id)
+        const voice = new Set(classified)
+        if (endpointTypes?.[0] === ENDPOINT_TYPE.OPENAI_AUDIO_TRANSCRIPTION) voice.add('stt-batch')
+        if (endpointTypes?.[0] === ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH) voice.add('tts-stream')
 
+        const metadata = voiceModelMetadata([...voice])
         return toModel(m.id, provider, {
+          ...(impliedCapability ? { capabilities: [impliedCapability] } : {}),
+          ...metadata,
           ownedBy: m.owned_by,
-          endpointTypes,
-          ...(impliedCapability ? { capabilities: [impliedCapability] } : {})
+          endpointTypes: endpointTypes ?? metadata.endpointTypes
         })
       })
     )
@@ -903,11 +947,14 @@ const gatewayFetcher: ModelFetcher = {
   }
 }
 
-const EXCLUDED_OPENAI_MODEL_KEYWORDS = ['tts', 'whisper', 'transcribe', 'speech', 'audio', 'realtime', 'sora'] as const
+const EXCLUDED_OPENAI_MODEL_KEYWORDS = ['sora'] as const
 
-function isSupportedOpenAIModel(modelId: string): boolean {
+function isSupportedOpenAIModel(modelId: string, voice: readonly VoiceCapabilityKind[]): boolean {
   const id = modelId.toLowerCase()
-  return !EXCLUDED_OPENAI_MODEL_KEYWORDS.some((keyword) => id.includes(keyword))
+  return (
+    !EXCLUDED_OPENAI_MODEL_KEYWORDS.some((keyword) => id.includes(keyword)) &&
+    (voice.length > 0 || !id.includes('audio'))
+  )
 }
 
 // Anthropic authenticates model listing with `x-api-key` + `anthropic-version`, not
@@ -999,9 +1046,12 @@ const openAIFetcher: ModelFetcher = {
     })
     warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
-      dedup(response.data, (m) => m.id)
-        .filter((m) => isSupportedOpenAIModel(m.id))
-        .map((m) => toModel(m.id, provider, { ownedBy: m.owned_by }))
+      dedup(response.data, (m) => m.id).flatMap((m) => {
+        const voice = classifyVoiceModel('openai', m.id)
+        return isSupportedOpenAIModel(m.id, voice)
+          ? [toModel(m.id, provider, { ownedBy: m.owned_by, ...voiceModelMetadata(voice) })]
+          : []
+      })
     )
   }
 }
@@ -1018,14 +1068,18 @@ async function listOpenAICompatibleModels(
     abortSignal: signal
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
-  return listing(
-    dedup(response.data, (m) => m.id).map((m) =>
-      toModel(m.id, provider, {
-        name: m.name || m.id,
-        ownedBy: m.owned_by
-      })
-    )
+  const isMiniMax =
+    matchesPreset(provider, SystemProviderIds.minimax) || matchesPreset(provider, SystemProviderIds['minimax-global'])
+  const vendorId = isMiniMax ? 'minimax' : 'openai-compatible'
+  const models = dedup(response.data, (m) => m.id).map((m) =>
+    toModel(m.id, provider, {
+      name: m.name || m.id,
+      ownedBy: m.owned_by,
+      ...voiceModelMetadata(classifyVoiceModel(vendorId, m.id))
+    })
   )
+  if (isMiniMax) models.push(...curatedVoiceModels('minimax', provider))
+  return listing(dedup(models, (m) => m.apiModelId))
 }
 
 function resolvePoeChatEndpointTypes(
@@ -1135,6 +1189,53 @@ const poeFetcher: ModelFetcher = {
         })
       })
     )
+  }
+}
+
+const elevenLabsFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.elevenlabs),
+  fetch: async (provider, signal) => {
+    const models = await getFromApi({
+      url: `${formatApiHost(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH))}/models`,
+      headers: mergeHeaders(headersWithoutCredentials(provider), {
+        'xi-api-key': providerService.getRotatedApiKey(provider.id)
+      }),
+      responseSchema: z.array(
+        z.object({
+          model_id: z.string(),
+          name: z.string().optional(),
+          description: z.string().optional(),
+          can_do_text_to_speech: z.boolean().optional()
+        })
+      ),
+      abortSignal: signal
+    })
+    return listing(
+      dedup(models, (m) => m.model_id).flatMap((m) => {
+        const voice = m.can_do_text_to_speech
+          ? (['tts-stream', 'tts-batch'] as const)
+          : m.can_do_text_to_speech === false
+            ? []
+            : classifyVoiceModel('elevenlabs', m.model_id)
+        return voice.length
+          ? [
+              toModel(m.model_id, provider, {
+                name: m.name || m.model_id,
+                description: m.description,
+                ...voiceModelMetadata(voice)
+              })
+            ]
+          : []
+      })
+    )
+  }
+}
+
+const volcengineSpeechFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds['volcengine-speech']),
+  fetch: async (provider, signal) => {
+    signal?.throwIfAborted()
+    return listing(curatedVoiceModels('volcengine', provider))
   }
 }
 
@@ -1327,6 +1428,8 @@ const fetchers: ModelFetcher[] = [
   jinaFetcher,
   huggingFaceFetcher,
   openAIFetcher,
+  elevenLabsFetcher,
+  volcengineSpeechFetcher,
   poeFetcher,
   commandCodeFetcher,
   openAICompatibleFetcher // always-match fallback, must be last

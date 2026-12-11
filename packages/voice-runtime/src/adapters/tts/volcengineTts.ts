@@ -4,7 +4,13 @@ import { VoiceRuntimeError } from '../../contracts/errors'
 import type { TtsStreamAdapter, TtsSynthesizeOptions, VoiceTransportDeps } from '../../contracts/sessions'
 import type { VoiceCredential } from '../../contracts/vendors'
 import { decodeBase64 } from '../../internal/base64'
-import { buildHeaders, normalizeBaseUrl, parseNdjsonStream, requestStreamResponse } from '../../internal/http'
+import {
+  buildHeaders,
+  normalizeBaseUrl,
+  parseNdjsonStream,
+  requestJson,
+  requestStreamResponse
+} from '../../internal/http'
 
 interface VolcengineTtsStreamChunk {
   readonly code?: number
@@ -31,6 +37,54 @@ export function createVolcengineTtsAdapter(credential: VoiceCredential, deps?: V
 
       const encoding = options.format ?? 'pcm16'
       const sampleRate: PcmSampleRate = options.sampleRate ?? 24000
+      if (options.model === 'seed-tts-1.1') {
+        if (!appId) {
+          throw new VoiceRuntimeError('invalid-config', 'Volcengine Seed TTS 1.1 requires appId and accessToken.', {
+            vendorId: 'volcengine'
+          })
+        }
+        const payload = await requestJson<VolcengineTtsStreamChunk>(
+          {
+            url: `${baseUrl}/api/v1/tts`,
+            method: 'POST',
+            headers: buildHeaders(
+              { Authorization: `Bearer;${accessToken}`, 'Content-Type': 'application/json' },
+              credential.headers
+            ),
+            body: {
+              app: { appid: appId, token: 'cherry-studio', cluster: credential.cluster ?? 'volcano_tts' },
+              user: { uid: 'cherry-studio' },
+              audio: {
+                voice_type: options.voiceId,
+                encoding: encoding === 'pcm16' ? 'pcm' : encoding,
+                rate: sampleRate,
+                speed_ratio: options.speed ?? 1
+              },
+              request: { reqid: globalThis.crypto.randomUUID(), text, operation: 'query', model: options.model }
+            },
+            vendorId: 'volcengine',
+            signal: options.signal
+          },
+          deps?.fetch
+        )
+        if (payload.code !== 3000 || !payload.data) {
+          const code =
+            payload.code === 3001
+              ? 'invalid-config'
+              : payload.code === 3050
+                ? 'invalid-voice'
+                : payload.code === 3030 || payload.code === 3032
+                  ? 'timeout'
+                  : 'protocol'
+          throw new VoiceRuntimeError(code, 'Volcengine batch synthesis failed.', { vendorId: 'volcengine' })
+        }
+        const data = decodeBase64(payload.data)
+        yield encoding === 'pcm16'
+          ? { data, encoding, sampleRate, pcmFormat: { sampleRate, channels: 1, bitDepth: 16 } }
+          : { data, encoding, sampleRate }
+        return
+      }
+
       const resourceId = credential.resourceId?.trim() || 'volc.service_type.10029'
 
       const authHeaders: Record<string, string> = appId
@@ -46,7 +100,8 @@ export function createVolcengineTtsAdapter(credential: VoiceCredential, deps?: V
         {
           'Content-Type': 'application/json',
           ...authHeaders,
-          'X-Api-Resource-Id': resourceId
+          'X-Api-Resource-Id': resourceId,
+          'X-Api-Request-Id': globalThis.crypto.randomUUID()
         },
         credential.headers
       )
@@ -64,7 +119,7 @@ export function createVolcengineTtsAdapter(credential: VoiceCredential, deps?: V
               audio_params: {
                 format: encoding === 'pcm16' ? 'pcm' : encoding,
                 sample_rate: sampleRate,
-                ...(options.speed !== undefined ? { speech_rate: Math.round((options.speed - 1) * 50) } : {})
+                ...(options.speed !== undefined ? { speech_rate: Math.round((options.speed - 1) * 100) } : {})
               }
             }
           }),

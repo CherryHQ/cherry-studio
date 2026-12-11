@@ -80,6 +80,9 @@ export const isSpeechToTextModel = (model: Model): boolean =>
 export const isTextToSpeechModel = (model: Model): boolean =>
   model.capabilities.includes(MODEL_CAPABILITY.AUDIO_GENERATION)
 
+export const isRealtimeModel = (model: Pick<Model, 'capabilities'>): boolean =>
+  model.capabilities.includes(MODEL_CAPABILITY.REALTIME)
+
 /** Check if model is a dedicated text-to-image model (no text chat) */
 export const isTextToImageModel = (model: Model): boolean =>
   model.capabilities.includes(MODEL_CAPABILITY.IMAGE_GENERATION) &&
@@ -93,7 +96,8 @@ export const isNonChatModel = (model: Model): boolean =>
   isGenerateVideoModel(model) ||
   isGenerateAudioModel(model) ||
   isTextToSpeechModel(model) ||
-  isSpeechToTextModel(model)
+  isSpeechToTextModel(model) ||
+  isRealtimeModel(model)
 
 /**
  * Models the API gateway can route — the single predicate shared by the gateway's

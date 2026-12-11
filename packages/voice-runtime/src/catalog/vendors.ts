@@ -143,6 +143,24 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       source: 'builtin'
     },
     {
+      id: 'seed-tts-2.0',
+      name: 'Doubao Seed TTS 2.0',
+      vendorId: 'volcengine',
+      capabilities: ['tts-stream', 'tts-batch'],
+      defaultVoiceId: 'zh_female_vv_uranus_bigtts',
+      sampleRate: 24000,
+      source: 'builtin'
+    },
+    {
+      id: 'seed-tts-1.1',
+      name: 'Doubao Seed TTS 1.1',
+      vendorId: 'volcengine',
+      capabilities: ['tts-batch'],
+      defaultVoiceId: 'zh_male_M392_conversation_wvae_bigtts',
+      sampleRate: 24000,
+      source: 'builtin'
+    },
+    {
       id: 'doubao-tts-bigmodel',
       name: 'Doubao BigModel TTS',
       vendorId: 'volcengine',
@@ -226,6 +244,15 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       gender: 'male',
       category: 'builtin',
       capabilities: ['tts-stream', 'tts-batch']
+    },
+    {
+      id: 'zh_male_M392_conversation_wvae_bigtts',
+      name: 'M392',
+      vendorId: 'volcengine',
+      language: 'zh-CN',
+      gender: 'male',
+      category: 'builtin',
+      capabilities: ['tts-batch']
     }
   ]
 }
@@ -263,6 +290,24 @@ const MINIMAX_VENDOR: VoiceVendorDescriptor = {
       vendorId: 'minimax',
       capabilities: ['tts-stream', 'tts-batch'],
       recommended: true,
+      defaultVoiceId: 'female-shaonv',
+      sampleRate: 24000,
+      source: 'builtin'
+    },
+    {
+      id: 'speech-2.6-hd',
+      name: 'MiniMax Speech 2.6 HD',
+      vendorId: 'minimax',
+      capabilities: ['tts-stream', 'tts-batch'],
+      defaultVoiceId: 'female-shaonv',
+      sampleRate: 24000,
+      source: 'builtin'
+    },
+    {
+      id: 'speech-2.6-turbo',
+      name: 'MiniMax Speech 2.6 Turbo',
+      vendorId: 'minimax',
+      capabilities: ['tts-stream', 'tts-batch'],
       defaultVoiceId: 'female-shaonv',
       sampleRate: 24000,
       source: 'builtin'
@@ -369,6 +414,15 @@ const ELEVENLABS_VENDOR: VoiceVendorDescriptor = {
     {
       id: 'eleven_multilingual_v2',
       name: 'Eleven Multilingual v2',
+      vendorId: 'elevenlabs',
+      capabilities: ['tts-stream', 'tts-batch'],
+      defaultVoiceId: '21m00Tcm4TlvDq8ikWAM',
+      sampleRate: 24000,
+      source: 'builtin'
+    },
+    {
+      id: 'eleven_turbo_v2_5',
+      name: 'Eleven Turbo v2.5',
       vendorId: 'elevenlabs',
       capabilities: ['tts-stream', 'tts-batch'],
       defaultVoiceId: '21m00Tcm4TlvDq8ikWAM',
