@@ -11,6 +11,7 @@ import { buildToolResponseFromPart } from '../toolResponse'
 const mockApproval = vi.hoisted(() => vi.fn())
 const mockActions = vi.hoisted(() => vi.fn(() => ({})))
 const mockIsToolAutoApproved = vi.hoisted(() => vi.fn(() => false))
+const mockFlatToolSteps = vi.hoisted(() => ({ current: false }))
 const mockHighlightCode = vi.hoisted(() => vi.fn(async (code: string) => `<pre>${code}</pre>`))
 
 // Control approval state directly so the test doesn't need the MCP-server data hooks.
@@ -22,7 +23,8 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMessageListActions: () => mockActions(),
   useOptionalMessageListTopicId: () => undefined,
   useOptionalMessageListUi: () => ({ isToolAutoApproved: mockIsToolAutoApproved }),
-  useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14 })
+  useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14 }),
+  useOptionalMessageRenderConfig: () => ({ flatToolSteps: mockFlatToolSteps.current })
 }))
 
 vi.mock('@renderer/hooks/useTimer', () => ({
@@ -303,5 +305,22 @@ describe('MessageMcpTool', () => {
     expect(screen.getAllByRole('link')).toHaveLength(20)
     expect(screen.queryByRole('link', { name: 'Link 20' })).not.toBeInTheDocument()
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('renders inline intent on MCP rows when flatToolSteps is enabled', () => {
+    mockFlatToolSteps.current = true
+    try {
+      render(
+        <MessageMcpTool
+          toolResponse={createMcpToolResponse({
+            status: 'done',
+            arguments: { url: 'https://example.com', intent: 'Check page title' }
+          })}
+        />
+      )
+      expect(screen.getByTestId('tool-intent')).toHaveTextContent('Check page title')
+    } finally {
+      mockFlatToolSteps.current = false
+    }
   })
 })

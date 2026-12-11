@@ -15,7 +15,8 @@ vi.mock('../../MessageListProvider', () => ({
   useOptionalMessageListActions: () => ({ copyText, notifyError }),
   useOptionalMessageListUi: () => ({}),
   useOptionalMessageListTopicId: () => 'lazy-topic',
-  useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14 })
+  useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14 }),
+  useOptionalMessageRenderConfig: () => ({ flatToolSteps: false })
 }))
 vi.mock('../hooks/useToolApproval', () => ({ useToolApproval: () => ({ isWaiting: false }) }))
 vi.mock('@renderer/hooks/useCodeStyle', () => ({ useCodeStyle: () => ({ highlightCode: vi.fn() }) }))

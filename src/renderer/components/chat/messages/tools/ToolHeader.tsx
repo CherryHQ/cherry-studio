@@ -61,7 +61,12 @@ export interface ToolHeaderProps {
   variant?: 'standalone' | 'collapse-label'
 }
 
-export const TOOL_HEADER_UI: Record<string, { icon: ReactNode; labelKey?: string }> = {
+/** Model-supplied intent for a flat timeline row; shell commands also fall back to `description`. */
+export function getFlatToolIntent(args: unknown, includeDescription: boolean): string | undefined {
+  return getStringArg(args, 'intent') ?? (includeDescription ? getStringArg(args, 'description') : undefined)
+}
+
+const TOOL_HEADER_UI: Record<string, { icon: ReactNode; labelKey?: string }> = {
   [AgentToolsType.Agent]: { icon: <Bot size={14} /> },
   [AgentToolsType.Read]: { icon: <FileText size={14} />, labelKey: 'message.tools.labels.readFile' },
   [AgentToolsType.Task]: { icon: <ListTodo size={14} />, labelKey: 'message.tools.labels.task' },
@@ -638,6 +643,7 @@ function getToolIconClassName(isIconBreathing: boolean): string {
 
 interface McpToolHeaderProps {
   tool: McpTool
+  intent?: string
   description?: ReactNode
   stats?: ReactNode
   showStatus: boolean
@@ -650,6 +656,7 @@ interface McpToolHeaderProps {
 
 const McpToolHeader: FC<McpToolHeaderProps> = ({
   tool,
+  intent,
   description,
   stats,
   showStatus,
@@ -686,6 +693,20 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
           </Tooltip>
         )}
       </ToolName>
+      {flat && intent && (
+        <>
+          <FlatSeparator />
+          <span
+            data-testid="tool-intent"
+            title={intent}
+            className={cn(
+              'min-w-0 shrink truncate text-[13px] text-muted-foreground',
+              description ? 'max-w-[50%]' : undefined
+            )}>
+            {intent}
+          </span>
+        </>
+      )}
       {flat && description && <FlatSeparator />}
       {description && <Description className={flat ? FLAT_DETAIL_CLASS : undefined}>{description}</Description>}
       {stats && <Stats>{stats}</Stats>}
@@ -737,6 +758,11 @@ const ToolHeader: FC<ToolHeaderProps> = ({
   const description = flatCommandLabel
     ? undefined
     : (params ?? activity?.description ?? getToolDescription(toolName, args, t))
+  const rawFlatIntent = flat ? getFlatToolIntent(args, Boolean(flatCommandLabel)) : undefined
+  const flatIntent =
+    rawFlatIntent && rawFlatIntent !== commandPreview?.fullText && rawFlatIntent !== commandPreview?.text
+      ? rawFlatIntent
+      : undefined
   const CommandKindIcon = flatCommandLabel && commandPreview ? getCommandKindIcon(commandPreview.fullText) : undefined
 
   const Container = variant === 'standalone' ? HeaderContainer : LabelContainer
@@ -745,6 +771,7 @@ const ToolHeader: FC<ToolHeaderProps> = ({
     return (
       <McpToolHeader
         tool={tool as McpTool}
+        intent={flatIntent}
         description={description}
         stats={stats}
         showStatus={showStatus}
@@ -770,6 +797,20 @@ const ToolHeader: FC<ToolHeaderProps> = ({
         )}
       </ToolName>
       {CommandKindIcon && <CommandKindIcon className="size-3.5 shrink-0" />}
+      {flatIntent && (
+        <>
+          <FlatSeparator />
+          <span
+            data-testid="tool-intent"
+            title={flatIntent}
+            className={cn(
+              'min-w-0 shrink truncate text-[13px] text-muted-foreground',
+              description || commandPreview ? 'max-w-[50%]' : undefined
+            )}>
+            {flatIntent}
+          </span>
+        </>
+      )}
       {flat && (description || commandPreview) && <FlatSeparator />}
       {description && <Description className={flat ? FLAT_DETAIL_CLASS : undefined}>{description}</Description>}
       {commandPreview && <CommandPreview text={commandPreview.text} fullText={commandPreview.fullText} flat={flat} />}

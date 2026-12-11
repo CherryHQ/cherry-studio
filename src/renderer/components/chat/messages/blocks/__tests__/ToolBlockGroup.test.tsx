@@ -3,8 +3,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 
+import type * as MessageListProviderModule from '../../MessageListProvider'
 import type { ToolRenderItem } from '../../tools/toolResponse'
-import { ToolBlockGroup, ToolBlockGroupContent, ToolBlockGroupHeaderContent } from '../ToolBlockGroup'
+import {
+  ToolBlockGroup,
+  ToolBlockGroupContent,
+  ToolBlockGroupHeaderContent,
+  ToolBlockGroupRow
+} from '../ToolBlockGroup'
+
+const mockFlatToolSteps = vi.hoisted(() => ({ current: false }))
+
+vi.mock('../../MessageListProvider', async (importOriginal) => ({
+  ...(await importOriginal<typeof MessageListProviderModule>()),
+  useOptionalMessageRenderConfig: () => ({ flatToolSteps: mockFlatToolSteps.current })
+}))
 
 vi.mock('@renderer/components/ErrorBoundary', () => ({
   ErrorBoundary: ({ children }: any) => <>{children}</>
@@ -121,6 +134,7 @@ const errorEditItem = {
 
 describe('ToolBlockGroup', () => {
   afterEach(() => {
+    mockFlatToolSteps.current = false
     vi.useRealTimers()
   })
 
@@ -323,5 +337,20 @@ describe('ToolBlockGroup', () => {
     )
 
     expect(screen.getByTestId('mock-tool-header')).toHaveTextContent('Read:invoking')
+  })
+
+  it('suppresses the above-row intent paragraph when flatToolSteps is enabled', () => {
+    mockFlatToolSteps.current = true
+    const intentItem = {
+      ...readDoneItem,
+      toolResponse: {
+        ...readDoneItem.toolResponse,
+        arguments: { command: 'gh pr view 1', intent: 'Read PR summary' }
+      }
+    } as ToolRenderItem
+    render(<ToolBlockGroupRow item={intentItem} />)
+
+    expect(screen.queryByTestId('tool-intent')).toBeNull()
+    expect(screen.getByTestId('mock-message-tools')).toHaveTextContent('Read')
   })
 })

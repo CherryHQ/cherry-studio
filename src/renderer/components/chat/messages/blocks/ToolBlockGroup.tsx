@@ -613,7 +613,9 @@ interface ToolBlockGroupContentProps {
 }
 
 export const ToolBlockGroupRow = ({ item }: { item: ToolRenderItem }) => {
-  const intent = getToolIntent(item.toolResponse.arguments)
+  const { flatToolSteps } = useOptionalMessageRenderConfig()
+  // Flat mode shows the model's intent inline on the single row instead of a separate paragraph above it.
+  const intent = flatToolSteps ? undefined : getToolIntent(item.toolResponse.arguments)
   return (
     <div data-block-id={item.id} className="w-full">
       {/* Read like the narration other models write between calls, above the call it explains. */}

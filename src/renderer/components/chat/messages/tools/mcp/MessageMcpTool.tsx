@@ -17,7 +17,8 @@ import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/trans
 import {
   useMessageRenderConfig,
   useOptionalMessageListActions,
-  useOptionalMessageListUi
+  useOptionalMessageListUi,
+  useOptionalMessageRenderConfig
 } from '../../MessageListProvider'
 import { useToolApproval } from '../hooks/useToolApproval'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, ResponseSection } from '../shared/ArgsTable'
@@ -28,6 +29,7 @@ import { ToolDisclosure, type ToolDisclosureItem } from '../shared/ToolDisclosur
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
 import { truncateOutput } from '../shared/truncateOutput'
+import { getFlatToolIntent } from '../ToolHeader'
 import { useToolOutputReference } from '../useToolResponsePreview'
 
 interface Props {
@@ -56,6 +58,8 @@ const MessageMcpTool: FC<Props> = ({ toolResponse }) => {
   const notifyError = actions?.notifyError
   const subscribeToolProgress = actions?.subscribeToolProgress
   const { isToolAutoApproved } = useOptionalMessageListUi() ?? {}
+  const { flatToolSteps } = useOptionalMessageRenderConfig()
+  const flatIntent = flatToolSteps ? getFlatToolIntent(toolResponse.arguments, false) : undefined
 
   // Use the unified approval hook
   const { id, tool, status, response, partialArguments } = toolResponse
@@ -131,6 +135,19 @@ const MessageMcpTool: FC<Props> = ({ toolResponse }) => {
                 {tool.serverName ? `${tool.serverName} : ${tool.name}` : tool.name}
               </span>
             </ToolName>
+            {flatIntent && (
+              <>
+                <span aria-hidden="true" className="shrink-0 text-foreground-tertiary">
+                  ·
+                </span>
+                <span
+                  data-testid="tool-intent"
+                  title={flatIntent}
+                  className="min-w-0 shrink truncate text-[13px] font-normal text-muted-foreground">
+                  {flatIntent}
+                </span>
+              </>
+            )}
             <TitleActions>
               {progress > 0 ? (
                 <CircularProgress value={Number((progress * 100)?.toFixed(0))} size={13} strokeWidth={2} />
