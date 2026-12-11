@@ -3312,6 +3312,7 @@
   "message.tools.sections.response": "การตอบกลับ",
   "message.tools.sections.searchQuery": "คำค้นหา",
   "message.tools.sections.searchResults": "ผลการค้นหา",
+  "message.tools.sections.signal": "สัญญาณ",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",
   "message.tools.sessionCreate.created": "เริ่มเซสชันใหม่",

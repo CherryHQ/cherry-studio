@@ -3358,6 +3358,7 @@
   "message.tools.sections.response": "Odpowiedź",
   "message.tools.sections.searchQuery": "Zapytanie wyszukiwania",
   "message.tools.sections.searchResults": "Wyniki wyszukiwania",
+  "message.tools.sections.signal": "Sygnał",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",
   "message.tools.sessionCreate.created": "Rozpoczęto nową sesję",

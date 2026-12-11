@@ -569,8 +569,27 @@ export class SessionJournal {
       case 'part-correct':
       case 'part-add':
       case 'part-put': {
+        const nextValues = projectMessagePart(change.part, key, this.next())
+        const nextKeys = new Set(nextValues.map(({ part }) => part.partId))
         let after = ids.get(`${key}:in`)
-        for (const value of projectMessagePart(change.part, key, this.next())) {
+        for (const [mappedKey, mappedPartId] of [...ids.entries()]) {
+          if (mappedKey !== key && !mappedKey.startsWith(`${key}:`)) continue
+          if (nextKeys.has(mappedKey)) continue
+          ids.delete(mappedKey)
+          if (!this.projection.parts[mappedPartId] || [...ids.values()].includes(mappedPartId)) continue
+          this.append({
+            kind: 'part.removed',
+            payload: {
+              messageId,
+              partId: mappedPartId,
+              baseRevision: this.projection.parts[mappedPartId].revision,
+              revision: this.next(),
+              messageBaseRevision: this.projection.messages[messageId].revision,
+              messageRevision: this.next()
+            }
+          })
+        }
+        for (const value of nextValues) {
           const partKey = value.part.partId
           const partId = ids.get(partKey) ?? `${messageId}:view:${randomUUID()}`
           ids.set(partKey, partId)

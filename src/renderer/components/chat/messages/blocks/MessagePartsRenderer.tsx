@@ -744,7 +744,7 @@ function visiblePart(part: CherryMessagePart, id: string): boolean {
   if (partType === 'reasoning') return isReasoningMessagePart(part)
   if (isSubagentSessionMessagePart(part)) {
     return partType === 'file'
-      ? Boolean((part as { url?: string }).url)
+      ? Boolean((part as { url?: string }).url || fileHandleFromPart(part))
       : Boolean(part.type === 'text' && part.text?.trim())
   }
   if (
@@ -759,7 +759,7 @@ function visiblePart(part: CherryMessagePart, id: string): boolean {
     const toolResponse = getCachedToolProjection(part, id).toolResponse
     return !!toolResponse && (canRenderMessageTool(toolResponse) || isReportArtifactsToolResponse(toolResponse))
   }
-  if (partType === 'file') return !!(part as { url?: string }).url
+  if (partType === 'file') return Boolean((part as { url?: string }).url || fileHandleFromPart(part))
   if (partType === 'data-video' || partType === 'data-error') return 'data' in part && !!part.data
   return true
 }

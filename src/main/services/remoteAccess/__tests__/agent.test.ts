@@ -2387,6 +2387,130 @@ describe('remote agent access', () => {
     expect(Buffer.from(persistedRead.dataBase64, 'base64')).toEqual(pngBytes)
   })
 
+  it('projects persisted entry-only managed file parts without a URL while skipping hidden retired slots', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'remote-entry-only-'))
+    const prevGetPhysicalPath = fake.files.getPhysicalPath.getMockImplementation()
+    try {
+      const entryId = randomUUID()
+      const filePath = path.join(dir, 'notes.md')
+      const bytes = Buffer.from('# Persisted managed attachment\n')
+      await writeFile(filePath, bytes)
+      fake.files.getPhysicalPath.mockImplementation((id) => (id === entryId ? filePath : ''))
+
+      const msgId = randomUUID()
+      agentSessionMessageService.saveMessage({
+        sessionId,
+        message: {
+          id: msgId,
+          role: 'assistant',
+          status: 'success',
+          data: {
+            parts: [
+              {
+                type: 'file',
+                mediaType: 'text/markdown',
+                filename: 'notes.md',
+                url: '',
+                providerMetadata: { cherry: { fileEntryId: entryId } }
+              },
+              {
+                type: 'file',
+                mediaType: 'application/octet-stream',
+                url: '',
+                providerMetadata: { cherry: { hidden: true } }
+              }
+            ] as CherryMessagePart[]
+          }
+        }
+      })
+
+      const { session: current } = await call('agent.sessions.get', { sessionId })
+      const history = await call('agent.messages.list', { sessionId, historyRevision: current.historyRevision })
+      const saved = history.items.find((item: { messageId: string }) => item.messageId === msgId)
+      expect(saved).toBeDefined()
+      const listed = await call('agent.parts.list', {
+        sessionId,
+        messageId: msgId,
+        messageRevision: saved.revision
+      })
+      expect(listed.items).toHaveLength(1)
+      const projectedFile = listed.items[0]
+      expect(projectedFile).toMatchObject({
+        kind: 'file',
+        name: 'notes.md',
+        ref: {
+          mediaType: 'text/markdown',
+          byteLength: String(bytes.byteLength),
+          sha256: sha256(bytes)
+        }
+      })
+      const read = await call('agent.content.read', {
+        sessionId,
+        contentId: projectedFile.ref.contentId,
+        revision: projectedFile.ref.revision,
+        offset: '0',
+        maxBytes: 24_576
+      })
+      expect(Buffer.from(read.dataBase64, 'base64')).toEqual(bytes)
+    } finally {
+      fake.files.getPhysicalPath.mockImplementation(prevGetPhysicalPath ?? (() => ''))
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('emits part.removed and clears slot mapping when live ACP part-put retires an image slot before turn completion', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const answerId = randomUUID()
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    const textPart = { type: 'text' as const, text: 'Keep me', state: 'done' as const }
+    const imagePart = {
+      type: 'file' as const,
+      mediaType: 'image/png',
+      url: `data:image/png;base64,${pngBytes.toString('base64')}`
+    }
+    const hiddenRetiredSlot = {
+      type: 'file' as const,
+      mediaType: 'application/octet-stream',
+      url: '',
+      providerMetadata: { cherry: { hidden: true } }
+    } as unknown as Extract<CherryMessagePart, { type: 'file' }>
+
+    const listeners = fake.streams.get(`agent-session:${sessionId}`) ?? []
+    for (const listener of listeners) {
+      listener.content?.snapshot(
+        { id: answerId, role: 'assistant', partIds: ['slot-text', 'slot-img'], parts: [textPart, imagePart] },
+        'messages'
+      )
+    }
+
+    const checkpoint = journal.capture()
+    const baseline = installAgentCheckpoint(checkpoint.descriptor, checkpoint.pages, {}, integrity)
+    if (!baseline.ok) throw new Error(baseline.reason)
+    expect(baseline.projection.messages[answerId].partIds).toHaveLength(2)
+
+    for (const listener of listeners) {
+      listener.content?.part({
+        type: 'part-put',
+        archiveMessageId: answerId,
+        partId: 'slot-img',
+        part: hiddenRetiredSlot
+      })
+    }
+
+    const events = journal.eventsAfter(Number(baseline.cursor.seq), Infinity)
+    expect(events.some((event) => event.kind === 'part.removed')).toBe(true)
+
+    const batch: AgentEventBatch = { subscriptionId: 'test', sessionId, streamEpoch: journal.epoch, events }
+    const applied = applyAgentEvents(baseline.projection, batch, {}, integrity)
+    if (!applied.ok) throw new Error(applied.reason)
+    expect(applied.projection.messages[answerId].partIds).toHaveLength(1)
+    expect(applied.projection.parts[applied.projection.messages[answerId].partIds[0]]).toMatchObject({
+      kind: 'text',
+      content: { text: 'Keep me' }
+    })
+  })
+
   it('projects replacement views in order and replays removals without reviving old content', async () => {
     const journal = hub.journal(sessionId)
     await journal.startRun('hi', 'agent-1', () => {})

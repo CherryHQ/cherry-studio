@@ -9,7 +9,7 @@ import { SkeletonValue, TruncatedIndicator } from '../shared/GenericTools'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { truncateOutput } from '../shared/truncateOutput'
 import ToolHeader from '../ToolHeader'
-import { TerminalOutput } from './TerminalOutput'
+import { TerminalMetadataBadges, TerminalOutput } from './TerminalOutput'
 
 export function BashTool({
   input,
@@ -51,12 +51,12 @@ export function BashTool({
         ) : (
           <SkeletonValue value={null} width="100%" fallback={null} />
         )}
-        {terminal && (terminal.exitCode !== undefined || terminal.signal || terminal.truncated) && (
-          <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-            {terminal.exitCode !== undefined && <span>exit {terminal.exitCode}</span>}
-            {terminal.signal && <span>signal {terminal.signal}</span>}
-            {terminal.truncated && <span>{t('common.truncated', 'Truncated')}</span>}
-          </div>
+        {terminal && (
+          <TerminalMetadataBadges
+            exitCode={terminal.exitCode}
+            signal={terminal.signal}
+            truncated={terminal.truncated}
+          />
         )}
       </div>
     )

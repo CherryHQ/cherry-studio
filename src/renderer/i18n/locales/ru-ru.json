@@ -3358,6 +3358,7 @@
   "message.tools.sections.response": "Ответ",
   "message.tools.sections.searchQuery": "поисковый запрос",
   "message.tools.sections.searchResults": "Результаты поиска",
+  "message.tools.sections.signal": "Сигнал",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",
   "message.tools.sessionCreate.created": "Запущена новая сессия",

@@ -17,7 +17,7 @@ import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { AgentFileDiffView } from './AgentFileDiffView'
-import { TerminalOutput } from './TerminalOutput'
+import { TerminalMetadataBadges, TerminalOutput } from './TerminalOutput'
 
 type GenericToolProps = {
   tool: GenericToolCall
@@ -446,13 +446,7 @@ function GenericToolBlockView({
       return (
         <div className="space-y-1">
           <TerminalOutput content={block.output ?? block.terminalId} maxHeight="16rem" />
-          {(block.exitCode !== undefined || block.signal || block.truncated) && (
-            <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-              {block.exitCode !== undefined && <span>exit {block.exitCode}</span>}
-              {block.signal && <span>signal {block.signal}</span>}
-              {block.truncated && <span>{t('common.truncated', 'Truncated')}</span>}
-            </div>
-          )}
+          <TerminalMetadataBadges exitCode={block.exitCode} signal={block.signal} truncated={block.truncated} />
         </div>
       )
     case 'subagent_link':

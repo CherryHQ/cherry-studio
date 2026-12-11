@@ -27,7 +27,6 @@ export function isHiddenPart(part: CherryMessagePart): boolean {
       ? (meta as { cherry?: { hidden?: boolean } }).cherry
       : undefined
   if (cherry?.hidden === true) return true
-  if (part.type === 'file' && !part.url) return true
   if (part.type === 'data-agent-plan') return !isVisibleAgentPlan(part.data)
   return HIDDEN_PART_TYPES.has(part.type)
 }

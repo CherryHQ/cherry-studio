@@ -2153,6 +2153,36 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByText('Open')).toBeInTheDocument()
     })
 
+    it('keeps entry-only managed file parts visible on desktop while hiding retired hidden slots', () => {
+      renderParts(
+        [
+          {
+            type: 'file',
+            url: '',
+            mediaType: 'text/markdown',
+            filename: 'notes.md',
+            providerMetadata: { cherry: { fileEntryId: 'entry-1' } }
+          },
+          {
+            type: 'file',
+            url: '',
+            mediaType: 'application/octet-stream',
+            filename: 'retired.bin',
+            providerMetadata: { cherry: { hidden: true } }
+          }
+        ] as unknown as CherryMessagePart[],
+        msg({ role: 'assistant' }),
+        {},
+        defaultMessageRenderConfig,
+        [],
+        true
+      )
+
+      const attachmentNames = screen.getAllByTestId('mock-attachments').map((el) => el.getAttribute('data-file-name'))
+      expect(attachmentNames).toContain('notes.md')
+      expect(attachmentNames).not.toContain('retired.bin')
+    })
+
     it('preserves original file identity when moving a managed attachment outside the bubble', () => {
       const { files } = getHoistedAttachments(
         [

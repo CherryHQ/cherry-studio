@@ -3312,6 +3312,7 @@
   "message.tools.sections.response": "응답",
   "message.tools.sections.searchQuery": "검색어",
   "message.tools.sections.searchResults": "검색 결과",
+  "message.tools.sections.signal": "시그널",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",
   "message.tools.sessionCreate.created": "새 세션을 시작했습니다",

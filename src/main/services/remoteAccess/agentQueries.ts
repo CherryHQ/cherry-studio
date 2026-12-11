@@ -581,14 +581,13 @@ export function projectMessagePart(
       )
     )
   } else if (part.type === 'file') {
-    if (!part.url) return projected
     const meta = readCherryMeta(part)
     const fileRef: ResolvedManagedFileRef | undefined = !resolveFiles
       ? undefined
       : precomputedFileRefs
         ? (meta?.remoteAttachment ?? (meta?.fileEntryId ? precomputedFileRefs.get(meta.fileEntryId) : undefined))
         : resolveManagedFileRef(meta)
-    const inlineBytes = !fileRef ? decodeInlineDataUrl(part.url) : undefined
+    const inlineBytes = !fileRef && part.url ? decodeInlineDataUrl(part.url) : undefined
     if (fileRef) {
       projected.push({
         text: '',

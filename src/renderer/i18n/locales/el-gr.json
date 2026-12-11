@@ -3312,6 +3312,7 @@
   "message.tools.sections.response": "Απόκριση",
   "message.tools.sections.searchQuery": "ερώτημα αναζήτησης",
   "message.tools.sections.searchResults": "Αποτελέσματα Αναζήτησης",
+  "message.tools.sections.signal": "Σήμα",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",
   "message.tools.sessionCreate.created": "Ξεκίνησε νέα συνεδρία",

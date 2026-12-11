@@ -3316,6 +3316,7 @@
   "message.tools.sections.response": "Odpověď",
   "message.tools.sections.searchQuery": "Hledaný výraz",
   "message.tools.sections.searchResults": "Výsledky hledání",
+  "message.tools.sections.signal": "Signál",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",
   "message.tools.sessionCreate.created": "Nová relace byla spuštěna",

@@ -3312,6 +3312,7 @@
   "message.tools.sections.response": "Phản hồi",
   "message.tools.sections.searchQuery": "Truy vấn tìm kiếm",
   "message.tools.sections.searchResults": "Kết quả tìm kiếm",
+  "message.tools.sections.signal": "Tín hiệu",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",
   "message.tools.sessionCreate.created": "Đã bắt đầu phiên mới",

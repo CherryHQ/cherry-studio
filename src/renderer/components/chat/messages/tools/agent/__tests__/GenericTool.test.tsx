@@ -2,13 +2,15 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { type CanonicalToolCall, type GenericToolCall } from '@cherrystudio/agent-runtime/tools'
+import zhCnLocale from '@renderer/i18n/locales/zh-cn.json'
 
 import { AgentToolCallCard } from '../AgentToolCallCard'
 import { getGenericToolDisclosure } from '../GenericTool'
 import { renderCanonicalTool } from '../toolRendererRegistry'
 
 const mockMessageListActions = vi.hoisted(() => vi.fn())
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+const mockTranslate = vi.hoisted(() => vi.fn((key: string) => key))
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: mockTranslate }) }))
 vi.mock('@cherrystudio/ui', () => vi.importActual('@cherrystudio/ui'))
 vi.mock('../../../MessageListProvider', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -94,7 +96,7 @@ describe('GenericTool', () => {
       />
     )
     expect(screen.getByText(/checking\s+done/)).toBeInTheDocument()
-    expect(screen.getByText('exit 0')).toBeInTheDocument()
+    expect(screen.getByText('message.tools.sections.exitCode: 0')).toBeInTheDocument()
   })
 
   it('prefers canonical terminal output and renders exitCode, signal, and truncated badges for shell tools', () => {
@@ -123,9 +125,42 @@ describe('GenericTool', () => {
     }
     rerender(<CanonicalShell canonical={completedCanonical} output={[{ type: 'terminal', terminalId: 't1' }]} />)
     expect(container).toHaveTextContent('done')
-    expect(screen.getByText('exit 1')).toBeInTheDocument()
-    expect(screen.getByText('signal SIGTERM')).toBeInTheDocument()
-    expect(screen.getByText('common.truncated')).toBeInTheDocument()
+    expect(screen.getByText('message.tools.sections.exitCode: 1')).toBeInTheDocument()
+    expect(screen.getByText('message.tools.sections.signal: SIGTERM')).toBeInTheDocument()
+    expect(screen.getByText('error.truncatedBadge')).toBeInTheDocument()
     expect(screen.queryByText(/terminalId/)).not.toBeInTheDocument()
+  })
+
+  it('renders localized terminal exitCode, signal, and truncated badges in non-English locales', () => {
+    const translations = zhCnLocale as Record<string, string>
+    mockTranslate.mockImplementation((key: string) => translations[key] ?? key)
+    try {
+      const CanonicalShell = ({ canonical, output }: { canonical: CanonicalToolCall; output?: unknown }) => {
+        const item = renderCanonicalTool(canonical, { output })
+        return (
+          <>
+            {item.label}
+            {item.children}
+          </>
+        )
+      }
+
+      render(
+        <CanonicalShell
+          canonical={{
+            kind: 'shell',
+            command: 'pnpm test',
+            terminal: { id: 't1', output: 'done\n', exitCode: 1, signal: 'SIGTERM', truncated: true }
+          }}
+          output={[{ type: 'terminal', terminalId: 't1' }]}
+        />
+      )
+
+      expect(screen.getByText('退出码: 1')).toBeInTheDocument()
+      expect(screen.getByText('信号: SIGTERM')).toBeInTheDocument()
+      expect(screen.getByText('已截断')).toBeInTheDocument()
+    } finally {
+      mockTranslate.mockImplementation((key: string) => key)
+    }
   })
 })

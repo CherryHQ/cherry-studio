@@ -3312,6 +3312,7 @@
   "message.tools.sections.response": "Yanıt",
   "message.tools.sections.searchQuery": "Arama Sorgusu",
   "message.tools.sections.searchResults": "Arama Sonuçları",
+  "message.tools.sections.signal": "Sinyal",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",
   "message.tools.sessionCreate.created": "Yeni bir oturum başlatıldı",
