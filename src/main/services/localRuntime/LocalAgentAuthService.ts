@@ -564,6 +564,7 @@ export class LocalAgentAuthService extends BaseService {
 
     const read = async (): Promise<SubscriptionUsageResult> => {
       let result: SubscriptionUsageResult
+      let accountMismatch = false
       try {
         const account = await resolveLocalRuntimeAccount(runtime)
         if (!account.readSubscriptionUsage) {
@@ -585,14 +586,20 @@ export class LocalAgentAuthService extends BaseService {
             return 'mismatch'
           }
           const preCheck = await verifyAccount()
-          if (preCheck === 'mismatch') return { status: 'unavailable' }
-          if (preCheck === 'deadline') {
+          if (preCheck === 'mismatch') {
+            accountMismatch = true
+            result = { status: 'unavailable' }
+          } else if (preCheck === 'deadline') {
             result = { status: 'unavailable' }
           } else {
             result = await account.readSubscriptionUsage(signal)
             const postCheck = await verifyAccount()
-            if (postCheck === 'mismatch') return { status: 'unavailable' }
-            if (postCheck === 'deadline') result = { status: 'unavailable' }
+            if (postCheck === 'mismatch') {
+              accountMismatch = true
+              result = { status: 'unavailable' }
+            } else if (postCheck === 'deadline') {
+              result = { status: 'unavailable' }
+            }
           }
         }
       } catch {
@@ -613,6 +620,10 @@ export class LocalAgentAuthService extends BaseService {
         (getLocalRuntimeCapabilities(current.presetId).requiresActiveModelForSubscriptionUsage && !currentModel) ||
         subscriptionRouteKey(current, currentModel) !== routeKey
       ) {
+        return { status: 'unavailable' }
+      }
+      if (accountMismatch) {
+        this.usageCache.delete(key)
         return { status: 'unavailable' }
       }
       return cacheOutcome(result)
