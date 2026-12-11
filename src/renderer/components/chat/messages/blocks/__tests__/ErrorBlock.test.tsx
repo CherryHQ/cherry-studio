@@ -30,10 +30,13 @@ const mocks = vi.hoisted(() => ({
   i18nKeys: new Set<string>(),
   request: vi.fn(),
   language: 'en',
-  translations: new Map<string, string>()
+  translations: new Map<string, string>(),
+  showErrorDetailPopup: vi.fn(),
+  actualProviderLabels: false
 }))
 
 const GO_TO_SETTINGS_LABEL = enUS['error.diagnosis.go_to_settings']
+const CUSTOM_PROVIDER = vi.hoisted(() => ({ id: 'my-gateway', name: 'My Gateway' }))
 const AI_DIAGNOSIS_LABEL = enUS['error.diagnosis.ai_button']
 const AI_DIAGNOSIS_UNAVAILABLE = enUS['error.diagnosis.default_model_unavailable']
 const unknownError = { name: 'UnknownError', message: 'unmapped provider failure', stack: null }
@@ -48,14 +51,6 @@ const defaultModelId = 'custom-provider::custom-model'
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mocks.request } }))
 vi.mock('@renderer/i18n/resolver', () => ({ default: { t: (key: keyof typeof enUS) => enUS[key] } }))
 
-vi.mock('@cherrystudio/ui', () => ({
-  Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button type="button" {...props}>
-      {children}
-    </button>
-  )
-}))
-
 vi.mock('@renderer/hooks/useTimer', () => ({
   useTimer: () => ({
     setTimeoutTimer: (_key: string, callback: () => void | Promise<void>) => {
@@ -69,9 +64,18 @@ vi.mock('@renderer/i18n/label', async (importOriginal) => {
   return {
     getHttpMessageLabelKey: (status: string) => `HTTP ${status}`,
     getProviderLabelKey: (providerId: string, fallback?: string) =>
-      fallback !== undefined ? actual.getProviderLabelKey(providerId, fallback) : providerId
+      fallback !== undefined && providerId === CUSTOM_PROVIDER.id
+        ? fallback
+        : fallback !== undefined && mocks.actualProviderLabels
+          ? actual.getProviderLabelKey(providerId, fallback)
+          : providerId
   }
 })
+vi.mock('@renderer/hooks/useProvider', () => ({
+  useProviderById: (providerId?: string) => ({
+    provider: providerId === CUSTOM_PROVIDER.id ? CUSTOM_PROVIDER : undefined
+  })
+}))
 
 vi.mock('react-i18next', () => ({
   Trans: ({
@@ -111,6 +115,10 @@ vi.mock('../../MessageListProvider', () => ({
   useMessageListActions: () => mocks.actions
 }))
 
+vi.mock('@renderer/components/ErrorDetailModal', () => ({
+  showErrorDetailPopup: mocks.showErrorDetailPopup
+}))
+
 import ErrorBlock from '../ErrorBlock'
 
 const message: MessageListItem = {
@@ -141,12 +149,12 @@ function makeClaudeCodeExitError(
 describe('ErrorBlock', () => {
   beforeEach(() => {
     mocks.actions = {}
+    mocks.actualProviderLabels = false
     mocks.i18nKeys.clear()
     mocks.language = 'en'
     mocks.translations.clear()
     mocks.translations.set('error.diagnosis.go_to_settings', GO_TO_SETTINGS_LABEL)
     mocks.translations.set('error.diagnosis.ai_button', AI_DIAGNOSIS_LABEL)
-    mocks.translations.set('HTTP 413', 'Request body too large')
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', true)
     vi.clearAllMocks()
@@ -162,8 +170,8 @@ describe('ErrorBlock', () => {
 
       expect(screen.getByText('error.diagnosis.unknown')).toBeInTheDocument()
       expect(screen.getByText(error.message)).toBeInTheDocument()
-      expect(screen.queryByText('error.diagnosis.network')).not.toBeInTheDocument()
-      expect(screen.queryByText('error.diagnosis.stream')).not.toBeInTheDocument()
+      expect(screen.queryByText('error.notice.network.title')).not.toBeInTheDocument()
+      expect(screen.queryByText('error.notice.stream.title')).not.toBeInTheDocument()
     }
   )
 
@@ -179,7 +187,9 @@ describe('ErrorBlock', () => {
     }
     const get = vi.spyOn(dataApiService, 'get').mockImplementation(async (path) => data[path as keyof typeof data])
     mocks.request.mockResolvedValue({ text: 'Provider returned an incomplete response' })
-    const { result } = renderHook(() => useMessageErrorActions({ getDoctorSubject: () => undefined }))
+    const { result } = renderHook(() =>
+      useMessageErrorActions({ errorSource: 'chat', getDoctorSubject: () => undefined })
+    )
     mocks.actions = { diagnoseMessageError: result.current.diagnoseMessageError }
 
     try {
@@ -210,7 +220,9 @@ describe('ErrorBlock', () => {
 
   it('shows default-model recovery guidance after clicking AI diagnosis without a default model', async () => {
     MockUsePreferenceUtils.setPreferenceValue('chat.default_model_id', null)
-    const { result } = renderHook(() => useMessageErrorActions({ getDoctorSubject: () => undefined }))
+    const { result } = renderHook(() =>
+      useMessageErrorActions({ errorSource: 'chat', getDoctorSubject: () => undefined })
+    )
     mocks.actions = { diagnoseMessageError: result.current.diagnoseMessageError }
 
     render(<ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />)
@@ -241,10 +253,25 @@ describe('ErrorBlock', () => {
       )
 
       expect(screen.getByText(catalog['error.diagnosis.unknown'], { exact: true })).toBeInTheDocument()
-      expect(screen.queryByText(catalog['error.diagnosis.stream'], { exact: true })).not.toBeInTheDocument()
-      if (detail) expect(screen.getByText(detail, { exact: true })).toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.notice.stream.title'], { exact: true })).not.toBeInTheDocument()
+      // An unclassified failure keeps the provider text, marked as the original in another language.
+      if (detail) expect(screen.getByText(detail, { exact: false })).toBeInTheDocument()
     }
   )
+
+  it('names a custom provider in a server error instead of the generic word', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{ name: 'AI_APICallError', message: 'upstream exploded', stack: null, statusCode: 500 }}
+        message={{ ...message, model: { id: 'm', name: 'M', provider: CUSTOM_PROVIDER.id } }}
+      />
+    )
+
+    const info = enUS['error.notice.server.info'].replace('{{provider}}', CUSTOM_PROVIDER.name)
+    expect(screen.getByText(info, { exact: true })).toBeInTheDocument()
+  })
 
   it('renders Groq entitlement copy and opens its provider settings', async () => {
     const user = userEvent.setup()
@@ -262,8 +289,8 @@ required service tier.`
         message={{ ...message, model: { ...message.model!, provider: 'groq' } }}
       />
     )
-    expect(screen.getByText(enUS['error.diagnosis.permission'], { exact: true })).toBeInTheDocument()
-    expect(screen.queryByText(enUS['error.diagnosis.quota'], { exact: true })).not.toBeInTheDocument()
+    expect(screen.getByText(enUS['error.notice.permission.title'], { exact: true })).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.notice.quota.title'], { exact: true })).not.toBeInTheDocument()
     expect(container).not.toHaveTextContent(/recharge/i)
     expect(container).not.toHaveTextContent(/quota exhausted/i)
     await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
@@ -272,129 +299,6 @@ required service tier.`
     expect(openErrorDetail).toHaveBeenCalledWith(
       expect.objectContaining({ error: expect.objectContaining({ message: groqBody }) })
     )
-  })
-
-  it('opens provider settings for an OpenAI Codex model rejection without offering a CLI upgrade', async () => {
-    const navigateErrorTarget = vi.fn()
-    mocks.actions = {
-      navigateErrorTarget,
-      renderLocalAgentUpgrade: () => <button type="button">Upgrade Codex CLI</button>
-    }
-    mocks.translations = new Map(Object.entries(enUS))
-
-    render(
-      <ErrorBlock
-        partId="part-1"
-        error={codexModelRejection}
-        message={{ ...message, model: { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', provider: OPENAI_CODEX_PROVIDER_ID } }}
-      />
-    )
-
-    expect(screen.getByText(enUS['error.diagnosis.model'])).toBeInTheDocument()
-    expect(screen.queryByText(enUS['error.diagnosis.codex_model_unsupported'])).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Upgrade Codex CLI' })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
-    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai-codex')
-  })
-
-  it('offers a CLI upgrade and opens local-agent settings for a native Codex model rejection', async () => {
-    const navigateErrorTarget = vi.fn()
-    mocks.actions = {
-      navigateErrorTarget,
-      renderLocalAgentUpgrade: () => <button type="button">Upgrade Codex CLI</button>
-    }
-    mocks.translations = new Map(Object.entries(enUS))
-
-    render(<ErrorBlock partId="part-1" error={codexModelRejection} message={{ ...message, model: undefined }} />)
-
-    expect(screen.getByText(enUS['error.diagnosis.codex_model_unsupported'])).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Upgrade Codex CLI' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
-    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/local-agents?id=codex')
-  })
-
-  it('offers Copilot installation recovery when the ACP launcher cannot find its platform package', async () => {
-    const navigateErrorTarget = vi.fn()
-    mocks.actions = { navigateErrorTarget }
-    mocks.translations = new Map(Object.entries(enUS))
-    const error = serializeError(
-      new Error(
-        'ACP connection closed\nGitHub Copilot CLI: no platform package found. Reinstall with `npm install -g @github/copilot` to fetch the package for your platform.'
-      )
-    )
-
-    render(
-      <ErrorBlock
-        partId="copilot-startup-error"
-        error={{ ...error, streamStage: 'response-stream' }}
-        message={{ ...message, model: undefined }}
-      />
-    )
-
-    expect(screen.getByText(enUS['error.diagnosis.local_agent_host_required'])).toBeInTheDocument()
-    expect(screen.getByText(/npm install -g @github\/copilot/)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
-    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/local-agents?id=copilot')
-  })
-
-  it('shows local-agent sign-in guidance for a persisted native authentication failure', async () => {
-    const user = userEvent.setup()
-    const navigateErrorTarget = vi.fn()
-    mocks.actions = { navigateErrorTarget }
-    mocks.translations.set('error.diagnosis.local_agent_auth', enUS['error.diagnosis.local_agent_auth'])
-
-    render(
-      <ErrorBlock
-        partId="part-1"
-        error={{
-          name: 'Error',
-          message: 'Authentication required',
-          stack: null,
-          executionFailure: {
-            message: 'Authentication required',
-            retryable: false,
-            failure: {
-              version: 1,
-              reasonCode: 'auth',
-              source: { layer: 'runtime' },
-              context: { providerId: 'runtime:agent-1', modelId: 'runtime:agent-1' }
-            }
-          }
-        }}
-        message={{ ...message, model: undefined, status: 'error' }}
-      />
-    )
-
-    expect.soft(screen.queryByText(enUS['error.diagnosis.local_agent_auth'])).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
-    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider')
-  })
-
-  it('opens Codex provider settings for an unmatched live reply', async () => {
-    const user = userEvent.setup()
-    const navigateErrorTarget = vi.fn()
-    mocks.actions = {
-      navigateErrorTarget,
-      renderLocalAgentUpgrade: () => <button type="button">Upgrade Codex CLI</button>
-    }
-    mocks.translations = new Map(Object.entries(enUS))
-
-    render(
-      <ErrorBlock
-        partId="part-1"
-        error={{
-          ...codexModelRejection,
-          executionFailure: { failure: { context: { providerId: OPENAI_CODEX_PROVIDER_ID } } }
-        }}
-        message={{ ...message, model: undefined }}
-      />
-    )
-
-    expect(screen.getByText(enUS['error.diagnosis.model'])).toBeInTheDocument()
-    expect(screen.queryByText(enUS['error.diagnosis.codex_model_unsupported'])).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Upgrade Codex CLI' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
-    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai-codex')
   })
 
   // Main-side copy and mapping are asserted in src/main/features/apiGateway/__tests__/bindError.test.ts.
@@ -413,6 +317,7 @@ required service tier.`
       recovery: '离开输入框以保存，然后点击“启动”'
     }
   ])('keeps serialized Chinese IPv6 bind recovery visible through providerErrorText: $diagnosis', (copy) => {
+    mocks.language = 'zh-CN'
     const error = { name: 'Error', message: copy.message, stack: null, cause: null }
     render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
     const diagnostic = screen.getByText(copy.message)
@@ -423,20 +328,7 @@ required service tier.`
     expect(diagnostic).toHaveTextContent(copy.recovery)
   })
 
-  it.each([
-    [
-      'current',
-      enUS,
-      {
-        streamStage: 'response-stream',
-        reason: 'output-truncated',
-        finishReason: 'length',
-        i18nKey: 'output_token_limit_reached'
-      }
-    ],
-    ['saved', zhCN, {}]
-  ])('explains %s output truncation without blaming the network', (_, catalog, metadata) => {
-    mocks.actions = { diagnoseMessageError: vi.fn(), navigateErrorTarget: vi.fn() }
+  it.each([enUS, zhCN])('explains output truncation without blaming the network', (catalog) => {
     mocks.translations = new Map(Object.entries(catalog))
     mocks.i18nKeys.add('error.output_token_limit_reached')
 
@@ -447,7 +339,10 @@ required service tier.`
           name: 'Error',
           message: 'Durable response ended: length',
           stack: null,
-          ...metadata
+          streamStage: 'response-stream',
+          reason: 'output-truncated',
+          finishReason: 'length',
+          i18nKey: 'output_token_limit_reached'
         }}
         message={message}
       />
@@ -455,10 +350,7 @@ required service tier.`
 
     expect(screen.getByText(catalog['error.output_token_limit_reached'])).toBeInTheDocument()
     expect(screen.queryByText(catalog['error.diagnosis.stream'])).not.toBeInTheDocument()
-    expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
-    expect(screen.queryByText('Durable response ended: length')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.ai_button'] })).not.toBeInTheDocument()
+    expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
   })
 
   it('renders a known app-owned i18nKey without AI diagnosis', () => {
@@ -482,37 +374,8 @@ required service tier.`
     )
 
     expect(screen.getByText(`error.${i18nKey}`)).toBeInTheDocument()
-    expect(diagnoseMessageError).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).toBeNull()
   })
-
-  it.each([enUS, zhCN])(
-    'renders durable_storage_failed as the heading on a model-attributed message without unknown fallback',
-    (catalog) => {
-      const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
-      mocks.actions = { diagnoseMessageError }
-      mocks.translations = new Map(Object.entries(catalog))
-      mocks.i18nKeys.add('error.durable_storage_failed')
-
-      render(
-        <ErrorBlock
-          partId="message-1-part-0"
-          error={{
-            name: 'Error',
-            message: 'Could not open the work session database at "/tmp/store.sqlite"',
-            cause: 'Error: unable to open database file',
-            stack: null,
-            i18nKey: 'durable_storage_failed'
-          }}
-          message={message}
-        />
-      )
-
-      expect(screen.getAllByText(catalog['error.durable_storage_failed'])).toHaveLength(1)
-      expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
-      expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
-      expect(diagnoseMessageError).not.toHaveBeenCalled()
-    }
-  )
 
   it('renders actionable Claude Code session-bus guidance without AI diagnosis', () => {
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
@@ -537,7 +400,7 @@ required service tier.`
 
     expect(container).toHaveTextContent(enUS['error.claude_code_session_bus_missing'])
     expect(container).toHaveTextContent(enUS['error.claude_code_session_bus_missing_detail'])
-    expect(diagnoseMessageError).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).toBeNull()
   })
 
   it('hides mutation and detail affordances when capabilities are unavailable', () => {
@@ -545,7 +408,7 @@ required service tier.`
       <ErrorBlock partId="message-1-part-0" error={{ name: 'Error', message: 'boom', stack: null }} message={message} />
     )
 
-    expect(screen.queryByLabelText('close')).toBeNull()
+    expect(screen.queryByLabelText('common.close')).toBeNull()
     expect(screen.queryByText('common.detail')).toBeNull()
   })
 
@@ -642,9 +505,8 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText('error.diagnosis.rate_limit')).toBeInTheDocument()
+    expect(screen.getByText('error.notice.rate_limit.title')).toBeInTheDocument()
     expect(screen.queryByText('models.detail.quota_insufficient_for_request')).toBeNull()
-    expect(screen.getByText(/HTTP 429/)).toBeInTheDocument()
   })
 
   it('keeps the settings shortcut for another provider rate limit', () => {
@@ -658,10 +520,11 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText('error.diagnosis.rate_limit')).toBeInTheDocument()
+    expect(screen.getByText('error.notice.rate_limit.title')).toBeInTheDocument()
     expect(screen.getByText(GO_TO_SETTINGS_LABEL)).toBeInTheDocument()
   })
 
+  // From main #24953: a 429 that is really an exhausted balance must not read as a rate limit.
   const lowCreditText =
     'Your credit balance is running low for account organization, please recharge immediately to avoid service disruption.'
 
@@ -688,63 +551,33 @@ required service tier.`
         responseBody: JSON.stringify({ error: { message: lowCreditText } })
       }
     ]
-  ])('omits app-authored 429 wait advice for %s after each send', (_case, error) => {
+  ])('presents a %s 429 as a quota failure, without rate-limit advice', (_case, error) => {
     mocks.translations = new Map(Object.entries(enUS))
-    mocks.translations.set('HTTP 429', enUS['error.http.429'])
-    const blocks = [1, 2].map((send) => (
-      <ErrorBlock
-        key={send}
-        partId={`message-${send}-part-0`}
-        error={error}
-        message={{ ...message, id: `message-${send}` }}
-      />
-    ))
-    const { rerender } = render(<>{blocks.slice(0, 1)}</>)
 
-    for (const send of [1, 2]) {
-      if (send === 2) rerender(<>{blocks}</>)
-      const headings = screen.getAllByText(enUS['error.diagnosis.quota'], { exact: true })
-      expect(headings).toHaveLength(send)
-      headings.forEach((heading) => expect(heading).toBeVisible())
-      const descriptions = screen.getAllByText(lowCreditText, { exact: false })
-      expect(descriptions).toHaveLength(send)
-      descriptions.forEach((description) => expect(description).toBeVisible())
-      expect.soft(screen.queryAllByText(enUS['error.http.429'], { exact: false })).toHaveLength(0)
-    }
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.notice.quota.title'])).toBeVisible()
+    expect(screen.queryByText(enUS['error.notice.rate_limit.title'])).toBeNull()
+    expect(screen.queryByText(enUS['error.notice.rate_limit.info'], { exact: false })).toBeNull()
   })
 
-  it('keeps the ordinary 429 heading and HTTP wait description after each send', () => {
+  it('keeps an ordinary 429 as a rate limit', () => {
     mocks.translations = new Map(Object.entries(enUS))
-    mocks.translations.set('HTTP 429', enUS['error.http.429'])
-    const providerMessage = 'Request throughput exceeded. Try again later.'
-    const error = { name: 'AI_APICallError', message: providerMessage, stack: null, statusCode: 429 }
-    const blocks = [1, 2].map((send) => (
-      <ErrorBlock
-        key={send}
-        partId={`message-${send}-part-0`}
-        error={error}
-        message={{ ...message, id: `message-${send}` }}
-      />
-    ))
-    const { rerender } = render(<>{blocks.slice(0, 1)}</>)
-
-    for (const send of [1, 2]) {
-      if (send === 2) rerender(<>{blocks}</>)
-      const headings = screen.getAllByText(enUS['error.diagnosis.rate_limit'], { exact: true })
-      expect(headings).toHaveLength(send)
-      headings.forEach((heading) => expect(heading).toBeVisible())
-      const descriptions = screen.getAllByText(enUS['error.http.429'], { exact: false })
-      expect(descriptions).toHaveLength(send)
-      descriptions.forEach((description) => {
-        expect(description).toBeVisible()
-        expect(description).toHaveTextContent(providerMessage)
-      })
+    const error = {
+      name: 'AI_APICallError',
+      message: 'Request throughput exceeded. Try again later.',
+      stack: null,
+      statusCode: 429
     }
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.notice.rate_limit.title'])).toBeVisible()
+    expect(screen.queryByText(enUS['error.notice.quota.title'])).toBeNull()
   })
 
-  it('keeps HTTP 402 payment guidance for a numeric quota error', () => {
+  it('presents a numeric 402 quota error as a quota failure', () => {
     mocks.translations = new Map(Object.entries(enUS))
-    mocks.translations.set('HTTP 402', enUS['error.http.402'])
 
     render(
       <ErrorBlock
@@ -760,39 +593,13 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText(enUS['error.diagnosis.quota'], { exact: true })).toBeVisible()
-    expect(screen.getByText(enUS['error.http.402'], { exact: false })).toBeVisible()
+    expect(screen.getByText(enUS['error.notice.quota.title'])).toBeVisible()
   })
 
-  it('names the requested and affordable budgets for an OpenRouter max_tokens 402', () => {
-    mocks.translations = new Map(Object.entries(enUS))
-
-    render(
-      <ErrorBlock
-        partId="message-1-part-0"
-        error={{
-          name: 'AI_APICallError',
-          message:
-            'This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 64571.',
-          stack: null,
-          statusCode: 402
-        }}
-        message={message}
-      />
-    )
-
-    expect(
-      screen.getByText(
-        'Remaining credit covers only 64571 output tokens but the request asked for 65536. Lower Max Tokens and retry, then top up if it persists',
-        { exact: true }
-      )
-    ).toBeVisible()
-    expect(screen.queryByText(enUS['error.diagnosis.quota'], { exact: true })).toBeNull()
-  })
-
-  it('offers provider settings recovery when Claude Code reports that the session is not logged in', () => {
+  it('presents a Claude Code sign-in failure as such, not as an invalid API key', () => {
     const navigateErrorTarget = vi.fn()
     mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
 
     render(
       <ErrorBlock
@@ -808,9 +615,11 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText('error.diagnosis.auth')).toBeInTheDocument()
-    fireEvent.click(screen.getByText(GO_TO_SETTINGS_LABEL))
-    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+    expect(screen.getByText(enUS['error.notice.claude_code_login.title'])).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.notice.auth.title'])).toBeNull()
+    expect(screen.queryByText(/Please run \/login/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: enUS['error.notice.claude_code_login.action'] }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=claude-code')
   })
 
   it('uses structured provider data when classifying an error', () => {
@@ -828,12 +637,13 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText('error.diagnosis.quota')).toBeInTheDocument()
-    expect(screen.queryByText('error.diagnosis.rate_limit')).toBeNull()
+    expect(screen.getByText('error.notice.quota.title')).toBeInTheDocument()
+    expect(screen.queryByText('error.notice.rate_limit.title')).toBeNull()
   })
 
+  // A status-less request-size limit is a payload failure, not an unknown one.
   it.each(['Request payload is too large', '413 Failed to buffer the request body: length limit exceeded'])(
-    'shows size guidance and the original status-less error: %s',
+    'shows size guidance for a status-less request size error: %s',
     (providerMessage) => {
       render(
         <ErrorBlock
@@ -842,38 +652,12 @@ required service tier.`
           message={message}
         />
       )
-      expect(screen.getByText('error.diagnosis.payload')).toBeInTheDocument()
-      expect(screen.getByText(providerMessage)).toBeInTheDocument()
+      expect(screen.getByText('error.notice.payload.title')).toBeInTheDocument()
+      expect(screen.getByText('error.notice.payload.info')).toBeInTheDocument()
       expect(screen.queryByText('error.diagnosis.unknown')).toBeNull()
+      expect(screen.queryByText(providerMessage)).toBeNull()
     }
   )
-
-  it.each([
-    {
-      rejection: 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES=715827880 (717357620 bytes).',
-      hasStatus: true
-    },
-    { rejection: 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES.', hasStatus: true },
-    { rejection: 'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES.', hasStatus: false }
-  ])('shows media size guidance for $rejection (has status: $hasStatus)', ({ rejection, hasStatus }) => {
-    render(
-      <ErrorBlock
-        partId="message-1-part-0"
-        error={{
-          name: 'Error',
-          message: hasStatus
-            ? `400: ${JSON.stringify({ error: { message: rejection, code: 'bad_request' } })}`
-            : rejection,
-          stack: null,
-          streamStage: 'response-stream'
-        }}
-        message={message}
-      />
-    )
-
-    expect(screen.getByText('error.diagnosis.payload')).toBeVisible()
-    expect(screen.getByText(rejection)).toBeVisible()
-  })
 
   it('keeps response body size failures eligible for diagnosis without request-size guidance', () => {
     mocks.actions = { diagnoseMessageError: vi.fn() }
@@ -887,7 +671,7 @@ required service tier.`
 
     expect(screen.getByText('error.diagnosis.unknown')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: AI_DIAGNOSIS_LABEL })).toBeInTheDocument()
-    expect(screen.queryByText('error.diagnosis.payload')).toBeNull()
+    expect(screen.queryByText('error.notice.payload.title')).toBeNull()
   })
 
   it('shows a useful status when a proxy returns an HTML 413 response', () => {
@@ -905,7 +689,7 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText(/Request body too large/)).toBeInTheDocument()
+    expect(screen.getByText('error.notice.payload.title')).toBeInTheDocument()
     expect(screen.queryByText(/<html>/)).not.toBeInTheDocument()
   })
 
@@ -946,10 +730,11 @@ required service tier.`
       <ErrorBlock partId="part-1" error={makeClaudeCodeExitError(1, null, 'Authentication failed')} message={message} />
     )
 
-    expect(screen.getByText(enUS['error.diagnosis.auth'])).toBeVisible()
+    expect(screen.getByText(enUS['error.notice.auth.title'])).toBeVisible()
     expect(
       screen.getByText('Claude Code exited unexpectedly (code 1). Diagnostic reference: diagnostic-ref')
     ).toBeVisible()
+    expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).toBeNull()
     await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
     expect(diagnoseMessageError).not.toHaveBeenCalled()
@@ -1006,7 +791,7 @@ required service tier.`
     )
 
     expect(screen.queryByText('error.claude_code_exit.code')).toBeNull()
-    expect(screen.getByText('error.diagnosis.auth')).toBeInTheDocument()
+    expect(screen.getByText('error.notice.auth.title')).toBeInTheDocument()
   })
 
   it('ignores non-serializable provider data when classifying an error', () => {
@@ -1027,7 +812,7 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText('error.diagnosis.rate_limit')).toBeInTheDocument()
+    expect(screen.getByText('error.notice.rate_limit.title')).toBeInTheDocument()
   })
 
   it('routes error actions through provider capabilities', async () => {
@@ -1039,7 +824,7 @@ required service tier.`
       removeMessageErrorPart,
       navigateErrorTarget
     }
-    mocks.translations.set('error.diagnosis.auth', 'API Key is invalid, please check and reconfigure')
+    mocks.translations.set('error.notice.auth.title', 'API key is invalid')
 
     const { container } = render(
       <ErrorBlock
@@ -1055,11 +840,11 @@ required service tier.`
         message,
         partId: 'message-1-part-0',
         error: expect.objectContaining({ message: 'Unauthorized' }),
-        localizedErrorMessage: 'API Key is invalid, please check and reconfigure'
+        localizedErrorMessage: 'API key is invalid'
       })
     )
 
-    fireEvent.click(screen.getByLabelText('close'))
+    fireEvent.click(screen.getByLabelText('common.close'))
     await waitFor(() =>
       expect(removeMessageErrorPart).toHaveBeenCalledWith({
         messageId: 'message-1',
@@ -1101,288 +886,70 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText('error.diagnosis.auth')).toBeInTheDocument()
+    expect(screen.getByText('error.notice.auth.title')).toBeInTheDocument()
     fireEvent.click(screen.getByText(GO_TO_SETTINGS_LABEL))
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
   })
 
-  it.each([
-    ['openai', 'en-US', 'This request was blocked by our content filtering policy. Please revise your message.'],
-    ['deepseek', 'en-US', 'Content Exists Risk (request_id: test-request)'],
-    ['deepseek', 'zh-CN', 'Content Exists Risk (request_id: test-request)']
-  ])(
-    'shows a content rejection from %s in %s with the provider explanation and no settings recovery',
-    (providerId, language, providerMessage) => {
-      const catalog = language === 'zh-CN' ? zhCN : enUS
-      mocks.actions = { navigateErrorTarget: vi.fn() }
-      mocks.language = language
-      mocks.translations.set('error.diagnosis.content', catalog['error.diagnosis.content'])
-      mocks.translations.set('error.diagnosis.bad_request', catalog['error.diagnosis.bad_request'])
-      mocks.translations.set('error.diagnosis.go_to_settings', catalog['error.diagnosis.go_to_settings'])
-      mocks.translations.set('HTTP 400', catalog['error.http.400'])
-
-      render(
-        <ErrorBlock
-          partId="message-1-part-0"
-          error={{
-            name: 'AI_APICallError',
-            message: providerMessage,
-            stack: null,
-            statusCode: 400,
-            providerId
-          }}
-          message={message}
-        />
-      )
-
-      expect(screen.getByText(catalog['error.diagnosis.content'], { exact: true })).toBeVisible()
-      expect(screen.queryByText(catalog['error.diagnosis.bad_request'], { exact: true })).not.toBeInTheDocument()
-      expect(screen.queryByText(catalog['error.http.400'], { exact: false })).not.toBeInTheDocument()
-      expect(screen.getByText(providerMessage, { exact: true })).toBeVisible()
-      expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
-    }
-  )
-
-  it.each([
-    [
-      'en-US',
-      'Content blocked by safety system, please modify and retry',
-      'Response was blocked due to safety_settings (request id: req-26778)'
-    ],
-    [
-      'en-US',
-      'Content blocked by safety system, please modify and retry',
-      'Response was blocked due to safety settings (request id: req-26778)'
-    ],
-    [
-      'zh-CN',
-      '内容被安全系统拦截，请修改后重试',
-      'Response was blocked due to safety_settings (request id: req-26778)'
-    ],
-    [
-      'zh-CN',
-      '内容被安全系统拦截，请修改后重试',
-      'Response was blocked due to safety settings (request id: req-26778)'
-    ],
-    [
-      'en-US',
-      'Content blocked by safety system, please modify and retry',
-      'Response was blocked due to safety_settings'
-    ],
-    ['zh-CN', '内容被安全系统拦截，请修改后重试', 'Response was blocked due to safety_settings'],
-    [
-      'en-US',
-      'Content blocked by safety system, please modify and retry',
-      'Response was blocked due to safety settings'
-    ],
-    ['zh-CN', '内容被安全系统拦截，请修改后重试', 'Response was blocked due to safety settings']
-  ])(
-    'shows a serialized content rejection in %s with title %s: %s',
-    async (language, expectedTitle, providerMessage) => {
-      const user = userEvent.setup()
-      const catalog = language === 'zh-CN' ? zhCN : enUS
-      const openErrorDetail = vi.fn()
-      mocks.actions = { navigateErrorTarget: vi.fn(), openErrorDetail }
-      mocks.language = language
-      mocks.translations.set('error.diagnosis.content', catalog['error.diagnosis.content'])
-      mocks.translations.set('error.diagnosis.bad_request', catalog['error.diagnosis.bad_request'])
-      mocks.translations.set('error.diagnosis.go_to_settings', catalog['error.diagnosis.go_to_settings'])
-      mocks.translations.set('HTTP 400', catalog['error.http.400'])
-
-      const error = serializeError(
-        new APICallError({
-          message: 'Bad Request',
-          url: 'https://gateway.example.com/v1/chat/completions',
-          requestBodyValues: {},
-          statusCode: 400,
-          responseBody: JSON.stringify({ error: { message: providerMessage } })
-        })
-      )
-
-      expect(error).toMatchObject({ statusCode: 400, providerErrorCategory: 'content', message: providerMessage })
-      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
-
-      const title = screen.getByText(expectedTitle, { exact: true })
-      expect(title).toBeVisible()
-      expect(screen.queryByText(catalog['error.diagnosis.bad_request'], { exact: true })).not.toBeInTheDocument()
-      expect(screen.getByText(providerMessage, { exact: true })).toBeVisible()
-      expect(screen.queryByText(catalog['error.http.400'], { exact: false })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
-
-      await user.click(title)
-      expect(openErrorDetail).toHaveBeenCalledWith(
-        expect.objectContaining({ error: expect.objectContaining({ message: providerMessage, statusCode: 400 }) })
-      )
-    }
-  )
-
-  describe.each([
-    ['en-US', enUS],
-    ['zh-CN', zhCN]
-  ] as const)('serialized safety settings errors in %s', (language, catalog) => {
-    beforeEach(() => {
-      mocks.language = language
-      mocks.translations.set('error.diagnosis.bad_request', catalog['error.diagnosis.bad_request'])
-      mocks.translations.set('error.diagnosis.content', catalog['error.diagnosis.content'])
-      mocks.translations.set('error.diagnosis.parse', catalog['error.diagnosis.parse'])
-      mocks.translations.set('error.diagnosis.go_to_settings', catalog['error.diagnosis.go_to_settings'])
-      mocks.translations.set('HTTP 400', catalog['error.http.400'])
-    })
-
-    it.each([
-      'Request was blocked due to safety_settings being invalid',
-      'Invalid value for safety settings[0].category',
-      'Invalid JSON payload received. Unknown name "blocked due to safety_settings" at \'request\': Cannot find field.'
-    ])('shows parameter guidance and opens the original error details: %s', async (providerMessage) => {
-      const user = userEvent.setup()
-      const navigateErrorTarget = vi.fn()
-      const openErrorDetail = vi.fn()
-      mocks.actions = { navigateErrorTarget, openErrorDetail }
-
-      const error = serializeError(
-        new APICallError({
-          message: 'Bad Request',
-          url: 'https://gateway.example.com/v1/chat/completions',
-          requestBodyValues: {},
-          statusCode: 400,
-          responseBody: JSON.stringify({ error: { message: providerMessage } })
-        })
-      )
-
-      expect(error).toMatchObject({ message: providerMessage, statusCode: 400, providerErrorCategory: 'bad_request' })
-      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
-
-      const title = screen.getByText(catalog['error.diagnosis.bad_request'])
-      expect(title).toBeVisible()
-      expect(screen.queryByText(catalog['error.diagnosis.content'])).not.toBeInTheDocument()
-      const description = screen.getByText(providerMessage, { exact: false })
-      expect(description).toBeVisible()
-      expect(description).toHaveTextContent(catalog['error.http.400'])
-      const settingsButton = screen.getByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })
-      expect(settingsButton).toBeVisible()
-      await user.click(settingsButton)
-      expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
-
-      await user.click(title)
-      expect(openErrorDetail).toHaveBeenCalledWith(
-        expect.objectContaining({ error: expect.objectContaining({ message: providerMessage, statusCode: 400 }) })
-      )
-    })
-
-    it('shows a parse diagnosis for a quoted field name and opens the original error details', async () => {
-      const user = userEvent.setup()
-      const providerMessage = 'Unexpected token in "blocked due to safety_settings"'
-      const openErrorDetail = vi.fn()
-      mocks.actions = { openErrorDetail }
-
-      const error = serializeError(
-        new APICallError({
-          message: 'Bad Request',
-          url: 'https://gateway.example.com/v1/chat/completions',
-          requestBodyValues: {},
-          statusCode: 400,
-          responseBody: JSON.stringify({ error: { message: providerMessage } })
-        })
-      )
-
-      expect(error).toMatchObject({ message: providerMessage, statusCode: 400, providerErrorCategory: 'parse' })
-      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
-
-      const title = screen.getByText(catalog['error.diagnosis.parse'])
-      expect(title).toBeVisible()
-      expect(screen.queryByText(catalog['error.diagnosis.content'])).not.toBeInTheDocument()
-      expect(screen.getByText(providerMessage, { exact: false })).toBeVisible()
-
-      await user.click(title)
-      expect(openErrorDetail).toHaveBeenCalledWith(
-        expect.objectContaining({ error: expect.objectContaining({ message: providerMessage, statusCode: 400 }) })
-      )
-    })
-  })
-
-  it.each([
-    "Invalid value for 'safety_settings[0].category': safety_settings are not supported for this model version.",
-    'Invalid JSON payload received. Unknown name "safetySettings" at \'generation_config\': Cannot find field.',
-    'Invalid JSON payload received. Invalid value at \'safety_settings[4].category\' (type.googleapis.com/google.ai.generativelanguage.v1beta.HarmCategory), "HARM_CATEGORY_CIVIC_INTEGRITY"'
-  ])('shows parameter guidance and settings for a rejected safety_settings field: %s', async (providerMessage) => {
-    const user = userEvent.setup()
-    const navigateErrorTarget = vi.fn()
-    mocks.actions = { navigateErrorTarget }
-    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
-    mocks.translations.set('error.diagnosis.parse', enUS['error.diagnosis.parse'])
-    mocks.translations.set('HTTP 400', enUS['error.http.400'])
-
-    const error = serializeError(
-      new APICallError({
-        message: 'Bad Request',
-        url: 'https://gateway.example.com/v1/chat/completions',
-        requestBodyValues: {},
-        statusCode: 400,
-        responseBody: JSON.stringify({ error: { message: providerMessage } })
-      })
-    )
-
-    expect(error).toMatchObject({ providerErrorCategory: 'bad_request' })
-    expect(error.providerErrorCategory).not.toBe('parse')
-    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
-
-    expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
-    expect(screen.queryByText(enUS['error.diagnosis.parse'])).not.toBeInTheDocument()
-    const description = screen.getByText(providerMessage, { exact: false })
-    expect(description).toBeVisible()
-    expect(description).toHaveTextContent(enUS['error.http.400'])
-    const settingsButton = screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })
-    expect(settingsButton).toBeVisible()
-    await user.click(settingsButton)
-    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
-  })
-
-  it('keeps a code-only content rejection after provider payload redaction', () => {
-    const providerMessage = 'Request declined.'
+  it('shows a content rejection in the UI language instead of the provider text, with no settings recovery', () => {
     mocks.actions = { navigateErrorTarget: vi.fn() }
-    mocks.translations.set('error.diagnosis.content', enUS['error.diagnosis.content'])
-    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    mocks.translations = new Map(Object.entries(zhCN))
+    const providerMessage = 'This request was blocked by our content filtering policy. Please revise your message.'
 
-    const error = serializeError(
-      new APICallError({
-        message: 'Bad Request',
-        url: 'https://gateway.example.com/v1/chat/completions',
-        requestBodyValues: {},
-        statusCode: 400,
-        data: { error: { code: 'content_filter', message: providerMessage } }
-      })
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'AI_APICallError',
+          message: providerMessage,
+          stack: null,
+          statusCode: 400,
+          providerId: 'openai'
+        }}
+        message={message}
+      />
     )
 
-    expect(error).toMatchObject({
-      statusCode: 400,
-      providerErrorCategory: 'content',
-      message: providerMessage,
-      responseBody: null,
-      data: null
-    })
-    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
-
-    expect(screen.getByText(enUS['error.diagnosis.content'])).toBeVisible()
-    expect(screen.getByText(providerMessage)).toBeVisible()
-    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+    expect(screen.getByText(zhCN['error.notice.content.title'], { exact: true })).toBeVisible()
+    expect(screen.getByText(zhCN['error.notice.content.info'].replace('{{provider}}', 'openai'))).toBeVisible()
+    expect(screen.queryByText(zhCN['error.notice.bad_request.title'], { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByText(providerMessage, { exact: false })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: zhCN['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
   })
 
-  it('shows a Claude SDK request failure with its original error and provider settings', async () => {
+  it('shows an oMLX prefill memory rejection as localized guidance instead of the provider text', () => {
+    mocks.actions = { diagnoseMessageError: vi.fn() }
+    mocks.translations = new Map(Object.entries(enUS))
+    const providerMessage =
+      'API Error: 400 oMLX prefill memory guard rejected this prompt: Prefill would require ~31.59 GB peak'
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{ name: 'AI_APICallError', message: providerMessage, stack: null, statusCode: 400 }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(enUS['settings.doctor.error_category.prefill_memory'])).toBeInTheDocument()
+    expect(screen.getByText(enUS['error.diagnosis.prefill_memory'])).toBeInTheDocument()
+    expect(screen.queryByText(providerMessage, { exact: false })).toBeNull()
+    expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).toBeNull()
+  })
+
+  it('shows a Claude SDK request failure as a localized conclusion with provider settings', async () => {
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
-    const providerMessage = 'API Error: 400 Provider returned error'
     mocks.actions = { navigateErrorTarget, diagnoseMessageError }
-    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
-    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    mocks.translations.set('error.notice.bad_request.title', enUS['error.notice.bad_request.title'])
 
     render(
       <ErrorBlock
         partId="message-1-part-0"
         error={{
           name: 'ClaudeCodeResultError',
-          message: providerMessage,
+          message: 'API Error: 400 Provider returned error',
           stack: null,
           statusCode: 400
         }}
@@ -1390,28 +957,27 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText('Provider request failed (HTTP 400)')).toBeInTheDocument()
-    const description = screen.getByText(providerMessage, { exact: false })
-    expect(description).toBeInTheDocument()
-    expect(description).toHaveTextContent(enUS['error.http.400'])
+    expect(screen.getByText(enUS['error.notice.bad_request.title'])).toBeInTheDocument()
+    expect(screen.queryByText(/API Error: 400 Provider returned error/)).toBeNull()
     await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
-    expect(diagnoseMessageError).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).toBeNull()
   })
 
-  // #25526: Claude Code formats HTTP 400 rejections as `API Error: 400 {json}`; the upstream
-  // reason must remain visible instead of being stripped by container filtering.
-  it('surfaces the upstream message from a Claude Code JSON 400 error', () => {
-    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
-    mocks.translations.set('error.http.400', enUS['error.http.400'])
+  // #25526: a Claude Code `API Error: 400 {json}` rejection is a localized bad request in the card;
+  // the upstream reason travels with the error into Details.
+  it('localizes a Claude Code JSON 400 error and keeps the upstream reason for Details', async () => {
+    const openErrorDetail = vi.fn()
+    mocks.actions = { openErrorDetail }
+    mocks.translations = new Map(Object.entries(enUS))
+    const upstreamReason = 'Illegal API invocation from an unapproved channel'
 
     render(
       <ErrorBlock
         partId="message-1-part-0"
         error={{
           name: 'ClaudeCodeResultError',
-          message:
-            'API Error: 400 {"code":"11-128","message":"Illegal API invocation from an unapproved channel","type":"error","error":{"code":"11-128","type":"invalid_request_error","message":"Illegal API invocation from an unapproved channel"}}',
+          message: `API Error: 400 {"code":"11-128","message":"${upstreamReason}","type":"error","error":{"code":"11-128","type":"invalid_request_error","message":"${upstreamReason}"}}`,
           stack: null,
           statusCode: 400
         }}
@@ -1419,8 +985,12 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText('Provider request failed (HTTP 400)')).toBeInTheDocument()
-    expect(screen.getByText(/Illegal API invocation from an unapproved channel/)).toBeInTheDocument()
+    expect(screen.getByText(enUS['error.notice.bad_request.title'], { exact: true })).toBeInTheDocument()
+    expect(screen.queryByText(new RegExp(upstreamReason))).not.toBeInTheDocument()
+    await userEvent.click(screen.getByText(enUS['common.detail'], { exact: true }))
+    expect(openErrorDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.objectContaining({ message: expect.stringContaining(upstreamReason) }) })
+    )
   })
 
   it('requires another click to diagnose in a changed app language', async () => {
@@ -1445,6 +1015,87 @@ required service tier.`
     await user.click(screen.getByRole('button', { name: AI_DIAGNOSIS_LABEL }))
     expect(await screen.findByText('中文摘要')).toBeInTheDocument()
     expect(diagnoseMessageError).toHaveBeenLastCalledWith(expect.objectContaining({ language: 'zh-CN' }))
+  })
+
+  it('keeps a diagnosis with the occurrence it was asked for', async () => {
+    const user = userEvent.setup()
+    const resolvers: Array<(value: string) => void> = []
+    const diagnoseMessageError = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          resolvers.push(resolve)
+        })
+    )
+    mocks.actions = { diagnoseMessageError }
+    const retried = { ...message, persistedAt: '2026-02-01T00:00:00.000Z' }
+    const { rerender } = render(<ErrorBlock partId="message-1-part-0" error={unknownError} message={message} />)
+
+    await user.click(screen.getByRole('button', { name: AI_DIAGNOSIS_LABEL }))
+    resolvers[0]?.('Visible conclusion.')
+    expect(await screen.findByText('Visible conclusion.')).toBeInTheDocument()
+
+    rerender(<ErrorBlock partId="message-1-part-0" error={unknownError} message={retried} />)
+    expect(screen.queryByText('Visible conclusion.')).not.toBeInTheDocument()
+    expect(screen.getByText(unknownError.message)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: AI_DIAGNOSIS_LABEL }))
+    rerender(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{ ...unknownError, message: 'a different failure' }}
+        message={retried}
+      />
+    )
+    resolvers[1]?.('Late attempt summary.')
+    await act(async () => {})
+    expect(screen.queryByText('Late attempt summary.')).not.toBeInTheDocument()
+    expect(screen.getByText('a different failure')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: AI_DIAGNOSIS_LABEL })).toBeEnabled()
+  })
+
+  it('never attaches an on-demand diagnosis to the detail', async () => {
+    const user = userEvent.setup()
+    const { result } = renderHook(() =>
+      useMessageErrorActions({ errorSource: 'chat', getDoctorSubject: () => undefined })
+    )
+    mocks.actions = {
+      ...result.current,
+      diagnoseMessageError: vi.fn().mockResolvedValue('Diagnosed failure.')
+    }
+    render(<ErrorBlock partId="message-1-part-0" error={unknownError} message={message} />)
+    await user.click(screen.getByRole('button', { name: AI_DIAGNOSIS_LABEL }))
+    expect(await screen.findByText('Diagnosed failure.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('common.detail'))
+
+    await waitFor(() => expect(mocks.showErrorDetailPopup).toHaveBeenCalled())
+    expect(mocks.showErrorDetailPopup.mock.calls[0]?.[0]).not.toHaveProperty('aiDiagnosis')
+  })
+
+  it('hides a diagnosis and its button when the same text becomes classifiable', async () => {
+    const user = userEvent.setup()
+    const diagnoseMessageError = vi.fn().mockResolvedValue('Visible conclusion.')
+    mocks.actions = { diagnoseMessageError }
+    mocks.translations.set('error.notice.auth.title', 'Not signed in')
+    const { rerender } = render(<ErrorBlock partId="message-1-part-0" error={unknownError} message={message} />)
+    await user.click(screen.getByRole('button', { name: AI_DIAGNOSIS_LABEL }))
+    expect(await screen.findByText('Visible conclusion.')).toBeInTheDocument()
+
+    rerender(<ErrorBlock partId="message-1-part-0" error={{ ...unknownError, statusCode: 401 }} message={message} />)
+    expect(await screen.findByText('Not signed in')).toBeInTheDocument()
+    expect(screen.queryByText('Visible conclusion.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).toBeNull()
+
+    mocks.i18nKeys.add('error.tool_call_limit_reached')
+    rerender(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{ ...unknownError, i18nKey: 'tool_call_limit_reached' }}
+        message={message}
+      />
+    )
+    expect(screen.getByText('error.tool_call_limit_reached')).toBeInTheDocument()
+    expect(screen.queryByText('Visible conclusion.')).not.toBeInTheDocument()
   })
 
   it('hides the AI summary and the button when data collection is turned off after a diagnosis', async () => {
@@ -1504,7 +1155,7 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText('error.diagnosis.proxy')).toBeInTheDocument()
+    expect(screen.getByText('error.notice.proxy.title')).toBeInTheDocument()
     await user.click(screen.getByText(GO_TO_SETTINGS_LABEL))
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/general')
   })
@@ -1563,7 +1214,7 @@ required service tier.`
     expect(
       screen.getByText('Model openai/gpt-test no longer exists in this app — pick a replacement')
     ).toBeInTheDocument()
-    expect(screen.queryByText('error.diagnosis.bad_request')).toBeNull()
+    expect(screen.queryByText('error.notice.bad_request.title')).toBeNull()
     fireEvent.click(screen.getByText(GO_TO_SETTINGS_LABEL))
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
   })
@@ -1588,9 +1239,416 @@ required service tier.`
     expect(screen.getByText(enUS['code.select_provider_model'])).toBeInTheDocument()
     expect(screen.queryByText(/Model not no longer/)).toBeNull()
     expect(screen.queryByText(errorMessage)).toBeNull()
-    expect(screen.queryByText('error.diagnosis.bad_request')).toBeNull()
+    expect(screen.queryByText('error.notice.bad_request.title')).toBeNull()
     fireEvent.click(screen.getByText(GO_TO_SETTINGS_LABEL))
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+  })
+
+  it('marks provider text in another language as the original message and sends nothing until asked', async () => {
+    const user = userEvent.setup()
+    const diagnoseMessageError = vi.fn().mockResolvedValue('请求被服务商拦截，换个说法再试。')
+    mocks.actions = { diagnoseMessageError }
+    mocks.language = 'zh-CN'
+    mocks.translations = new Map(Object.entries(zhCN))
+    const rawMessage = 'The response was blocked because the input may contain unsafe descriptions.'
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{ name: 'Error', message: rawMessage, stack: null }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(`原文：${rawMessage}`)).toBeInTheDocument()
+    expect(diagnoseMessageError).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: zhCN['error.diagnosis.ai_button'] }))
+    expect(await screen.findByText('请求被服务商拦截，换个说法再试。')).toBeInTheDocument()
+    expect(screen.queryByText(`原文：${rawMessage}`)).toBeNull()
+  })
+
+  it('shows text already in the UI language as is, without asking for a translation', () => {
+    const diagnoseMessageError = vi.fn()
+    mocks.actions = { diagnoseMessageError }
+    mocks.language = 'en-US'
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{ name: 'Error', message: 'unmapped provider failure', stack: null }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText('unmapped provider failure')).toBeInTheDocument()
+    expect(diagnoseMessageError).not.toHaveBeenCalled()
+  })
+
+  it('retries a server failure through the regenerate capability', async () => {
+    const user = userEvent.setup()
+    const regenerateMessage = vi.fn()
+    mocks.actions = { regenerateMessage }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{ name: 'AI_APICallError', message: 'The model is overloaded.', stack: null, statusCode: 503 }}
+        message={{ ...message, status: 'error' }}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: enUS['common.retry'] }))
+    expect(regenerateMessage).toHaveBeenCalledWith('message-1')
+  })
+
+  it('opens provider settings for an OpenAI Codex model rejection without offering a CLI upgrade', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = {
+      navigateErrorTarget,
+      renderLocalAgentUpgrade: () => <button type="button">Upgrade Codex CLI</button>
+    }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={codexModelRejection}
+        message={{ ...message, model: { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', provider: OPENAI_CODEX_PROVIDER_ID } }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.notice.model.title'])).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.codex_model_unsupported'])).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Upgrade Codex CLI' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai-codex')
+  })
+
+  it('offers a CLI upgrade and opens local-agent settings for a native Codex model rejection', async () => {
+    mocks.i18nKeys.add('error.diagnosis.codex_model_unsupported')
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = {
+      navigateErrorTarget,
+      renderLocalAgentUpgrade: () => <button type="button">Upgrade Codex CLI</button>
+    }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(<ErrorBlock partId="part-1" error={codexModelRejection} message={{ ...message, model: undefined }} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.codex_model_unsupported'])).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Upgrade Codex CLI' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/local-agents?id=codex')
+  })
+
+  it('offers Copilot installation recovery when the ACP launcher cannot find its platform package', async () => {
+    mocks.i18nKeys.add('error.diagnosis.local_agent_host_required')
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    const error = serializeError(
+      new Error(
+        'ACP connection closed\nGitHub Copilot CLI: no platform package found. Reinstall with `npm install -g @github/copilot` to fetch the package for your platform.'
+      )
+    )
+
+    render(
+      <ErrorBlock
+        partId="copilot-startup-error"
+        error={{ ...error, streamStage: 'response-stream' }}
+        message={{ ...message, model: undefined }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.local_agent_host_required'])).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/local-agents?id=copilot')
+  })
+
+  it('shows local-agent sign-in guidance for a persisted native authentication failure', async () => {
+    mocks.i18nKeys.add('error.diagnosis.local_agent_auth')
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations.set('error.diagnosis.local_agent_auth', enUS['error.diagnosis.local_agent_auth'])
+
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={{
+          name: 'Error',
+          message: 'Authentication required',
+          stack: null,
+          executionFailure: {
+            message: 'Authentication required',
+            retryable: false,
+            failure: {
+              version: 1,
+              reasonCode: 'auth',
+              source: { layer: 'runtime' },
+              context: { providerId: 'runtime:agent-1', modelId: 'runtime:agent-1' }
+            }
+          }
+        }}
+        message={{ ...message, model: undefined, status: 'error' }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.local_agent_auth'])).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider')
+  })
+
+  it('opens Codex provider settings for an unmatched live reply', async () => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = {
+      navigateErrorTarget,
+      renderLocalAgentUpgrade: () => <button type="button">Upgrade Codex CLI</button>
+    }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={{
+          ...codexModelRejection,
+          executionFailure: { failure: { context: { providerId: OPENAI_CODEX_PROVIDER_ID } } }
+        }}
+        message={{ ...message, model: undefined }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.notice.model.title'])).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.codex_model_unsupported'])).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Upgrade Codex CLI' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai-codex')
+  })
+
+  it('names the requested and affordable budgets for an OpenRouter max_tokens 402', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'AI_APICallError',
+          message:
+            'This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 64571.',
+          stack: null,
+          statusCode: 402
+        }}
+        message={message}
+      />
+    )
+
+    expect(
+      screen.getByText(
+        'Remaining credit covers only 64571 output tokens but the request asked for 65536. Lower Max Tokens and retry, then top up if it persists',
+        { exact: true }
+      )
+    ).toBeVisible()
+    expect(screen.queryByText(enUS['error.notice.quota.title'], { exact: true })).toBeNull()
+  })
+
+  it.each([enUS, zhCN])(
+    'renders durable_storage_failed as the heading on a model-attributed message without unknown fallback',
+    (catalog) => {
+      const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
+      mocks.actions = { diagnoseMessageError }
+      mocks.translations = new Map(Object.entries(catalog))
+      mocks.i18nKeys.add('error.durable_storage_failed')
+
+      render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={{
+            name: 'Error',
+            message: 'Could not open the work session database at "/tmp/store.sqlite"',
+            cause: 'Error: unable to open database file',
+            stack: null,
+            i18nKey: 'durable_storage_failed'
+          }}
+          message={message}
+        />
+      )
+
+      expect(screen.getAllByText(catalog['error.durable_storage_failed'])).toHaveLength(1)
+      expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+      expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
+      expect(diagnoseMessageError).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    ['en-US', 'Response was blocked due to safety_settings (request id: req-26778)'],
+    ['zh-CN', 'Response was blocked due to safety settings (request id: req-26778)'],
+    ['en-US', 'Response was blocked due to safety_settings'],
+    ['zh-CN', 'Response was blocked due to safety settings']
+  ])('treats a serialized %s safety block as a content rejection: %s', async (language, providerMessage) => {
+    const user = userEvent.setup()
+    const catalog = language === 'zh-CN' ? zhCN : enUS
+    const openErrorDetail = vi.fn()
+    mocks.actions = { navigateErrorTarget: vi.fn(), openErrorDetail }
+    mocks.language = language
+    mocks.translations = new Map(Object.entries(catalog))
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: providerMessage } })
+      })
+    )
+
+    expect(error).toMatchObject({ statusCode: 400, providerErrorCategory: 'content', message: providerMessage })
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    const title = screen.getByText(catalog['error.notice.content.title'], { exact: true })
+    expect(title).toBeVisible()
+    expect(screen.queryByText(catalog['error.notice.bad_request.title'], { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+
+    await user.click(title)
+    expect(openErrorDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.objectContaining({ message: providerMessage, statusCode: 400 }) })
+    )
+  })
+
+  describe.each([
+    ['en-US', enUS],
+    ['zh-CN', zhCN]
+  ] as const)('serialized safety settings errors in %s', (language, catalog) => {
+    beforeEach(() => {
+      mocks.language = language
+      mocks.translations = new Map(Object.entries(catalog))
+    })
+
+    it.each([
+      'Request was blocked due to safety_settings being invalid',
+      'Invalid value for safety settings[0].category',
+      'Invalid JSON payload received. Unknown name "blocked due to safety_settings" at \'request\': Cannot find field.'
+    ])('shows parameter guidance and opens the original error details: %s', async (providerMessage) => {
+      const user = userEvent.setup()
+      const navigateErrorTarget = vi.fn()
+      const openErrorDetail = vi.fn()
+      mocks.actions = { navigateErrorTarget, openErrorDetail }
+
+      const error = serializeError(
+        new APICallError({
+          message: 'Bad Request',
+          url: 'https://gateway.example.com/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: JSON.stringify({ error: { message: providerMessage } })
+        })
+      )
+
+      expect(error).toMatchObject({ message: providerMessage, statusCode: 400, providerErrorCategory: 'bad_request' })
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+      const title = screen.getByText(catalog['error.notice.bad_request.title'])
+      expect(title).toBeVisible()
+      expect(screen.queryByText(catalog['error.notice.content.title'])).not.toBeInTheDocument()
+      const settingsButton = screen.getByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })
+      await user.click(settingsButton)
+      expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+
+      await user.click(title)
+      expect(openErrorDetail).toHaveBeenCalledWith(
+        expect.objectContaining({ error: expect.objectContaining({ message: providerMessage, statusCode: 400 }) })
+      )
+    })
+
+    it('shows a parse diagnosis for a quoted field name and opens the original error details', async () => {
+      const user = userEvent.setup()
+      const providerMessage = 'Unexpected token in "blocked due to safety_settings"'
+      const openErrorDetail = vi.fn()
+      mocks.actions = { openErrorDetail }
+
+      const error = serializeError(
+        new APICallError({
+          message: 'Bad Request',
+          url: 'https://gateway.example.com/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: JSON.stringify({ error: { message: providerMessage } })
+        })
+      )
+
+      expect(error).toMatchObject({ message: providerMessage, statusCode: 400, providerErrorCategory: 'parse' })
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+      const title = screen.getByText(catalog['error.notice.parse.title'])
+      expect(title).toBeVisible()
+      expect(screen.queryByText(catalog['error.notice.content.title'])).not.toBeInTheDocument()
+
+      await user.click(title)
+      expect(openErrorDetail).toHaveBeenCalledWith(
+        expect.objectContaining({ error: expect.objectContaining({ message: providerMessage, statusCode: 400 }) })
+      )
+    })
+  })
+
+  it.each([
+    "Invalid value for 'safety_settings[0].category': safety_settings are not supported for this model version.",
+    'Invalid JSON payload received. Unknown name "safetySettings" at \'generation_config\': Cannot find field.',
+    'Invalid JSON payload received. Invalid value at \'safety_settings[4].category\' (type.googleapis.com/google.ai.generativelanguage.v1beta.HarmCategory), "HARM_CATEGORY_CIVIC_INTEGRITY"'
+  ])('shows parameter guidance and settings for a rejected safety_settings field: %s', async (providerMessage) => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: providerMessage } })
+      })
+    )
+
+    expect(error).toMatchObject({ providerErrorCategory: 'bad_request' })
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.notice.bad_request.title'])).toBeVisible()
+    expect(screen.queryByText(enUS['error.notice.parse.title'])).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+  })
+
+  it('keeps a code-only content rejection after provider payload redaction', () => {
+    const providerMessage = 'Request declined.'
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        data: { error: { code: 'content_filter', message: providerMessage } }
+      })
+    )
+
+    expect(error).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'content',
+      message: providerMessage,
+      responseBody: null,
+      data: null
+    })
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.notice.content.title'])).toBeVisible()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })
 
   // #25414: Work conversations referencing a deleted/unavailable provider throw
@@ -1679,6 +1737,7 @@ required service tier.`
   })
 
   it('translates registered missing providers and interpolates unknown IDs like common.close literally', () => {
+    mocks.actualProviderLabels = true
     mocks.translations.set('error.diagnosis.provider_unavailable', enUS['error.diagnosis.provider_unavailable'])
     mocks.translations.set('provider.openai', enUS['provider.openai'])
     mocks.translations.set('common.close', enUS['common.close'])
@@ -1757,8 +1816,8 @@ required service tier.`
   })
 
   it.each([
-    [402, 'error.diagnosis.quota'],
-    [429, 'error.diagnosis.rate_limit']
+    [402, 'error.notice.quota.title'],
+    [429, 'error.notice.rate_limit.title']
   ] as const)(
     'preserves %i (%s) diagnosis in serialized upstream responses mimicking missing-provider text',
     (statusCode, expectedHeadlineKey) => {

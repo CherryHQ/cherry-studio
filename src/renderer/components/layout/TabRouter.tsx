@@ -6,6 +6,7 @@ import { CommandFocusScope } from '@renderer/components/command'
 import { RouteErrorFallback } from '@renderer/components/layout/RouteErrorFallback'
 import { TabIdProvider } from '@renderer/components/layout/TabIdProvider'
 import { routeTree } from '@renderer/routeTree.gen'
+import { presentedRouteService } from '@renderer/services/PresentedRouteService'
 import type { AppRouter } from '@renderer/types/router'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
@@ -108,11 +109,13 @@ const TabRouteSlot = ({
 }: TabRouteSlotProps) => {
   const keepAliveRoutesRef = useRef(keepAliveRoutes)
   const isSlotSelectedRef = useRef(isSlotSelected)
+  const isActiveRef = useRef(isActive)
   const targetUrlRef = useRef(targetUrl)
   const onSlotUrlChangeRef = useRef(onSlotUrlChange)
   const onCrossSlotNavigateRef = useRef(onCrossSlotNavigate)
   keepAliveRoutesRef.current = keepAliveRoutes
   isSlotSelectedRef.current = isSlotSelected
+  isActiveRef.current = isActive
   targetUrlRef.current = targetUrl
   onSlotUrlChangeRef.current = onSlotUrlChange
   onCrossSlotNavigateRef.current = onCrossSlotNavigate
@@ -132,6 +135,7 @@ const TabRouteSlot = ({
   useEffect(() => {
     const syncResolvedState = () => {
       const nextHref = router.state.location.href
+      if (isActiveRef.current) presentedRouteService.recordPresentedRoute(nextHref)
       setIsResolving(false)
       if (isSlotSelectedRef.current && nextHref !== targetUrlRef.current) {
         onSlotUrlChangeRef.current(nextHref)
@@ -144,6 +148,11 @@ const TabRouteSlot = ({
     }
     return unsubscribeResolved
   }, [router, targetUrl])
+
+  // Error toasts attribute a generic failure to the route the user is looking at.
+  useEffect(() => {
+    if (isActive) presentedRouteService.recordPresentedRoute(router.state.location.href)
+  }, [isActive, router])
 
   useEffect(() => {
     if (!isSlotSelected || !targetUrl) return

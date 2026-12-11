@@ -1,14 +1,14 @@
 import type { TFunction } from 'i18next'
-import { AlertTriangle, ChevronRight, X } from 'lucide-react'
+import type { ReactNode } from 'react'
 import React, { useCallback, useMemo, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
-import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { ErrorNotice, type ErrorNoticeAction } from '@renderer/components/ErrorNotice'
+import { useProviderById } from '@renderer/hooks/useProvider'
 import { useTimer } from '@renderer/hooks/useTimer'
-import { getHttpMessageLabelKey, getProviderLabelKey } from '@renderer/i18n/label'
+import { getProviderLabelKey } from '@renderer/i18n/label'
 import type { SerializedError } from '@renderer/types/error'
 import { getCherryCloudErrorPresentation } from '@renderer/utils/cherryCloudErrorPresentation'
 import { formatErrorMessageWithPrefix, providerErrorText } from '@renderer/utils/error'
@@ -19,8 +19,10 @@ import {
   getClaudeCodeExitInfo,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
+  isClaudeCodeNotLoggedIn,
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
+import { isLikelyInLanguage } from '@renderer/utils/errorLanguage'
 import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
 import { useMessageListActions } from '../MessageListProvider'
@@ -28,9 +30,35 @@ import type { MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
 
 const logger = loggerService.withContext('ErrorBlock')
-const HTTP_ERROR_CODES = [400, 401, 402, 403, 404, 413, 429, 500, 502, 503, 504]
-const ERROR_DESCRIPTION_COLOR = 'var(--muted-foreground)'
-const ERROR_DETAIL_COLOR = 'var(--foreground-tertiary)'
+
+/** Short conclusion + one-sentence cause/next step; `unknown` has no fixed info (AI diagnosis or raw text). */
+const NOTICE_KEYS: Record<ErrorCategory, { readonly title: string; readonly info?: string }> = {
+  auth: { title: 'error.notice.auth.title', info: 'error.notice.auth.info' },
+  bad_request: { title: 'error.notice.bad_request.title', info: 'error.notice.bad_request.info' },
+  permission: { title: 'error.notice.permission.title', info: 'error.notice.permission.info' },
+  region: { title: 'error.notice.region.title', info: 'error.notice.region.info' },
+  model: { title: 'error.notice.model.title', info: 'error.notice.model.info' },
+  quota: { title: 'error.notice.quota.title', info: 'error.notice.quota.info' },
+  rate_limit: { title: 'error.notice.rate_limit.title', info: 'error.notice.rate_limit.info' },
+  context_length: { title: 'error.notice.context_length.title', info: 'error.notice.context_length.info' },
+  payload: { title: 'error.notice.payload.title', info: 'error.notice.payload.info' },
+  prefill_memory: { title: 'settings.doctor.error_category.prefill_memory', info: 'error.diagnosis.prefill_memory' },
+  network: { title: 'error.notice.network.title', info: 'error.notice.network.info' },
+  proxy: { title: 'error.notice.proxy.title', info: 'error.notice.proxy.info' },
+  stream: { title: 'error.notice.stream.title', info: 'error.notice.stream.info' },
+  content: { title: 'error.notice.content.title', info: 'error.notice.content.info' },
+  server: { title: 'error.notice.server.title', info: 'error.notice.server.info' },
+  deprecated: { title: 'error.notice.deprecated.title', info: 'error.notice.deprecated.info' },
+  knowledge: { title: 'error.diagnosis.knowledge', info: 'error.notice.knowledge.info' },
+  ocr: { title: 'error.notice.ocr.title', info: 'error.notice.ocr.info' },
+  mcp: { title: 'error.notice.mcp.title', info: 'error.notice.mcp.info' },
+  parse: { title: 'error.notice.parse.title', info: 'error.notice.parse.info' },
+  // The diagnosis already says what failed and to retry or restart.
+  dsh: { title: 'error.diagnosis.dsh' },
+  unknown: { title: 'error.diagnosis.unknown' }
+}
+const CODEX_MODEL_UNSUPPORTED_KEY = 'error.diagnosis.codex_model_unsupported'
+const RETRY_CATEGORIES: ReadonlySet<ErrorCategory> = new Set<ErrorCategory>(['server', 'stream', 'parse'])
 
 interface Props {
   partId: string
@@ -51,100 +79,38 @@ function getClaudeCodeExitMessage(error: Props['error'], t: TFunction): string |
   return t('error.claude_code_exit.start', { reference })
 }
 
-const ErrorMessage: React.FC<{
-  error: Props['error']
-  category: ErrorCategory
-  headingUsesAppOwnedKey?: boolean
-}> = ({ error, category, headingUsesAppOwnedKey }) => {
-  const { t, i18n } = useTranslation()
+/** Built-in providers show their localized label; a custom one shows the name the user gave it. */
+function useProviderDisplayName(providerId: string | undefined): string {
+  const { t } = useTranslation()
+  const { provider } = useProviderById(providerId)
+  const labelKey = providerId ? getProviderLabelKey(providerId, '') : ''
+  return labelKey ? t(labelKey) : (provider?.name ?? t('error.notice.provider_fallback'))
+}
+
+/** An app-owned key interpolating `<provider>` renders the provider name as a settings link. */
+const ProviderLinkedErrorText: React.FC<{ i18nKey: string; providerId: string }> = ({ i18nKey, providerId }) => {
   const { navigateToRoute } = useMessageListActions()
-
-  if (getProviderAuthenticationFailure(error) || isUnattributedClaudeCodeExit(error)) return null
-  const claudeCodeExitMessage = getClaudeCodeExitMessage(error, t)
-  if (claudeCodeExitMessage !== undefined) return claudeCodeExitMessage
-
-  const i18nKey = error && 'i18nKey' in error ? `error.${(error as Record<string, unknown>).i18nKey}` : ''
-  const errorKey = `error.${error?.message}`
-  const localModelFailure = getLocalModelResolutionFailure(error)
-  const errorStatus =
-    error && ('status' in error || 'statusCode' in error)
-      ? ((error as Record<string, unknown>).status as number | undefined) ||
-        ((error as Record<string, unknown>).statusCode as number | undefined)
-      : undefined
-
-  if (i18n.exists(i18nKey)) {
-    const detailKey = (error as Record<string, unknown> | undefined)?.detailI18nKey
-    const detailFullKey = typeof detailKey === 'string' && detailKey ? `error.${detailKey}` : ''
-    const hasDetailKey = detailFullKey !== '' && i18n.exists(detailFullKey)
-    const detailValues = hasDetailKey
-      ? ((error as Record<string, unknown> | undefined)?.detailI18nValues as Record<string, string> | undefined)
-      : undefined
-
-    // When the heading already displays `t(i18nKey)`, avoid repeating it in the body;
-    // only render the supplementary detail line if present.
-    if (headingUsesAppOwnedKey) {
-      return hasDetailKey ? t(detailFullKey, detailValues) : null
-    }
-
-    const providerId =
-      error && 'providerId' in error ? ((error as Record<string, unknown>).providerId as string | undefined) : undefined
-    if (providerId && typeof providerId === 'string') {
-      return (
-        <Trans
-          i18nKey={i18nKey}
-          values={{ provider: t(getProviderLabelKey(providerId)) }}
-          components={{
-            provider: navigateToRoute ? (
-              <button
-                type="button"
-                className="cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-none"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  void navigateToRoute({ path: '/settings/provider', query: { id: providerId } })
-                }}
-              />
-            ) : (
-              <span />
-            )
-          }}
-        />
-      )
-    }
-    // An app-owned detail key carries the localized "why" (e.g. which OCR path failed);
-    // its values may embed a verbatim provider diagnostic.
-    if (hasDetailKey) {
-      return (
-        <span>
-          {t(i18nKey)} {t(detailFullKey, detailValues)}
-        </span>
-      )
-    }
-    return t(i18nKey)
-  }
-
-  if (i18n.exists(errorKey)) {
-    return t(errorKey)
-  }
-
-  // The headline supplies either the missing model or configuration guidance; the raw local
-  // resolution message adds no useful recovery detail.
-  if (localModelFailure) return null
-
-  // Skip generic HTTP advice that conflicts with the diagnosis (429 quota, 400 content filter).
-  if (
-    typeof errorStatus === 'number' &&
-    HTTP_ERROR_CODES.includes(errorStatus) &&
-    !(errorStatus === 429 && category === 'quota') &&
-    !(errorStatus === 400 && category === 'content')
-  ) {
-    return (
-      <span>
-        {t(getHttpMessageLabelKey(errorStatus.toString()))} {providerErrorText(error)}
-      </span>
-    )
-  }
-
-  return providerErrorText(error)
+  const providerName = useProviderDisplayName(providerId)
+  return (
+    <Trans
+      i18nKey={i18nKey}
+      values={{ provider: providerName }}
+      components={{
+        provider: navigateToRoute ? (
+          <button
+            type="button"
+            className="cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-none"
+            onClick={(event) => {
+              event.stopPropagation()
+              void navigateToRoute({ path: '/settings/provider', query: { id: providerId } })
+            }}
+          />
+        ) : (
+          <span />
+        )
+      }}
+    />
+  )
 }
 
 const MessageErrorInfo: React.FC<{
@@ -158,19 +124,24 @@ const MessageErrorInfo: React.FC<{
     openErrorDetail,
     navigateErrorTarget,
     notifyError,
+    regenerateMessage,
     renderLocalAgentUpgrade
   } = useMessageListActions()
   const { setTimeoutTimer } = useTimer()
   const { t, i18n } = useTranslation()
   const [dataCollectionEnabled] = usePreference('app.privacy.data_collection.enabled')
-  const [aiSummary, setAiSummary] = useState('')
-  const [diagnosisError, setDiagnosisError] = useState('')
-  const [isDiagnosing, setIsDiagnosing] = useState(false)
+  const [diagnosis, setDiagnosis] = useState<
+    { readonly fault: string; readonly status: 'loading' | 'done' | 'failed'; readonly text: string } | undefined
+  >(undefined)
 
+  const errorBag = error as Record<string, unknown> | undefined
   const errorMessage = error?.message ?? undefined
-  const errorProviderId = (error as Record<string, unknown> | undefined)?.providerId as string | undefined
-  const errorI18nKey = (error as Record<string, unknown> | undefined)?.i18nKey
+  const errorProviderId = typeof errorBag?.providerId === 'string' ? errorBag.providerId : undefined
+  const errorI18nKey = errorBag?.i18nKey
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
+  const claudeCodeExitMessage = getClaudeCodeExitMessage(error, t)
+  const unattributedClaudeCodeExit = isUnattributedClaudeCodeExit(error)
+  const claudeCodeLogin = isClaudeCodeNotLoggedIn(error)
   const isOutputTruncation =
     errorI18nKey === 'output_token_limit_reached' ||
     (!errorI18nKey && errorMessage === 'Durable response ended: length')
@@ -180,8 +151,10 @@ const MessageErrorInfo: React.FC<{
       ? `error.${errorI18nKey}`
       : ''
   const hasAppOwnedI18nKey = appOwnedErrorKey !== '' && i18n.exists(appOwnedErrorKey)
+  // A key that names an explicit provider or interpolates <provider> stays in the info (link form).
   const useAppOwnedHeading =
     hasAppOwnedI18nKey && (isOutputTruncation || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
+  const messageErrorKey = errorMessage ? `error.${errorMessage}` : ''
 
   const authentication = getProviderAuthenticationFailure(error)
   const executionFailure = error?.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
@@ -194,34 +167,103 @@ const MessageErrorInfo: React.FC<{
       ? failureProviderId
       : undefined)
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
-  // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
-  // rejection; surface both numbers in the heading instead of the generic text.
+  // A numbered 402 names the affordable budget, unlike a bare exhausted-quota rejection.
   const creditReservation = useMemo(() => {
     if (classification.category !== 'quota') return undefined
-    const bag = error as Record<string, unknown> | undefined
-    const responseBodyText = typeof bag?.responseBody === 'string' ? bag.responseBody : ''
+    const responseBodyText = typeof errorBag?.responseBody === 'string' ? errorBag.responseBody : ''
     let dataText = ''
-    if (bag?.data !== undefined && bag.data !== null) {
+    if (errorBag?.data !== undefined && errorBag.data !== null) {
       try {
-        dataText = typeof bag.data === 'string' ? bag.data : JSON.stringify(bag.data)
+        dataText = typeof errorBag.data === 'string' ? errorBag.data : JSON.stringify(errorBag.data)
       } catch {
         // Ignore non-serializable provider data.
       }
     }
     return parseInsufficientCreditMaxTokens([errorMessage ?? '', responseBodyText, dataText].filter(Boolean).join('\n'))
-  }, [classification.category, error, errorMessage])
+  }, [classification.category, errorBag, errorMessage])
+  const providerName = useProviderDisplayName(providerId)
+  const category = classification.category
   const localModelFailure = useMemo(() => getLocalModelResolutionFailure(error), [error])
-  const cloudPresentation = getCherryCloudErrorPresentation(error, providerId, classification.category)
+  const cloudPresentation = getCherryCloudErrorPresentation(error, providerId, category)
   const cherryCloudQuotaRejection = cloudPresentation.quota
-  const cherryCloudQuotaText = cherryCloudQuotaRejection ? cloudPresentation.text : ''
-  // An app-owned i18nKey is the throwing code's own display text — prefer it over a
-  // pattern-matched category heading even on a message that carries a model providerId
-  // (e.g. local durable storage failures during a Work turn). Keys that carry an explicit
-  // error.providerId or interpolate <provider> still go through the classification / <Trans>
-  // branch so plain `t()` never renders raw tags and the provider link remains available.
-  const localizedErrorMessage = useMemo(() => {
-    if (cherryCloudQuotaRejection) return t('models.detail.quota_insufficient_for_request')
-    if (useAppOwnedHeading) return t(appOwnedErrorKey)
+
+  // An app-owned i18nKey is the throwing code's own conclusion — prefer it over a pattern-matched
+  // category, which can name the wrong subsystem. `<provider>` keys stay as the info (link form).
+  const title = cherryCloudQuotaRejection
+    ? t('models.detail.quota_insufficient_for_request')
+    : claudeCodeLogin
+      ? t('error.notice.claude_code_login.title')
+      : useAppOwnedHeading
+        ? t(appOwnedErrorKey)
+        : localModelFailure
+          ? t(NOTICE_KEYS.model.title)
+          : unattributedClaudeCodeExit && claudeCodeExitMessage
+            ? claudeCodeExitMessage
+            : creditReservation
+              ? t('error.diagnosis.quota_insufficient_credit_max_tokens', {
+                  requested: String(creditReservation.requested),
+                  affordable: String(creditReservation.affordable)
+                })
+              : t(NOTICE_KEYS[category].title)
+
+  const diagnosisFault = [
+    message.id,
+    partId,
+    message.persistedAt ?? '',
+    error?.name ?? '',
+    errorMessage ?? '',
+    i18n.language
+  ].join('\0')
+  const canDiagnose =
+    !!dataCollectionEnabled &&
+    claudeCodeExitCategory === undefined &&
+    !localModelFailure &&
+    !hasAppOwnedI18nKey &&
+    category === 'unknown' &&
+    !!errorMessage &&
+    !!error &&
+    !!diagnoseMessageError
+  // A new occurrence or UI language drops the previous answer; turning data collection off hides it.
+  const currentDiagnosis = canDiagnose && diagnosis?.fault === diagnosisFault ? diagnosis : undefined
+  const isDiagnosing = currentDiagnosis?.status === 'loading'
+
+  const onDiagnose = async () => {
+    if (!canDiagnose || !error || !diagnoseMessageError || isDiagnosing) return
+    const fault = diagnosisFault
+    const settle = (status: 'done' | 'failed', text: string) =>
+      setDiagnosis((previous) => (previous?.fault === fault ? { fault, status, text } : previous))
+    setDiagnosis({ fault, status: 'loading', text: '' })
+    try {
+      const result = await diagnoseMessageError({ message, partId, error, language: i18n.language })
+      settle('done', typeof result === 'string' ? result : (result?.summary ?? ''))
+    } catch (diagnosisFailure) {
+      settle(
+        'failed',
+        diagnosisFailure instanceof Error ? diagnosisFailure.message : t('error.diagnosis.free_model_unavailable')
+      )
+    }
+  }
+
+  const info = ((): ReactNode => {
+    if (cherryCloudQuotaRejection) return cloudPresentation.text
+    // An unattributed exit already names its status and reference in the title.
+    if (unattributedClaudeCodeExit) return undefined
+    if (claudeCodeExitMessage) return claudeCodeExitMessage
+    if (claudeCodeLogin) return t('error.notice.claude_code_login.info')
+    if (hasAppOwnedI18nKey) {
+      // The output cutoff heading already says what happened and how to recover.
+      if (isOutputTruncation) return undefined
+      const linkedProviderId = useAppOwnedHeading ? undefined : (errorProviderId ?? providerId)
+      if (linkedProviderId) {
+        return <ProviderLinkedErrorText i18nKey={appOwnedErrorKey} providerId={linkedProviderId} />
+      }
+      // The detail key carries the localized "why" (e.g. which OCR path failed).
+      const detailKey = typeof errorBag?.detailI18nKey === 'string' ? `error.${errorBag.detailI18nKey}` : ''
+      return detailKey && i18n.exists(detailKey)
+        ? t(detailKey, errorBag?.detailI18nValues as Record<string, string> | undefined)
+        : undefined
+    }
+    if (messageErrorKey && i18n.exists(messageErrorKey)) return t(messageErrorKey)
     if (localModelFailure) {
       const { providerId: failedProviderId, modelId } = localModelFailure
       if (modelId) {
@@ -231,177 +273,89 @@ const MessageErrorInfo: React.FC<{
       }
       if (failedProviderId) {
         const labelKey = getProviderLabelKey(failedProviderId, '')
-        return t('error.diagnosis.provider_unavailable', {
-          provider: labelKey ? t(labelKey) : failedProviderId
-        })
+        return t('error.diagnosis.provider_unavailable', { provider: labelKey ? t(labelKey) : failedProviderId })
       }
       return t('code.select_provider_model')
     }
-    if (isUnattributedClaudeCodeExit(error)) return getClaudeCodeExitMessage(error, t)
-    if (creditReservation) {
-      return t('error.diagnosis.quota_insufficient_credit_max_tokens', {
-        requested: String(creditReservation.requested),
-        affordable: String(creditReservation.affordable)
-      })
+    // A specific diagnosis (e.g. a local agent that needs sign-in) is more precise than the category info.
+    if (classification.i18nKey !== `error.diagnosis.${category}` && i18n.exists(classification.i18nKey)) {
+      return t(classification.i18nKey, { provider: providerName })
     }
-    return t(classification.i18nKey, providerId ? { provider: t(getProviderLabelKey(providerId)) } : undefined)
-  }, [
-    cherryCloudQuotaRejection,
-    useAppOwnedHeading,
-    appOwnedErrorKey,
-    classification.i18nKey,
-    creditReservation,
-    error,
-    localModelFailure,
-    providerId,
-    t
-  ])
-
-  const canDiagnose =
-    dataCollectionEnabled &&
-    claudeCodeExitCategory === undefined &&
-    !hasAppOwnedI18nKey &&
-    classification.category === 'unknown' &&
-    !!errorMessage &&
-    !!diagnoseMessageError
-
-  const onDiagnose = async (event: React.MouseEvent) => {
-    event.stopPropagation()
-    if (!canDiagnose || !error || !diagnoseMessageError || isDiagnosing) return
-
-    setIsDiagnosing(true)
-    setAiSummary('')
-    setDiagnosisError('')
-    try {
-      const result = await diagnoseMessageError({ message, partId, error, language: i18n.language })
-      setAiSummary(typeof result === 'string' ? result : (result?.summary ?? ''))
-    } catch (diagnosisFailure) {
-      setDiagnosisError(
-        diagnosisFailure instanceof Error ? diagnosisFailure.message : t('error.diagnosis.free_model_unavailable')
-      )
-    } finally {
-      setIsDiagnosing(false)
+    const infoKey = NOTICE_KEYS[category].info
+    if (infoKey) {
+      return t(infoKey, { provider: providerName })
     }
-  }
+    if (currentDiagnosis?.status === 'done' && currentDiagnosis.text) return currentDiagnosis.text
+    if (currentDiagnosis?.status === 'failed') return <span role="status">{currentDiagnosis.text}</span>
+    const original = providerErrorText(error)
+    return original && !isLikelyInLanguage(original, i18n.language)
+      ? t('error.notice.unknown.original', { message: original })
+      : original
+  })()
 
-  const onRemoveErrorPart = useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation()
-      setTimeoutTimer(
-        'onRemoveErrorPart',
-        async () => {
-          try {
-            await removeMessageErrorPart?.({ messageId: message.id, partId })
-          } catch (error) {
-            logger.error('Failed to dismiss message error part:', error as Error, { messageId: message.id, partId })
-            notifyError?.(formatErrorMessageWithPrefix(error, t('message.error.dismiss_failed')))
-          }
-        },
-        350
-      )
-    },
-    [message.id, notifyError, partId, removeMessageErrorPart, setTimeoutTimer, t]
-  )
+  const onRemoveErrorPart = useCallback(() => {
+    setTimeoutTimer(
+      'onRemoveErrorPart',
+      async () => {
+        try {
+          await removeMessageErrorPart?.({ messageId: message.id, partId })
+        } catch (error) {
+          logger.error('Failed to dismiss message error part:', error as Error, { messageId: message.id, partId })
+          notifyError?.(formatErrorMessageWithPrefix(error, t('message.error.dismiss_failed')))
+        }
+      },
+      350
+    )
+  }, [message.id, notifyError, partId, removeMessageErrorPart, setTimeoutTimer, t])
 
   const showErrorDetail = () => {
     void openErrorDetail?.({
       message,
       error,
       partId,
-      localizedErrorMessage
+      localizedErrorMessage: title
     })
   }
 
-  const onNavigate = (e: React.MouseEvent) => {
-    e.stopPropagation()
-    if (classification.navTarget) {
-      void navigateErrorTarget?.(classification.navTarget)
+  const retry = async () => {
+    try {
+      await regenerateMessage?.(message.id)
+    } catch (error) {
+      logger.error('Failed to retry message from its error card:', error as Error, { messageId: message.id })
+      notifyError?.(formatErrorMessageWithPrefix(error, t('common.error')))
     }
   }
 
-  const canOpenDetail = !!openErrorDetail
-  const canRemoveErrorPart = !!removeMessageErrorPart
-  const canNavigate =
-    !useAppOwnedHeading && !!classification.navTarget && !!navigateErrorTarget && !cherryCloudQuotaRejection
+  const navTarget = cherryCloudQuotaRejection || useAppOwnedHeading ? null : classification.navTarget
+  const canRetry = !!regenerateMessage && RETRY_CATEGORIES.has(category) && message.status !== 'pending'
+  let action: ErrorNoticeAction | undefined
+  if (navTarget && navigateErrorTarget) {
+    action = {
+      label: claudeCodeLogin ? t('error.notice.claude_code_login.action') : t('error.diagnosis.go_to_settings'),
+      onClick: () => void navigateErrorTarget(navTarget)
+    }
+  } else if (canRetry) {
+    action = { label: t('common.retry'), onClick: () => void retry() }
+  } else if (canDiagnose) {
+    action = {
+      label: t(isDiagnosing ? 'error.diagnosis.ai_loading' : 'error.diagnosis.ai_button'),
+      disabled: isDiagnosing,
+      onClick: () => void onDiagnose()
+    }
+  }
 
   return (
-    <div
-      className={cn(
-        'group relative my-2 rounded-lg border border-border border-l-[3px] border-l-error-border bg-transparent px-3.5 py-3 text-[13px] transition-all duration-200',
-        canOpenDetail && 'cursor-pointer'
-      )}
-      onClick={canOpenDetail ? showErrorDetail : undefined}>
-      {/* Close button */}
-      {canRemoveErrorPart && (
-        <button
-          type="button"
-          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error"
-          onClick={onRemoveErrorPart}
-          aria-label="close"
-          title={t('common.close')}>
-          <X size={14} />
-        </button>
-      )}
-
-      {/* Header: icon + title */}
-      <div className="mb-1.5 flex items-center gap-2">
-        <div className="flex shrink-0 items-center justify-center text-error">
-          <AlertTriangle size={15} className="lucide-custom" />
-        </div>
-        <div className="pr-5 font-medium text-[13px] leading-[1.4]">
-          {(canDiagnose && aiSummary) || localizedErrorMessage}
-        </div>
-      </div>
-
-      {/* Description */}
-      {!(isOutputTruncation && hasAppOwnedI18nKey) && (
-        <div
-          className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
-          style={{ color: ERROR_DESCRIPTION_COLOR }}>
-          {cherryCloudQuotaText || (
-            <ErrorMessage
-              error={error}
-              category={classification.category}
-              headingUsesAppOwnedKey={useAppOwnedHeading}
-            />
-          )}
-        </div>
-      )}
-
-      {canDiagnose && diagnosisError && (
-        <p role="status" className="mt-2 ml-5.75 text-xs text-muted-foreground">
-          {diagnosisError}
-        </p>
-      )}
-
-      {/* Footer */}
-      <div className="mt-2.5 ml-5.75 flex flex-wrap items-center gap-2">
-        {classification.i18nKey === 'error.diagnosis.codex_model_unsupported' && renderLocalAgentUpgrade?.()}
-        {canDiagnose && (
-          <Button size="sm" type="button" variant="outline" disabled={isDiagnosing} onClick={onDiagnose}>
-            {t(isDiagnosing ? 'error.diagnosis.ai_loading' : 'error.diagnosis.ai_button')}
-          </Button>
-        )}
-        {canNavigate && (
-          <Button
-            size="sm"
-            type="button"
-            variant="outline"
-            className="rounded-[5px] text-muted-foreground hover:border-border-strong hover:bg-accent hover:text-foreground"
-            onClick={onNavigate}>
-            {t('error.diagnosis.go_to_settings')}
-          </Button>
-        )}
-        {canOpenDetail && (
-          <div
-            className="ml-auto inline-flex items-center gap-0.5 text-xs transition-colors duration-150 group-hover:text-foreground"
-            style={{ color: ERROR_DETAIL_COLOR }}>
-            {t('common.detail')}
-            <ChevronRight size={14} />
-          </div>
-        )}
-      </div>
-    </div>
+    <ErrorNotice
+      className="my-2"
+      role="group"
+      title={title}
+      info={info}
+      wrapInfo={currentDiagnosis?.status === 'failed'}
+      action={action}
+      extra={classification.i18nKey === CODEX_MODEL_UNSUPPORTED_KEY ? renderLocalAgentUpgrade?.() : undefined}
+      onOpenDetail={openErrorDetail ? showErrorDetail : undefined}
+      onDismiss={removeMessageErrorPart ? onRemoveErrorPart : undefined}
+    />
   )
 }
 
