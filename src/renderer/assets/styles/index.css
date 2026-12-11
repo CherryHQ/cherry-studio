@@ -187,15 +187,6 @@
     text-align: right;
   }
 
-  :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode)
-    .message-user
-    .message-content-container {
-    border-radius: 10px;
-    padding: 10px 16px 10px 16px;
-    background-color: var(--chat-user);
-    align-self: self-end;
-  }
-
   :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode) .message-user .MessageFooter {
     margin-top: 2px;
     align-self: self-end;

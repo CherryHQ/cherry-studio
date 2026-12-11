@@ -49,6 +49,9 @@ interface MessagePartLayoutOptions {
   keepIntermediateAssistantText?: boolean
 }
 
+export type MessagePartRole = 'hidden' | 'report' | 'process' | 'inline' | 'content'
+export type PartHistoryKind = 'barrier' | 'process' | 'images' | 'video' | 'content'
+
 const ASSOCIATED_RESULT_PART_TYPES = new Set(['data-error', 'data-imported-status', 'file', 'data-video'])
 
 function isIgnorableEmptyContentPart(part: CherryMessagePart): boolean {
@@ -70,14 +73,14 @@ function hasVisibleComposerToken(part: CherryMessagePart): boolean {
   })
 }
 
-function isEmptyContentPart(part: CherryMessagePart): boolean {
+export function isEmptyContentPart(part: CherryMessagePart): boolean {
   // Narrow on `part.type` itself; an aliased copy would not discriminate the
   // union, which is what previously forced a `part as { text?: string }` cast.
   if (part.type !== 'text' && part.type !== 'reasoning') return false
   return !part.text?.trim() && !hasVisibleComposerToken(part)
 }
 
-function isEllipsisOnlyTextPart(part: CherryMessagePart): boolean {
+export function isEllipsisOnlyTextPart(part: CherryMessagePart): part is Extract<CherryMessagePart, { type: 'text' }> {
   if (part.type !== 'text') return false
   return /^(?:\.{3}|…)$/.test(part.text?.trim() ?? '')
 }
@@ -170,6 +173,26 @@ export function isInlineLayoutPart(part: CherryMessagePart): boolean {
   )
 }
 
+/** Single source of truth for classifying how a message part participates in timeline layout. */
+export function classifyMessagePart(
+  part: CherryMessagePart,
+  options?: { keepIntermediateAssistantText?: boolean }
+): MessagePartRole {
+  if (isHiddenPart(part)) return 'hidden'
+  if (isReportToolPart(part)) return 'report'
+  if (isVisibleProcessPart(part)) return 'process'
+  if (isInlineLayoutPart(part) || (options?.keepIntermediateAssistantText && part.type === 'text')) return 'inline'
+  return 'content'
+}
+
+export function getPartHistoryKind(part: CherryMessagePart, isReport = isReportToolPart(part)): PartHistoryKind {
+  if (isReport) return 'barrier'
+  if (part.type === 'reasoning' || isProcessToolPart(part)) return 'process'
+  if (part.type === 'file' && typeof part.mediaType === 'string' && part.mediaType.startsWith('image/')) return 'images'
+  if (part.type === 'data-video') return 'video'
+  return 'content'
+}
+
 function findInlineResultIntroductions(entries: readonly PartEntry[]): Set<PartEntry> {
   const introductions = new Set<PartEntry>()
   let precedesInlineResult = false
@@ -205,13 +228,14 @@ function projectOrderedMessageParts(
     const { part } = entry
     const associated = inlineValue && isAssociatedResultPart(part)
     inlineValue = associated || (part.type !== 'text' && isSubstantiveAnswerPart(part))
+    const role = classifyMessagePart(part, { keepIntermediateAssistantText })
     if (
       (position > lastProcessIndex && !(part.type === 'data-error' && process.length)) ||
       (visibleAnswer && position >= visibleAnswer.start && position <= visibleAnswer.end) ||
       associated ||
-      isInlineLayoutPart(part) ||
-      inlineResultIntroductions.has(entry) ||
-      (keepIntermediateAssistantText && part.type === 'text')
+      role === 'inline' ||
+      role === 'report' ||
+      inlineResultIntroductions.has(entry)
     ) {
       flush()
       items.push({ kind: 'part', key: entry.partId ?? entry.index, entry })
