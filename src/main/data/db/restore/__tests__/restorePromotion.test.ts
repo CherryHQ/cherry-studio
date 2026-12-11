@@ -438,13 +438,13 @@ describe('runRestorePromotion', () => {
     expect(existsSync(stagingDir())).toBe(false)
   })
 
-  it('promotes a backup that applied the original 0042 and preserves its recorded hash', async () => {
+  it.each([
+    '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6',
+    'e08d0b24a0baed5af792929261ba48a96c356b444da5f6c794e69ec2434bb905'
+  ])('promotes a backup with earlier 0042 hash %s and preserves its recorded hash', async (hash) => {
     makeDb(livePath(), 'old')
     makeDb(workPath(), 'new')
-    const original = {
-      folderMillis: 1795662594367,
-      hash: '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6'
-    }
+    const original = { folderMillis: 1795662594367, hash }
     const sqlite = new Database(workPath())
     try {
       const update = sqlite.prepare('UPDATE __drizzle_migrations SET hash = ? WHERE created_at = ? AND hash != ?')

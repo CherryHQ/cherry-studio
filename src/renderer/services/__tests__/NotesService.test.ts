@@ -34,6 +34,53 @@ let resolveNotesPath: (parentPath: string) => Promise<ResolvedNotesPath>
 describe('renameNode', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it.each([
+    ['file', 'Existing.md', 'Existing.MD', 'Existing.md'],
+    ['file', 'New.md', 'Renamed.md', 'Renamed.md'],
+    ['folder', 'New', 'Folder.md', 'Folder.md']
+  ] as const)('handles a .md title when renaming a %s (%s)', async (type, sourceName, title, targetName) => {
+    const { renameNode } = await import('../NotesService')
+    const externalPath = `/notes/${sourceName}`
+    const targetPath = `/notes/${targetName}`
+    const collides = externalPath === targetPath
+    const files = new Map([[externalPath, 'Content']])
+    const rename = async (source: string, name: string) => {
+      const content = files.get(source)
+      if (content === undefined || files.has(name)) throw new Error('Invalid move')
+      files.delete(source)
+      files.set(name, content)
+    }
+    vi.stubGlobal('api', {
+      file: {
+        checkFileName: async (dir: string, name: string, isFile: boolean) => {
+          const exists = files.has(`${dir}/${name}${isFile ? '.md' : ''}`)
+          return { safeName: exists ? `${name}1` : name, exists }
+        },
+        rename: async (source: string, name: string) => rename(source, `/notes/${name}.md`),
+        renameDir: async (source: string, name: string) => rename(source, `/notes/${name}`)
+      }
+    })
+    const result = renameNode(
+      {
+        type,
+        externalPath,
+        id: externalPath,
+        name: sourceName,
+        treePath: `/${sourceName}`,
+        createdAt: '',
+        updatedAt: ''
+      },
+      title
+    )
+
+    if (collides) {
+      await expect(result).rejects.toThrow('Target name already exists')
+    } else {
+      await expect(result).resolves.toEqual({ path: targetPath, name: type === 'file' ? 'Renamed' : targetName })
+    }
+    expect([...files]).toEqual([[targetPath, 'Content']])
+  })
+
   it.each(['file', 'folder'] as const)(
     'keeps a %s at its current path when the new name would hide it',
     async (type) => {
@@ -225,30 +272,33 @@ describe('addNoteInDirectory', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
-  it('writes to the specified subdirectory and keeps the existing note with the same name', async () => {
-    mocks.request.mockImplementation(async (channel: string) => {
-      if (channel === 'app.get_info') return { notesPath: '/default-notes' }
-      if (channel === 'file.validate_notes_directory') return false
-      throw new Error(`Unexpected IPC route: ${channel}`)
-    })
-    const directory = '/default-notes/Projects'
-    const existingPath = '/default-notes/Projects/Untitled Note.md'
-    const newPath = '/default-notes/Projects/Untitled Note1.md'
-    const saved = new Map([[existingPath, 'Original']])
-    checkFileName.mockImplementation(async (dir: string, name: string) => ({
-      safeName: saved.has(`${dir}/${name}.md`) ? `${name}1` : name
-    }))
-    write.mockImplementation(async (path: string, content: string) => saved.set(path, content))
+  it.each(['Untitled Note', 'Untitled Note.md', 'Untitled Note.MD'])(
+    'creates a unique Markdown file for the title %s',
+    async (title) => {
+      mocks.request.mockImplementation(async (channel: string) => {
+        if (channel === 'app.get_info') return { notesPath: '/default-notes' }
+        if (channel === 'file.validate_notes_directory') return false
+        throw new Error(`Unexpected IPC route: ${channel}`)
+      })
+      const directory = '/default-notes/Projects'
+      const existingPath = '/default-notes/Projects/Untitled Note.md'
+      const newPath = '/default-notes/Projects/Untitled Note1.md'
+      const saved = new Map([[existingPath, 'Original']])
+      checkFileName.mockImplementation(async (dir: string, name: string) => ({
+        safeName: saved.has(`${dir}/${name}.md`) ? `${name}1` : name
+      }))
+      write.mockImplementation(async (path: string, content: string) => saved.set(path, content))
 
-    await expect(addNoteInDirectory('Untitled Note', 'Second', directory)).resolves.toEqual({
-      path: newPath,
-      name: 'Untitled Note1'
-    })
-    expect(mocks.request).not.toHaveBeenCalled()
-    expect(checkFileName).toHaveBeenCalledExactlyOnceWith(directory, 'Untitled Note', true)
-    expect(write).toHaveBeenCalledExactlyOnceWith(newPath, 'Second')
-    expect(saved.get(existingPath)).toBe('Original')
-  })
+      await expect(addNoteInDirectory(title, 'Second', directory)).resolves.toEqual({
+        path: newPath,
+        name: 'Untitled Note1'
+      })
+      expect(mocks.request).not.toHaveBeenCalled()
+      expect(checkFileName).toHaveBeenCalledExactlyOnceWith(directory, 'Untitled Note', true)
+      expect(write).toHaveBeenCalledExactlyOnceWith(newPath, 'Second')
+      expect(saved.get(existingPath)).toBe('Original')
+    }
+  )
 
   it('propagates the write error from the specified subdirectory', async () => {
     const error = new Error('Permission denied')

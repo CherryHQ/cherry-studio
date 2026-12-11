@@ -8,7 +8,7 @@ import {
   CircleUserRound,
   Cloud,
   Copy,
-  ExternalLink,
+  ArrowUpRight,
   Globe,
   KeyRound,
   Loader2,
@@ -680,9 +680,9 @@ export function LocalAgentLogin({
         <div className="flex shrink-0 items-center gap-1.5">
           {hasLoginAction && (
             <Button
-              variant="default"
+              variant="outline"
               size="sm"
-              className="h-8 shrink-0 gap-1.5 rounded-lg border border-transparent text-xs shadow-none"
+              className="h-8 shrink-0 gap-1.5 rounded-lg border-border-subtle text-xs shadow-none"
               disabled={disabled || busy}
               onClick={triggerLogin}>
               <LogIn className="size-3.5" />
@@ -722,7 +722,7 @@ export function LocalAgentLogin({
                   <p className="select-all break-all text-xs text-muted-foreground">{authConsent.url}</p>
                   <div className="flex flex-wrap gap-2">
                     <Button variant="outline" size="sm" onClick={() => respondToBrowserConsent('accept')}>
-                      <ExternalLink className="size-4" />
+                      <ArrowUpRight className="size-4" />
                       {t('local_agents.auth_open_browser')}
                     </Button>
                     <Button variant="ghost" size="sm" onClick={() => respondToBrowserConsent('decline')}>
@@ -758,7 +758,7 @@ export function LocalAgentLogin({
               {authPrompt?.url && (
                 <Button asChild variant="outline" className="w-full justify-center gap-2">
                   <a href={authPrompt.url} target="_blank" rel="noreferrer">
-                    <ExternalLink className="size-4" />
+                    <ArrowUpRight className="size-4" />
                     {t('local_agents.auth_open_browser')}
                   </a>
                 </Button>
@@ -979,7 +979,7 @@ export function LocalAgentLogin({
               <Button asChild variant="ghost" size="sm">
                 <a href={helpUrl} target="_blank" rel="noreferrer">
                   {t('local_agents.login_help')}
-                  <ExternalLink className="size-3.5" />
+                  <ArrowUpRight className="size-3.5" />
                 </a>
               </Button>
             )}

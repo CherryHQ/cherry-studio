@@ -1,11 +1,10 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import {
+  ArrowUpRight,
   CheckCircle2,
   CircleAlert,
   Download,
-  ExternalLink,
   GripVertical,
-  Info,
   Loader2,
   MessageSquare,
   MoreVertical,
@@ -59,7 +58,7 @@ import { codeCliForLocalAgent } from '@renderer/utils/agent/codeCliForLocalAgent
 import { classifyLocalAgentError } from '@renderer/utils/agent/localAgentError'
 import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversationEntry'
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
-import { formatErrorMessage } from '@renderer/utils/error'
+import { formatErrorMessage, getErrorMessage } from '@renderer/utils/error'
 import { getSidebarApp, tabBelongsToApp } from '@renderer/utils/sidebar'
 import {
   getLocalAgentProtocol,
@@ -263,7 +262,7 @@ export function LocalAgentDirectory({
       logger.warn('Failed to refresh local agent installations', error as Error)
       if (request === detectionRequest.current) {
         setInventory(({ detections }) => ({ detections, confirmed: new Set<string>() }))
-        if (manual) toast.error(String(error))
+        if (manual) toast.error(getErrorMessage(error))
       }
     } finally {
       if (request === detectionRequest.current) setDetecting(false)
@@ -741,7 +740,7 @@ export function LocalAgentDetails({
     installRetry?: { targetVersion?: string; systemOnly?: boolean }
   }>({ ok: false })
   const clearResult = () => setResult(({ ok }) => ({ ok }))
-  const showError = (error: unknown) => setResult({ ok: false, message: String(error) })
+  const showError = (message: string) => setResult({ ok: false, message })
   const [connection, setConnection] = useState<{ status: LocalAgentCheckResult['status']; peerVersion?: string }>()
   const [programHovered, setProgramHovered] = useState(false)
   const feedbackTimer = useRef({ connection, remaining: 4000 })
@@ -795,7 +794,7 @@ export function LocalAgentDetails({
       if (!response.success) toast.error(response.message ?? t('common.error'))
       return response.success
     } catch (error) {
-      toast.error(String(error))
+      toast.error(getErrorMessage(error))
       return false
     } finally {
       setBusyAction(undefined)
@@ -875,7 +874,7 @@ export function LocalAgentDetails({
         tabs.updateTab(currentTabId, { url, title: agent.name })
       }
     } catch (error) {
-      toast.error(String(error))
+      toast.error(getErrorMessage(error))
     } finally {
       setOpeningChat(false)
     }
@@ -899,7 +898,7 @@ export function LocalAgentDetails({
     try {
       await refreshModels()
     } catch (error) {
-      setResult({ ok: false, message: String(error), modelRefreshFailed: true })
+      setResult({ ok: false, message: getErrorMessage(error), modelRefreshFailed: true })
     }
   }
   const selectModel = async (nativeModel?: string) => {
@@ -912,7 +911,7 @@ export function LocalAgentDetails({
       if (updated) await onSaved(updated.id, false)
       return !!updated
     } catch (error) {
-      showError(error)
+      showError(getErrorMessage(error))
       return false
     } finally {
       setBusyAction(undefined)
@@ -934,7 +933,7 @@ export function LocalAgentDetails({
               .join('\n')
       })
     } catch (error) {
-      showError(error)
+      showError(getErrorMessage(error))
     }
   }
   const uninstall = async () => {
@@ -989,7 +988,7 @@ export function LocalAgentDetails({
               .join('\n')
       })
     } catch (error) {
-      setResult({ ok: false, message: String(error), installRetry: result.installRetry })
+      setResult({ ok: false, message: getErrorMessage(error), installRetry: result.installRetry })
     } finally {
       setBusyAction(undefined)
     }
@@ -1008,7 +1007,7 @@ export function LocalAgentDetails({
       setResult({ ok: response.ok, message: response.ok ? undefined : checkError(response) })
     } catch (error) {
       setConnection({ status: 'failed' })
-      showError(error)
+      showError(getErrorMessage(error))
     } finally {
       setBusyAction(undefined)
     }
@@ -1208,7 +1207,7 @@ export function LocalAgentDetails({
                   />
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex max-w-full flex-wrap items-center gap-1.5">
                 {cliConfigEntry}
                 <Tooltip content={t('common.advanced_settings')} asChild>
                   <Button
@@ -1221,6 +1220,16 @@ export function LocalAgentDetails({
                     <Settings2 className="lucide-custom size-3.5 text-muted-foreground" />
                   </Button>
                 </Tooltip>
+                <Button
+                  asChild
+                  variant="link"
+                  size="sm"
+                  className="px-1 text-muted-foreground hover:text-foreground focus-visible:text-foreground">
+                  <a href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL} target="_blank" rel="noreferrer">
+                    {t('settings.about.feedback.button')}
+                    <ArrowUpRight className="size-3" aria-hidden />
+                  </a>
+                </Button>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -1469,22 +1478,6 @@ export function LocalAgentDetails({
                   </Button>
                 ) : null}
               </div>
-            </div>
-            <div
-              role="note"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-              <div className="flex min-w-0 items-center gap-2">
-                <Info className="lucide-custom size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="min-w-0">{t('local_agents.beta_banner')}</span>
-              </div>
-              <a
-                href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline">
-                {t('local_agents.beta_banner_link')}
-                <ExternalLink className="lucide-custom size-3" aria-hidden />
-              </a>
             </div>
             {!editing && feedback}
             {modelList ? (

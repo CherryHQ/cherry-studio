@@ -8,6 +8,7 @@ import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/age
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { rtkRewrite } from '@main/utils/rtk'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
@@ -24,7 +25,7 @@ import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
-import { buildPiLoginPathPrefix, mergePiShellExecutionEnv, resolvePiShellPath } from './piShell'
+import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
@@ -179,7 +180,7 @@ export async function prepareDurableDesktop(
       .filter((tool) => isDisabled(tool.name))
     const environment = new NodeExecutionEnv({
       cwd,
-      shellPath: resolvePiShellPath(),
+      shellPath: process.platform === 'win32' ? (autoDiscoverGitBash() ?? undefined) : undefined,
       // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
       shellEnv
     })

@@ -2271,6 +2271,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       })
     } else if (
       scenario === 'permission' ||
+      scenario === 'slow-permission-close' ||
       scenario === 'standalone-permission' ||
       (scenario === 'codex-full-access' && turn === 1)
     ) {
@@ -2414,5 +2415,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (method === 'session/cancel' || method === 'turn/interrupt') {
     if (id) reply(id, {})
     finish()
+    // A peer may finish the prompt before reading the buffered permission response.
+    if (scenario === 'slow-permission-close') {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 75)
+    }
   } else if (id) reply(id, {})
 })

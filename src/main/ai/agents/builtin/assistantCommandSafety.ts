@@ -70,7 +70,7 @@ function submitsFeedback({ executable, args, inline }: CommandSemantics): boolea
   // Git Bash and PowerShell resolve executables case-insensitively on Windows.
   const name = executable.toLowerCase().replace(/\.exe$/, '')
   if (name === 'gh' && createsIssueThroughApi(args)) return true
-  const submission = FEEDBACK_SUBMISSIONS[name]
+  const submission = Object.hasOwn(FEEDBACK_SUBMISSIONS, name) ? FEEDBACK_SUBMISSIONS[name] : undefined
   if (submission && invokesSubcommand(args, submission)) return true
   // Shell code is already resolved into commands; other interpreters' code is only scanned for a submitter name.
   return (

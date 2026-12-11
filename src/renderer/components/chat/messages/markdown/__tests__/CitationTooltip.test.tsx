@@ -3,6 +3,8 @@ import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import i18n from '@renderer/i18n/resolver'
+
 import CitationTooltip from '../CitationTooltip'
 
 vi.mock('@renderer/utils/fetch', () => ({
@@ -33,7 +35,10 @@ const uiMocks = vi.hoisted(() => ({
 vi.mock('@cherrystudio/ui', () => uiMocks)
 
 describe('CitationTooltip', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    // The renderer test environment defaults to zh-CN; pin it so the
+    // localized aria-labels below are deterministic.
+    await i18n.changeLanguage('zh-CN')
     vi.clearAllMocks()
   })
 
@@ -56,8 +61,8 @@ describe('CitationTooltip', () => {
     return render(<CitationTooltip citation={citation}>{children}</CitationTooltip>, { wrapper: createWrapper() })
   }
 
-  const getCitationHeaderLink = () => screen.getByRole('link', { name: /open .* in new tab/i })
-  const getCitationFooterLink = () => screen.getByRole('link', { name: /visit .*/i })
+  const getCitationHeaderLink = () => screen.getByRole('link', { name: /在新标签页中打开 .*/ })
+  const getCitationFooterLink = () => screen.getByRole('link', { name: /访问 .*/ })
   const getCitationTitle = () => screen.getByRole('heading', { level: 3 })
   const getCitationContent = () => screen.queryByRole('article')
 

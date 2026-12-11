@@ -441,7 +441,7 @@ describe('local agent settings navigation', () => {
     await waitFor(() => expect(retry).toBeEnabled())
     expect(toast.error).not.toHaveBeenCalled()
     await userEvent.click(retry)
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Error: discovery unavailable'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('discovery unavailable'))
   })
 
   it.each([

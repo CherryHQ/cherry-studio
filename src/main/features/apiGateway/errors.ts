@@ -272,9 +272,10 @@ const anthropicTypeForStatus = (status: number): string => {
 
 // vLLM: https://github.com/vllm-project/vllm/blob/b5b9f7982cc82a2925e6f83cbe2e9b39aaf7fb47/vllm/renderers/params.py#L544-L548
 // llama.cpp: https://github.com/ggml-org/llama.cpp/blob/65758d01f5eee145e71e3e903d930574cb5d523e/tools/server/server-context.cpp#L4041-L4043
-const overflowLimit = /(?:maximum context length is|available context size \()\s*([\d,]+) tokens/i
+// CherryAI default model: "The input (N tokens) is longer than the model's context length (M tokens)".
+const overflowLimit = /(?:maximum context length is|available context size \(|context length \()\s*([\d,]+) tokens/i
 const overflowRequest =
-  /(?:resulted in|you requested|request has|contains(?: at least)?|request \()\s*([\d,]+) (?:input )?tokens/i
+  /(?:resulted in|you requested|request has|contains(?: at least)?|request \(|input \()\s*([\d,]+) (?:input )?tokens/i
 
 // Claude Code sizes an overflow (and its reactive compaction) only from Anthropic's `N tokens > M` wording.
 function anthropicOverflowMessage(message: string): string {

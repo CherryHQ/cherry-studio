@@ -499,8 +499,8 @@ importers:
         specifier: 2.0.72
         version: 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
       '@ai-sdk/perplexity':
-        specifier: ^3.0.29
-        version: 3.0.29(zod@4.6.6)
+        specifier: ^3.1.15
+        version: 3.1.15(zod@4.6.6)
       '@ai-sdk/provider':
         specifier: 3.0.19
         version: 3.0.19
@@ -537,6 +537,9 @@ importers:
       '@changesets/read':
         specifier: ^1.0.1
         version: 1.0.1
+      '@cherryinternal/accounts-portal':
+        specifier: 0.3.1
+        version: 0.3.1
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:packages/agent-runtime
@@ -657,6 +660,12 @@ importers:
       '@cherrystudio/openai':
         specifier: 6.15.0
         version: 6.15.0(ws@8.23.1)(zod@4.6.6)
+      '@cherrystudio/plugin-sdk':
+        specifier: workspace:*
+        version: link:packages/plugin-sdk
+      '@cherrystudio/protocol':
+        specifier: workspace:*
+        version: link:packages/protocol
       '@cherrystudio/provider-registry':
         specifier: workspace:*
         version: link:packages/provider-registry
@@ -2743,6 +2752,49 @@ importers:
         specifier: 4.6.6
         version: 4.6.6
 
+  packages/plugin-sdk:
+    dependencies:
+      '@cherrystudio/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@orpc/client':
+        specifier: 1.17.3
+        version: 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/contract':
+        specifier: 1.17.3
+        version: 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/server':
+        specifier: 1.17.3
+        version: 1.17.3(@opentelemetry/api@1.9.1)(crossws@0.4.5(srvx@0.11.16))(ws@8.23.1)
+      '@standard-schema/spec':
+        specifier: 1.1.0
+        version: 1.1.0
+    devDependencies:
+      '@types/node':
+        specifier: 24.10.4
+        version: 24.10.4
+      '@types/react':
+        specifier: ^19.2.7
+        version: 19.2.7
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.10.4)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@26.1.0(supports-color@10.2.2))(msw@2.12.7(@types/node@24.10.4)(typescript@5.9.3))(vite@8.2.2(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
+
+  packages/protocol:
+    devDependencies:
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.10.4)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@26.1.0(supports-color@10.2.2))(msw@2.12.7(@types/node@24.10.4)(typescript@5.9.3))(vite@8.2.2(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
+
   packages/provider-registry:
     dependencies:
       semver:
@@ -3319,8 +3371,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/perplexity@3.0.29':
-    resolution: {integrity: sha512-9UfV7ywpnxNLPI/hdheFPHXDdLG9vLqNoPSdRTPV+nPAX117zMtBmqD5KSvmXTjeF7IXpObUZ9bWzwMR/ewL1g==}
+  '@ai-sdk/perplexity@3.1.15':
+    resolution: {integrity: sha512-IZn6d8uNvEmb5U8tC8fri9VZx/Yk3L5I679r4GTE7FmmU4IiqpZ5TT/B5Rp23K6+4NMKa/c4jymuJ6YqSlSa9g==}
     engines: {node: '>=18'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -3915,6 +3967,17 @@ packages:
     resolution: {integrity: sha512-q/ThtP9gcnEP6xlv7LrY26C2mHqdGBti/MmOVngt/M/oIGYkssmQGxPK9WzBNt2juVcH/vml2WQ+ra8LXYOTaA==}
     engines: {node: ^22.11 || ^24 || >=26}
 
+  '@cherryinternal/accounts-portal@0.3.1':
+    resolution: {integrity: sha512-GrJ5i/hNwIJMHHIGKrZFsSHUZpsHhAoXFIwT1TrGgtCyn9l3dfuu3mehAir67AH8xNIIMsy7TRT8LUQEfxZv1g==}
+    peerDependencies:
+      expo-localization: '*'
+      react-native-localize: '*'
+    peerDependenciesMeta:
+      expo-localization:
+        optional: true
+      react-native-localize:
+        optional: true
+
   '@cherrystudio/analytics-client@1.4.0':
     resolution: {integrity: sha512-67Tg76o6Gl5upLqigZjpY5xMscf6WA1F6bQMD3JcuoeZmcl+qTNCjZC8XC10OdTdE5l1D6TWXuiEqVv1NnB31A==}
     engines: {node: '>=16.0.0'}
@@ -3979,7 +4042,7 @@ packages:
         optional: true
 
   '@cherrystudio/relay-client@0.1.0':
-    resolution: {integrity: sha512-5itRQ9Pza1ADhjwT/T1QGOAPrlrytYhLh6TsC0ZWCV0EaAxSjy0n6vnpsAyW0a/N4+9gL1wg7zCuvnRL2RAVIQ==}
+    resolution: {integrity: sha512-5itRQ9Pza1ADhjwT/T1QGOAPrlrytYhLh6TsC0ZWCV0EaAxSjy0n6vnpsAyW0a/N4+9gL1wg7zCuvnRL2RAVIQ==, tarball: https://registry.npmjs.org/@cherrystudio/relay-client/-/relay-client-0.1.0.tgz}
 
   '@cherrystudio/relay-protocol@0.1.0':
     resolution: {integrity: sha512-u1hdLAdPbqf23HA2lEru69vLIqcv1XbNsUIk9vq66b+9Ww2uMBSxYIsqjQo8MKQGURrjg6Pl1VWCX9P41VMtwA==}
@@ -6099,6 +6162,57 @@ packages:
 
   '@opeoginni/github-copilot-openai-compatible@1.0.0':
     resolution: {integrity: sha512-Ml4GvqA0k3dqfOHZHXxY+g/jt8sj+r5Hi6831BEgUAnHm8ibZvVyPDgaxANeVuDGb3+MSa6sgeVVBuHPcTZfgw==}
+
+  '@orpc/client@1.17.3':
+    resolution: {integrity: sha512-6vGRv0f+fXoSxOg0vDtHcYzpHJKgifHN0ftwKx47FY6xxfWbMJBYj9EUJ2dYWI6FAbLIzvLZ8G/8MDawJ0Usiw==}
+
+  '@orpc/contract@1.17.3':
+    resolution: {integrity: sha512-NVahBy1pnzJLSr+ZMh4kkgUvzr2mtYnxO2pN/nyB4bVhb5t07EoxUfKK3mVZhCRhs2Z4ZcUtUCl7b/nYSHG+mA==}
+
+  '@orpc/interop@1.17.3':
+    resolution: {integrity: sha512-96imTWU5/bCmLJtK4cdJ0k7i9ZHGu4tX/yWAOhNG6m+LKGqUUUQGif6s0X1+xob57ZVfcMhLcgS947yLGWtvHw==}
+
+  '@orpc/server@1.17.3':
+    resolution: {integrity: sha512-mIVI7kJ82Qv49m/Zf4sctaRn+mZaEVJf/IWbsGAszK3Oqek0jg+AKDV1g1uBVx2mFDJ2cmKcP1du1FRAqMmuQg==}
+    peerDependencies:
+      crossws: '>=0.3.4'
+      ws: '>=8.18.1'
+    peerDependenciesMeta:
+      crossws:
+        optional: true
+      ws:
+        optional: true
+
+  '@orpc/shared@1.17.3':
+    resolution: {integrity: sha512-vwWARrgFyaNkSNUfQL14np3GSMlfeaecbPsKhPo8diDfGo04aSuuznJeKGzim3w9FL0lS1cRjTsyO9KwlLJ6Kw==}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.9.0'
+    peerDependenciesMeta:
+      '@opentelemetry/api':
+        optional: true
+
+  '@orpc/standard-server-aws-lambda@1.17.3':
+    resolution: {integrity: sha512-O7REcSrANaLTspH2QSbj3YLZGknS/NlKvugHTBppalg1SSnrllJuUVmtJoWy9P7MMCnOPJh362giLjJ/KulXow==}
+
+  '@orpc/standard-server-fastify@1.17.3':
+    resolution: {integrity: sha512-Un65odkfuHxyp9g8NLi1gbIAj2+QLHqpneZBt9yrQ91fwf6E/IiLxeoIfjBHyoMpQcHkG+LljzquLSmjy3AcwA==}
+    peerDependencies:
+      fastify: '>=5.6.1'
+    peerDependenciesMeta:
+      fastify:
+        optional: true
+
+  '@orpc/standard-server-fetch@1.17.3':
+    resolution: {integrity: sha512-WyA/FQIuHZKh3rAb0Vsy/xc12KTjmo7H63F+dwNyfrMEM6byWEfHm9Yh/w2ynOFP8GRnfUQrIKv5oKMWMJpvTA==}
+
+  '@orpc/standard-server-node@1.17.3':
+    resolution: {integrity: sha512-1/oC1kgM+FQmQVTQmzhQ0wLCE/+QUuk7gEwhuLZdtLHTPOcuNY++39sS+9AWQj+/1jKzn+3EHmUjeQjcdw/YpQ==}
+
+  '@orpc/standard-server-peer@1.17.3':
+    resolution: {integrity: sha512-Co7fI7XaOdZqcAAlbpPfMxiyWr7qRXY0wS/3bKZqi752R3IHpAjzqR0lo1ueOX8BGRgeFSnr8BUexJ9jw6VvZA==}
+
+  '@orpc/standard-server@1.17.3':
+    resolution: {integrity: sha512-Tsi2+q0wliCRsZbwIlUjXkd9emscNisYESgXq7MNDHpni1NJLMMHFL+1HdIV3/EC1v6bMm3fG68GyWKzETi5TQ==}
 
   '@oxc-parser/binding-android-arm-eabi@0.127.0':
     resolution: {integrity: sha512-0LC7ye4hvqbIKxAzThzvswgHLFu2AURKzYLeSVvLdu2TBOYWQDmHnTqPLeA597BcUCxiLqLsS4CJ5uoI5WYWCQ==}
@@ -15243,6 +15357,10 @@ packages:
   race-signal@2.0.2:
     resolution: {integrity: sha512-IuNNNY5NLriMFEGl3BVei2xq9NIcpkuAklhPWamhu5tRJrJz0w9sloUMz73YXpmUluE2EZocmJm9rpQqXmCPiA==}
 
+  radash@12.1.1:
+    resolution: {integrity: sha512-h36JMxKRqrAxVD8201FrCpyeNuUY9Y5zZwujr20fFO77tpUtGa6EZzfKw/3WaiBX95fq7+MpsuMLNdSnORAwSA==}
+    engines: {node: '>=14.18.0'}
+
   random-int@3.1.0:
     resolution: {integrity: sha512-h8CRz8cpvzj0hC/iH/1Gapgcl2TQ6xtnCpyOI5WvWfXf/yrDx2DOU+tD9rX23j36IF11xg1KqB9W11Z18JPMdw==}
     engines: {node: '>=12'}
@@ -17453,7 +17571,7 @@ snapshots:
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
       zod: 4.6.6
 
-  '@ai-sdk/perplexity@3.0.29(zod@4.6.6)':
+  '@ai-sdk/perplexity@3.1.15(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
@@ -18557,6 +18675,8 @@ snapshots:
       '@changesets/format': 0.1.2
       '@changesets/types': 7.0.0
       human-id: 4.2.2
+
+  '@cherryinternal/accounts-portal@0.3.1': {}
 
   '@cherrystudio/analytics-client@1.4.0(typescript@5.9.3)':
     optionalDependencies:
@@ -21066,6 +21186,98 @@ snapshots:
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
     transitivePeerDependencies:
       - zod
+
+  '@orpc/client@1.17.3(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@orpc/shared': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server-fetch': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server-peer': 1.17.3(@opentelemetry/api@1.9.1)
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
+
+  '@orpc/contract@1.17.3(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@orpc/client': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/shared': 1.17.3(@opentelemetry/api@1.9.1)
+      '@standard-schema/spec': 1.1.0
+      openapi-types: 12.1.3
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
+
+  '@orpc/interop@1.17.3': {}
+
+  '@orpc/server@1.17.3(@opentelemetry/api@1.9.1)(crossws@0.4.5(srvx@0.11.16))(ws@8.23.1)':
+    dependencies:
+      '@orpc/client': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/contract': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/interop': 1.17.3
+      '@orpc/shared': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server-aws-lambda': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server-fastify': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server-fetch': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server-node': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server-peer': 1.17.3(@opentelemetry/api@1.9.1)
+      cookie: 1.1.1
+    optionalDependencies:
+      crossws: 0.4.5(srvx@0.11.16)
+      ws: 8.23.1
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
+      - fastify
+
+  '@orpc/shared@1.17.3(@opentelemetry/api@1.9.1)':
+    dependencies:
+      radash: 12.1.1
+      type-fest: 5.8.0
+    optionalDependencies:
+      '@opentelemetry/api': 1.9.1
+
+  '@orpc/standard-server-aws-lambda@1.17.3(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@orpc/shared': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server-fetch': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server-node': 1.17.3(@opentelemetry/api@1.9.1)
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
+
+  '@orpc/standard-server-fastify@1.17.3(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@orpc/shared': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server-node': 1.17.3(@opentelemetry/api@1.9.1)
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
+
+  '@orpc/standard-server-fetch@1.17.3(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@orpc/shared': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server': 1.17.3(@opentelemetry/api@1.9.1)
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
+
+  '@orpc/standard-server-node@1.17.3(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@orpc/shared': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server-fetch': 1.17.3(@opentelemetry/api@1.9.1)
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
+
+  '@orpc/standard-server-peer@1.17.3(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@orpc/shared': 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/standard-server': 1.17.3(@opentelemetry/api@1.9.1)
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
+
+  '@orpc/standard-server@1.17.3(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@orpc/shared': 1.17.3(@opentelemetry/api@1.9.1)
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
 
   '@oxc-parser/binding-android-arm-eabi@0.127.0':
     optional: true
@@ -30956,6 +31168,8 @@ snapshots:
   quickjs-wasi@3.6.2: {}
 
   race-signal@2.0.2: {}
+
+  radash@12.1.1: {}
 
   random-int@3.1.0: {}
 

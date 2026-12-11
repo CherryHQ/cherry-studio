@@ -1330,6 +1330,13 @@
       "description": "Check installed mini apps for updates when they are opened (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "feature.plugins.disabled_ids",
+      "type": "string[]",
+      "defaultValue": [],
+      "status": "classified",
+      "description": "Plugin IDs explicitly disabled by the user; plugins default to enabled unless listed here (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "data.backup.webdav.allow_self_signed_tls",
       "type": "boolean",
       "defaultValue": false,

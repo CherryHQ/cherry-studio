@@ -1,21 +1,34 @@
-import { Boxes, Download, RefreshCw, ScanText, Mic, Volume2, Trash2, X } from 'lucide-react'
-import type { FC, ReactNode } from 'react'
+import { Boxes, Download, type LucideIcon, Mic, RefreshCw, ScanText, Trash2, Volume2, X } from 'lucide-react'
+import type { FC } from 'react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, HelpTooltip, Label, Switch } from '@cherrystudio/ui'
+import { Badge, Button, HelpTooltip, Label, Switch, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import { SettingGroup, SettingRow, SettingRowTitle, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { LocalModelDownloadProgress } from '@renderer/components/LocalModelDownloadProgress'
+import {
+  SettingDivider,
+  SettingGroup,
+  SettingRow,
+  SettingRowTitle,
+  SettingsPageHeader,
+  SettingTitleExternalLink
+} from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { ipcApi } from '@renderer/ipc'
+import {
+  settingsFlatDividerClassName,
+  settingsFlatFieldClassName,
+  settingsFlatGroupClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import { cn } from '@renderer/utils/style'
 import type { LocalModelBundleId, LocalModelCapability, LocalModelStatus } from '@shared/data/presets/localModel'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
-const CARD_NOTICE_KEYS = {
+const MODEL_NOTICE_KEYS = {
   downloadFailed: 'settings.dependencies.localModels.notice.downloadFailed',
   incompleteCache: 'settings.dependencies.localModels.notice.incompleteCache',
   missingRuntime: 'settings.dependencies.localModels.notice.missingRuntime',
@@ -23,48 +36,51 @@ const CARD_NOTICE_KEYS = {
   inUse: 'settings.dependencies.localModels.notice.inUse'
 } as const
 
-type CardNotice = keyof typeof CARD_NOTICE_KEYS
+type ModelNotice = keyof typeof MODEL_NOTICE_KEYS
+
+const modelDividerClassName = cn(settingsFlatDividerClassName, 'my-0')
+
+const MODEL_CAPABILITY_ICONS = {
+  asr: Mic,
+  tts: Volume2,
+  embedding: Boxes,
+  ocr: ScanText
+} satisfies Record<LocalModelCapability, LucideIcon>
 
 /** Display metadata belongs to the installed model, not its capability. */
-const MODEL_CARDS = {
+const MODEL_METADATA = {
   'qwen3-asr-1.7b-8bit': {
-    icon: <Mic className="size-5" />,
     nameKey: 'settings.voice.model.qwen3_asr',
     sources: ['Qwen/Qwen3-ASR-1.7B-hf']
   },
   'kokoro-multi-lang-v1.1': {
-    icon: <Volume2 className="size-5" />,
     nameKey: 'settings.voice.model.kokoro_tts',
     sources: ['csukuangfj/kokoro-multi-lang-v1_1']
   },
   'qwen3-tts-0.6b-customvoice-8bit': {
-    icon: <Volume2 className="size-5" />,
     nameKey: 'settings.voice.model.qwen3_tts',
     sources: ['Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice']
   },
   'funasr-nano-int8': {
-    icon: <Mic className="size-5" />,
     nameKey: 'settings.voice.model.funasr',
     sources: ['csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30']
   },
   'qwen3-embedding-0.6b': {
-    icon: <Boxes className="size-5" />,
     nameKey: 'settings.dependencies.localModels.embedding.name',
     sources: ['onnx-community/Qwen3-Embedding-0.6B-ONNX']
   },
   'pp-ocrv6-medium': {
-    icon: <ScanText className="size-5" />,
     nameKey: 'settings.dependencies.localModels.ocr.name',
     sources: ['PaddlePaddle/PP-OCRv6_medium_det_onnx', 'PaddlePaddle/PP-OCRv6_medium_rec_onnx']
   }
-} as const satisfies Record<LocalModelBundleId, { icon: ReactNode; nameKey: string; sources: readonly string[] }>
+} as const satisfies Record<LocalModelBundleId, { nameKey: string; sources: readonly string[] }>
 
 /**
  * Settings-specific notice state layered over the shared local-model lifecycle.
  */
-function useLocalModelCard(id: LocalModelBundleId) {
+function useLocalModelRow(id: LocalModelBundleId) {
   const localModel = useLocalModel(id)
-  const [notice, setNotice] = useState<CardNotice | null>(null)
+  const [notice, setNotice] = useState<ModelNotice | null>(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -110,17 +126,18 @@ function useLocalModelCard(id: LocalModelBundleId) {
   }
 }
 
-interface ModelCardProps {
+interface ModelRowProps {
   id: LocalModelBundleId
   capability: LocalModelCapability
-  /** Lifted so the section can hide every card at once when the platform is unsupported. */
+  /** Report platform support to the containing list. */
   onStatusChange: (id: LocalModelBundleId, status: LocalModelStatus) => void
 }
 
-const ModelCard: FC<ModelCardProps> = ({ id, capability, onStatusChange }) => {
+const ModelRow: FC<ModelRowProps> = ({ id, capability, onStatusChange }) => {
   const { t } = useTranslation()
-  const { status, percent, notice, download, cancel, remove } = useLocalModelCard(id)
-  const { icon, nameKey, sources } = MODEL_CARDS[id]
+  const { status, percent, notice, download, cancel, remove } = useLocalModelRow(id)
+  const { nameKey, sources } = MODEL_METADATA[id]
+  const CapabilityIcon = MODEL_CAPABILITY_ICONS[capability]
 
   useEffect(() => {
     onStatusChange(id, status)
@@ -129,110 +146,100 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, onStatusChange }) => {
   const ready = status === 'ready'
   const downloading = status === 'downloading'
   const retrying = status === 'error'
+  const removeLabel = t('settings.dependencies.localModels.remove')
+  const ActionIcon = downloading ? X : retrying ? RefreshCw : Download
 
   return (
-    <div
-      id={id === 'funasr-nano-int8' ? 'voice-resources' : id}
-      role="listitem"
-      className="flex flex-col rounded-xl border border-border p-4 transition-colors duration-200 ease-in-out hover:border-border-strong"
-      style={{ backgroundColor: 'var(--settings-group-background, var(--card))' }}>
-      <div className="flex items-start gap-3">
-        <div
-          className={cn(
-            'flex size-10 shrink-0 items-center justify-center rounded-xl',
-            ready ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
-          )}>
-          {icon}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="truncate text-sm font-medium text-foreground">{t(nameKey)}</span>
+    <>
+      <SettingRow
+        id={id === 'funasr-nano-int8' ? 'voice-resources' : id}
+        role="listitem"
+        className="scroll-mt-6 flex-nowrap gap-x-3 py-3">
+        <CapabilityIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 self-start text-muted-foreground" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <SettingRowTitle className="gap-x-2 font-medium">
+            <span className="min-w-0 break-words">{t(nameKey)}</span>
             {ready && (
-              <Badge variant="secondary" className="px-1.5 py-0 text-[11px] leading-4">
+              <Badge variant="secondary" className="px-1.5 py-0">
                 {t('settings.dependencies.localModels.status.ready')}
               </Badge>
             )}
-          </div>
-          <div className="mt-1 flex flex-col text-[11px] leading-4">
+          </SettingRowTitle>
+          <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-0.5 text-xs leading-4">
             {sources.map((source) => (
-              <a
+              <SettingTitleExternalLink
                 key={source}
                 href={`https://huggingface.co/${source}`}
-                target="_blank"
-                rel="noreferrer"
-                className="truncate text-muted-foreground hover:text-link hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+                className="max-w-full truncate text-muted-foreground hover:text-link focus-visible:rounded-sm focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
                 title={source}>
                 {source}
-              </a>
+              </SettingTitleExternalLink>
             ))}
           </div>
+          {notice && (
+            <p
+              className={cn(
+                'text-xs leading-5',
+                notice === 'inUse' || notice === 'missingRuntime' ? 'text-muted-foreground' : 'text-destructive'
+              )}>
+              {t(MODEL_NOTICE_KEYS[notice])}
+            </p>
+          )}
+          {downloading && (
+            <LocalModelDownloadProgress percent={percent} className={cn('mt-2', settingsFlatFieldClassName)} />
+          )}
         </div>
-        {ready && (
+        {ready ? (
+          <Tooltip title={removeLabel} asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={async () => {
+                if (
+                  capability === 'asr' &&
+                  !(await popup.confirm({
+                    title: t('settings.voice.resources.remove_title'),
+                    content: t('settings.voice.resources.remove_description'),
+                    okText: removeLabel,
+                    cancelText: t('common.cancel')
+                  }))
+                )
+                  return
+                await remove()
+              }}
+              aria-label={removeLabel}
+              className="size-8 text-muted-foreground hover:text-destructive focus-visible:text-destructive">
+              <Trash2 aria-hidden="true" />
+            </Button>
+          </Tooltip>
+        ) : (
           <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={async () => {
-              if (
-                capability === 'asr' &&
-                !(await popup.confirm({
-                  title: t('settings.voice.resources.remove_title'),
-                  content: t('settings.voice.resources.remove_description'),
-                  okText: t('settings.dependencies.localModels.remove'),
-                  cancelText: t('common.cancel')
-                }))
-              )
-                return
-              await remove()
-            }}
-            aria-label={t('settings.dependencies.localModels.remove')}
-            className="text-muted-foreground">
-            <Trash2 className="size-3.5" />
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8"
+            onClick={() => void (downloading ? cancel() : download())}>
+            <ActionIcon aria-hidden="true" />
+            {t(
+              downloading
+                ? 'settings.dependencies.localModels.cancel'
+                : retrying
+                  ? 'common.retry'
+                  : 'settings.dependencies.localModels.download'
+            )}
           </Button>
         )}
-      </div>
-      {notice && (
-        <p className={cn('mt-2 text-xs leading-4', notice === 'inUse' ? 'text-muted-foreground' : 'text-destructive')}>
-          {t(CARD_NOTICE_KEYS[notice])}
-        </p>
-      )}
-
-      {downloading && (
-        <div className="mt-3 space-y-1.5">
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${percent}%` }} />
-          </div>
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{t('settings.dependencies.localModels.status.downloading')}</span>
-            <span>{percent}%</span>
-          </div>
-        </div>
-      )}
-
-      {!ready && (
-        <div className="mt-auto pt-3">
-          <div className="pt-3">
-            {downloading ? (
-              <Button variant="outline" size="sm" className="h-7 w-full gap-1 text-xs" onClick={() => void cancel()}>
-                <X className="size-3.5" />
-                {t('settings.dependencies.localModels.cancel')}
-              </Button>
-            ) : (
-              <Button variant="outline" size="sm" className="h-7 w-full gap-1 text-xs" onClick={() => void download()}>
-                {retrying ? <RefreshCw className="size-3.5" /> : <Download className="size-3.5" />}
-                {t(retrying ? 'common.retry' : 'settings.dependencies.localModels.download')}
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
+      </SettingRow>
+      <SettingDivider aria-hidden="true" className={modelDividerClassName} />
+    </>
   )
 }
 
 type ListedModel = { id: LocalModelBundleId; capability: LocalModelCapability }
 
 /**
- * Local model download cards, one per installable bundle as reported by the registry.
+ * Lists installable local model bundles reported by the registry.
  * Each is wired to its own download backend over IpcApi.
  */
 const LocalModelsSection: FC = () => {
@@ -269,15 +276,17 @@ const LocalModelsSection: FC = () => {
   }, [])
 
   const unsupported = models.length > 0 && models.every((model) => statuses[model.id] === 'unsupported')
+  const showAcceleration = accelerationSupported && !unsupported
 
   return (
     <div className="min-w-0">
       <SettingsPageHeader
         title={t('settings.dependencies.localModels.title')}
-        description={t('settings.dependencies.localModels.description')}
+        help={t('settings.dependencies.localModels.description')}
       />
-      {accelerationSupported && !unsupported && (
-        <SettingGroup className="mb-4">
+      {showAcceleration && (
+        <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow>
             <SettingRowTitle>
               <Label htmlFor={accelerationId} className="cursor-pointer font-normal text-foreground">
@@ -291,24 +300,31 @@ const LocalModelsSection: FC = () => {
               onCheckedChange={(enabled) => void setHardwareAccelerationEnabled(enabled)}
             />
           </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
         </SettingGroup>
       )}
-      {unsupported ? (
-        <div
-          role="status"
-          className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-xs leading-5 text-muted-foreground"
-          style={{
-            backgroundColor: 'var(--settings-group-background, color-mix(in srgb, var(--card) 50%, transparent))'
-          }}>
-          {t('settings.dependencies.localModels.unsupported')}
-        </div>
-      ) : (
-        <div role="list" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {models.map((model) => (
-            <ModelCard key={model.id} id={model.id} capability={model.capability} onStatusChange={handleStatusChange} />
-          ))}
-        </div>
-      )}
+      <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, !showAcceleration && 'mt-0')}>
+        {models.length > 0 && <SettingDivider aria-hidden="true" className={modelDividerClassName} />}
+        {unsupported ? (
+          <>
+            <p role="status" className="py-6 text-center text-sm text-muted-foreground">
+              {t('settings.dependencies.localModels.unsupported')}
+            </p>
+            <SettingDivider className={modelDividerClassName} />
+          </>
+        ) : (
+          <div role="list">
+            {models.map((model) => (
+              <ModelRow
+                key={model.id}
+                id={model.id}
+                capability={model.capability}
+                onStatusChange={handleStatusChange}
+              />
+            ))}
+          </div>
+        )}
+      </SettingGroup>
     </div>
   )
 }

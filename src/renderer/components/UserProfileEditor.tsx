@@ -1,4 +1,4 @@
-import { Camera, Check, ImageUp, Pencil, RotateCcw, Smile, X } from 'lucide-react'
+import { Camera, ImageUp, RotateCcw, Smile } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -15,9 +15,7 @@ import {
   Input,
   Popover,
   PopoverAnchor,
-  PopoverContent,
-  RowFlex,
-  Tooltip
+  PopoverContent
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { AvatarCropPopup } from '@renderer/components/Avatar/AvatarCropPopup'
@@ -29,12 +27,13 @@ import { isEmoji } from '@renderer/utils/naming'
 
 import { EmojiPicker } from './EmojiPicker'
 
-const PROFILE_AVATAR_SIZE = 80
+const PROFILE_AVATAR_SIZE = 112
 
 export function UserProfileEditor() {
   const [userName, setUserName] = usePreference('app.user.name')
   const [isEditingUserName, setIsEditingUserName] = useState(false)
   const [isSavingUserName, setIsSavingUserName] = useState(false)
+  const savingUserName = useRef(false)
   const [userNameDraft, setUserNameDraft] = useState(userName)
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -55,7 +54,14 @@ export function UserProfileEditor() {
   }
 
   const saveUserName = async () => {
+    if (savingUserName.current) return
     const nextUserName = userNameDraft.trim()
+    if (nextUserName === userName) {
+      setIsEditingUserName(false)
+      return
+    }
+
+    savingUserName.current = true
     setIsSavingUserName(true)
     try {
       await setUserName(nextUserName)
@@ -64,6 +70,7 @@ export function UserProfileEditor() {
     } catch (error: any) {
       toast.error(error.message)
     } finally {
+      savingUserName.current = false
       setIsSavingUserName(false)
     }
   }
@@ -128,13 +135,13 @@ export function UserProfileEditor() {
                   type="button"
                   variant="ghost"
                   aria-label={t('common.avatar')}
-                  className="group relative size-20 min-h-20 shrink-0 rounded-full p-0 text-foreground shadow-none hover:bg-transparent hover:text-foreground focus-visible:bg-transparent">
+                  className="group relative size-28 min-h-28 shrink-0 rounded-full p-0 text-foreground shadow-none hover:bg-transparent hover:text-foreground focus-visible:bg-transparent">
                   {isEmoji(avatar) ? (
-                    <EmojiAvatar size={PROFILE_AVATAR_SIZE} fontSize={40} className="rounded-full">
+                    <EmojiAvatar size={PROFILE_AVATAR_SIZE} fontSize={56} className="rounded-full">
                       {avatar}
                     </EmojiAvatar>
                   ) : (
-                    <Avatar className="size-20 rounded-full">
+                    <Avatar className="size-28 rounded-full">
                       <AvatarImage src={avatar} className="object-cover" />
                     </Avatar>
                   )}
@@ -195,65 +202,38 @@ export function UserProfileEditor() {
         </PopoverContent>
       </Popover>
       {isEditingUserName ? (
-        <RowFlex className="min-w-0 max-w-sm items-center gap-1">
-          <Input
-            autoFocus
-            aria-label={t('settings.general.user_name.label')}
-            placeholder={t('settings.general.user_name.placeholder')}
-            value={userNameDraft}
-            onChange={(event) => setUserNameDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault()
-                void saveUserName()
-              }
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                event.stopPropagation()
-                cancelEditingUserName()
-              }
-            }}
-            className="h-9 min-w-0 flex-1 text-center"
-            maxLength={30}
-            disabled={isSavingUserName}
-          />
-          <Tooltip content={t('common.save')}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('common.save')}
-              loading={isSavingUserName}
-              onClick={() => void saveUserName()}>
-              {!isSavingUserName ? <Check aria-hidden /> : null}
-            </Button>
-          </Tooltip>
-          <Tooltip content={t('common.cancel')}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('common.cancel')}
-              disabled={isSavingUserName}
-              onClick={cancelEditingUserName}>
-              <X aria-hidden />
-            </Button>
-          </Tooltip>
-        </RowFlex>
+        <Input
+          autoFocus
+          aria-label={t('settings.general.user_name.label')}
+          placeholder={t('settings.general.user_name.placeholder')}
+          value={userNameDraft}
+          onChange={(event) => setUserNameDraft(event.target.value)}
+          onBlur={() => void saveUserName()}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              void saveUserName()
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              event.stopPropagation()
+              if (!savingUserName.current) cancelEditingUserName()
+            }
+          }}
+          className="h-8 field-sizing-content w-auto min-w-20 max-w-full rounded-lg bg-accent/40 px-2 py-0 text-center text-2xl leading-none font-semibold md:text-2xl"
+          maxLength={30}
+          readOnly={isSavingUserName}
+        />
       ) : (
         <Button
           type="button"
           aria-label={t('settings.general.user_name.label')}
-          className="h-auto min-w-0 justify-center px-1 py-0"
+          className="h-8 min-w-0 max-w-full px-2 py-0 text-2xl leading-none font-semibold hover:text-foreground focus-visible:text-foreground"
           onClick={startEditingUserName}
           size="sm"
-          variant="ghost">
-          <RowFlex className="min-w-0 items-center gap-1.5">
-            <span className="truncate font-semibold text-lg text-foreground leading-7">
-              {userName || t('settings.general.user_name.placeholder')}
-            </span>
-            <Pencil className="!text-muted-foreground size-3.5 shrink-0" aria-hidden />
-          </RowFlex>
+          variant="link">
+          <span className="truncate">{userName || t('settings.general.user_name.placeholder')}</span>
         </Button>
       )}
     </ColFlex>

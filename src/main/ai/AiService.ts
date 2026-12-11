@@ -11,6 +11,7 @@ import {
   type ModelMessage,
   NoImageGeneratedError
 } from 'ai'
+import type { Metadata } from 'sharp'
 
 import { application } from '@application'
 import {
@@ -43,6 +44,11 @@ import { installBuiltinSkills } from '@main/utils/builtinSkills'
 import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { CompactionSink } from '@shared/ai/compaction'
+import {
+  isNanoBanana3ModelId,
+  isNanoBanana3Upscale8kTier,
+  meetsNanoBanana3Upscale8kInputSize
+} from '@shared/ai/nanoBanana3Upscale'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import {
   isSeedream5xTargetModel,
@@ -118,6 +124,7 @@ import type {
 } from './types'
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
+import { withMaskedGoogleInlineLimit } from './utils/maskedGoogleInlineLimit'
 import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
 import { routeToEndpoint } from './utils/provider'
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from './utils/usageCapture'
@@ -390,8 +397,29 @@ export interface AiImageResult {
   files: FileEntry[]
 }
 
-function isNanoBanana3ModelId(modelId: string): boolean {
-  return /^gemini-nano-banana-3(?:$|-)/i.test(modelId.split('/').pop() ?? '')
+function resolveEffectiveNanoBanana3ImageSize(
+  wireProviderId: string,
+  providerOptions: Record<string, Record<string, JSONValue>>
+): string | undefined {
+  if (wireProviderId === 'google' || wireProviderId === 'dmxapi') {
+    const imageConfig = providerOptions.google?.imageConfig as Record<string, JSONValue> | undefined
+    const value = imageConfig?.imageSize
+    return typeof value === 'string' ? value : undefined
+  }
+  if (wireProviderId === 'cherryin' || wireProviderId === 'cherryin-chat' || wireProviderId === 'aihubmix') {
+    const bag = providerOptions[wireProviderId === 'cherryin-chat' ? 'cherryin' : wireProviderId]
+    const value = bag?.imageResolution ?? bag?.imageSize ?? bag?.image_size ?? bag?.resolution
+    return typeof value === 'string' ? value : undefined
+  }
+  if (wireProviderId === 'gateway') {
+    const value = providerOptions.gateway?.imageResolution
+    return typeof value === 'string' && value !== 'auto' ? value : undefined
+  }
+  return undefined
+}
+
+function isNanoBanana3MaskedEditUnsupportedSize(value: string | undefined): boolean {
+  return typeof value === 'string' && /^(?:4K|8K)$/i.test(value.trim())
 }
 
 /** Set `imageConfig.task = 'UPSCALE'` (and drop `aspectRatio`) under `google` plus
@@ -408,6 +436,54 @@ function withNanoBanana3UpscaleTask(
     next[key] = { ...existing, imageConfig: { ...imageConfig, task: 'UPSCALE' } }
   }
   return next
+}
+
+function isEffectiveNanoBanana3Upscale8k(
+  providerOptions: Record<string, Record<string, JSONValue>>,
+  primaryOptionsKey: string
+): boolean {
+  const readImageConfigSize = (options: Record<string, JSONValue> | undefined) =>
+    (options?.imageConfig as Record<string, JSONValue> | undefined)?.imageSize
+
+  const bag = providerOptions[primaryOptionsKey]
+  if (primaryOptionsKey === 'vertex') return isNanoBanana3Upscale8kTier(readImageConfigSize(bag))
+
+  const googleSize = readImageConfigSize(providerOptions.google)
+  if (primaryOptionsKey === 'aihubmix' || primaryOptionsKey === 'cherryin') {
+    return isNanoBanana3Upscale8kTier(
+      bag?.imageResolution ?? bag?.imageSize ?? bag?.image_size ?? bag?.resolution ?? googleSize
+    )
+  }
+  return isNanoBanana3Upscale8kTier(googleSize ?? bag?.imageResolution)
+}
+
+async function assertNanoBanana3Upscale8kInputSizes(inputImages: readonly string[] | undefined, signal?: AbortSignal) {
+  const unverifiableSize = () =>
+    createPaintingGenerateError('REMOTE_ERROR', { message: t('paintings.upscale.unverifiable_size_for_8k') })
+  if (!inputImages?.length) throw unverifiableSize()
+
+  const sharp = (await import('sharp')).default
+  for (const image of inputImages) {
+    signal?.throwIfAborted()
+    const prefix = /^data:[^,]*;base64,/i.exec(image)
+    if (!prefix) throw unverifiableSize()
+
+    let metadata: Metadata
+    try {
+      metadata = await sharp(Buffer.from(image.slice(prefix[0].length), 'base64')).metadata()
+    } catch {
+      signal?.throwIfAborted()
+      throw unverifiableSize()
+    }
+    signal?.throwIfAborted()
+    const { width, height } = metadata
+    if (!width || !height || !Number.isInteger(width) || !Number.isInteger(height) || width < 0 || height < 0) {
+      throw unverifiableSize()
+    }
+    if (!meetsNanoBanana3Upscale8kInputSize(width, height)) {
+      throw createPaintingGenerateError('REMOTE_ERROR', { message: t('paintings.upscale.requires_2k_for_8k') })
+    }
+  }
 }
 
 /**
@@ -538,6 +614,14 @@ export class AiService extends BaseService {
         })
       )
     logger.info('AiService initialized')
+  }
+
+  protected onStop(): void {
+    const controllers = [...this.requests.values()]
+    this.requests.clear()
+    for (const controller of controllers) {
+      controller.abort()
+    }
   }
 
   /**
@@ -1268,13 +1352,14 @@ export class AiService extends BaseService {
     )
     const flattenBaseImageAlpha =
       !useJobTransport && Boolean(request.mask) && isNanoBanana3ModelId(getRawModelId(model))
-    const inputImages = request.inputImages
-      ? await normalizeImageEditInputs(request.inputImages, signal, flattenBaseImageAlpha)
-      : undefined
+    const normalizedInputImages =
+      request.inputImages && (useJobTransport || request.mode !== 'upscale')
+        ? await normalizeImageEditInputs(request.inputImages, signal, flattenBaseImageAlpha)
+        : undefined
 
     if (useJobTransport && effectiveUniqueModelId) {
       return await this.generateImageViaJob(
-        { ...request, uniqueModelId: effectiveUniqueModelId, inputImages },
+        { ...request, uniqueModelId: effectiveUniqueModelId, inputImages: normalizedInputImages },
         structured,
         vendorBag,
         signal,
@@ -1287,10 +1372,6 @@ export class AiService extends BaseService {
       sdkConfig.providerId === 'openai-compatible'
         ? (sdkConfig.providerSettings as AppProviderSettingsMap['openai-compatible'])
         : undefined
-    const promptParam = inputImages
-      ? { text: request.prompt, images: inputImages, ...(request.mask && { mask: request.mask }) }
-      : request.prompt
-
     // Vendor body (`providerOptions[providerId]`): the WireProfile engine maps the
     // canonical bag to each provider's wire — a registered profile for the
     // OpenAI / google / dashscope / aihubmix / dmxapi families, else the diffusion
@@ -1302,6 +1383,17 @@ export class AiService extends BaseService {
     const deliveryKey = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerOptionsKey : wireProviderId
     const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
     const isNanoBanana3 = isNanoBanana3ModelId(sdkConfig.modelId)
+    if (
+      isNanoBanana3 &&
+      request.mask &&
+      normalizedInputImages?.length &&
+      isNanoBanana3MaskedEditUnsupportedSize(resolveEffectiveNanoBanana3ImageSize(wireProviderId, imageProviderOptions))
+    ) {
+      throw createPaintingGenerateError('REMOTE_ERROR', {
+        message: t('paintings.mask.resolution_unsupported')
+      })
+    }
+
     // Nano Banana 3 upscale is a source-image-only task: no text prompt, no aspectRatio.
     const isNanoBanana3Upscale = request.mode === 'upscale' && isNanoBanana3
     const isSvgOutput = params.outputFormat?.toLowerCase() === 'svg'
@@ -1313,11 +1405,28 @@ export class AiService extends BaseService {
     const callProviderOptions = isNanoBanana3Upscale
       ? withNanoBanana3UpscaleTask(imageProviderOptions, registration.key === 'vertex' ? ['vertex'] : [])
       : imageProviderOptions
+    const primaryOptionsKey = registration.key ?? deliveryKey
+    if (isNanoBanana3Upscale && isEffectiveNanoBanana3Upscale8k(callProviderOptions, primaryOptionsKey)) {
+      await assertNanoBanana3Upscale8kInputSizes(request.inputImages, signal)
+    }
+    const inputImages =
+      normalizedInputImages ??
+      (request.inputImages
+        ? await normalizeImageEditInputs(request.inputImages, signal, flattenBaseImageAlpha)
+        : undefined)
+    const promptParam = inputImages
+      ? { text: request.prompt, images: inputImages, ...(request.mask && { mask: request.mask }) }
+      : request.prompt
     const callPrompt = isNanoBanana3Upscale
       ? typeof promptParam === 'string'
         ? ''
         : { ...promptParam, text: '' }
       : promptParam
+    if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && Boolean(inputImages?.length)) {
+      sdkConfig.providerSettings.fetch = withMaskedGoogleInlineLimit(
+        sdkConfig.providerSettings.fetch ?? globalThis.fetch
+      )
+    }
 
     // `structured.aspectRatio` is already normalized to `X:Y` by the aspectRatio
     // native binding's `map` (in `splitParamValues`).

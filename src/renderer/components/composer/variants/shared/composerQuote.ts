@@ -5,9 +5,9 @@ import { useTranslation } from 'react-i18next'
 import type { ComposerSurfaceActions } from '@renderer/components/composer/ComposerSurface'
 import { formatQuoteTokenPromptText } from '@renderer/components/composer/quoteToken'
 import { useCurrentTabId } from '@renderer/hooks/tab'
+import { ipcApi } from '@renderer/ipc'
 import { type ComposerReplyDraft, composerReplyDraftService } from '@renderer/services/ComposerReplyDraftService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
-import { IpcChannel } from '@shared/IpcChannel'
 
 import { useComposerLayerActive } from '../../ComposerContext'
 import type { ComposerDraftToken } from '../../tokens'
@@ -71,7 +71,7 @@ export function useComposerQuoteInsertion<T extends QuoteInsertionActions>(
 
   useEffect(() => {
     if (!layerActive) return
-    const offIpc = window.electron?.ipcRenderer.on(IpcChannel.App_QuoteToMain, (_, selectedText: string) => {
+    const offIpc = ipcApi.on('window.quote_received', (selectedText) => {
       insertQuote(selectedText)
     })
     const offSelection = EventEmitter.on(EVENT_NAMES.INSERT_COMPOSER_QUOTE, (payload) => {
@@ -85,7 +85,7 @@ export function useComposerQuoteInsertion<T extends QuoteInsertionActions>(
       insertQuote(payload.text, sourceMessageId)
     })
     return () => {
-      offIpc?.()
+      offIpc()
       offSelection()
     }
   }, [layerActive, topicId])

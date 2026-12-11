@@ -113,7 +113,7 @@
         * [Free Internet Mode](pre-basic/websearch/free-search.md)
         * [Web Search Blacklist Configuration](pre-basic/websearch/blacklist.md)
         * [SearXNG Local Deployment and Configuration](pre-basic/websearch/searxng.md)
-      * [Document Processing](pre-basic/settings/doc-process.md)
+      * [Doc Parsing](pre-basic/settings/doc-process.md)
       * [OCR](pre-basic/settings/ocr.md)
     * **Appearance & Productivity**
       * [Display Settings](pre-basic/settings/display.md)

@@ -675,6 +675,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           throw fileError
         }
 
+        if (nodeToDelete.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([nodeToDelete], prev) ? null : prev))
+        }
+
         await prepared.finish({ displacedPaths: [nodeToDelete.externalPath] })
 
         const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
@@ -774,6 +778,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         if (!metadataSynced) {
           failureReported = true
           return result
+        }
+
+        if (node.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([node], prev) ? null : prev))
         }
 
         await prepared.finish({ displacedPaths: [oldPath] })
@@ -955,6 +963,9 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           return
         }
         setFolderExpandedByPath(normalizedTargetParent, true)
+        if (sourceNode.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([sourceNode], prev) ? null : prev))
+        }
 
         const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
         let nextActivePath: string | undefined

@@ -21,6 +21,7 @@ import {
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
+import { settingsSelectContentClassName } from '@renderer/pages/settings/settingsStyles'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 
 import type { PairingPath, useRelayPreferences } from './useRelayPreferences'
@@ -116,7 +117,7 @@ export function RemoteRelaySettings({
       <SelectTrigger id="device-connection-method" className="w-full">
         <SelectValue />
       </SelectTrigger>
-      <SelectContent align="end" position="popper">
+      <SelectContent className={settingsSelectContentClassName} align="end" position="popper">
         <SelectItem value="official">{t('deviceConnections.relay.title')}</SelectItem>
         <SelectItem value="custom">{t('deviceConnections.relay.customize')}</SelectItem>
       </SelectContent>
@@ -146,7 +147,12 @@ export function RemoteRelaySettings({
           <ArrowRight />
         </Button>
       ) : path === 'relay' && (!isSavedAddress || !enabled) ? (
-        <Button size="lg" type="submit" form="pairing-relay-form" disabled={isSaving || (!address.trim() && !origin)}>
+        <Button
+          size="lg"
+          variant={!address.trim() && origin ? 'outline' : 'default'}
+          type="submit"
+          form="pairing-relay-form"
+          disabled={isSaving || (!address.trim() && !origin)}>
           {t(
             isSavedAddress
               ? 'deviceConnections.relay.connect'
