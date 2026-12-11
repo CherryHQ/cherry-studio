@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 
+import Sidebar from '@renderer/components/app/Sidebar'
 import { isMarkdownFilePreview, useOpenFilePreviewTab } from '@renderer/components/FilePreview'
+import {
+  createRecentRouteEntryFromTab,
+  recordGlobalSearchRecentEntry
+} from '@renderer/components/GlobalSearch/globalSearchGroups'
+import GlobalSearchPopup, { preloadGlobalSearchPanel } from '@renderer/components/GlobalSearch/GlobalSearchPopup'
+import { AppShellTabBar } from '@renderer/components/layout/AppShellTabBar'
+import { TabRouter } from '@renderer/components/layout/TabRouter'
+import MiniAppTabsPool from '@renderer/components/MiniApp/MiniAppTabsPool'
+import { NotificationCenterProvider } from '@renderer/components/NotificationCenter'
+import { ResourceViewSourceProvider } from '@renderer/components/ResourceViewSourceProvider'
 import { useCommandHandler, useCommandRuntime } from '@renderer/hooks/command'
 import { useTabs } from '@renderer/hooks/tab'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
@@ -16,14 +27,6 @@ import { isSettingsPath } from '@shared/data/types/settingsPath'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { MIN_WINDOW_HEIGHT, SECOND_MIN_WINDOW_WIDTH } from '@shared/utils/window'
 
-import Sidebar from '../app/Sidebar'
-import { createRecentRouteEntryFromTab, recordGlobalSearchRecentEntry } from '../GlobalSearch/globalSearchGroups'
-import GlobalSearchPopup, { preloadGlobalSearchPanel } from '../GlobalSearch/GlobalSearchPopup'
-import MiniAppTabsPool from '../MiniApp/MiniAppTabsPool'
-import { NotificationCenterProvider } from '../NotificationCenter'
-import { ResourceViewSourceProvider } from '../ResourceViewSourceProvider'
-import { AppShellTabBar } from './AppShellTabBar'
-import { TabRouter } from './TabRouter'
 import { useWorkspaceNavigationHistory } from './useWorkspaceNavigationHistory'
 
 // Routes whose pages stay usable below the global minimum window width.

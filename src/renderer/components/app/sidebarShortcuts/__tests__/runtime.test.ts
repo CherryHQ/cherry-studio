@@ -396,6 +396,34 @@ describe('sidebar conversation navigation', () => {
   })
 
   it.each([
+    ['core.code-cli', 'pi', '/app/local-agents?tool=pi'],
+    ['core.local-agent', 'cursor', '/app/local-agents?id=cursor']
+  ])('opens %s in a standalone tab without duplicating Settings', async (providerId, resourceId, expectedUrl) => {
+    const settings = { id: 'settings', type: 'route', url: '/settings/appearance', title: 'Settings' } as const
+    const { context, state } = statefulTabContext([
+      { id: 'current', type: 'route', url: '/app/files', title: 'Files' },
+      settings
+    ])
+    const wrapper = ({ children }: PropsWithChildren) => createElement(TabsContext, { value: context }, children)
+    const { result } = renderHook(() => useSidebarShortcutActivation(), { wrapper })
+    const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === providerId)!
+    await act(async () =>
+      result.current(
+        provider,
+        createSidebarShortcutTarget(providerId, resourceId),
+        {
+          label: resourceId,
+          renderIcon: () => null
+        },
+        'new-tab'
+      )
+    )
+
+    expect(context.activeTab?.url).toBe(expectedUrl)
+    expect(state.tabs.filter((tab) => tab.url.startsWith('/settings/'))).toEqual([settings])
+  })
+
+  it.each([
     ['core.topic', '/app/chat?topicId=conversation-1', '/app/chat?extra=1&topicId=conversation-1'],
     ['core.agent-session', '/app/agents?sessionId=conversation-1', '/app/agents?extra=1&sessionId=conversation-1']
   ] as const)(

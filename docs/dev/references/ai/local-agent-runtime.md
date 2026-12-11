@@ -50,8 +50,10 @@ sources:
 
 Agent Services manages local CLI installation, sign-in, models and configuration.
 Open it as a standalone page from Launchpad or its pinned app shortcut, or open
-it from Settings. Shortcuts to individual tools or agents and legacy `/app/code`
-URLs still open Settings at the selected entry. The conversation sidebar shows
+it from Settings. Individual tool and agent shortcuts open the selected entry
+in Settings, or on the standalone page when opened in a new tab. Legacy
+`/app/code` URLs still open Settings. Login, help and feedback links use the
+system browser. The conversation sidebar shows
 enabled Agents. Local refers to the CLI process, which may call a remote model.
 A Cherry model provider is optional.
 

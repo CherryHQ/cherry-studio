@@ -10,13 +10,13 @@ The Launchpad brings together Cherry Studio's core features. You can select a mo
 
 Closing the last tab returns you to Launchpad.
 
-![The 12 built-in app entries in the Launchpad](../../../../assets/b4539807b479a62f865de58f.webp)
+![Built-in app entries in an earlier version of Launchpad](../../../../assets/b4539807b479a62f865de58f.webp)
 
 *Captured in an earlier version, where the **Mini Apps** tile was labeled **MiniApp**.*
 
 ## Default Apps
 
-The Launchpad currently includes 12 built-in apps:
+The Launchpad currently includes 13 built-in apps:
 
 | App | Purpose |
 | --------------------------------------- | ----------------------- |
@@ -29,9 +29,10 @@ The Launchpad currently includes 12 built-in apps:
 | [Mini Apps](../../cherry-studio/preview/app/README.md) | Use web applications within Cherry Studio |
 | [Knowledge Base](knowledge-base.md) | Import documents for retrieval and Q&A |
 | [Files](files.md) | View and manage files used within the app |
-| [Agent services](../../advanced-basic/developer-tools/code-cli.md) | Install, configure, and launch AI coding CLI tools |
+| [Agents](../../advanced-basic/developer-tools/code-cli.md) | Install, configure, and launch AI coding CLI tools |
 | [Notes](notes.md) | Create and organize Markdown notes |
 | [Unified Gateway](../../advanced-basic/developer-tools/api-gateway.md) | Let external tools call your configured models through Cherry Studio |
+| [Usage](../../pre-basic/settings/usage.md) | View model requests, token usage, and estimated costs |
 
 ## Reorder Apps
 

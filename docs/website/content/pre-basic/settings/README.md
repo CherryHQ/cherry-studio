@@ -4,7 +4,7 @@ icon: gear
 
 # 软件设置
 
-Cherry Studio 的设置面板覆盖 **模型配置、工具能力、界面偏好、效率工具与系统行为** 等所有选项。设置左侧按 **模型 / 工具 / 偏好 / 效率 / 系统** 五大块分组，本节按同样的分组给出地图，方便你按需跳转。
+Cherry Studio 的设置面板覆盖 **模型配置、工具能力、界面偏好、效率工具与系统行为** 等所有选项。设置左侧先列出模型等常用入口，接着按 **扩展 / 工具 / 偏好 / 效率 / 其他** 分组。
 
 ### 模型
 
@@ -13,14 +13,20 @@ Cherry Studio 的设置面板覆盖 **模型配置、工具能力、界面偏好
 | 模型服务 | [模型服务](../providers/) | 服务商添加、密钥、API 地址、多 Key 轮询 |
 | 默认模型 | [默认模型设置](default-models.md) | 全局默认对话 / 命名 / 翻译等模型 |
 | 本地模型 | [本地模型](local-models.md) | 内置、离线运行的嵌入模型与 OCR 模型 |
-| 统一网关| [统一网关](../../advanced-basic/developer-tools/api-gateway.md) | 对外暴露本地 OpenAI 兼容 API |
 
-### 工具
+从「启动台 → [统一网关](../../advanced-basic/developer-tools/api-gateway.md)」打开本地 OpenAI 兼容 API 的配置页。
+
+### 扩展
 
 | 设置项 | 文档 | 内容 |
 | --- | --- | --- |
 | MCP | [MCP 与外部工具](../../advanced-basic/extensions/mcp/) | Model Context Protocol 工具接入 |
 | 技能 | [技能与能力库](../../advanced-basic/extensions/skills.md) | 为助手或智能体加装专项能力 |
+
+### 工具
+
+| 设置项 | 文档 | 内容 |
+| --- | --- | --- |
 | 提示词 | — | 提示词模板的管理与调用（文档待补充）|
 | 浏览器 | — | 内置浏览器与网页内容获取（文档待补充）|
 | 网络搜索 | [联网模式](../websearch/) | 免费联网、Tavily、火山引擎、SearXNG 等 |

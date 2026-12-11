@@ -60,7 +60,7 @@ function TabBarAccountMenu() {
 
   return (
     <UserAccountMenu open={open} onOpenChange={setOpen} align="end">
-      <DropdownMenuTrigger asChild data-notification-anchor="left">
+      <DropdownMenuTrigger asChild data-notification-anchor="left" data-navigation-account="tabs">
         <Button
           type="button"
           variant="ghost"

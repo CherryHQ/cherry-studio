@@ -6,7 +6,7 @@ import { type ElectronApplication, type Locator, type Page, type TestInfo } from
 import en from '../../../src/renderer/i18n/locales/en-us.json'
 import { ThemeMode } from '../../../src/shared/data/preference/preferenceTypes'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
-import { resizeGlobalSidebar } from '../regression/helpers/navigation'
+import { resizeGlobalSidebar, revealGlobalSidebar } from '../regression/helpers/navigation'
 import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 
 const ALPHA = 'Active tab Alpha'
@@ -139,10 +139,6 @@ async function expectSelection(page: Page, selected: string, opaque: boolean) {
     expect((await navigationState(tab(page, selected))).surfaceContrast).toBeGreaterThan(
       (await navigationState(tab(page, other))).surfaceContrast
     )
-    const sidebar = await navigationState(page.locator('[data-ui~="app.sidebar"] [aria-current="page"]'))
-    const active = await navigationState(tab(page, selected))
-    expect(sidebar.background).toEqual(active.background)
-    expect(sidebar.foreground).toBe(active.foreground)
   }).toPass({ timeout: 10_000 })
 }
 
@@ -322,12 +318,18 @@ for (const style of ['opaque', 'transparent'] as const) {
       await tab(page, BETA).focus()
       await expect.poll(async () => (await navigationState(tab(page, BETA))).focusVisible).toBe(true)
       await expectSelection(page, BETA, opaque)
+      const activeTabState = await navigationState(tab(page, BETA))
+      await revealGlobalSidebar(page)
       const sidebar = page.locator('[data-ui~="app.sidebar"] [aria-current="page"]')
+      const sidebarState = await navigationState(sidebar)
+      expect(sidebarState.background).toEqual(activeTabState.background)
+      expect(sidebarState.foreground).toBe(activeTabState.foreground)
+      await page.keyboard.press('Tab')
       await sidebar.focus()
       await expect.poll(async () => (await navigationState(sidebar)).focusVisible).toBe(true)
       await expectTabState(sidebar, true, opaque)
-      await tab(page, BETA).click()
-      await parkPointer(page)
+      await composer(page).click({ position: { x: 4, y: 4 }, force: true })
+      await expect(sidebar).toHaveCount(0)
       await testInfo.attach('computed-selection', {
         body: JSON.stringify(
           {

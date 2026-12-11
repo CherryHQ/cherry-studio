@@ -49,7 +49,12 @@ function NavigationModeMenu({ runAfterClose }: { runAfterClose: (action: () => v
           value={mode}
           onValueChange={(next) => {
             if (next === mode) return
-            runAfterClose(() => setSidebarWidth(next === 'sidebar' ? SIDEBAR_ICON_WIDTH : 0))
+            runAfterClose(() => {
+              setSidebarWidth(next === 'sidebar' ? SIDEBAR_ICON_WIDTH : 0)
+              requestAnimationFrame(() => {
+                document.querySelector<HTMLElement>(`[data-navigation-account="${next}"]`)?.focus()
+              })
+            })
           }}>
           <DropdownMenuRadioItem value="sidebar">
             <PanelLeft className="size-3.5 text-muted-foreground" aria-hidden />

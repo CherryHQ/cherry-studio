@@ -319,7 +319,7 @@ export function useSidebarActivationGateway(): SidebarActivationGateway {
           return
         }
       }
-      openTab(destination.url, {
+      openTab(destination.newTabUrl ?? destination.url, {
         forceNew: true,
         title: destination.title,
         icon: destination.icon,

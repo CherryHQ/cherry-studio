@@ -126,12 +126,14 @@ export async function openLaunchpad(page: Page): Promise<void> {
   if (await page.getByRole('heading', { name: 'Apps', exact: true }).isVisible()) return
   await leaveSettings(page)
   const tabBar = page.locator('[data-ui~="app.tab-bar"]')
-  const legacyLaunchpad = tabBar.locator('button[data-launchpad-button]')
-  if (await legacyLaunchpad.isVisible()) {
+  const tabBarLaunchpad = tabBar.locator(
+    'button[data-launchpad-button], button[aria-label="Launchpad"]:not([data-tab-id])'
+  )
+  if (await tabBarLaunchpad.isVisible()) {
     // Move beyond the floating sidebar so it can dismiss before the click.
     const bounds = await tabBar.boundingBox()
     if (bounds) await page.mouse.move(bounds.x + bounds.width - 1, bounds.y + bounds.height / 2)
-    await legacyLaunchpad.click()
+    await tabBarLaunchpad.click()
   } else {
     await revealGlobalSidebar(page)
     await globalSidebar(page).getByRole('button', { name: 'Launchpad', exact: true }).click()
@@ -205,7 +207,10 @@ export async function selectSidebarApp(page: Page, name: string): Promise<void> 
     Work: '[data-ui~="agent.view"]:visible'
   }[name]
   await leaveSettings(page)
-  const sidebarButton = globalSidebar(page).getByRole('button', { name, exact: true }).first()
+  const sidebarButton = globalSidebar(page)
+    .getByRole('button', { name, exact: true })
+    .and(page.locator('button'))
+    .first()
   if (!(await sidebarButton.isVisible())) await revealGlobalSidebar(page)
   if (await sidebarButton.isVisible()) {
     await sidebarButton.click({ noWaitAfter: true })

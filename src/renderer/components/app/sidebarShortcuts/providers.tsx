@@ -423,6 +423,7 @@ const codeCliProvider: SidebarShortcutProvider = {
     const isActiveToolUrl = (url: string) => isActiveResourceUrl(url, '/settings/local-agents', 'tool', tool.value)
     gateway.openWorkspace({
       url: `/settings/local-agents?tool=${encodeURIComponent(tool.value)}`,
+      newTabUrl: `/app/local-agents?tool=${encodeURIComponent(tool.value)}`,
       title: i18n.t(tool.label),
       matchesCurrent: isActiveToolUrl,
       matchesTab: isActiveToolUrl
@@ -475,6 +476,7 @@ const localAgentProvider: SidebarShortcutProvider = {
     const matches = (url: string) => isActiveResourceUrl(url, '/settings/local-agents', 'id', target.locator.resourceId)
     gateway.openWorkspace({
       url: `/settings/local-agents?id=${encodeURIComponent(target.locator.resourceId)}`,
+      newTabUrl: `/app/local-agents?id=${encodeURIComponent(target.locator.resourceId)}`,
       title: resource.label,
       matchesCurrent: matches,
       matchesTab: matches

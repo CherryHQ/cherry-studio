@@ -4,7 +4,7 @@ icon: gear
 
 # Settings
 
-Cherry Studio's settings panel covers everything from **model configuration and tools to interface preferences, efficiency tools and system behavior**. The left side of Settings is grouped into **Models / Tools / Preferences / Efficiency / System**; this section maps out the same groups so you can jump to what you need.
+Cherry Studio's settings panel covers everything from **model configuration and tools to interface preferences, efficiency tools and system behavior**. The sidebar starts with frequently used entries such as model settings, followed by **Extensions / Tools / Preferences / Efficiency / Other**.
 
 ### Models
 
@@ -13,14 +13,20 @@ Cherry Studio's settings panel covers everything from **model configuration and 
 | Model Provider | [Model Service Configuration](../../../pre-basic/providers/README.md) | Adding providers, API keys, API host, rotating multiple keys |
 | Default Model | [Default Model Settings](default-models.md) | Global default models for chat, naming, translation and more |
 | Local Models | [Local Models](../../../pre-basic/settings/local-models.md) | Built-in embedding and OCR models that run offline |
-| Unified Gateway | [Unified Gateway](../../../advanced-basic/developer-tools/api-gateway.md) | Exposes a local OpenAI-compatible API |
 
-### Tools
+Open **Launchpad → [Unified Gateway](../../../advanced-basic/developer-tools/api-gateway.md)** to configure the local OpenAI-compatible API.
+
+### Extensions
 
 | Setting | Doc | What it covers |
 | --- | --- | --- |
 | MCP | [MCP and External Tools](../../../advanced-basic/extensions/mcp/README.md) | Connecting Model Context Protocol tools |
 | Skills | [Skills](../../../advanced-basic/extensions/skills.md) | Adding specialized abilities to assistants or Agents |
+
+### Tools
+
+| Setting | Doc | What it covers |
+| --- | --- | --- |
 | Prompts | — | Not documented yet |
 | Browser | — | Not documented yet |
 | Web Search | [Web Search Mode](../../../websearch/README.md) | Free web search, Tavily, Volcengine, SearXNG and more |

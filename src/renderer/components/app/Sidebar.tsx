@@ -140,6 +140,7 @@ export default function Sidebar({
         asChild
         className="relative"
         data-notification-anchor="left"
+        data-navigation-account="sidebar"
         aria-describedby={notificationCenter?.hasUnread || showSubscribeDot ? unreadDescriptionId : undefined}>
         {trigger}
       </DropdownMenuTrigger>

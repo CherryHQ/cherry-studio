@@ -17,6 +17,7 @@ export interface SidebarActivationGateway {
   openWorkspace(
     destination: {
       url: string
+      newTabUrl?: string
       title: string
       icon?: string
       conversation?: ConversationNavigationTarget

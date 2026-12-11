@@ -5,6 +5,10 @@ import { isPageTitledRoute, isTopLevelRoute } from '@renderer/utils/routeTitle'
 
 const HISTORY_LIMIT = 100
 
+function isSameDestination(first: Tab, second: Tab): boolean {
+  return first.id === second.id && first.url === second.url && first.type === second.type
+}
+
 export function useWorkspaceNavigationHistory({
   activeTab,
   tabs,
@@ -46,18 +50,25 @@ export function useWorkspaceNavigationHistory({
     })
   }
 
-  const isOpen = (entry: Tab) => tabs.some((tab) => tab.id === entry.id)
-  const backIndex = history.entries.findLastIndex((entry, index) => index < history.index && isOpen(entry))
-  const forwardIndex = history.entries.findIndex((entry, index) => index > history.index && isOpen(entry))
+  const canVisit = (entry: Tab) => {
+    const target = tabs.find((tab) => tab.id === entry.id)
+    return (
+      target &&
+      (!target.isPinned || isSameDestination(target, entry)) &&
+      (!activeTab || !isSameDestination(activeTab, entry))
+    )
+  }
+  const backIndex = history.entries.findLastIndex((entry, index) => index < history.index && canVisit(entry))
+  const forwardIndex = history.entries.findIndex((entry, index) => index > history.index && canVisit(entry))
 
   const navigate = (index: number) => {
     const entry = history.entries[index]
-    if (!entry) return
+    if (!entry || !canVisit(entry)) return
     const target = tabs.find((tab) => tab.id === entry.id)
     if (!target) return
 
     setHistory({ ...history, index })
-    if (target.url !== entry.url || target.type !== entry.type) {
+    if (!isSameDestination(target, entry)) {
       updateTab(entry.id, {
         type: entry.type,
         url: entry.url,

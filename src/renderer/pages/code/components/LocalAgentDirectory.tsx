@@ -53,6 +53,7 @@ import { loggerService } from '@renderer/services/LoggerService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { openExternalWebsiteFromLink } from '@renderer/services/website'
 import { codeCliForLocalAgent } from '@renderer/utils/agent/codeCliForLocalAgent'
 import { classifyLocalAgentError } from '@renderer/utils/agent/localAgentError'
 import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversationEntry'
@@ -1140,7 +1141,11 @@ export function LocalAgentDetails({
               <LocalAgentIcon presetId={preset?.id} size={26} variant="card" />
               <h1 className="truncate text-[15px] leading-tight font-semibold text-foreground">
                 {preset ? (
-                  <a className="text-inherit no-underline" href={preset.helpUrl} target="_blank" rel="noreferrer">
+                  <a
+                    className="text-inherit no-underline"
+                    href={preset.helpUrl}
+                    onClick={openExternalWebsiteFromLink}
+                    onAuxClick={openExternalWebsiteFromLink}>
                     {displayName}
                   </a>
                 ) : (
@@ -1184,7 +1189,10 @@ export function LocalAgentDetails({
                   variant="link"
                   size="sm"
                   className="px-1 text-muted-foreground hover:text-foreground focus-visible:text-foreground">
-                  <a href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL} target="_blank" rel="noreferrer">
+                  <a
+                    href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
+                    onClick={openExternalWebsiteFromLink}
+                    onAuxClick={openExternalWebsiteFromLink}>
                     {t('settings.about.feedback.button')}
                     <ArrowUpRight className="size-3" aria-hidden />
                   </a>
