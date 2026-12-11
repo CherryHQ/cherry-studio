@@ -62,7 +62,7 @@ type ManualBackupOptions = { customFileName?: string }
 
 export async function backup(skipBackupFile = false) {
   const filename = `cherry-studio.${dayjs().format('YYYYMMDDHHmm')}.zip`
-  const selectFolder = await window.api.file.selectFolder()
+  const selectFolder = await ipcApi.request('file.select_folder', {})
   if (selectFolder) {
     // Use the direct compatibility archive with the selected full or slim resource set.
     await window.api.backup.backup(filename, selectFolder, skipBackupFile)

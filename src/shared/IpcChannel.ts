@@ -26,7 +26,6 @@ export enum IpcChannel {
   File_Rename = 'file:rename',
   File_RenameDir = 'file:renameDir',
   File_Get = 'file:get',
-  File_SelectFolder = 'file:selectFolder',
   File_CreateTempFile = 'file:createTempFile',
   File_Mkdir = 'file:mkdir',
   File_Write = 'file:write',
@@ -37,7 +36,6 @@ export enum IpcChannel {
   File_ListDirectory = 'file:listDirectory',
   File_ListDirectoryEntries = 'file:listDirectoryEntries',
   File_CheckFileName = 'file:checkFileName',
-  File_ValidateNotesDirectory = 'file:validateNotesDirectory',
   File_BatchUploadMarkdown = 'file:batchUploadMarkdown',
 
   // backup
