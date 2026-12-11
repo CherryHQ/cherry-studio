@@ -2,6 +2,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AiStreamOpenRequest } from '@shared/ai/transport'
+import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 // ── Service mocks ────────────────────────────────────────────────────
 
@@ -285,8 +286,76 @@ describe('TemporaryChatContextProvider', () => {
     )
     expect(kbPrepared.models[0].request.runtime).toBeUndefined()
 
-    // Assistant-backed temporary chat stays on default path even when oneShot
+    // Assistant-backed temporary chat with NO tools/KB/search/image/browser routes through ephemeral-pi-durable
+    getTopicMock.mockReturnValue({ id: '1', assistantId: 'asst_prompt_only' })
+    getAssistantByIdMock.mockReturnValue({
+      id: 'asst_prompt_only',
+      prompt: 'Respond succinctly.',
+      modelId: 'openai::gpt-4o',
+      mcpServerIds: [],
+      knowledgeBaseIds: [],
+      settings: {
+        ...DEFAULT_ASSISTANT_SETTINGS,
+        temperature: 0.3,
+        enableTemperature: true,
+        maxTokens: 1024,
+        enableMaxTokens: true,
+        reasoning_effort: 'medium',
+        replyLanguage: { mode: 'custom', language: 'Japanese' }
+      }
+    })
+    const promptOnlyPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+      hasLiveStream: false
+    })
+    expect(promptOnlyPrepared.models[0].request.runtime).toEqual({
+      kind: 'ephemeral-pi-durable',
+      instructions: 'Respond succinctly.',
+      temperature: 0.3,
+      maxOutputTokens: 1024,
+      effectiveLanguage: 'Japanese'
+    })
+    expect(promptOnlyPrepared.models[0].request.reasoningEffort).toBe('medium')
+
+    // replyLanguage: { mode: 'off' } omits effectiveLanguage
+    getAssistantByIdMock.mockReturnValue({
+      id: 'asst_lang_off',
+      prompt: 'Respond succinctly.',
+      modelId: 'openai::gpt-4o',
+      mcpServerIds: [],
+      knowledgeBaseIds: [],
+      settings: {
+        ...DEFAULT_ASSISTANT_SETTINGS,
+        replyLanguage: { mode: 'off' }
+      }
+    })
+    const langOffPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+      hasLiveStream: false
+    })
+    expect(langOffPrepared.models[0].request.runtime).toEqual({
+      kind: 'ephemeral-pi-durable',
+      instructions: 'Respond succinctly.'
+    })
+
+    // Assistant with webSearch enabled stays on default streamSdkText path
+    getAssistantByIdMock.mockReturnValue({
+      id: 'asst_search',
+      prompt: 'Search.',
+      modelId: 'openai::gpt-4o',
+      mcpServerIds: [],
+      knowledgeBaseIds: [],
+      settings: {
+        ...DEFAULT_ASSISTANT_SETTINGS,
+        enableWebSearch: true
+      }
+    })
+    const searchAssistantPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+      hasLiveStream: false
+    })
+    expect(searchAssistantPrepared.models[0].request.runtime).toBeUndefined()
+
+    // Partial assistant mock (no settings) stays safely on default path
     getTopicMock.mockReturnValue({ id: '1', assistantId: 'asst_1' })
+    getAssistantByIdMock.mockReturnValue({ id: 'asst_1', modelId: 'openai::gpt-4o' })
     const assistantPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
       hasLiveStream: false
     })

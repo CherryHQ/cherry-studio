@@ -10,8 +10,10 @@ import { application } from '@application'
 import { assistantDataService } from '@data/services/AssistantService'
 import { loggerService } from '@logger'
 import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
+import { getEffectiveAssistantLanguage } from '@main/ai/utils/agentLanguage'
 import { temporaryChatService } from '@main/data/services/TemporaryChatService'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import type { Assistant } from '@shared/data/types/assistant'
 import { toContentRole } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
@@ -24,6 +26,25 @@ import type { CherryUIMessage, StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
 import type { MainDispatchRequest } from './dispatch'
 import { resolveAssistantModelId, resolveModels } from './modelResolution'
+
+function canUseEphemeralPiDurable(
+  assistant: Pick<Assistant, 'mcpServerIds' | 'knowledgeBaseIds' | 'settings'> | undefined,
+  opts: { knowledgeBaseIds?: readonly string[]; oneShot: boolean; genUiEnabled: boolean }
+): boolean {
+  if (opts.knowledgeBaseIds?.length) return false
+  if (!assistant) return opts.oneShot || !opts.genUiEnabled
+  if (!assistant.settings) return false
+  if (assistant.knowledgeBaseIds.length > 0) return false
+  if (assistant.mcpServerIds.length > 0 || assistant.settings.mcpMode === 'auto') return false
+  if (
+    assistant.settings.enableWebSearch ||
+    assistant.settings.enableGenerateImage ||
+    assistant.settings.enableBrowser
+  ) {
+    return false
+  }
+  return opts.oneShot || !opts.genUiEnabled
+}
 
 const logger = loggerService.withContext('TemporaryChatContextProvider')
 
@@ -132,10 +153,24 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
 
     const knowledgeBaseIds = getKnowledgeBaseIdsFromParts(req.userMessageParts)
     const oneShot = req.trigger === 'submit-message' && req.oneShot === true
-    const useEphemeralPiDurable =
-      !assistant &&
-      !knowledgeBaseIds?.length &&
-      (oneShot || !application.get('PreferenceService').get('chat.gen_ui.enabled'))
+    const genUiEnabled = application.get('PreferenceService').get('chat.gen_ui.enabled')
+    const settings = assistant?.settings
+    const assistantOverrides = settings
+      ? {
+          ...(settings.enableTemperature && Number.isFinite(settings.temperature)
+            ? { temperature: settings.temperature }
+            : {}),
+          ...(settings.enableTopP && Number.isFinite(settings.topP) ? { topP: settings.topP } : {}),
+          ...(settings.enableMaxTokens && Number.isInteger(settings.maxTokens) && settings.maxTokens >= 1
+            ? { maxOutputTokens: settings.maxTokens }
+            : {}),
+          ...(settings.reasoning_summary !== undefined && { reasoningSummary: settings.reasoning_summary })
+        }
+      : undefined
+    const useEphemeralPiDurable = canUseEphemeralPiDurable(assistant, { knowledgeBaseIds, oneShot, genUiEnabled })
+    const effectiveLanguage = assistant?.settings
+      ? getEffectiveAssistantLanguage({ settings: assistant.settings })
+      : null
 
     const streamRequest: AiStreamRequest = {
       conversation: { id: req.topicId, topicId: req.topicId },
@@ -145,11 +180,22 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       messageId,
       messages: history,
       knowledgeBaseIds,
-      reasoningEffort: req.trigger === 'submit-message' ? req.reasoningEffort : undefined,
-      serviceTier: req.trigger === 'submit-message' ? req.serviceTier : undefined,
+      reasoningEffort:
+        (req.trigger === 'submit-message' ? req.reasoningEffort : undefined) ?? assistant?.settings?.reasoning_effort,
+      serviceTier:
+        (req.trigger === 'submit-message' ? req.serviceTier : undefined) ?? assistant?.settings?.service_tier,
       ...(req.trigger === 'submit-message' && req.fastMode ? { fastMode: true } : {}),
       ...(oneShot ? { oneShot: true } : {}),
-      ...(useEphemeralPiDurable ? { runtime: { kind: 'ephemeral-pi-durable' } } : {})
+      ...(useEphemeralPiDurable
+        ? {
+            runtime: {
+              kind: 'ephemeral-pi-durable',
+              ...(assistant?.prompt ? { instructions: assistant.prompt } : {}),
+              ...assistantOverrides,
+              ...(effectiveLanguage !== null ? { effectiveLanguage } : {})
+            }
+          }
+        : {})
     }
 
     temporaryChatService.retainAvatar(req.topicId, messageSnapshot?.avatarFileId)

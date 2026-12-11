@@ -4,7 +4,7 @@ import type { ChatTransport, streamText, ToolChoice, ToolSet, UIMessage } from '
 import type { RecordAiInvocationInput, SourceSnapshot } from '@data/services/AiUsageRecordService'
 import type { RetainedContext } from '@main/ai/messages/retainedContext'
 import type { AgentRuntimeTraceContext } from '@main/ai/observability'
-import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
+import type { ReasoningSummary, ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
 import type { WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
@@ -143,6 +143,11 @@ export type AgentSessionStreamRuntime = { kind: 'agent-session'; sessionId: stri
 export type EphemeralPiDurableStreamRuntime = {
   kind: 'ephemeral-pi-durable'
   instructions?: string
+  effectiveLanguage?: string | null
+  temperature?: number
+  topP?: number
+  maxOutputTokens?: number
+  reasoningSummary?: ReasoningSummary
 }
 
 /** Main-internal streaming chat request with a required stream topic. */

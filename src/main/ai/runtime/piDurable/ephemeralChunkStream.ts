@@ -31,7 +31,18 @@ const ZERO_USAGE: AssistantMessage['usage'] = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
 }
 
-const DATA_IMAGE_BASE64_RE = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/
+const IMAGE_MIME_RE = /^image\/[a-zA-Z0-9.+-]+$/
+
+/** Parse `data:image/...;base64,...` in O(1) prefix work without scanning multi-MB payloads via regex. */
+function parseBase64ImageDataUrl(url: string): { mimeType: string; data: string } | null {
+  if (!url.startsWith('data:image/')) return null
+  const marker = url.indexOf(';base64,', 11)
+  if (marker < 0) return null
+  const mimeType = url.slice(5, marker)
+  if (!IMAGE_MIME_RE.test(mimeType)) return null
+  const data = url.slice(marker + 8)
+  return data.length > 0 ? { mimeType, data } : null
+}
 
 function toPiUserContent(parts: UIMessage['parts']): UserInput | null {
   const blocks: (TextContent | ImageContent)[] = []
@@ -44,9 +55,9 @@ function toPiUserContent(parts: UIMessage['parts']): UserInput | null {
       continue
     }
     if (part.type === 'file') {
-      const match = typeof part.url === 'string' ? DATA_IMAGE_BASE64_RE.exec(part.url) : null
-      if (!match) return null
-      blocks.push({ type: 'image', mimeType: match[1], data: match[2] })
+      const parsed = typeof part.url === 'string' ? parseBase64ImageDataUrl(part.url) : null
+      if (!parsed) return null
+      blocks.push({ type: 'image', mimeType: parsed.mimeType, data: parsed.data })
       continue
     }
     // Metadata-only data parts (e.g. data-knowledge-scope) do not block conversion;
@@ -135,6 +146,7 @@ interface EphemeralPiDurableStreamOptions {
   provider: Provider
   model: Model
   instructions?: string
+  effectiveLanguage?: string | null
   seedMessages?: readonly Message[]
   prompt: string | UserInput
   temperature?: number
@@ -166,6 +178,7 @@ export async function createEphemeralPiDurableStreamSource(
     provider: options.provider,
     model: options.model,
     instructions: options.instructions,
+    effectiveLanguage: options.effectiveLanguage,
     seedMessages: options.seedMessages,
     temperature: options.temperature,
     topP: options.topP,

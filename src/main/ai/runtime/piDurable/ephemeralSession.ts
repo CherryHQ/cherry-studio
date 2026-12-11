@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import type { AssistantMessage, Message, TextContent, ThinkingContent } from '@earendil-works/pi-ai'
+import type { AssistantMessage, Message } from '@earendil-works/pi-ai'
 import type {
   ConversationView,
   EntryId,
@@ -61,18 +61,52 @@ interface EphemeralPiDurableSession {
   dispose(): Promise<void>
 }
 
+function loadEphemeralModulesOnce() {
+  return Promise.all([
+    import('@earendil-works/chord/context'),
+    import('@earendil-works/pi-durable'),
+    import('@earendil-works/pi-durable/storage/memory'),
+    loadPiSdk()
+  ])
+}
+
+let runtimeModulesPromise: ReturnType<typeof loadEphemeralModulesOnce> | undefined
+
+function loadEphemeralRuntimeModules() {
+  return (runtimeModulesPromise ??= loadEphemeralModulesOnce().catch((error) => {
+    runtimeModulesPromise = undefined
+    throw error
+  }))
+}
+
 function extractAssistantText(message: Pick<AssistantMessage, 'content'>): string {
-  return message.content
-    .filter((part): part is TextContent => part.type === 'text')
-    .map((part) => part.text)
-    .join('')
+  const { content } = message
+  if (content.length === 0) return ''
+  if (content.length === 1) {
+    const part = content[0]
+    return part.type === 'text' ? part.text : ''
+  }
+  let out = ''
+  for (let i = 0; i < content.length; i++) {
+    const part = content[i]
+    if (part.type === 'text') out += part.text
+  }
+  return out
 }
 
 function extractAssistantThinking(message: Pick<AssistantMessage, 'content'>): string {
-  return message.content
-    .filter((part): part is ThinkingContent => part.type === 'thinking')
-    .map((part) => part.thinking)
-    .join('')
+  const { content } = message
+  if (content.length === 0) return ''
+  if (content.length === 1) {
+    const part = content[0]
+    return part.type === 'thinking' ? part.thinking : ''
+  }
+  let out = ''
+  for (let i = 0; i < content.length; i++) {
+    const part = content[i]
+    if (part.type === 'thinking') out += part.thinking
+  }
+  return out
 }
 
 /**
@@ -85,12 +119,8 @@ export async function createEphemeralPiDurableSession(
   const sessionId = options.sessionId ?? randomUUID()
   const { provider, model } = options
 
-  const [{ BACKGROUND_CONTEXT }, { createRegistry, Harness }, { MemoryStorage }, pi] = await Promise.all([
-    import('@earendil-works/chord/context'),
-    import('@earendil-works/pi-durable'),
-    import('@earendil-works/pi-durable/storage/memory'),
-    loadPiSdk()
-  ])
+  const [{ BACKGROUND_CONTEXT }, { createRegistry, Harness }, { MemoryStorage }, pi] =
+    await loadEphemeralRuntimeModules()
 
   const prompt = await buildDurablePrompt(pi, {
     agent: {
@@ -175,6 +205,7 @@ export async function createEphemeralPiDurableSession(
     const seenEntryIds = new Set<EntryId>()
     const assistantByEntry = new Map<EntryId, AssistantMessage>()
     const turnListeners = new Set<(event: EphemeralSessionEvent) => void>()
+    let processedEntryCount = 0
     let currentGenText = ''
     let currentGenThinking = ''
     let activeGenKey: string | undefined
@@ -189,7 +220,11 @@ export async function createEphemeralPiDurableSession(
     }
 
     const processView = (view: ConversationView) => {
-      for (const entry of view.entries) {
+      if (view.entries.length < processedEntryCount) {
+        processedEntryCount = 0
+      }
+      for (let i = processedEntryCount; i < view.entries.length; i++) {
+        const entry = view.entries[i]
         if (seenEntryIds.has(entry.id)) continue
         seenEntryIds.add(entry.id)
         if (entry.kind !== 'pi.assistant' || entry.model?.[0]?.role !== 'assistant') continue
@@ -212,6 +247,7 @@ export async function createEphemeralPiDurableSession(
         activeGenKey = undefined
         assistantByEntry.set(entry.id, msg)
       }
+      processedEntryCount = view.entries.length
 
       const live = view.docs['pi.live'] as LiveState | undefined
       if (live?.generation?.message) {

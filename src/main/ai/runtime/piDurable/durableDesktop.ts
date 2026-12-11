@@ -43,19 +43,20 @@ export async function prepareDurableDesktop(
     input.modelId,
     input.knowledgeBaseIds
   )
-  await warmAgentMcpToolCatalogs(discovery.agent.mcps ?? [])
-  const snapshot = await capturePiConnectionSnapshot(
-    input.sessionId,
-    input.agentId,
-    input.modelId,
-    input.knowledgeBaseIds
-  )
+  const hasUserMcps = (discovery.agent.mcps?.length ?? 0) > 0
+  let snapshot = discovery
+  if (hasUserMcps) {
+    await warmAgentMcpToolCatalogs(discovery.agent.mcps ?? [])
+    snapshot = await capturePiConnectionSnapshot(input.sessionId, input.agentId, input.modelId, input.knowledgeBaseIds)
+  }
   const { session, agent } = snapshot
   const cwd = session.workspace.path
   await prepareAgentSessionWorkspaceDirectory(session)
   let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
   let disabled = new Set((agent.disabledTools ?? []).map(normalizePiDisabledToolId))
   const shellDisabled = disabled.has('bash') && (process.platform !== 'win32' || disabled.has('powershell'))
+  const readDisabled = disabled.has('read')
+  const allCodingDisabled = readDisabled && disabled.has('write') && disabled.has('edit') && shellDisabled
   const codemodeDisabled = disabled.has('codemode')
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
   const mountedServers = resolveMountedMcpServers(agent, {
@@ -83,13 +84,13 @@ export async function prepareDurableDesktop(
     env
   ] = await Promise.all([
     import('@earendil-works/pi-durable'),
-    import('@earendil-works/pi-durable/tools'),
+    allCodingDisabled ? Promise.resolve(undefined) : import('@earendil-works/pi-durable/tools'),
     import('@earendil-works/pi-durable/env/node'),
     import('@earendil-works/chord/context'),
     codemodeDisabled ? Promise.resolve(undefined) : import('@earendil-works/pi-durable/codemode'),
     import('@earendil-works/pi-durable/tool-search'),
     codemodeDisabled ? Promise.resolve(undefined) : import('@earendil-works/pi-codemode'),
-    import('@earendil-works/pi-durable/images/node'),
+    readDisabled ? Promise.resolve(undefined) : import('@earendil-works/pi-durable/images/node'),
     loadPiSdk(),
     shellDisabled ? Promise.resolve<Record<string, string>>({}) : getShellEnv()
   ])
@@ -151,30 +152,34 @@ export async function prepareDurableDesktop(
       })
     }
     const registry = native.createRegistry()
-    const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
     let commandPrefix: string | undefined
-    if (shellDisabled) {
-      registry.install(
-        native.defineExtension({
-          ...coding,
-          tools: (coding.tools ?? []).filter((tool) => tool.name !== 'bash' && tool.name !== 'powershell')
-        })
+    if (!allCodingDisabled && tools) {
+      const coding = tools.createCodingTools(
+        readDisabled || !images ? {} : { images: await images.createNodePhotonImages() }
       )
-    } else {
-      const loginPath = getPathFromEnvironment(env)
-      // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
-      commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
-      const bash = tools.createBashTool({ commandPrefix })
-      registry.install(
-        native.defineExtension({
-          ...coding,
-          tools: [
-            ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
-            sandbox ? sandbox.wrapBash(withDurableShellTimeout(bash)) : withDurableShellTimeout(bash),
-            ...(process.platform === 'win32' ? [withDurableShellTimeout(tools.createPowerShellTool())] : [])
-          ]
-        })
-      )
+      if (shellDisabled) {
+        registry.install(
+          native.defineExtension({
+            ...coding,
+            tools: (coding.tools ?? []).filter((tool) => tool.name !== 'bash' && tool.name !== 'powershell')
+          })
+        )
+      } else {
+        const loginPath = getPathFromEnvironment(env)
+        // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
+        commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+        const bash = tools.createBashTool({ commandPrefix })
+        registry.install(
+          native.defineExtension({
+            ...coding,
+            tools: [
+              ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
+              sandbox ? sandbox.wrapBash(withDurableShellTimeout(bash)) : withDurableShellTimeout(bash),
+              ...(process.platform === 'win32' ? [withDurableShellTimeout(tools.createPowerShellTool())] : [])
+            ]
+          })
+        )
+      }
     }
     if (!codemodeDisabled && codemodeExtModule && codemodePkgModule) {
       registry.install(
