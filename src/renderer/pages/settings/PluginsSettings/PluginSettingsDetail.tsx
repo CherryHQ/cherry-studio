@@ -87,8 +87,10 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
       pendingTimerRef.current = null
     }
     if (field.type === 'number') {
-      const parsed = Number(raw)
-      if (!Number.isNaN(parsed) && parsed !== resolvedValue) latestOnChangeRef.current(parsed)
+      const trimmed = raw.trim()
+      if (!trimmed) return
+      const parsed = Number(trimmed)
+      if (Number.isFinite(parsed) && parsed !== resolvedValue) latestOnChangeRef.current(parsed)
     } else if (raw !== resolvedValue) {
       latestOnChangeRef.current(raw)
     }

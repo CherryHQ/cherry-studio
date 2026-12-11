@@ -520,4 +520,58 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       unregisterEnabled.dispose()
     }
   })
+
+  it('does not persist 0 when clearing a number schema field, while persisting explicit 0', async () => {
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.number',
+        settings: {
+          titleKey: 'Fixture Number',
+          schema: [{ key: 'maxRetries', type: 'number', labelKey: 'Max Retries', defaultValue: 10 }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.list') {
+        return [
+          {
+            id: 'fixture.number',
+            version: '1.0.0',
+            builtin: true,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1
+          }
+        ]
+      }
+      if (route === 'plugin.settings.get') {
+        return { maxRetries: 10 }
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId="fixture.number" registry={registry} />)
+
+    const input = await screen.findByDisplayValue('10')
+    expect(input).toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.blur(input)
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+    expect((input as HTMLInputElement).value).toBe('')
+
+    fireEvent.change(input, { target: { value: '0' } })
+    fireEvent.blur(input)
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+        pluginId: 'fixture.number',
+        key: 'maxRetries',
+        value: 0
+      })
+    })
+  })
 })
