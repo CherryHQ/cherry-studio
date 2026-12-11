@@ -903,8 +903,8 @@
     }
   ],
   "providers": {
-    "version": "30518558c1636167",
-    "count": 69,
+    "version": "49364a2f35d267f5",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -1181,6 +1181,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "xiuai",
+        "name": "XiuAI"
       }
     ]
   },

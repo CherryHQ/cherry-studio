@@ -84,6 +84,7 @@ const providerKeyMap = {
   vertexai: 'provider.vertexai',
   voyageai: 'provider.voyageai',
   xirang: 'provider.xirang',
+  xiuai: 'provider.xiuai',
   yi: 'provider.yi',
   zhinao: 'provider.zhinao',
   zhipu: 'provider.zhipu',
