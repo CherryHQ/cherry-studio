@@ -2507,6 +2507,8 @@
   "library.config.dialogs.create.auto.purpose_label": "用途（选填）",
   "library.config.dialogs.create.auto.submit": "自动创建",
   "library.config.dialogs.create.avatar_aria": "选择头像",
+  "library.config.dialogs.create.avatar_cherry_ip": "Cherry IP 换装",
+  "library.config.dialogs.create.avatar_emoji_tab": "表情",
   "library.config.dialogs.create.avatar_name_label": "头像和名称",
   "library.config.dialogs.create.avatar_random": "随机头像",
   "library.config.dialogs.create.avatar_remove_image": "移除图片",

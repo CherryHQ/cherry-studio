@@ -1,23 +1,26 @@
 import dayjs from 'dayjs'
 import { ArrowUpRight, MousePointerClick, Sparkle, Target, Terminal } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Checkbox, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
+import { deriveCherryIpStateFromMessage } from '@renderer/components/Avatar/deriveCherryIpState'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { Model } from '@renderer/types/model'
 import { getModelLogoRef } from '@renderer/utils/model'
 import { firstLetter, removeLeadingEmoji } from '@renderer/utils/naming'
 
+import { useMessageParts } from '../blocks/MessagePartsContext'
 import {
   useMessageListActions,
   useMessageListMeta,
   useMessageListSelection,
   useMessageRenderConfig,
-  useOptionalMessageListActions
+  useOptionalMessageListActions,
+  useOptionalMessageListItemActivityState
 } from '../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
@@ -124,7 +127,6 @@ const MessageHeader: FC<Props> = memo(
     const { t } = useTranslation()
     const messageStyle = renderConfig.messageStyle
     const isBubbleStyle = messageStyle === 'bubble'
-    const userAvatar = meta.userProfile?.avatar ?? ''
 
     const isMultiSelectMode = selection?.isMultiSelectMode ?? false
     const selectedMessageIds = selection?.selectedMessageIds
@@ -160,6 +162,31 @@ const MessageHeader: FC<Props> = memo(
     }, [authorName, displayModel, message.role, t, userName])
 
     const isAssistantMessage = message.role === 'assistant'
+    const liveParts = useMessageParts(message.id)
+    const activityState = useOptionalMessageListItemActivityState(message)
+    const isTurnActive =
+      isAssistantMessage && (activityState.isProcessing || activityState.isStreamLive || message.status === 'pending')
+    const prevActiveRef = useRef(isTurnActive)
+    const [justCompleted, setJustCompleted] = useState(false)
+    useEffect(() => {
+      const wasActive = prevActiveRef.current
+      prevActiveRef.current = isTurnActive
+      if (wasActive && !isTurnActive && message.status !== 'error' && message.status !== 'paused') {
+        setJustCompleted(true)
+        const timer = setTimeout(() => setJustCompleted(false), 3500)
+        return () => clearTimeout(timer)
+      }
+      if (isTurnActive || message.status === 'error' || message.status === 'paused') {
+        setJustCompleted(false)
+      }
+      return undefined
+    }, [isTurnActive, message.status])
+
+    const cherryState = useMemo(() => {
+      if (!isAssistantMessage) return 'idle'
+      const parts = liveParts.length > 0 ? liveParts : message.parts
+      return deriveCherryIpStateFromMessage(message.status, parts, justCompleted, isTurnActive)
+    }, [isAssistantMessage, message.status, liveParts, message.parts, justCompleted, isTurnActive])
     const delivery = message.delivery
     const hiddenContentHoverClass = isAssistantMessage
       ? 'group-hover/header:opacity-100'
@@ -171,11 +198,6 @@ const MessageHeader: FC<Props> = memo(
     const username = useMemo(() => removeLeadingEmoji(getUserName()), [getUserName])
     const avatarName = useMemo(() => firstLetter(authorName ?? username ?? '').toUpperCase(), [authorName, username])
 
-    const openUserProfile = useCallback(() => {
-      void actions.openUserProfile?.()
-    }, [actions])
-
-    const canOpenUserProfile = !!actions.openUserProfile
     const hasBodySlot = !!contentSlot || !!footerSlot
     const toggleAuthorProfile = isAssistantMessage ? actions.toggleAuthorProfile : undefined
 
@@ -184,6 +206,7 @@ const MessageHeader: FC<Props> = memo(
     ) : authorAvatar ? (
       <MessageAvatar
         avatar={authorAvatar}
+        cherryState={cherryState}
         fallback={authorSnapshot?.emoji || avatarName}
         onErrorCapture={() => setFailedAvatarKey(avatarKey)}
       />
@@ -205,7 +228,9 @@ const MessageHeader: FC<Props> = memo(
       <div
         className={`${showHeader ? 'message-header' : 'message-continuation'} group/header relative flex gap-2.5 ${hasBodySlot ? 'mb-0 items-start' : 'mb-2 items-center'}`}>
         {!showHeader ? (
-          <span aria-hidden className="w-8 shrink-0" />
+          isAssistantMessage || message.role === 'system' ? (
+            <span aria-hidden className="w-9 shrink-0" />
+          ) : null
         ) : message.role === 'system' ? (
           <MessageAvatarFrame className="bg-muted text-muted-foreground">
             <Terminal className={MESSAGE_MODEL_AVATAR_ICON_CLASS} aria-hidden="true" />
@@ -220,15 +245,13 @@ const MessageHeader: FC<Props> = memo(
           </button>
         ) : isAssistantMessage ? (
           assistantAvatar
-        ) : (
-          <MessageAvatar avatar={userAvatar} onClick={canOpenUserProfile ? openUserProfile : undefined} />
-        )}
+        ) : null}
         <div
           className={hasBodySlot ? 'message-body-column flex min-h-0 min-w-0 flex-1 flex-col' : 'flex min-w-0 flex-1'}>
           {showHeader && (
             <div key="identity" className="flex w-full min-w-0 items-center gap-1.5">
               <span
-                className="truncate text-sm leading-5 font-semibold"
+                className="truncate text-[14.5px] leading-5 font-semibold"
                 style={{
                   color: isBubbleStyle && theme === 'dark' ? 'white' : 'var(--foreground)'
                 }}>

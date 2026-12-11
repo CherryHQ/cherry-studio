@@ -67,6 +67,8 @@ export interface AgentConversationControlsProps {
   /** When given, the avatar becomes its own button (the profile pane toggle); the name keeps its action. */
   onAvatarClick?: () => void
   avatarActive?: boolean
+  /** Hide the agent avatar and edit/selector control (used in top bar). */
+  hideAgentControl?: boolean
 }
 
 function AgentControl({
@@ -410,7 +412,7 @@ function WorkspaceControl({
 export function AgentConversationControls(props: AgentConversationControlsProps) {
   return (
     <>
-      <AgentControl {...props} />
+      {props.hideAgentControl ? null : <AgentControl {...props} />}
       {props.agent?.type === 'local' ? (
         <LocalAgentModelControl
           key={props.agent.id}

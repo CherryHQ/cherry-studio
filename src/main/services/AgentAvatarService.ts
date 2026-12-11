@@ -1,5 +1,6 @@
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
+import { tagCherryIpAvatar } from '@shared/avatar/cherryIpPresets'
 import type { InputFor } from '@shared/ipc/types'
 import { Mutex } from '@shared/utils/async'
 
@@ -19,6 +20,8 @@ class AgentAvatarService {
       } else {
         dbService.withWriteTx((tx) => {
           if (avatar.kind === 'emoji') agentService.setAvatarEmojiTx(tx, agentId, avatar.emoji)
+          else if (avatar.kind === 'preset')
+            agentService.setAvatarEmojiTx(tx, agentId, tagCherryIpAvatar(avatar.preset))
           else {
             agentService.assertActiveTx(tx, agentId)
             agentService.clearAvatarSlotTx(tx, agentId)

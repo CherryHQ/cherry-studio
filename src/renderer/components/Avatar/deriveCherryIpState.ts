@@ -1,0 +1,62 @@
+import type { CherryIpState } from '@renderer/components/Avatar/CherryIpAvatar'
+import type { CherryMessagePart, MessageStatus } from '@shared/data/types/message'
+
+const SEARCH_TOOL_PATTERN = /search|retriev|knowledge|fetch|browse|grep|glob|read|lookup|web|memory|find|list/i
+
+/**
+ * Maps an assistant/agent message's live status, activity state, and streaming parts
+ * to the corresponding Cherry IP Morph animation state.
+ */
+export function deriveCherryIpStateFromMessage(
+  status: MessageStatus | undefined,
+  parts: readonly CherryMessagePart[] | undefined,
+  justCompleted = false,
+  isProcessing = false
+): CherryIpState {
+  const list = parts ?? []
+  const isLive = isProcessing || status === 'pending'
+
+  if (!isLive) {
+    if (status === 'error') return 'error'
+    if (status === 'paused') return 'paused'
+    if (status === 'success') return justCompleted ? 'success' : 'idle'
+    return 'idle'
+  }
+
+  // Any tool awaiting user confirmation or user question puts the avatar in paused state.
+  for (let i = list.length - 1; i >= 0; i--) {
+    const part = list[i] as Record<string, unknown>
+    const type = typeof part.type === 'string' ? part.type : ''
+    if (part.state === 'approval-requested') return 'paused'
+    if (type === 'data-permission-request' || type === 'data-ask-user-question') {
+      const data = part.data as Record<string, unknown> | undefined
+      if (!data?.status || data.status === 'pending') return 'paused'
+    }
+  }
+
+  // Inspect the most recent meaningful part to distinguish thinking / searching / running.
+  for (let i = list.length - 1; i >= 0; i--) {
+    const part = list[i] as Record<string, unknown>
+    const type = typeof part.type === 'string' ? part.type : ''
+
+    if (type === 'data-error') return 'error'
+    if (type === 'reasoning') {
+      return part.state === 'done' ? 'running' : 'thinking'
+    }
+    if (type === 'data-websearch' || type === 'data-knowledge' || type === 'data-citation') {
+      return 'searching'
+    }
+    if (type.startsWith('tool-') || type === 'dynamic-tool') {
+      const toolName = typeof part.toolName === 'string' ? part.toolName : type.startsWith('tool-') ? type.slice(5) : ''
+      if (part.state === 'output-error') return 'error'
+      if (SEARCH_TOOL_PATTERN.test(toolName)) return 'searching'
+      return 'running'
+    }
+    if (type === 'text') {
+      const text = typeof part.text === 'string' ? part.text : ''
+      return text.trim().length > 0 ? 'running' : 'thinking'
+    }
+  }
+
+  return 'thinking'
+}
