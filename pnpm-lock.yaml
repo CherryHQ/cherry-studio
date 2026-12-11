@@ -538,8 +538,8 @@ importers:
         specifier: ^1.0.1
         version: 1.0.1
       '@cherryinternal/accounts-portal':
-        specifier: 0.3.0
-        version: 0.3.0
+        specifier: 0.3.1
+        version: 0.3.1
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:packages/agent-runtime
@@ -3918,8 +3918,8 @@ packages:
     resolution: {integrity: sha512-q/ThtP9gcnEP6xlv7LrY26C2mHqdGBti/MmOVngt/M/oIGYkssmQGxPK9WzBNt2juVcH/vml2WQ+ra8LXYOTaA==}
     engines: {node: ^22.11 || ^24 || >=26}
 
-  '@cherryinternal/accounts-portal@0.3.0':
-    resolution: {integrity: sha512-GdIuHzs38YzZjdoRKcV7/Zct95CDjj2EKCqSFBEBYkFjaa0caCbyDqeQVe981IkHEeXS+rtOSFGuOAG5Mf179w==}
+  '@cherryinternal/accounts-portal@0.3.1':
+    resolution: {integrity: sha512-GrJ5i/hNwIJMHHIGKrZFsSHUZpsHhAoXFIwT1TrGgtCyn9l3dfuu3mehAir67AH8xNIIMsy7TRT8LUQEfxZv1g==}
     peerDependencies:
       expo-localization: '*'
       react-native-localize: '*'
@@ -18572,7 +18572,7 @@ snapshots:
       '@changesets/types': 7.0.0
       human-id: 4.2.2
 
-  '@cherryinternal/accounts-portal@0.3.0': {}
+  '@cherryinternal/accounts-portal@0.3.1': {}
 
   '@cherrystudio/analytics-client@1.4.0(typescript@5.9.3)':
     optionalDependencies:

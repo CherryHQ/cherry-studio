@@ -22,7 +22,8 @@ const mainWindowService = {
   requestClose: vi.fn(() => false),
   setMainWindowMinimumSize: vi.fn(),
   resetMainWindowMinimumSize: vi.fn(),
-  reloadMainWindow: vi.fn()
+  reloadMainWindow: vi.fn(),
+  quoteToMainWindow: vi.fn()
 }
 const subWindowService = { setAlwaysOnTop: vi.fn(() => true) }
 
@@ -113,5 +114,12 @@ describe('windowHandlers', () => {
     expect(mainWindowService.setMainWindowMinimumSize).toHaveBeenCalledWith(800, 600)
     expect(mainWindowService.resetMainWindowMinimumSize).toHaveBeenCalledOnce()
     expect(mainWindowService.reloadMainWindow).toHaveBeenCalledOnce()
+  })
+
+  it('window.main.quote hands the text over with the caller id so the quote can land in its composer', async () => {
+    await windowHandlers['window.main.quote']('Selected text', ctx('sub-1'))
+    await windowHandlers['window.main.quote']('From elsewhere', ctx(null))
+    expect(mainWindowService.quoteToMainWindow).toHaveBeenNthCalledWith(1, 'Selected text', 'sub-1')
+    expect(mainWindowService.quoteToMainWindow).toHaveBeenNthCalledWith(2, 'From elsewhere', null)
   })
 })

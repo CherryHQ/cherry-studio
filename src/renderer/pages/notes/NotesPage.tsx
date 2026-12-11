@@ -963,6 +963,9 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           return
         }
         setFolderExpandedByPath(normalizedTargetParent, true)
+        if (sourceNode.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([sourceNode], prev) ? null : prev))
+        }
 
         const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
         let nextActivePath: string | undefined

@@ -50,6 +50,7 @@ import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
 import { isComposerInputTokenKind, isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
+import { readTextFile } from '@renderer/utils/file'
 import {
   getComposerShortcutLabel,
   matchesComposerShortcut,
@@ -1065,7 +1066,7 @@ export default function ComposerSurfaceRuntime({
       if (!file || !editor || editor.isDestroyed) return
 
       try {
-        const fileText = await window.api.fs.readText(file.path)
+        const fileText = await readTextFile(file.path, { detectEncoding: true })
         const position = typeof nodeViewProps.getPos === 'function' ? nodeViewProps.getPos() : undefined
         const content = fileText ? buildInsertedInlineContent(editor, fileText) : []
 
@@ -1545,7 +1546,7 @@ export default function ComposerSurfaceRuntime({
             }
           }
           const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
-          if (completion || /\s/.test(query)) {
+          if (completion || /\s/.test(query) || query.includes(char)) {
             if (!completion?.items.length) {
               if (
                 quickPanel.isVisible &&

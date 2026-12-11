@@ -57,7 +57,7 @@ test('blocks Send for a mask with Layered SVG and restores it with Auto', async 
       body: [{ providerId, modelId, presetModelId: 'gemini-nano-banana-3', endpointTypes: ['google-generate-content'] }]
     })
     if (model.status !== 201) throw new Error(`POST /models failed: ${JSON.stringify(model)}`)
-    const entry = (await window.api.file.createInternalEntry({
+    const entry = (await window.api.ipcApi.request('file.create_internal_entry', {
       source: 'path',
       path,
       cleanupPolicy: 'delete_when_unreferenced'
