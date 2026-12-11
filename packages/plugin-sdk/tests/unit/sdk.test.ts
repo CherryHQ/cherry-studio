@@ -14,7 +14,10 @@ import {
 } from '../../src/server'
 import {
   assertValidPluginId,
+  assertValidPluginSettingKey,
   DisposableStore,
+  isValidPluginSettingKey,
+  MAX_PLUGIN_SETTING_KEY_LENGTH,
   PLUGIN_ID_PATTERN,
   PluginError,
   PluginErrorCode,
@@ -397,5 +400,35 @@ describe('UiPluginRegistry', () => {
     reg.dispose()
     expect(registry.getSettingsPage('fixture.static')).toBeUndefined()
     expect(events.at(-1)).toEqual({ type: 'dispose', pluginId: 'fixture.static' })
+  })
+})
+
+describe('plugin setting key contract', () => {
+  it('accepts keys up to MAX_PLUGIN_SETTING_KEY_LENGTH and rejects empty, oversized, and reserved keys', () => {
+    const maxKey = 'k'.repeat(MAX_PLUGIN_SETTING_KEY_LENGTH)
+    expect(isValidPluginSettingKey(maxKey)).toBe(true)
+    expect(() => assertValidPluginSettingKey(maxKey)).not.toThrow()
+    expect(isValidPluginSettingKey('section.field-1_ok')).toBe(true)
+
+    for (const badKey of ['', 'k'.repeat(MAX_PLUGIN_SETTING_KEY_LENGTH + 1), '__proto__', 'constructor', 'prototype']) {
+      expect(isValidPluginSettingKey(badKey)).toBe(false)
+      expect(() => assertValidPluginSettingKey(badKey)).toThrowError(PluginError)
+    }
+
+    const registry = new UiPluginRegistry()
+    for (const badKey of ['__proto__', 'k'.repeat(MAX_PLUGIN_SETTING_KEY_LENGTH + 1)]) {
+      expect(() =>
+        registry.registerPlugin(
+          defineUiPlugin({
+            id: `fixture.bad.${badKey === '__proto__' ? 'proto' : 'long'}`,
+            settings: {
+              titleKey: 'plugin.title',
+              schema: [{ key: badKey, type: 'boolean', labelKey: 'plugin.title', defaultValue: false }]
+            },
+            setup() {}
+          })
+        )
+      ).toThrowError(PluginError)
+    }
   })
 })

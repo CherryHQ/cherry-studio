@@ -58,7 +58,7 @@ function emitIpcEvent(event: string, payload: unknown): void {
   }
 }
 
-describe('PluginsSettings lifecycle sync', () => {
+describe('PluginsSettings lifecycle sync and Clear Data', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     listeners.clear()
@@ -133,7 +133,7 @@ describe('PluginsSettings lifecycle sync', () => {
       expect(uiPluginRegistry.isEnabled(pluginId)).toBe(true)
 
       act(() => {
-        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'cache' })
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data' })
       })
       expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
         'fixture.other': { view: 'list' }
@@ -325,5 +325,253 @@ describe('PluginsSettings lifecycle sync', () => {
     } finally {
       bridge.dispose()
     }
+  })
+
+  it('confirms Clear Data, invokes plugin.clear_data, purges UI persist cache, and reloads settings', async () => {
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.detail',
+        settings: {
+          titleKey: 'Fixture Detail',
+          schema: [{ key: 'customPath', type: 'string', labelKey: 'Custom Path', defaultValue: '' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    let settingsReads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.list') {
+        return [
+          {
+            id: 'fixture.detail',
+            version: '1.0.0',
+            builtin: true,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1
+          }
+        ]
+      }
+      if (route === 'plugin.settings.get') {
+        settingsReads += 1
+        return settingsReads === 1 ? { customPath: '/old/path' } : {}
+      }
+      if (route === 'plugin.clear_data') return undefined
+      return undefined
+    }) as typeof ipcApi.request)
+
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      'fixture.detail': { filter: 'open' },
+      'fixture.other': { filter: 'closed' }
+    })
+
+    render(<PluginSettingsDetail pluginId="fixture.detail" registry={registry} />)
+
+    const input = await screen.findByDisplayValue('/old/path')
+    expect(input).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /(clear data|清除数据)/i }))
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.clear_data', expect.anything())
+
+    const confirmButtons = screen.getAllByRole('button', { name: /(clear data|清除数据)/i })
+    fireEvent.click(confirmButtons[confirmButtons.length - 1])
+
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.clear_data', { pluginId: 'fixture.detail' })
+    })
+    await waitFor(() => {
+      expect(screen.getByRole('textbox')).toHaveValue('')
+    })
+    expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
+      'fixture.other': { filter: 'closed' }
+    })
+  })
+
+  it('reloads settings and clears UI persist cache on partial clear_data failure after DB purge commits', async () => {
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.partial',
+        settings: {
+          titleKey: 'Fixture Partial',
+          schema: [{ key: 'customPath', type: 'string', labelKey: 'Custom Path', defaultValue: '' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    let settingsReads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.list') {
+        return [
+          {
+            id: 'fixture.partial',
+            version: '1.0.0',
+            builtin: true,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1
+          }
+        ]
+      }
+      if (route === 'plugin.settings.get') {
+        settingsReads += 1
+        return settingsReads === 1 ? { customPath: '/stale/path' } : {}
+      }
+      if (route === 'plugin.clear_data') {
+        emitIpcEvent('plugin.storage_cleared', { pluginId: 'fixture.partial', scope: 'data' })
+        throw new Error('directory cleanup failed')
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      'fixture.partial': { filter: 'open' },
+      'fixture.other': { filter: 'closed' }
+    })
+
+    render(<PluginSettingsDetail pluginId="fixture.partial" registry={registry} />)
+
+    expect(await screen.findByDisplayValue('/stale/path')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /(clear data|清除数据)/i }))
+    const confirmButtons = screen.getAllByRole('button', { name: /(clear data|清除数据)/i })
+    fireEvent.click(confirmButtons[confirmButtons.length - 1])
+
+    await waitFor(() => {
+      expect(screen.getByRole('textbox')).toHaveValue('')
+    })
+    expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
+      'fixture.other': { filter: 'closed' }
+    })
+  })
+
+  it('keeps inert UI plugins inactive when plugin.list rejects or reports disabled, and activates only enabled plugins', async () => {
+    const disabledSetup = vi.fn()
+    const enabledSetup = vi.fn()
+    const unregisterDisabled = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.inert.disabled',
+        setup: disabledSetup
+      }),
+      { enabled: false }
+    )
+    const unregisterEnabled = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.inert.enabled',
+        setup: enabledSetup
+      }),
+      { enabled: false }
+    )
+
+    try {
+      // Rejected plugin.list leaves both inert
+      vi.mocked(ipcApi.request).mockRejectedValueOnce(new Error('IPC unavailable'))
+      const first = render(
+        <CherryPluginUiHostProvider>
+          <div>host</div>
+        </CherryPluginUiHostProvider>
+      )
+      await waitFor(() => {
+        expect(ipcApi.request).toHaveBeenCalledWith('plugin.list')
+      })
+      expect(disabledSetup).not.toHaveBeenCalled()
+      expect(enabledSetup).not.toHaveBeenCalled()
+      first.unmount()
+
+      // Authoritative plugin.list activates only the enabled plugin
+      vi.mocked(ipcApi.request).mockResolvedValueOnce([
+        {
+          id: 'fixture.inert.disabled',
+          version: '1.0.0',
+          builtin: true,
+          installState: 'installed-disabled',
+          runtimeState: 'dormant',
+          generation: 0
+        },
+        {
+          id: 'fixture.inert.enabled',
+          version: '1.0.0',
+          builtin: true,
+          installState: 'installed-enabled',
+          runtimeState: 'active',
+          generation: 1
+        }
+      ] satisfies PluginDescriptorSummary[])
+
+      const second = render(
+        <CherryPluginUiHostProvider>
+          <div>host</div>
+        </CherryPluginUiHostProvider>
+      )
+      await waitFor(() => {
+        expect(enabledSetup).toHaveBeenCalledTimes(1)
+      })
+      expect(disabledSetup).not.toHaveBeenCalled()
+      expect(uiPluginRegistry.isEnabled('fixture.inert.enabled')).toBe(true)
+      expect(uiPluginRegistry.isEnabled('fixture.inert.disabled')).toBe(false)
+      second.unmount()
+    } finally {
+      unregisterDisabled.dispose()
+      unregisterEnabled.dispose()
+    }
+  })
+
+  it('does not persist 0 when clearing a number schema field, while persisting explicit 0', async () => {
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.number',
+        settings: {
+          titleKey: 'Fixture Number',
+          schema: [{ key: 'maxRetries', type: 'number', labelKey: 'Max Retries', defaultValue: 10 }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.list') {
+        return [
+          {
+            id: 'fixture.number',
+            version: '1.0.0',
+            builtin: true,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1
+          }
+        ]
+      }
+      if (route === 'plugin.settings.get') {
+        return { maxRetries: 10 }
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId="fixture.number" registry={registry} />)
+
+    const input = await screen.findByDisplayValue('10')
+    expect(input).toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.blur(input)
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+    expect((input as HTMLInputElement).value).toBe('')
+
+    fireEvent.change(input, { target: { value: '0' } })
+    fireEvent.blur(input)
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+        pluginId: 'fixture.number',
+        key: 'maxRetries',
+        value: 0
+      })
+    })
   })
 })

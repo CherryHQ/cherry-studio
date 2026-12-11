@@ -2,6 +2,7 @@
 description: User-configurable same-model retry plus fallback models via ai-retry wrapModel, driven by chat.retry.* preferences
 sources:
   - src/main/ai/runtime/aiSdk/retry
+  - src/main/ai/provider/deepseekOutputBudget.ts
   - src/renderer/pages/settings/ModelSettings/ModelSettings.tsx
 ---
 
@@ -32,6 +33,10 @@ retain their no-retry policy. The reduction applies to the current model call.
 After key failover, the replacement credential shares its attempt count across
 budget reduction and transient retry. Pre-content stream errors use the options
 that opened the failing stream, including any preceding reduction.
+
+If the official DeepSeek Chat Completions endpoint rejects an SDK-managed
+`max_tokens` value above the unsigned 32-bit range for `deepseek-flash`,
+the provider repair reads the output token ceiling from the model registry.
 
 For Chat Completions, a compatible host can reject the optional
 `stream_options.include_usage` field. Chat and trusted desktop Work calls

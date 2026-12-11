@@ -11,7 +11,7 @@ import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import { replyParts } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { SubagentStatusContext, SubagentStatusProvider } from '../../../blocks/SubagentStatusContext'
+import { SubagentStatusContext, SubagentStatusProvider, useSubagentLink } from '../../../blocks/SubagentStatusContext'
 import { buildToolResponseFromPart } from '../../toolResponse'
 import { AgentExecutionTimeline } from '../AgentExecutionTimeline'
 
@@ -181,4 +181,26 @@ it('renders a persisted ACP AskUserQuestion part with AskUserQuestionCard instea
   expect(screen.getByText('Which environment?')).toBeVisible()
   expect(screen.getByText('Production')).toBeVisible()
   expect(screen.queryByText(i18next.t('message.tools.sections.input'))).not.toBeInTheDocument()
+})
+
+it('resolves subagent link targets across messages via SubagentLinkContext', () => {
+  const startedEvent: CherryMessagePart = {
+    type: 'data-agent-task-event',
+    data: { event: 'started', toolUseId: 'spawn-cross', taskId: 'session-worker-2', title: 'Worker Two' }
+  }
+
+  function LinkProbe() {
+    const link = useSubagentLink('session-worker-2')
+    return <span data-testid="resolved-link">{link ? `${link.toolCallId}:${link.title ?? ''}` : 'none'}</span>
+  }
+
+  render(
+    <SubagentStatusProvider
+      messageIds={['msg-spawn', 'msg-event']}
+      rows={{ 'msg-spawn': [], 'msg-event': [startedEvent] }}>
+      <LinkProbe />
+    </SubagentStatusProvider>
+  )
+
+  expect(screen.getByTestId('resolved-link')).toHaveTextContent('spawn-cross:Worker Two')
 })

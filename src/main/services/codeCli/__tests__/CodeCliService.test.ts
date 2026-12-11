@@ -177,9 +177,14 @@ async function loadModules() {
 }
 
 describe('CodeCliService', () => {
+  // Each resetModules reload re-registers launchScript's exit handler; track
+  // the count so afterEach can drop only what this case added.
+  let exitListenerBaseline = 0
+
   beforeEach(() => {
     vi.resetModules()
     vi.clearAllMocks()
+    exitListenerBaseline = process.listeners('exit').length
     platformMock.isMac = true
     platformMock.isWin = false
     shellEnvMock.getShellEnv.mockResolvedValue({})
@@ -217,6 +222,12 @@ describe('CodeCliService', () => {
     })
   })
 
+  afterEach(() => {
+    // Drop the exit handlers this case's fresh launchScript import registered.
+    for (const handler of process.listeners('exit').slice(exitListenerBaseline)) {
+      process.off('exit', handler)
+    }
+  })
   it('should have onInit that preloads terminals', async () => {
     const { codeCliService } = await loadModules()
     await expect(codeCliService._doInit()).resolves.toBeUndefined()
@@ -536,6 +547,7 @@ describe('CodeCliService', () => {
     it('launches without --model and disables OpenCode auto-update via env', async () => {
       vi.useFakeTimers()
       try {
+        const fs = (await import('node:fs')).default
         const { spawn } = await import('child_process')
         const { codeCliService } = await loadModules()
 
@@ -567,6 +579,7 @@ describe('CodeCliService', () => {
       })
       vi.useFakeTimers()
       try {
+        const fs = (await import('node:fs')).default
         const { spawn } = await import('child_process')
         const { codeCliService } = await loadModules()
 
@@ -750,8 +763,8 @@ describe('CodeCliService', () => {
     })
   })
 
-  // Reviewer A4: the launch directory is interpolated into a shell string (macOS: wrapped again by
-  // AppleScript). It must be single-quoted so a path with spaces / $() / backticks can't inject.
+  // Reviewer A4: the launch directory is interpolated into a shell string (macOS: now the body of a
+  // temp .sh script). It must be single-quoted so a path with spaces / $() / backticks can't inject.
   // Skipped on win32: `process.platform` is pinned to darwin below, but `node:path` still follows
   // the host, so the assembled command mixes `\` separators and `;` PATH delimiters into sh syntax.
   // oxlint-disable-next-line native-platform/explicit-tags -- The fixture exercises POSIX shell quoting.
@@ -771,7 +784,7 @@ describe('CodeCliService', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     })
 
-    it('hands long environments to macOS terminals through an owner-only script and cleans it on stop', async () => {
+    it('hands long environments to macOS terminals through an owner-only script and keeps secrets out of the typed command', async () => {
       const { spawn } = await import('child_process')
       const { codeCliService } = await loadModules()
       const value = 'x'.repeat(8192)
@@ -786,13 +799,11 @@ describe('CodeCliService', () => {
       const [file, body, options] = vi.mocked(fs.writeFileSync).mock.calls.at(-1)!
       expect(String(body)).toContain(value)
       expect(String(body)).toContain('/usr/local/bin/agent')
-      expect(options).toMatchObject({ mode: 0o600, flag: 'wx' })
+      expect(options).toMatchObject({ mode: 0o600 })
       const terminalCommand = String(vi.mocked(spawn).mock.calls.at(-1)?.[1])
       expect(terminalCommand.length).toBeLessThan(1024)
       expect(terminalCommand).not.toContain('PRIVATE_TOKEN')
       expect(terminalCommand).toContain(path.basename(String(file)))
-      await codeCliService._doStop()
-      expect(vi.mocked(fs.unlinkSync).mock.calls.some(([path]) => path === file)).toBe(true)
     })
 
     it('uses the selected directory when opening a local agent terminal', async () => {
@@ -896,14 +907,50 @@ describe('CodeCliService', () => {
       }
     )
 
+    const darwinLaunch = async (input: CodeCliRunInput) => {
+      const { spawn } = await import('child_process')
+      const fs = (await import('node:fs')).default
+      const { codeCliService } = await loadModules()
+      const result = await codeCliService.run(input)
+      const launchCall = vi.mocked(spawn).mock.calls.at(-1)
+      const writeCall = vi.mocked(fs.writeFileSync).mock.calls.at(-1) as [string, string] | undefined
+      return {
+        result,
+        launchArgs: (launchCall?.[1] ?? []).join(' '),
+        scriptPath: String(writeCall?.[0] ?? ''),
+        body: String(writeCall?.[1] ?? '')
+      }
+    }
+
+    it('launches via a short sh command pointing at a 0600 temp script (#20338)', async () => {
+      binaryManagerMock.getToolSnapshots.mockResolvedValue({
+        claude: { name: 'claude', availability: { source: 'system', path: '/usr/local/bin/claude' } }
+      })
+      const fs = (await import('node:fs')).default
+      const { result, launchArgs, scriptPath, body } = await darwinLaunch({
+        mode: 'login-flow',
+        cliTool: CodeCli.CLAUDE_CODE,
+        directory: '/tmp/project'
+      })
+
+      expect(result.success).toBe(true)
+      expect(scriptPath).toMatch(/launch_claude-code_\d+_[0-9a-f]{8}\.sh$/)
+      // The self-delete prologue runs before the caller's shebang (a comment under `sh`).
+      expect(body).toMatch(/^rm -f -- "\$0"\n#!\/bin\/sh\n/)
+      expect(vi.mocked(fs.chmodSync)).toHaveBeenCalledWith(scriptPath, 0o600)
+      // The command typed into the terminal must stay far below the AppleEvent
+      // text-injection truncation zone that swallowed the old 2KB inline command.
+      const typed = launchArgs.match(/do script "([^"]+)/)?.[1] ?? ''
+      expect(typed.startsWith("sh '\\''/mock/binary-data/launch_claude-code_")).toBe(true)
+      expect(typed).toMatch(/\d+_[0-9a-f]{8}\.sh'\\''$/) // timestamped+random name, then the closing quote sequence
+      expect(typed.length).toBeLessThan(200)
+    })
+
     it('launches a system PATH binary without installing a managed copy', async () => {
       binaryManagerMock.getToolSnapshots.mockResolvedValue({
         claude: { name: 'claude', availability: { source: 'system', path: '/usr/local/bin/claude' } }
       })
-      const { spawn } = await import('child_process')
-      const { codeCliService } = await loadModules()
-
-      const result = await codeCliService.run({
+      const { result, body } = await darwinLaunch({
         mode: 'login-flow',
         cliTool: CodeCli.CLAUDE_CODE,
         directory: '/tmp/project'
@@ -912,11 +959,8 @@ describe('CodeCliService', () => {
       expect(result.success).toBe(true)
       expect(installerMock.installCli).not.toHaveBeenCalled()
       expect(binaryManagerMock.getToolSnapshots).toHaveBeenCalledWith(['claude'])
-      const launchCall = vi.mocked(spawn).mock.calls.at(-1)
-      expect(launchCall).toBeDefined()
-      const launchArgs = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
-      expect(launchArgs).toContain('/usr/local/bin/claude')
-      expect(launchArgs).not.toContain('MISE_DATA_DIR')
+      expect(body).toContain("'/usr/local/bin/claude'")
+      expect(body).not.toContain('MISE_DATA_DIR')
     })
 
     it('single-quotes a system executable path containing shell metacharacters', async () => {
@@ -926,18 +970,18 @@ describe('CodeCliService', () => {
           availability: { source: 'system', path: '/tmp/$(touch pwned)/`whoami`/claude' }
         }
       })
-      const { codeCliService } = await loadModules()
-
-      const result = await codeCliService.run({
+      const { result, launchArgs, body } = await darwinLaunch({
         mode: 'login-flow',
         cliTool: CodeCli.CLAUDE_CODE,
         directory: '/tmp/project'
       })
 
       expect(result.success).toBe(true)
-      const launchArgs = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
-      expect(launchArgs).toContain("'/tmp/$(touch pwned)/`whoami`/claude'")
-      expect(launchArgs).not.toContain('"/tmp/$(touch pwned)')
+      // posixQuote in the script body keeps the metacharacters inert data.
+      expect(body).toContain("'/tmp/$(touch pwned)/`whoami`/claude'")
+      expect(body).not.toContain('"/tmp/$(touch pwned)')
+      // The Terminal.app adapter additionally rewrites those quotes for its osascript -e layer.
+      expect(launchArgs).toContain('do script "sh')
     })
 
     it('lazily recovers a missing CLI by name only, writing no Preference', async () => {
@@ -951,9 +995,7 @@ describe('CodeCliService', () => {
             availability: { source: 'mise', path: '/mock/binary-data/shims/claude', version: '1.0.0' }
           }
         })
-      const { codeCliService } = await loadModules()
-
-      const result = await codeCliService.run({
+      const { result } = await darwinLaunch({
         mode: 'login-flow',
         cliTool: CodeCli.CLAUDE_CODE,
         directory: '/tmp/project'
@@ -977,30 +1019,30 @@ describe('CodeCliService', () => {
           availability: { source: 'mise', path: '/mock/binary-data/shims/claude', version: '1.0.0' }
         }
       })
-      const { spawn } = await import('child_process')
-      const { codeCliService } = await loadModules()
-
-      const result = await codeCliService.run({
+      const { result, launchArgs, body } = await darwinLaunch({
         mode: 'login-flow',
         cliTool: CodeCli.CLAUDE_CODE,
         directory: '/tmp/project'
       })
 
       expect(result.success).toBe(true)
-      const launchCall = vi.mocked(spawn).mock.calls.at(-1)!
-      const launchArgs = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
-      const launchEnv = launchCall[2]?.env as Record<string, string>
-      expect(launchArgs).toContain(
+      expect(body).toContain(
         "PATH='/mock/binary-data/shims:/mock/binary-data:/usr/local/$(touch /tmp/pwn):`whoami`:$HOME:/usr/bin'"
       )
-      expect(launchArgs).toContain("MISE_DATA_DIR='/mock/binary-data'")
-      expect(launchArgs).toContain('for _cherry_mise_key in $(env | sed -n')
-      expect(launchArgs).toContain('do unset')
-      expect(launchArgs).toContain('$_cherry_mise_key')
-      expect(launchArgs.indexOf('unset')).toBeLessThan(launchArgs.indexOf('export MISE_DATA_DIR'))
-      expect(launchArgs).not.toContain('MISE_CONFIG_FILE')
-      expect(launchArgs).not.toContain('PRIVATE_TOKEN')
-      expect(launchArgs).not.toContain('must-not-be-exported')
+      expect(body).toContain("MISE_DATA_DIR='/mock/binary-data'")
+      expect(body).toContain('for _cherry_mise_key in $(env | sed -n')
+      expect(body).toContain('do unset')
+      expect(body).toContain('$_cherry_mise_key')
+      expect(body.indexOf('unset')).toBeLessThan(body.indexOf('export MISE_DATA_DIR'))
+      expect(body).not.toContain('MISE_CONFIG_FILE')
+      expect(body).not.toContain('PRIVATE_TOKEN')
+      expect(body).not.toContain('must-not-be-exported')
+      // The typed terminal command must not carry the env exports inline anymore.
+      expect(launchArgs).not.toContain('MISE_DATA_DIR=')
+      const launchEnv = vi.mocked((await import('child_process')).spawn).mock.calls.at(-1)![2]?.env as Record<
+        string,
+        string
+      >
       expect(launchEnv.MISE_CONFIG_FILE).toBeUndefined()
       expect(launchEnv.MISE_DATA_DIR).toBe('/mock/binary-data')
       expect(launchEnv.PRIVATE_TOKEN).toBe('must-not-be-exported')
@@ -1011,22 +1053,15 @@ describe('CodeCliService', () => {
       // awaits depends on them — the mocked probe resolves via microtasks).
       vi.useFakeTimers()
       try {
-        const { spawn } = await import('child_process')
-        const { codeCliService } = await loadModules()
-
-        // The login-flow mode exempts Claude Code from the provider/model requirement, so control
-        // reaches the command assembly + spawn without needing a provider.
-        const result = await codeCliService.run({
+        const { body } = await darwinLaunch({
           mode: 'login-flow',
           cliTool: CodeCli.CLAUDE_CODE,
           directory: '/tmp/$(reboot) proj'
         })
 
-        expect(result.success).toBe(true)
-        const call = vi.mocked(spawn).mock.calls.at(-1)
-        expect(call).toBeDefined()
-        const script = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
-        expect(script).toContain("cd '/tmp/$(reboot) proj'")
+        // posixQuote wraps the directory in single quotes inside the temp script; $(reboot) sits
+        // inside the quotes as inert data — never a substitution.
+        expect(body).toContain("cd '/tmp/$(reboot) proj'")
       } finally {
         vi.useRealTimers()
       }
@@ -1207,7 +1242,7 @@ describe('CodeCliService', () => {
         const writeCall = vi.mocked(fs.writeFileSync).mock.calls.at(-1)
         expect(writeCall).toBeDefined()
         const [batPath, batContent] = writeCall! as unknown as [string, string]
-        expect(batPath).toMatch(/launch_claude-code_\d+\.bat$/)
+        expect(batPath).toMatch(/launch_claude-code_\d+_[0-9a-f]{8}\.bat$/)
         // CMD expands %…% even inside double quotes, so the bat writer must double them.
         expect(batContent).toContain('if not exist "C:\\Users\\me\\100%% proj&calc&rem demo" goto :dir_missing')
         expect(batContent).not.toMatch(/^echo .*&calc&/m)

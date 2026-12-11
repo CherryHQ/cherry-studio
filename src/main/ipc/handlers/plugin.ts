@@ -14,5 +14,12 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
       : application.get('PluginRegistryService').disablePlugin(pluginId),
   'plugin.clear_cache': async ({ pluginId }) => {
     application.get('PluginRegistryService').clearPluginCache(pluginId)
+  },
+  'plugin.clear_data': async ({ pluginId, includeSecrets }) => {
+    await application.get('PluginRegistryService').clearPluginData(pluginId, { includeSecrets })
+  },
+  'plugin.settings.get': async ({ pluginId }) => application.get('PluginRegistryService').getPluginSettings(pluginId),
+  'plugin.settings.set': async ({ pluginId, key, value }) => {
+    application.get('PluginRegistryService').setPluginSetting(pluginId, key, value)
   }
 }

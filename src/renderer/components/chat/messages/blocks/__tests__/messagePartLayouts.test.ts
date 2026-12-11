@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import {
+  classifyMessagePart,
   findOpenTextTailIndex,
+  getPartHistoryKind,
   type MessagePartLayoutItem,
   type PartEntry,
   projectCompletedMessageParts,
@@ -816,4 +818,49 @@ it('keeps persisted ACP AskUserQuestion parts inline instead of folding into pro
 
   expect(indexes(historyEntries(layout.items))).toEqual([0])
   expect(indexes(inlineEntries(layout.items))).toEqual([1, 2])
+})
+
+describe('classifyMessagePart and getPartHistoryKind', () => {
+  it('classifies hidden, report, process, inline, and content parts consistently', () => {
+    const hiddenPart = { type: 'step-start' } as CherryMessagePart
+    const reportPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'rep-1',
+      toolName: 'report_artifacts',
+      state: 'output-available'
+    } as unknown as CherryMessagePart
+    const processToolPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'read-1',
+      toolName: 'Read',
+      state: 'output-available'
+    } as unknown as CherryMessagePart
+    const askPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'ask-1',
+      toolName: 'AskUserQuestion',
+      state: 'output-available'
+    } as unknown as CherryMessagePart
+    const textPart = { type: 'text', text: 'Intermediate note' } as CherryMessagePart
+
+    expect(classifyMessagePart(hiddenPart)).toBe('hidden')
+    expect(classifyMessagePart(reportPart)).toBe('report')
+    expect(classifyMessagePart(processToolPart)).toBe('process')
+    expect(classifyMessagePart(askPart)).toBe('inline')
+    expect(classifyMessagePart(textPart)).toBe('content')
+    expect(classifyMessagePart(textPart, { keepIntermediateAssistantText: true })).toBe('inline')
+  })
+
+  it('derives history run kinds for process, images, video, barrier, and content', () => {
+    const reasoning = { type: 'reasoning', text: 'Thinking', state: 'done' } as CherryMessagePart
+    const imageFile = { type: 'file', url: 'file:///a.png', mediaType: 'image/png' } as CherryMessagePart
+    const videoPart = { type: 'data-video', data: { filePath: '/a.mp4' } } as unknown as CherryMessagePart
+    const plainText = { type: 'text', text: 'Hello' } as CherryMessagePart
+
+    expect(getPartHistoryKind(reasoning)).toBe('process')
+    expect(getPartHistoryKind(imageFile)).toBe('images')
+    expect(getPartHistoryKind(videoPart)).toBe('video')
+    expect(getPartHistoryKind(plainText)).toBe('content')
+    expect(getPartHistoryKind(plainText, true)).toBe('barrier')
+  })
 })

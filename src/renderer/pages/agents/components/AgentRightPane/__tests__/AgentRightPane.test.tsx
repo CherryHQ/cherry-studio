@@ -802,6 +802,7 @@ describe('AgentRightPane', () => {
     'shows context in session details only when used tokens are known (%j)',
     async (used) => {
       MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY('session-a'), {
+        sessionId: 'session-a',
         result: {
           status: 'confirmed',
           value: { model: 'test-model', revision: 'r1', basis: 'current-context', contextWindow: 100_000, used }

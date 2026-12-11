@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useMemo } from 'react'
+import { createContext, type ReactNode, use, useMemo } from 'react'
 
 import { useProjectedToolParts } from '@renderer/hooks/agent/useAgentToolParts'
 import { messagePartsAt, type MessagePartRows, PartOverrides } from '@renderer/utils/message/messagePartRows'
@@ -11,25 +11,48 @@ const isTaskEvent = (part: CherryMessagePart) => part.type === 'data-agent-task-
 type TaskEvent = Extract<CherryMessagePart, { type: 'data-agent-task-event' }>
 type TaskStatusLookup = (toolCallId?: string, toolStatus?: ToolStatus) => ToolStatus | undefined
 
-export const SubagentStatusContext = createContext<TaskStatusLookup>(() => undefined)
+export type SubagentLinkTarget = { toolCallId: string; title?: string }
+export type SubagentLinkLookup = (sessionId?: string) => SubagentLinkTarget | undefined
 
-function buildStatusLookup(
+interface SubagentLedger {
+  lookupStatus: TaskStatusLookup
+  lookupLink: SubagentLinkLookup
+}
+
+export const SubagentStatusContext = createContext<TaskStatusLookup>(() => undefined)
+export const SubagentLinkContext = createContext<SubagentLinkLookup>(() => undefined)
+
+export function useSubagentLink(sessionId?: string): SubagentLinkTarget | undefined {
+  const lookup = use(SubagentLinkContext)
+  return sessionId ? lookup(sessionId) : undefined
+}
+
+function buildSubagentLedger(
   rows: readonly (string | TaskEvent[])[],
   live?: ReadonlyMap<string, CherryMessagePart[]>
-): TaskStatusLookup {
+): SubagentLedger {
   const taskIds = new Map<string, string>()
   const statuses = new Map<string, NonNullable<TaskEvent['data']['status']>>()
+  const linksBySessionId = new Map<string, SubagentLinkTarget>()
+
   for (const row of rows) {
     const parts = typeof row === 'string' ? live?.get(row) : row
     if (!parts) continue
     for (const part of parts) {
       if (!isTaskEvent(part)) continue
-      const { toolUseId, taskId, status } = part.data
+      const { toolUseId, taskId, status, title, description } = part.data
       if (toolUseId && !taskIds.has(toolUseId)) taskIds.set(toolUseId, taskId)
+      if (toolUseId && taskId && !linksBySessionId.has(taskId)) {
+        linksBySessionId.set(taskId, {
+          toolCallId: toolUseId,
+          title: title?.trim() || description?.trim() || undefined
+        })
+      }
       if (status) statuses.set(taskId, status)
     }
   }
-  return (toolCallId, toolStatus) => {
+
+  const lookupStatus: TaskStatusLookup = (toolCallId, toolStatus) => {
     const taskId = toolCallId && taskIds.get(toolCallId)
     if (!taskId) return undefined
     switch (statuses.get(taskId)) {
@@ -46,13 +69,17 @@ function buildStatusLookup(
         return undefined
     }
   }
+
+  const lookupLink: SubagentLinkLookup = (sessionId) => (sessionId ? linksBySessionId.get(sessionId) : undefined)
+
+  return { lookupStatus, lookupLink }
 }
 
-function useSubagentStatusLookup(
+function useSubagentLedger(
   messageIds: readonly string[],
   rows: MessagePartRows,
   target?: ProjectionTarget
-): TaskStatusLookup {
+): SubagentLedger {
   const selected = useProjectedToolParts(target, rows, isTaskEvent)
   // Preserve row order across steer. A live row can gain its first event after this baseline.
   const eventRows = useMemo(() => {
@@ -71,13 +98,17 @@ function useSubagentStatusLookup(
     }
   }, [messageIds, rows])
   return useMemo(() => {
-    let lookup: TaskStatusLookup | undefined
-    return (id, status) => {
-      if (!lookup) {
+    let ledger: SubagentLedger | undefined
+    const getLedger = () => {
+      if (!ledger) {
         const live = selected instanceof PartOverrides ? selected.replacements : undefined
-        lookup = buildStatusLookup(eventRows(), live)
+        ledger = buildSubagentLedger(eventRows(), live)
       }
-      return lookup(id, status)
+      return ledger
+    }
+    return {
+      lookupStatus: (id, status) => getLedger().lookupStatus(id, status),
+      lookupLink: (sessionId) => getLedger().lookupLink(sessionId)
     }
   }, [eventRows, selected])
 }
@@ -93,6 +124,10 @@ export function SubagentStatusProvider({
   target?: ProjectionTarget
   children: ReactNode
 }) {
-  const lookup = useSubagentStatusLookup(messageIds, rows, target)
-  return <SubagentStatusContext value={lookup}>{children}</SubagentStatusContext>
+  const { lookupStatus, lookupLink } = useSubagentLedger(messageIds, rows, target)
+  return (
+    <SubagentStatusContext value={lookupStatus}>
+      <SubagentLinkContext value={lookupLink}>{children}</SubagentLinkContext>
+    </SubagentStatusContext>
+  )
 }
