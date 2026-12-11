@@ -60,6 +60,7 @@ import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { fileRefService } from '@data/services/FileRefService'
+import { setMessageProvenanceTx } from '@data/services/importedSessionHistory'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
@@ -465,6 +466,37 @@ describe('remote agent access', () => {
 
     agentSessionMessageService.selectBranch(sessionId, sibling.id)
     expect(await firstPage()).toMatchObject({ items: [{ messageId: sibling.id, role: 'user' }], userTurnCount: 2 })
+  })
+
+  it('excludes retained Codex setup rows stored as user from first-page userTurnCount', async () => {
+    const setup = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: '# AGENTS.md instructions\n\n<INSTRUCTIONS>Notes</INSTRUCTIONS>' }] }
+      }
+    })
+    const prompt = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Real prompt' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => {
+      setMessageProvenanceTx(tx, sessionId, setup.id, { source: 'codex', sourceOrder: 1, isSetup: true })
+      setMessageProvenanceTx(tx, sessionId, prompt.id, { source: 'codex', sourceOrder: 2 })
+    })
+
+    const { session } = await call('agent.sessions.get', { sessionId })
+    const page = await call('agent.messages.list', {
+      sessionId,
+      historyRevision: session.historyRevision,
+      limit: 10
+    })
+    expect(page.items.map((item) => ({ messageId: item.messageId, role: item.role }))).toEqual([
+      { messageId: prompt.id, role: 'user' },
+      { messageId: setup.id, role: 'system' }
+    ])
+    expect(page.userTurnCount).toBe(1)
   })
 
   it.each([0, 2])('reads tasks and results with timeoutMinutes=%i', async (timeoutMinutes) => {

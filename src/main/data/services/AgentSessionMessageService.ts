@@ -142,6 +142,7 @@ import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordS
 import { presentCodexHistory } from './importedCodexText'
 import { presentClaudeHistory, presentImportedTools } from './importedHistoryText'
 import {
+  isCodexSetupMessageSql,
   messageProvenanceSql,
   setMessageProvenanceTx,
   deleteMessageProvenanceTx,
@@ -2282,7 +2283,8 @@ export class AgentSessionMessageService {
           eq(sessionMessagesTable.sessionId, sessionId),
           eq(sessionMessagesTable.role, 'user'),
           inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)),
-          sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+          sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`,
+          not(isCodexSetupMessageSql())
         )
       )
       .get()!.total
