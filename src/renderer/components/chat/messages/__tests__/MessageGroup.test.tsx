@@ -1311,7 +1311,11 @@ describe('MessageGroup', () => {
       }
     } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
 
-    render(<MessageGroup messages={[message]} />)
+    const { container } = render(<MessageGroup messages={[message]} />)
+
+    const messageElement = container.querySelector('#message-delivered-user-1 .message')
+    expect(messageElement).toHaveClass('message-delivered')
+    expect(messageElement).not.toHaveClass('message-user')
 
     const card = screen.getByTestId('delivered-agent-message')
     expect(screen.queryByTestId('agent-session-delivery-badge')).not.toBeInTheDocument()
@@ -1358,7 +1362,11 @@ describe('MessageGroup', () => {
       }
     } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
 
-    render(<MessageGroup messages={[message]} />)
+    const { container } = render(<MessageGroup messages={[message]} />)
+
+    const messageElement = container.querySelector('#message-delivered-user-failed .message')
+    expect(messageElement).toHaveClass('message-delivered')
+    expect(messageElement).not.toHaveClass('message-user')
 
     const card = screen.getByTestId('delivered-agent-message')
     const trigger = within(card).getByRole('button', { expanded: true })
@@ -1427,6 +1435,33 @@ describe('MessageGroup', () => {
       'First line preview\nSecond line details\nThird line details'
     )
     expect(within(captureCard).getByTestId('hoisted-attachment')).toHaveTextContent('report.pdf')
+  })
+
+  it('keeps component-owned user bubble surface classes without leaking message-user onto delivered messages', () => {
+    mocks.messageListActions.mockReturnValue({
+      updateMessageUiState: vi.fn()
+    })
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const userMessage = {
+      ...createMessage('plain-bubble-user-1', 0, 'vertical'),
+      role: 'user'
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    const { container } = render(<MessageGroup messages={[userMessage]} />)
+    const messageElement = container.querySelector('#message-plain-bubble-user-1 .message')
+    const bubbleContainer = container.querySelector('#message-plain-bubble-user-1 .message-content-container')
+
+    expect(messageElement).toHaveClass('message-user')
+    expect(messageElement).not.toHaveClass('message-delivered')
+    expect(bubbleContainer).toHaveClass('bg-[var(--chat-user)]', 'self-end')
   })
 
   it('selects a message when clicking message content in multi-select mode', () => {
