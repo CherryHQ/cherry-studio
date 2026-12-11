@@ -86,3 +86,26 @@ describe('Chart pie empty state', () => {
     expect(screen.queryByText('No categories selected')).toBeNull()
   })
 })
+
+describe('Chart pie keyboard legend controls', () => {
+  it('renders one button per unique category, including the localized unnamed group', () => {
+    render(
+      <Chart
+        type="pie"
+        ariaLabel="Regions"
+        unnamedCategoryLabel="Sans nom"
+        data={[
+          { name: 'East', value: 1 },
+          { name: 'East', value: 2 },
+          { name: '', value: 1 },
+          { name: '\n', value: 2 },
+          { name: '  ', value: 4 },
+          { name: 'West', value: 3 }
+        ]}
+      />
+    )
+    const buttons = screen.getAllByRole('button')
+    expect(buttons.map((b) => b.textContent)).toEqual(['East', 'Sans nom', 'West'])
+    for (const button of buttons) expect(button.getAttribute('aria-pressed')).toBe('true')
+  })
+})

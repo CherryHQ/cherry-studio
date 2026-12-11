@@ -244,6 +244,7 @@ export const genUiCatalog = {
       title: z.string().optional(),
       categories: z.array(z.string()).min(1),
       series: z.array(z.strictObject({ name: z.string(), values: z.array(z.number()) })).min(1),
+      legendLabel: z.string().optional(),
       height: z.enum(['sm', 'md', 'lg']).default('md'),
       stacked: z.boolean().optional(),
       horizontal: z.boolean().optional()

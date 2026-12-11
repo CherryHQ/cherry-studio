@@ -87,6 +87,10 @@ export interface PieChartProps extends ChartPropsBase {
   data: PieChartDatum[]
   /** Shown in place of the chart when every legend category is deselected. */
   emptyLabel?: string
+  /** Accessible name of the keyboard-operable legend toggle group. */
+  legendLabel?: string
+  /** Display name for slices whose category name is missing or whitespace-only. */
+  unnamedCategoryLabel?: string
   option?: ChartTooltipOptionExtension & ChartLegendOptionExtension
   timeline?: {
     currentIndex: number

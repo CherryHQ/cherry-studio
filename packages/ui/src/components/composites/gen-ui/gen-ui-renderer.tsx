@@ -18,6 +18,10 @@ export interface GenUiRendererProps {
   initialValues?: Readonly<Record<string, unknown>>
   /** Receives every field value after each change, for keeping the draft. */
   onValuesChange?: (values: Record<string, unknown>) => void
+  /** Default accessible name for a Chart node's pie legend toggle group, used when the node omits `legendLabel`. */
+  chartLegendLabel?: string
+  /** Display name for unnamed pie categories. */
+  chartUnnamedCategoryLabel?: string
   /** Shown until some element can render. */
   fallback?: ReactNode
   className?: string
@@ -30,6 +34,8 @@ export function GenUiRenderer({
   onSend,
   initialValues,
   onValuesChange,
+  chartLegendLabel,
+  chartUnnamedCategoryLabel,
   fallback = null,
   className
 }: GenUiRendererProps) {
@@ -53,11 +59,13 @@ export function GenUiRenderer({
     () => ({
       interactive,
       fields: view?.fields ?? new Map(),
+      chartLegendLabel,
+      chartUnnamedCategoryLabel,
       valueOf: (name) => values.get(name),
       setValue,
       send: onSend
     }),
-    [interactive, view, values, setValue, onSend]
+    [interactive, view, values, setValue, onSend, chartLegendLabel, chartUnnamedCategoryLabel]
   )
 
   if (!spec) return fallback
