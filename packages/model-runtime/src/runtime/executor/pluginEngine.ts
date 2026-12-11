@@ -3,6 +3,7 @@ import type { ImageModelV3, LanguageModelV3 } from '@ai-sdk/provider'
 import type { generateImage, LanguageModel } from 'ai'
 import { wrapLanguageModel } from 'ai'
 
+import type { ExtensionRegistry } from '../extensions/ExtensionRegistry'
 import type { RegisteredProviderId } from '../extensions/types'
 import { isV3Model } from '../modelGuards'
 import {
@@ -22,7 +23,8 @@ export class PluginEngine<T extends string = RegisteredProviderId> {
 
   constructor(
     private readonly providerId: T,
-    plugins: AiPlugin[] = []
+    plugins: AiPlugin[] = [],
+    private readonly extensionRegistry?: Pick<ExtensionRegistry, 'resolveToolCapability'>
   ) {
     this.basePlugins = [...plugins]
   }
@@ -60,13 +62,13 @@ export class PluginEngine<T extends string = RegisteredProviderId> {
     model: LanguageModel,
     settings: TSettings
   ): Promise<TSettings> {
-    const context = createContext<T, TSettings>(this.providerId, model, settings)
+    const context = createContext<T, TSettings>(this.providerId, model, settings, this.extensionRegistry)
     const manager = new PluginManager<TSettings>(this.basePlugins as AiPlugin<TSettings>[])
     return manager.executeTransformParams(settings, context)
   }
 
   async resolveModel(modelId: string, requestPlugins: AiPlugin<any, any>[] = []): Promise<LanguageModelV3> {
-    const context = createContext(this.providerId, modelId, {})
+    const context = createContext(this.providerId, modelId, {}, this.extensionRegistry)
     const manager = this.createManager(requestPlugins)
 
     await manager.executeConfigureContext(context)
@@ -110,7 +112,10 @@ export class PluginEngine<T extends string = RegisteredProviderId> {
       modelId = model.modelId
     }
 
-    const context = _context ?? createContext(this.providerId, model, params)
+    const context = _context ?? createContext(this.providerId, model, params, this.extensionRegistry)
+    if (_context && !_context.extensionRegistry && this.extensionRegistry) {
+      _context.extensionRegistry = this.extensionRegistry
+    }
     const manager = this.createManager<TParams, TResult>(requestPlugins)
 
     context.recursiveCall = async <R = TResult>(newParams: Partial<TParams>): Promise<R> => {
@@ -194,7 +199,10 @@ export class PluginEngine<T extends string = RegisteredProviderId> {
       modelId = model.modelId
     }
 
-    const context = _context ?? createContext(this.providerId, model, params)
+    const context = _context ?? createContext(this.providerId, model, params, this.extensionRegistry)
+    if (_context && !_context.extensionRegistry && this.extensionRegistry) {
+      _context.extensionRegistry = this.extensionRegistry
+    }
     const manager = this.createManager<TParams, TResult>(requestPlugins)
 
     context.recursiveCall = async <R = TResult>(newParams: Partial<TParams>): Promise<R> => {
@@ -268,7 +276,10 @@ export class PluginEngine<T extends string = RegisteredProviderId> {
       modelId = model.modelId
     }
 
-    const context = _context ?? createContext(this.providerId, model, params)
+    const context = _context ?? createContext(this.providerId, model, params, this.extensionRegistry)
+    if (_context && !_context.extensionRegistry && this.extensionRegistry) {
+      _context.extensionRegistry = this.extensionRegistry
+    }
     const manager = this.createManager<TParams, TResult>(requestPlugins)
 
     context.recursiveCall = async <R = TResult>(newParams: Partial<TParams>): Promise<R> => {

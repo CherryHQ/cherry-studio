@@ -4,7 +4,10 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   assemblePortableSdkConfig,
   coreExtensions,
+  createExecutor,
+  createExecutorForRegistry,
   ExtensionRegistry,
+  extensionRegistry,
   formatBaseURL,
   formatNewApiBaseURL,
   OllamaTagsResponseSchema,
@@ -12,11 +15,18 @@ import {
   OpenAIModelsResponseSchema,
   portableCustomExtensions,
   ProviderExtension,
+  providerToolPlugin,
   RuntimeExecutor,
   type RuntimeProviderCallEvent
 } from '../runtime'
 import { ENDPOINT_TYPE, SystemProviderIds } from '../types'
-import { resolveEffectiveEndpoint, resolveProviderOptionsKey, resolveWireModelId } from '../wire'
+import {
+  resolveAiSdkProviderId,
+  resolveEffectiveEndpoint,
+  resolveProviderOptionsKey,
+  resolveProviderVariant,
+  resolveWireModelId
+} from '../wire'
 
 function mockProviderV3(id = 'openai'): ProviderV3 {
   return {
@@ -169,6 +179,64 @@ describe('@cherrystudio/model-runtime/runtime', () => {
       model_alias: undefined,
       max_context_window: undefined,
       max_tokens: undefined
+    })
+  })
+
+  it('keeps registered variant IDs and maps generic OPENAI_RESPONSES to openai when open-responses is absent', () => {
+    expect(resolveProviderVariant('openai', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe('openai-chat')
+    expect(resolveProviderVariant('azure', ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('azure-responses')
+    expect(resolveProviderVariant('xai', ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('xai-responses')
+
+    expect(resolveAiSdkProviderId({ endpointConfigs: {} }, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('openai')
+    expect(
+      resolveAiSdkProviderId({ endpointConfigs: {} }, ENDPOINT_TYPE.OPENAI_RESPONSES, {
+        openai: 'openai',
+        'open-responses': 'open-responses'
+      })
+    ).toBe('open-responses')
+  })
+
+  it('seeds default extensionRegistry with core and portable custom extensions', async () => {
+    expect(extensionRegistry.has('ollama')).toBe(true)
+    expect(extensionRegistry.has('moonshot')).toBe(true)
+    expect(extensionRegistry.has('aihubmix')).toBe(true)
+
+    const ollamaExecutor = await createExecutor('ollama' as any, { baseURL: 'http://localhost:11434/api' })
+    expect((await ollamaExecutor.languageModel('qwen3:8b')).provider).toBe('ollama.responses')
+
+    const moonshotExecutor = await createExecutor('moonshot' as any, { apiKey: 'test-key' })
+    expect((await moonshotExecutor.languageModel('kimi-k2')).provider).toBe('moonshot.chat')
+
+    const aihubmixExecutor = await createExecutor('aihubmix' as any, { apiKey: 'test-key' })
+    expect((await aihubmixExecutor.languageModel('gpt-4o-mini')).provider).toBe('aihubmix.openai-response')
+  })
+
+  it('resolves providerToolPlugin through an isolated executor registry', async () => {
+    const isolatedRegistry = new ExtensionRegistry()
+    const customExt = ProviderExtension.create({
+      name: 'isolated-search-provider',
+      create: () => mockProviderV3('isolated-search-provider'),
+      toolFactories: {
+        webSearch: () => (config: { tag?: string }) => ({
+          tools: {
+            isolatedSearch: { description: `search:${config.tag ?? 'default'}` } as any
+          }
+        })
+      }
+    })
+    isolatedRegistry.register(customExt)
+
+    expect(extensionRegistry.has('isolated-search-provider')).toBe(false)
+
+    const plugin = providerToolPlugin('webSearch', { 'isolated-search-provider': { tag: 'scoped' } })
+    const executor = await createExecutorForRegistry(isolatedRegistry, 'isolated-search-provider' as any, {}, [plugin])
+    const transformed = await executor.pluginEngine.transformAgentSettings(
+      mockProviderV3('isolated-search-provider').languageModel('m1'),
+      {}
+    )
+
+    expect(transformed.tools).toEqual({
+      isolatedSearch: { description: 'search:scoped' }
     })
   })
 })

@@ -1,13 +1,15 @@
 import type { JSONObject, JSONValue } from '@ai-sdk/provider'
 import type { ImageModel, LanguageModel } from 'ai'
 
+import type { ExtensionRegistry } from '../extensions/ExtensionRegistry'
 import type { ProviderId } from '../extensions/types'
 import type { AiPlugin, AiRequestContext } from './types'
 
 export function createContext<T extends ProviderId, TParams = unknown, TResult = unknown>(
   providerId: T,
   model: LanguageModel | ImageModel,
-  originalParams: TParams
+  originalParams: TParams,
+  extensionRegistry?: Pick<ExtensionRegistry, 'resolveToolCapability'>
 ): AiRequestContext<TParams, TResult> {
   return {
     providerId,
@@ -21,6 +23,7 @@ export function createContext<T extends ProviderId, TParams = unknown, TResult =
     maxRecursiveDepth: 10,
     extensions: new Map<string, JSONValue>(),
     middlewares: [],
+    extensionRegistry,
     recursiveCall: () => Promise.resolve(null as any)
   }
 }

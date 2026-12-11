@@ -68,12 +68,12 @@ export function resolveProviderVariant<TProviderId extends string = string>(
 
   if (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === ENDPOINT_TYPE.OLLAMA_CHAT) {
     const chatVariant = `${baseProviderId}-chat`
-    if (chatVariant in knownProviderIds) return knownProviderIds[chatVariant] as TProviderId
+    if (chatVariant in knownProviderIds) return chatVariant as TProviderId
   }
 
   if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) {
     const responsesVariant = `${baseProviderId}-responses`
-    if (responsesVariant in knownProviderIds) return knownProviderIds[responsesVariant] as TProviderId
+    if (responsesVariant in knownProviderIds) return responsesVariant as TProviderId
   }
 
   return baseProviderId
@@ -89,7 +89,7 @@ export function resolveAiSdkProviderId<TProviderId extends string = string>(
     return resolveProviderVariant(knownProviderIds[adapterFamily] as TProviderId, endpointType, knownProviderIds)
   }
   if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) {
-    return (knownProviderIds['open-responses'] ?? 'open-responses') as TProviderId
+    return ('open-responses' in knownProviderIds ? 'open-responses' : 'openai') as TProviderId
   }
   return (knownProviderIds['openai-compatible'] ?? 'openai-compatible') as TProviderId
 }

@@ -26,7 +26,8 @@ export async function createExecutorForRegistry<
   TSettingsMap extends Record<string, any> = CoreProviderSettingsMap,
   T extends StringKeys<TSettingsMap> = StringKeys<TSettingsMap>
 >(
-  registry: Pick<ExtensionRegistry, 'has' | 'createProvider' | 'getModelResolver'>,
+  registry: Pick<ExtensionRegistry, 'has' | 'createProvider' | 'getModelResolver'> &
+    Partial<Pick<ExtensionRegistry, 'resolveToolCapability'>>,
   providerId: T,
   options: TSettingsMap[T],
   plugins?: AiPlugin[],
@@ -39,8 +40,19 @@ export async function createExecutorForRegistry<
   const provider = await registry.createProvider(providerId, options || {})
   const resolver = registry.getModelResolver(providerId)
   const modelResolver = resolver ? (modelId: string) => resolver(provider, modelId) : undefined
+  const scopedRegistry = registry.resolveToolCapability
+    ? { resolveToolCapability: registry.resolveToolCapability.bind(registry) }
+    : undefined
 
-  return RuntimeExecutor.create<TSettingsMap, T>(providerId, provider, options, plugins, modelResolver, host)
+  return RuntimeExecutor.create<TSettingsMap, T>(
+    providerId,
+    provider,
+    options,
+    plugins,
+    modelResolver,
+    host,
+    scopedRegistry
+  )
 }
 
 export async function createExecutor<

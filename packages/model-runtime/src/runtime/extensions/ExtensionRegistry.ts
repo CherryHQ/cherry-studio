@@ -2,6 +2,7 @@ import type { ProviderV3 } from '@ai-sdk/provider'
 
 import { ProviderCreationError } from '../runtimeErrors'
 import { coreExtensions } from './coreExtensions'
+import { portableCustomExtensions } from './portableCustomExtensions'
 import type { ProviderExtension } from './ProviderExtension'
 import type { CoreProviderSettingsMap, RegisteredProviderId, ToolCapability, ToolFactory } from './types'
 
@@ -310,7 +311,7 @@ export class ExtensionRegistry {
   }
 }
 
-export const extensionRegistry = new ExtensionRegistry(() => coreExtensions)
+export const extensionRegistry = new ExtensionRegistry(() => [...coreExtensions, ...portableCustomExtensions])
 
 export function hasProviderConfig(providerId: string): boolean {
   return extensionRegistry.has(providerId)

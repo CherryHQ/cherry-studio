@@ -7,7 +7,10 @@ import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from './endpoint'
 import { extensions } from './extensions'
 
 for (const extension of extensions) {
-  if (!extensionRegistry.has(extension.config.name)) {
+  if (extensionRegistry.get(extension.config.name) !== extension) {
+    if (extensionRegistry.has(extension.config.name)) {
+      extensionRegistry.unregister(extension.config.name)
+    }
     extensionRegistry.register(extension)
   }
 }

@@ -12,6 +12,7 @@ import {
 } from 'ai'
 
 import type { ModelRuntimeHost } from '../../host'
+import type { ExtensionRegistry } from '../extensions/ExtensionRegistry'
 import type { CoreProviderSettingsMap, StringKeys } from '../extensions/types'
 import { isV3Model } from '../modelGuards'
 import { type AiPlugin, definePlugin } from '../plugins'
@@ -95,7 +96,7 @@ export class RuntimeExecutor<
 
   constructor(config: RuntimeConfig<TSettingsMap, T>) {
     this.config = config
-    this.pluginEngine = new PluginEngine(config.providerId, config.plugins || [])
+    this.pluginEngine = new PluginEngine(config.providerId, config.plugins || [], config.extensionRegistry)
     this.resolveModelPlugin = definePlugin({
       name: '_internal_resolveModel',
       enforce: 'post',
@@ -338,7 +339,8 @@ export class RuntimeExecutor<
     options: TSettingsMap[T],
     plugins?: AiPlugin[],
     modelResolver?: (modelId: string) => any,
-    host?: ModelRuntimeHost
+    host?: ModelRuntimeHost,
+    extensionRegistry?: Pick<ExtensionRegistry, 'resolveToolCapability'>
   ): RuntimeExecutor<TSettingsMap, T> {
     return new RuntimeExecutor<TSettingsMap, T>({
       providerId,
@@ -346,7 +348,8 @@ export class RuntimeExecutor<
       providerSettings: options,
       plugins,
       modelResolver,
-      host
+      host,
+      extensionRegistry
     })
   }
 

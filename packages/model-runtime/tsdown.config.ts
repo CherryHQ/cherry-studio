@@ -19,7 +19,7 @@ export default defineConfig({
   fixedExtension: true,
   platform: 'neutral',
   target: 'es2020',
-  deps: { alwaysBundle: ['tokenx'] },
+  deps: { alwaysBundle: ['tokenx', 'ai-retry', /^ai-retry\//] },
   clean: true,
   dts: true,
   tsconfig: 'tsconfig.json'

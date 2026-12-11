@@ -17,7 +17,6 @@ import type { VoyageProviderSettings } from 'voyage-ai-provider'
 
 import { ProviderExtension, type ProviderExtensionConfig } from '@cherrystudio/ai-core/provider'
 import {
-  AiHubMixExtension,
   DashScopeExtension,
   DmxapiExtension,
   GatewayExtension,
@@ -36,11 +35,11 @@ import {
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
+import type { AihubmixProviderSettings } from './custom/aihubmix/aihubmixProvider'
 import type { ComfyuiProvider, ComfyuiProviderSettings } from './custom/comfyui/comfyuiProvider'
 import type { LocalEmbeddingProviderSettings } from './custom/localEmbedding/localEmbeddingProvider'
 
 export {
-  AiHubMixExtension,
   DashScopeExtension,
   DmxapiExtension,
   GatewayExtension,
@@ -56,6 +55,13 @@ export {
   TokenhubExtension,
   ZhipuExtension
 }
+
+export const AiHubMixExtension = ProviderExtension.create({
+  name: 'aihubmix',
+  supportsImageGeneration: true,
+  create: async (settings?: AihubmixProviderSettings) =>
+    (await import('./custom/aihubmix/aihubmixProvider')).createAihubmix(settings)
+} as const satisfies ProviderExtensionConfig<AihubmixProviderSettings, ProviderV3, 'aihubmix'>)
 
 export const GoogleVertexExtension = ProviderExtension.create({
   name: 'google-vertex',

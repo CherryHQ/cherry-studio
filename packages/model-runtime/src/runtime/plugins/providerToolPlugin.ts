@@ -16,7 +16,8 @@ export const providerToolPlugin = (capability: ToolCapability, config: Record<st
           ? context.model.provider
           : undefined
 
-      const resolved = await extensionRegistry.resolveToolCapability(providerId, capability, modelProvider)
+      const registry = context.extensionRegistry ?? extensionRegistry
+      const resolved = await registry.resolveToolCapability(providerId, capability, modelProvider)
       if (!resolved) return params
 
       const userConfig = config[providerId] ?? {}

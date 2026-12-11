@@ -2,6 +2,7 @@ import type { EmbeddingModelV3, ImageModelV3, JSONObject, ProviderV3, RerankingM
 import type { embedMany, Experimental_DownloadFunction, generateImage, generateText, rerank, streamText } from 'ai'
 
 import type { ModelRuntimeHost } from '../../host'
+import type { ExtensionRegistry } from '../extensions/ExtensionRegistry'
 import type { CoreProviderSettingsMap, StringKeys } from '../extensions/types'
 import type { AiPlugin } from '../plugins'
 
@@ -46,6 +47,7 @@ export interface RuntimeConfig<
   plugins?: AiPlugin[]
   modelResolver?: (modelId: string) => any
   host?: ModelRuntimeHost
+  extensionRegistry?: Pick<ExtensionRegistry, 'resolveToolCapability'>
 }
 
 export type generateImageParams = Omit<Parameters<typeof generateImage>[0], 'model'> & {

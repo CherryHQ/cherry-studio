@@ -1,6 +1,7 @@
 import type { JSONObject, JSONValue } from '@ai-sdk/provider'
 import type { generateText, LanguageModelMiddleware, streamText, TextStreamPart, ToolSet } from 'ai'
 
+import type { ExtensionRegistry } from '../extensions/ExtensionRegistry'
 import type { AiSdkModel, ProviderId } from '../extensions/types'
 
 export type StreamTextParams = Parameters<typeof streamText>[0]
@@ -34,6 +35,7 @@ export interface AiRequestContext<TParams = unknown, TResult = unknown> {
   mcpTools?: ToolSet
   extensions: Map<string, JSONValue>
   middlewares?: LanguageModelMiddleware[]
+  extensionRegistry?: Pick<ExtensionRegistry, 'resolveToolCapability'>
   [key: string]: any
 }
 
