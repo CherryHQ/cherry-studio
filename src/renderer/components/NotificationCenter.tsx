@@ -2,7 +2,7 @@ import { Bell, CalendarClock, Check, ChevronRight } from 'lucide-react'
 import { createContext, lazy, Suspense, use, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Drawer, DrawerContent, DrawerTitle, ScrollArea } from '@cherrystudio/ui'
+import { Button, Drawer, DrawerContent, DrawerTitle, DropdownMenuItem, ScrollArea } from '@cherrystudio/ui'
 import { useDataChange, useInfiniteFlatItems, useInfiniteQuery, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { useOptionalTabsContext } from '@renderer/hooks/tab'
@@ -11,6 +11,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { NotificationRecord } from '@shared/data/types/notification'
 
+import AnnouncementMarkdown from './AnnouncementMarkdown'
 import NotificationAnnouncement from './NotificationAnnouncement'
 import { notificationCategoryIcons, notificationPreview } from './notificationPresentation'
 import { NotificationTaskIdentity } from './NotificationTaskIdentity'
@@ -140,7 +141,7 @@ function NotificationItem({
                 {showReplyPreview ? notificationPreview(replyPreview) : resultLabels[resultStatus]}
               </span>
             ) : announcement ? (
-              <NotificationAnnouncement id={record.id} announcement={announcement} expanded={expanded} />
+              !expanded && <NotificationAnnouncement id={record.id} announcement={announcement} />
             ) : (
               <span className="block max-h-[2lh] overflow-hidden break-words text-sm text-muted-foreground">
                 {notificationPreview(record.message)}
@@ -176,8 +177,9 @@ function NotificationItem({
           <Check className="lucide-custom size-4 text-foreground-tertiary" />
         </Button>
       </div>
-      {expanded && (release || announcementUrl) && (
+      {expanded && (release || announcement) && (
         <div className="space-y-3 px-2 pb-4">
+          {announcement && <AnnouncementMarkdown id={`notification-${record.id}`} content={announcement.content} />}
           {release && (
             <Suspense fallback={<p className="text-sm text-muted-foreground">{t('common.loading')}</p>}>
               <ReleaseNotes content={release.releaseNotes} />
@@ -313,17 +315,14 @@ export function NotificationCenterButton({
   const center = useNotificationCenter()
   if (!center) return null
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
+    <DropdownMenuItem
       data-notification-trigger={drawerSide}
-      className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5"
+      className="h-8 min-h-8 gap-2 py-0"
       aria-label={t('settings.notification.title')}
       aria-describedby={center.hasUnread ? unreadDescriptionId : undefined}
       aria-expanded={center.open}
       aria-controls="notification-center"
-      onClick={() => {
+      onSelect={() => {
         center.toggle(drawerSide)
         onRequestClose?.()
       }}>
@@ -339,7 +338,7 @@ export function NotificationCenterButton({
       <span className="shrink-0 text-muted-foreground">
         <ChevronRight className="size-4" aria-hidden="true" />
       </span>
-    </Button>
+    </DropdownMenuItem>
   )
 }
 

@@ -5,7 +5,18 @@ import type { EditorView } from '@tiptap/pm/view'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, type NodeViewProps } from '@tiptap/react'
 import type { TFunction } from 'i18next'
-import { Check, ChevronRight, CirclePause, LocateFixed, Maximize2, Minimize2, Pencil, Terminal, X } from 'lucide-react'
+import {
+  Check,
+  ChevronRight,
+  CirclePause,
+  Command,
+  LocateFixed,
+  Maximize2,
+  Minimize2,
+  Pencil,
+  ToolCase,
+  X
+} from 'lucide-react'
 import React, {
   startTransition,
   use,
@@ -38,7 +49,8 @@ import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
-import { isComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
+import { isComposerInputTokenKind, isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
+import { readTextFile } from '@renderer/utils/file'
 import {
   getComposerShortcutLabel,
   matchesComposerShortcut,
@@ -52,7 +64,7 @@ import {
   readComposerClipboardFragmentFromSessionCache,
   writeComposerClipboardData
 } from '@renderer/utils/message/composerClipboard'
-import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
+import { type AgentSessionSlashCommand, findAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { SlashCommand } from '@shared/ai/slashCommands'
 import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
 
@@ -75,6 +87,7 @@ import {
 } from './composerPaste'
 import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
+import { createComposerTokenContent } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
 import { ComposerToolFooterActionsSync, ComposerToolMenu, useComposerPinnedTools } from './ComposerToolRuntime'
 import type { ComposerInputFilePreviewAction } from './filePreview'
@@ -110,7 +123,12 @@ import {
   hasUnifiedQuickPanelRootContent,
   ROOT_QUICK_PANEL_ALLOWED_PREFIXES
 } from './quickPanel'
-import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken } from './tokens'
+import {
+  type ComposerDraftToken,
+  type ComposerSerializedDraft,
+  type ComposerSerializedToken,
+  createComposerSkillCommandToken
+} from './tokens'
 import { FileComposerToken } from './tokenView'
 import type { ComposerToolLauncher } from './toolLauncher'
 import { useCompactComposerPresentation } from './useCompactComposerPresentation'
@@ -136,15 +154,23 @@ const SLASH_SUBCOMMAND_DESCRIPTION_KEYS: Record<string, string> = {
   '/plan off': 'chat.input.slash_commands.subcommands.plan_off'
 }
 type SlashCompletionCommand = SlashCommand & Pick<AgentSessionSlashCommand, 'aliases' | 'builtin'>
+type SlashCompletion = {
+  offset: number
+  items: (Pick<SlashCommand, 'description' | 'skill'> & { value: string })[]
+}
 
 function isExactCommandCompletionPanel(
-  qp: Pick<QuickPanelContextType, 'isVisible' | 'symbol' | 'list' | 'triggerInfo'>
+  qp: Pick<QuickPanelContextType, 'isVisible' | 'symbol' | 'list' | 'triggerInfo'>,
+  commands: readonly SlashCompletionCommand[] = []
 ) {
+  const command = qp.triggerInfo?.originalText
   return (
+    !!command &&
     qp.isVisible &&
     qp.symbol === COMMAND_COMPLETION_PANEL &&
     qp.list?.length === 1 &&
-    qp.list[0]?.id === qp.triggerInfo?.originalText
+    qp.list[0]?.id === command &&
+    !findAgentSlashCommand(commands, command.slice(1), ({ command }) => command.slice(1))?.skill
   )
 }
 
@@ -155,10 +181,14 @@ function shouldDispatchToExactCommandPanel(event: KeyboardEvent) {
   )
 }
 
-function getSlashCompletion(commands: readonly SlashCompletionCommand[], query: string, t: TFunction) {
+function getSlashCompletion(
+  commands: readonly SlashCompletionCommand[],
+  query: string,
+  t: TFunction
+): SlashCompletion | undefined {
   const [name, partial] = query.split(/\s+/, 2)
   const commandName = `/${name}`
-  const exact = commands.find(({ command, aliases }) => command === commandName || aliases?.includes(name))
+  const exact = findAgentSlashCommand(commands, name, ({ command }) => command.slice(1))
 
   if (partial !== undefined) {
     const argument = /^\S+\s+(\S*)$/.exec(query)
@@ -171,22 +201,19 @@ function getSlashCompletion(commands: readonly SlashCompletionCommand[], query: 
               .filter((value) => value.startsWith(partial))
               .map((label) => {
                 const key = exact.builtin === true && SLASH_SUBCOMMAND_DESCRIPTION_KEYS[`${exact.command} ${label}`]
-                return { label, description: key ? t(key) : undefined }
+                return { value: label, description: key ? t(key) : undefined }
               })
           : []
     }
   }
 
-  if (exact) {
-    return exact.command === commandName
-      ? { offset: 0, items: [{ label: exact.command, description: exact.description }] }
-      : { offset: 0, items: [] }
-  }
-  const items = commands
-    .filter(
-      ({ command, aliases }) => command.startsWith(commandName) || aliases?.some((alias) => alias.startsWith(name))
-    )
-    .map(({ command: label, description }) => ({ label, description }))
+  if (exact && !exact.skill && exact.command !== commandName) return { offset: 0, items: [] }
+  const candidates = exact
+    ? [exact]
+    : commands.filter(
+        ({ command, aliases }) => command.startsWith(commandName) || aliases?.some((alias) => alias.startsWith(name))
+      )
+  const items = candidates.map(({ command: value, description, skill }) => ({ value, description, skill }))
   return items.length ? { offset: 0, items } : undefined
 }
 
@@ -368,8 +395,6 @@ export interface ComposerSurfaceProps {
   ) => React.ReactNode
   /** Custom content pinned above the editor, inside the input frame (e.g. a reference-image strip). */
   topContent?: React.ReactNode
-  /** Custom content pinned to the left of the editor, on the same row (e.g. an add-image button). */
-  leadingContent?: React.ReactNode
   /** Drops the card frame, side gutters, and height controls, for a host whose own surface is the composer. */
   embedded?: boolean
   compactWhenSingleLine?: boolean
@@ -715,7 +740,6 @@ export default function ComposerSurfaceRuntime({
   renderLeftControls,
   renderBelowControls,
   topContent,
-  leadingContent,
   embedded = false,
   compactWhenSingleLine = false,
   markdownLivePreview = false,
@@ -1042,7 +1066,7 @@ export default function ComposerSurfaceRuntime({
       if (!file || !editor || editor.isDestroyed) return
 
       try {
-        const fileText = await window.api.fs.readText(file.path)
+        const fileText = await readTextFile(file.path, { detectEncoding: true })
         const position = typeof nodeViewProps.getPos === 'function' ? nodeViewProps.getPos() : undefined
         const content = fileText ? buildInsertedInlineContent(editor, fileText) : []
 
@@ -1232,7 +1256,7 @@ export default function ComposerSurfaceRuntime({
 
   useLayoutEffect(() => {
     refreshSlashCompletionRef.current?.()
-  }, [agentSlashCommands])
+  }, [agentSlashCommands, toolLaunchersVersion])
 
   const createUnifiedPanelOptions = useCallback(
     ({
@@ -1439,7 +1463,7 @@ export default function ComposerSurfaceRuntime({
         onActiveChange: function updateSuggestion({ editor, query, range, text, exit }) {
           if (!suggestionPanelActiveRef.current) return
           refreshSlashCompletionRef.current = undefined
-          const { agentSlashCommands, onRootPanelOpen, quickPanel } = rootSuggestionStateRef.current
+          const { agentSlashCommands, getToolLaunchers, onRootPanelOpen, quickPanel } = rootSuggestionStateRef.current
           const { cursorOffset, queryAnchor, textBeforeTrigger, triggerText } = getComposerSuggestionTriggerContext(
             editor,
             {
@@ -1522,7 +1546,7 @@ export default function ComposerSurfaceRuntime({
             }
           }
           const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
-          if (completion || /\s/.test(query)) {
+          if (completion || /\s/.test(query) || query.includes(char)) {
             if (!completion?.items.length) {
               if (
                 quickPanel.isVisible &&
@@ -1537,27 +1561,36 @@ export default function ComposerSurfaceRuntime({
             const nextNode = editor.state.doc.resolve(range.to).nodeAfter
             const nextText = nextNode?.isText ? (nextNode.text ?? '') : ''
             const suffix = nextText.match(/^\S+/)?.[0] ?? ''
-            const isExactCommand = completion.items.length === 1 && completion.items[0].label === triggerText
+            const isExactCommand = completion.items.length === 1 && completion.items[0].value === triggerText
             const appendSpace = isExactCommand && !/^\s/.test(nextText.slice(suffix.length))
+            const launchers = getToolLaunchers?.()
             quickPanel.open({
               title: t('chat.input.slash_commands.title'),
-              list: completion.items.map(({ label, description }) => ({
-                id: label,
-                label,
-                description,
-                icon: <Terminal size={16} />,
-                action: () => {
-                  if (!editor.state.selection.empty || editor.state.selection.from !== range.to) return
-                  editor
-                    .chain()
-                    .focus()
-                    .setMeta(COMPOSER_SUPPRESS_SUGGESTION_META, true)
-                    .insertContentAt({ from: range.from + completion.offset, to: range.to + suffix.length }, [
-                      { type: 'text', text: appendSpace ? `${label} ` : label }
-                    ])
-                    .run()
+              list: completion.items.map(({ value, description, skill }) => {
+                const launcher = launchers?.find(({ id }) => id === `slash-command:${value}`)
+                const token = skill ? createComposerSkillCommandToken(value, description) : undefined
+                return {
+                  id: value,
+                  label: token?.label ?? launcher?.label ?? value.replace(/^\//, ''),
+                  description: launcher?.description ?? description,
+                  icon: token ? <ToolCase size={16} /> : (launcher?.icon ?? <Command size={16} />),
+                  action: () => {
+                    if (!editor.state.selection.empty || editor.state.selection.from !== range.to) return
+                    const separator = token && nextText[suffix.length] === ' ' ? 1 : 0
+                    editor
+                      .chain()
+                      .focus()
+                      .setMeta(COMPOSER_SUPPRESS_SUGGESTION_META, true)
+                      .insertContentAt(
+                        { from: range.from + completion.offset, to: range.to + suffix.length + separator },
+                        token
+                          ? [createComposerTokenContent(token), { type: 'text', text: ' ' }]
+                          : [{ type: 'text', text: appendSpace ? `${value} ` : value }]
+                      )
+                      .run()
+                  }
                 }
-              })),
+              }),
               symbol: COMMAND_COMPLETION_PANEL,
               triggerInfo,
               manageListExternally: true,
@@ -1577,8 +1610,12 @@ export default function ComposerSurfaceRuntime({
         },
         onKeyDown: ({ event }) => {
           if (!suggestionPanelActiveRef.current) return false
-          const { quickPanel } = rootSuggestionStateRef.current
-          if (isExactCommandCompletionPanel(quickPanel) && !shouldDispatchToExactCommandPanel(event)) return false
+          const { quickPanel, agentSlashCommands } = rootSuggestionStateRef.current
+          if (
+            isExactCommandCompletionPanel(quickPanel, agentSlashCommands) &&
+            !shouldDispatchToExactCommandPanel(event)
+          )
+            return false
           return quickPanel.dispatchKeyDown(event) ?? false
         },
         onExit: () => {
@@ -1819,7 +1856,7 @@ export default function ComposerSurfaceRuntime({
         const isEnterPressed = (event.key === 'Enter' || event.key === 'NumpadEnter') && !event.isComposing
         const isNewlinePressed = isEnterPressed && matchesComposerShortcut(event, newlineShortcutRef.current)
         const qp = quickPanelRef.current
-        const exactCommandPanel = isExactCommandCompletionPanel(qp)
+        const exactCommandPanel = isExactCommandCompletionPanel(qp, rootSuggestionStateRef.current.agentSlashCommands)
         if (
           (!exactCommandPanel || shouldDispatchToExactCommandPanel(event)) &&
           ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Tab', 'Enter', 'NumpadEnter', 'Escape'].includes(event.key)
@@ -2278,7 +2315,11 @@ export default function ComposerSurfaceRuntime({
         if (!addMissingToken(editor, token, draft.tokens)) rejectedManagedToken = true
       }
 
-      removeComposerTokens(editor, (token) => managedTokenKindSet.has(token.kind) && !desiredTokenIds.has(token.id))
+      removeComposerTokens(
+        editor,
+        (token) =>
+          managedTokenKindSet.has(token.kind) && !isComposerSkillCommandToken(token) && !desiredTokenIds.has(token.id)
+      )
     } finally {
       isSyncingTokensRef.current = false
     }
@@ -2740,15 +2781,8 @@ export default function ComposerSurfaceRuntime({
       {topContent}
       <div
         data-composer-compact-row={isCompact ? '' : undefined}
-        className={
-          isCompact
-            ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2 py-1'
-            : leadingContent
-              ? 'flex items-start'
-              : 'contents'
-        }>
+        className={isCompact ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2 py-1' : 'contents'}>
         {isCompact ? <ComposerToolMenu inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} /> : null}
-        {leadingContent ? <div className="shrink-0 pt-1.5 pl-3.5">{leadingContent}</div> : null}
         <div
           ref={frameRef}
           data-ui="part:composer-input"

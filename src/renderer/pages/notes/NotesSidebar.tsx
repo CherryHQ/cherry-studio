@@ -425,7 +425,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
             <span>
               {t('notes.search.found_results', {
                 count: searchStats.total,
-                nameCount: searchStats.fileNameMatches,
+                nameCount: searchStats.fileNameMatches + searchStats.bothMatches,
                 contentCount: searchStats.contentMatches + searchStats.bothMatches
               })}
             </span>

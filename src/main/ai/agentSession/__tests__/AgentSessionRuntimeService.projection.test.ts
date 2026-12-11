@@ -17,7 +17,7 @@ import { prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode'
 import { ClaudeCodeSessionStateService } from '@main/ai/runtime/claudeCode/ClaudeCodeSessionStateService'
 import { surfaceExitPlanModeInput } from '@main/ai/runtime/claudeCode/hooks'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
+import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeEvent, RuntimeMessageProjection } from '@main/ai/runtime/types'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
@@ -47,7 +47,7 @@ beforeEach(() => {
 async function fixture(
   interrupt?: (emit: (event: AgentRuntimeEvent) => Promise<void>) => Promise<void>,
   retainOnStop = false,
-  agentType: 'pi' | 'pi-durable' | 'claude-code' = 'pi',
+  agentType: 'pi-durable' | 'claude-code' = 'pi-durable',
   lastPos = 0,
   onPartAppend: Parameters<typeof pipeMessageStream>[5] = () => {},
   retainWhileIdle = true
@@ -77,7 +77,8 @@ async function fixture(
     .insert(agentSessionTable)
     .values({ id: 'root', agentId: 'agent', workspaceId: 'workspace', name: 'Root', orderKey: 'a0', lastPos })
     .run()
-  const context = agentType === 'claude-code' ? prepareClaudeBranch('root', '/test/claude') : preparePiBranch('root')
+  const context =
+    agentType === 'claude-code' ? prepareClaudeBranch('root', '/test/claude') : prepareDurableBranch('root')
   const user = messages.saveMessage({
     sessionId: 'root',
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Prompt' }] } }
@@ -322,7 +323,7 @@ it('keeps SDK backoff through an empty projection and clears it when the reply r
 
 it('keeps a completed goal and its controls after the native connection idles out', async () => {
   MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { close: async () => {} })
-  const f = await fixture(undefined, false, 'pi', 0, undefined, false)
+  const f = await fixture(undefined, false, 'pi-durable', 0, undefined, false)
   const cache = application.get('CacheService')
   const goalKey = AGENT_SESSION_GOAL_CACHE_KEY('root')
   const commandsKey = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('root')
@@ -360,7 +361,7 @@ it('keeps a completed goal and its controls after the native connection idles ou
   }
 })
 
-it.each(['claude-code', 'pi', 'pi-durable'] as const)(
+it.each(['claude-code', 'pi-durable'] as const)(
   'keeps a compaction boundary in admission order on %s',
   async (harness) => {
     const changes: AgentPartChange[] = []
@@ -615,7 +616,7 @@ it('continues a session after deleting a completed projected reply and reconnect
     sessionId: 'root',
     topicId: 'agent-session:root',
     agentId: 'agent',
-    agentType: 'pi',
+    agentType: 'pi-durable',
     modelId: 'test::model',
     assistantMessageId: reply.id,
     userMessage: user
@@ -1395,7 +1396,7 @@ it('releases unplaced inputBinding when recovering an unresolved steer across re
     .run()
   dbh.db
     .insert(agentTable)
-    .values({ id: 'agent', type: 'pi', name: 'Agent', instructions: '', model: 'test::model', orderKey: 'a0' })
+    .values({ id: 'agent', type: 'pi-durable', name: 'Agent', instructions: '', model: 'test::model', orderKey: 'a0' })
     .run()
   dbh.db
     .insert(agentWorkspaceTable)
@@ -1406,7 +1407,7 @@ it('releases unplaced inputBinding when recovering an unresolved steer across re
     .values({ id: 'root', agentId: 'agent', workspaceId: 'workspace', name: 'Root', orderKey: 'a0', lastPos: 0 })
     .run()
 
-  const context = preparePiBranch('root')
+  const context = prepareDurableBranch('root')
   const firstUser = messages.saveMessage({
     sessionId: 'root',
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'First' }] } }
@@ -1428,7 +1429,7 @@ it('releases unplaced inputBinding when recovering an unresolved steer across re
   const q2 = new AsyncEventQueue<AgentRuntimeEvent>()
   const sentOnSecond: string[] = []
   runtimeDriverRegistry.register({
-    type: 'pi',
+    type: 'pi-durable',
     validateSession: () => {},
     connect: vi
       .fn()
@@ -1482,7 +1483,7 @@ it('releases unplaced inputBinding when recovering an unresolved steer across re
     sessionId: 'root',
     topicId: 'agent-session:root',
     agentId: 'agent',
-    agentType: 'pi',
+    agentType: 'pi-durable',
     modelId: 'test::model',
     assistantMessageId: firstReply.id,
     userMessage: firstUser
@@ -1508,7 +1509,7 @@ it('releases unplaced inputBinding when recovering an unresolved steer across re
   await (service as any).ensureConnection((service as any).entries.get('root'))
 
   await vi.waitFor(() => expect(starts).toHaveLength(1))
-  expect((service as any).entries.get('root')?.pendingInputs?.size ?? 0).toBe(0)
+  expect([...((service as any).entries.get('root')?.pendingInputs?.keys() ?? [])]).toEqual([placedSteer.id])
   expect(starts[0].taskIds).toEqual([unplacedSteer.id])
 
   const runtime = starts[0].request.runtime
@@ -1703,7 +1704,7 @@ it.each(['before', 'after'] as const)(
 
 it('publishes compaction progress and completion on one part without moving its timeline position', async () => {
   const changes: AgentPartChange[] = []
-  const f = await fixture(undefined, false, 'pi', 0, (change) => changes.push(change))
+  const f = await fixture(undefined, false, 'pi-durable', 0, (change) => changes.push(change))
   await f.emit({ type: 'compaction-start', trigger: 'manual' })
   const added = changes.find((part) => part.type === 'part-add')
   expect(added).toMatchObject({ part: { type: 'data-compaction-anchor', data: { status: 'compacting' } } })
@@ -1777,7 +1778,7 @@ it('keeps a late child tool flow on its originating reply during the next turn',
     sessionId: 'root',
     topicId: 'agent-session:root',
     agentId: 'agent',
-    agentType: 'pi',
+    agentType: 'pi-durable',
     modelId: 'test::model',
     assistantMessageId: second.id,
     userMessage: user
@@ -1889,4 +1890,50 @@ it('preserves errorSource: "local" from a real PersistenceListener failure throu
       message: expect.stringContaining('dup-part-1')
     })
   })
+})
+
+it('handles session-info title resets and updatedAt monotonicity in AgentSessionService', async () => {
+  const renamed: string[] = []
+  const ipcApi = application.get('IpcApiService')
+  using broadcastSpy = vi.spyOn(ipcApi, 'broadcast').mockImplementation((channel, payload) => {
+    if (
+      channel === 'ai.agent.session.auto_renamed' &&
+      payload &&
+      typeof payload === 'object' &&
+      'sessionId' in payload
+    ) {
+      renamed.push(String(payload.sessionId))
+    }
+  })
+
+  const f = await fixture()
+  await f.emit({ type: 'session-title', title: 'Native Title' })
+  await expect
+    .poll(
+      () =>
+        dbh.db
+          .select({ name: agentSessionTable.name })
+          .from(agentSessionTable)
+          .where(eq(agentSessionTable.id, 'root'))
+          .get()?.name
+    )
+    .toBe('Native Title')
+
+  const futureIso = '2030-01-01T00:00:00.000Z'
+  await f.emit({ type: 'session-info', title: null, updatedAt: futureIso })
+  await expect
+    .poll(() =>
+      dbh.db
+        .select({ name: agentSessionTable.name, lastActivityAt: agentSessionTable.lastActivityAt })
+        .from(agentSessionTable)
+        .where(eq(agentSessionTable.id, 'root'))
+        .get()
+    )
+    .toEqual({ name: '', lastActivityAt: Date.parse(futureIso) })
+
+  expect(broadcastSpy).toHaveBeenCalled()
+  expect(renamed).toEqual(['root', 'root'])
+
+  await f.emit({ type: 'turn-complete' })
+  await f.done
 })

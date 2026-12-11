@@ -168,7 +168,8 @@ describe('bashOutcomeHook', () => {
       builtinRole: undefined,
       mountedServers: new Set(),
       pluginDirectories: new Map(),
-      supportsImages: false
+      supportsImages: false,
+      sandboxed: false
     })
     // PreToolUse: [toolGuardHook, skillDependencyAdvisoryHook, rtkRewriteHook, steerHook].
     toolGuardHook = hooks!.PreToolUse![0].hooks[0]
@@ -492,9 +493,11 @@ describe('bashOutcomeHook', () => {
     const ctxOf = (call: number) =>
       vi.mocked(evaluateToolGuards).mock.calls[call][1] as unknown as {
         bashNoProgressRun?: (command: string) => number | undefined
+        fromSubagent?: boolean
       }
     expect(ctxOf(0).bashNoProgressRun?.('npx tsc --noEmit')).toBe(BASH_NO_PROGRESS_THRESHOLD)
     expect(ctxOf(1).bashNoProgressRun?.('npx tsc --noEmit')).toBeUndefined()
+    expect([ctxOf(0).fromSubagent, ctxOf(1).fromSubagent]).toEqual([true, false])
   })
 
   it('warns once at the soft threshold instead of denying, in the calling agent scope', async () => {
