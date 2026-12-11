@@ -11,7 +11,6 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import {
   MAX_PLUGIN_STORAGE_BATCH_OPS,
-  MAX_PLUGIN_STORAGE_ENTITY_ID_LENGTH,
   MAX_PLUGIN_STORAGE_KEY_LENGTH,
   MAX_PLUGIN_STORAGE_VALUE_BYTES,
   pluginStorageService
@@ -352,13 +351,27 @@ describe('PluginStorageService', () => {
       const circular: Record<string, unknown> = {}
       circular.self = circular
 
+      const nonEnumToJsonObj = { limit: 7 }
+      Object.defineProperty(nonEnumToJsonObj, 'toJSON', {
+        enumerable: false,
+        value: () => ({ limit: Infinity })
+      })
+
+      const nonEnumToJsonArr = [1, 2]
+      Object.defineProperty(nonEnumToJsonArr, 'toJSON', {
+        enumerable: false,
+        value: () => ({ limit: Infinity })
+      })
+
       for (const bad of [
         { optional: undefined, limit: Infinity },
         [1, undefined],
         NaN,
         new Date(),
         { [Symbol('k')]: 1 },
-        circular
+        circular,
+        nonEnumToJsonObj,
+        nonEnumToJsonArr
       ]) {
         expect(() => pluginStorageService.setKv(PLUGIN_A, 'strict', bad)).toThrowError(PluginError)
         expect(() =>
@@ -366,15 +379,27 @@ describe('PluginStorageService', () => {
         ).toThrowError(PluginError)
       }
 
+      // Single-pass cloning evaluates a property getter once and stores that validated value.
+      let getterReads = 0
+      const racingGetterObj = {
+        get limit() {
+          getterReads += 1
+          return getterReads === 1 ? 7 : Infinity
+        }
+      }
+      pluginStorageService.setKv(PLUGIN_A, 'getter-once', racingGetterObj)
+      expect(getterReads).toBe(1)
+      expect(pluginStorageService.getKv(PLUGIN_A, 'getter-once')?.value).toEqual({ limit: 7 })
+
       expect(pluginStorageService.getKv(PLUGIN_A, 'strict')?.value).toEqual({ stable: true })
       expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 'sess-json', 'ns', 'strict')?.value).toEqual({
         stable: 1
       })
     })
 
-    it('accepts long canonical model IDs over 128 chars and rejects missing or permanently deleted entity targets while preserving Trash writes', () => {
-      const longCanonicalId = seedModel('openrouter', `org/family/${'m'.repeat(140)}`)
-      expect(longCanonicalId.length).toBeGreaterThan(128)
+    it('accepts long canonical model IDs over 1024 chars and rejects empty or permanently deleted entity targets while preserving Trash writes', () => {
+      const longCanonicalId = seedModel('openrouter', `org/family/${'m'.repeat(1050)}`)
+      expect(longCanonicalId.length).toBeGreaterThan(1024)
       pluginStorageService.setEntity(PLUGIN_A, 'model', longCanonicalId, 'caps', 'override', { enabled: true })
       expect(pluginStorageService.getEntity(PLUGIN_A, 'model', longCanonicalId, 'caps', 'override')?.value).toEqual({
         enabled: true
@@ -383,16 +408,7 @@ describe('PluginStorageService', () => {
         pluginStorageService.listByEntities(PLUGIN_A, 'model', [longCanonicalId], 'caps', 'override')[longCanonicalId]
       ).toHaveLength(1)
 
-      seedTopic('topic-oversized')
-      expect(() =>
-        pluginStorageService.getEntity(
-          PLUGIN_A,
-          'topic',
-          'x'.repeat(MAX_PLUGIN_STORAGE_ENTITY_ID_LENGTH + 1),
-          'ns',
-          'k'
-        )
-      ).toThrowError(PluginError)
+      expect(() => pluginStorageService.getEntity(PLUGIN_A, 'topic', '', 'ns', 'k')).toThrowError(PluginError)
 
       seedSession('sess-trash', { deletedAt: Date.now() })
       pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-trash', 'ns', 'k', { inTrash: true })

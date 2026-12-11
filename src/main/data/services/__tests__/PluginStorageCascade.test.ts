@@ -290,4 +290,51 @@ describe('PluginStorageService permanent-delete cascade across all EntityType ow
     expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', expiredRoot.id, 'meta', 'role')).toBeUndefined()
     expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', expiredChildId, 'meta', 'role')).toBeUndefined()
   })
+
+  it('purges child archive plugin_entity_state when parent and child delete together in batch or workspace cascade', () => {
+    const { modelUniqueIds } = seedCustomProviderAndModels(['batch-child-model'])
+    const agent = agentService.createAgentWithId(randomUUID(), {
+      name: 'Batch Child Agent',
+      type: 'claude-code',
+      model: modelUniqueIds[0]
+    })
+    const wsAgent = agentWorkspaceService.findOrCreateByPath(`/tmp/cherry-plugin-ws-agent-batch-${randomUUID()}`)
+    const root1 = agentSessionService.create({
+      name: 'Batch Root 1',
+      agentId: agent.id,
+      workspace: { type: 'user', workspaceId: wsAgent.id }
+    })
+    const child1 = application
+      .get('DbService')
+      .withWriteTx((tx) => agentSessionService.createChildArchiveTx(tx, root1.id, 'Batch Child 1'))
+
+    pluginStorageService.setEntity(PLUGIN_ID, 'session', root1.id, 'meta', 'role', { kind: 'root1' })
+    pluginStorageService.setEntity(PLUGIN_ID, 'session', child1, 'meta', 'role', { kind: 'child1' })
+
+    // deleteByAgentId permanent deletes both parent and child in the same batch.
+    agentSessionService.deleteByAgentId(agent.id)
+    const agentDeleteResult = agentSessionService.deleteByAgentId(agent.id, { permanent: true })
+    expect(agentDeleteResult.deletedIds).toEqual(expect.arrayContaining([root1.id, child1]))
+    expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', root1.id, 'meta', 'role')).toBeUndefined()
+    expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', child1, 'meta', 'role')).toBeUndefined()
+
+    // Workspace cascade also purges parent and child archives together.
+    const wsCascade = agentWorkspaceService.findOrCreateByPath(`/tmp/cherry-plugin-ws-child-cascade-${randomUUID()}`)
+    const root2 = agentSessionService.create({
+      name: 'Workspace Cascade Root',
+      agentId: agent.id,
+      workspace: { type: 'user', workspaceId: wsCascade.id }
+    })
+    const child2 = application
+      .get('DbService')
+      .withWriteTx((tx) => agentSessionService.createChildArchiveTx(tx, root2.id, 'Workspace Cascade Child'))
+
+    pluginStorageService.setEntity(PLUGIN_ID, 'session', root2.id, 'meta', 'role', { kind: 'root2' })
+    pluginStorageService.setEntity(PLUGIN_ID, 'session', child2, 'meta', 'role', { kind: 'child2' })
+
+    const wsResult = agentSessionService.deleteWorkspaceCascade(wsCascade.id)
+    expect(wsResult.deletedIds).toEqual(expect.arrayContaining([root2.id, child2]))
+    expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', root2.id, 'meta', 'role')).toBeUndefined()
+    expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', child2, 'meta', 'role')).toBeUndefined()
+  })
 })

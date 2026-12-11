@@ -21,7 +21,6 @@ import { type EntityType, EntityTypeSchema } from '@shared/data/types/entityType
 const logger = loggerService.withContext('DataApi:PluginStorageService')
 
 export { MAX_PLUGIN_STORAGE_KEY_LENGTH }
-export const MAX_PLUGIN_STORAGE_ENTITY_ID_LENGTH = 1024
 export const MAX_PLUGIN_STORAGE_VALUE_BYTES = 256 * 1024
 export const MAX_PLUGIN_STORAGE_BATCH_OPS = 100
 const MAX_PLUGIN_STORAGE_JSON_DEPTH = 64
@@ -75,13 +74,6 @@ function assertEntityId(entityId: string): void {
       outcome: 'not-dispatched'
     })
   }
-  if (entityId.length > MAX_PLUGIN_STORAGE_ENTITY_ID_LENGTH) {
-    throw new PluginError(
-      PluginErrorCode.INVALID_ARGUMENT,
-      `Plugin storage entityId exceeds max length of ${MAX_PLUGIN_STORAGE_ENTITY_ID_LENGTH} characters`,
-      { outcome: 'not-dispatched' }
-    )
-  }
 }
 
 function assertValidEntityType(entityType: string): asserts entityType is EntityType {
@@ -92,7 +84,7 @@ function assertValidEntityType(entityType: string): asserts entityType is Entity
   }
 }
 
-function assertStrictJsonValue(value: unknown, seen = new Set<object>(), depth = 0): void {
+function cloneStrictJsonValue(value: unknown, seen = new Set<object>(), depth = 0): unknown {
   if (depth > MAX_PLUGIN_STORAGE_JSON_DEPTH) {
     throw new PluginError(
       PluginErrorCode.INVALID_ARGUMENT,
@@ -101,7 +93,7 @@ function assertStrictJsonValue(value: unknown, seen = new Set<object>(), depth =
     )
   }
   if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return
+    return value
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
@@ -109,7 +101,7 @@ function assertStrictJsonValue(value: unknown, seen = new Set<object>(), depth =
         outcome: 'not-dispatched'
       })
     }
-    return
+    return value
   }
   if (typeof value !== 'object') {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin storage value must be strict JSON', {
@@ -121,18 +113,25 @@ function assertStrictJsonValue(value: unknown, seen = new Set<object>(), depth =
       outcome: 'not-dispatched'
     })
   }
+  if (typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin storage value cannot define toJSON()', {
+      outcome: 'not-dispatched'
+    })
+  }
   seen.add(value)
   try {
     if (Array.isArray(value)) {
+      const cloned: unknown[] = []
       for (let i = 0; i < value.length; i += 1) {
         if (!Object.hasOwn(value, i)) {
           throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin storage array cannot contain sparse holes', {
             outcome: 'not-dispatched'
           })
         }
-        assertStrictJsonValue(value[i], seen, depth + 1)
+        const elem = value[i]
+        cloned.push(cloneStrictJsonValue(elem, seen, depth + 1))
       }
-      return
+      return cloned
     }
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) {
@@ -148,19 +147,22 @@ function assertStrictJsonValue(value: unknown, seen = new Set<object>(), depth =
       )
     }
     const record = value as Record<string, unknown>
+    const cloned = Object.create(null) as Record<string, unknown>
     for (const key of Object.keys(record)) {
-      assertStrictJsonValue(record[key], seen, depth + 1)
+      const prop = record[key]
+      cloned[key] = cloneStrictJsonValue(prop, seen, depth + 1)
     }
+    return cloned
   } finally {
     seen.delete(value)
   }
 }
 
 function serializeJsonValue(value: unknown): string {
-  assertStrictJsonValue(value)
+  const normalized = cloneStrictJsonValue(value)
   let json: string | undefined
   try {
-    json = JSON.stringify(value)
+    json = JSON.stringify(normalized)
   } catch (err) {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin storage value is not JSON-serializable', {
       outcome: 'not-dispatched',

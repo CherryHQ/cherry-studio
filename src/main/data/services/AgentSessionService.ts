@@ -1831,16 +1831,22 @@ export class AgentSessionService {
   }
 
   deleteByWorkspaceTx(tx: DbOrTx, workspaceId: string): string[] {
-    const deletedSessions = tx
-      .delete(sessionsTable)
+    const workspaceSessionIds = tx
+      .select({ id: sessionsTable.id })
+      .from(sessionsTable)
       .where(eq(sessionsTable.workspaceId, workspaceId))
-      .returning({ id: sessionsTable.id })
       .all()
-    const sessionIds = deletedSessions.map((session) => session.id)
-    deleteImportedHistoryTx(tx, sessionIds)
-    pinService.purgeForEntitiesTx(tx, 'session', sessionIds)
-    pluginStorageService.purgeForEntitiesTx(tx, 'session', sessionIds)
-    return sessionIds
+      .map((session) => session.id)
+    if (workspaceSessionIds.length === 0) return []
+
+    // Collect pre-delete session IDs and descendants before DELETE because FK cascades can omit child rows from RETURNING.
+    const descendantIds = this.collectDescendantSessionIdsTx(tx, workspaceSessionIds)
+    const allSessionIds = Array.from(new Set([...workspaceSessionIds, ...descendantIds]))
+    tx.delete(sessionsTable).where(eq(sessionsTable.workspaceId, workspaceId)).run()
+    deleteImportedHistoryTx(tx, allSessionIds)
+    pinService.purgeForEntitiesTx(tx, 'session', allSessionIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', allSessionIds)
+    return allSessionIds
   }
 
   deleteByAgentId(agentId: string, options: { permanent?: boolean } = {}): DeleteAgentSessionsResult {
@@ -2076,24 +2082,23 @@ export class AgentSessionService {
     const uniqueIds = Array.from(new Set(ids))
     if (uniqueIds.length === 0) return []
 
-    // Collect FK-cascaded descendants before deletion because SQLite RETURNING omits cascaded rows.
-    const existingIds = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
-      tx.select({ id: sessionsTable.id }).from(sessionsTable).where(inArray(sessionsTable.id, idChunk)).all()
-    )
-    const descendantIds = this.collectDescendantSessionIdsTx(
-      tx,
-      existingIds.map((row) => row.id)
-    )
-
-    const deletedIds = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
+    // Collect pre-delete session IDs and descendants because SQLite FK cascades can delete children before RETURNING runs.
+    const existingRootIds = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
       tx
-        .delete(sessionsTable)
+        .select({ id: sessionsTable.id })
+        .from(sessionsTable)
         .where(inArray(sessionsTable.id, idChunk))
-        .returning({ id: sessionsTable.id })
         .all()
         .map((row) => row.id)
     )
-    const allDeletedIds = deletedIds.length > 0 ? Array.from(new Set([...deletedIds, ...descendantIds])) : []
+    if (existingRootIds.length === 0) return []
+
+    const descendantIds = this.collectDescendantSessionIdsTx(tx, existingRootIds)
+    const allDeletedIds = Array.from(new Set([...existingRootIds, ...descendantIds]))
+
+    for (const idChunk of chunk(existingRootIds, SQLITE_INARRAY_CHUNK)) {
+      tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
+    }
     deleteImportedHistoryTx(tx, allDeletedIds)
 
     pinService.purgeForEntitiesTx(tx, 'session', allDeletedIds)
