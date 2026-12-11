@@ -163,6 +163,11 @@ policy in `src/main/services/notesDirectory.ts`. This stateless Notes-owned modu
 business tier, outside foundation helpers and the generic file-service module; Notes path
 resolution retains its default-directory fallback.
 
+`file.read_text` reads an absolute path as text: UTF-8 by default, or the detected encoding when
+`detectEncoding` is set. `file.extract_text` returns the text of an office or PDF document and
+reads any other file as text in its detected encoding; it delegates to legacy
+`FileStorage.extractText`. Both are path-only and bypass `FileManager`.
+
 The adapter uses `dispatchHandle` for routes that support both handle kinds:
 
 ```text

@@ -196,9 +196,7 @@ describe('FileStorage', () => {
     })
   })
 
-  // Round-trips through the real text branches of readFileCore; catches a
-  // readFileSync → fs.promises.readFile swap regressing content or return type.
-  describe('readExternalFile', () => {
+  describe('extractText', () => {
     let tmpFile: string
 
     beforeEach(() => {
@@ -210,12 +208,8 @@ describe('FileStorage', () => {
       fs.rmSync(tmpFile, { force: true })
     })
 
-    it('returns utf-8 file content verbatim (plain branch)', async () => {
-      await expect(fileStorage.readExternalFile(event, tmpFile)).resolves.toBe('Hello 世界\nsecond line')
-    })
-
-    it('returns utf-8 file content verbatim (auto-encoding branch)', async () => {
-      await expect(fileStorage.readExternalFile(event, tmpFile, true)).resolves.toBe('Hello 世界\nsecond line')
+    it('returns the content of a non-document file verbatim', async () => {
+      await expect(fileStorage.extractText(tmpFile)).resolves.toBe('Hello 世界\nsecond line')
     })
 
     it('extracts document content from an uppercase DOCX extension', async () => {
@@ -224,7 +218,7 @@ describe('FileStorage', () => {
       documentParserMocks.parseOfficeAsync.mockResolvedValueOnce('extracted document text')
 
       try {
-        await expect(fileStorage.readExternalFile(event, documentPath, true)).resolves.toBe('extracted document text')
+        await expect(fileStorage.extractText(documentPath)).resolves.toBe('extracted document text')
       } finally {
         fs.rmSync(documentPath, { force: true })
       }
@@ -241,9 +235,7 @@ describe('FileStorage', () => {
       })
 
       try {
-        await expect(fileStorage.readExternalFile(event, documentPath, true)).resolves.toBe(
-          'extracted legacy document text'
-        )
+        await expect(fileStorage.extractText(documentPath)).resolves.toBe('extracted legacy document text')
       } finally {
         fs.rmSync(documentPath, { force: true })
       }

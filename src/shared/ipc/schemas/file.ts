@@ -143,6 +143,13 @@ const clipboardCopyStatusSchema = z.union([
 export const fileRequestSchemas = {
   ...fileEditRequestSchemas,
   'file.read': defineRoute({ input: binaryReadInputSchema, output: binaryReadResultSchema }),
+  // Plain-text read of an arbitrary path: UTF-8, or the detected encoding when asked.
+  'file.read_text': defineRoute({
+    input: z.strictObject({ path: AbsoluteFilePathSchema, detectEncoding: z.boolean().optional() }),
+    output: z.string()
+  }),
+  // Text of an office or PDF document; any other file is read as text in its detected encoding.
+  'file.extract_text': defineRoute({ input: z.strictObject({ path: AbsoluteFilePathSchema }), output: z.string() }),
   'file.write_if_unchanged': defineRoute({ input: writeIfUnchangedInputSchema, output: FileVersionSchema }),
   'file.batch_get_metadata': defineRoute({
     input: batchGetMetadataInputSchema,

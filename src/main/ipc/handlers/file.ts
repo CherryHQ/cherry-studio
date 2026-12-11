@@ -20,8 +20,10 @@ import {
   writeIfUnchangedByPath
 } from '@main/services/file'
 import { DirectoryTreeStoppedError, StaleVersionError, type TreeOwner } from '@main/services/file'
+import { fileStorage } from '@main/services/FileStorage'
 import { validateNotesDirectory } from '@main/services/notesDirectory'
-import { copyNew, PathStaleVersionError, probeReadable } from '@main/utils/file'
+import { copyNew, PathStaleVersionError, probeReadable, read as readFile } from '@main/utils/file'
+import { readTextFileWithAutoEncoding } from '@main/utils/legacyFile'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { FileHandle } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
@@ -80,6 +82,9 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
         })
     )
   },
+  'file.read_text': async ({ path, detectEncoding }) =>
+    detectEncoding ? readTextFileWithAutoEncoding(path) : readFile(path, { encoding: 'text' }),
+  'file.extract_text': async ({ path }) => fileStorage.extractText(path),
   'file.write_if_unchanged': async ({ handle, data, expectedVersion, expectedContentHash }) => {
     try {
       const fileManager = application.get('FileManager')

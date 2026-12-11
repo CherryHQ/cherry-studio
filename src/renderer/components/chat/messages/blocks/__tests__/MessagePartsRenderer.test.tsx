@@ -473,9 +473,12 @@ describe('MessagePartsRenderer', () => {
       value: {
         ...preloadApi,
         ...window.api,
-        fs: {
-          ...window.api?.fs,
-          readText: mockReadText
+        ipcApi: {
+          ...preloadApi.ipcApi,
+          request: async (route: string, input: { path: string }) =>
+            route === 'file.read_text'
+              ? { ok: true, data: await mockReadText(input.path) }
+              : preloadApi.ipcApi.request(route, input)
         }
       }
     })

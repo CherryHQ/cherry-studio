@@ -7,7 +7,6 @@ import {
 import { IpcChannel } from '@shared/IpcChannel'
 
 import { fileStorage as fileManager } from './services/FileStorage'
-import FileService from './services/FileSystemService'
 import { legacyBackupManager as backupManager } from './services/LegacyBackupManager'
 
 export async function registerIpc() {
@@ -67,7 +66,6 @@ export async function registerIpc() {
   handleGuarded(IpcChannel.File_Open, fileManager.open.bind(fileManager))
   handleGuarded(IpcChannel.File_Save, fileManager.save.bind(fileManager))
   handleGuarded(IpcChannel.File_Select, fileManager.selectFile.bind(fileManager))
-  handleGuarded(IpcChannel.File_ReadExternal, fileManager.readExternalFile.bind(fileManager))
   handleGuarded(IpcChannel.File_DeleteExternalFile, fileManager.deleteExternalFile.bind(fileManager))
   handleGuarded(IpcChannel.File_DeleteExternalDir, fileManager.deleteExternalDir.bind(fileManager))
   handleGuarded(IpcChannel.File_Move, fileManager.moveFile.bind(fileManager))
@@ -86,10 +84,6 @@ export async function registerIpc() {
   )
   handleGuarded(IpcChannel.File_CheckFileName, fileManager.fileNameGuard.bind(fileManager))
   handleGuarded(IpcChannel.File_BatchUploadMarkdown, fileManager.batchUploadMarkdownFiles.bind(fileManager))
-
-  // fs
-  handleGuarded(IpcChannel.Fs_Read, FileService.readFile.bind(FileService))
-  handleGuarded(IpcChannel.Fs_ReadText, FileService.readTextFileWithAutoEncoding.bind(FileService))
 
   // MainWindow_CrashRenderProcess handler moved into MainWindowService (dev-only).
 }

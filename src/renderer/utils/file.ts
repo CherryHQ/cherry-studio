@@ -122,6 +122,11 @@ export async function isSupportedFile(filePath: string, supportExts: Set<string>
   }
 }
 
+/** Read a file as text. `detectEncoding` decodes files that are not UTF-8 (GBK, UTF-16, …). */
+export async function readTextFile(filePath: string, options?: { detectEncoding?: boolean }): Promise<string> {
+  return ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(filePath), ...options })
+}
+
 export async function isTextFile(filePath: string): Promise<boolean> {
   const set = new Set(textExts)
   return isSupportedFile(filePath, set)

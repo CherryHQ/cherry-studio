@@ -312,7 +312,7 @@ class FileStorage {
    * @returns Promise resolving to the extracted text content
    * @throws Error if file reading fails
    */
-  private async readFileCore(filePath: string, detectEncoding: boolean = false): Promise<string> {
+  private async readFileCore(filePath: string): Promise<string> {
     const fileExtension = path.extname(filePath).toLowerCase()
 
     if (documentExts.includes(fileExtension)) {
@@ -338,11 +338,7 @@ class FileStorage {
     }
 
     try {
-      if (detectEncoding) {
-        return readTextFileWithAutoEncoding(filePath)
-      } else {
-        return await fs.promises.readFile(filePath, 'utf-8')
-      }
+      return await readTextFileWithAutoEncoding(filePath)
     } catch (error) {
       logger.error('Failed to read text file:', error as Error)
       throw new Error(`Failed to read file: ${filePath}.`)
@@ -350,35 +346,15 @@ class FileStorage {
   }
 
   /**
-   * Reads and extracts content from an external file path.
-   *
-   * Similar to readFile, but operates on external file paths instead of stored files.
-   * Supports the same file formats including complex documents and text files.
-   *
-   * @param _ - Electron IPC invoke event (unused)
-   * @param filePath - Absolute path to the external file
-   * @param detectEncoding - Whether to auto-detect text file encoding (default: false)
-   * @returns Promise resolving to the extracted text content of the file
-   * @throws Error if file does not exist or reading fails
-   *
-   * @example
-   * // Read an external DOCX file
-   * const content = await readExternalFile(event, "/path/to/document.docx");
-   *
-   * @example
-   * // Read an external text file with encoding detection
-   * const content = await readExternalFile(event, "/path/to/text.txt", true);
+   * Text of the file at `filePath`: extracted from office and PDF documents, otherwise read as
+   * text in its detected encoding.
    */
-  public readExternalFile = async (
-    _: Electron.IpcMainInvokeEvent,
-    filePath: string,
-    detectEncoding: boolean = false
-  ): Promise<string> => {
+  public extractText = async (filePath: string): Promise<string> => {
     if (!fs.existsSync(filePath)) {
       throw new Error(`File does not exist: ${filePath}`)
     }
 
-    return this.readFileCore(filePath, detectEncoding)
+    return this.readFileCore(filePath)
   }
 
   public createTempFile = async (_: Electron.IpcMainInvokeEvent, fileName: string): Promise<string> => {

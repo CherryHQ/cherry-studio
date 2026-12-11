@@ -28,7 +28,7 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
   readText: vi.fn(),
-  readExternal: vi.fn()
+  extractText: vi.fn()
 }))
 
 vi.mock('@renderer/services/toast', () => ({
@@ -292,10 +292,12 @@ describe('ArtifactPane Context Menu Integration', () => {
         request: async (route: string, input: any) =>
           route === 'command.show_native_popup_menu'
             ? { ok: true, data: await mocks.showNativePopupMenu(input.model, input.anchor) }
-            : mocks.ipcRequest(route, input)
-      },
-      fs: { readText: mocks.readText },
-      file: { readExternal: mocks.readExternal }
+            : route === 'file.read_text'
+              ? { ok: true, data: await mocks.readText(input.path) }
+              : route === 'file.extract_text'
+                ? { ok: true, data: await mocks.extractText(input.path) }
+                : mocks.ipcRequest(route, input)
+      }
     } as never
   })
 
@@ -343,8 +345,8 @@ describe('ArtifactPane Context Menu Integration', () => {
     const user = userEvent.setup()
     const clipboardWrite = vi.spyOn(navigator.clipboard, 'writeText')
     const path = `/managed/message-files/entry-1.${extension}`
-    mocks.readText.mockImplementation(async (target) => (target === path ? 'Selected file contents' : 'Wrong file'))
-    mocks.readExternal.mockImplementation(async (target) => (target === path ? 'Selected file contents' : 'Wrong file'))
+    mocks.readText.mockImplementation(async (target) => (target === path ? 'Text file contents' : 'Wrong file'))
+    mocks.extractText.mockImplementation(async (target) => (target === path ? 'Document contents' : 'Wrong file'))
     renderHarness({
       previewFileSelection: {
         workspacePath: '/managed/message-files',
@@ -356,7 +358,9 @@ describe('ArtifactPane Context Menu Integration', () => {
     })
     fireEvent.contextMenu(breadcrumbTitle(`entry-1.${extension}`))
     await user.click(await screen.findByRole('menuitem', { name: 'agent.preview_pane.copy_menu.content' }))
-    await waitFor(() => expect(clipboardWrite).toHaveBeenCalledWith('Selected file contents'))
+    await waitFor(() =>
+      expect(clipboardWrite).toHaveBeenCalledWith(extension === 'docx' ? 'Document contents' : 'Text file contents')
+    )
   })
 
   it('withholds all edit actions for a read-only attachment even when an idle edit session exists', async () => {
