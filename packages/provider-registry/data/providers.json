@@ -2999,7 +2999,31 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Architect Inference - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://router.inference.ai.exchange/v1",
+          "modelsApiUrls": {
+            "default": "https://router.inference.ai.exchange/v1/models"
+          }
+        }
+      },
+      "id": "architect-inference",
+      "metadata": {
+        "website": {
+          "apiKey": "https://liquidinference.ai/docs/keys?utm_source=cherry-studio&utm_medium=registry",
+          "docs": "https://liquidinference.ai/docs/connect-cherry-studio?utm_source=cherry-studio&utm_medium=registry",
+          "models": "https://liquidinference.ai/models?utm_source=cherry-studio&utm_medium=registry",
+          "official": "https://architect.co/inference/?utm_source=cherry-studio&utm_medium=registry"
+        }
+      },
+      "name": "Architect Inference"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "5a18264e01657786"
 }
