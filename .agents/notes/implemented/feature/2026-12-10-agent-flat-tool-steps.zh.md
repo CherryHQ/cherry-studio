@@ -17,7 +17,7 @@ Agent 的一轮回复会执行大量工具调用和思考。共享消息渲染�
 - `ThinkingBlock.tsx` 将 `已思考|思考中 · <预览>` 渲染为时间线中的一行，使用同样的状态标记且没有箭头。
 - Agent/Task 子代理调用在两条渲染路径上都保持时间顺序；其行仍然打开右侧 Flow。
 - 执行中的分组可以折叠且默认展开；结束的分组默认折叠，并忽略思考自动折叠偏好。展开分组时各行短暂依次出现（`animate-in`，间隔 30ms，最多 12 行），只在用户切换时触发，在减少动态效果设置下关闭。
-- 一轮回复和流都结束后，`TurnHistoryDisclosure` 把最终回答之前的所有内容折叠到 `用时 <时长>` 下；时长不含等待审批的时间，最后一个分组不再重复显示。
+- 一轮回复和流都结束后，`TurnHistoryDisclosure` 把最终回答之前的过程步骤和中间叙述折叠到 `用时 <时长>` 下；时长不含等待审批的时间，最后一个分组不再重复显示，且生成的回答内容（如 `render_ui` 结果和其他内联值块）、投影出的最终回答（含位于尾部思考之前的情况）以及终态错误在折叠区外保持可见并持续挂载。
 - 运行期间，`PlaceholderBlock.tsx` 停留在回复底部，显示 3×3 点阵加载动画，工具运行时显示该工具的可读活动。
 - 新文案位于每个 renderer 语言文件的 `message.tools.flat.*` 下。
 
@@ -38,8 +38,8 @@ Agent 的一轮回复会执行大量工具调用和思考。共享消息渲染�
 ## Verification
 
 - AC1 — `MessagePartsRenderer.test.tsx` 的 "lists flat tool steps as direct rows instead of a nested group"，以及默认配置下未改动的嵌套分组测试，加上 Agent 回复改动前后的 Electron 截图。
-- AC2 — `ToolHeader.test.tsx`（10 个用例）覆盖 `cd`/环境变量/路径/管道的品牌映射、`getFlatToolIntent`、可读 Bash 语义活动（`View code host info` / `Viewing code host info`）以及内联 `intent`/`description` 渲染；`MessageProcessGroup.test.tsx`（8 个用例）覆盖 `formatFlatProcessSummary` 去重、语言分隔符、3 项上限和扁平分组标题渲染；`ToolBlockGroup.test.tsx` 验证扁平模式下抑制独立 `<p data-testid="tool-intent">` 段落；`MessageMcpTool.test.tsx` 验证 MCP 内联意图；Electron 截图显示 `执行工具 4 次 · 查看 远程仓库信息、切换 项目版本` 以及带语义标签、Git/GitHub CLI logo、完整未截断意图与原始命令的单行条目。
+- AC2 — `ToolHeader.test.tsx` 覆盖 `cd`/带引号环境变量/路径/管道的品牌映射、`getFlatToolIntent`、可读 Bash 语义活动（`View code host info` / `Viewing code host info`）以及内联 `intent`/`description` 渲染；`MessageProcessGroup.test.tsx` 覆盖 `formatFlatProcessSummary` 去重、语言分隔符、3 项上限和扁平分组标题渲染；`ToolBlockGroup.test.tsx` 验证扁平模式下抑制独立 `<p data-testid="tool-intent">` 段落并对齐子任务状态图标；`MessageMcpTool.test.tsx` 与 `SessionSendTool.test.tsx` 验证内联意图；`MessagePartsRenderer.test.tsx` 验证运行中分组头部显示 Bash 实时语义活动；Electron 截图显示 `执行工具 3 次 · 查看 远程仓库信息、查看 运行环境` 以及带语义标签、CLI logo、内联意图的单行条目。
 - AC3 — `MessagePartsRenderer.test.tsx` 的 "keeps flat-step subagents inline in timeline order"。
-- AC4 — `MessagePartsRenderer.test.tsx` 的 "folds finished flat steps even when thinking auto-collapse is disabled"；展开过程中的 Electron 透明度采样从前几行依次读到 0.22 → 0.01 → 0，80ms 后所有行均为 1.00。
-- AC5 — `MessagePartsRenderer.test.tsx` 的 "folds a settled flat-step turn behind one header and keeps the final answer visible" 和 "does not fold the turn history outside flat steps"；Electron 截图显示 `用时 3 分钟 27 秒` 的折叠和展开状态。
-- AC6 — 实时运行的 Electron 截图显示运行中的时间线下方有点阵状态条。
+- AC4 — `MessagePartsRenderer.test.tsx` 的 "folds finished flat steps even when thinking auto-collapse is disabled"；`MessageProcessGroup.test.tsx` 验证 `motion-safe` 减少动态效果开关；展开过程中的 Electron 透明度采样从前几行依次读到 0.22 → 0.01 → 0，80ms 后所有行均为 1.00。
+- AC5 — `MessagePartsRenderer.test.tsx` 验证 `用时 <时长>` 回合折叠、将 `render_ui`、尾部思考前的最终回答及终态 `Error` 标题保留在折叠区外并保持挂载，`MessageListSearch.test.tsx` 验证页面搜索自动展开折叠旁白；Electron 截图显示 `用时 21 秒` 折叠与展开对照。
+- AC6 — `MessagePartsRenderer.test.tsx` 验证 addressed 路径下底部状态栏显示 Bash 实时语义活动；实时 Electron 截图显示运行时间线下方点阵状态条（`仔细查看 远程仓库信息`）。

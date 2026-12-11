@@ -1691,48 +1691,46 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
   )
   const foldsTurnHistory = canFoldTurnHistory && (liveLayout ? !!liveLayout.history : foldBoundary >= 0)
 
-  const renderLayoutItems = (slice: readonly MessagePartLayoutItem[], startPosition: number) =>
-    slice.map((item, offset) => {
-      const position = startPosition + offset
-      if (item.kind === 'part') {
-        return (
-          <MessageContentEntryView
-            key={item.key}
-            entry={item.entry}
-            enableAnimation={false}
-            isStreaming={false}
-            message={message}
-            renderOptions={resultOptions}
-          />
-        )
-      }
-      if (isActive) {
-        return (
-          <ActiveMessageProcess
-            key={item.key}
-            groupId={item.key}
-            collapseHistory={collapseHistory}
-            entries={item.entries}
-            hasTrailingContent={position < boundary || hasTrailingContent}
-            isLatest={position === boundary}
-            isStreamLive={isStreamLive}
-            message={message}
-            renderOptions={renderOptions}
-          />
-        )
-      }
+  const renderLayoutItem = (item: MessagePartLayoutItem, position: number) => {
+    if (item.kind === 'part') {
       return (
-        <CompletedProcessHistory
+        <MessageContentEntryView
           key={item.key}
-          groupId={item.key}
-          entries={item.entries}
-          collapseHistory={collapseHistory}
-          tail={position === boundary ? tail : undefined}
+          entry={item.entry}
+          enableAnimation={false}
+          isStreaming={false}
           message={message}
-          options={completedRenderOptions}
+          renderOptions={resultOptions}
         />
       )
-    })
+    }
+    if (isActive) {
+      return (
+        <ActiveMessageProcess
+          key={item.key}
+          groupId={item.key}
+          collapseHistory={collapseHistory}
+          entries={item.entries}
+          hasTrailingContent={position < boundary || hasTrailingContent}
+          isLatest={position === boundary}
+          isStreamLive={isStreamLive}
+          message={message}
+          renderOptions={renderOptions}
+        />
+      )
+    }
+    return (
+      <CompletedProcessHistory
+        key={item.key}
+        groupId={item.key}
+        entries={item.entries}
+        collapseHistory={collapseHistory}
+        tail={position === boundary ? tail : undefined}
+        message={message}
+        options={completedRenderOptions}
+      />
+    )
+  }
 
   const addressedHistory = liveLayout ? (
     <AddressedProcessHistory
@@ -1744,10 +1742,32 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
     />
   ) : null
 
+  const foldEntries = useMemo(
+    () =>
+      foldsTurnHistory && !liveLayout
+        ? items.slice(0, foldBoundary + 1).map((item, position) => ({ item, position }))
+        : [],
+    [foldBoundary, foldsTurnHistory, items, liveLayout]
+  )
+  const foldedEntries = useMemo(
+    () => foldEntries.filter(({ item }) => item.kind === 'process' || item.entry.part.type === 'text'),
+    [foldEntries]
+  )
+  // Keep generated answer content (e.g. render_ui, files, AskUserQuestion) visible and mounted outside the fold.
+  const preservedInlineEntries = useMemo(
+    () => foldEntries.filter(({ item }) => item.kind === 'part' && item.entry.part.type !== 'text'),
+    [foldEntries]
+  )
+
   const foldedHistory = liveLayout
     ? addressedHistory
-    : foldsTurnHistory
-      ? renderLayoutItems(items.slice(0, foldBoundary + 1), 0)
+    : foldedEntries.length > 0
+      ? foldedEntries.map(({ item, position }) => renderLayoutItem(item, position))
+      : null
+
+  const preservedHistory =
+    !liveLayout && preservedInlineEntries.length > 0
+      ? preservedInlineEntries.map(({ item, position }) => renderLayoutItem(item, position))
       : null
 
   const exposedHistory = liveLayout
@@ -1755,14 +1775,17 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
       ? null
       : addressedHistory
     : foldsTurnHistory
-      ? renderLayoutItems(items.slice(foldBoundary + 1, boundary + 1), foldBoundary + 1)
-      : renderLayoutItems(items.slice(0, boundary + 1), 0)
+      ? items
+          .slice(foldBoundary + 1, boundary + 1)
+          .map((item, offset) => renderLayoutItem(item, foldBoundary + 1 + offset))
+      : items.slice(0, boundary + 1).map((item, position) => renderLayoutItem(item, position))
 
   return (
     <>
       {foldsTurnHistory && foldedHistory ? (
         <TurnHistoryDisclosure message={message}>{foldedHistory}</TurnHistoryDisclosure>
       ) : null}
+      {preservedHistory}
       {exposedHistory}
       <MessageResultParts
         key="results"

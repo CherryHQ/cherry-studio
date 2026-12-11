@@ -3339,6 +3339,42 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
     })
 
+    it('keeps render_ui visible and mounted outside TurnHistoryDisclosure when a later tool runs', () => {
+      const config = { ...defaultMessageRenderConfig, keepIntermediateAssistantText: true, flatToolSteps: true }
+      renderParts(
+        [
+          { type: 'text', text: 'Checking data first', state: 'done' },
+          { type: 'dynamic-tool', toolCallId: 'ui-1', toolName: 'render_ui', state: 'output-available' },
+          toolPart('read'),
+          { type: 'text', text: 'Final summary', state: 'done' }
+        ] as unknown as CherryMessagePart[],
+        msg(),
+        {},
+        config
+      )
+
+      const trigger = screen.getByTestId('turn-history-trigger')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByText('Checking data first')).toBeNull()
+      const uiNode = screen.getByTestId('mock-message-tools')
+      expect(uiNode).toHaveAttribute('data-tool-name', 'render_ui')
+      expect(uiNode).toBeVisible()
+      expect(screen.getByText('Final summary')).toBeVisible()
+
+      fireEvent.click(trigger)
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByText('Checking data first')).toBeInTheDocument()
+      expect(
+        screen.getAllByTestId('mock-message-tools').find((node) => node.getAttribute('data-tool-name') === 'render_ui')
+      ).toBe(uiNode)
+
+      fireEvent.click(trigger)
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByText('Checking data first')).toBeNull()
+      expect(screen.getByTestId('mock-message-tools')).toBe(uiNode)
+      expect(uiNode.isConnected).toBe(true)
+    })
+
     it('keeps the Error header visible outside TurnHistoryDisclosure for a terminal error grouped with reasoning', () => {
       const config = { ...defaultMessageRenderConfig, keepIntermediateAssistantText: true, flatToolSteps: true }
       renderParts(
