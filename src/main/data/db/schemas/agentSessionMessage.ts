@@ -22,6 +22,7 @@ export const agentSessionMessageTable = sqliteTable(
     data: text({ mode: 'json' }).$type<AgentSessionMessageStoredData>().notNull(),
     searchableText: text().notNull().default(''),
     status: text().notNull(),
+    siblingsGroupId: integer().notNull().default(0),
     modelId: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     messageSnapshot: text({ mode: 'json' }).$type<MessageSnapshot>(),
     stats: text({ mode: 'json' }).$type<MessageStats>(),

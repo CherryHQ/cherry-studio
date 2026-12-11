@@ -12,7 +12,7 @@ import { jobTable } from '@data/db/schemas/job'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { pinTable } from '@data/db/schemas/pin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
-import type { DbOrTx } from '@data/db/types'
+import type { DbOrTx, DbType } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import {
   agentProviderService,
@@ -24,6 +24,7 @@ import { agentTaskService, HEARTBEAT_PROMPT_SENTINEL } from '@data/services/Agen
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import type { BuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
 import { getDataService } from '@data/services/dataServiceRegistry'
+import { groupService } from '@data/services/GroupService'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { promptService } from '@data/services/PromptService'
@@ -190,7 +191,7 @@ function applyAgentConfigurationPatch(
       }
       if (Object.keys(overrides).length) next.prompt_overrides = overrides
       else delete next.prompt_overrides
-    } else if (value === undefined) {
+    } else if (value === undefined || (key === 'context_settings' && value === null)) {
       delete next[key]
     } else {
       next[key] = value
@@ -296,6 +297,23 @@ function fetchKnowledgeBasesForAgents(tx: DbOrTx, agentIds: string[]): Map<strin
     }
   }
   return map
+}
+
+function validateAgentGroupTx(tx: Pick<DbType, 'select'>, groupId: string | null | undefined): void {
+  if (groupId == null) return
+
+  const group = groupService.findByIdTx(tx, groupId)
+  if (!group) {
+    throw DataApiErrorFactory.validation({
+      groupId: [`Agent group not found: ${groupId}`]
+    })
+  }
+
+  if (group.entityType !== 'agent') {
+    throw DataApiErrorFactory.validation({
+      groupId: [`Agent group must have entityType 'agent': ${groupId}`]
+    })
+  }
 }
 
 const STATS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
@@ -439,6 +457,8 @@ export class AgentService {
       model: req.model,
       planModel: req.planModel,
       smallModel: req.smallModel,
+      groupId: req.groupId,
+      emoji: req.emoji,
       disabledTools: req.disabledTools,
       configuration
     }
@@ -462,6 +482,7 @@ export class AgentService {
         application.get('DbService').withWriteTx((tx) => {
           getDataService('AgentGlobalSkillService').assertSkillsExistTx(tx, skillIds, 'create agent')
           this.assertKnowledgeBasesExistTx(tx, knowledgeBaseIds)
+          validateAgentGroupTx(tx, req.groupId)
           const result = this.createAgentTx(tx, id, insertData, 'first')
           if (!result) return null
           const localRuntime = req.localRuntime && agentProviderService.setBindingTx(tx, id, req.localRuntime)
@@ -1047,6 +1068,9 @@ export class AgentService {
             const value = updates[field as keyof typeof updates]
             if (value === undefined) continue
             ;(updateData as Record<string, unknown>)[field] = value
+          }
+          if (Object.prototype.hasOwnProperty.call(updates, 'groupId')) {
+            validateAgentGroupTx(tx, updates.groupId)
           }
 
           const configurationPatch = updates.configuration

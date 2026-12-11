@@ -39,7 +39,7 @@ import type {
   MessageSnapshot,
   MessageStats
 } from '@shared/data/types/message'
-import type { ServiceTierSelection } from '@shared/data/types/model'
+import type { ReasoningSummary, ServiceTierSelection } from '@shared/data/types/model'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
@@ -100,6 +100,14 @@ export interface AgentRuntimeConnectInput {
   knowledgeBaseIds?: readonly string[]
   /** Whether this connection's turn requests Fast processing. */
   fastMode?: boolean
+  /** Optional sampling temperature override for this connection's turn. */
+  temperature?: number
+  /** Optional nucleus sampling topP override for this connection's turn. */
+  topP?: number
+  /** Optional max output tokens override for this connection's turn. */
+  maxOutputTokens?: number
+  /** Optional reasoning summary verbosity override for this connection's turn. */
+  reasoningSummary?: ReasoningSummary
   resumeToken?: string
   /** Independent native identity for an edited first turn with no history to resume. */
   nativeSessionId?: string

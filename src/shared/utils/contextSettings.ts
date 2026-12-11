@@ -1,6 +1,7 @@
 import {
   type ContextSettingsOverride,
   DEFAULT_CONTEXT_SETTINGS,
+  type EffectiveContextSettings,
   MAX_COMPRESS_THRESHOLD_PERCENT,
   MIN_COMPRESS_THRESHOLD_PERCENT
 } from '@shared/data/types/contextSettings'
@@ -43,4 +44,29 @@ export function resolveMaxMessages(
   globalMaxMessages: number | null
 ): number | null {
   return assistant && 'maxMessages' in assistant ? (assistant.maxMessages ?? null) : globalMaxMessages
+}
+
+/**
+ * Pure collapse of global context settings and an optional override into `EffectiveContextSettings`.
+ *
+ * `maxMessages` merges by property presence (`undefined` inherits, `null` = no limit).
+ * `compress.thresholdPercent` is clamped on override so unvalidated stored JSON cannot reach the trigger out of range.
+ */
+export function resolveEffectiveContextSettings(
+  globals: EffectiveContextSettings,
+  override?: ContextSettingsOverride | null
+): EffectiveContextSettings {
+  return {
+    enabled: override?.enabled ?? globals.enabled,
+    truncateThreshold: override?.truncateThreshold ?? globals.truncateThreshold,
+    maxMessages: resolveMaxMessages(override, globals.maxMessages),
+    compress: {
+      enabled: override?.compress?.enabled ?? globals.compress.enabled,
+      modelId: override?.compress?.modelId ?? globals.compress.modelId,
+      thresholdPercent:
+        override?.compress?.thresholdPercent === undefined
+          ? globals.compress.thresholdPercent
+          : clampThresholdPercent(override.compress.thresholdPercent)
+    }
+  }
 }

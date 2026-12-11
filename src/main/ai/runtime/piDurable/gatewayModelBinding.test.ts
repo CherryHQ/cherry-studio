@@ -7,6 +7,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
@@ -965,4 +966,66 @@ it('switches a plain-reasoning DeepSeek tool continuation to Anthropic while pin
   await thirdBinding.modelRuntime.completeSimple(thirdBinding.model, multiStepContext)
   expect(gateway.captured).toHaveLength(1)
   expect(gateway.captured[0].resolvedModel?.model.apiModelId).toBe('deepseek-flash')
+})
+
+it('skips SQLite ai_usage_record persistence when bindingOptions.recordUsage is false', async () => {
+  const provider = ProviderSchema.parse({
+    id: 'usage-opt-out-fixture',
+    name: 'Usage Opt Out Fixture',
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://usage.test/v1',
+        adapterFamily: 'openai-compatible'
+      }
+    }
+  })
+  const model = ModelSchema.parse({
+    id: 'usage-opt-out-fixture::chat-model',
+    providerId: provider.id,
+    name: 'Chat Model',
+    capabilities: [],
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true
+  })
+  registerGatewayModels(provider, [model])
+
+  gateway.wireFetch = async () =>
+    new Response(
+      [
+        `data: ${JSON.stringify({ id: 'resp-1', model: 'chat-model', choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: null }] })}`,
+        `data: ${JSON.stringify({ id: 'resp-1', model: 'chat-model', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 } })}`,
+        'data: [DONE]\n'
+      ].join('\n\n'),
+      { headers: { 'content-type': 'text/event-stream' } }
+    )
+
+  const ephemeralBinding = await createPiGatewayModelBinding(
+    { sessionId: 'ephemeral-session-1' },
+    provider,
+    model,
+    undefined,
+    undefined,
+    undefined,
+    { recordUsage: false }
+  )
+
+  await ephemeralBinding.modelRuntime.completeSimple(
+    ephemeralBinding.model,
+    normalizeContext({ messages: [{ role: 'user', content: 'hello', timestamp: 1 }] })
+  )
+  expect(dbh.db.select().from(aiUsageRecordTable).all()).toEqual([])
+
+  const persistentBinding = await createPiGatewayModelBinding({ sessionId: 'durable-session-1' }, provider, model)
+  await persistentBinding.modelRuntime.completeSimple(
+    persistentBinding.model,
+    normalizeContext({ messages: [{ role: 'user', content: 'hello again', timestamp: 2 }] })
+  )
+  expect(dbh.db.select().from(aiUsageRecordTable).all()).toHaveLength(1)
 })

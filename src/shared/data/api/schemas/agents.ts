@@ -13,8 +13,16 @@ import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@sh
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
+import {
+  AssistantReplyLanguageSchema,
+  MAX_TOOL_CALLS,
+  McpModeSchema,
+  MIN_TOOL_CALLS
+} from '@shared/data/types/assistant'
+import { ContextSettingsOverrideSchema } from '@shared/data/types/contextSettings'
 import { FileEntryIdSchema } from '@shared/data/types/file'
-import { ServiceTierSelectionSchema, UniqueModelIdSchema } from '@shared/data/types/model'
+import { GroupIdSchema } from '@shared/data/types/group'
+import { ReasoningSummarySchema, ServiceTierSelectionSchema, UniqueModelIdSchema } from '@shared/data/types/model'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 import { isSensitiveKey } from '@shared/utils/redaction'
 
@@ -86,7 +94,25 @@ export const AgentConfigurationSchema = z
     /** Whether non-forked Pi Durable subagents start clean (default) or inherit the parent prompt and desktop context. */
     subagent_context: AgentSubagentContextSchema.optional(),
     /** The Agent's own text for editable blocks of its System Prompt. */
-    prompt_overrides: AgentPromptOverridesSchema.optional()
+    prompt_overrides: AgentPromptOverridesSchema.optional(),
+    // -- Unified inference, tool-use, context & light-chat prompt fields --
+    temperature: z.number().min(0).max(2).optional(),
+    enable_temperature: z.boolean().optional(),
+    top_p: z.number().min(0).max(1).optional(),
+    enable_top_p: z.boolean().optional(),
+    max_tokens: z.number().int().positive().optional(),
+    enable_max_tokens: z.boolean().optional(),
+    stream_output: z.boolean().optional(),
+    reasoning_summary: ReasoningSummarySchema.optional(),
+    mcp_mode: McpModeSchema.optional(),
+    enable_browser: z.boolean().optional(),
+    max_tool_calls: z.number().int().min(MIN_TOOL_CALLS).max(MAX_TOOL_CALLS).optional(),
+    enable_max_tool_calls: z.boolean().optional(),
+    enable_web_search: z.boolean().optional(),
+    enable_generate_image: z.boolean().optional(),
+    reply_language: AssistantReplyLanguageSchema.optional(),
+    context_settings: ContextSettingsOverrideSchema.nullable().optional(),
+    prompt_mode: z.enum(['composed', 'instructions-only']).optional()
   })
   // .loose() (passthrough) is intentional: the configuration object is stored as a JSON blob
   // and may contain keys written by older or newer versions of the app. Unknown fields must
@@ -142,6 +168,8 @@ export const AgentBaseSchema = z.strictObject({
   model: UniqueModelIdSchema,
   planModel: UniqueModelIdSchema.optional(),
   smallModel: UniqueModelIdSchema.optional(),
+  groupId: GroupIdSchema.nullable().optional(),
+  emoji: z.string().nullable().optional(),
   mcps: z.array(z.string()).optional(),
   /** Knowledge base IDs linked through agent_knowledge_base. Empty = kb_* tools are not exposed to the agent. */
   knowledgeBaseIds: AgentKnowledgeBaseIdSetSchema.optional(),
@@ -159,6 +187,8 @@ export const AGENT_MUTABLE_FIELDS = {
   model: true,
   planModel: true,
   smallModel: true,
+  groupId: true,
+  emoji: true,
   mcps: true,
   knowledgeBaseIds: true,
   disabledTools: true,
