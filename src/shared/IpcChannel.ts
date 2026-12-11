@@ -15,8 +15,6 @@ export enum IpcChannel {
   Python_ExecutionRequest = 'python:execution-request',
   Python_ExecutionResponse = 'python:execution-response',
 
-  Shortcut_RegistrationConflict = 'shortcut:registration-conflict',
-
   // Tab
   Tab_MoveWindow = 'tab:move-window',
 
