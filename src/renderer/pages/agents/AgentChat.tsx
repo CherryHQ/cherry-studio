@@ -179,6 +179,7 @@ interface AgentChatLayoutProps {
   centerSurface?: ConversationCenterSlot | null
   className?: string
   conversationState: 'pending' | 'ready' | 'unavailable'
+  isStreaming: boolean
   streamingLayers: MessageStreamingLayers
   isMessageHistoryLoading: boolean
   messages: CherryUIMessage[]
@@ -605,6 +606,7 @@ const AgentChat = ({
       'multi-select-mode': Boolean(!centerSurface && sessionSnapshot && isMultiSelectMode)
     }),
     conversationState,
+    isStreaming: sessionSnapshot ? runtime.isPending : false,
     streamingLayers: runtime.streamingLayers,
     isMessageHistoryLoading: runtimeIsLoading,
     messages: sessionSnapshot ? runtime.uiMessages : EMPTY_MESSAGES,
@@ -875,6 +877,7 @@ function AgentChatLayout({
   centerSurface,
   className,
   conversationState,
+  isStreaming,
   streamingLayers,
   isMessageHistoryLoading,
   messages,
@@ -901,6 +904,7 @@ function AgentChatLayout({
       model={model}
       onModelChange={onModelChange}
       conversationState={conversationState}
+      isStreaming={isStreaming}
       streamingLayers={streamingLayers}
       isMessageHistoryLoading={isMessageHistoryLoading}
       workspaceId={sessionSnapshot?.workspaceId}
