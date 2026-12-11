@@ -3,14 +3,12 @@ import { FileDiff } from 'lucide-react'
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
-  agentSessionDetailsSlot,
   agentWorkspaceInlineStatusSlot,
   agentWorkspaceProvisionerOptionsSlot
 } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { GitBranchStatusPill } from './GitBranchStatusPill'
-import { GitChangesSection, VCS_CHANGES_PANEL_ID } from './GitChangesSection'
-import { GitDiffPanel } from './GitDiffPanel'
+import { GitDiffPanel, VCS_CHANGES_PANEL_ID } from './GitDiffPanel'
 import { GitLogoIcon } from './GitLogoIcon'
 import { VcsSettingsCard } from './VcsSettingsCard'
 import { WorktreeBaseRefPicker } from './WorktreeBaseRefPicker'
@@ -97,10 +95,6 @@ export const vcsUiPlugin = defineUiPlugin({
     ctx.slots.register(agentWorkspaceInlineStatusSlot, {
       id: 'git-branch-status',
       component: GitBranchStatusPill
-    })
-    ctx.slots.register(agentSessionDetailsSlot, {
-      id: 'git-changes',
-      component: GitChangesSection
     })
     ctx.slots.register(agentRightPanelSlot, {
       id: VCS_CHANGES_PANEL_ID,

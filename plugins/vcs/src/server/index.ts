@@ -1,7 +1,12 @@
 import path from 'node:path'
 
 import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/plugin-sdk/server'
-import { agentContextProviderHook, agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
+import {
+  agentContextProviderHook,
+  agentTurnAfterHook,
+  agentTurnBeforeHook,
+  agentWorkspaceProvisionerToken
+} from '@cherrystudio/plugin-sdk/server/agent'
 
 import { vcsProviderToken } from '../contract'
 import { createGitContextProvider } from './agentContext'
@@ -9,6 +14,7 @@ import { createGit } from './git'
 import { getWorkspaceCurrentBranch, inspectBranchSwitch, listGitRefs, switchBranch } from './refs'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings, resolveWorktreesRoot } from './settings'
+import { createTurnSnapshotManager } from './turnSnapshots'
 import { createGitVcsProvider } from './vcsProvider'
 import { createWorktreeProvisioner } from './worktreeProvisioner'
 
@@ -36,6 +42,14 @@ export const vcsServerPlugin = defineServerPlugin({
       })
     )
     ctx.hooks.tap(agentContextProviderHook, createGitContextProvider(git, { getSettings }))
+
+    const turnSnapshots = createTurnSnapshotManager({
+      provider,
+      storage: ctx.storage,
+      logger: ctx.logger
+    })
+    ctx.hooks.tap(agentTurnBeforeHook, (input, call) => turnSnapshots.onTurnBefore(input, { signal: call.signal }))
+    ctx.hooks.tap(agentTurnAfterHook, (input, call) => turnSnapshots.onTurnAfter(input, { signal: call.signal }))
 
     const osContract = implement(vcsRpcContract).$context<CallContext>()
     ctx.registerRpcRouter(
@@ -68,6 +82,19 @@ export const vcsServerPlugin = defineServerPlugin({
         changes: {
           status: osContract.changes.status.handler(({ input, context }) =>
             provider.getStatus(input.workspacePath, { signal: context.signal })
+          ),
+          resolveTargetBranch: osContract.changes.resolveTargetBranch.handler(async ({ input, context }) => ({
+            branch: await provider.resolveTargetBranch(input.workspacePath, { signal: context.signal })
+          })),
+          commits: osContract.changes.commits.handler(async ({ input, context }) => [
+            ...(await provider.listCommits(
+              input.workspacePath,
+              { baseRef: input.baseRef, limit: input.limit },
+              { signal: context.signal }
+            ))
+          ]),
+          turns: osContract.changes.turns.handler(({ input }) =>
+            turnSnapshots.listTurns(input.workspacePath, { sessionId: input.sessionId, limit: input.limit })
           ),
           summary: osContract.changes.summary.handler(async ({ input, context }) => [
             ...(await provider.getDiffSummary(input.workspacePath, input.scope, { signal: context.signal }))
