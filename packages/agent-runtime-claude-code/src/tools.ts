@@ -406,7 +406,8 @@ export function projectClaudeBuiltinToolCall(call: ClaudeBuiltinToolCall): Canon
       const model = nonEmptyString(call.input.model)
       const runInBackground = asBoolean(call.input.run_in_background)
       const outputRecord = isPlainRecord(output) ? output : undefined
-      const sessionId = nonEmptyString(call.input.resume) ?? nonEmptyString(outputRecord?.agentId)
+      const inputRecord = call.input as Record<string, unknown>
+      const sessionId = nonEmptyString(inputRecord.resume) ?? nonEmptyString(outputRecord?.agentId)
       return {
         kind: 'subagent',
         rawName: call.name,

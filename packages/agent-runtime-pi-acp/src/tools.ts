@@ -184,7 +184,7 @@ export function projectPiAcpToolCall(tool: AcpToolCallState, output?: unknown): 
         action: 'update',
         ...common,
         ...(nonEmptyString(args.taskId ?? args.id) && { taskId: nonEmptyString(args.taskId ?? args.id) }),
-        ...(nonEmptyString(args.status) && { status: nonEmptyString(args.status) }),
+        ...(nonEmptyString(args.status) && { statusValue: nonEmptyString(args.status) }),
         ...(nonEmptyString(args.subject) && { subject: nonEmptyString(args.subject) }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }

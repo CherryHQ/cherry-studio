@@ -153,7 +153,7 @@ export function projectClineToolCall(tool: AcpToolCallState, output?: unknown): 
       return {
         kind: 'ask_user_question',
         ...common,
-        questions: [{ question: questionText, ...(options.length > 0 && { options }) }],
+        questions: [{ question: questionText, header: questionText, options, multiSelect: false }],
         ...(typeof resolvedOutput === 'string' && resolvedOutput.trim()
           ? { answers: { [questionText]: resolvedOutput.trim() } }
           : {})
