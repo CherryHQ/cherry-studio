@@ -312,4 +312,45 @@ describe('grep MCP ripgrep integration', () => {
     expect(text).toContain('match.md')
     expect(text).not.toContain('match.js')
   })
+
+  it.each([
+    ['literal\\{.ts, *.md', 'literal\\{.ts'],
+    ['literal\\[.ts, *.md', 'literal\\[.ts'],
+    ['a\\,b.ts, *.md', 'a\\,b.ts'],
+    ['[a\\], *.md', '[a\\]']
+  ])('splits include %s while preserving backslashes', async (include, firstGlob) => {
+    const workspaceRoot = await createTempDir('grep-include-escape-root-')
+    const { spy: streamRipgrepSpy } = mockRipgrep([summaryRecord], { exitCode: 1 })
+
+    await grepTool({ pattern: 'needle', path: workspaceRoot, include }, workspaceRoot)
+
+    expect(extractIncludeGlobs(streamRipgrepSpy.mock.calls[0][0])).toEqual([firstGlob, '*.md'])
+  })
+
+  it.runIf(hasRealRipgrep)('matches literal brackets and braces with real ripgrep include globs', async () => {
+    const workspaceRoot = await createTempDir('grep-include-real-rg-escape-root-')
+    await Promise.all([
+      fs.writeFile(path.join(workspaceRoot, 'literal{.ts'), 'needle'),
+      fs.writeFile(path.join(workspaceRoot, 'literal[.ts'), 'needle'),
+      fs.writeFile(path.join(workspaceRoot, 'match.md'), 'needle'),
+      fs.writeFile(path.join(workspaceRoot, 'other.ts'), 'needle')
+    ])
+
+    const braceText = getTextContent(
+      await grepTool({ pattern: 'needle', path: workspaceRoot, include: 'literal\\{.ts, *.md' }, workspaceRoot)
+    )
+    expect(braceText).not.toBe('No matches found')
+    expect(braceText).toContain('literal{.ts')
+    expect(braceText).toContain('match.md')
+    expect(braceText).not.toContain('literal[.ts')
+    expect(braceText).not.toContain('other.ts')
+
+    const bracketText = getTextContent(
+      await grepTool({ pattern: 'needle', path: workspaceRoot, include: 'literal\\[.ts, *.md' }, workspaceRoot)
+    )
+    expect(bracketText).toContain('literal[.ts')
+    expect(bracketText).toContain('match.md')
+    expect(bracketText).not.toContain('literal{.ts')
+    expect(bracketText).not.toContain('other.ts')
+  })
 })

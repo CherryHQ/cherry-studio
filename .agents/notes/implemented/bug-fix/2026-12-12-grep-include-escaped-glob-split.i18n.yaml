@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-grep-include-escaped-glob-split.md
+2026-12-12-grep-include-escaped-glob-split.md: b9e27cd44a7a452625d4dcb76a8191235776f222
+2026-12-12-grep-include-escaped-glob-split.zh.md: a6d3ee06855ffba06f8dee778e60045931ccdf9e
