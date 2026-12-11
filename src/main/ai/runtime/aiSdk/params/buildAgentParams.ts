@@ -60,6 +60,7 @@ import {
 import { registry, ToolRegistry } from '../../../tools/adapters/aiSdk/registry'
 import { createAiRepair } from '../../../tools/adapters/aiSdk/repair'
 import type { ToolEntry } from '../../../tools/adapters/aiSdk/types'
+import { GEN_UI_TOOL_NAME } from '../../../tools/genUi'
 import { resolveConfiguredPaintingModel } from '../../../tools/painting'
 import type { AiChatRequest, CallOverrides } from '../../../types'
 import {
@@ -193,6 +194,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
           hasFunctionToolSignals: toolSignals
             ? toolSignals.browserEnabled === true ||
               toolSignals.computerUseEnabled === true ||
+              toolSignals.genUiEnabled ||
               toolSignals.mcpToolIds.size > 0 ||
               // Same `applies` gate the mcp_resource_* tools use, so a resource-only assistant is not
               // mistaken for a request that loads no function tool.
@@ -247,7 +249,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const invocationModel = reasoningProfile.support
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
-  const customParameters = extractAiSdkStandardParams(assistant ? getCustomParameters(assistant) : {})
+  const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
     request.callOverrides?.maxOutputTokens,
@@ -478,6 +480,7 @@ async function resolveRequestToolSignals(
   hasAnyKnowledgeBase: boolean
   browserEnabled?: boolean
   computerUseEnabled?: boolean
+  genUiEnabled: boolean
 }> {
   let mcpIdList = request.mcpToolIds
   if (!mcpIdList && request.assistantId) {
@@ -497,6 +500,14 @@ async function resolveRequestToolSignals(
       assistant &&
       request.contextOwner !== 'caller' &&
       application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
+    ),
+    // Conversations only: a caller without a topic has no message list to draw the UI in, and a
+    // one-shot window cannot send the message a Button fills in.
+    genUiEnabled: Boolean(
+      request.conversation.topicId &&
+      !request.oneShot &&
+      assistant &&
+      application.get('PreferenceService').get('chat.gen_ui.enabled')
     ),
     hasAnyKnowledgeBase: resolveHasAnyKnowledgeBase()
   }
@@ -525,7 +536,7 @@ export async function resolveTools(
   mcpResourceServerIds: ReadonlySet<string>
   mcpServerIds: ReadonlySet<string>
 }> {
-  const { mcpToolIds, mcpResourceServerIds, hasAnyKnowledgeBase, browserEnabled, computerUseEnabled } =
+  const { mcpToolIds, mcpResourceServerIds, hasAnyKnowledgeBase, browserEnabled, computerUseEnabled, genUiEnabled } =
     signals ?? (await resolveRequestToolSignals(request, assistant))
   if (mcpToolIds.size) {
     // Reconcile selected tool ids against every active server's cache-only catalog,
@@ -539,6 +550,7 @@ export async function resolveTools(
     paintingModel: paintingModel ?? undefined,
     browserEnabled,
     computerUseEnabled,
+    genUiEnabled,
     mcpToolIds,
     mcpResourceServerIds,
     hasFileAttachments,
@@ -553,13 +565,14 @@ export async function resolveTools(
   const clientTools = request.callOverrides?.tools
   const clientToolNames = new Set(Object.keys(clientTools ?? {}))
   // A lone fs_read has nothing to read back: no other tool can produce an
-  // offloadable output mid-loop (#18084).
+  // offloadable output mid-loop (#18084). render_ui returns only a short note.
+  const producers = selected.filter((entry) => entry.name !== GEN_UI_TOOL_NAME)
   const activeEntries =
     !hasPersistedOutputs &&
     clientToolNames.size === 0 &&
-    selected.length === 1 &&
-    selected[0].name === FS_READ_TOOL_NAME
-      ? []
+    producers.length === 1 &&
+    producers[0].name === FS_READ_TOOL_NAME
+      ? selected.filter((entry) => entry.name !== FS_READ_TOOL_NAME)
       : selected
   let tools: ToolSet | undefined
   if (activeEntries.length > 0) {
@@ -705,59 +718,58 @@ function buildAgentOptions(
       reasoning
     }
   )
-  let standardParams: Partial<Record<string, unknown>> = {}
+  const {
+    temperature = assistant && getTemperature(assistant.settings, model, reasoning),
+    topP = assistant && getTopP(assistant.settings, model, reasoning),
+    ...customRest
+  } = customParameters.standardParams
+  let standardParams: Partial<Record<string, unknown>> = {
+    ...customRest,
+    ...(temperature !== undefined && { temperature }),
+    ...(topP !== undefined && { topP })
+  }
   let bodyParams: Record<string, unknown> = {}
-  if (assistant) {
-    const {
-      temperature = getTemperature(assistant.settings, model, reasoning),
-      topP = getTopP(assistant.settings, model, reasoning),
-      ...customRest
-    } = customParameters.standardParams
-    standardParams = {
-      ...customRest,
-      ...(temperature !== undefined && { temperature }),
-      ...(topP !== undefined && { topP })
+  let { providerParams } = customParameters
+  if (Object.keys(providerParams).length > 0) {
+    bodyParams = selectCustomBodyParameters(providerParams, providerOptions, provider.id)
+    if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+      delete bodyParams.store
     }
-
-    let { providerParams } = customParameters
-    if (Object.keys(providerParams).length > 0) {
-      bodyParams = selectCustomBodyParameters(providerParams, providerOptions, provider.id)
-      const customChoice = bodyParams.tool_choice
-      if (
-        endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
-        (customChoice === 'auto' || customChoice === 'none' || customChoice === 'any' || customChoice === 'required')
-      ) {
-        delete bodyParams.tool_choice
-        providerParams = { ...providerParams }
-        delete providerParams.tool_choice
-        const type = customChoice === 'any' ? 'required' : customChoice
-        contributions.modelAdapters.push(
-          definePlugin({
-            name: 'anthropic-custom-tool-choice',
-            enforce: 'post',
-            configureContext: (context) => {
-              context.middlewares ??= []
-              context.middlewares.push({
-                specificationVersion: 'v3',
-                transformParams: async ({ params }) =>
-                  params.tools?.length && params.toolChoice === undefined ? { ...params, toolChoice: { type } } : params
-              })
-            }
-          })
-        )
-      }
-      providerOptions = mergeCustomProviderParameters(
-        providerOptions,
-        providerParams,
-        provider.id,
-        sdkConfig.providerId === 'google-vertex-maas' ? 'openai-compatible' : aiSdkProviderId
+    const customChoice = bodyParams.tool_choice
+    if (
+      endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+      (customChoice === 'auto' || customChoice === 'none' || customChoice === 'any' || customChoice === 'required')
+    ) {
+      delete bodyParams.tool_choice
+      providerParams = { ...providerParams }
+      delete providerParams.tool_choice
+      const type = customChoice === 'any' ? 'required' : customChoice
+      contributions.modelAdapters.push(
+        definePlugin({
+          name: 'anthropic-custom-tool-choice',
+          enforce: 'post',
+          configureContext: (context) => {
+            context.middlewares ??= []
+            context.middlewares.push({
+              specificationVersion: 'v3',
+              transformParams: async ({ params }) =>
+                params.tools?.length && params.toolChoice === undefined ? { ...params, toolChoice: { type } } : params
+            })
+          }
+        })
       )
-      if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && typeof bodyParams.reasoning_effort === 'string') {
-        const { reasoning_effort, ...remainingBodyParams } = bodyParams
-        bodyParams = remainingBodyParams
-        const key = sdkConfig.providerOptionsKey
-        providerOptions[key] = { ...providerOptions[key], reasoningEffort: reasoning_effort }
-      }
+    }
+    providerOptions = mergeCustomProviderParameters(
+      providerOptions,
+      providerParams,
+      provider.id,
+      sdkConfig.providerId === 'google-vertex-maas' ? 'openai-compatible' : aiSdkProviderId
+    )
+    if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && typeof bodyParams.reasoning_effort === 'string') {
+      const { reasoning_effort, ...remainingBodyParams } = bodyParams
+      bodyParams = remainingBodyParams
+      const key = sdkConfig.providerOptionsKey
+      providerOptions[key] = { ...providerOptions[key], reasoningEffort: reasoning_effort }
     }
   }
 

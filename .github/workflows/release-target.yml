@@ -67,11 +67,12 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.os == 'macOS' && 'universal' || runner.arch }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
           restore-keys: |
+            ${{ runner.os }}-${{ runner.os == 'macOS' && 'universal' || runner.arch }}-pnpm-
             ${{ runner.os }}-${{ runner.arch }}-pnpm-
 
-      - name: "Dependency cache: ${{ fromJSON(inputs.target).platform == 'windows' && 'persistent-local' || steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || 'unknown' }}"
+      - name: "Dependency cache: ${{ fromJSON(inputs.target).platform == 'windows' && 'persistent-local' || (steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || (steps.dependencies.outputs.cache-matched-key != '' && 'restore-key-hit' || 'miss')) }}"
         shell: bash
         run: ":"
 
@@ -86,7 +87,9 @@ jobs:
           node -e 'for (const directory of ["dist", "out"]) require("node:fs").rmSync(directory, { recursive: true, force: true })'
 
       - name: Install Dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @cherrystudio/agent-behavior... --filter @cherrystudio/agent-runtime-claude-code... --filter @cherrystudio/agent-runtime-pi-durable... --filter @cherrystudio/sandbox... run build
 
       - name: Cache verified Linux SQLite artifacts
         if: fromJSON(inputs.target).platform == 'linux'
@@ -128,6 +131,27 @@ jobs:
           path: ${{ steps.tools.outputs.path }}
           key: ${{ steps.tool-assets.outputs.cache-primary-key }}
 
+      - name: Restore Electron build cache
+        id: electron-cache
+        if: fromJSON(inputs.target).platform != 'windows'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
+          restore-keys: |
+            electron-builder-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache Electron native artifacts
+        if: fromJSON(inputs.target).platform == 'mac'
+        uses: actions/cache@v6
+        with:
+          path: .cache/electron-native
+          key: electron-native-${{ fromJSON(inputs.target).platform }}-${{ fromJSON(inputs.target).arch }}-${{ hashFiles('pnpm-lock.yaml', 'package.json') }}
+
       - name: Enable Linux ARM64 addon builds
         if: fromJSON(inputs.target).platform == 'linux' && fromJSON(inputs.target).arch == 'arm64'
         uses: docker/setup-qemu-action@v3
@@ -137,6 +161,7 @@ jobs:
       - name: Build Linux
         if: fromJSON(inputs.target).platform == 'linux'
         run: |
+          sudo apt-get update
           sudo apt-get install -y rpm libglib2.0-dev libgdk-pixbuf-2.0-dev libevdev-dev libxtst-dev libx11-dev libxfixes-dev libwayland-dev
           pnpm exec electron-builder --linux --${{ fromJSON(inputs.target).arch }} --publish never
 
@@ -152,6 +177,7 @@ jobs:
           pnpm exec electron-builder --mac --${{ fromJSON(inputs.target).arch }} --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
+          CHERRY_ELECTRON_NATIVE_CACHE: ${{ github.workspace }}/.cache/electron-native
           CSC_FOR_PULL_REQUEST: true
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -167,6 +193,8 @@ jobs:
           pnpm exec electron-builder --win --x64 --arm64 --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
+          CHERRY_ELECTRON_NATIVE_CACHE: ${{ env.LOCALAPPDATA }}\cherry-studio-build-cache\native
+          CHERRY_WIN_SIGN_CACHE_DIR: ${{ env.LOCALAPPDATA }}\cherry-studio-build-cache\win-sign
           ELECTRON_BUILDER_7Z_FILTER: BCJ
           WIN_SIGN: true
           CHERRY_CERT_PATH: ${{ secrets.CHERRY_CERT_PATH }}
@@ -225,8 +253,19 @@ jobs:
           TENCENT_CLOUD_SECRET_KEY: ${{ secrets.TENCENT_CLOUD_SECRET_KEY }}
         run: python release-tools/scripts/release/release-cos.py upload "${{ fromJSON(inputs.target).platform }}" "${{ fromJSON(inputs.target).arch }}"
 
+      - name: Save Electron build cache
+        if: fromJSON(inputs.target).platform != 'windows' && steps.electron-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: ${{ steps.electron-cache.outputs.cache-primary-key }}
+
       - name: Save pnpm dependencies
-        if: fromJSON(inputs.target).platform == 'mac' && fromJSON(inputs.target).arch == 'x64' && steps.dependencies.outputs.cache-hit != 'true'
+        if: fromJSON(inputs.target).platform == 'mac' && fromJSON(inputs.target).arch == 'arm64' && steps.dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}

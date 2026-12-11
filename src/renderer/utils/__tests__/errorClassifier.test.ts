@@ -72,12 +72,12 @@ describe('classifyError', () => {
   })
 
   it.each(['', 'Provider unavailable', '   ', null, 'undefined'])(
-    'uses response-stream guidance only for a marked unknown failure (%j)',
+    'keeps an unclassified response-stream failure unknown (%j)',
     (message) => {
       const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
       expect(classifyError(error)).toEqual({
-        category: 'stream',
-        i18nKey: 'error.diagnosis.stream',
+        category: 'unknown',
+        i18nKey: 'error.diagnosis.unknown',
         navTarget: null
       })
       expect(error.message).toBe(message)
@@ -90,6 +90,25 @@ describe('classifyError', () => {
     ['AskUserQuestion', '{"questions":[{"label":"connection reset']
   ])('reports malformed %s arguments as a parse failure', (toolName, input) => {
     const message = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
+    const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
+
+    expect(classifyError(error)).toEqual({
+      category: 'parse',
+      i18nKey: 'error.diagnosis.parse',
+      navTarget: null
+    })
+  })
+
+  it.each([
+    [
+      'stream-banner wrapper',
+      '响应传输中断，请检查网络稳定性或重试 (Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "后期跃")'
+    ],
+    [
+      'retry wrapper',
+      'Failed after 2 attempts. Last error: Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "后期跃")'
+    ]
+  ])('reports a %s truncated AskUserQuestion diagnostic as parse, not stream', (_kind, message) => {
     const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
 
     expect(classifyError(error)).toEqual({
@@ -115,7 +134,7 @@ describe('classifyError', () => {
     [401, 'auth'],
     [429, 'rate_limit'],
     [503, 'server']
-  ] as const)('keeps HTTP %i recovery ahead of the stream fallback', (statusCode, category) => {
+  ] as const)('classifies HTTP %i failures during response streaming', (statusCode, category) => {
     expect(classifyError(makeError({ message: '', statusCode, streamStage: 'response-stream' })).category).toBe(
       category
     )
@@ -1125,4 +1144,16 @@ describe('isUnattributedClaudeCodeExit', () => {
   it('does not attribute an absent error', () => {
     expect(isUnattributedClaudeCodeExit()).toBe(false)
   })
+})
+
+it('does not classify local agent session message part invariant errors as stream interruptions', () => {
+  const result = classifyError(
+    makeError({
+      message: 'Agent session message part IDs must be unique in session "sess-1", message "msg-1", part "part-1"',
+      errorSource: 'local',
+      streamStage: 'response-stream'
+    })
+  )
+  expect(result.category).toBe('unknown')
+  expect(result.i18nKey).toBe('error.diagnosis.unknown')
 })
