@@ -15,6 +15,7 @@ export default defineConfig({
   fixedExtension: true,
   platform: 'neutral',
   target: 'es2020',
+  deps: { alwaysBundle: ['tokenx'] },
   clean: true,
   dts: true,
   tsconfig: 'tsconfig.json'

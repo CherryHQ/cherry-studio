@@ -66,6 +66,10 @@ describe('Node-native differential parity', () => {
     const u8B = new Uint8Array([9, 2, 3, 9]).subarray(1, 3)
     const i32 = new Int32Array([2, 3])
 
+    const rxAdvanced = /x/g
+    rxAdvanced.test('x')
+    const rxFresh = /x/g
+
     const pairs: Array<[unknown, unknown]> = [
       [Number.NaN, Number.NaN],
       [+0, -0],
@@ -87,6 +91,7 @@ describe('Node-native differential parity', () => {
       [new Date(1), new Date(2)],
       [/abc/gi, /abc/gi],
       [/abc/g, /abc/i],
+      [rxAdvanced, rxFresh],
       [new URL('https://cherry-ai.com/v1?a=1'), new URL('https://cherry-ai.com/v1?a=1')],
       [u8A, u8B],
       [u8A, i32],

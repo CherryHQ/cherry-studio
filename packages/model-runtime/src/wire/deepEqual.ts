@@ -27,7 +27,13 @@ export function deepEqual(a: unknown, b: unknown, seen = new WeakMap<object, Wea
   }
 
   if (a instanceof RegExp || b instanceof RegExp) {
-    return a instanceof RegExp && b instanceof RegExp && a.source === b.source && a.flags === b.flags
+    return (
+      a instanceof RegExp &&
+      b instanceof RegExp &&
+      a.source === b.source &&
+      a.flags === b.flags &&
+      a.lastIndex === b.lastIndex
+    )
   }
 
   if (a instanceof URL || b instanceof URL) {
