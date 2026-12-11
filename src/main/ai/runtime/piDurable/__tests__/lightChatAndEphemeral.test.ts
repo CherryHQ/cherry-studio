@@ -8,7 +8,7 @@ import type * as PiCodemode from '@earendil-works/pi-codemode'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import type { TextStreamPart, ToolSet } from 'ai'
+import { readUIMessageStream, type TextStreamPart, type ToolSet } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -22,6 +22,7 @@ import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import type { AiSingleStepStreamInput, AiSingleStepStreamResult } from '@main/ai/AiService'
 import { getShellEnv } from '@main/utils/shellEnv'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, type Model, ModelSchema } from '@shared/data/types/model'
 import { type Provider, ProviderSchema } from '@shared/data/types/provider'
 import { getRawModelId } from '@shared/utils/model'
@@ -31,6 +32,7 @@ import { buildDurablePrompt } from '../durablePrompt'
 import { readDurableRequest, saveDurableRequest } from '../durableRequest'
 import { prepareDurableSandbox } from '../durableSandbox'
 import type * as DurableSandbox from '../durableSandbox'
+import { convertUiMessagesForEphemeralPi, createEphemeralPiDurableStreamSource } from '../ephemeralChunkStream'
 import { createEphemeralPiDurableSession, type EphemeralSessionEvent } from '../ephemeralSession'
 import { createPiGatewayModelBinding } from '../gatewayModelBinding'
 import { capturePiConnectionSnapshot } from '../piConnectionSignature'
@@ -846,6 +848,283 @@ describe('Pi Durable light-chat, inference forwarding, and ephemeral session', (
       } finally {
         await harness.close(BACKGROUND_CONTEXT)
       }
+    })
+
+    it('seeds prior UIMessage conversation history and streams UIMessageChunks via createEphemeralPiDurableStreamSource', async () => {
+      const provider = ProviderSchema.parse({
+        id: 'wire',
+        name: 'Wire provider',
+        isEnabled: true,
+        apiKeys: [],
+        authType: 'api-key',
+        settings: {},
+        reportsActualCost: false,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://openai.test/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const model = ModelSchema.parse({
+        id: TEST_MODEL_ID,
+        providerId: 'wire',
+        name: 'Default Model',
+        capabilities: [],
+        isEnabled: true,
+        isHidden: false,
+        supportsStreaming: true
+      })
+      registerGatewayModels(dbh, provider, [model])
+
+      const capturedRequests: AiSingleStepStreamInput[] = []
+      MockApplicationUtils.setService('AiService', {
+        streamSingleStep: async (input: AiSingleStepStreamInput): Promise<AiSingleStepStreamResult> => {
+          capturedRequests.push(input)
+          const parts = [
+            { type: 'start' },
+            { type: 'reasoning-start', id: 'r-1' },
+            { type: 'reasoning-delta', id: 'r-1', text: 'Checking seeded context' },
+            { type: 'reasoning-end', id: 'r-1' },
+            { type: 'text-start', id: 't-1' },
+            { type: 'text-delta', id: 't-1', text: 'Follow-up answer' },
+            { type: 'text-end', id: 't-1' },
+            {
+              type: 'finish',
+              finishReason: 'stop',
+              rawFinishReason: 'stop',
+              totalUsage: {
+                inputTokens: 12,
+                outputTokens: 6,
+                totalTokens: 18,
+                inputTokenDetails: { noCacheTokens: 12, cacheReadTokens: 0, cacheWriteTokens: 0 },
+                outputTokenDetails: { textTokens: 6, reasoningTokens: 0 }
+              }
+            }
+          ] as unknown as Array<TextStreamPart<ToolSet>>
+          return {
+            fullStream: {
+              async *[Symbol.asyncIterator]() {
+                for (const part of parts) {
+                  yield part
+                  if (part.type === 'reasoning-delta' || part.type === 'text-delta') {
+                    await new Promise((resolve) => setTimeout(resolve, 25))
+                  }
+                }
+              }
+            },
+            endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+            adapter: 'openai-compatible',
+            providerOptionsKey: 'openai',
+            replayRouteId: 'openai::wire::gpt-4o',
+            requiresPlainToolReasoning: false
+          }
+        }
+      })
+
+      const converted = convertUiMessagesForEphemeralPi([
+        {
+          id: 'u1',
+          role: 'user',
+          parts: [
+            { type: 'text', text: 'Earlier question' },
+            { type: 'data-knowledge-scope', data: { baseIds: ['kb-ignored'] } }
+          ]
+        },
+        {
+          id: 'a1',
+          role: 'assistant',
+          parts: [
+            { type: 'reasoning', text: 'Prior thought' },
+            { type: 'text', text: 'Earlier reply' }
+          ]
+        },
+        {
+          id: 'u2',
+          role: 'user',
+          parts: [
+            { type: 'text', text: 'Follow-up question' },
+            { type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,QUJD' }
+          ]
+        }
+      ])
+      expect(converted).not.toBeNull()
+      expect(converted!.seedMessages).toHaveLength(2)
+      expect(Array.isArray(converted!.prompt)).toBe(true)
+
+      // Non-base64 PDF attachments and tool invocations cleanly opt out to streamSdkText fallback.
+      expect(
+        convertUiMessagesForEphemeralPi([
+          {
+            id: 'u-pdf',
+            role: 'user',
+            parts: [{ type: 'file', mediaType: 'application/pdf', url: 'file:///tmp/doc.pdf' }]
+          }
+        ])
+      ).toBeNull()
+      expect(
+        convertUiMessagesForEphemeralPi([
+          {
+            id: 'u-tool',
+            role: 'user',
+            parts: [{ type: 'text', text: 'hi' }]
+          },
+          {
+            id: 'a-tool',
+            role: 'assistant',
+            parts: [
+              {
+                type: 'dynamic-tool',
+                toolName: 'search',
+                toolCallId: 'tc-1',
+                state: 'output-available',
+                input: {},
+                output: 'ok'
+              }
+            ]
+          },
+          {
+            id: 'u-next',
+            role: 'user',
+            parts: [{ type: 'text', text: 'next' }]
+          }
+        ])
+      ).toBeNull()
+
+      const source = await createEphemeralPiDurableStreamSource({
+        sessionId: 'temp-stream-1',
+        messageId: 'assistant-msg-1',
+        provider,
+        model,
+        instructions: 'Answer concisely.',
+        seedMessages: converted!.seedMessages,
+        prompt: converted!.prompt,
+        temperature: 0.25,
+        topP: 0.9,
+        maxOutputTokens: 512
+      })
+      expect(source.kind).toBe('chunks')
+      if (source.kind !== 'chunks') throw new Error('Expected chunks source')
+
+      const accumulated: CherryUIMessage[] = []
+      for await (const msg of readUIMessageStream<CherryUIMessage>({ stream: source.stream })) {
+        accumulated.push(msg)
+      }
+      const finalMsg = accumulated[accumulated.length - 1]
+      expect(finalMsg.id).toBe('assistant-msg-1')
+      expect(finalMsg.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'reasoning', text: 'Checking seeded context' }),
+          expect.objectContaining({ type: 'text', text: 'Follow-up answer' })
+        ])
+      )
+
+      expect(capturedRequests).toHaveLength(1)
+      expect(capturedRequests[0].system).toContain('Answer concisely.')
+      expect(capturedRequests[0].messages).toHaveLength(3)
+      expect(capturedRequests[0].callOverrides).toMatchObject({
+        temperature: 0.25,
+        topP: 0.9,
+        maxOutputTokens: 512
+      })
+    })
+
+    it('emits error and abort chunks from createEphemeralPiDurableStreamSource', async () => {
+      const provider = ProviderSchema.parse({
+        id: 'wire',
+        name: 'Wire provider',
+        isEnabled: true,
+        apiKeys: [],
+        authType: 'api-key',
+        settings: {},
+        reportsActualCost: false,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://openai.test/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const model = ModelSchema.parse({
+        id: TEST_MODEL_ID,
+        providerId: 'wire',
+        name: 'Default Model',
+        capabilities: [],
+        isEnabled: true,
+        isHidden: false,
+        supportsStreaming: true
+      })
+      registerGatewayModels(dbh, provider, [model])
+
+      // Error chunk propagation
+      MockApplicationUtils.setService('AiService', {
+        streamSingleStep: vi.fn(async () => {
+          throw new Error('upstream down')
+        })
+      })
+      const errorSource = await createEphemeralPiDurableStreamSource({
+        sessionId: 'temp-error',
+        provider,
+        model,
+        prompt: 'fail'
+      })
+      if (errorSource.kind !== 'chunks') throw new Error('Expected chunks source')
+      const errorChunks: unknown[] = []
+      const errorReader = errorSource.stream.getReader()
+      while (true) {
+        const { done, value } = await errorReader.read()
+        if (done) break
+        errorChunks.push(value)
+      }
+      expect(errorChunks.some((chunk) => (chunk as { type: string }).type === 'error')).toBe(true)
+
+      // Abort chunk propagation
+      const ac = new AbortController()
+      MockApplicationUtils.setService('AiService', {
+        streamSingleStep: vi.fn(
+          async (input: AiSingleStepStreamInput): Promise<AiSingleStepStreamResult> => ({
+            fullStream: new ReadableStream<TextStreamPart<ToolSet>>({
+              start(controller) {
+                input.signal?.addEventListener(
+                  'abort',
+                  () => {
+                    try {
+                      controller.error(new DOMException('Aborted', 'AbortError'))
+                    } catch {
+                      // ignore
+                    }
+                  },
+                  { once: true }
+                )
+              }
+            }),
+            endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+            adapter: 'openai-compatible',
+            providerOptionsKey: 'openai',
+            replayRouteId: 'openai::wire::gpt-4o',
+            requiresPlainToolReasoning: false
+          })
+        )
+      })
+      const abortSource = await createEphemeralPiDurableStreamSource({
+        sessionId: 'temp-abort',
+        provider,
+        model,
+        prompt: 'wait',
+        signal: ac.signal
+      })
+      if (abortSource.kind !== 'chunks') throw new Error('Expected chunks source')
+      ac.abort()
+      const abortChunks: unknown[] = []
+      const abortReader = abortSource.stream.getReader()
+      while (true) {
+        const { done, value } = await abortReader.read()
+        if (done) break
+        abortChunks.push(value)
+      }
+      expect(abortChunks.some((chunk) => (chunk as { type: string }).type === 'abort')).toBe(true)
     })
   })
 })

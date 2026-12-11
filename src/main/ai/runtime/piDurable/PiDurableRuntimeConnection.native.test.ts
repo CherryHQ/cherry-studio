@@ -4858,8 +4858,12 @@ Instructions.
       replies.set(id, done)
     }
     MockApplicationUtils.setService('AiStreamManager', {
-      startRuntimeTurn: ({ request, abortController, listeners }: StartRuntimeTurnInput) =>
-        persist(request.messageId!, request.runtime!.turnId, abortController!.signal, listeners),
+      startRuntimeTurn: ({ request, abortController, listeners }: StartRuntimeTurnInput) => {
+        if (request.runtime?.kind !== 'agent-session') {
+          throw new Error(`Expected agent-session runtime, got ${request.runtime?.kind}`)
+        }
+        return persist(request.messageId!, request.runtime.turnId, abortController!.signal, listeners)
+      },
       drainRuntimeReply: async (_topicId: string, id: string) => {
         await replies.get(id)
       },

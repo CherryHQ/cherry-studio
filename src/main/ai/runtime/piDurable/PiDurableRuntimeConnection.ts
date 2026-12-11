@@ -1107,7 +1107,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           next.signature !== this.desktop!.snapshot.signature ||
           input.reasoningEffort !== this.input.reasoningEffort ||
           input.serviceTier !== this.input.serviceTier ||
-          Boolean(input.fastMode) !== Boolean(this.input.fastMode)
+          Boolean(input.fastMode) !== Boolean(this.input.fastMode) ||
+          input.temperature !== this.input.temperature ||
+          input.topP !== this.input.topP ||
+          input.maxOutputTokens !== this.input.maxOutputTokens ||
+          input.reasoningSummary !== this.input.reasoningSummary
         )
           return 'rebuild'
         if (

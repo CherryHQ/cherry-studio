@@ -53,6 +53,7 @@ import {
   meetsNanoBanana3Upscale8kInputSize
 } from '@shared/ai/nanoBanana3Upscale'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
+import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import {
   isSeedream5xTargetModel,
   sanitizeSeedreamImageParams,
@@ -121,6 +122,10 @@ import {
   runSingleStepStream,
   runSingleStepText
 } from './runtime/aiSdk'
+import {
+  convertUiMessagesForEphemeralPi,
+  createEphemeralPiDurableStreamSource
+} from './runtime/piDurable/ephemeralChunkStream'
 import { skillService } from './skills/SkillService'
 import type { AiStreamSource } from './streamManager'
 import { type MessageRuntimeTimingSink } from './streamManager'
@@ -830,6 +835,31 @@ export class AiService extends BaseService {
         interactionWindowId: request.interactionWindowId,
         signal
       })
+    }
+
+    if (request.runtime?.kind === 'ephemeral-pi-durable') {
+      const converted = convertUiMessagesForEphemeralPi(request.messages ?? [])
+      if (converted && request.uniqueModelId) {
+        const parsed = parseUniqueModelId(request.uniqueModelId)
+        const provider = providerService.getByProviderId(parsed.providerId)
+        const model = modelService.getByKey(parsed.providerId, parsed.modelId)
+        if (isPiCompatibleModel(provider, model)) {
+          return createEphemeralPiDurableStreamSource({
+            sessionId: request.conversation.topicId,
+            messageId: request.messageId,
+            provider,
+            model,
+            instructions: request.runtime.instructions,
+            seedMessages: converted.seedMessages,
+            prompt: converted.prompt,
+            reasoningEffort: request.reasoningEffort,
+            serviceTier: request.serviceTier,
+            fastMode: request.fastMode,
+            signal
+          })
+        }
+      }
+      // Fall through to streamSdkText for non-Pi models or unsupported attachment/tool history.
     }
 
     if (isAgentSessionTopic(request.conversation.topicId)) {

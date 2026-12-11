@@ -386,6 +386,10 @@ export interface AgentRuntimeConnection {
     serviceTier?: ServiceTierSelection
     knowledgeBaseIds?: readonly string[]
     fastMode?: boolean
+    temperature?: number
+    topP?: number
+    maxOutputTokens?: number
+    reasoningSummary?: ReasoningSummary
     headless?: boolean
     permissionModeOverride?: AgentPermissionMode
   }): Promise<AgentRuntimeReconcileResult>

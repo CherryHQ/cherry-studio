@@ -706,4 +706,67 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       await plain.close()
     }
   })
+
+  it('wires maxTurns and compaction settings from unified agent configuration and clears when unset', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.enabled', true)
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.enabled', true)
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.threshold_percent', 80)
+
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const configured = agentService.createAgentWithId('configured-durable', {
+      type: 'pi-durable',
+      name: 'Configured',
+      model: MODEL,
+      configuration: {
+        enable_max_tool_calls: true,
+        max_tool_calls: 7,
+        context_settings: {
+          compress: { thresholdPercent: 75 }
+        }
+      }
+    })
+    const configuredSession = agentSessionService.create({
+      agentId: configured.id,
+      name: 'Configured Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const configuredDesktop = await prepareDurableDesktop(
+      { sessionId: configuredSession.id, agentId: configured.id, modelId: MODEL },
+      () => {}
+    )
+    try {
+      expect(configuredDesktop.agentConfig.maxTurns).toBe(7)
+      // DEFAULT_AGENT_CONTEXT_WINDOW is 256_000 -> 25% reserveTokens = 64_000
+      expect(configuredDesktop.agentConfig.compaction).toEqual({
+        enabled: true,
+        reserveTokens: 64_000
+      })
+      expect(configuredDesktop.childAgentConfig.maxTurns).toBeUndefined()
+      expect(configuredDesktop.childAgentConfig.compaction).toBeUndefined()
+    } finally {
+      await configuredDesktop.close()
+    }
+
+    const plain = agentService.createAgentWithId('unconfigured-durable', {
+      type: 'pi-durable',
+      name: 'Plain',
+      model: MODEL,
+      configuration: {}
+    })
+    const plainSession = agentSessionService.create({
+      agentId: plain.id,
+      name: 'Plain Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const plainDesktop = await prepareDurableDesktop(
+      { sessionId: plainSession.id, agentId: plain.id, modelId: MODEL },
+      () => {}
+    )
+    try {
+      expect(plainDesktop.agentConfig.maxTurns).toBeNull()
+      expect(plainDesktop.agentConfig.compaction).toBeNull()
+    } finally {
+      await plainDesktop.close()
+    }
+  })
 })

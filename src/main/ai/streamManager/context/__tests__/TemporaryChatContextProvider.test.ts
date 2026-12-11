@@ -246,4 +246,50 @@ describe('TemporaryChatContextProvider', () => {
     )
     expect(retainAvatarMock).not.toHaveBeenCalled()
   })
+
+  it('routes tool-free oneShot and non-GenUI temporary chats through ephemeral-pi-durable, while keeping assistant/KB/GenUI chats on default path', async () => {
+    getTopicMock.mockReturnValue({ id: '1', assistantId: null })
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
+
+    // oneShot without assistant or KB -> ephemeral-pi-durable
+    const oneShotPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+      hasLiveStream: false
+    })
+    expect(oneShotPrepared.models[0].request.runtime).toEqual({
+      kind: 'ephemeral-pi-durable'
+    })
+
+    // Non-oneShot with GenUI disabled and no assistant/KB -> ephemeral-pi-durable
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', false)
+    const noGenUiPrepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
+    expect(noGenUiPrepared.models[0].request.runtime).toEqual({
+      kind: 'ephemeral-pi-durable'
+    })
+
+    // Non-oneShot with GenUI enabled stays on default streamSdkText path
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
+    const genUiPrepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
+    expect(genUiPrepared.models[0].request.runtime).toBeUndefined()
+
+    // KB-scoped temporary chat stays on default path even when oneShot
+    const kbPrepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      openReq({
+        oneShot: true,
+        userMessageParts: [
+          { type: 'text', text: 'search' },
+          { type: 'data-knowledge-scope', data: { baseIds: ['kb-1'] } }
+        ]
+      }),
+      { hasLiveStream: false }
+    )
+    expect(kbPrepared.models[0].request.runtime).toBeUndefined()
+
+    // Assistant-backed temporary chat stays on default path even when oneShot
+    getTopicMock.mockReturnValue({ id: '1', assistantId: 'asst_1' })
+    const assistantPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+      hasLiveStream: false
+    })
+    expect(assistantPrepared.models[0].request.runtime).toBeUndefined()
+  })
 })
