@@ -674,7 +674,8 @@ describe('main web search API providers', () => {
       body: null,
       headers: {
         accept: 'application/json',
-        'x-api-key': 'tinyfish-key'
+        'x-api-key': 'tinyfish-key',
+        'x-tf-client-name': 'cherry-studio'
       },
       method: 'GET',
       url: 'https://api.search.tinyfish.ai/?query=latest+web+research&exclude_domains=example.com'

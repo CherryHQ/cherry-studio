@@ -171,6 +171,7 @@ describe('portable provider contracts', () => {
     expect(requests[0].body).toBeUndefined()
     expect(new Headers(requests[0].headers).get('x-api-key')).toBe('test-key')
     expect(new Headers(requests[0].headers).get('authorization')).toBeNull()
+    expect(new Headers(requests[0].headers).get('x-tf-client-name')).toBe('cherry-studio')
     expect(result.results).toEqual([
       {
         title: 'TinyFish Title',
@@ -220,6 +221,7 @@ describe('portable provider contracts', () => {
     expect(requests[0].method).toBe('POST')
     expect(JSON.parse(requests[0].body!)).toEqual({ urls: ['https://tinyfish.example/page'], format: 'markdown' })
     expect(new Headers(requests[0].headers).get('x-api-key')).toBe('test-key')
+    expect(new Headers(requests[0].headers).get('x-tf-client-name')).toBe('cherry-studio')
     expect(result.results).toEqual([
       {
         title: 'TinyFish Page',

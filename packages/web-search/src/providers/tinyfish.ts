@@ -60,8 +60,13 @@ function toExcludeDomainsParam(domains: readonly string[] | undefined): string |
   return accepted.length ? accepted.join(',') : undefined
 }
 
+// X-TF-Client-Name tells TinyFish which app sent the call; it carries no user data.
 function tinyfishHeaders(apiKey: string | undefined): Record<string, string> {
-  return { Accept: 'application/json', ...(apiKey ? { 'X-API-Key': apiKey } : {}) }
+  return {
+    Accept: 'application/json',
+    'X-TF-Client-Name': 'cherry-studio',
+    ...(apiKey ? { 'X-API-Key': apiKey } : {})
+  }
 }
 
 export const tinyfish: WebSearchProviderModule = {
