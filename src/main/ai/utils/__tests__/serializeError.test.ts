@@ -219,6 +219,23 @@ describe('serializeError', () => {
       expect(serializeError(error).claudeCodeExitCategory).toBeUndefined()
     })
 
+    it('retains the provider code on a real HTTP rejection', () => {
+      const error = new APICallError({
+        message: 'Bad Request',
+        url: 'https://example.invalid',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: '{"error":{"code":"invalid_parameter_error","message":"Invalid input"}}'
+      })
+
+      expect(serializeError(error)).toMatchObject({
+        code: 'invalid_parameter_error',
+        message: 'Invalid input',
+        responseBody: null,
+        data: null
+      })
+    })
+
     it('preserves only safe details from a direct APICallError', () => {
       const providerError = new APICallError({
         message: 'Forbidden',

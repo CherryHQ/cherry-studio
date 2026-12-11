@@ -247,6 +247,113 @@ describe('getSafeProviderErrorMessage', () => {
   })
 })
 
+describe('saved provider diagnostics', () => {
+  const reject = (responseBody: string, statusCode = 400) =>
+    serializeNestedProviderError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://example.invalid',
+        requestBodyValues: {},
+        responseBody,
+        statusCode
+      })
+    )
+
+  it('retains the Aliyun rejection code alongside the provider message', () => {
+    const body =
+      '{"error":{"code":"invalid_parameter_error","param":null,"message":"Download multimodal file timed out","type":"invalid_request_error"}}'
+
+    expect(reject(body)).toMatchObject({
+      code: 'invalid_parameter_error',
+      message: 'Download multimodal file timed out',
+      responseBody: null,
+      data: null
+    })
+  })
+
+  it.each([
+    [{ code: 'top:level-1.0' }, 'top:level-1.0'],
+    [{ detail: { code: 123 } }, '123'],
+    [{ detail: { error: { code: 'nested_code' } } }, 'nested_code']
+  ])('takes a bounded code from %j', (data, code) => {
+    const error = new APICallError({
+      message: 'Bad Request',
+      url: 'https://example.invalid',
+      requestBodyValues: {},
+      statusCode: 400,
+      data
+    })
+    expect(serializeNestedProviderError(error)).toHaveProperty('code', code)
+  })
+
+  it.each([
+    { error: { code: 'sk-proj-abcdefghijklmnopqrstuvwxyz' } },
+    { error: { code: 'password:abcdefghijklmnop' } },
+    { error: { code: 'not a machine code' } },
+    { error: { code: 'x'.repeat(81) } },
+    { error: { type: 'invalid_request_error', message: 'Bad parameter' } }
+  ])('omits absent or unsafe codes from %j', (payload) => {
+    expect(reject(JSON.stringify(payload))).not.toHaveProperty('code')
+  })
+
+  it.each([
+    [200, { error: { code: 'unexpected_code' } }],
+    [500, { name: 'AI_JSONParseError', text: 'private parse input', code: 'unexpected_code' }]
+  ])('omits the code and raw body on HTTP %s response diagnostics', (statusCode, payload) => {
+    const error = new APICallError({
+      message: 'Failed to process successful response',
+      url: 'https://example.invalid',
+      requestBodyValues: {},
+      statusCode,
+      responseBody: JSON.stringify(payload)
+    })
+    const serialized = serializeNestedProviderError(error)
+    expect(serialized).toHaveProperty('responseBody', null)
+    expect(serialized).not.toHaveProperty('code')
+  })
+
+  it('bounds code extraction to 16,384 input characters and three JSON decodes', () => {
+    const code = 'x'.repeat(80)
+    let body = JSON.stringify({ error: { code } })
+    const atLimit = body.padEnd(16_384)
+    expect(reject(atLimit)).toHaveProperty('code', code)
+    expect(reject(atLimit + ' ')).not.toHaveProperty('code')
+    for (let depth = 0; depth < 3; depth++) {
+      expect(reject(body)).toHaveProperty('code', code)
+      body = JSON.stringify(body)
+    }
+    expect(reject(body)).not.toHaveProperty('code')
+  })
+
+  it.each([
+    'sk-abcdefghijklmnopqrstuvwxyz',
+    'sk-ant-abcdefghijklmnopqrstuvwxyz',
+    'ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+    'AKIA0123456789ABCDEF',
+    '-----BEGIN PRIVATE KEY-----\nfixture-secret\n-----END PRIVATE KEY-----'
+  ])('scrubs bare credentials from provider messages', (credential) => {
+    const message = getSafeProviderErrorMessage({
+      responseBody: JSON.stringify({ error: { message: `Provider rejected ${credential}` } })
+    })
+    expect(message).toBe('Provider rejected <redacted>')
+  })
+
+  it('masks the full line containing an unquoted password assignment', () => {
+    const message = getSafeProviderErrorMessage({
+      responseBody: JSON.stringify({ error: { message: 'password=abcdefghijklmnop PRIVATE_TAIL' } })
+    })
+    expect(message).toBe('password="<redacted>"')
+  })
+
+  it('scrubs before truncating and counts the ellipsis in the output limit', () => {
+    const prefix = 'x'.repeat(488)
+    const message = getSafeProviderErrorMessage({
+      responseBody: JSON.stringify({ error: { message: `${prefix} sk-abcdefghijklmnopqrstuvwxyz rejected` } })
+    })
+    expect(message).toBe(`${prefix} <redacted>…`)
+  })
+})
+
 describe('stripClaudeCodeRejectionPrefix', () => {
   it.each([
     ['API Error: Request rejected (429) · 套餐额度已耗尽。', '套餐额度已耗尽。'],
@@ -398,7 +505,7 @@ describe('response processing diagnostics', () => {
 
   it('keeps the exact message input, output and decode bounds', () => {
     expect(getSafeProviderErrorMessage({ message: 'x'.repeat(16_385) })).toBe('')
-    expect(getSafeProviderErrorMessage({ message: 'x'.repeat(16_384) })).toBe('x'.repeat(500) + '…')
+    expect(getSafeProviderErrorMessage({ message: 'x'.repeat(16_384) })).toBe('x'.repeat(499) + '…')
     let body = JSON.stringify({ error: { message: 'Useful detail' } })
     for (let i = 0; i < 3; i++) {
       expect(getSafeProviderErrorMessage({ responseBody: body })).toBe('Useful detail')

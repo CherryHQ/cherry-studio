@@ -1,7 +1,7 @@
 import { APICallError, NoSuchToolError, RetryError } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
-import { isSerializedAiSdkErrorUnion } from '@renderer/types/error'
+import { isSerializedAiSdkErrorUnion, type SerializedAiSdkApiCallError } from '@renderer/types/error'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -201,6 +201,25 @@ describe('error', () => {
       expect(result).toBe(detail)
       expect(providerErrorText(result)).toBe('Rate limit reached')
       expect(JSON.stringify(result)).not.toMatch(/private user prompt|internal trace/)
+    })
+
+    it('includes the saved provider code in copied details', () => {
+      const error = {
+        name: 'AI_APICallError',
+        message: 'Download multimodal file timed out',
+        statusCode: 400,
+        stack: null,
+        cause: null,
+        url: '',
+        requestBodyValues: null,
+        responseHeaders: null,
+        responseBody: null,
+        isRetryable: false,
+        data: null,
+        code: 'invalid_parameter_error'
+      } satisfies SerializedAiSdkApiCallError
+
+      expect(formatAiSdkError(error)).toContain('error.code: invalid_parameter_error')
     })
 
     it('keeps safe direct provider diagnostics recognizable without exposing request payloads', () => {

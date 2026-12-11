@@ -14,7 +14,11 @@ import type {
   SerializedAiSdkNoSuchToolError,
   SerializedError
 } from '@renderer/types/error'
-import { isSerializedAiSdkApiCallError, isSerializedAiSdkRetryError } from '@renderer/types/error'
+import {
+  isSerializedAiSdkApiCallError,
+  isSerializedAiSdkDownloadError,
+  isSerializedAiSdkRetryError
+} from '@renderer/types/error'
 import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
 import { aiErrorDetail, aiStreamAdmissionReason, isAgentSessionArchiveBusyError } from '@shared/ipc/errors/ai'
 import { CliConfigError } from '@shared/utils/cliConfig'
@@ -328,6 +332,14 @@ export function formatAiSdkError(error: SerializedAiSdkError): string {
       const data = safeToString(error.data)
       text += `${t('error.data')}: ${data}\n`
     }
+  }
+
+  if (
+    (isSerializedAiSdkApiCallError(error) || isSerializedAiSdkDownloadError(error)) &&
+    typeof error.code === 'string' &&
+    error.code
+  ) {
+    text += `${t('error.code')}: ${error.code}\n`
   }
 
   return text.trim()
