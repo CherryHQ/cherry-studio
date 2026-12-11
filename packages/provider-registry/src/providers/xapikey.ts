@@ -12,8 +12,7 @@ export default defineProvider({
     },
     'openai-chat-completions': {
       adapterFamily: 'openai-compatible',
-      baseUrl: 'https://api.x-apikey.com/v1',
-      modelsApiUrls: { default: 'https://api.x-apikey.com/v1/models' }
+      baseUrl: 'https://api.x-apikey.com/v1'
     },
     'openai-responses': {
       adapterFamily: 'openai',
