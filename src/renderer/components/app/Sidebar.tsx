@@ -1,5 +1,5 @@
 import { arrayMove } from '@dnd-kit/helpers'
-import { CircleOff, LayoutGrid, LoaderCircle, WifiOff } from 'lucide-react'
+import { CircleOff, LoaderCircle, WifiOff } from 'lucide-react'
 import type { ReactElement, Ref } from 'react'
 import {
   startTransition,
@@ -13,16 +13,15 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, DropdownMenuTrigger, Tooltip } from '@cherrystudio/ui'
+import { DropdownMenuTrigger } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
-import { useTabs } from '@renderer/hooks/tab'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { toast } from '@renderer/services/toast'
+import { isLaunchpadSidebarShortcut } from '@renderer/utils/sidebar'
 
-import { LAUNCHPAD_URL, openLaunchpadInNewTab, openLaunchpadInTab } from '../layout/launchpadTab'
 import { AppUpdateButton } from '../layout/ShellTabBarActions'
 import { UserAccountMenu } from '../layout/UserAccountMenu'
 import { useNotificationCenter } from '../NotificationCenter'
@@ -34,7 +33,6 @@ import {
   type ResolvedSidebarEntry,
   type SidebarIconPresentation,
   type SidebarUser,
-  type SidebarVisibleLayout,
   Sidebar as UISidebar
 } from '../Sidebar'
 import {
@@ -65,7 +63,6 @@ export default function Sidebar({
   isFullscreen?: boolean
 }) {
   const { t } = useTranslation()
-  const { activeTab, openTab, updateTab } = useTabs()
   const notificationCenter = useNotificationCenter()
   const unreadDescriptionId = useId()
   const showUserInFooter = isSidebarAccountInFooter()
@@ -216,12 +213,16 @@ export default function Sidebar({
                   }
                 ]
               : []),
-            {
-              type: 'item' as const,
-              id: `sidebar.remove.${shortcut.id}`,
-              label: t('launchpad.unpin_from_sidebar'),
-              onSelect: () => remove(shortcut.target)
-            }
+            ...(isLaunchpadSidebarShortcut(shortcut.target)
+              ? []
+              : [
+                  {
+                    type: 'item' as const,
+                    id: `sidebar.remove.${shortcut.id}`,
+                    label: t('launchpad.unpin_from_sidebar'),
+                    onSelect: () => remove(shortcut.target)
+                  }
+                ])
           ]
         }
       }),
@@ -246,44 +247,11 @@ export default function Sidebar({
     [entries, reorder, setOptimisticEntryOrder, shortcuts]
   )
 
-  const launchpadLabel = t('title.launchpad')
-  const isLaunchpadActive = activeTab?.url === LAUNCHPAD_URL
-  const openLaunchpad = () => {
-    if (activeTab?.isPinned && !isLaunchpadActive) openLaunchpadInNewTab(launchpadLabel, openTab)
-    else openLaunchpadInTab(activeTab, launchpadLabel, updateTab)
-    setHoverVisible(false)
-  }
-
   const sidebarProps = {
     isFullscreen,
     entries,
-    emptyHint: t('sidebar.empty_hint', { launchpad: launchpadLabel }),
+    emptyHint: t('sidebar.empty_hint', { launchpad: t('title.launchpad') }),
     user: sidebarUser,
-    listAction: (listLayout: SidebarVisibleLayout) => {
-      const iconOnly = listLayout === 'icon'
-      return (
-        <div className={iconOnly ? 'mt-1 flex justify-center px-1.5' : 'mt-0.5 px-2'}>
-          <Tooltip content={launchpadLabel} placement="right" delay={400} fullWidthTrigger={!iconOnly}>
-            <Button
-              type="button"
-              variant="ghost"
-              size={iconOnly ? 'icon' : 'default'}
-              aria-label={launchpadLabel}
-              aria-current={isLaunchpadActive ? 'page' : undefined}
-              data-active={isLaunchpadActive || undefined}
-              onClick={openLaunchpad}
-              className={
-                iconOnly
-                  ? 'shell-navigation-item size-9 rounded-full transition-none [-webkit-app-region:no-drag]'
-                  : 'shell-navigation-item flex w-full justify-start gap-2.5 rounded-full px-2.5 py-1.75 text-[13px] transition-none [-webkit-app-region:no-drag]'
-              }>
-              <LayoutGrid className="size-4.5" strokeWidth={1.6} />
-              {!iconOnly && <span>{launchpadLabel}</span>}
-            </Button>
-          </Tooltip>
-        </div>
-      )
-    },
     userAction: layout === 'full' ? <AppUpdateButton placement="top" /> : undefined,
     renderUserTrigger: renderSidebarUserTrigger,
     onEntriesReorder: handleReorder

@@ -16,9 +16,7 @@ const mocks = vi.hoisted(() => ({
   isMac: false,
   isWin: false,
   hasUnread: false,
-  isPinned: false,
   activate: vi.fn(),
-  openTab: vi.fn(),
   edition: 'cn' as 'cn' | 'global',
   registryResolve: vi.fn(),
   remove: vi.fn(),
@@ -28,8 +26,7 @@ const mocks = vi.hoisted(() => ({
   sidebarWidth: 170,
   subscribePromptSeen: true,
   shortcuts: [] as any[],
-  showUpdatePopup: vi.fn(),
-  updateTab: vi.fn()
+  showUpdatePopup: vi.fn()
 }))
 
 vi.unmock('@cherrystudio/ui')
@@ -56,13 +53,6 @@ vi.mock('@data/hooks/useCache', () => ({
   useCache: () => [{ available: false, downloaded: false, info: null }, vi.fn()]
 }))
 vi.mock('@data/hooks/usePreference', () => ({ usePreference: () => ['User', vi.fn()] }))
-vi.mock('@renderer/hooks/tab', () => ({
-  useTabs: () => ({
-    activeTab: { id: 'current-tab', url: '/app/chat', isPinned: mocks.isPinned },
-    openTab: mocks.openTab,
-    updateTab: mocks.updateTab
-  })
-}))
 vi.mock('@renderer/hooks/useAvatar', () => ({ default: () => null }))
 vi.mock('@renderer/hooks/useMiniAppPopup', () => ({ useMiniAppPopup: () => ({ openSmartMiniApp: vi.fn() }) }))
 vi.mock('@renderer/hooks/useOpenReleaseNotes', () => ({ useOpenReleaseNotes: () => vi.fn() }))
@@ -117,7 +107,6 @@ vi.mock('../../Sidebar', async () => {
       onEntriesReorder,
       onHoverChange,
       actions,
-      listAction,
       renderUserTrigger,
       user,
       userAction
@@ -134,7 +123,6 @@ vi.mock('../../Sidebar', async () => {
       floatingOpen?: boolean
       onEntriesReorder: (event: { oldIndex: number; newIndex: number }) => void
       onHoverChange?: (visible: boolean) => void
-      listAction?: (layout: 'full' | 'icon') => ReactNode
       actions?: ReactNode | ((layout: 'full' | 'icon', onOverlayOpenChange?: (open: boolean) => void) => ReactNode)
       renderUserTrigger?: (trigger: ReactElement) => ReactElement
       user?: { name: string; avatar?: string; indicator?: ReactNode; onClick?: () => void }
@@ -176,7 +164,6 @@ vi.mock('../../Sidebar', async () => {
               </li>
             ))}
           </ol>
-          {listAction?.(footerLayout)}
           <button type="button" onClick={() => onEntriesReorder({ oldIndex: 0, newIndex: 1 })}>
             reorder
           </button>
@@ -203,7 +190,6 @@ function renderedShortcutLabels(): Array<string | null> {
 describe('app Sidebar', () => {
   beforeEach(() => {
     mocks.hasUnread = false
-    mocks.isPinned = false
     vi.clearAllMocks()
     mocks.isMac = false
     mocks.isWin = false
@@ -212,41 +198,33 @@ describe('app Sidebar', () => {
     mocks.sidebarWidth = 170
     mocks.subscribePromptSeen = true
     mocks.registryResolve.mockReturnValue({ activate: mocks.activate })
+    mocks.activate.mockResolvedValue(undefined)
     mocks.reorder.mockResolvedValue(undefined)
   })
 
-  it.each([50, 170])('opens Launchpad in the current tab from sidebar width %s', async (width) => {
-    mocks.isMac = true
-    mocks.sidebarWidth = width
-    const user = userEvent.setup()
-    render(<Sidebar />)
-    const sidebar = screen.getByTestId('docked-sidebar')
-    await user.click(within(sidebar).getByRole('button', { name: 'title.launchpad' }))
-    expect(mocks.updateTab).toHaveBeenCalledOnce()
-    expect(mocks.updateTab).toHaveBeenCalledWith('current-tab', {
-      type: 'route',
-      url: '/app/launchpad',
-      title: 'title.launchpad',
-      icon: undefined,
-      iconFallback: undefined,
-      metadata: {},
-      savedState: undefined
-    })
-    expect(mocks.openTab).not.toHaveBeenCalled()
-  })
-
-  it('opens Launchpad separately when the current tab is pinned', async () => {
-    mocks.isPinned = true
+  it('reorders Launchpad with other shortcuts and offers no remove action for it', async () => {
+    const launchpad = shortcut('core.launchpad', 'launchpad')
+    const marketplace = shortcut('core.app', 'marketplace')
+    mocks.shortcuts = [marketplace, launchpad]
+    mocks.resolutions = mocks.shortcuts.map((item) => ({
+      status: 'resolved',
+      shortcut: item,
+      resource: { label: item.target.locator.resourceId, renderIcon: () => null }
+    }))
     const user = userEvent.setup()
     render(<Sidebar />)
 
-    await user.click(screen.getByRole('button', { name: 'title.launchpad' }))
-
-    expect(mocks.updateTab).not.toHaveBeenCalled()
-    expect(mocks.openTab).toHaveBeenCalledWith('/app/launchpad', expect.objectContaining({ forceNew: true }))
+    const entry = screen.getByRole('listitem', { name: 'launchpad' })
+    expect(within(entry).queryByRole('button', { name: 'launchpad.unpin_from_sidebar' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'reorder' }))
+    expect(mocks.reorder).toHaveBeenCalledWith([launchpad, marketplace])
   })
 
-  it('opens Launchpad in the current tab and dismisses the floating sidebar', async () => {
+  it('activates Launchpad through the shortcuts list and dismisses the floating sidebar', async () => {
+    const launchpad = shortcut('core.launchpad', 'launchpad')
+    const resource = { label: 'title.launchpad', renderIcon: () => null }
+    mocks.shortcuts = [launchpad]
+    mocks.resolutions = [{ status: 'resolved', shortcut: launchpad, resource }]
     mocks.sidebarWidth = 0
     const user = userEvent.setup()
     render(<Sidebar />)
@@ -255,8 +233,7 @@ describe('app Sidebar', () => {
     const floating = screen.getByTestId('floating-sidebar')
     await user.click(within(floating).getByRole('button', { name: 'title.launchpad' }))
 
-    expect(mocks.updateTab).toHaveBeenCalledWith('current-tab', expect.objectContaining({ url: '/app/launchpad' }))
-    expect(mocks.openTab).not.toHaveBeenCalled()
+    expect(mocks.activate).toHaveBeenCalledWith(expect.anything(), launchpad.target, resource, 'current')
     expect(floating).not.toBeInTheDocument()
   })
 
@@ -278,6 +255,8 @@ describe('app Sidebar', () => {
     await user.click(screen.getByRole('menuitemradio', { name: `sidebar.navigation_mode.${next}` }))
 
     await waitFor(() => expect(mocks.setSidebarWidth).toHaveBeenCalledWith(target))
+    // Let the mode switch hand off focus before the next test mounts its account menu.
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
     expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument()
   })
 

@@ -48,7 +48,7 @@ Frequently used apps can be pinned to the sidebar:
 2. Select **Add to Sidebar**.
 3. To unpin, right-click again and select **Remove from Sidebar**.
 
-> **Tip:** **Chat** is a required sidebar entry and cannot be removed. Other apps remain accessible from the Launchpad even if not pinned to the sidebar.
+**Launchpad** appears at the end of the sidebar app list by default. Drag it to move it. Launchpad always stays in the sidebar.
 
 ## Manage Mini Apps
 

@@ -14,7 +14,7 @@ import { UserAvatar } from './primitives'
 import { SidebarFooter, type SidebarFooterActions } from './SidebarFooter'
 import { SidebarList } from './SidebarList'
 import { SidebarTooltip } from './Tooltip'
-import type { ResolvedSidebarEntry, SidebarUser, SidebarVisibleLayout } from './types'
+import type { ResolvedSidebarEntry, SidebarUser } from './types'
 import { useSidebarResize } from './useSidebarResize'
 
 const FLOATING_SIDEBAR_ANIMATION_MS = 200
@@ -30,7 +30,6 @@ export interface SidebarProps {
   isFullscreen?: boolean
   searchLabel?: string
   extensionsLabel?: string
-  listAction?: (layout: SidebarVisibleLayout) => React.ReactNode
   actions?: SidebarFooterActions
   userAction?: SidebarFooterActions
   onHoverChange?: (visible: boolean) => void
@@ -53,7 +52,6 @@ export function Sidebar({
   isFullscreen = false,
   searchLabel = '',
   extensionsLabel = '',
-  listAction,
   actions,
   userAction,
   onHoverChange,
@@ -252,7 +250,6 @@ export function Sidebar({
           <div className="min-h-0 flex-1 overflow-y-auto py-1 [&::-webkit-scrollbar]:hidden">
             <SidebarList layout="full" {...listProps} />
             {emptyState}
-            {listAction?.('full')}
           </div>
 
           {showFooter && (
@@ -342,7 +339,6 @@ export function Sidebar({
         )}>
         <SidebarList layout={layout} {...listProps} />
         {emptyState}
-        {listAction?.(layout)}
       </div>
 
       {/* Footer */}

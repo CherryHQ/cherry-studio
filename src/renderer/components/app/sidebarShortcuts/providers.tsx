@@ -1,3 +1,5 @@
+import { LayoutGrid } from 'lucide-react'
+
 import { renderAgentEntityIcon, renderAssistantEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { CLI_TOOLS } from '@renderer/components/icons/CliIcon'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
@@ -14,6 +16,7 @@ import { miniAppIdFromTabUrl } from '@renderer/utils/miniAppKeepAlive'
 import {
   getSidebarApp,
   getSidebarMenuPath,
+  isLaunchpadSidebarShortcut,
   isSidebarAppId,
   SIDEBAR_SHORTCUT_PROVIDER_IDS,
   tabBelongsToApp
@@ -22,6 +25,7 @@ import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 
+import { LAUNCHPAD_URL } from '../../layout/launchpadTab'
 import { SidebarIcon } from '../sidebarIcons'
 import type { ResolvedShortcut, SidebarShortcutProvider } from './types'
 
@@ -488,6 +492,24 @@ const localAgentProvider: SidebarShortcutProvider = {
 
 export const CORE_SIDEBAR_SHORTCUT_PROVIDERS: readonly SidebarShortcutProvider[] = [
   appProvider,
+  {
+    id: SIDEBAR_SHORTCUT_PROVIDER_IDS.LAUNCHPAD,
+    validate: (target) => isLaunchpadSidebarShortcut(target) && target.activationId === undefined,
+    async resolveMany(targets) {
+      return new Map(
+        targets.map((target) => [
+          createSidebarShortcutId(target),
+          {
+            label: i18n.t('title.launchpad'),
+            renderIcon: ({ glyphSize }) => <LayoutGrid size={glyphSize} strokeWidth={1.6} />
+          }
+        ])
+      )
+    },
+    activate: (_target, gateway) => gateway.openWorkspace({ url: LAUNCHPAD_URL, title: i18n.t('title.launchpad') }),
+    subscribe: (_targets, invalidate) => languageSubscription(invalidate),
+    isActive: (_target, navigation) => navigation.url === LAUNCHPAD_URL
+  },
   miniAppProvider,
   agentProvider,
   assistantProvider,

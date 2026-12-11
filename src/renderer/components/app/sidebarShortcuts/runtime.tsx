@@ -22,6 +22,7 @@ import type { SidebarShortcutItem, SidebarShortcutTarget } from '@shared/data/pr
 import { createSidebarShortcutId } from '@shared/data/preference/preferenceTypes'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
 
+import { LAUNCHPAD_URL, openLaunchpadInNewTab, openLaunchpadInTab } from '../../layout/launchpadTab'
 import type { SidebarShortcutRegistry } from './registry'
 import type {
   SidebarActivationGateway,
@@ -291,6 +292,11 @@ export function useSidebarActivationGateway(): SidebarActivationGateway {
         return
       }
       if (mode === 'current') {
+        if (destination.url === LAUNCHPAD_URL) {
+          if (activeTab?.isPinned && activeTab.url !== LAUNCHPAD_URL) openLaunchpadInNewTab(destination.title, openTab)
+          else openLaunchpadInTab(activeTab, destination.title, updateTab)
+          return
+        }
         if (isSettingsPath(destination.url)) {
           openRoute(destination.url)
           return

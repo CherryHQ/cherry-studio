@@ -422,6 +422,11 @@
           "id": "sidebar-shortcut:core.app:knowledge",
           "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "knowledge" } },
           "type": "shortcut"
+        },
+        {
+          "id": "sidebar-shortcut:core.launchpad:launchpad",
+          "target": { "kind": "resource", "locator": { "providerId": "core.launchpad", "resourceId": "launchpad" } },
+          "type": "shortcut"
         }
       ],
       "status": "classified",

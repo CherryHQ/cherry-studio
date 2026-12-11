@@ -113,6 +113,17 @@ async function activateShortcut(context: TabsContextValue, providerId: string, r
 }
 
 describe('sidebar conversation navigation', () => {
+  it.each([false, true])('opens Launchpad without overwriting a pinned tab (pinned=%s)', async (isPinned) => {
+    const initial: Tab = { id: 'current', type: 'route', url: '/app/files', title: 'Files', isPinned }
+    const { context, state } = statefulTabContext([initial])
+
+    await activateShortcut(context, 'core.launchpad', 'launchpad')
+
+    expect(context.activeTab?.url).toBe('/app/launchpad')
+    expect(state.tabs).toHaveLength(isPinned ? 2 : 1)
+    if (isPinned) expect(state.tabs[0]).toEqual(initial)
+  })
+
   it('does not reset an already active app detail route', async () => {
     const { context: tabs, state } = statefulTabContext([
       { id: 'files', type: 'route', url: '/app/files?entryId=file-1', title: 'File' }
