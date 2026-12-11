@@ -5,6 +5,8 @@ import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from '@shared/utils/window'
 // Matches the renderer's sub-window title bar (TITLE_BAR_HEIGHT_PX = 37.5px), rounded down to whole DIPs.
 const SUB_WINDOW_TITLE_BAR_HEIGHT = 37
 
+export const SUB_WINDOW_DEFAULT_CONTENT_SIZE = { width: 1000, height: 720 } as const
+
 /**
  * Default window configuration.
  * Base configuration applied to all windows unless overridden by the type-specific config.
@@ -216,8 +218,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
     // preload omitted → defaults to 'preload.js' (full API preload).
     showMode: 'manual',
     windowOptions: {
-      width: 800,
-      height: 600,
+      ...SUB_WINDOW_DEFAULT_CONTENT_SIZE,
       minWidth: 400,
       minHeight: 300,
       useContentSize: true,
