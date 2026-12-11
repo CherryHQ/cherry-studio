@@ -4,6 +4,7 @@
  * stopped materialising both CPU architectures for the host OS — the packaging bug that
  * shipped a macOS x64 build without `@img/sharp-darwin-x64`.
  */
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -60,6 +61,27 @@ describe('prepareSystemSpeechHelper', () => {
     expect(config.win.extraResources.some((resource: { to: string }) => resource.to.startsWith('system-speech/'))).toBe(
       false
     )
+  })
+})
+
+describe('xxHash WASI fallback', () => {
+  it('preserves one-shot and incremental hashes when the native binding fails to load', () => {
+    execFileSync(process.execPath, [
+      '-e',
+      `
+        const assert = require('node:assert/strict')
+        process.dlopen = () => {
+          throw Object.assign(new Error('Native binding initialization failed'), { code: 'ERR_DLOPEN_FAILED' })
+        }
+        const { xxh3 } = require('@node-rs/xxhash')
+        const expected = 0x78af5f94892f3950n
+        assert.equal(xxh3.xxh64('abc', 0n), expected)
+        const hasher = xxh3.Xxh3.withSeed(0n)
+        hasher.update('a')
+        hasher.update('bc')
+        assert.equal(hasher.digest(), expected)
+      `
+    ])
   })
 })
 

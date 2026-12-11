@@ -620,6 +620,7 @@
     "@node-rs/xxhash-linux-arm64-musl": "1.7.6",
     "@node-rs/xxhash-linux-x64-gnu": "1.7.6",
     "@node-rs/xxhash-linux-x64-musl": "1.7.6",
+    "@node-rs/xxhash-wasm32-wasi": "1.7.6",
     "@node-rs/xxhash-win32-arm64-msvc": "1.7.6",
     "@node-rs/xxhash-win32-x64-msvc": "1.7.6",
     "node-mac-permissions": "^2.5.0",

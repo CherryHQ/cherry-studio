@@ -1756,6 +1756,9 @@ importers:
       '@node-rs/xxhash-linux-x64-musl':
         specifier: 1.7.6
         version: 1.7.6
+      '@node-rs/xxhash-wasm32-wasi':
+        specifier: 1.7.6
+        version: 1.7.6
       '@node-rs/xxhash-win32-arm64-msvc':
         specifier: 1.7.6
         version: 1.7.6

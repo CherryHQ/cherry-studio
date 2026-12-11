@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-11-xxhash-wasi-fallback.md
+2026-12-11-xxhash-wasi-fallback.md: f76945d9e7cf83de4ec518c127ba6ab906c51369
+2026-12-11-xxhash-wasi-fallback.zh.md: 0e6d04c3aa83d2e84911c729b7e6bb80d819e1fc

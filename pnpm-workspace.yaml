@@ -205,6 +205,7 @@ supportedArchitectures:
   cpu:
     - x64
     - arm64
+    - wasm32
 
 minimumReleaseAgeExclude:
   - "@ai-sdk/open-responses@1.0.34"

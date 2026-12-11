@@ -204,7 +204,8 @@ const keepPackages = (platform, arch) => {
 // load at runtime, so stop here instead of shipping it. musl builds are excluded: pnpm
 // installs them only on a musl host, and releases are built on glibc.
 const assertPrebuiltPackages = (platform, arch) => {
-  const missingPackages = keepPackages(platform, arch)
+  // xxHash's loader uses this platform-independent package when the native binding fails.
+  const missingPackages = [...keepPackages(platform, arch), '@node-rs/xxhash-wasm32-wasi']
     .filter((p) => !p.includes('musl'))
     .filter((p) => !fs.existsSync(path.join(__dirname, '../..', 'node_modules', p)))
   if (missingPackages.length > 0) {
