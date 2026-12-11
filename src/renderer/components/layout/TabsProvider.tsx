@@ -144,11 +144,11 @@ export function repairPinnedTabs(raw: unknown, normalTabs: readonly Tab[]): Pinn
   return { tabs, changed: !isEqual(raw, tabs) }
 }
 
-function withLocalizedRouteTitle(tab: Tab): Tab {
+function withLocalizedRouteTitle(tab: Tab, language?: string): Tab {
   if (tab.type !== 'route') return tab
   // Chat / agent tabs are page-titled — never auto-localize, or the route title clobbers them.
   if (isPageTitledRoute(tab.url)) {
-    return tab.title ? tab : { ...tab, title: getDefaultRouteTitle(tab.url) }
+    return tab.title ? tab : { ...tab, title: getDefaultRouteTitle(tab.url, language) }
   }
   // Only auto-localize titles for top-level and settings routes. Parameterized
   // routes (e.g. /app/mini-app/<id>) preserve the title supplied at openTab
@@ -163,7 +163,7 @@ function withLocalizedRouteTitle(tab: Tab): Tab {
   // routes the branch below still relocalizes the home tab, so language changes
   // are unaffected.
   if (!isTopLevelRoute(tab.url) && !isSettingsRouteTab(tab)) return tab
-  return { ...tab, title: getDefaultRouteTitle(tab.url) }
+  return { ...tab, title: getDefaultRouteTitle(tab.url, language) }
 }
 
 function isSettingsRouteTab(tab: Tab): boolean {
@@ -251,6 +251,7 @@ export function TabsProvider({
 }: TabsProviderProps) {
   // Route-derived tab titles are localized, so recompute them on language change.
   const { i18n } = useTranslation()
+  const language = i18n.language
 
   // Pinned tabs - persistent storage. The setter natively supports functional
   // updates resolved against the latest persisted value, so callers can use
@@ -370,8 +371,8 @@ export function TabsProvider({
   // Merge tabs: pinned + normal (route titles follow current i18n language)
   const tabs = useMemo(() => {
     const currentPinnedTabs = includePinnedTabs ? pinnedTabsForRender : []
-    return [...currentPinnedTabs.map(withLocalizedRouteTitle), ...normalTabs.map(withLocalizedRouteTitle)]
-  }, [includePinnedTabs, pinnedTabsForRender, normalTabs, i18n.language])
+    return [...currentPinnedTabs, ...normalTabs].map((tab) => withLocalizedRouteTitle(tab, language))
+  }, [includePinnedTabs, pinnedTabsForRender, normalTabs, language])
 
   // Local actions can span the normal and persisted pinned stores before React commits.
   // Keep a projected merged state for those batches, then reset it to committed state.
@@ -421,7 +422,7 @@ export function TabsProvider({
       )
       const preparePins = (latest: readonly Tab[]): Tab[] => {
         const restored = restoring ? restoreTabs(latest, activeId) : [...latest]
-        const localized = restored.map(withLocalizedRouteTitle)
+        const localized = restored.map((tab) => withLocalizedRouteTitle(tab))
         const next = localized.map((tab) =>
           hibernateTab(tab.id === activeId && tab.isDormant ? { ...tab, isDormant: false } : tab, hibernatedIds)
         )

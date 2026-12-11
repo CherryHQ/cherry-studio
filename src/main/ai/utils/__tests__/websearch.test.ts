@@ -363,6 +363,17 @@ describe('moonshot formula credentials', () => {
 })
 
 describe('preset-derived (copied) providers deliver like their preset', () => {
+  it('emits the Perplexity web search tool for the preset and its copy', () => {
+    expect(
+      [preset('perplexity'), copyOf('perplexity')].map((provider) =>
+        getWebSearchParams(
+          model({ id: `${provider.id}::perplexity/sonar`, providerId: provider.id, apiModelId: 'perplexity/sonar' }),
+          provider
+        )
+      )
+    ).toEqual([{ tools: [{ type: 'web_search' }] }, { tools: [{ type: 'web_search' }] }])
+  })
+
   it('emits the zhipu marker for a copied Zhipu provider', () => {
     const params = getWebSearchParams(
       model({ id: 'user-copy-1::glm-5', providerId: 'user-copy-1', apiModelId: 'glm-5' }),

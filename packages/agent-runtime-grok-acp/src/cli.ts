@@ -4,14 +4,22 @@ export const grokCli = {
   modelConfig: { tool: 'grok-build', target: 'grok-config', overrides: ['GROK_HOME'] },
   id: 'grok-build',
   account: { canReadAccount: true },
-  credentialEnvironment: ['XAI_API_KEY', 'GROK_OIDC_ISSUER', 'GROK_OIDC_CLIENT_ID'],
-  externalCredentialMethods: ['cached_token', 'grok.com'],
+  credentialEnvironment: [
+    'XAI_API_KEY',
+    'GROK_API_KEY',
+    'CURSOR_API_KEY',
+    'CURSOR_AUTH_TOKEN',
+    'GROK_OIDC_ISSUER',
+    'GROK_OIDC_CLIENT_ID'
+  ],
+  externalCredentialMethods: ['cached_token', 'xai.api_key', 'grok.com'],
   cliLogin: [
     {
       id: 'grok-browser',
       kind: 'browser',
       nameKey: 'local_agents.sign_in',
       args: ['login', '--oauth'],
+      autoOpenUrl: true,
       recommended: true
     },
     {
@@ -24,7 +32,11 @@ export const grokCli = {
   ],
   name: 'Grok Build',
   protocol: 'acp',
-  permissionMode: { bypassArgs: ['agent', '--always-approve', 'stdio'] },
+  permissionMode: {
+    bypassArgs: ['agent', '--always-approve', 'stdio'],
+    values: { default: 'default', plan: 'plan' },
+    workflowValues: { ask: 'read-only' }
+  },
   subscriptionUsage: true,
   executable: 'grok',
   args: ['agent', 'stdio'],

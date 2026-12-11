@@ -4,6 +4,7 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import type { NotesSortType, NotesTreeNode } from '@renderer/types/note'
 import { getFileDirectory } from '@renderer/utils/file'
+import { joinPath } from '@renderer/utils/path'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { TreeDirRoot, TreeNode } from '@shared/utils/file'
 import { isMarkdownNote } from '@shared/utils/markdownNotes'
@@ -95,9 +96,16 @@ export function sortTree(nodes: NotesTreeNode[], sortType: NotesSortType): Notes
 
 export async function addDir(name: string, parentPath: string): Promise<{ path: string; name: string }> {
   const resolved = await resolveNotesPath(parentPath)
-  const basePath = resolved.path
+  return addDirInDirectory(name, resolved.path)
+}
+
+export async function addDirInDirectory(name: string, directory: string): Promise<{ path: string; name: string }> {
+  const basePath = normalizeDirectoryPath(directory)
+  if (!basePath) {
+    throw new Error('Target notes directory is required')
+  }
   const { safeName } = await window.api.file.checkFileName(basePath, name, false)
-  const fullPath = `${basePath}/${safeName}`
+  const fullPath = joinPath(basePath, safeName)
   await window.api.file.mkdir(fullPath)
   return { path: fullPath, name: safeName }
 }
@@ -108,9 +116,25 @@ export async function addNote(
   parentPath: string
 ): Promise<{ path: string; name: string }> {
   const resolved = await resolveNotesPath(parentPath)
-  const basePath = resolved.path
-  const { safeName } = await window.api.file.checkFileName(basePath, name, true)
-  const notePath = `${basePath}/${safeName}${MARKDOWN_EXT}`
+  return addNoteInDirectory(name, content, resolved.path)
+}
+
+export async function addNoteInDirectory(
+  name: string,
+  content: string,
+  directory: string
+): Promise<{ path: string; name: string }> {
+  const basePath = normalizeDirectoryPath(directory)
+  if (!basePath) {
+    throw new Error('Target notes directory is required')
+  }
+  const title = stripMarkdownExt(name) || name
+  let { safeName } = await window.api.file.checkFileName(basePath, title, true)
+  // Notes hides dotfiles. Check the visible name for collisions before writing it.
+  if (safeName.startsWith('.')) {
+    safeName = (await window.api.file.checkFileName(basePath, `_${safeName}`, true)).safeName
+  }
+  const notePath = joinPath(basePath, `${safeName}${MARKDOWN_EXT}`)
   await window.api.file.write(notePath, content)
   return { path: notePath, name: safeName }
 }
@@ -201,7 +225,8 @@ export class HiddenNoteNameError extends Error {}
 export async function renameNode(node: NotesTreeNode, newName: string): Promise<{ path: string; name: string }> {
   const isFile = node.type === 'file'
   const parentDir = normalizePath(getFileDirectory(node.externalPath))
-  const { safeName, exists } = await window.api.file.checkFileName(parentDir, newName, isFile)
+  const title = isFile ? stripMarkdownExt(newName) || newName : newName
+  const { safeName, exists } = await window.api.file.checkFileName(parentDir, title, isFile)
 
   if (safeName.startsWith('.')) {
     throw new HiddenNoteNameError(`Notes hides names starting with a dot: ${safeName}`)
@@ -369,6 +394,20 @@ function getTime(value?: string): number {
 
 function normalizePath(value: string): string {
   return value.replace(/\\/g, '/')
+}
+
+function normalizeDirectoryPath(value: string): string {
+  if (!value.trim()) {
+    return ''
+  }
+  const normalized = normalizePath(value)
+  if (/^\/+$/.test(normalized)) {
+    return '/'
+  }
+  if (/^[A-Za-z]:\/+$/.test(normalized)) {
+    return `${normalized.slice(0, 2)}/`
+  }
+  return normalized.replace(/\/+$/, '')
 }
 
 function collectFolders(files: File[], basePath: string): Set<string> {

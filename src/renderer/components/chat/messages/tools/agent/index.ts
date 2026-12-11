@@ -1,5 +1,6 @@
 export { colorizeShellOutput, shellColorPalettes, TERMINAL_SURFACE_CLASS } from '../shared/terminalOutputHelpers'
-export { getAcpToolDisclosure, readAcpTool } from './AcpTool'
+export { readExternalTool } from '@shared/ai/externalTool'
+export { getExternalToolDisclosure } from './ExternalTool'
 export { getAgentConfigToolKind } from './agentConfigTool'
 export { AgentExecutionTimeline } from './AgentExecutionTimeline'
 export { agentInlineResultPresentationRegistry } from './agentInlineResultPresentationRegistry'

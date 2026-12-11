@@ -36,7 +36,6 @@ vi.mock('react-i18next', async (importOriginal) => ({
           'local_agents.deny_always_host': '始终拒绝主机：{{host}}',
           'agent.toolPermission.button.allowOnce': 'Allow this invocation',
           'agent.toolPermission.workingDirectory': 'Working directory',
-          'agent.toolPermission.policyEvidence': 'Matching command details',
           'agent.toolPermission.button.deny': 'Deny',
           'agent.toolPermission.button.run': 'Run',
           'agent.toolPermission.waiting': 'Waiting for tool permission decision...',
@@ -247,28 +246,90 @@ describe('PermissionRequestComposer', () => {
     )
   })
 
-  // Catch evidence disclosure accidentally granting permission through the global Enter shortcut.
-  it('shows execution facts and lets the user inspect evidence before granting one invocation', async () => {
-    const user = userEvent.setup()
-    const onRespond = vi.fn()
-    const request = makeRequest({
-      commandPolicy: {
-        cwd: '/workspace/project',
-        revision: '1',
-        reason: 'May discard working-tree changes.',
-        rules: [{ ruleId: 'git-risk', reasonCode: 'git-discard-worktree', evidence: 'git reset --hard' }]
+  function makeShellRequest(command: string, commandPolicy: PermissionRequestComposerRequest['commandPolicy']) {
+    return makeRequest({
+      title: 'Bash',
+      commandPolicy,
+      toolResponse: {
+        id: 'bash-call-1',
+        toolCallId: 'bash-call-1',
+        status: 'pending',
+        arguments: { command },
+        tool: { id: 'Bash', name: 'Bash', type: 'builtin' }
       }
     })
+  }
+
+  // Catch the card dropping the guard reason, a matched rule, the segment that matched, or the cwd.
+  it('shows the guard reason, each matched rule with its segment, and the cwd before granting one invocation', async () => {
+    const user = userEvent.setup()
+    const onRespond = vi.fn()
+    const request = makeShellRequest('cd repo && git reset --hard', {
+      cwd: '/workspace/project',
+      revision: '1',
+      reason: 'Runs outside the sandbox.',
+      rules: [
+        {
+          ruleId: 'git-discard-worktree',
+          reasonCode: 'git-discard-worktree',
+          evidence: 'git reset --hard',
+          label: 'Discard local Git changes'
+        }
+      ]
+    })
     render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
-    expect(screen.getByText('May discard working-tree changes.')).toBeVisible()
-    expect(screen.getByText('/workspace/project')).toBeVisible()
-    const disclosure = screen.getByRole('button', { name: 'Matching command details' })
-    disclosure.focus()
-    await user.keyboard('{Enter}')
-    expect(screen.getByText('git reset --hard')).toBeVisible()
-    expect(onRespond).not.toHaveBeenCalled()
+
+    const summary = screen.getByTestId('command-policy-summary')
+    expect(within(summary).getByText('Runs outside the sandbox.')).toBeVisible()
+    expect(within(summary).getByText('Discard local Git changes')).toBeVisible()
+    expect(within(summary).getByText('git reset --hard')).toBeVisible()
+    expect(within(screen.getByTestId('permission-preview')).getByTitle('/workspace/project')).toBeVisible()
+
     await user.click(screen.getByRole('button', { name: /Allow this invocation/ }))
     expect(onRespond).toHaveBeenCalledWith({ match: request.match, approved: true })
+  })
+
+  // Catch the rule name shown twice (reason sentence + tag) or the whole command repeated as its segment.
+  it('shows a rules-only reason once and omits a segment that is the whole command', () => {
+    render(
+      <PermissionRequestComposer
+        request={makeShellRequest('git reset --hard', {
+          revision: '1',
+          reason: 'Discard local Git changes',
+          rules: [
+            {
+              ruleId: 'git-discard-worktree',
+              reasonCode: 'git-discard-worktree',
+              evidence: 'git reset --hard',
+              label: 'Discard local Git changes'
+            }
+          ]
+        })}
+        onRespond={vi.fn()}
+      />
+    )
+
+    const summary = screen.getByTestId('command-policy-summary')
+    expect(within(summary).getAllByText('Discard local Git changes')).toHaveLength(1)
+    expect(summary).not.toHaveTextContent('git reset --hard')
+  })
+
+  // Catch approvals persisted before rule labels existed rendering empty tags.
+  it('falls back to the matched segment for rules persisted without a label', () => {
+    render(
+      <PermissionRequestComposer
+        request={makeShellRequest('git reset --hard', {
+          revision: '1',
+          reason: 'May discard working-tree changes.',
+          rules: [{ ruleId: 'git-discard-worktree', reasonCode: 'git-discard-worktree', evidence: 'git reset --hard' }]
+        })}
+        onRespond={vi.fn()}
+      />
+    )
+
+    const summary = screen.getByTestId('command-policy-summary')
+    expect(within(summary).getByText('May discard working-tree changes.')).toBeVisible()
+    expect(within(summary).getByText('git reset --hard')).toBeVisible()
   })
 
   it('opens the requesting subagent without deciding its approval', async () => {
