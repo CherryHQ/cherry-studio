@@ -41,10 +41,6 @@ vi.mock('@main/ai/runtime/acp/acpDriver', async (importOriginal) => ({
   resolveTerminalAuth: acpAuth.resolveTerminalAuth
 }))
 vi.mock('@main/ai/runtime/stdioProcess', () => ({ spawnLocalAgentStdio: vi.fn() }))
-// The probe spawns the real executable; a terminal-launch test must not pay for that.
-vi.mock('../claudeHealthProbe', () => ({
-  probeClaudeExecutable: async () => ({ ok: true })
-}))
 vi.mock('@main/core/platform', async (importOriginal) => ({
   ...(await importOriginal<typeof Platform>()),
   get isWin() {
