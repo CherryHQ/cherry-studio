@@ -161,7 +161,8 @@ export const defaultServiceInstances = {
   PluginRegistryService: {
     registerProtectedDataPathsProvider: vi.fn(() => ({ dispose: vi.fn() })),
     getProtectedDataPaths: vi.fn(() => []),
-    getHooks: vi.fn(() => ({ runCollector: vi.fn(async () => []) }))
+    makeHookContext: vi.fn(() => ({ pluginId: 'mock', generation: 0 })),
+    getHooks: vi.fn(() => ({ runCollector: vi.fn(async () => []), runObserver: vi.fn(async () => undefined) }))
   },
   RuntimeActivityService: { begin: vi.fn(() => ({ dispose: vi.fn() })), hasActiveTasks: vi.fn(() => false) }
 } as const
