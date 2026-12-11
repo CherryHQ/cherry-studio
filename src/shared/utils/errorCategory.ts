@@ -517,11 +517,9 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   // HTTP 422 deserialization failures (e.g. `max_tokens ... expected u32` — #26372) are the same
   // class: the request was malformed, and the provider body carries the actionable detail.
   const recoveredStatus = status ?? extractProviderRequestStatus(text ?? '')
-  return (
-    recoveredStatus === 400 ||
+  return recoveredStatus === 400 ||
     recoveredStatus === 422 ||
     (recoveredStatus === undefined && msg.includes('invalid_request_error'))
-  )
     ? 'bad_request'
     : 'unknown'
 }
