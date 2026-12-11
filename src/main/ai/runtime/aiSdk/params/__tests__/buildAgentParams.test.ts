@@ -2186,6 +2186,62 @@ describe('buildAgentParams assistant-less reasoning', () => {
     expect(result.options.providerOptions?.openai).not.toHaveProperty('reasoningSummary')
   })
 
+  it.each([
+    { selection: 'default', expectedEffort: undefined },
+    { selection: 'xhigh', expectedEffort: 'xhigh' }
+  ] as const)(
+    'serializes generic Chat Completions reasoning selection $selection',
+    async ({ selection, expectedEffort }) => {
+      const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      const provider = makeProvider({ id: 'self-hosted', defaultChatEndpoint: endpoint })
+      const apiModelId = 'custom-reasoner'
+      const model = makeModel({
+        id: `self-hosted::${apiModelId}`,
+        providerId: provider.id,
+        apiModelId,
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['none', 'low', 'medium', 'xhigh'] }],
+          selectableEfforts: ['none', 'low', 'medium', 'xhigh']
+        }
+      })
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: { providerId: 'openai-compatible', providerSettings: {} },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const { options } = await buildAgentParams({
+        request: { conversation: CONVERSATION, reasoningEffort: selection },
+        signal: undefined,
+        provider,
+        model
+      })
+      if (expectedEffort !== undefined)
+        expect(options.providerOptions).toEqual({ [provider.id]: { reasoningEffort: expectedEffort } })
+      let body: Record<string, unknown> | undefined
+      const sdkModel = createOpenAICompatible({
+        name: provider.id,
+        baseURL: 'https://provider.test/v1',
+        fetch: async (_input, init) => {
+          body = JSON.parse(String(init?.body))
+          throw new Error('request captured')
+        }
+      }).chatModel(apiModelId)
+
+      await expect(
+        sdkModel.doGenerate({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+          providerOptions: options.providerOptions
+        })
+      ).rejects.toThrow('request captured')
+      expect(body).toMatchObject({ model: apiModelId })
+      if (expectedEffort === undefined) {
+        expect(body).not.toHaveProperty('reasoning_effort')
+      } else {
+        expect(body).toHaveProperty('reasoning_effort', expectedEffort)
+      }
+    }
+  )
+
   const makeOffCapableSetup = () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: {
