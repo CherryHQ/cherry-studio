@@ -69,6 +69,17 @@ describe('taskTokenControl', () => {
     ).toBe(true)
   })
 
+  it('treats linked MCP resource servers as MCP operations even without function tools', () => {
+    const opts = { confirmEnabled: true, autoMultiStepEnabled: true }
+    const resourceOnly = signals({ mcpResourceServerCount: 1 })
+    expect(describeTaskConsumptionRisk(resourceOnly)).toEqual({ level: 'high', reasons: ['mcp_resources'] })
+    expect(shouldRequireTaskConfirm(resourceOnly, opts)).toBe(true)
+
+    // Mixed servers keep the tool-count reason; the resource reason is additive.
+    const mixed = signals({ mcpToolCount: 2, mcpResourceServerCount: 1 })
+    expect(describeTaskConsumptionRisk(mixed).reasons).toEqual(['mcp_tools:2', 'mcp_resources'])
+  })
+
   it('estimates tokens for the confirm dialog without NaN', () => {
     const { estimatedCalls, estimatedTokens } = resolveTaskTokenEstimate(
       signals({ webSearchRoute: 'client', maxToolCalls: 10 })

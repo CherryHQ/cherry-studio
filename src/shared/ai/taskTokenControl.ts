@@ -19,6 +19,8 @@ export interface TaskToolSignals {
   hasWebFetch: boolean
   hasMcpTools: boolean
   mcpToolCount: number
+  /** Linked MCP servers exposing resources (`mcp_resource_list`/`mcp_resource_read`) but no function tools. */
+  mcpResourceServerCount: number
   hasKnowledgeBase: boolean
   /** Assistant owns file attachments or persisted-output tools (fs_read etc). */
   hasFileTools: boolean
@@ -78,7 +80,18 @@ export function describeTaskConsumptionRisk(signals: TaskToolSignals): TaskRisk 
   const reasons: string[] = []
   if (signals.hasWebSearch) reasons.push('web_search')
   if (signals.hasWebFetch) reasons.push('web_fetch')
-  if (signals.hasMcpTools) reasons.push(signals.mcpToolCount > 1 ? `mcp_tools:${signals.mcpToolCount}` : 'mcp_tools')
+  if (signals.hasMcpTools) {
+    if (signals.mcpToolCount > 1) {
+      reasons.push(`mcp_tools:${signals.mcpToolCount}`)
+    } else if (signals.mcpToolCount === 1) {
+      reasons.push('mcp_tools')
+    }
+    // Resource-only servers expose no function tools, but remote reads are
+    // still remote calls worth naming in the pre-flight dialog.
+    if (signals.mcpResourceServerCount > 0) {
+      reasons.push('mcp_resources')
+    }
+  }
   if (signals.hasKnowledgeBase) reasons.push('knowledge_base')
   if (signals.hasDelegation) reasons.push('subtask')
   if (signals.maxToolCalls > 1) reasons.push(`multi_step:${signals.maxToolCalls}`)
@@ -197,17 +210,21 @@ export function buildTaskToolSignals(input: {
   webSearchRoute?: string
   webFetchRoute?: string
   mcpToolCount?: number
+  /** Linked MCP servers exposing resources but no function tools. */
+  mcpResourceServerCount?: number
   hasKnowledgeBase?: boolean
   hasFileTools?: boolean
   hasDelegation?: boolean
   maxToolCalls?: number
 }): TaskToolSignals {
   const mcpToolCount = Math.max(0, input.mcpToolCount ?? 0)
+  const mcpResourceServerCount = Math.max(0, Math.floor(input.mcpResourceServerCount ?? 0))
   return {
     hasWebSearch: input.webSearchRoute !== undefined && input.webSearchRoute !== 'none',
     hasWebFetch: input.webFetchRoute !== undefined && input.webFetchRoute !== 'none',
-    hasMcpTools: mcpToolCount > 0,
+    hasMcpTools: mcpToolCount > 0 || mcpResourceServerCount > 0,
     mcpToolCount,
+    mcpResourceServerCount,
     hasKnowledgeBase: input.hasKnowledgeBase ?? false,
     hasFileTools: input.hasFileTools ?? false,
     hasDelegation: input.hasDelegation ?? false,

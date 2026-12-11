@@ -203,6 +203,35 @@ describe('tool-loop termination', () => {
     expect(await createTokenBudgetStopCondition(100, Number.NaN)!({ steps })).toBe(false)
     expect(await createTokenBudgetStopCondition(100, -50)!({ steps })).toBe(false)
   })
+
+  it('errors when a final text response pushes usage over budget without a stopWhen evaluation', async () => {
+    // A final response with no tool calls ends the turn, so the SDK never
+    // evaluates the predicate on the over-budget usage it reports.
+    const steps = [{ usage: { inputTokens: 900, outputTokens: 600, totalTokens: 1500 }, toolResults: [] }] as never
+    const stopWhen = createTokenBudgetStopCondition(1000)
+
+    expect(resolveToolLoopTerminalError({ steps, stopWhen })).toMatchObject({
+      name: 'ToolLoopTerminalError',
+      i18nKey: 'task_token_budget_reached'
+    })
+  })
+
+  it('does not infer an over-budget final step when usage stays under the cap', async () => {
+    const steps = [{ usage: { inputTokens: 60, outputTokens: 40, totalTokens: 100 }, toolResults: [] }] as never
+    const stopWhen = createTokenBudgetStopCondition(1000)
+
+    expect(resolveToolLoopTerminalError({ steps, stopWhen })).toBeUndefined()
+  })
+
+  it('keeps the steer win when the final step also exceeds the token budget', async () => {
+    const steps = [{ usage: { inputTokens: 900, outputTokens: 600, totalTokens: 1500 }, toolResults: [] }] as never
+    const budget = createTokenBudgetStopCondition(1000)
+    const steer = trackSteerYieldStopCondition(() => true)
+    const stopWhen = [budget!, steer]
+    await Promise.all(stopWhen.map(async (condition) => condition({ steps })))
+
+    expect(resolveToolLoopTerminalError({ steps, stopWhen })).toBeUndefined()
+  })
 })
 
 describe('resolveContentFilterTerminalError', () => {
