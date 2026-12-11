@@ -3,7 +3,12 @@ icon: grid
 ---
 # Launchpad
 
-The Launchpad provides centralized access to Cherry Studio's core features. Click the four-square icon after the last shortcut in the global sidebar to open Launchpad in the current tab. Closing the last tab automatically returns you to the Launchpad.
+The Launchpad brings together Cherry Studio's core features. You can select a mode under **Navigation** in the account menu.
+
+* **Sidebar mode**: Click the four-square icon after the last shortcut. Launchpad opens in the current tab, or in a new tab if the current tab is pinned.
+* **Tabs mode**: Click `+` in the top tab bar to open Launchpad in a new tab.
+
+Closing the last tab returns you to Launchpad.
 
 ![The 12 built-in app entries in the Launchpad](../../../../assets/b4539807b479a62f865de58f.webp)
 

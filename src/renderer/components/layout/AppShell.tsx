@@ -81,7 +81,7 @@ const AppShellContent = () => {
   const canCycleTabs = tabs.length > 1 && !!activeTab
   const canCloseTab = !!activeTab
   const isSettingsTabActive = isSettingsPath(activeTab?.url)
-  const workspaceNavigation = useWorkspaceNavigationHistory({
+  const { navigation: workspaceNavigation, replaceEntry } = useWorkspaceNavigationHistory({
     activeTab: isSettingsTabActive ? undefined : activeTab,
     tabs,
     setActiveTab,
@@ -222,7 +222,7 @@ const AppShellContent = () => {
   }, [activeTab, recordRouteVisit])
 
   // Chat / agent tabs are page-titled (topic / session name + emoji), so navigation keeps them.
-  const handleUrlChange = (tabId: string, url: string) => {
+  const handleUrlChange = (tabId: string, url: string, replace?: true) => {
     const isPageTitled = isPageTitledRoute(url)
     const tab = tabs.find((candidate) => candidate.id === tabId)
     const patch = isPageTitled
@@ -234,6 +234,7 @@ const AppShellContent = () => {
           lastAccessTime: Date.now(),
           metadata: undefined
         }
+    if (replace && tab?.id === activeTabId) replaceEntry(tab, { ...tab, ...patch })
     updateTab(tabId, patch)
 
     if (tab) {
@@ -275,7 +276,7 @@ const AppShellContent = () => {
                   key={tab.id}
                   tab={tab}
                   isActive={tab.id === activeTabId}
-                  onUrlChange={(url) => handleUrlChange(tab.id, url)}
+                  onUrlChange={(url, options) => handleUrlChange(tab.id, url, options?.replace)}
                 />
               ))}
           </ResourceViewSourceProvider>

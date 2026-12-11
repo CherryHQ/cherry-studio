@@ -22,7 +22,7 @@ If you want to create a "custom mini app that can call Cherry AI," use **Local M
 {% step %}
 ### Open the Launchpad
 
-Click **Launchpad** after the last shortcut in the global sidebar.
+Open [Launchpad](../../../cherrystudio/preview/launchpad.md).
 {% endstep %}
 
 {% step %}

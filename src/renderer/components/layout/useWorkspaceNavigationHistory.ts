@@ -30,15 +30,21 @@ export function useWorkspaceNavigationHistory({
         current.type === activeTab.type &&
         (current.url === activeTab.url || resolvedConversation)
       ) {
-        const entries = previous.entries.slice()
-        entries[previous.index] = activeTab
-        return { ...previous, entries }
+        return { ...previous, entries: previous.entries.toSpliced(previous.index, 1, activeTab) }
       }
 
       const entries = [...previous.entries.slice(0, previous.index + 1), activeTab].slice(-HISTORY_LIMIT)
       return { entries, index: entries.length - 1 }
     })
   }, [activeTab])
+
+  const replaceEntry = (previousTab: Tab, nextTab: Tab) => {
+    setHistory((previous) => {
+      const current = previous.entries[previous.index]
+      if (current?.id !== previousTab.id || current.url !== previousTab.url) return previous
+      return { ...previous, entries: previous.entries.toSpliced(previous.index, 1, nextTab) }
+    })
+  }
 
   const isOpen = (entry: Tab) => tabs.some((tab) => tab.id === entry.id)
   const backIndex = history.entries.findLastIndex((entry, index) => index < history.index && isOpen(entry))
@@ -66,7 +72,10 @@ export function useWorkspaceNavigationHistory({
   }
 
   return {
-    back: backIndex >= 0 ? () => navigate(backIndex) : undefined,
-    forward: forwardIndex >= 0 ? () => navigate(forwardIndex) : undefined
+    navigation: {
+      back: backIndex >= 0 ? () => navigate(backIndex) : undefined,
+      forward: forwardIndex >= 0 ? () => navigate(forwardIndex) : undefined
+    },
+    replaceEntry
   }
 }

@@ -8,7 +8,7 @@ The Paintings page is Cherry Studio's built-in **text-to-image tool**: describe 
 
 ## Open Paintings
 
-Open **Launchpad** from the global sidebar, then click **Paintings**.
+Open [Launchpad](launchpad.md), then click **Paintings**.
 
 <figure><img src="../../../../assets/2f4d9248d59e3dcebe4c1455.webp" alt="Paintings page with the canvas list, template gallery and prompt input"><figcaption><p>The Paintings page: the canvas list on the left, the canvas in the middle (templates to start from when empty), and the input area at the bottom with the model selector</p></figcaption></figure>
 

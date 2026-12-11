@@ -1,10 +1,10 @@
 import { once } from 'node:events'
 import { createServer, type AddressInfo } from 'node:net'
 
+import { openLaunchpadApp } from '../regression/navigation'
 import { expect, test } from './fixtures/electron.fixture'
-import { openSettings } from './utils/navigation'
 
-test('Unified Gateway recovers from an occupied port through Settings', async ({ mainWindow: page }, testInfo) => {
+test('Unified Gateway recovers from an occupied port from Launchpad', async ({ mainWindow: page }, testInfo) => {
   test.setTimeout(300_000)
   const languageSelect = page.locator('[data-onboarding-language-select]')
   await expect(page.locator('[data-ui="app.content"]').first().or(languageSelect).first()).toBeVisible({
@@ -29,14 +29,9 @@ test('Unified Gateway recovers from an occupied port through Settings', async ({
   ).toBeVisible({
     timeout: 60_000
   })
-  await openSettings(page)
-  await expect(page.locator('[data-ui="settings.view"]')).toBeVisible({ timeout: 60_000 })
-  await page
-    .locator('[data-ui~="settings.navigation"]')
-    .getByRole('button', { name: 'Unified Gateway', exact: true })
-    .click({ timeout: 60_000 })
+  await openLaunchpadApp(page, 'Unified Gateway')
 
-  const panel = page.locator('[data-ui~="settings.content"] [data-ui~="api-gateway.panel"]')
+  const panel = page.locator('[data-ui~="api-gateway.view"]:visible [data-ui~="api-gateway.panel"]')
   const advanced = panel.getByRole('button', { name: 'Advanced Settings', exact: true })
   await expect(advanced).toBeVisible()
   if ((await advanced.getAttribute('aria-expanded')) === 'false') await advanced.click()

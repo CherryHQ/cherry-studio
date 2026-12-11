@@ -23,7 +23,7 @@ icon: grid-2
 {% step %}
 ### 打开启动台
 
-点击左侧全局侧边栏导航列表末尾的【启动台】。
+打开[启动台](../../../cherrystudio/preview/launchpad.md)。
 {% endstep %}
 
 {% step %}

@@ -67,17 +67,22 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
       await revealGlobalSidebar(page)
       return page.locator('#app-sidebar').getByRole('button', { name, exact: true }).and(page.locator('button'))
     }
+    const canReuseTab = !(await strip.locator('button[data-launchpad-button]').isVisible())
     const chatTab = tabs.last()
     const chatId = await chatTab.getAttribute('data-tab-id')
     expect(chatId).toBeTruthy()
     const pinned = strip.locator(`[data-tab-id="${chatId}"]`)
     await expect(tabs).toHaveCount(1)
     await openLaunchpad(page)
-    await expect(tabs).toHaveCount(1)
-    await expect(tab('Launchpad')).toHaveAttribute('data-tab-id', chatId!)
-    await selectSidebarApp(page, 'Chat')
-    await expect(chat).toBeVisible()
-    await menu(await shortcut('Knowledge Base'), 'Open in new tab')
+    if (canReuseTab) {
+      await expect(tabs).toHaveCount(1)
+      await expect(tab('Launchpad')).toHaveAttribute('data-tab-id', chatId!)
+      await selectSidebarApp(page, 'Chat')
+      await expect(chat).toBeVisible()
+      await menu(await shortcut('Knowledge Base'), 'Open in new tab')
+    } else {
+      await selectSidebarApp(page, 'Knowledge Base')
+    }
     await expect(knowledge).toBeVisible()
     await selectSidebarApp(page, 'Settings')
     await expect(page.locator('[data-ui~="settings.view"]:visible')).toBeVisible()
@@ -104,7 +109,12 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await expect(pinned).toBeVisible()
     await expect(tab('Knowledge Base')).toBeVisible()
     await expect(tabs).toHaveCount(2)
-    await menu(await shortcut('Translate'), 'Open in new tab')
+    if (canReuseTab) {
+      await menu(await shortcut('Translate'), 'Open in new tab')
+    } else {
+      await openLaunchpad(page)
+      await selectSidebarApp(page, 'Translation')
+    }
     await expect(tab('Translate')).toBeVisible()
     await menu(tab('Knowledge Base'), 'Close Other Tabs')
     await expect(tab('Translate')).toHaveCount(0)
@@ -164,7 +174,7 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await openLaunchpad(page)
     await selectSidebarApp(page, 'Knowledge Base')
     await expect(knowledge).toBeVisible()
-    await expect(tabs).toHaveCount(1)
+    await expect(tabs).toHaveCount(canReuseTab ? 1 : 2)
     await screenshot(page, 'MP-131 sidebar opens working chat after Launchpad fallback')
   } finally {
     if (child && !child.isClosed()) await child.close()

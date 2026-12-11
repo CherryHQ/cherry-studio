@@ -14,8 +14,7 @@ import type { IpcResult } from '@shared/ipc/errors/IpcError'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { sendChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
-import { openSettingsSection } from '../helpers/settings'
+import { openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function messageTokenDetails(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
@@ -214,7 +213,7 @@ export async function messageTokenDetails(app: RegressionApp, page: Page, testIn
     await expect(card).toBeHidden()
     await composer.fill('')
 
-    await openSettingsSection(page, 'Usage')
+    await openLaunchpadApp(page, 'Usage')
     const row = page.getByRole('row').filter({ hasText: modelId }).filter({ hasText: assistantName })
     await expect(row).toHaveCount(1)
     const cells = row.getByRole('cell')

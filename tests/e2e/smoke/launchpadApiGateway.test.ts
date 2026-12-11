@@ -8,7 +8,6 @@ import esLocale from '../../../src/renderer/i18n/locales/es-es.json'
 import { ThemeMode } from '../../../src/shared/data/preference/preferenceTypes'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { expect, test } from './fixtures/electron.fixture'
-import { openSettings } from './utils/navigation'
 import { uiLocator } from './utils/uiLocator'
 
 const gatewayTile = (page: Page) =>
@@ -89,10 +88,9 @@ test('launchpad, sidebar and device connections reach the gateway', async ({ mai
   await expect(tile).toBeVisible()
   await expect(sidebarEntry).toHaveCount(0)
 
-  await openSettings(page)
-  await uiLocator(page, 'settings.navigation')
-    .getByRole('button', { name: uiLocale['apiGateway.title'], exact: true })
-    .click()
+  const openLegacyGateway = () =>
+    page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/settings/api-gateway' }))
+  await openLegacyGateway()
   const settingsPanel = uiLocator(uiLocator(page, 'settings.content'), 'api-gateway.panel')
   await expect(settingsPanel).toBeVisible()
   await expect(settingsPanel.getByText(uiLocale['apiGateway.status.stopped'], { exact: true })).toBeVisible()
@@ -126,14 +124,9 @@ test('launchpad, sidebar and device connections reach the gateway', async ({ mai
       exact: true
     })
   ).toBeVisible()
-  await uiLocator(page, 'settings.navigation')
-    .getByRole('button', { name: uiLocale['apiGateway.title'], exact: true })
-    .click()
+  await openLegacyGateway()
   await expect(settingsPanel).toBeVisible()
   await expect(settingsPanel.getByText(uiLocale['apiGateway.status.running'], { exact: true })).toBeVisible()
-  await expect(
-    uiLocator(page, 'settings.navigation').getByRole('button', { name: uiLocale['apiGateway.title'], exact: true })
-  ).toHaveAttribute('data-active', 'true')
 })
 
 test('gateway starts and stops and stays usable in a narrow dark window', async ({
@@ -148,7 +141,6 @@ test('gateway starts and stops and stays usable in a narrow dark window', async 
   const panel = uiLocator(page, 'api-gateway.panel').filter({ visible: true })
   await expect(panel).toBeVisible()
   await expect(page.locator('body')).toHaveClass(/light/)
-  await panel.getByRole('button', { name: uiLocale['common.advanced_settings'], exact: true }).click()
   const available = createServer().listen(0, '127.0.0.1')
   await once(available, 'listening')
   const port = (available.address() as AddressInfo).port
@@ -189,7 +181,6 @@ test('gateway starts and stops and stays usable in a narrow dark window', async 
   await gatewayTile(page).click()
   await expect(uiLocator(page, 'api-gateway.panel').filter({ visible: true })).toBeVisible()
   await expect(page.locator('body')).toHaveClass(/dark/)
-  await page.getByRole('button', { name: uiLocale['common.advanced_settings'], exact: true }).click()
   const darkPort = uiLocator(page, 'api-gateway.panel')
     .filter({ visible: true })
     .getByRole('spinbutton', { name: uiLocale['apiGateway.fields.port.label'], exact: true })

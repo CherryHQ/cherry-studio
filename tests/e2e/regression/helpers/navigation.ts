@@ -29,10 +29,10 @@ export async function resizeGlobalSidebar(page: Page, width: number): Promise<nu
 
 export async function revealGlobalSidebar(page: Page): Promise<void> {
   const sidebar = globalSidebar(page)
-  const launchpad = sidebar.getByRole('button', { name: 'Launchpad', exact: true })
-  if (await launchpad.isVisible()) return
+  const accountTrigger = sidebar.locator('button[data-notification-anchor]:not([inert] *)')
+  if (await accountTrigger.isVisible()) return
   await sidebar.locator('.cursor-col-resize').hover()
-  await expect(launchpad).toBeVisible()
+  await expect(accountTrigger).toBeVisible()
 }
 
 export async function showConversationSidebar(chatView: Locator): Promise<Locator> {
@@ -124,23 +124,47 @@ export async function dismissOnboarding(page: Page): Promise<void> {
 export async function openLaunchpad(page: Page): Promise<void> {
   await dismissOnboarding(page)
   if (await page.getByRole('heading', { name: 'Apps', exact: true }).isVisible()) return
-  await revealGlobalSidebar(page)
-  await globalSidebar(page).getByRole('button', { name: 'Launchpad', exact: true }).click()
+  await leaveSettings(page)
+  const tabBar = page.locator('[data-ui~="app.tab-bar"]')
+  const legacyLaunchpad = tabBar.locator('button[data-launchpad-button]')
+  if (await legacyLaunchpad.isVisible()) {
+    // Move beyond the floating sidebar so it can dismiss before the click.
+    const bounds = await tabBar.boundingBox()
+    if (bounds) await page.mouse.move(bounds.x + bounds.width - 1, bounds.y + bounds.height / 2)
+    await legacyLaunchpad.click()
+  } else {
+    await revealGlobalSidebar(page)
+    await globalSidebar(page).getByRole('button', { name: 'Launchpad', exact: true }).click()
+  }
   await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible()
 }
 
 export async function openLaunchpadApp(page: Page, name: string): Promise<void> {
   await openLaunchpad(page)
-  await page.getByRole('button', { name, exact: true }).last().click()
+  await page.locator('[data-ui~="app.content"]').getByRole('button', { name, exact: true }).last().click()
 }
 
 async function openAccountMenu(page: Page): Promise<Locator> {
-  const accountMenu = page.locator('[aria-label="Account menu"], [aria-label="账户菜单"]')
+  const label = /^(Account menu|账户菜单)$/
+  const accountMenu = page.getByRole('menu').and(page.locator('[aria-label="Account menu"], [aria-label="账户菜单"]'))
   if (!(await accountMenu.isVisible())) {
-    await page.locator('[data-ui~="app.sidebar"]').locator('button[data-notification-anchor="left"]').click()
+    const toolbarTrigger = page.locator('[data-ui~="app.tab-bar"]').getByRole('button', { name: label })
+    if (await toolbarTrigger.isVisible()) {
+      await toolbarTrigger.click()
+    } else {
+      await revealGlobalSidebar(page)
+      await globalSidebar(page).locator('button[data-notification-anchor]').click()
+    }
   }
   await expect(accountMenu).toBeVisible()
   return accountMenu
+}
+
+async function leaveSettings(page: Page): Promise<void> {
+  const settings = page.locator('[data-ui~="settings.view"]:visible')
+  if (!(await settings.isVisible())) return
+  await page.locator('[data-ui~="app.tab-bar"]').getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(settings).toHaveCount(0)
 }
 
 export async function openHelpMenu(page: Page): Promise<void> {
@@ -180,31 +204,13 @@ export async function selectSidebarApp(page: Page, name: string): Promise<void> 
     Settings: '[data-ui~="settings.view"]:visible',
     Work: '[data-ui~="agent.view"]:visible'
   }[name]
-  if (
-    await page
-      .locator('[data-ui~="settings.view"]:visible')
-      .isVisible()
-      .catch(() => false)
-  ) {
-    await page.locator('[data-ui~="app.tab-bar"]').getByRole('button', { name: 'Back', exact: true }).click()
-    await expect(page.locator('[data-ui~="settings.view"]:visible')).toHaveCount(0)
-  }
-  if (await globalSidebar(page).isVisible()) await revealGlobalSidebar(page)
-  const sidebarButton = page.getByRole('button', { name, exact: true }).first()
-  if (await sidebarButton.isVisible().catch(() => false)) {
+  await leaveSettings(page)
+  const sidebarButton = globalSidebar(page).getByRole('button', { name, exact: true }).first()
+  if (!(await sidebarButton.isVisible())) await revealGlobalSidebar(page)
+  if (await sidebarButton.isVisible()) {
     await sidebarButton.click({ noWaitAfter: true })
   } else {
-    const back = page.locator('[data-ui~="app.tab-bar"]').getByRole('button', { name: 'Back', exact: true })
-    if (await back.isVisible().catch(() => false)) {
-      await back.click()
-      await sidebarButton.waitFor({ state: 'visible', timeout: 30_000 }).catch(() => undefined)
-    }
-    if (await sidebarButton.isVisible().catch(() => false)) {
-      await sidebarButton.click({ noWaitAfter: true })
-    } else {
-      await openLaunchpad(page)
-      await page.getByRole('button', { name, exact: true }).last().click({ noWaitAfter: true })
-    }
+    await openLaunchpadApp(page, name)
   }
   if (targetView) await expect(page.locator(targetView).first()).toBeVisible({ timeout: 30_000 })
 }

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   isMac: false,
   isWin: false,
   hasUnread: false,
+  isPinned: false,
   activate: vi.fn(),
   openTab: vi.fn(),
   edition: 'cn' as 'cn' | 'global',
@@ -57,7 +58,7 @@ vi.mock('@data/hooks/useCache', () => ({
 vi.mock('@data/hooks/usePreference', () => ({ usePreference: () => ['User', vi.fn()] }))
 vi.mock('@renderer/hooks/tab', () => ({
   useTabs: () => ({
-    activeTab: { id: 'current-tab', url: '/app/chat' },
+    activeTab: { id: 'current-tab', url: '/app/chat', isPinned: mocks.isPinned },
     openTab: mocks.openTab,
     updateTab: mocks.updateTab
   })
@@ -202,6 +203,7 @@ function renderedShortcutLabels(): Array<string | null> {
 describe('app Sidebar', () => {
   beforeEach(() => {
     mocks.hasUnread = false
+    mocks.isPinned = false
     vi.clearAllMocks()
     mocks.isMac = false
     mocks.isWin = false
@@ -231,6 +233,17 @@ describe('app Sidebar', () => {
       savedState: undefined
     })
     expect(mocks.openTab).not.toHaveBeenCalled()
+  })
+
+  it('opens Launchpad separately when the current tab is pinned', async () => {
+    mocks.isPinned = true
+    const user = userEvent.setup()
+    render(<Sidebar />)
+
+    await user.click(screen.getByRole('button', { name: 'title.launchpad' }))
+
+    expect(mocks.updateTab).not.toHaveBeenCalled()
+    expect(mocks.openTab).toHaveBeenCalledWith('/app/launchpad', expect.objectContaining({ forceNew: true }))
   })
 
   it('opens Launchpad in the current tab and dismisses the floating sidebar', async () => {

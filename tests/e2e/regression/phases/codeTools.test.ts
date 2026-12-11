@@ -26,7 +26,7 @@ async function openCodeTool(page: Page, name: string): Promise<void> {
   await openLaunchpad(page)
   await page
     .locator('[data-ui~="app.content"]:visible')
-    .getByRole('button', { name: /^(Agent services|Code|Code Mate)$/ })
+    .getByRole('button', { name: /^(Agents|Agent services|Code|Code Mate)$/ })
     .last()
     .click()
   await page

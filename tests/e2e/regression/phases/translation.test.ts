@@ -18,7 +18,7 @@ import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { expect, test } from '../fixture'
 import { startTranslationSettingsServer } from '../fixtures/translationSettingsServer'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
-import { selectSidebarApp } from '../helpers/navigation'
+import { openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
 import { closeSettings, closeOpenSettingsDrawer, openSettingsSection } from '../helpers/settings'
 
 const historyTest = test.extend({ profile: 'translation-history' })
@@ -787,7 +787,7 @@ test(...caseDefinition('MP-86'), async ({ app, mainWindow }, testInfo) => {
         ).length
       })
       .toBe(2)
-    await openSettingsSection(page, 'Usage')
+    await openLaunchpadApp(page, 'Usage')
     const usageRows = page.getByRole('row').filter({ hasText: modelIds[0] })
     await expect(usageRows.filter({ has: page.getByRole('cell', { name: '20', exact: true }) })).toHaveCount(2)
     await screenshot('MP-86 LLM detection token usage')

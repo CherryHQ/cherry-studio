@@ -22,7 +22,7 @@ import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudP
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { toast } from '@renderer/services/toast'
 
-import { LAUNCHPAD_URL, openLaunchpadInTab } from '../layout/launchpadTab'
+import { LAUNCHPAD_URL, openLaunchpadInNewTab, openLaunchpadInTab } from '../layout/launchpadTab'
 import { AppUpdateButton } from '../layout/ShellTabBarActions'
 import { UserAccountMenu } from '../layout/UserAccountMenu'
 import { useNotificationCenter } from '../NotificationCenter'
@@ -65,7 +65,7 @@ export default function Sidebar({
   isFullscreen?: boolean
 }) {
   const { t } = useTranslation()
-  const { activeTab, updateTab } = useTabs()
+  const { activeTab, openTab, updateTab } = useTabs()
   const notificationCenter = useNotificationCenter()
   const unreadDescriptionId = useId()
   const showUserInFooter = isSidebarAccountInFooter()
@@ -248,7 +248,8 @@ export default function Sidebar({
   const launchpadLabel = t('title.launchpad')
   const isLaunchpadActive = activeTab?.url === LAUNCHPAD_URL
   const openLaunchpad = () => {
-    openLaunchpadInTab(activeTab, launchpadLabel, updateTab)
+    if (activeTab?.isPinned && !isLaunchpadActive) openLaunchpadInNewTab(launchpadLabel, openTab)
+    else openLaunchpadInTab(activeTab, launchpadLabel, updateTab)
     setHoverVisible(false)
   }
 

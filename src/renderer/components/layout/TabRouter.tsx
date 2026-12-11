@@ -39,6 +39,19 @@ const isBareKeepAliveUrl = (url: string, keepAliveRoutes: readonly TabKeepAliveR
   )
 }
 
+function sameRouteHref(first: string, second: string | undefined): boolean {
+  if (first === second) return true
+  const left = parseAppRouteUrl(first)
+  const right = second ? parseAppRouteUrl(second) : undefined
+  return (
+    !!left &&
+    !!right &&
+    left.pathname === right.pathname &&
+    left.searchParams.toString() === right.searchParams.toString() &&
+    left.hash === right.hash
+  )
+}
+
 const navigateRouterToHref = (router: AppRouter, href: string): Promise<void> => {
   // Parse query and hash separately because search validation can lose parameters
   // when the query is passed inside `to`.
@@ -59,7 +72,12 @@ const navigateRouterToHref = (router: AppRouter, href: string): Promise<void> =>
 
 // The annotation keeps this in step with the registered `AppRouter`: options that change the
 // router's type fail here instead of silently diverging from what pages are typed against.
-const createTabRouter = (url: string, interceptCrossSlotHref?: (href: string) => boolean): AppRouter => {
+type TabUrlChange = (url: string, options?: { replace: true }) => void
+
+const createTabRouter = (
+  url: string,
+  interceptCrossSlotHref: (href: string, replace?: boolean) => boolean
+): AppRouter => {
   const router: AppRouter = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: [url] }),
@@ -68,14 +86,10 @@ const createTabRouter = (url: string, interceptCrossSlotHref?: (href: string) =>
     defaultErrorComponent: RouteErrorFallback
   })
 
-  if (interceptCrossSlotHref) {
-    const originalCommitLocation = router.commitLocation.bind(router)
-    router.commitLocation = async (commitOpts) => {
-      if (interceptCrossSlotHref(commitOpts.href)) {
-        return
-      }
-      return originalCommitLocation(commitOpts)
-    }
+  const originalCommitLocation = router.commitLocation.bind(router)
+  router.commitLocation = async (commitOpts) => {
+    if (interceptCrossSlotHref(commitOpts.href, commitOpts.replace)) return
+    return originalCommitLocation(commitOpts)
   }
 
   return router
@@ -90,8 +104,8 @@ interface TabRouteSlotProps {
   isActive: boolean
   isSlotSelected: boolean
   startCovered: boolean
-  onSlotUrlChange: (url: string) => void
-  onCrossSlotNavigate: (url: string) => void
+  onSlotUrlChange: TabUrlChange
+  onCrossSlotNavigate: TabUrlChange
 }
 
 const TabRouteSlot = ({
@@ -117,24 +131,48 @@ const TabRouteSlot = ({
   onSlotUrlChangeRef.current = onSlotUrlChange
   onCrossSlotNavigateRef.current = onCrossSlotNavigate
 
-  // Each TabRouteSlot is keyed by `${tabId}:${slot}`, so lazy state creates one router per slot lifetime.
-  const [router] = useState(() =>
-    createTabRouter(initialUrl, (nextHref) => {
-      if (resolveRouteSlot(nextHref, keepAliveRoutesRef.current) === slot) {
-        return false
-      }
-      onCrossSlotNavigateRef.current(nextHref)
+  const replacementRef = useRef<{ from: string; to: string } | undefined>(undefined)
+  // Each slot owns its router and replacement tracking for the same lifetime.
+  const [router] = useState(() => {
+    const router = createTabRouter(initialUrl, (nextHref, replace) => {
+      if (resolveRouteSlot(nextHref, keepAliveRoutesRef.current) === slot) return false
+      if (replace) onCrossSlotNavigateRef.current(nextHref, { replace: true })
+      else onCrossSlotNavigateRef.current(nextHref)
       return true
     })
-  )
+    let previousHref = router.history.location.href
+    router.history.subscribe(({ action, location }) => {
+      const previousReplacement = replacementRef.current
+      replacementRef.current =
+        action.type === 'REPLACE'
+          ? {
+              from: previousReplacement?.to === previousHref ? previousReplacement.from : previousHref,
+              to: location.href
+            }
+          : undefined
+      previousHref = location.href
+    })
+    return router
+  })
   const [isResolving, setIsResolving] = useState(startCovered)
 
   useEffect(() => {
     const syncResolvedState = () => {
       const nextHref = router.state.location.href
+      const replacement = replacementRef.current
+      replacementRef.current = undefined
       setIsResolving(false)
-      if (isSlotSelectedRef.current && nextHref !== targetUrlRef.current) {
-        onSlotUrlChangeRef.current(nextHref)
+      const target = targetUrlRef.current
+      if (isSlotSelectedRef.current && nextHref !== target) {
+        const historyHref = router.history.location.href
+        // The resolved URL may re-encode search parameters without a history action.
+        const replace =
+          historyHref === target || (replacement?.to === historyHref && sameRouteHref(replacement.from, target))
+        if (replace) {
+          onSlotUrlChangeRef.current(nextHref, { replace: true })
+        } else {
+          onSlotUrlChangeRef.current(nextHref)
+        }
       }
     }
 
@@ -214,7 +252,7 @@ const TabRouteSlot = ({
 interface TabRouterProps {
   tab: Tab
   isActive: boolean
-  onUrlChange: (url: string) => void
+  onUrlChange: TabUrlChange
   keepAliveRoutes?: readonly TabKeepAliveRoute[]
 }
 
@@ -257,18 +295,20 @@ export const TabRouter = ({
     )
   }
 
-  const handleSlotUrlChange = useCallback(
-    (nextUrl: string) => {
+  const handleSlotUrlChange = useCallback<TabUrlChange>(
+    (nextUrl, options) => {
       setPendingCrossSlotUrl((prev) => (prev ? { baseTabUrl: prev.baseTabUrl, nextUrl } : null))
-      onUrlChange(nextUrl)
+      if (options) onUrlChange(nextUrl, options)
+      else onUrlChange(nextUrl)
     },
     [onUrlChange]
   )
 
-  const handleCrossSlotNavigate = useCallback(
-    (nextUrl: string) => {
+  const handleCrossSlotNavigate = useCallback<TabUrlChange>(
+    (nextUrl, options) => {
       setPendingCrossSlotUrl({ baseTabUrl: tab.url, nextUrl })
-      onUrlChange(nextUrl)
+      if (options) onUrlChange(nextUrl, options)
+      else onUrlChange(nextUrl)
     },
     [onUrlChange, tab.url]
   )

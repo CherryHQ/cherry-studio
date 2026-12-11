@@ -8,7 +8,7 @@ icon: image
 
 ## 进入绘画
 
-在左侧全局侧边栏打开【启动台】，再点击【绘画】。
+打开[启动台](launchpad.md)，再点击【绘画】。
 
 <figure><img src="../../assets/edccb9a4f06f53edf63cda21.webp" alt=""><figcaption><p>绘画页面：左侧是画板列表，中间是画布，底部输入区选择服务商与模型</p></figcaption></figure>
 

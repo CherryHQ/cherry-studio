@@ -47,7 +47,7 @@ vi.mock('@renderer/routeTree.gen', async () => {
     )
   }
   const root = createRootRoute()
-  const routes = ['/a', '/b', '/app/chat', '/app/agents', '/app/mini-app/$appId'].map((path) =>
+  const routes = ['/a', '/b', '/app/chat', '/app/agents', '/app/notes', '/app/mini-app/$appId'].map((path) =>
     createRoute({
       getParentRoute: () => root,
       path,
@@ -84,6 +84,28 @@ afterEach(() => {
   knobs.renderPage = () => null
   knobs.pending = undefined
   vi.clearAllMocks()
+})
+
+it('replaces the history entry when Notes re-encodes and then consumes a link', async () => {
+  function ConsumeLink() {
+    const navigate = useNavigate()
+    return (
+      <button type="button" onClick={() => void navigate({ to: '/app/notes', search: {}, replace: true })}>
+        Open note
+      </button>
+    )
+  }
+
+  knobs.renderPage = (url) => (url.includes('?') ? <ConsumeLink /> : null)
+  const onUrlChange = vi.fn()
+  const initial = tab('route-tab', '/app/notes?notePath=%2Fmy%20note.md')
+  const normalized = '/app/notes?notePath=%2Fmy+note.md'
+  const { rerender } = render(<TabRouter tab={initial} isActive onUrlChange={onUrlChange} />)
+  await waitFor(() => expect(onUrlChange).toHaveBeenCalledWith(normalized, { replace: true }))
+
+  rerender(<TabRouter tab={{ ...initial, url: normalized }} isActive onUrlChange={onUrlChange} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Open note' }))
+  await waitFor(() => expect(onUrlChange).toHaveBeenLastCalledWith('/app/notes', { replace: true }))
 })
 
 describe('TabRouter PageSidePanel portal isolation', () => {

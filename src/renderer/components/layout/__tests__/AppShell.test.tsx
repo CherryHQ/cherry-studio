@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
       url: '/app/chat'
     }
   ],
+  onTabUrlChange: undefined as ((url: string, options?: { replace: true }) => void) | undefined,
   tabBarProps: undefined as Record<string, unknown> | undefined,
   showSearchPopup: vi.fn(),
   hideSearchPopup: vi.fn()
@@ -133,7 +134,10 @@ vi.mock('../AppShellTabBar', () => ({
 }))
 
 vi.mock('../TabRouter', () => ({
-  TabRouter: ({ tab }: { tab: { id: string } }) => <section data-testid="tab-router" data-tab-id={tab.id} />
+  TabRouter: ({ tab, onUrlChange }: { tab: { id: string }; onUrlChange: typeof mocks.onTabUrlChange }) => {
+    mocks.onTabUrlChange = onUrlChange
+    return <section data-testid="tab-router" data-tab-id={tab.id} />
+  }
 }))
 
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
@@ -178,6 +182,7 @@ afterEach(() => {
     }
   ]
   mocks.tabBarProps = undefined
+  mocks.onTabUrlChange = undefined
 })
 
 describe('AppShell', () => {
@@ -209,6 +214,28 @@ describe('AppShell', () => {
     changePage('/app/files', 'Files')
     expect(navigation()?.back).toBeTypeOf('function')
     expect(navigation()?.forward).toBeUndefined()
+  })
+
+  it('goes back past a consumed Notes link and forward to the resolved page', () => {
+    const original = mocks.tabs[0]
+    const changePage = (url: string) => {
+      mocks.tabs = [{ ...original, url }]
+      view.rerender(<AppShell />)
+    }
+    const navigation = () =>
+      mocks.tabBarProps?.workspaceNavigation as { back?: () => void; forward?: () => void } | undefined
+    const view = render(<AppShell />)
+
+    changePage('/app/notes?notePath=%2Fnote.md')
+    act(() => mocks.onTabUrlChange?.('/app/notes', { replace: true }))
+    changePage('/app/notes')
+
+    act(() => navigation()?.back?.())
+    expect(mocks.updateTab).toHaveBeenLastCalledWith(original.id, expect.objectContaining({ url: original.url }))
+
+    changePage(original.url)
+    act(() => navigation()?.forward?.())
+    expect(mocks.updateTab).toHaveBeenLastCalledWith(original.id, expect.objectContaining({ url: '/app/notes' }))
   })
 
   it('applies the compact minimum window size for the active chat tab and resets it on leaving', async () => {
