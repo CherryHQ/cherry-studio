@@ -72,7 +72,10 @@ export function extractExternalToolRawInputCommand(rawInput: unknown): { key: st
   return undefined
 }
 
-export function extractExternalToolRawInputPaths(rawInput: unknown): string[] {
+export function extractExternalToolRawInputPaths(
+  rawInput: unknown,
+  options?: { preserveWhitespace?: boolean }
+): string[] {
   if (!isPlainRecord(rawInput)) return []
   const seen = new Set<string>()
   const paths: string[] = []
@@ -80,9 +83,11 @@ export function extractExternalToolRawInputPaths(rawInput: unknown): string[] {
     const value = rawInput[key]
     if (typeof value !== 'string') continue
     const trimmed = value.trim()
-    if (!trimmed || seen.has(trimmed)) continue
-    seen.add(trimmed)
-    paths.push(trimmed)
+    if (!trimmed) continue
+    const candidate = options?.preserveWhitespace ? value : trimmed
+    if (seen.has(candidate)) continue
+    seen.add(candidate)
+    paths.push(candidate)
   }
   return paths
 }
