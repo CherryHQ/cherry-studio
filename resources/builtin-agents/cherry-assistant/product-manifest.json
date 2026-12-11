@@ -1344,6 +1344,7 @@
         "manual",
         "ai_assisted",
         "protocol",
+        "plugin",
         "unknown"
       ]
     },

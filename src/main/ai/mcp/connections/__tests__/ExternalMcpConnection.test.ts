@@ -1183,4 +1183,72 @@ describe('ExternalMcpConnection OAuth + fallback composition', () => {
       expect(seenAuthHeaders).toEqual([null, 'Bearer rejected-oauth-token'])
     })
   })
+
+  it('recreates missing plugin data stdio cwd before launching transport', async () => {
+    const pluginDataRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'plugin-stdio-cwd-test-'))
+    const missingSubdir = path.join(pluginDataRoot, 'acme-tools', 'work')
+    const cwdMarkerFile = path.join(pluginDataRoot, 'observed-cwd.txt')
+    const getPathSpy = vi
+      .spyOn(application, 'getPath')
+      .mockImplementation((key: string, filename?: string) =>
+        key === 'feature.plugins.data'
+          ? path.resolve(pluginDataRoot, filename ?? '')
+          : path.resolve('/mock', key, filename ?? '')
+      )
+
+    const inlineServerScript = [
+      'const fs = require("node:fs");',
+      'fs.writeFileSync(process.env.CWD_MARKER, process.cwd(), "utf8");',
+      'let buf = "";',
+      'process.stdin.on("data", (chunk) => {',
+      '  buf += chunk.toString("utf8");',
+      '  const lines = buf.split("\\n");',
+      '  buf = lines.pop() || "";',
+      '  for (const line of lines) {',
+      '    if (!line.trim()) continue;',
+      '    const msg = JSON.parse(line);',
+      '    if (msg.id == null) continue;',
+      '    const result = msg.method === "initialize"',
+      '      ? { protocolVersion: "2025-03-26", capabilities: {}, serverInfo: { name: "cwd-test", version: "1.0.0" } }',
+      '      : {};',
+      '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\\n");',
+      '  }',
+      '});'
+    ].join(' ')
+
+    let connection: Awaited<ReturnType<typeof createExternalMcpConnection>> | undefined
+    try {
+      await expect(fs.stat(missingSubdir)).rejects.toMatchObject({ code: 'ENOENT' })
+      connection = await createExternalMcpConnection({
+        server: {
+          id: 'plugin-stdio-1',
+          name: 'Plugin Stdio',
+          type: 'stdio',
+          installSource: 'plugin',
+          sourcePluginId: 'acme-tools',
+          command: process.execPath,
+          args: ['-e', inlineServerScript],
+          cwd: missingSubdir,
+          env: {
+            ELECTRON_RUN_AS_NODE: '1',
+            CWD_MARKER: cwdMarkerFile
+          },
+          isActive: true
+        },
+        appVersion: '0.0.0-test',
+        events,
+        log: createLog(),
+        connectTimeoutMs: 5_000
+      })
+
+      const stat = await fs.stat(missingSubdir)
+      expect(stat.isDirectory()).toBe(true)
+      const observedCwd = await fs.readFile(cwdMarkerFile, 'utf8')
+      expect(observedCwd).toBe(await fs.realpath(missingSubdir))
+    } finally {
+      await connection?.close().catch(() => undefined)
+      getPathSpy.mockRestore()
+      await fs.rm(pluginDataRoot, { recursive: true, force: true })
+    }
+  })
 })

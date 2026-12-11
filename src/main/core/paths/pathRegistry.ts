@@ -292,10 +292,12 @@ export function buildPathRegistry() {
       'product-manifest.json'
     ),
 
-    // Plugins: disposable cache (`Clear Cache`/`Clear Data`), private data (`Clear Data`), and user-owned assets (never auto-purged)
+    // Plugins: disposable cache, private data (`PLUGIN_DATA`), user-owned assets, immutable packages, and install staging
     'feature.plugins.cache': path.join(appUserData, 'Cache', 'Plugins'),
     'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
     'feature.plugins.user_assets': path.join(appUserDataData, 'PluginAssets'),
+    'feature.plugins.packages': path.join(appUserDataData, 'PluginsPackages'),
+    'feature.plugins.staging': path.join(appTemp, 'plugin-install'),
 
     // Files / Notes / Knowledgebase
     'feature.files.data': path.join(appUserDataData, 'Files'),
@@ -581,7 +583,9 @@ const NO_ENSURE = [
   // Plugin path roots; each plugin materializes its own `<pluginId>` subdirectory on demand.
   'feature.plugins.cache',
   'feature.plugins.data',
-  'feature.plugins.user_assets'
+  'feature.plugins.user_assets',
+  'feature.plugins.packages',
+  'feature.plugins.staging'
 ] as const satisfies readonly NoEnsureEntry[]
 
 /** Whether Application.getPath() should auto-create the directory for this key. */

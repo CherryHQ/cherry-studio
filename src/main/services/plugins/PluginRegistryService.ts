@@ -290,6 +290,10 @@ export class PluginRegistryService extends BaseService {
     return [...this.plugins.values()].map((record) => this.toSummary(record))
   }
 
+  hasPlugin(pluginId: string): boolean {
+    return this.plugins.has(pluginId)
+  }
+
   getProvider<TProvider>(token: ProviderToken<TProvider>, id: string): TProvider | undefined {
     const bucket = this.providers.get(token.id)
     return bucket?.get(id)?.provider as TProvider | undefined
