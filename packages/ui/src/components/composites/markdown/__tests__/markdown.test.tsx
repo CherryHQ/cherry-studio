@@ -46,7 +46,7 @@ describe('Markdown (static)', () => {
     const { container } = render(
       <Markdown id="picture-web-default">
         {
-          '<picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/dark.avif 1x, https://example.com/dark@2x.avif 2x" /><source srcset="file:///outside/secret.png 1x" /><source srcset="./local.webp 1x" /><source srcset="https://example.com/ok.webp 1x, file:///outside/mixed.png 2x" /><img src="https://example.com/fallback.png" alt="diagram" /></picture>'
+          '<picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/dark.avif 1x, https://example.com/dark@2x.avif 2x" /><source srcset="https://example.com/chart.webp?crop=400,,160 1x" /><source srcset="file:///outside/secret.png 1x" /><source srcset="./local.webp 1x" /><source srcset="https://example.com/ok.webp 1x, file:///outside/mixed.png 2x" /><source srcset="https://a/p,,file:///etc/passwd" /><source srcset="https://a/p,,javascript:x" /><img src="https://example.com/fallback.png" alt="diagram" /></picture>'
         }
       </Markdown>
     )
@@ -54,7 +54,10 @@ describe('Markdown (static)', () => {
     expect(container.querySelector('source[media="(prefers-color-scheme: dark)"]')?.getAttribute('srcset')).toBe(
       'https://example.com/dark.avif 1x, https://example.com/dark@2x.avif 2x'
     )
-    expect(container.querySelectorAll('source[srcset]')).toHaveLength(1)
+    expect.soft(container.innerHTML).not.toContain('/etc/passwd')
+    expect.soft(container.innerHTML).not.toContain('javascript:')
+    expect(container.querySelectorAll('source[srcset]')).toHaveLength(2)
+    expect(container.querySelector('source[srcset="https://example.com/chart.webp?crop=400,,160 1x"]')).not.toBeNull()
     expect(container.innerHTML).not.toContain('file:///')
     expect(container.innerHTML).not.toContain('outside')
     expect(container.innerHTML).not.toContain('./local.webp')
@@ -65,13 +68,16 @@ describe('Markdown (static)', () => {
     const { container } = render(
       <Markdown id="svg-color-mix-default">
         {
-          '<svg><rect fill="color-mix(in srgb, red 50%, blue)" stroke="light-dark(#fff, #000)" /><rect fill="color-mix(in srgb, url(file:///outside/a.svg#g), blue)" /></svg>'
+          '<svg><rect fill="color-mix(in srgb, red 50%, blue)" stroke="light-dark(#fff, #000)" /><rect fill="color-mix(in srgb, url(file:///outside/a.svg#g), blue)" /><rect fill="color-mix(in srgb, color-mix(in srgb, red, blue), white)" /><rect fill="color-mix(in srgb, color-mix(in srgb, url(file:///outside/b.svg#g), red), white)" /></svg>'
         }
       </Markdown>
     )
 
     expect(
       container.querySelector('rect[fill="color-mix(in srgb, red 50%, blue)"][stroke="light-dark(#fff, #000)"]')
+    ).not.toBeNull()
+    expect(
+      container.querySelector('rect[fill="color-mix(in srgb, color-mix(in srgb, red, blue), white)"]')
     ).not.toBeNull()
     expect(container.innerHTML).not.toContain('outside')
     expect(container.innerHTML).not.toContain('file:///')

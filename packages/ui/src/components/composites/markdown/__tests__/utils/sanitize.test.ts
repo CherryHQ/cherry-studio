@@ -328,9 +328,12 @@ describe('Markdown sanitize schema', () => {
       .use(rehypeStringify)
     const validValues = [
       'https://example.com/dark.avif 1x, https://example.com/dark@2x.avif 2x',
+      'https://a/p 1x, https://b/q 2x',
       'http://example.com/a-480.webp 480w, HTTPS://example.com/a-800.webp 800w',
       'https://res.cloudinary.com/demo/image/upload/w_400,c_scale/sample.jpg 1x, https://res.cloudinary.com/demo/image/upload/w_800,c_scale/sample.jpg 2x',
-      'https://example.com/sci.webp 1e0x, https://example.com/sci2.webp 1.5E+0x, https://example.com:8443/p.webp .5x'
+      'https://example.com/sci.webp 1e0x, https://example.com/sci2.webp 1.5E+0x, https://example.com:8443/p.webp .5x',
+      'https://example.com/chart.webp?crop=400,,160 1x',
+      'https://example.com/chart.webp?crop=400,,,160 1x, https://example.com/chart.webp?crop=800,,320 2x'
     ]
     const sources = validValues.map(
       (value, index) => `<source${index === 0 ? ' media="(prefers-color-scheme: dark)"' : ''} srcset="${value}">`
@@ -380,11 +383,19 @@ describe('Markdown sanitize schema', () => {
       'https://example.com/ok.webp (1x), file:///outside/secret.png',
       'https://',
       'https:///etc/passwd',
-      'https://user@example.com/ok.webp 1x'
+      'https://user@example.com/ok.webp 1x',
+      'https://example.com/chart.webp?crop=400,, 1x',
+      'https://example.com/chart.webp?crop=400,,',
+      'https://example.com/chart.webp?crop=400,,160 1x, file:///outside/secret.png 2x',
+      'https://example.com/ok.webp,, file:///outside/secret.png',
+      'https://a/p,,file:///etc/passwd',
+      'https://a/p,,javascript:x',
+      'https://a/p,file:///etc/passwd',
+      'https://a/p,javascript:x'
     ]
     for (const value of invalidValues) {
       const output = String(await pipeline.process(`<picture><source srcset="${value}"></picture>`))
-      expect(output, value).not.toContain('srcset')
+      expect.soft(output, value).not.toContain('srcset')
     }
   })
 
@@ -509,6 +520,10 @@ describe('Markdown sanitize schema', () => {
           <rect fill="color-mix(in display-p3, color(display-p3 1 0 0) calc(20% + 30%), transparent)" />
           <rect fill="url(#g) color-mix(in srgb, red 50%, blue)" />
           <rect fill="light-dark(#fff, #000)" />
+          <rect fill="color-mix(in srgb, color-mix(in srgb, red, blue), white)" />
+          <rect stroke="light-dark(color-mix(in srgb, red 50%, blue), color-mix(in srgb, #fff 80%, #000))" />
+          <rect fill="color-mix(in oklch, light-dark(#fff, #000) 80%, transparent)" />
+          <rect fill="url(#g) color-mix(in srgb, color-mix(in srgb, red, blue), white)" />
         </svg>
       `)
     )
@@ -518,6 +533,12 @@ describe('Markdown sanitize schema', () => {
     expect(output).toContain('fill="color-mix(in display-p3, color(display-p3 1 0 0) calc(20% + 30%), transparent)"')
     expect(output).toContain('fill="url(#user-content-g) color-mix(in srgb, red 50%, blue)"')
     expect(output).toContain('fill="light-dark(#fff, #000)"')
+    expect(output).toContain('fill="color-mix(in srgb, color-mix(in srgb, red, blue), white)"')
+    expect(output).toContain(
+      'stroke="light-dark(color-mix(in srgb, red 50%, blue), color-mix(in srgb, #fff 80%, #000))"'
+    )
+    expect(output).toContain('fill="color-mix(in oklch, light-dark(#fff, #000) 80%, transparent)"')
+    expect(output).toContain('fill="url(#user-content-g) color-mix(in srgb, color-mix(in srgb, red, blue), white)"')
 
     const invalidPaints = [
       ['fill', 'color-mix()'],
@@ -532,7 +553,16 @@ describe('Markdown sanitize schema', () => {
       ['stroke', String.raw`color-mix(in srgb, \75rl(http://attacker.example/s.svg#s), blue)`],
       ['fill', 'color-mix(in srgb, calc(1 /*)) url(#*/http://attacker.example/x), blue)'],
       ['stroke', 'color-mix(in srgb, red /* comment */, blue)'],
-      ['fill', 'color-mix(in srgb, color-mix(in srgb, red, blue), white)']
+      ['fill', 'color-mix(in srgb, color-mix(), white)'],
+      ['fill', 'color-mix(in srgb, color-mix(in srgb, url(file:///outside/c.svg#c), blue), white)'],
+      ['stroke', 'light-dark(color-mix(in srgb, var(--evil), blue), #000)'],
+      ['fill', 'color-mix(in srgb, light-dark(env(safe-area-inset-top), #000), white)'],
+      [
+        'stroke',
+        String.raw`color-mix(in srgb, color-mix(in srgb, \75rl(http://attacker.example/s.svg#s), blue), white)`
+      ],
+      ['fill', 'color-mix(in srgb, color-mix(in srgb, red /* comment */, blue), white)'],
+      ['fill', 'color-mix(in srgb, color-mix(in srgb, color-mix(in srgb, red, blue), white), black)']
     ]
     for (const [attr, value] of invalidPaints) {
       const output = String(await pipeline.process(`<svg><rect ${attr}="${value}" /></svg>`))

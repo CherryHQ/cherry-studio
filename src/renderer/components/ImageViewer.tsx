@@ -62,6 +62,11 @@ const getImageSaveName = (item: ImagePreviewItem) => {
   return removeSpecialCharactersForFileName(nameWithoutImageExtension || '') || 'image'
 }
 
+const getDisplayedImageSrc = (img: HTMLImageElement | null, fallbackSrc: string) => {
+  if (!img || img.closest('picture') == null) return fallbackSrc
+  return img.currentSrc && img.currentSrc !== img.src ? img.currentSrc : fallbackSrc
+}
+
 const ImageViewer: React.FC<ImageViewerProps> = ({
   alt,
   className,
@@ -75,17 +80,21 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   const { t } = useTranslation()
   const previewConfig = typeof preview === 'object' ? preview : undefined
   const previewEnabled = preview !== false
+  const hasExplicitItems = previewConfig?.items != null
+  const imageRef = React.useRef<HTMLImageElement>(null)
+  const [openedPreview, setOpenedPreview] = React.useState<{ fallbackSrc: string; src: string } | null>(null)
+  const previewSrc = openedPreview?.fallbackSrc === src ? openedPreview.src : src
   const items = React.useMemo<ImagePreviewItem[]>(() => {
     return (
       previewConfig?.items ?? [
         {
           alt: typeof alt === 'string' ? alt : undefined,
-          id: src,
-          src
+          id: previewSrc,
+          src: previewSrc
         }
       ]
     )
-  }, [alt, previewConfig?.items, src])
+  }, [alt, previewConfig?.items, previewSrc])
 
   const initialIndex = React.useMemo(() => getPreviewIndex(items, src), [items, src])
   const [open, setOpen] = React.useState(false)
@@ -210,15 +219,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     () => [saveAction, ...(previewConfig?.toolbarActions ?? [])],
     [previewConfig?.toolbarActions, saveAction]
   )
-  const displayItem = items.find((item) => item.src === src) ?? {
-    alt: typeof alt === 'string' ? alt : undefined,
-    id: src,
-    src
-  }
-  const displayIndex = Math.max(
-    0,
-    items.findIndex((item) => item.id === displayItem.id)
-  )
   const resolvedContextMenuTransform = React.useMemo<ImagePreviewTransform>(
     () => ({
       flipX: contextMenuTransform?.flipX ?? false,
@@ -229,16 +229,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       zoom: contextMenuTransform?.zoom ?? 1
     }),
     [contextMenuTransform]
-  )
-  const contextMenuActionContext = React.useMemo(
-    () => ({
-      close: () => setOpen(false),
-      index: displayIndex,
-      items,
-      resetTransform: () => {},
-      transform: resolvedContextMenuTransform
-    }),
-    [displayIndex, items, resolvedContextMenuTransform, setOpen]
   )
   const onActionError = React.useCallback((error: unknown, action: ImagePreviewAction, item: ImagePreviewItem) => {
     logger.error(`Image preview action failed: ${action.id}`, {
@@ -255,11 +245,30 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       icon: action.icon,
       enabled: !action.disabled,
       onSelect: () => {
+        // Resolve the active <picture> candidate on demand so Copy/Save track what is displayed.
+        const displayedSrc = hasExplicitItems ? src : getDisplayedImageSrc(imageRef.current, src)
+        const fallbackItem: ImagePreviewItem = {
+          alt: typeof alt === 'string' ? alt : undefined,
+          id: displayedSrc,
+          src: displayedSrc
+        }
+        const actionItems = previewConfig?.items ?? [fallbackItem]
+        const actionItem = actionItems.find((item) => item.src === displayedSrc) ?? fallbackItem
+        const actionContext: ImagePreviewActionContext = {
+          close: () => setOpen(false),
+          index: Math.max(
+            0,
+            actionItems.findIndex((item) => item.id === actionItem.id)
+          ),
+          items: actionItems,
+          resetTransform: () => {},
+          transform: resolvedContextMenuTransform
+        }
         try {
-          const result = action.onSelect(displayItem, contextMenuActionContext)
-          void Promise.resolve(result).catch((error) => onActionError(error, action, displayItem))
+          const result = action.onSelect(actionItem, actionContext)
+          void Promise.resolve(result).catch((error) => onActionError(error, action, actionItem))
         } catch (error) {
-          onActionError(error, action, displayItem)
+          onActionError(error, action, actionItem)
         }
       }
     })
@@ -267,11 +276,16 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
 
   const image = (
     <img
+      ref={imageRef}
       alt={alt}
       className={cn(previewEnabled && 'cursor-zoom-in', className)}
       onClick={(event) => {
         onClick?.(event)
         if (!event.defaultPrevented && previewEnabled) {
+          if (!hasExplicitItems) {
+            const displayedSrc = getDisplayedImageSrc(event.currentTarget, src)
+            setOpenedPreview(displayedSrc !== src ? { fallbackSrc: src, src: displayedSrc } : null)
+          }
           setActiveIndex(initialIndex)
           setOpen(true)
         }
