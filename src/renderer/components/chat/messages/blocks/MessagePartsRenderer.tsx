@@ -2085,6 +2085,44 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       return !shouldAbsorbSubagentControlInStream(response, ownSubagentIds)
     })
   }, [displayProjection.entries, message.id, openAgentToolFlow, ownSubagentIds, subagentEntries])
+  const prevActiveTurnRef = React.useRef(isActiveTurnProcessing)
+  React.useEffect(() => {
+    if (prevActiveTurnRef.current && !isActiveTurnProcessing && thoughtAutoCollapse) {
+      try {
+        const completed = projectCompletedMessageParts(displayEntries, { keepIntermediateAssistantText })
+        const keysToCollapse = new Set<string>()
+        for (const item of completed.items) {
+          if (item.kind !== 'process') continue
+          if (item.entries.some((entry) => isReasoningMessagePart(entry.part))) {
+            keysToCollapse.add(`completed-process:${String(item.key)}`)
+          }
+        }
+        for (const entry of displayEntries) {
+          if (isReasoningMessagePart(entry.part)) {
+            const partId = entry.partId ?? `${message.id}-part-${entry.index}`
+            keysToCollapse.add(`reasoning:${partId}`)
+          }
+        }
+        if (keysToCollapse.size > 0) {
+          updateCachedMessageUiState(message.id, (current) => {
+            const disclosures = { ...current.disclosures }
+            let changed = false
+            for (const key of keysToCollapse) {
+              if (disclosures[key] !== false) {
+                disclosures[key] = false
+                changed = true
+              }
+            }
+            if (!changed) return current
+            return { ...current, disclosures }
+          })
+        }
+      } catch {
+        // Ignore layout errors during turn finalization; defaults already collapse.
+      }
+    }
+    prevActiveTurnRef.current = isActiveTurnProcessing
+  }, [displayEntries, isActiveTurnProcessing, keepIntermediateAssistantText, message.id, thoughtAutoCollapse])
   const hasVisibleNonArtifactEntry = useMemo(
     () =>
       displayEntries.some(
