@@ -7,6 +7,7 @@ import {
   type JSX,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  useEffect,
   useMemo,
   useState
 } from 'react'
@@ -283,19 +284,61 @@ function MarkdownCodeRenderer({ children: rawChildren, className, node: _node }:
   )
 }
 
+type SettledLocalImage = {
+  reader: NonNullable<MarkdownHost['readLocalImage']>
+  src: string
+  objectUrl: string | null
+}
+
 export function MarkdownImageRenderer(props: MarkdownRendererProps<'img'>) {
   const { alt, node: _node, onError, src, style, ...imageProps } = props
-  const { resolveImageSrc } = useMarkdownHost()
+  const { resolveImageSrc, readLocalImage } = useMarkdownHost()
+  const shouldReadLocal = Boolean(src && readLocalImage && !/^(?:https?:|data:|blob:)/i.test(src))
+  const [settledLocal, setSettledLocal] = useState<SettledLocalImage | null>(null)
   const [failedSource, setFailedSource] = useState<string | null>(null)
   void _node
 
+  useEffect(() => {
+    if (!shouldReadLocal || !readLocalImage || !src) return
+    let cancelled = false
+    let createdUrl: string | null = null
+
+    void Promise.resolve(readLocalImage(src))
+      .then((result) => {
+        if (cancelled) return
+        if (result) {
+          createdUrl = URL.createObjectURL(new Blob([result.data.slice()], { type: result.mimeType }))
+        }
+        setSettledLocal({ reader: readLocalImage, src, objectUrl: createdUrl })
+      })
+      .catch(() => {
+        if (!cancelled) setSettledLocal({ reader: readLocalImage, src, objectUrl: null })
+      })
+
+    return () => {
+      cancelled = true
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl)
+        setSettledLocal((current) => (current?.objectUrl === createdUrl ? null : current))
+      }
+    }
+  }, [readLocalImage, shouldReadLocal, src])
+
   if (!src) return null
 
-  const effectiveSrc = resolveImageSrc ? resolveImageSrc(src) : src
-  const isResolvedRelative = Boolean(resolveImageSrc && effectiveSrc !== src)
+  let effectiveSrc: string | null
+  if (shouldReadLocal) {
+    if (!settledLocal || settledLocal.reader !== readLocalImage || settledLocal.src !== src) return null
+    const fragmentIndex = src.indexOf('#')
+    const fragment = fragmentIndex >= 0 ? src.slice(fragmentIndex) : ''
+    effectiveSrc = settledLocal.objectUrl ? `${settledLocal.objectUrl}${fragment}` : null
+  } else {
+    effectiveSrc = resolveImageSrc ? resolveImageSrc(src) : src
+  }
+  const isLocalManaged = Boolean(resolveImageSrc && effectiveSrc !== src) || shouldReadLocal
 
   if (effectiveSrc === null || failedSource === effectiveSrc) {
-    const label = isResolvedRelative ? alt?.trim() || src : alt
+    const label = isLocalManaged ? alt?.trim() || src : alt
     if (!label) return null
 
     return (
