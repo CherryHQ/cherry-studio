@@ -6,7 +6,8 @@ export {
   MODEL_SELECTOR_GROUPED_WIDTH,
   MODEL_SELECTOR_WIDTH,
   ModelSelector,
-  ModelSelectorFilterTags
+  ModelSelectorFilterTags,
+  ModelSelectorFilterToggleButton
 } from './ModelSelector'
 export { ModelSelectorGroupRail, type ModelSelectorGroupRailItem } from './ModelSelectorGroupRail'
 export { ModelSelectorDetailCardContent } from './ModelSelectorDetailCard'

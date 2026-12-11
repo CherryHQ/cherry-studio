@@ -3536,6 +3536,7 @@
   "models.detail.quota_exhausted": "요금제 할당량 소진, 초기화 대기 중",
   "models.detail.quota_insufficient_for_request": "이 요청에 필요한 요금제 할당량이 부족합니다",
   "models.edit": "모델 편집",
+  "models.filter": "필터",
   "models.group.ungrouped": "그룹 없음",
   "models.multi_select.label": "다중 선택",
   "models.multi_select.tooltip": "여러 모델에서 동시에 응답 받기",

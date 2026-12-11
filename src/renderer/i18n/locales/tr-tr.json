@@ -3536,6 +3536,7 @@
   "models.detail.quota_exhausted": "Paket kotası tükendi; sıfırlanması bekleniyor",
   "models.detail.quota_insufficient_for_request": "Paket kotası bu istek için yetersiz",
   "models.edit": "Modeli Düzenle",
+  "models.filter": "Filtrele",
   "models.group.ungrouped": "Gruplanmamış",
   "models.multi_select.label": "Çoklu seçim",
   "models.multi_select.tooltip": "Birden fazla modelden eşzamanlı yanıtlar",

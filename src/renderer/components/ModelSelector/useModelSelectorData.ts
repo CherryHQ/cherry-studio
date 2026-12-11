@@ -317,24 +317,21 @@ export function useModelSelectorData({
       displayGroupsById.get(groupId)?.actions.push(action)
     }
     const displayGroups = [...displayGroupsById.values()]
-    // Names duplicated anywhere in the visible list need disambiguation,
-    // not just within one display group: the same model is often offered by
-    // several providers (e.g. `gemini-2.5-flash-image` via Gemini and via an
-    // aggregator), which otherwise produces visually identical rows.
-    // Per-group duplicates are a subset of this set, so one global set covers
-    // both the merged-group and the default one-group-per-provider cases.
-    const duplicateModelNames = getDuplicateModelNames([...tagFilteredModelsByProvider.values()].flat())
 
     if (searchText.length === 0 && showPinnedModels && pinnedIdSet.size > 0) {
-      const pinnedItems = pinnedIds.flatMap((modelId) => {
+      const pinnedModels = pinnedIds.flatMap((modelId) => {
         const model = selectableModelsById.get(modelId)
         const provider = model ? providerById.get(model.providerId) : undefined
         if (!model || !provider || !finalModelFilter(model)) {
           return []
         }
 
-        return [createModelItem(model, provider, 'pinned', true, duplicateModelNames.has(model.name))]
+        return [{ model, provider }]
       })
+      const pinnedDuplicateNames = getDuplicateModelNames(pinnedModels.map(({ model }) => model))
+      const pinnedItems = pinnedModels.map(({ model, provider }) =>
+        createModelItem(model, provider, 'pinned', true, pinnedDuplicateNames.has(model.name))
+      )
 
       if (pinnedItems.length > 0) {
         items.push({
@@ -350,13 +347,14 @@ export function useModelSelectorData({
       const visibleModels = group.models.filter(
         ({ model }) => !showPinnedModels || searchText.length > 0 || !pinnedIdSet.has(model.id)
       )
+      const groupDuplicateNames = getDuplicateModelNames(visibleModels.map(({ model }) => model))
       const modelRows = visibleModels.map(({ model, provider }) =>
         createModelItem(
           model,
           provider,
           'provider',
           showPinnedModels && pinnedIdSet.has(model.id),
-          duplicateModelNames.has(model.name)
+          groupDuplicateNames.has(model.name)
         )
       )
       const rows: ModelSelectorNavigableItem[] = [...modelRows, ...group.actions]

@@ -3536,6 +3536,7 @@
   "models.detail.quota_exhausted": "Đã dùng hết hạn mức gói, đang chờ đặt lại",
   "models.detail.quota_insufficient_for_request": "Hạn mức gói không đủ cho yêu cầu này",
   "models.edit": "Chỉnh sửa Mô hình",
+  "models.filter": "Lọc",
   "models.group.ungrouped": "Chưa nhóm",
   "models.multi_select.label": "Chọn nhiều",
   "models.multi_select.tooltip": "Nhiều mô hình trả lời đồng thời",

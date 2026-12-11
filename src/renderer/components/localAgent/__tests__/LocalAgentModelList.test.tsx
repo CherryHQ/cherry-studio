@@ -236,10 +236,12 @@ describe('local agent model search', () => {
     const native = screen.getByRole('option', { name: 'Native model', selected: true })
     expect(native).toHaveAttribute('aria-disabled', 'true')
     expect(native).toHaveAccessibleDescription('Default switching unavailable')
-    expect(screen.getByRole('option', { name: 'Gateway model' })).toBeVisible()
     await user.click(native)
     expect(onSelect).not.toHaveBeenCalled()
-    await user.keyboard('{ArrowDown}{Enter}')
+    await user.click(screen.getByTestId('local-agent-model-selector-group-provider:Provider A'))
+    expect(screen.getByRole('option', { name: 'Gateway model' })).toBeVisible()
+    screen.getByRole('textbox').focus()
+    await user.keyboard('{Enter}')
     expect(onSelect).toHaveBeenCalledWith('gateway')
   })
 
@@ -339,7 +341,9 @@ describe('local agent model search', () => {
     await user.click(screen.getByRole('button', { name: '清除' }))
     expect(search).toHaveFocus()
     expect(screen.getByRole('option', { name: 'Alpha', selected: true })).toBeVisible()
-    await user.keyboard('{ArrowDown}{Enter}')
+    await user.click(screen.getByTestId('local-agent-model-selector-group-provider:Provider B'))
+    search.focus()
+    await user.keyboard('{Enter}')
     expect(onSelect).toHaveBeenCalledWith('beta')
     await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
   })
@@ -373,6 +377,11 @@ describe('local agent model search', () => {
       />
     )
     await user.click(screen.getByRole('button', { name: 'Models' }))
+    expect(screen.queryByTestId('model-selector-filter-tags')).not.toBeInTheDocument()
+    const filterToggle = screen.getByTestId('model-selector-filter-toggle')
+    expect(filterToggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(filterToggle)
+    expect(filterToggle).toHaveAttribute('aria-expanded', 'true')
     const filterBar = screen.getByTestId('model-selector-filter-tags')
     const vision = within(filterBar).getByRole('button', { name: '视觉', pressed: false })
     await user.tab()
@@ -382,13 +391,23 @@ describe('local agent model search', () => {
     expect(screen.getByRole('option', { name: 'Native model' })).toBeVisible()
     expect(screen.getByRole('option', { name: 'Kimi VL' })).toBeVisible()
     expect(screen.queryByRole('option', { name: 'DeepSeek R1' })).not.toBeInTheDocument()
+    await user.click(filterToggle)
+    expect(screen.queryByTestId('model-selector-filter-tags')).not.toBeInTheDocument()
+    expect(within(filterToggle).getByText('1')).toBeInTheDocument()
+    await user.click(filterToggle)
+    const expandedVision = within(screen.getByTestId('model-selector-filter-tags')).getByRole('button', {
+      name: '视觉',
+      pressed: true
+    })
+    expandedVision.focus()
     await user.keyboard(' ')
-    expect(vision).toHaveAttribute('aria-pressed', 'false')
+    expect(expandedVision).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByRole('option', { name: 'DeepSeek R1' })).toBeVisible()
+    await user.click(screen.getByTestId('local-agent-model-selector-group-provider:CherryAI'))
     expect(screen.getByRole('option', { name: 'Kimi VL' })).toBeVisible()
   })
 
-  it('filters local agent models by group in the two-column sidebar and resets to All on search', async () => {
+  it('filters local agent models by group in the two-column sidebar and searches across all groups without an All button', async () => {
     const user = userEvent.setup()
     render(
       <LocalAgentModelSelector
@@ -406,7 +425,12 @@ describe('local agent model search', () => {
 
     await user.click(screen.getByRole('button', { name: 'Models' }))
     const sidebar = screen.getByTestId('local-agent-model-selector-group-sidebar')
-    expect(within(sidebar).getByTestId('local-agent-model-selector-group-all')).toHaveAttribute('aria-pressed', 'true')
+    expect(within(sidebar).queryByTestId('local-agent-model-selector-group-all')).not.toBeInTheDocument()
+    expect(within(sidebar).getByTestId('local-agent-model-selector-group-native')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.getByRole('option', { name: 'Native Alpha' })).toBeVisible()
 
     await user.click(within(sidebar).getByTestId('local-agent-model-selector-group-provider:Provider B'))
     expect(screen.getByRole('option', { name: 'Gateway B' })).toBeVisible()
@@ -414,7 +438,7 @@ describe('local agent model search', () => {
     expect(screen.queryByRole('option', { name: 'Native Alpha' })).not.toBeInTheDocument()
 
     await user.type(screen.getByRole('textbox'), 'Alpha')
-    expect(within(sidebar).getByTestId('local-agent-model-selector-group-all')).toHaveAttribute('aria-pressed', 'true')
+    expect(within(sidebar).queryByTestId('model-selector-group-indicator')).not.toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Native Alpha' })).toBeVisible()
   })
 })

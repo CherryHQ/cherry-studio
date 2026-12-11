@@ -107,6 +107,8 @@ export type SelectorShellProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   search?: SelectorShellSearch
+  searchEnd?: ReactNode
+  headerEnd?: ReactNode
   filterContent?: ReactNode
   multiSelect?: SelectorShellMultiSelect
   presentation?: 'popover' | 'dialog'
@@ -193,6 +195,8 @@ export function SelectorShell({
   open,
   onOpenChange,
   search,
+  searchEnd,
+  headerEnd,
   filterContent,
   multiSelect,
   bottomAction,
@@ -524,26 +528,32 @@ export function SelectorShell({
               </Button>
             ) : null}
           </div>
-          {renderMultiSelectAsSearchBadge && multiSelect ? (
-            <Tooltip content={multiSelect.tooltip} delay={1500}>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={multiSelect.disabled}
-                aria-pressed={multiSelect.checked}
-                aria-label={multiSelect.ariaLabel}
-                data-testid={multiSelect.dataTestId}
-                className={cn(
-                  'h-6 min-h-6 shrink-0 rounded-md px-2 text-xs',
-                  multiSelect.checked
-                    ? 'bg-accent text-accent-foreground hover:bg-accent'
-                    : 'bg-secondary/60 hover:bg-secondary'
-                )}
-                onClick={() => multiSelect.onCheckedChange(!multiSelect.checked)}>
-                {multiSelect.label}
-              </Button>
-            </Tooltip>
+          {searchEnd || (renderMultiSelectAsSearchBadge && multiSelect) || headerEnd ? (
+            <div className="flex shrink-0 items-center gap-1.5">
+              {searchEnd}
+              {renderMultiSelectAsSearchBadge && multiSelect ? (
+                <Tooltip content={multiSelect.tooltip} delay={1500}>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={multiSelect.disabled}
+                    aria-pressed={multiSelect.checked}
+                    aria-label={multiSelect.ariaLabel}
+                    data-testid={multiSelect.dataTestId}
+                    className={cn(
+                      'h-6 min-h-6 shrink-0 rounded-md px-2 text-xs',
+                      multiSelect.checked
+                        ? 'bg-accent text-accent-foreground hover:bg-accent'
+                        : 'bg-secondary/60 hover:bg-secondary'
+                    )}
+                    onClick={() => multiSelect.onCheckedChange(!multiSelect.checked)}>
+                    {multiSelect.label}
+                  </Button>
+                </Tooltip>
+              ) : null}
+              {headerEnd}
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -551,7 +561,7 @@ export function SelectorShell({
       {hasFilterContent ? (
         <div
           ref={setFilterElement}
-          className="flex items-center justify-between gap-2 border-border-subtle border-b px-3 py-2"
+          className="flex items-center justify-between gap-2 border-border-subtle border-b px-3 py-2 animate-in fade-in-0 slide-in-from-top-1 duration-150"
           data-selector-shell-chrome="filter">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{filterContent}</div>
         </div>

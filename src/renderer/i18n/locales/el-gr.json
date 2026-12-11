@@ -3536,6 +3536,7 @@
   "models.detail.quota_exhausted": "Το όριο του προγράμματος εξαντλήθηκε· αναμένεται επαναφορά",
   "models.detail.quota_insufficient_for_request": "Το όριο του προγράμματος δεν επαρκεί για αυτό το αίτημα",
   "models.edit": "Επεξεργασία μοντέλου",
+  "models.filter": "Φίλτρο",
   "models.group.ungrouped": "Χωρίς ομαδοποίηση",
   "models.multi_select.label": "Πολλαπλή επιλογή",
   "models.multi_select.tooltip": "Ταυτόχρονες απαντήσεις πολλών μοντέλων",

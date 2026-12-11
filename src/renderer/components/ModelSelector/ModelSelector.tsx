@@ -1,6 +1,6 @@
 import { first } from 'es-toolkit/compat'
 import type { TFunction } from 'i18next'
-import { CircleSlash, LayoutGrid, Maximize2, Minimize2, Settings2, Star } from 'lucide-react'
+import { CircleSlash, ListFilter, Maximize2, Minimize2, Plus, Settings2, Star } from 'lucide-react'
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -285,14 +285,15 @@ function ModelRow({
   const icon = useIcon(getModelLogoRef(item.model, item.provider.id))
   const [nameRef, isNameOverflowing] = useTextOverflow<HTMLSpanElement>()
   const providerName = getProviderDisplayName(item.provider)
-  // Cross-provider duplicates can share both name and identifier (the same
-  // apiModelId served by two vendors), so the provider is always part of the
-  // disambiguation label once showIdentifier is set.
-  const disambiguationLabel = item.showIdentifier
-    ? `${providerName} · ${item.modelIdentifier}`
-    : item.groupKind === 'pinned'
-      ? providerName
-      : undefined
+  const hasDistinctIdentifier = item.modelIdentifier !== item.model.name
+  const disambiguationLabel =
+    item.groupKind === 'pinned'
+      ? item.showIdentifier && hasDistinctIdentifier
+        ? `${providerName} · ${item.modelIdentifier}`
+        : providerName
+      : item.showIdentifier && hasDistinctIdentifier
+        ? item.modelIdentifier
+        : undefined
   const hasDescription = description != null && description !== '' && typeof description !== 'boolean'
   const descriptionId = hasDescription ? `${optionId}-description` : undefined
 
@@ -455,6 +456,44 @@ export function ModelSelectorFilterTags({
   )
 }
 
+export function ModelSelectorFilterToggleButton({
+  expanded,
+  activeCount,
+  onToggle
+}: {
+  expanded: boolean
+  activeCount: number
+  onToggle: () => void
+}) {
+  const { t } = useTranslation()
+  const hasActiveFilters = activeCount > 0
+
+  return (
+    <Tooltip content={t('models.filter')} delay={600}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label={t('models.filter')}
+        aria-expanded={expanded}
+        aria-pressed={expanded || hasActiveFilters}
+        data-testid="model-selector-filter-toggle"
+        className={cn(
+          'h-6 min-h-6 shrink-0 rounded-md text-xs',
+          hasActiveFilters
+            ? 'gap-1 bg-primary/12 px-1.5 font-medium text-primary hover:bg-primary/16 hover:text-primary'
+            : expanded
+              ? 'w-6 justify-center bg-accent px-0 text-accent-foreground hover:bg-accent'
+              : 'w-6 justify-center px-0 text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+        )}
+        onClick={onToggle}>
+        <ListFilter className="size-3.5 shrink-0" aria-hidden="true" />
+        {hasActiveFilters ? <span className="tabular-nums">{activeCount}</span> : null}
+      </Button>
+    </Tooltip>
+  )
+}
+
 export function ModelSelector(props: ModelSelectorProps) {
   const {
     trigger,
@@ -500,7 +539,9 @@ export function ModelSelector(props: ModelSelectorProps) {
   const [internalMultiSelectMode, setInternalMultiSelectMode] = useState(defaultMultiSelectMode)
   const [shellKey, setShellKey] = useState(0)
   const [searchText, setSearchText] = useState('')
-  const [selectedGroupKey, setSelectedGroupKey] = useState('all')
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null)
+  const [filterExpandedOverride, setFilterExpandedOverride] = useState<boolean | null>(null)
+  const isFilterExpanded = filterExpandedOverride ?? isDialog
   const [hoveredDetail, setHoveredDetail] = useState<{ key: string; rowElement: HTMLElement } | null>(null)
   const deferredSearchText = useDeferredValue(searchText)
   const [focusedItemKey, _setFocusedItemKey] = useState('')
@@ -741,7 +782,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       Boolean(isModelDisabled?.(model, provider)),
     [getModelPresentation, isModelDisabled]
   )
-  const { groupSections, totalGroupNavigableCount } = useMemo(() => {
+  const groupSections = useMemo(() => {
     const sections: Array<{
       key: string
       header: ModelSelectorGroupItem
@@ -749,7 +790,6 @@ export function ModelSelector(props: ModelSelectorProps) {
       navigableCount: number
     }> = []
     let current: (typeof sections)[number] | null = null
-    let totalCount = 0
 
     for (const item of listItems) {
       if (item.type === 'group') {
@@ -758,31 +798,39 @@ export function ModelSelector(props: ModelSelectorProps) {
         continue
       }
 
-      totalCount += 1
       if (current) {
         current.items.push(item)
         current.navigableCount += 1
       }
     }
 
-    return { groupSections: sections, totalGroupNavigableCount: totalCount }
+    return sections
   }, [listItems])
 
   const showGroupSidebar = groupSections.length >= 1
+  const isGlobalFilterMode = deferredSearchText.trim().length > 0 || selectedTags.length > 0
+  const defaultGroupKey = useMemo(() => {
+    const selectedSection = groupSections.find((section) =>
+      section.items.some((item) => item.type === 'model' && visibleSelectedModelIdSet.has(item.modelId))
+    )
+    return selectedSection?.key ?? groupSections[0]?.key ?? ''
+  }, [groupSections, visibleSelectedModelIdSet])
   const effectiveGroupKey =
-    selectedGroupKey === 'all' || groupSections.some((section) => section.key === selectedGroupKey)
+    selectedGroupKey && groupSections.some((section) => section.key === selectedGroupKey)
       ? selectedGroupKey
-      : 'all'
+      : isGlobalFilterMode
+        ? ''
+        : defaultGroupKey
   const displayedListItems = useMemo(
     () =>
-      effectiveGroupKey === 'all'
+      !effectiveGroupKey
         ? listItems
         : (groupSections.find((section) => section.key === effectiveGroupKey)?.items ?? listItems),
     [effectiveGroupKey, groupSections, listItems]
   )
   const displayedNavigableItems = useMemo(
     () =>
-      effectiveGroupKey === 'all'
+      !effectiveGroupKey
         ? navigableItems
         : displayedListItems.filter((item): item is ModelSelectorNavigableItem => item.type !== 'group'),
     [displayedListItems, effectiveGroupKey, navigableItems]
@@ -1024,8 +1072,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     (groupKey: string) => {
       setSelectedGroupKey(groupKey)
       closeDetailHoverNow()
-      const targetItems =
-        groupKey === 'all' ? listItems : (groupSections.find((section) => section.key === groupKey)?.items ?? listItems)
+      const targetItems = groupSections.find((section) => section.key === groupKey)?.items ?? listItems
       const firstNavigable = targetItems.find((item): item is ModelSelectorNavigableItem => item.type !== 'group')
       setFocusedItemKey(firstNavigable?.key ?? '')
       skipNextFocusScroll.current = true
@@ -1200,7 +1247,8 @@ export function ModelSelector(props: ModelSelectorProps) {
     if (!open) {
       skipNextFocusScroll.current = false
       setSearchText('')
-      setSelectedGroupKey('all')
+      setSelectedGroupKey(null)
+      setFilterExpandedOverride(null)
       hoveredRowCandidateRef.current = null
       lastPointerRef.current = null
       closeDetailHoverNow()
@@ -1350,7 +1398,7 @@ export function ModelSelector(props: ModelSelectorProps) {
   const handleSearchChange = useCallback(
     (value: string) => {
       setSearchText(value)
-      setSelectedGroupKey('all')
+      setSelectedGroupKey(null)
       closeDetailHoverNow()
     },
     [closeDetailHoverNow]
@@ -1382,18 +1430,38 @@ export function ModelSelector(props: ModelSelectorProps) {
   const handleToggleTag = useCallback(
     (tag: ModelSelectorTag) => {
       closeDetailHoverNow()
+      setSelectedGroupKey(null)
       toggleTag(tag)
     },
     [closeDetailHoverNow, toggleTag]
   )
 
-  const filterContent = useMemo(() => {
+  const handleToggleFilterExpanded = useCallback(() => {
+    closeDetailHoverNow()
+    setFilterExpandedOverride(!isFilterExpanded)
+  }, [closeDetailHoverNow, isFilterExpanded])
+
+  const searchEnd = useMemo(() => {
     if (!showTagFilter || availableTags.length === 0) {
       return undefined
     }
 
+    return (
+      <ModelSelectorFilterToggleButton
+        expanded={isFilterExpanded}
+        activeCount={selectedTags.length}
+        onToggle={handleToggleFilterExpanded}
+      />
+    )
+  }, [availableTags.length, handleToggleFilterExpanded, isFilterExpanded, selectedTags.length, showTagFilter])
+
+  const filterContent = useMemo(() => {
+    if (!showTagFilter || availableTags.length === 0 || !isFilterExpanded) {
+      return undefined
+    }
+
     return <ModelSelectorFilterTags tags={availableTags} tagSelection={tagSelection} onToggleTag={handleToggleTag} />
-  }, [availableTags, handleToggleTag, showTagFilter, tagSelection])
+  }, [availableTags, handleToggleTag, isFilterExpanded, showTagFilter, tagSelection])
 
   const multiSelectConfig = useMemo(
     () =>
@@ -1413,13 +1481,15 @@ export function ModelSelector(props: ModelSelectorProps) {
   )
 
   const bottomActions = useMemo<SelectorShellBottomAction[]>(() => {
-    const actions: SelectorShellBottomAction[] = [
-      {
+    const actions: SelectorShellBottomAction[] = []
+
+    if (!showGroupSidebar) {
+      actions.push({
         icon: <Settings2 className="size-3.5" />,
         label: t('models.action.configure_custom'),
         onClick: handleNavigateToCustomModelSettings
-      }
-    ]
+      })
+    }
 
     if (noneOptionLabel) {
       actions.push({
@@ -1432,7 +1502,14 @@ export function ModelSelector(props: ModelSelectorProps) {
     }
 
     return actions
-  }, [handleNavigateToCustomModelSettings, handleSelectNone, noneOptionLabel, rawSelectedModelIds.length, t])
+  }, [
+    handleNavigateToCustomModelSettings,
+    handleSelectNone,
+    noneOptionLabel,
+    rawSelectedModelIds.length,
+    showGroupSidebar,
+    t
+  ])
 
   const activeDetailItem = useMemo(
     () => (hoveredDetailKey ? displayedNavigableItems.find((item) => item.key === hoveredDetailKey) : undefined),
@@ -1534,6 +1611,27 @@ export function ModelSelector(props: ModelSelectorProps) {
         open={open}
         onOpenChange={setOpen}
         search={searchConfig}
+        searchEnd={searchEnd}
+        headerEnd={
+          allowPresentationSwitch ? (
+            <Tooltip
+              content={t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}
+              delay={600}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 min-h-6 w-6 shrink-0 justify-center rounded-md px-0 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                aria-label={t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}
+                onClick={() => {
+                  setFilterExpandedOverride(null)
+                  setPresentation(isDialog ? 'popover' : 'dialog')
+                }}>
+                {isDialog ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+              </Button>
+            </Tooltip>
+          ) : undefined
+        }
         filterContent={filterContent}
         multiSelect={multiSelectConfig}
         presentation={presentation}
@@ -1546,21 +1644,6 @@ export function ModelSelector(props: ModelSelectorProps) {
             : showGroupSidebar
               ? MODEL_SELECTOR_GROUPED_WIDTH
               : MODEL_SELECTOR_WIDTH
-        }
-        footerEnd={
-          allowPresentationSwitch ? (
-            <Tooltip content={t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground"
-                aria-label={t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}
-                onClick={() => setPresentation(isDialog ? 'popover' : 'dialog')}>
-                {isDialog ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-              </Button>
-            </Tooltip>
-          ) : undefined
         }
         side={side}
         align={align}
@@ -1577,7 +1660,7 @@ export function ModelSelector(props: ModelSelectorProps) {
         }
         footerContent={footerContent}
         sideContent={renderSideContent}
-        bottomAction={bottomActions}
+        bottomAction={bottomActions.length > 0 ? bottomActions : undefined}
         data-testid="model-selector-content">
         {({ availableListHeight, portalContainer: detailPortalContainer }) => {
           const visibleListHeight = availableListHeight === undefined ? initialListHeight : availableListHeight
@@ -1633,36 +1716,27 @@ export function ModelSelector(props: ModelSelectorProps) {
             return listElement
           }
 
-          const railItems: ModelSelectorGroupRailItem[] = [
-            {
-              key: 'all',
-              label: t('models.all'),
-              count: totalGroupNavigableCount,
-              testId: 'model-selector-group-all',
-              icon: <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
-            },
-            ...groupSections.map((section) => {
-              const isPinnedGroup = section.header.groupKind === 'pinned'
-              const label = isPinnedGroup
-                ? t('models.pinned')
-                : section.header.provider
-                  ? getProviderDisplayName(section.header.provider)
-                  : ''
-              const isActive = effectiveGroupKey === section.key
+          const railItems: ModelSelectorGroupRailItem[] = groupSections.map((section) => {
+            const isPinnedGroup = section.header.groupKind === 'pinned'
+            const label = isPinnedGroup
+              ? t('models.pinned')
+              : section.header.provider
+                ? getProviderDisplayName(section.header.provider)
+                : ''
+            const isActive = effectiveGroupKey === section.key
 
-              return {
-                key: section.key,
-                label,
-                count: section.navigableCount,
-                testId: `model-selector-group-${section.key}`,
-                icon: isPinnedGroup ? (
-                  <Star className={cn('size-4 shrink-0', isActive && 'fill-warning text-warning')} aria-hidden="true" />
-                ) : section.header.provider ? (
-                  <ModelSelectorProviderAvatar provider={section.header.provider} size={20} />
-                ) : null
-              }
-            })
-          ]
+            return {
+              key: section.key,
+              label,
+              count: section.navigableCount,
+              testId: `model-selector-group-${section.key}`,
+              icon: isPinnedGroup ? (
+                <Star className={cn('size-4 shrink-0', isActive && 'fill-warning text-warning')} aria-hidden="true" />
+              ) : section.header.provider ? (
+                <ModelSelectorProviderAvatar provider={section.header.provider} size={20} />
+              ) : null
+            }
+          })
 
           return (
             <div className="flex min-h-0" style={{ height: visibleListHeight }}>
@@ -1674,6 +1748,23 @@ export function ModelSelector(props: ModelSelectorProps) {
                 testId="model-selector-group-sidebar"
                 className={isDialog ? 'w-12' : 'w-11'}
                 portalContainer={detailPortalContainer ?? undefined}
+                footer={
+                  <Tooltip
+                    placement="left"
+                    sideOffset={8}
+                    delay={150}
+                    portalContainer={detailPortalContainer ?? undefined}
+                    content={t('models.action.configure_custom')}>
+                    <button
+                      type="button"
+                      aria-label={t('models.action.configure_custom')}
+                      data-testid="model-selector-configure-custom"
+                      onClick={handleNavigateToCustomModelSettings}
+                      className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-accent/60 hover:text-foreground">
+                      <Plus className="size-4 shrink-0" aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                }
               />
               {listElement}
             </div>

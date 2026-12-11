@@ -3536,6 +3536,7 @@
   "models.detail.quota_exhausted": "Plan quota exhausted; waiting for reset",
   "models.detail.quota_insufficient_for_request": "Not enough plan quota for this request",
   "models.edit": "Edit Model",
+  "models.filter": "Filter",
   "models.group.ungrouped": "Ungrouped",
   "models.multi_select.label": "Multi-select",
   "models.multi_select.tooltip": "Multi-model simultaneous responses",

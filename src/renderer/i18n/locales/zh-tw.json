@@ -3536,6 +3536,7 @@
   "models.detail.quota_exhausted": "方案額度已用完，待重設",
   "models.detail.quota_insufficient_for_request": "方案額度不足以完成本次請求",
   "models.edit": "編輯模型",
+  "models.filter": "篩選",
   "models.group.ungrouped": "未群組",
   "models.multi_select.label": "多重選擇",
   "models.multi_select.tooltip": "多模型同時回答",

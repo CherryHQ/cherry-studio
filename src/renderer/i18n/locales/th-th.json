@@ -3536,6 +3536,7 @@
   "models.detail.quota_exhausted": "โควตาแพ็กเกจหมดแล้ว รอการรีเซ็ต",
   "models.detail.quota_insufficient_for_request": "โควตาแพ็กเกจไม่พอสำหรับคำขอนี้",
   "models.edit": "แก้ไขโมเดล",
+  "models.filter": "กรอง",
   "models.group.ungrouped": "ไม่ได้จัดกลุ่ม",
   "models.multi_select.label": "เลือกหลายรายการ",
   "models.multi_select.tooltip": "ตอบสนองพร้อมกันหลายโมเดล",

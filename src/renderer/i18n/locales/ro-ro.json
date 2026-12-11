@@ -3540,6 +3540,7 @@
   "models.detail.quota_exhausted": "Cota planului a fost epuizată; se așteaptă resetarea",
   "models.detail.quota_insufficient_for_request": "Cota planului nu este suficientă pentru această solicitare",
   "models.edit": "Editează modelul",
+  "models.filter": "Filtrare",
   "models.group.ungrouped": "Neagrupat",
   "models.multi_select.label": "Selecție multiplă",
   "models.multi_select.tooltip": "Răspunsuri simultane de la mai multe modele",

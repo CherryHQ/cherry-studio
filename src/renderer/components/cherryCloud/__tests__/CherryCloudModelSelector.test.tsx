@@ -186,6 +186,7 @@ describe('AMD free models', () => {
       expect(screen.getByText('Free Model').compareDocumentPosition(amdRow)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
       expect(text.slice(text.indexOf('CherryAI'), text.indexOf('AMD Qwen'))).not.toContain('gpt-4')
       // The Free filter keeps both locked rows: each is free once unlocked.
+      await userEvent.click(screen.getByTestId('model-selector-filter-toggle'))
       await userEvent.click(within(screen.getByTestId('model-selector-filter-tags')).getByText('models.type.free'))
       expect(await screen.findByText('AMD Qwen')).toBeInTheDocument()
       expect(screen.getByText('Free Model')).toBeInTheDocument()

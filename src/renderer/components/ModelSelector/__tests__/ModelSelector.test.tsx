@@ -13,6 +13,7 @@ import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import type { SelectorShellBottomAction, SelectorShellProps } from '../../SelectorShell'
+import { MODEL_SELECTOR_TAGS } from '../filters'
 import { ModelSelector } from '../ModelSelector'
 import type { FlatListItem, ModelSelectorModelItem, UseModelSelectorDataResult } from '../types'
 import type * as ModelSelectorData from '../useModelSelectorData'
@@ -116,6 +117,8 @@ vi.mock('@renderer/components/SelectorShell', () => ({
     open,
     onOpenChange,
     search,
+    searchEnd,
+    headerEnd,
     filterContent,
     multiSelect,
     footerContent,
@@ -142,14 +145,18 @@ vi.mock('@renderer/components/SelectorShell', () => ({
         {open ? (
           <div data-testid={dataTestId}>
             {search ? (
-              <input
-                aria-label={search.placeholder}
-                aria-activedescendant={search.activeDescendant}
-                aria-controls={search.ariaControls}
-                value={search.value}
-                onChange={(event) => search.onChange(event.target.value)}
-                onKeyDown={search.onKeyDown}
-              />
+              <div>
+                <input
+                  aria-label={search.placeholder}
+                  aria-activedescendant={search.activeDescendant}
+                  aria-controls={search.ariaControls}
+                  value={search.value}
+                  onChange={(event) => search.onChange(event.target.value)}
+                  onKeyDown={search.onKeyDown}
+                />
+                {searchEnd}
+                {headerEnd}
+              </div>
             ) : null}
             {filterContent}
             {multiSelect ? (
@@ -654,14 +661,24 @@ describe('ModelSelector', () => {
       return makeData({
         listItems: filteredItems,
         modelItems: filteredItems.filter((item): item is ModelSelectorModelItem => item.type === 'model'),
-        sortedProviders: [provider, anthropicProvider]
+        sortedProviders: [provider, anthropicProvider],
+        visibleSelectedModelIdSet: new Set(['anthropic::claude-4'])
       })
     })
 
-    render(<ModelSelector open multiple={false} trigger={<button type="button">open</button>} onSelect={vi.fn()} />)
+    render(
+      <ModelSelector
+        open
+        multiple={false}
+        value={claudeModel}
+        trigger={<button type="button">open</button>}
+        onSelect={vi.fn()}
+      />
+    )
 
     const sidebar = screen.getByTestId('model-selector-group-sidebar')
-    expect(sidebar).toHaveAttribute('data-slot', 'scroll-area')
+    expect(sidebar.querySelector('[data-slot="scroll-area"]')).toBeInTheDocument()
+    expect(within(sidebar).queryByTestId('model-selector-group-all')).not.toBeInTheDocument()
     const indicator = within(sidebar).getByTestId('model-selector-group-indicator')
     const backdrop = within(sidebar).getByTestId('model-selector-group-active-backdrop')
     const initialIndicatorTransform = indicator.style.transform
@@ -669,12 +686,10 @@ describe('ModelSelector', () => {
     expect(initialIndicatorTransform).toMatch(/^translateY\(/)
     expect(initialBackdropTransform).toMatch(/^translateY\(/)
 
-    const allButton = within(sidebar).getByTestId('model-selector-group-all')
     const pinnedButton = within(sidebar).getByTestId('model-selector-group-pinned-group')
     const openAiButton = within(sidebar).getByTestId('model-selector-group-provider-openai')
     const anthropicButton = within(sidebar).getByTestId('model-selector-group-provider-anthropic')
-    expect(allButton).toHaveAttribute('aria-pressed', 'true')
-    expect(allButton).toHaveAttribute('aria-label', 'models.all')
+    expect(anthropicButton).toHaveAttribute('aria-pressed', 'true')
     expect(pinnedButton).toHaveAttribute('aria-label', 'models.pinned')
     expect(openAiButton).toHaveAttribute('aria-label', 'OpenAI')
     expect(anthropicButton).toHaveAttribute('aria-label', 'Anthropic')
@@ -682,29 +697,22 @@ describe('ModelSelector', () => {
       within(sidebar)
         .getAllByTestId('tooltip-content')
         .map((el) => el.textContent)
-    ).toEqual(['models.all3', 'models.pinned1', 'OpenAI1', 'Anthropic1'])
+    ).toEqual(['models.pinned1', 'OpenAI1', 'Anthropic1', 'models.action.configure_custom'])
+    expect(screen.getByRole('option', { name: /claude-4$/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /gpt-3\.5$/ })).not.toBeInTheDocument()
 
-    await user.click(within(sidebar).getByTestId('model-selector-group-provider-anthropic'))
+    await user.click(openAiButton)
     expect(within(sidebar).getByTestId('model-selector-group-indicator')).toBe(indicator)
     expect(within(sidebar).getByTestId('model-selector-group-active-backdrop')).toBe(backdrop)
     expect(indicator).toHaveClass('transition-transform')
     expect(backdrop).toHaveClass('transition-transform')
     expect(indicator.style.transform).not.toBe(initialIndicatorTransform)
     expect(backdrop.style.transform).not.toBe(initialBackdropTransform)
-    expect(screen.getByRole('option', { name: /claude-4$/ })).toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: /gpt-3\.5$/ })).not.toBeInTheDocument()
-
-    await user.click(within(sidebar).getByTestId('model-selector-group-all'))
-    expect(indicator.style.transform).toBe(initialIndicatorTransform)
-    expect(backdrop.style.transform).toBe(initialBackdropTransform)
     expect(screen.getByRole('option', { name: /gpt-3\.5$/ })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: /claude-4$/ })).toBeInTheDocument()
-
-    await user.click(within(sidebar).getByTestId('model-selector-group-provider-openai'))
     expect(screen.queryByRole('option', { name: /claude-4$/ })).not.toBeInTheDocument()
 
     await user.type(screen.getByRole('textbox', { name: 'models.search.placeholder' }), 'claude')
-    expect(within(sidebar).getByTestId('model-selector-group-all')).toHaveAttribute('aria-pressed', 'true')
+    expect(within(sidebar).queryByTestId('model-selector-group-indicator')).not.toBeInTheDocument()
     expect(screen.getByRole('option', { name: /claude-4$/ })).toBeInTheDocument()
   })
 
@@ -867,5 +875,136 @@ describe('ModelSelector', () => {
 
     expect(onSliderKeyDown).toHaveBeenCalled()
     expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('collapses capability filter tags by default in popover mode and shows the active count badge', async () => {
+    const user = userEvent.setup()
+    const tagSelection = Object.fromEntries(
+      MODEL_SELECTOR_TAGS.map((tag) => [tag, tag === 'reasoning'])
+    ) as UseModelSelectorDataResult['tagSelection']
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        availableTags: ['reasoning', 'image-recognition'],
+        selectedTags: ['reasoning'],
+        tagSelection
+      })
+    )
+
+    render(
+      <ModelSelector
+        multiple={false}
+        open
+        onSelect={vi.fn()}
+        onOpenChange={vi.fn()}
+        trigger={<button type="button">open</button>}
+      />
+    )
+
+    const toggleButton = screen.getByTestId('model-selector-filter-toggle')
+    expect(screen.queryByTestId('model-selector-filter-tags')).not.toBeInTheDocument()
+    expect(toggleButton).toHaveAttribute('aria-expanded', 'false')
+    expect(toggleButton).toHaveAttribute('aria-pressed', 'true')
+    expect(within(toggleButton).getByText('1')).toBeInTheDocument()
+
+    await user.click(toggleButton)
+    expect(screen.getByTestId('model-selector-filter-tags')).toBeInTheDocument()
+    expect(toggleButton).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(toggleButton)
+    expect(screen.queryByTestId('model-selector-filter-tags')).not.toBeInTheDocument()
+    expect(toggleButton).toHaveAttribute('aria-expanded', 'false')
+    expect(within(toggleButton).getByText('1')).toBeInTheDocument()
+  })
+
+  it('pins custom model configuration in the group rail when groups exist and falls back to bottom action when empty', () => {
+    const groupedView = render(
+      <ModelSelector
+        multiple={false}
+        open
+        onSelect={vi.fn()}
+        onOpenChange={vi.fn()}
+        trigger={<button type="button">open</button>}
+      />
+    )
+
+    const sidebar = screen.getByTestId('model-selector-group-sidebar')
+    expect(within(sidebar).getByTestId('model-selector-configure-custom')).toHaveAttribute(
+      'aria-label',
+      'models.action.configure_custom'
+    )
+    expect(mocks.bottomActions).toEqual([])
+    groupedView.unmount()
+
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        listItems: [],
+        modelItems: [],
+        navigableItems: [],
+        selectableModelsById: new Map()
+      })
+    )
+
+    render(
+      <ModelSelector
+        multiple={false}
+        open
+        onSelect={vi.fn()}
+        onOpenChange={vi.fn()}
+        trigger={<button type="button">open</button>}
+      />
+    )
+
+    expect(screen.queryByTestId('model-selector-group-sidebar')).not.toBeInTheDocument()
+    expect(mocks.bottomActions.map((action) => action.label)).toEqual(['models.action.configure_custom'])
+  })
+
+  it('omits redundant provider or matching id suffixes inside provider groups while keeping provider labels in favorites', () => {
+    const identicalIdItem = makeModelItem('openai::gpt-4o', {
+      model: makeModel('openai::gpt-4o'),
+      modelIdentifier: 'gpt-4o',
+      showIdentifier: true
+    })
+    const distinctIdItem = makeModelItem('openai::gpt-4o-variant', {
+      model: { ...makeModel('openai::gpt-4o-variant'), name: 'gpt-4o', apiModelId: 'gpt-4o-2025' },
+      modelIdentifier: 'gpt-4o-2025',
+      showIdentifier: true
+    })
+    const pinnedItem = makeModelItem('openai::pinned-model', {
+      groupKind: 'pinned',
+      isPinned: true,
+      modelIdentifier: 'pinned-model',
+      showIdentifier: false
+    })
+
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        listItems: [
+          { key: 'provider-openai', type: 'group', groupKind: 'provider', provider },
+          identicalIdItem,
+          distinctIdItem,
+          pinnedItem
+        ],
+        modelItems: [identicalIdItem, distinctIdItem, pinnedItem]
+      })
+    )
+
+    render(
+      <ModelSelector
+        multiple={false}
+        open
+        onSelect={vi.fn()}
+        onOpenChange={vi.fn()}
+        trigger={<button type="button">open</button>}
+      />
+    )
+
+    expect(within(screen.getByTestId('model-selector-item-openai::gpt-4o')).queryByText(/\|/)).not.toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('model-selector-item-openai::gpt-4o-variant')).getByText('| gpt-4o-2025')
+    ).toBeInTheDocument()
+    expect(within(screen.getByTestId('model-selector-item-openai::gpt-4o-variant')).queryByText(/OpenAI/)).toBeNull()
+    expect(
+      within(screen.getByTestId('model-selector-item-openai::pinned-model')).getByText('| OpenAI')
+    ).toBeInTheDocument()
   })
 })

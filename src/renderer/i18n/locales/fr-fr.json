@@ -3536,6 +3536,7 @@
   "models.detail.quota_exhausted": "Quota du forfait épuisé, en attente de réinitialisation",
   "models.detail.quota_insufficient_for_request": "Quota du forfait insuffisant pour cette requête",
   "models.edit": "Éditer le modèle",
+  "models.filter": "Filtrer",
   "models.group.ungrouped": "Non groupé",
   "models.multi_select.label": "Sélection multiple",
   "models.multi_select.tooltip": "Parallélisme multi-modèle",

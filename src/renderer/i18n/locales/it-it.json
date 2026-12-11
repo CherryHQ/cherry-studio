@@ -3536,6 +3536,7 @@
   "models.detail.quota_exhausted": "Quota del piano esaurita; in attesa del ripristino",
   "models.detail.quota_insufficient_for_request": "Quota del piano insufficiente per questa richiesta",
   "models.edit": "Modifica modello",
+  "models.filter": "Filtra",
   "models.group.ungrouped": "Senza gruppo",
   "models.multi_select.label": "Selezione multipla",
   "models.multi_select.tooltip": "Risposte simultanee di più modelli",

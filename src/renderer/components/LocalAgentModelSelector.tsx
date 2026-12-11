@@ -1,4 +1,4 @@
-import { LayoutGrid, LockKeyhole, Settings2 } from 'lucide-react'
+import { LockKeyhole, Settings2 } from 'lucide-react'
 import {
   type ReactElement,
   type ReactNode,
@@ -12,7 +12,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PortalContainerProvider } from '@cherrystudio/ui'
+import { PortalContainerProvider, Tooltip } from '@cherrystudio/ui'
 import { resolveProviderIconRef, useIcon } from '@cherrystudio/ui/icons'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { groupLocalAgentModels } from '@renderer/components/localAgent/groupLocalAgentModels'
@@ -24,6 +24,7 @@ import {
   MODEL_SELECTOR_TAGS,
   MODEL_SELECTOR_WIDTH,
   ModelSelectorFilterTags,
+  ModelSelectorFilterToggleButton,
   ModelSelectorGroupRail,
   type ModelSelectorGroupRailItem,
   ModelSelectorRow,
@@ -122,7 +123,8 @@ export function LocalAgentModelSelector({
   const authenticationRequired = regionRestricted || classifiedError?.kind === 'authentication'
   const [open, setOpen] = useState(false)
   const [searchText, setSearchText] = useState('')
-  const [selectedGroupKey, setSelectedGroupKey] = useState('all')
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null)
+  const [isFilterExpanded, setIsFilterExpanded] = useState(false)
   const [focusedKey, setFocusedKey] = useState('')
   const [virtualList, setVirtualList] = useState<DynamicVirtualListRef | null>(null)
   const pointerFocusKey = useRef('')
@@ -134,22 +136,23 @@ export function LocalAgentModelSelector({
     () => MODEL_SELECTOR_TAGS.filter((tag) => models.some((model) => model.tags?.includes(tag))),
     [models]
   )
+  const selectedTags = useMemo(() => availableTags.filter((tag) => tagSelection[tag]), [availableTags, tagSelection])
   const resetFocus = () => {
     pointerFocusKey.current = ''
     setFocusedKey('')
   }
   const toggleTag = (tag: ModelSelectorTag) => {
     setTagSelection((prev) => ({ ...prev, [tag]: !prev[tag] }))
+    setSelectedGroupKey(null)
     resetFocus()
   }
   const resetTags = () =>
     setTagSelection(
       Object.fromEntries(MODEL_SELECTOR_TAGS.map((tag) => [tag, false])) as Record<ModelSelectorTag, boolean>
     )
-  const { groupSections, totalNavigableCount } = useMemo(() => {
-    if (!open) return { groupSections: [], totalNavigableCount: 0 }
+  const groupSections = useMemo(() => {
+    if (!open) return []
 
-    const selectedTags = availableTags.filter((tag) => tagSelection[tag])
     const groups = groupLocalAgentModels(models, {
       officialLabel: t('local_agents.model_sources.native'),
       ungroupedLabel: t('models.group.ungrouped'),
@@ -158,7 +161,6 @@ export function LocalAgentModelSelector({
       value
     })
     const sections: Array<{ key: string; label: string; options: ModelOption[] }> = []
-    let totalCount = 0
 
     for (const { key, label, entries } of groups) {
       const visible = selectedTags.length
@@ -172,17 +174,25 @@ export function LocalAgentModelSelector({
         restriction: model?.restriction ?? sourceRestrictions?.[model?.source ?? 'native']
       }))
       sections.push({ key, label, options })
-      totalCount += options.length
     }
 
-    return { groupSections: sections, totalNavigableCount: totalCount }
-  }, [availableTags, followCliLabel, models, open, searchText, sourceRestrictions, t, tagSelection, value])
+    return sections
+  }, [followCliLabel, models, open, searchText, selectedTags, sourceRestrictions, t, value])
 
+  const selectedKey = value ? `model:${value}` : 'follow-cli'
   const showGroupSidebar = groupSections.length >= 2
-  const effectiveGroupKey =
-    selectedGroupKey === 'all' || groupSections.some((section) => section.key === selectedGroupKey)
+  const isGlobalFilterMode = searchText.trim().length > 0 || selectedTags.length > 0
+  const defaultGroupKey = useMemo(() => {
+    const selectedSection = groupSections.find((section) => section.options.some((opt) => opt.key === selectedKey))
+    return selectedSection?.key ?? groupSections[0]?.key ?? ''
+  }, [groupSections, selectedKey])
+  const effectiveGroupKey = !showGroupSidebar
+    ? ''
+    : selectedGroupKey && groupSections.some((section) => section.key === selectedGroupKey)
       ? selectedGroupKey
-      : 'all'
+      : isGlobalFilterMode
+        ? ''
+        : defaultGroupKey
 
   const { rows, items, optionIndexes } = useMemo(() => {
     const rows: ModelSelectorListRow[] = []
@@ -190,8 +200,9 @@ export function LocalAgentModelSelector({
     const optionIndexes = new Map<string, number>()
     if (!open) return { rows, items, optionIndexes }
 
-    const visibleSections =
-      effectiveGroupKey === 'all' ? groupSections : groupSections.filter((section) => section.key === effectiveGroupKey)
+    const visibleSections = !effectiveGroupKey
+      ? groupSections
+      : groupSections.filter((section) => section.key === effectiveGroupKey)
 
     for (const { key, label, options } of visibleSections) {
       rows.push({ type: 'group', key, label })
@@ -203,7 +214,6 @@ export function LocalAgentModelSelector({
     }
     return { rows, items, optionIndexes }
   }, [disabled, effectiveGroupKey, groupSections, open])
-  const selectedKey = value ? `model:${value}` : 'follow-cli'
   const activeKey = items.some(({ key }) => key === focusedKey)
     ? focusedKey
     : optionIndexes.has(selectedKey)
@@ -244,7 +254,8 @@ export function LocalAgentModelSelector({
       open={open}
       onOpenChange={(next) => {
         setSearchText('')
-        setSelectedGroupKey('all')
+        setSelectedGroupKey(null)
+        setIsFilterExpanded(false)
         resetFocus()
         resetTags()
         setOpen(next)
@@ -259,7 +270,7 @@ export function LocalAgentModelSelector({
         value: searchText,
         onChange: (text) => {
           setSearchText(text)
-          setSelectedGroupKey('all')
+          setSelectedGroupKey(null)
           resetFocus()
         },
         placeholder: t('models.search.placeholder'),
@@ -269,13 +280,22 @@ export function LocalAgentModelSelector({
           if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Enter'].includes(event.key)) event.preventDefault()
         }
       }}
+      searchEnd={
+        availableTags.length > 0 ? (
+          <ModelSelectorFilterToggleButton
+            expanded={isFilterExpanded}
+            activeCount={selectedTags.length}
+            onToggle={() => setIsFilterExpanded((prev) => !prev)}
+          />
+        ) : undefined
+      }
       filterContent={
-        availableTags.length > 0 && (
+        availableTags.length > 0 && isFilterExpanded ? (
           <ModelSelectorFilterTags tags={availableTags} tagSelection={tagSelection} onToggleTag={toggleTag} />
-        )
+        ) : undefined
       }
       bottomAction={
-        onOpenSettings
+        onOpenSettings && !showGroupSidebar
           ? {
               icon: <Settings2 className="size-3.5" />,
               label: t('local_agents.title'),
@@ -314,29 +334,20 @@ export function LocalAgentModelSelector({
                 {showGroupSidebar ? (
                   <ModelSelectorGroupRail
                     items={
-                      [
-                        {
-                          key: 'all',
-                          label: t('models.all'),
-                          count: totalNavigableCount,
-                          testId: 'local-agent-model-selector-group-all',
-                          icon: <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
-                        },
-                        ...groupSections.map((section) => ({
-                          key: section.key,
-                          label: section.label,
-                          count: section.options.length,
-                          testId: `local-agent-model-selector-group-${section.key}`,
-                          icon: (
-                            <LocalAgentGroupAvatar
-                              groupKey={section.key}
-                              label={section.label}
-                              presetId={presetId}
-                              providerId={section.options[0]?.model?.providerId}
-                            />
-                          )
-                        }))
-                      ] satisfies ModelSelectorGroupRailItem[]
+                      groupSections.map((section) => ({
+                        key: section.key,
+                        label: section.label,
+                        count: section.options.length,
+                        testId: `local-agent-model-selector-group-${section.key}`,
+                        icon: (
+                          <LocalAgentGroupAvatar
+                            groupKey={section.key}
+                            label={section.label}
+                            presetId={presetId}
+                            providerId={section.options[0]?.model?.providerId}
+                          />
+                        )
+                      })) satisfies ModelSelectorGroupRailItem[]
                     }
                     activeKey={effectiveGroupKey}
                     onSelect={(key) => {
@@ -348,6 +359,28 @@ export function LocalAgentModelSelector({
                     testId="local-agent-model-selector-group-sidebar"
                     className="w-11"
                     portalContainer={contentElement ?? undefined}
+                    footer={
+                      onOpenSettings ? (
+                        <Tooltip
+                          placement="left"
+                          sideOffset={8}
+                          delay={150}
+                          portalContainer={contentElement ?? undefined}
+                          content={t('local_agents.title')}>
+                          <button
+                            type="button"
+                            aria-label={t('local_agents.title')}
+                            data-testid="local-agent-model-selector-open-settings"
+                            onClick={() => {
+                              setOpen(false)
+                              onOpenSettings()
+                            }}
+                            className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-accent/60 hover:text-foreground">
+                            <Settings2 className="size-4 shrink-0" aria-hidden="true" />
+                          </button>
+                        </Tooltip>
+                      ) : undefined
+                    }
                   />
                 ) : null}
                 <DynamicVirtualList

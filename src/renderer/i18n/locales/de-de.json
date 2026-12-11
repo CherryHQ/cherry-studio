@@ -3536,6 +3536,7 @@
   "models.detail.quota_exhausted": "Tarifkontingent aufgebraucht; Zurücksetzung steht aus",
   "models.detail.quota_insufficient_for_request": "Tarifkontingent reicht für diese Anfrage nicht aus",
   "models.edit": "Modell bearbeiten",
+  "models.filter": "Filtern",
   "models.group.ungrouped": "Nicht gruppiert",
   "models.multi_select.label": "Mehrfachauswahl",
   "models.multi_select.tooltip": "Gleichzeitige Antworten mehrerer Modelle",

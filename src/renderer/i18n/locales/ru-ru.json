@@ -3580,6 +3580,7 @@
   "models.detail.quota_exhausted": "Лимит тарифа исчерпан, ожидается сброс",
   "models.detail.quota_insufficient_for_request": "Лимита тарифа недостаточно для этого запроса",
   "models.edit": "Редактировать модель",
+  "models.filter": "Фильтр",
   "models.group.ungrouped": "Несгруппированные",
   "models.multi_select.label": "Множественный выбор",
   "models.multi_select.tooltip": "Одновременные ответы нескольких моделей",

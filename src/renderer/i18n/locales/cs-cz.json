@@ -3540,6 +3540,7 @@
   "models.detail.quota_exhausted": "Limit tarifu vyčerpán; čeká se na obnovení",
   "models.detail.quota_insufficient_for_request": "Limit tarifu na tento požadavek nestačí",
   "models.edit": "Upravit model",
+  "models.filter": "Filtr",
   "models.group.ungrouped": "Bez skupiny",
   "models.multi_select.label": "Vícenásobný výběr",
   "models.multi_select.tooltip": "Současné odpovědi více modelů",
