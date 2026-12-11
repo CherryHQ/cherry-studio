@@ -1159,7 +1159,13 @@ export class CherryCloudService extends BaseService {
     const lockedAmdModels = catalog.data.filter((model) => isAmdModel(model) && model.activation_required === true)
     const signInRequiredModels = catalog.data.filter((model) => model.standalone === true && !usable(model))
     const models = catalog.data.filter(usable)
-    const defaultModel = models.find((model) => model.is_default === true)
+    // Activation writes it to the chat and translate defaults, so it must be offered there.
+    const defaultModel = models.find(
+      (model) =>
+        model.is_default === true &&
+        model.available_features.includes('chat') &&
+        model.available_features.includes('translate')
+    )
     const quotaAvailableByModelId = new Map<string, boolean>()
     for (const pool of account.quota_pools) {
       // Settled usage only: remaining_units also subtracts in-flight reservations, which free up within seconds.

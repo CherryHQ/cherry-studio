@@ -10,7 +10,7 @@ A new subscriber keeps whatever default model they had before paying, usually th
 
 ## Decision
 
-The full Cloud catalog marks at most one model with `is_default`. Model sync reports it as `defaultModelId` when the account can use it, otherwise null. When the main window observes a paid plan become active for the signed-in account, it moves the chat, quick assistant and translate defaults that point at a Cherry-provided model (the built-in CherryAI model or a Cherry Cloud model) to that model, and fills an unset chat default. Unset quick assistant and translate models already follow the chat default, so they stay unset; a model from any other provider stays. When a default changes, a notice names the new model. The switch uses the receipt that announced the plan and runs only when that receipt's model facts are fresh.
+The full Cloud catalog marks at most one model with `is_default`. Model sync reports it as `defaultModelId` when the account can use it for chat and translation, otherwise null. When the main window observes a paid plan become active for the signed-in account, it moves the chat, quick assistant and translate defaults that point at a Cherry-provided model (the built-in CherryAI model or a Cherry Cloud model) to that model, and fills unset chat and translate defaults. An unset quick assistant model already follows the chat default, so it stays unset; Translate has no such fallback. A model from any other provider stays. When a default changes, a notice names the new model. The switch uses the receipt that announced the plan and runs only when that receipt's model facts are fresh.
 
 ## Alternatives considered
 
@@ -24,5 +24,5 @@ The server decides which model new subscribers start on by setting `is_default`.
 
 ## Verification
 
-- Regression — `src/main/services/cherryCloud/__tests__/CherryCloudService.test.ts`: `defaultModelId` follows `is_default` only for a model the account can use.
-- Regression — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`: activation moves Cherry-provided defaults and an unset chat default to the catalog default and shows the notice, keeps another provider's model and unset quick assistant and translate models, and leaves an already-paid sign-in unchanged.
+- Regression — `src/main/services/cherryCloud/__tests__/CherryCloudService.test.ts`: `defaultModelId` follows `is_default` only for a model the account can use for chat and translation.
+- Regression — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`: activation moves Cherry-provided defaults and unset chat and translate defaults to the catalog default and shows the notice, keeps another provider's model and an unset quick assistant model, and leaves an already-paid sign-in unchanged.

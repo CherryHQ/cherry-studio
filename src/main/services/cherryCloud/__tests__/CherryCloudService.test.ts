@@ -1636,6 +1636,10 @@ describe('CherryCloudService', () => {
 
     mockModelSync(accountSnapshot, markDefault('deepseek-inactive'))
     await expect(service['syncEntitledModels']()).resolves.toMatchObject({ defaultModelId: null })
+
+    // An agent-only model is usable but cannot back the chat and translate defaults.
+    mockModelSync(accountSnapshot, markDefault('deepseek-free'))
+    await expect(service['syncEntitledModels']()).resolves.toMatchObject({ defaultModelId: null })
   })
 
   it('serves authorized AMD models without a plan and offers unauthorized ones as locked previews', async () => {

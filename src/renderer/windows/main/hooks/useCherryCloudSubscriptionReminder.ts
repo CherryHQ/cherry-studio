@@ -69,9 +69,9 @@ export function useCherryCloudSubscriptionReminder(): void {
 }
 
 /**
- * Moves defaults still on a Cherry-provided model to the catalog default a new plan unlocks, and fills an unset
- * chat default. Unset quick assistant and translate models already follow the chat default, so they stay unset.
- * Resolves whether any default changed.
+ * Moves defaults still on a Cherry-provided model to the catalog default a new plan unlocks, and fills unset chat
+ * and translate defaults. An unset quick assistant model already follows the chat default, so it stays unset;
+ * Translate has no such fallback. Resolves whether any default changed.
  */
 async function adoptCloudDefaultModel(defaultModelId: UniqueModelId): Promise<boolean> {
   const current = await preferenceService.getMultiple(DEFAULT_MODEL_KEYS)
@@ -79,7 +79,7 @@ async function adoptCloudDefaultModel(defaultModelId: UniqueModelId): Promise<bo
     Object.entries(DEFAULT_MODEL_KEYS)
       .filter(([alias]) => {
         const value = current[alias as keyof typeof DEFAULT_MODEL_KEYS]
-        if (value === null) return alias === 'chat'
+        if (value === null) return alias !== 'quickAssistant'
         return (
           value !== defaultModelId &&
           isUniqueModelId(value) &&
