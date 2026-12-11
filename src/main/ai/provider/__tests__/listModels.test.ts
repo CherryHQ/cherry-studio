@@ -2122,6 +2122,33 @@ describe('listModels — openAICompatibleFetcher display names', () => {
   })
 })
 
+describe('listModels — Architect Inference', () => {
+  it('requests only chat models and keeps architect.auto', async () => {
+    aiSdkGetFromApiMock.mockImplementation(async ({ url }: { url: string }) => ({
+      value: {
+        data: [
+          { id: 'architect.auto' },
+          ...(new URL(url).searchParams.get('kind') === 'text' ? [] : [{ id: 'parakeet-tdt-0.6b-v3' }])
+        ]
+      }
+    }))
+
+    const { models } = await listModels(
+      makeProvider({
+        id: 'architect-inference',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://router.inference.ai.exchange/v1' }
+        }
+      })
+    )
+
+    const request = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string }
+    expect(request.url).toBe('https://router.inference.ai.exchange/v1/models?kind=text')
+    expect(models.map((model) => model.apiModelId)).toEqual(['architect.auto'])
+  })
+})
+
 describe('listModels — Rapid-MLX', () => {
   it.each(['http://localhost:8000', 'http://localhost:8009'])(
     'discovers local models without credentials at %s/v1/models',

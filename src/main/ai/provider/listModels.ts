@@ -1085,10 +1085,11 @@ function partitionOpenAIModels(provider: Provider, entries: OpenAIModelResponseI
 async function listOpenAICompatibleModels(
   provider: Provider,
   baseUrl: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  query = ''
 ): Promise<ProviderModelListing> {
   const response = await getFromApi({
-    url: `${baseUrl}/models`,
+    url: `${baseUrl}/models${query}`,
     headers: defaultHeaders(provider),
     responseSchema: OpenAIModelsResponseSchema,
     abortSignal: signal
@@ -1223,6 +1224,14 @@ const poeFetcher: ModelFetcher = {
       })
     )
   }
+}
+
+// The exchange also lists audio, image, video and embedding models, and this preset serves only chat.
+// Rows declare their type in a field the generic parser ignores, so the server has to filter them.
+const architectInferenceFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds['architect-inference']),
+  fetch: (provider, signal) =>
+    listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal, '?kind=text')
 }
 
 const openAICompatibleFetcher: ModelFetcher = {
@@ -1417,6 +1426,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  architectInferenceFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 
