@@ -579,6 +579,8 @@ export type RendererPersistCacheSchema = {
   // Paid plan models last seen while signed in; the plans API needs a session, and the model picker
   // keeps offering them as locked rows after sign-out.
   'ui.cherry_cloud.plan_models': CherryCloudPlanModel[]
+  // Disposable plugin UI persist cache partitioned by pluginId -> key.
+  'plugin.ui_persist_cache': Record<string, Record<string, unknown>>
 }
 
 export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
@@ -644,7 +646,8 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.screenshot.annotation_stroke_width': 4,
   'ui.screenshot.annotation_font_size': 20,
   'ui.cherry_cloud.subscribe_prompt_seen': false,
-  'ui.cherry_cloud.plan_models': []
+  'ui.cherry_cloud.plan_models': [],
+  'plugin.ui_persist_cache': {}
 }
 
 /**
@@ -676,6 +679,8 @@ export type MainPersistCacheSchema = {
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
   // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
   'local_agent.subscription_usage.prewarm_agents': Record<string, number>
+  // Disposable main-process plugin persist cache partitioned by pluginId.
+  'plugin.persist_cache': Record<string, Record<string, { value: unknown; expiresAt?: number }>>
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
@@ -688,7 +693,8 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'internal.persist_probe': 0,
   'window.bounds': {},
   'local_agent.session_overrides': {},
-  'local_agent.subscription_usage.prewarm_agents': {}
+  'local_agent.subscription_usage.prewarm_agents': {},
+  'plugin.persist_cache': {}
 }
 
 // ============================================================================
