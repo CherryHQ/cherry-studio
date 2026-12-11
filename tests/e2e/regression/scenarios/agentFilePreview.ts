@@ -131,27 +131,44 @@ export async function agentFilePreview(app: RegressionApp, page: Page, testInfo:
     expect(await readFile(path, 'utf8'), path).toBe(path === target ? expected : contents)
   }
   const mac = app.record.platform === 'macos'
-  await page.evaluate(() => navigator.clipboard.writeText('MP52_COPY_PENDING'))
-  try {
-    openExternalText(app.record.platform, { ...app.paths, fixtures: app.paths.workspace }, target)
-    sendSystemHotkey(app.record.platform, [mac ? 'Meta' : 'Control', 'c'])
-    await expect
-      .poll(() => {
-        const text = mac
-          ? execFileSync('pbpaste', { encoding: 'utf8', timeout: 10_000 })
-          : execFileSync(
-              'powershell.exe',
-              ['-NoProfile', '-NonInteractive', '-Command', '[Console]::Write((Get-Clipboard -Raw))'],
-              { encoding: 'utf8', timeout: 10_000 }
-            )
-        return text.replace(/\r\n/g, '\n')
-      })
-      .toBe(expected)
-    await testInfo.attach(`MP-52 external ${mac ? 'TextEdit' : 'Notepad'} contents`, {
-      body: expected,
-      contentType: 'text/plain'
-    })
-  } finally {
-    closeExternalText(app.record.platform)
+  let observed = ''
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await page.evaluate(() => navigator.clipboard.writeText('MP52_COPY_PENDING'))
+    observed = 'MP52_COPY_PENDING'
+    try {
+      openExternalText(app.record.platform, { ...app.paths, fixtures: app.paths.workspace }, target)
+      sendSystemHotkey(app.record.platform, [mac ? 'Meta' : 'Control', 'c'])
+      try {
+        await expect
+          .poll(
+            () => {
+              const text = mac
+                ? execFileSync('pbpaste', { encoding: 'utf8', timeout: 10_000 })
+                : execFileSync(
+                    'powershell.exe',
+                    ['-NoProfile', '-NonInteractive', '-Command', '[Console]::Write((Get-Clipboard -Raw))'],
+                    { encoding: 'utf8', timeout: 10_000 }
+                  )
+              observed = text.replace(/\r\n/g, '\n')
+              return observed
+            },
+            { timeout: 10_000 }
+          )
+          .toBe(expected)
+      } catch {
+        await testInfo.attach(`MP-52 external copy attempt ${attempt}`, {
+          body: JSON.stringify({ attempt, length: observed.length, prefix: observed.slice(0, 40) }),
+          contentType: 'application/json'
+        })
+      }
+      if (observed === expected) break
+    } finally {
+      closeExternalText(app.record.platform)
+    }
   }
+  expect(observed, `MP-52: 3 次尝试均不一致; last observed=${JSON.stringify(observed)}`).toBe(expected)
+  await testInfo.attach(`MP-52 external ${mac ? 'TextEdit' : 'Notepad'} contents`, {
+    body: observed,
+    contentType: 'text/plain'
+  })
 }

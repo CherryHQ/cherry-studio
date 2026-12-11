@@ -29,6 +29,11 @@ describe('structured shell syntax', () => {
     )
   })
 
+  it('decodes quoted assignment values', async () => {
+    const result = await parseCommand(`DB="/a b/x.db" KEY='v' RAW=$HOME/x git status`, 'bash')
+    expect(result.commands[0].assignments?.map(({ value }) => value)).toEqual(['DB=/a b/x.db', 'KEY=v', undefined])
+  })
+
   it('records heredoc data independently from its consumer', async () => {
     const result = await parseCommand("cat <<'EOF'\nrm -rf build\nEOF", 'bash')
     expect(result.commands.map(({ words }) => words[0].value)).toEqual(['cat'])
@@ -59,5 +64,17 @@ describe('structured shell syntax', () => {
     expect(dynamic.diagnostics.some(({ reason }) => reason === 'dynamic-executable')).toBe(true)
     const oversized = await parseCommand('x'.repeat(65_537), dialect)
     expect(oversized.diagnostics).toMatchObject([{ reason: 'input-limit' }])
+  })
+
+  it('normalizes a bash herestring split after a file redirection without hiding real syntax errors', async () => {
+    const valid = await parseCommand("sh >/dev/null <<< 'rm file'", 'bash')
+    expect(valid.diagnostics).toEqual([])
+    expect(valid.redirections).toMatchObject([
+      { operator: '>', target: { value: '/dev/null' } },
+      { operator: '<<<', raw: "<<< 'rm file'", target: { value: 'rm file' } }
+    ])
+
+    const invalid = await parseCommand('sh >/dev/null << < file', 'bash')
+    expect(invalid.diagnostics).toMatchObject([{ reason: 'syntax-error' }])
   })
 })

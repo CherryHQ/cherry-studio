@@ -6,7 +6,6 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { isDev, isMac } from '@main/core/platform'
 import { validateSender } from '@main/core/security/validateSender'
-import { getAppEdition } from '@main/utils/appEdition'
 import {
   type RelocationProgress,
   type RelocationStage,
@@ -90,7 +89,9 @@ export function openUserDataRelocationWindow(options: OpenRelocationWindowOption
       return false
     }
     try {
-      await shell.openExternal(supportLinkUrl(purpose, getAppEdition()))
+      // Loaded lazily, like the preboot dialog: relocation runs before the account store is in use.
+      const { desktopRegionService } = await import('@main/services/DesktopRegionService')
+      await shell.openExternal(supportLinkUrl(purpose, desktopRegionService.getEdition()))
       return true
     } catch (error) {
       logger.warn('Failed to open relocation support link', error as Error)

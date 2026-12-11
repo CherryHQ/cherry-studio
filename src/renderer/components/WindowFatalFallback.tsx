@@ -1,13 +1,12 @@
 import { AlertCircle, ChevronRight, RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import type { FallbackProps } from 'react-error-boundary'
+import { useState } from 'react'
 
-import { Button } from '@cherrystudio/ui'
+import type { FallbackProps } from '@cherrystudio/ui'
+import { Button, formatErrorDetails } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
-import { getAppEdition } from '@renderer/utils/appEdition'
-import { formatErrorDetails } from '@renderer/utils/errorDetails'
+import { appEditionService } from '@renderer/services/AppEditionService'
 import { isDev } from '@renderer/utils/platform'
 import { createAppErrorContext, stringifyThrown } from '@shared/utils/appErrorSnapshot'
 import { FEEDBACK_MAILTO, officialDownloadUrl } from '@shared/utils/officialLinks'
@@ -35,12 +34,6 @@ export const WindowFatalFallback = ({ error }: FallbackProps) => {
       ...(error instanceof Error ? { name: error.name, ...(error.stack ? { stack: error.stack } : {}) } : {})
     })
   )
-  // The main window's boot spinner is normally removed by the main-only ready effect
-  // in MainWindowRuntime, a leaf inside the provider stack; when a provider throws it
-  // never runs, and the leftover fixed full-viewport overlay would block clicks here.
-  useEffect(() => {
-    document.getElementById('spinner')?.remove()
-  }, [])
 
   const run = (action: () => Promise<unknown>, onSuccess?: () => void) => {
     setActionError(null)
@@ -86,7 +79,9 @@ export const WindowFatalFallback = ({ error }: FallbackProps) => {
     {
       label: i18n.t('error.update_banner.open_releases'),
       onClick: () =>
-        run(() => ipcApi.request('system.shell.open_external_website', officialDownloadUrl(getAppEdition())))
+        run(() =>
+          ipcApi.request('system.shell.open_external_website', officialDownloadUrl(appEditionService.getEdition()))
+        )
     },
     ...(isDev
       ? [
