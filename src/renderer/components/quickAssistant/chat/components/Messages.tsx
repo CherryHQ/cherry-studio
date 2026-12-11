@@ -19,12 +19,24 @@ interface Props {
   messages: MessageListItem[]
   partsByMessageId: Record<string, CherryMessagePart[]>
   sendMessage?: MessageListActions['sendMessage']
+  openErrorDetail?: MessageListActions['openErrorDetail']
 }
 
-const Messages: FC<Props> = ({ assistant, route, isOutputted, messages, partsByMessageId, sendMessage }) => {
+const Messages: FC<Props> = ({
+  assistant,
+  route,
+  isOutputted,
+  messages,
+  partsByMessageId,
+  sendMessage,
+  openErrorDetail
+}) => {
   const { renderConfig } = useMessageListRenderConfig()
   const platformActions = useMessagePlatformActions()
-  const actions = useMemo(() => ({ ...platformActions, sendMessage }), [platformActions, sendMessage])
+  const actions = useMemo(
+    () => ({ ...platformActions, sendMessage, openErrorDetail }),
+    [platformActions, sendMessage, openErrorDetail]
+  )
   const viewportRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const followsLatest = useRef(true)

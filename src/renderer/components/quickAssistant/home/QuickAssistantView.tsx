@@ -6,7 +6,8 @@ import { useTranslation } from 'react-i18next'
 import { Separator } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
+import type { MessageListActions } from '@renderer/components/chat/messages/types'
+import { getMessageListItemModel, toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
 import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { useAssistant } from '@renderer/hooks/useAssistant'
@@ -19,6 +20,7 @@ import { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
 import { useTopicSpeech } from '@renderer/hooks/useTopicSpeech'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { getProviderLabelKey } from '@renderer/i18n/label'
+import { openLoadedErrorDetail, showDetailOpenFailed } from '@renderer/services/appErrorDetailOpen'
 import { toast } from '@renderer/services/toast'
 import { autoReadService, readMessageAloud, voiceTargetManager } from '@renderer/services/voice'
 import type { ExecutionFinishEvent } from '@renderer/types/message'
@@ -28,10 +30,9 @@ import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
 import { projectedReplies } from '@renderer/utils/message/projectedReplies'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
-import type { ExecutionId } from '@shared/ai/executionIdentity'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
-import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import { parseUniqueModelId } from '@shared/data/types/model'
 import { type CherryReasoningMeta, readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 
 import ClipboardPreview from './components/ClipboardPreview'
@@ -167,10 +168,8 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   )
   // The card shows a localized conclusion; the provider's raw text stays in Details.
   const summarizeFlowError = useCallback(
-    (cause: unknown, executionId?: ExecutionId) => {
-      // Main may resolve the model itself, so the failed execution outranks the send-time snapshot.
-      // Error handling must not throw on an unexpected id; fall back to the send-time snapshot.
-      const sentModel = isUniqueModelId(executionId) ? parseUniqueModelId(executionId) : sentModelRef.current
+    (cause: unknown) => {
+      const sentModel = sentModelRef.current
       const serialized = serializeToastError(cause)
       const { category, i18nKey } = classifyError(serialized, sentModel.providerId)
       // A sign-in failure names the provider that must re-authenticate, not necessarily the chat model's.
@@ -190,8 +189,38 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     stop: stopChat
   } = useStreamCommands(temporaryTopicId ?? '', (_err, cause, executionId) => {
     setIsPreparing(false)
-    setFlowError(summarizeFlowError(cause, executionId))
+    // A failed execution already shows its error card in the reply; a second notice would repeat it.
+    if (!executionId) setFlowError(summarizeFlowError(cause))
   })
+
+  // The reply's error card records the same quick-assistant occurrence as the flow notice.
+  const openReplyErrorDetail = useCallback<NonNullable<MessageListActions['openErrorDetail']>>(
+    ({ message, error, localizedErrorMessage }) => {
+      // Main may resolve the model itself, so the reply's own model outranks the send-time snapshot.
+      const replyModel = getMessageListItemModel(message)
+      const failedModel = replyModel
+        ? { providerId: replyModel.provider, modelId: replyModel.id }
+        : sentModelRef.current
+      const open = () => {
+        void import('@renderer/services/AppErrorDetailService')
+          .then(({ buildInlineErrorDetailRequest }) =>
+            openLoadedErrorDetail(
+              buildInlineErrorDetailRequest({
+                error,
+                source: 'quickAssistant',
+                operation: 'quick_assistant.send',
+                ...(localizedErrorMessage ? { message: localizedErrorMessage } : {}),
+                ...failedModel,
+                recordId: message.id
+              })
+            )
+          )
+          .catch(() => showDetailOpenFailed(open))
+      }
+      open()
+    },
+    []
+  )
 
   // Local inputs and projected assistant messages share the existing message list.
   const { activeExecutions, isPending } = useTopicStreamStatus(temporaryTopicId ?? '')
@@ -640,6 +669,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
               messages={messageItems}
               partsByMessageId={partsByMessageId}
               sendMessage={submitText}
+              openErrorDetail={openReplyErrorDetail}
             />
           </Suspense>
           {flowError && (
