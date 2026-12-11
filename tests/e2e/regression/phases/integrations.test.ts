@@ -274,7 +274,7 @@ test(...caseDefinition('A-02'), async ({ app, mainWindow: page }) => {
       .isVisible()
       .catch(() => false))
   ) {
-    await page.getByRole('button', { name: 'Add Skill', exact: true }).click()
+    await page.getByRole('button', { name: /^(Add|Add Skill)$/ }).click()
     await page.getByText('Local import', { exact: true }).click()
     await page.getByRole('button', { name: 'Install from directory', exact: true }).click()
     await page.waitForTimeout(1_000)
@@ -284,7 +284,7 @@ test(...caseDefinition('A-02'), async ({ app, mainWindow: page }) => {
 
   page = await app.restart('authenticated')
   await dismissOnboarding(page)
-  await openSettingsSection(page, 'API Gateway')
+  await openSettingsSection(page, 'Unified Gateway')
   const startGateway = page.getByRole('button', { name: 'Start', exact: true })
   const stopGateway = page.getByRole('button', { name: 'Stop', exact: true })
   await expect(startGateway.or(stopGateway)).toBeVisible()

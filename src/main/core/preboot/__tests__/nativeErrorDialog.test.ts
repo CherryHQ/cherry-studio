@@ -12,7 +12,7 @@ const { getAppEdition, getLocale, isReady, openExternal, showMessageBox, whenRea
   writeText: vi.fn()
 }))
 
-vi.mock('@main/utils/appEdition', () => ({ getAppEdition }))
+vi.mock('@main/services/DesktopRegionService', () => ({ desktopRegionService: { getEdition: getAppEdition } }))
 
 vi.mock('electron', () => ({
   app: { getLocale, isReady, whenReady },

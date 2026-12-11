@@ -40,13 +40,12 @@ describe('cherryCloudHandlers', () => {
     [new CherryCloudPortalOpenError(new Error('browser failed')), cherryCloudErrorCodes.PORTAL_OPEN_FAILED]
   ])('preserves subscription failure categories across IPC: %s', async (failure, code) => {
     service.startSubscription.mockRejectedValueOnce(failure)
-    const input = { source: 'settings' as const, flowId: '00000000-0000-4000-8000-000000000001' }
-    const error = await cherryCloudHandlers['cherry_cloud.subscription.start'](input, { senderId: 'w1' }).catch(
+    const error = await cherryCloudHandlers['cherry_cloud.subscription.start'](undefined, { senderId: 'w1' }).catch(
       (caught: unknown) => caught
     )
     expect(error).toBeInstanceOf(IpcError)
     expect(error).toHaveProperty('code', code)
-    expect(service.startSubscription).toHaveBeenCalledWith(input, 'w1')
+    expect(service.startSubscription).toHaveBeenCalledWith('w1')
   })
   it.each([
     [new CherryCloudLoginUnavailableError(), cherryCloudErrorCodes.LOGIN_SERVICE_UNAVAILABLE],

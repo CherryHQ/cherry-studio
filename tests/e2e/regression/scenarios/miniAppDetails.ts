@@ -69,14 +69,14 @@ export async function miniAppDetails(page: Page, testInfo: TestInfo): Promise<vo
     )
   }
   const openDetails = async () => {
-    await openLaunchpadApp(page, 'MiniApp')
+    await openLaunchpadApp(page, 'Mini Apps')
     await page.getByRole('main').getByRole('button', { name, exact: true }).click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'View details', exact: true }).click()
     await expect(page.getByRole('dialog', { name, exact: true })).toBeVisible()
   }
   const panel = page.getByRole('dialog', { name, exact: true })
   const openGuest = async () => {
-    await openLaunchpadApp(page, 'MiniApp')
+    await openLaunchpadApp(page, 'Mini Apps')
     await page.getByRole('main').getByRole('button', { name, exact: true }).click()
     await expect(page.locator(`webview[src^="cherry-miniapp://${appId}/"]`)).toBeAttached()
     await expect.poll(() => guest('typeof window.cherry').catch(() => 'not-ready')).toBe('object')
@@ -256,7 +256,7 @@ export async function miniAppDetails(page: Page, testInfo: TestInfo): Promise<vo
     await uninstallDialog.getByRole('button', { name: 'Confirm', exact: true }).click()
     await expect(panel).toBeHidden()
     installed = false
-    await openLaunchpadApp(page, 'MiniApp')
+    await openLaunchpadApp(page, 'Mini Apps')
     await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
     const removed = await page.evaluate(
       (appId) =>

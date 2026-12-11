@@ -90,25 +90,26 @@ crashed worker is replaced on the next request. Rendering does not depend on the
 container's size, so folded or hidden diagrams render like visible ones.
 
 Labels are measured with an `OffscreenCanvas` (`canvas-text-measurer.ts`), which
-works in the worker and matches Merman's DOM-based browser measurer within half a
-pixel. The worker loads the page's `@font-face` web fonts for the theme's font
+works in the worker. HTML labels use the line height supplied by Merman. The
+worker loads the page's `@font-face` web fonts for the theme's font
 list (`fonts.ts`), because a worker cannot see the page's fonts; without them it
 would measure with a fallback font and labels would not fit.
 
-The theme comes from `resolveMermaidTheme(container)`: Merman's semantic roles
-map to design tokens (`--muted` node fill, `--foreground` text, `--border-strong`
-borders, `--muted-foreground` lines, `--chart-1` to `--chart-5` for categorical
-series). The canvas is the colour actually painted behind the preview, with every
-translucent ancestor layer composited, and the SVG background stays transparent,
-so a diagram sits directly on its surface. Labels use the document body font.
-Node drop shadows are turned off. The preview re-renders when the app theme
-changes.
+The renderer supplies Cherry Studio's shared surface, text, border, and chart
+colours through Mermaid's site configuration. The SVG background is transparent,
+and labels use the document body font. Node drop shadows are turned off. The
+preview re-renders when the app theme changes.
 
 Merman's `interactive` resource profile is used with only its layout-work limit
 raised, because the default already rejects a 200-node flowchart. Time is bounded
 by the worker deadline instead.
 When a newer source fails to render, the previous diagram stays in place under
 the error.
+
+In flowchart labels, enclose LaTeX in `$$`. Merman 0.11 parses `<` as label markup,
+so use `\lt` inside formulas. The quoted-label parser consumes one layer of
+backslash escapes. To pass a LaTeX row separator `\\` to a multiline environment
+such as `cases`, write `\\\\` in the Mermaid source.
 
 ### PlantUML
 
@@ -121,8 +122,8 @@ Web Worker that runs the PlantUML TeaVM headless engine. Graphviz-based layouts
 use Viz.js. The worker runs one diagram at a time and terminates when an active
 request is cancelled or exceeds 10 s. The next request starts a fresh worker.
 
-The preview keeps a white backing for PlantUML's light SVG colours. It sends no
-source to an external service. Unavailable includes, including external URLs,
+The SVG uses the background defined in the diagram. A white preview backing
+remains behind the SVG. The preview sends no source to an external service. Unavailable includes, including external URLs,
 local files, and unbundled standard-library files, surface as render errors.
 The SVG sanitizer strips automatically loaded image and stylesheet elements.
 

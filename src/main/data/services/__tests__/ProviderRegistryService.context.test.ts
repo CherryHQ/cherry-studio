@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { userProviderTable } from '@data/db/schemas/userProvider'
-import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { mergePresetModel, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
+import { isAudioModel, isVisionModel } from '@shared/utils/model'
 
 describe('ProviderRegistryService explicit provider context', () => {
   const dbh = setupTestDatabase()
@@ -94,5 +95,42 @@ describe('ProviderRegistryService explicit provider context', () => {
       default: 'standard',
       options: ['standard', 'auto', 'fast', 'flex']
     })
+  })
+
+  it('resolves AMD GPU Cloud models with the limits and inputs AMD serves', () => {
+    const context = {
+      id: 'radeon-cloud',
+      presetProviderId: 'radeon-cloud',
+      defaultChatEndpoint: 'openai-chat-completions'
+    } as const
+    const resolveServed = (apiModelId: string) => {
+      const { presetModel, registryOverride, reasoningProfile } = providerRegistryService.resolveModel(
+        context,
+        apiModelId
+      )
+      if (!presetModel) throw new Error(`${apiModelId} did not match the registry`)
+      return mergePresetModel(
+        presetModel,
+        registryOverride,
+        context.id,
+        reasoningProfile.wire,
+        reasoningProfile.support
+      )
+    }
+
+    // The creators' hosted APIs take about 1M tokens; AMD's deployments of these models take fewer.
+    expect(resolveServed('Qwen3.8-27B').contextWindow).toBe(262144)
+    expect(resolveServed('GLM-5.3-Flash').contextWindow).toBe(262144)
+    expect(resolveServed('Inkling-2-Mini')).toMatchObject({ contextWindow: 131072, maxOutputTokens: 32768 })
+
+    const flashNext = resolveServed('Qwen3.8-Flash-Next')
+    expect(flashNext.contextWindow).toBe(262144)
+    expect(isVisionModel(flashNext)).toBe(false)
+    expect(isAudioModel(resolveServed('MiMo-V2.6-Flash'))).toBe(false)
+
+    const miniCpm = resolveServed('MiniCPM-V-4.7-1B')
+    expect(miniCpm).toMatchObject({ name: 'MiniCPM-V 4.7 1B', contextWindow: 200000, maxOutputTokens: 32768 })
+    expect(miniCpm.capabilities).toContain('function-call')
+    expect(isVisionModel(miniCpm)).toBe(true)
   })
 })

@@ -11,6 +11,7 @@ import type { SamplingSettings } from '@main/ai/types'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { AiSdkParam } from '@shared/types/aiSdk'
 import {
+  getRawModelId,
   isClaudeFixedSamplingModel,
   isClaudeReasoningModel,
   isGemini3Model,
@@ -47,6 +48,8 @@ export function stripUnsupportedModelParams(params: SamplingParams, model: Model
   const acceptsTopP = modelAcceptsSamplingParam(model, 'topP')
   const gemini4 = isGemini4Model(model)
   const normalizeTemperature = model.providerId === 'dashscope' && isQwenModel(model)
+  // Older model records can lack the BigModel limit or carry a wider range.
+  const clampGlm51Temperature = model.providerId === 'zhipu' && getRawModelId(model) === 'glm-5.1'
   const support = model.parameterSupport
   const temperatureRange = support?.temperature?.range ?? support?.temperature
   const topPRange = support?.topP?.range ?? support?.topP
@@ -63,7 +66,8 @@ export function stripUnsupportedModelParams(params: SamplingParams, model: Model
     acceptsFrequencyPenalty &&
     acceptsPresencePenalty &&
     !hasSamplingRange &&
-    !normalizeTemperature
+    !normalizeTemperature &&
+    !clampGlm51Temperature
   )
     return params
 
@@ -86,7 +90,8 @@ export function stripUnsupportedModelParams(params: SamplingParams, model: Model
       const range = key === 'temperature' ? temperatureRange : topPRange
       const value = cleaned[key]
       if (typeof value !== 'number' || !Number.isFinite(value)) continue
-      cleaned[key] = Math.min(range?.max ?? Infinity, Math.max(range?.min ?? -Infinity, value))
+      const clamped = Math.min(range?.max ?? Infinity, Math.max(range?.min ?? -Infinity, value))
+      cleaned[key] = key === 'temperature' && clampGlm51Temperature ? Math.min(1, Math.max(0, clamped)) : clamped
     }
     if (gemini4 || isClaudeFixedSamplingModel(model)) {
       delete cleaned.topK

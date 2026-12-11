@@ -2,9 +2,9 @@ import type { UpdateInfo } from 'builder-util-runtime'
 
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
+import { appEditionService } from '@renderer/services/AppEditionService'
 import { presentedRouteService } from '@renderer/services/PresentedRouteService'
 import { openExternalWebsite } from '@renderer/services/website'
-import { getAppEdition } from '@renderer/utils/appEdition'
 import type { CacheAppUpdateState } from '@shared/data/cache/cacheValueTypes'
 import type { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
 import { officialDownloadUrl } from '@shared/utils/officialLinks'
@@ -286,7 +286,7 @@ class AppUpdateCheckService {
   }
 
   private async openOfficialReleases(): Promise<void> {
-    await openExternalWebsite(officialDownloadUrl(getAppEdition()))
+    await openExternalWebsite(officialDownloadUrl(appEditionService.getEdition()))
   }
 
   private ownsCheck(owner: number): boolean {

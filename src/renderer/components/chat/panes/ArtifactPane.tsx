@@ -67,7 +67,7 @@ import {
   type SelectionReference
 } from '@renderer/types/selectionReference'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import { getFileExtension } from '@renderer/utils/file'
+import { getFileExtension, readTextFile } from '@renderer/utils/file'
 import { joinPath } from '@renderer/utils/path'
 import { isMac, isWin } from '@renderer/utils/platform'
 import { hasUnwrappableLine } from '@renderer/utils/softWrap'
@@ -652,8 +652,8 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
       const absolutePath = getArtifactPaneSelectionPath({ workspacePath, filePath })
       const extension = getFileExtension(absolutePath)
       const content = COPYABLE_DOCUMENT_EXTENSIONS.has(extension)
-        ? await window.api.file.readExternal(absolutePath, true)
-        : await window.api.fs.readText(absolutePath)
+        ? await ipcApi.request('file.extract_text', { path: AbsoluteFilePathSchema.parse(absolutePath) })
+        : await readTextFile(absolutePath, { detectEncoding: true })
       await navigator.clipboard.writeText(content)
       toast.success(t('message.copy.success'))
     } catch (error) {

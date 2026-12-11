@@ -4,16 +4,17 @@ import {
   type LookupInput,
   type InputLookup,
   type OperationResult,
-  type BusyPolicy,
   type InputDraft,
   type InputState,
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
+import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
 
-function submissionDraft(message: AgentSessionMessageRecord, whenBusy: BusyPolicy, preparedText?: string): InputDraft {
-  if (preparedText !== undefined) return { inputId: runtimeId(message.id), text: preparedText, whenBusy }
+function submissionDraft(message: AgentSessionMessageRecord, preparedText?: string): InputDraft {
+  if (preparedText !== undefined) return { inputId: runtimeId(message.id), text: preparedText }
   if (!message.data.parts?.length) throw new Error('Native submission requires message content')
   const text = message.data.parts
     .map((part) => {
@@ -21,21 +22,35 @@ function submissionDraft(message: AgentSessionMessageRecord, whenBusy: BusyPolic
       return part.text
     })
     .join('\n')
-  return { inputId: runtimeId(message.id), text, whenBusy }
+  return { inputId: runtimeId(message.id), text }
+}
+
+function assertInputContent(message: AgentSessionMessageRecord, parts: AgentSessionMessageData['parts']): void {
+  if (JSON.stringify(message.data.parts) !== JSON.stringify(parts))
+    throw new Error('Native input content changed during preparation')
 }
 
 export function prepareNativeSubmission(
   sessionId: string,
   messageId: string,
   contextId: string,
-  whenBusy: BusyPolicy,
   prepared?: { text: string; parts: AgentSessionMessageData['parts'] }
 ): InputDraft {
   return application.get('DbService').withWriteTx((tx) => {
     const message = messages.bindInputContextTx(tx, sessionId, messageId, contextId)
-    if (prepared && JSON.stringify(message.data.parts) !== JSON.stringify(prepared.parts))
-      throw new Error('Native input content changed during preparation')
-    return submissionDraft(message, whenBusy, prepared?.text)
+    if (prepared) assertInputContent(message, prepared.parts)
+    return submissionDraft(message, prepared?.text)
+  })
+}
+
+export function bindNativeInput(
+  sessionId: string,
+  contextId: string,
+  input: { id: string; data: { parts?: AgentSessionMessageData['parts'] } }
+): void {
+  application.get('DbService').withWriteTx((tx) => {
+    const message = messages.bindInputContextTx(tx, sessionId, input.id, contextId)
+    assertInputContent(message, input.data.parts)
   })
 }
 
@@ -78,11 +93,19 @@ export function releaseNativeInputBinding(sessionId: string, contextId: string, 
   application.get('DbService').withWriteTx((tx) => messages.releaseInputBindingTx(tx, sessionId, inputId, contextId))
 }
 
-export function applyNativeSubmissionResult(sessionId: string, contextId: string, result: SubmitResult): void {
+export function applyNativeSubmissionResult(
+  sessionId: string,
+  contextId: string,
+  result: SubmitResult
+): AgentSessionContextRow | undefined {
   if (result.status === 'acknowledged' && result.facts.includes('locally-handled'))
     markLocalInput(sessionId, contextId, result.inputId)
   else if (result.status === 'rejected' || result.status === 'unsupported')
     releaseNativeInputBinding(sessionId, contextId, result.inputId)
+  else if (result.status === 'acknowledged') {
+    return contexts.confirmNativeAdmission(contextId)?.activated
+  }
+  return undefined
 }
 
 /** Read only the original native binding; absence is not proof of non-admission. */
@@ -102,11 +125,12 @@ export async function lookupNativeInput(
   if (target.locallyHandled)
     return { status: 'confirmed', value: { found: true, input: { inputId: id, facts: ['locally-handled'] } } }
   if (!target.threadId) return unknown()
-  const thread = { backendId: runtimeId<'backend'>(target.backendId), id: runtimeId<'thread'>(target.threadId) }
+  const backendId = target.durableStoreId ?? target.localProviderId ?? target.runtimeMeta?.configDir ?? target.kind
+  const thread = { backendId: runtimeId<'backend'>(backendId), id: runtimeId<'thread'>(target.threadId) }
   const legacyId = target.nativeInputId ? runtimeId<'native-input'>(target.nativeInputId) : undefined
   let input
   try {
-    if (live?.backendId === target.backendId) input = await live.lookupInput(thread, id, legacyId)
+    if (live?.backendId === backendId) input = await live.lookupInput(thread, id, legacyId)
     else if (target.kind === 'pi-durable') {
       const { lookupStoredDurableInput } = await import('./durableNativeContext')
       input = await lookupStoredDurableInput(thread, id, legacyId)
