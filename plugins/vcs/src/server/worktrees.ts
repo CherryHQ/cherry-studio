@@ -76,10 +76,10 @@ export async function createWorktree(
   if (input.baseRef !== undefined) assertSafeWorktreeRef(input.baseRef, 'baseRef')
 
   const target = path.resolve(repoRoot, input.path)
-  const args = ['worktree', 'add']
+  const args = ['worktree', 'add', '--quiet']
   if (input.createBranch) args.push('-b', input.branch, '--', target, input.baseRef ?? 'HEAD')
   else args.push('--', target, input.branch)
-  await git.run(args, { cwd: repoRoot, signal, timeoutMs: 60_000 })
+  await git.run(args, { cwd: repoRoot, signal, timeoutMs: 60_000, skipHooks: true })
 
   const canonicalTarget = await realpath(target).catch(() => target)
   const worktrees = await listWorktrees(git, repoRoot, signal)
