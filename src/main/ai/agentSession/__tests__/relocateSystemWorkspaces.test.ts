@@ -1098,7 +1098,7 @@ describe('system workspace relocation', () => {
       const primaryFile = await writeHistory('claude-code', workspace.id, primaryId, oldKey)
       const primaryContents = await readFile(primaryFile, 'utf8')
       const oldConfigDir = path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
-      persistClaudeTurn(workspace.sessionId, primaryId, 'paused', oldConfigDir)
+      await persistClaudeTurn(workspace.sessionId, primaryId, 'paused', oldConfigDir)
 
       let extraId: string | undefined
       let extraFile: string | undefined
@@ -1107,7 +1107,7 @@ describe('system workspace relocation', () => {
         extraId = randomUUID()
         extraFile = await writeHistory('claude-code', workspace.id, extraId, `canonical-${workspace.id}`)
         extraContents = await readFile(extraFile, 'utf8')
-        persistClaudeTurn(workspace.sessionId, extraId, 'paused', oldConfigDir)
+        await persistClaudeTurn(workspace.sessionId, extraId, 'paused', oldConfigDir)
       }
 
       const configFile = path.join(root, '.claude', '.claude.json')
@@ -1158,7 +1158,7 @@ describe('system workspace relocation', () => {
     const nativeId = randomUUID()
     const sourceFile = await writeHistory('claude-code', workspace.id, nativeId, oldKey)
     const sourceContents = await readFile(sourceFile, 'utf8')
-    persistClaudeTurn(
+    await persistClaudeTurn(
       workspace.sessionId,
       nativeId,
       'paused',
