@@ -212,7 +212,7 @@
     "@changesets/cli": "^3.0.3",
     "@changesets/config": "^4.0.1",
     "@changesets/read": "^1.0.1",
-    "@cherryinternal/accounts-portal": "0.3.0",
+    "@cherryinternal/accounts-portal": "0.3.1",
     "@cherrystudio/agent-runtime": "workspace:*",
     "@cherrystudio/agent-runtime-acp": "workspace:*",
     "@cherrystudio/agent-runtime-amp-acp": "workspace:*",
