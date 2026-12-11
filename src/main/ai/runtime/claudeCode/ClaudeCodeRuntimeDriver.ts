@@ -82,7 +82,8 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       this.input.serviceTier,
       this.input.channelContext,
       this.input.headless === true,
-      this.input.permissionModeOverride
+      this.input.permissionModeOverride,
+      this.input.useAgentDefaultModel === true
     )
     if (!request) {
       throw new Error(`Unable to build Claude Code query options for agent session ${this.input.sessionId}`)
@@ -184,7 +185,8 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       input.serviceTier,
       input.channelContext,
       input.headless === true,
-      input.permissionModeOverride
+      input.permissionModeOverride,
+      input.useAgentDefaultModel === true
     )
     if (!derived.ok) return 'invalid'
     const baseline = this.connectionConfig

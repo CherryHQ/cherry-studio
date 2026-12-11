@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   classifyErrorCategory,
+  isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
   parseInsufficientCreditMaxTokens
@@ -755,4 +756,45 @@ describe('local provider resolution failures (#25414)', () => {
       expect(classifyErrorCategory({ text: "Provider with id 'custom-1' not found", status })).toBe(expected)
     }
   )
+})
+
+describe('tool-schema validation mentioning MCP tool ids (#26754)', () => {
+  const unsafeOneOf =
+    'Tool "mcp__schema_server__unsafe" has a maxLength above 10000 inside not, if, oneOf, or a contains subschema limited by maxContains that cannot be removed safely.'
+  const unsafeReference =
+    'Tool "mcp__schema_server__unsafe" has a maxLength above 10000 in a schema with references that cannot be removed safely.'
+  const invalidMaxLength =
+    'Tool "mcp__schema_server__unsafe" has an invalid maxLength. Expected a non-negative integer.'
+
+  it.each([unsafeOneOf, unsafeReference, invalidMaxLength])(
+    'does not report a CherryIN schema rejection as an MCP connection failure: %s',
+    (text) => {
+      expect(isMcpErrorMessage(text)).toBe(false)
+      // Matches the non-MCP tool behavior: unknown without a status, bad_request with HTTP 400.
+      expect(classifyErrorCategory({ text })).toBe('unknown')
+      expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+    }
+  )
+
+  it('matches the non-MCP tool rejection behavior', () => {
+    const text =
+      'Tool "workflow" has a maxLength above 10000 inside not, if, oneOf, or a contains subschema limited by maxContains that cannot be removed safely.'
+    expect(isMcpErrorMessage(text)).toBe(false)
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it.each([
+    'MCP connection failed: ConnectionRefused (tool mcp__schema_server__unsafe)',
+    'mcp__schema_server__unsafe failed to connect: ECONNREFUSED'
+  ])('keeps a genuine MCP failure mentioning a tool id as mcp: %s', (text) => {
+    expect(isMcpErrorMessage(text)).toBe(true)
+    expect(classifyErrorCategory({ text })).toBe('mcp')
+  })
+
+  it('leaves a bare MCP tool mention without failure semantics unclassified', () => {
+    const text = 'Tool "mcp__schema_server__unsafe" finished successfully.'
+    expect(isMcpErrorMessage(text)).toBe(false)
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
 })

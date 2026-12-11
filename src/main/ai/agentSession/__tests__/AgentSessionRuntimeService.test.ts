@@ -1851,7 +1851,7 @@ describe('AgentSessionRuntimeService', () => {
       expect(service.getInteractionState('session-1').currentTurn).toBe('headless')
     })
 
-    it('rebinds the entry model from the session override only for interactive enqueues', () => {
+    it('uses the session override for interactive and headless delivery enqueues', () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
       const entry = getEntry(service)
@@ -1862,6 +1862,11 @@ describe('AgentSessionRuntimeService', () => {
         // Headless enqueues run on the agent default, so they must not rebind the entry's model to
         // the session override — a mid-turn rebind is observable by the live turn's error reporting.
         expect(entry.modelId).toBe(baseTurnInput.modelId)
+
+        const delivered = userMessage('user-delivery')
+        delivered.delivery = { status: 'accepted', senderSessionId: 'sender-session' }
+        service.enqueueUserMessage('session-1', delivered, { headless: true })
+        expect(entry.modelId).toBe(override)
 
         service.enqueueUserMessage('session-1', userMessage('user-interactive'))
         expect(entry.modelId).toBe(override)
@@ -2064,6 +2069,45 @@ describe('AgentSessionRuntimeService', () => {
       expect(getEntry(service).currentTurn.headless).toBe(true)
       expect(service.getInteractionState('session-1').currentTurn).toBe('headless')
     })
+
+    it.each([false, true])(
+      'keeps headless delivery=%s model policy across connection creation and reconcile',
+      async (delivery) => {
+        const events = createAsyncQueue<AgentRuntimeEvent>()
+        const connection = {
+          events: events.iterable,
+          send: vi.fn(),
+          close: vi.fn(async () => events.end()),
+          reconcile: vi.fn().mockResolvedValue('current')
+        }
+        const connect = vi.fn().mockResolvedValue(connection)
+        runtimeDriverRegistry.register({ type: 'test-runtime', connect, validateSession: vi.fn() })
+        const service = new AgentSessionRuntimeService()
+        const message = userMessage('user-1')
+        if (delivery) message.delivery = { status: 'delivering', senderSessionId: 'sender-session' }
+        service.beginTurn({ ...baseTurnInput, userMessage: message, headless: true })
+        const entry = getEntry(service)
+        const target = (service as any).connectionTarget(entry)
+        expect(target).toMatchObject({ headless: true, useAgentDefaultModel: !delivery })
+        expect(service.getInteractionState('session-1')).toMatchObject({
+          currentTurn: 'headless',
+          userResponse: 'unavailable'
+        })
+        expect((service as any).connectionTargetEquals(entry, target)).toBe(true)
+        expect((service as any).connectionTargetEquals(entry, { ...target, useAgentDefaultModel: delivery })).toBe(
+          false
+        )
+        await expect((service as any).ensureConnection(entry)).resolves.toBe(true)
+        expect(connect).toHaveBeenCalledWith(
+          expect.objectContaining({ headless: true, useAgentDefaultModel: !delivery })
+        )
+        await expect((service as any).ensureConnection(entry)).resolves.toBe(true)
+        expect(connection.reconcile).toHaveBeenCalledWith(
+          expect.objectContaining({ headless: true, useAgentDefaultModel: !delivery })
+        )
+        await service.closeSession('session-1')
+      }
+    )
 
     it.each([true, false])(
       'preserves the active run interaction mode across placed steer (headless: %s)',
@@ -2654,7 +2698,8 @@ describe('AgentSessionRuntimeService', () => {
       serviceTier: 'standard',
       knowledgeBaseIds: [],
       fastMode: false,
-      headless: false
+      headless: false,
+      useAgentDefaultModel: false
     })
     expect(connection.close).not.toHaveBeenCalled()
   })
@@ -3159,7 +3204,8 @@ describe('AgentSessionRuntimeService', () => {
         serviceTier: 'standard',
         knowledgeBaseIds: [],
         fastMode: false,
-        headless: false
+        headless: false,
+        useAgentDefaultModel: false
       })
       expect(firstConnection.close).toHaveBeenCalledOnce()
       expect(connect).toHaveBeenCalledTimes(1)
@@ -3210,7 +3256,8 @@ describe('AgentSessionRuntimeService', () => {
           serviceTier: 'standard',
           knowledgeBaseIds: [],
           fastMode: false,
-          headless: false
+          headless: false,
+          useAgentDefaultModel: false
         })
       )
 
@@ -5371,6 +5418,7 @@ describe('AgentSessionRuntimeService', () => {
     await vi.waitFor(() =>
       expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
         modelId: baseTurnInput.modelId,
+        sessionId: 'session-1',
         result: usage
       })
     )
@@ -5443,6 +5491,7 @@ describe('AgentSessionRuntimeService', () => {
       await vi.waitFor(() =>
         expect(mocks.cacheSetShared).toHaveBeenLastCalledWith('agent.session.context_usage.session-1', {
           modelId: baseTurnInput.modelId,
+          sessionId: 'session-1',
           result: latestUsage
         })
       )
@@ -5498,6 +5547,7 @@ describe('AgentSessionRuntimeService', () => {
       await vi.waitFor(() => expect(entry.contextUsageRefresh).toBeUndefined())
       expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
         modelId: baseTurnInput.modelId,
+        sessionId: 'session-1',
         result: unavailable
       })
     })
@@ -6214,6 +6264,7 @@ describe('AgentSessionRuntimeService', () => {
 
     expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
       modelId: baseTurnInput.modelId,
+      sessionId: 'session-1',
       result: usage
     })
   })
@@ -6300,6 +6351,7 @@ describe('AgentSessionRuntimeService', () => {
     await vi.waitFor(() =>
       expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
         modelId: baseTurnInput.modelId,
+        sessionId: 'session-1',
         result: usage
       })
     )
@@ -6395,6 +6447,7 @@ describe('AgentSessionRuntimeService', () => {
         knowledgeBaseIds: [],
         fastMode: false,
         headless: false,
+        useAgentDefaultModel: false,
         resumeToken: undefined,
         nativeSessionId: undefined,
         branchHead: 'assistant-1',
@@ -6512,6 +6565,7 @@ describe('AgentSessionRuntimeService', () => {
         knowledgeBaseIds: [],
         fastMode: false,
         headless: false,
+        useAgentDefaultModel: false,
         resumeToken: 'resume-db',
         nativeSessionId: undefined,
         branchHead: 'assistant-1',
@@ -8280,22 +8334,30 @@ describe('AgentSessionRuntimeService', () => {
     expect(getEntry(service).sessionTraceId).toBe('a'.repeat(32))
   })
 
-  it.each([false, true])('resolves queued headless=%s against the proper current model', async (headless) => {
-    const service = new AgentSessionRuntimeService()
-    service.beginTurn(baseTurnInput)
-    const entry = getEntry(service)
-    service.markTurnTerminal('session-1', 'success')
-    entry.pendingTurns.push({ message: userMessage('user-2'), reasoningEffort: 'default', fastMode: false, headless })
-    mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'test-runtime', model: baseTurnInput.modelId })
-    mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', model: switchedModelId })
-    mocks.saveMessage.mockClear()
-    mocks.startRuntimeTurn.mockClear()
-    await (service as any).startNextTurn(entry)
-    const expectedModel = headless ? baseTurnInput.modelId : switchedModelId
-    expect(mocks.saveMessage.mock.lastCall?.[0]).toMatchObject({ message: { modelId: expectedModel } })
-    expect(mocks.startRuntimeTurn).toHaveBeenCalledWith(expect.objectContaining({ modelId: expectedModel }))
-    mocks.getSessionById.mockReturnValue(undefined)
-  })
+  it.each([
+    { headless: false, delivery: false, expectedModel: switchedModelId },
+    { headless: true, delivery: false, expectedModel: baseTurnInput.modelId },
+    { headless: true, delivery: true, expectedModel: switchedModelId }
+  ])(
+    'resolves queued headless=$headless delivery=$delivery against the proper current model',
+    async ({ headless, delivery, expectedModel }) => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      service.markTurnTerminal('session-1', 'success')
+      const message = userMessage('user-2')
+      if (delivery) message.delivery = { status: 'accepted', senderSessionId: 'sender-session' }
+      entry.pendingTurns.push({ message, reasoningEffort: 'default', fastMode: false, headless })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'test-runtime', model: baseTurnInput.modelId })
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', model: switchedModelId })
+      mocks.saveMessage.mockClear()
+      mocks.startRuntimeTurn.mockClear()
+      await (service as any).startNextTurn(entry)
+      expect(mocks.saveMessage.mock.lastCall?.[0]).toMatchObject({ message: { modelId: expectedModel } })
+      expect(mocks.startRuntimeTurn).toHaveBeenCalledWith(expect.objectContaining({ modelId: expectedModel }))
+      mocks.getSessionById.mockReturnValue(undefined)
+    }
+  )
 
   it('starts queued turns with the latest agent model after a model edit', async () => {
     const service = new AgentSessionRuntimeService()

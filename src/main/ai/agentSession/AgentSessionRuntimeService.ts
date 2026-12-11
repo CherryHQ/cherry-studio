@@ -352,8 +352,8 @@ type AgentSessionConnectionTarget = AgentSessionRuntimeConnectionTarget & {
   reasoningEffort: ReasoningEffortOption
   serviceTier: ServiceTierSelection
   fastMode: boolean
-  /** The target turn's dispatch mode: headless turns resolve against the agent default. */
   headless?: boolean
+  useAgentDefaultModel?: boolean
   permissionModeOverride?: AgentPermissionMode
 }
 
@@ -1809,11 +1809,11 @@ export class AgentSessionRuntimeService extends BaseService {
 
     const turn = this.currentTurn(entry)
     // Refresh before steering so a changed session model queues a new turn.
-    // Headless inputs continue to use the Agent default.
+    // Scheduled headless inputs continue to use the Agent default.
     const latestEffectiveModel =
       this.getAgentExecutionId(
         agentService.getAgent(entry.agentId),
-        headless ? null : this.readSessionModelOverride(sessionId)
+        headless && !message.delivery ? null : this.readSessionModelOverride(sessionId)
       ) ?? entry.modelId
     if (latestEffectiveModel !== entry.modelId) entry.modelId = latestEffectiveModel
     // A changed model/reasoning/service-tier/Fast/knowledge scope must queue as the next turn.
@@ -1939,6 +1939,21 @@ export class AgentSessionRuntimeService extends BaseService {
     const close = (interrupt: boolean) =>
       entry?.secondaryContextId ? this.closeSecondary(entry, interrupt) : this.closeSession(sessionId, interrupt)
     const connection = entry && !entry.closing && !this.isShuttingDown ? this.currentConnection(entry) : undefined
+    if (
+      reason === 'user-requested' &&
+      entry &&
+      !entry.stopping &&
+      !this.entryCanWrite(entry) &&
+      !entry.pendingInputs?.size &&
+      !this.connectionAttempts.has(entry) &&
+      !this.closingSessions.has(sessionId) &&
+      connection &&
+      !connection.retainOnStop &&
+      connection.isIdleForStop?.() === true
+    ) {
+      entry.prediction?.controller.abort()
+      return Promise.resolve()
+    }
     if (!entry || !connection?.retainOnStop || !connection.interrupt || !USER_STOP_REASONS.has(reason))
       // Durable shutdown preserves work; user Stop must record cancellation before closing.
       return close(!this.isShuttingDown && reason !== 'app-shutdown')
@@ -2714,6 +2729,7 @@ export class AgentSessionRuntimeService extends BaseService {
           channelContext: turn.channelContext,
           fastMode: turn.fastMode,
           headless: turn.headless === true,
+          useAgentDefaultModel: turn.headless === true && !turn.userMessage.delivery,
           ...(turn.permissionModeOverride ? { permissionModeOverride: turn.permissionModeOverride } : {}),
           trustedNotifyChannels: turn.trustedNotifyChannels
         }
@@ -2742,6 +2758,7 @@ export class AgentSessionRuntimeService extends BaseService {
       current.fastMode === target.fastMode &&
       current.channelContext === target.channelContext &&
       (current.headless === true) === (target.headless === true) &&
+      (current.useAgentDefaultModel === true) === (target.useAgentDefaultModel === true) &&
       current.permissionModeOverride === target.permissionModeOverride &&
       knowledgeScopeEquals(
         resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, current.knowledgeBaseIds),
@@ -2921,6 +2938,7 @@ export class AgentSessionRuntimeService extends BaseService {
       channelContext: target.channelContext,
       fastMode: target.fastMode,
       headless: target.headless,
+      useAgentDefaultModel: target.useAgentDefaultModel,
       ...(target.localPermissionMode ? { localPermissionMode: target.localPermissionMode } : {}),
       ...(target.permissionModeOverride ? { permissionModeOverride: target.permissionModeOverride } : {}),
       resumeToken: entry.lastResumeToken,
@@ -4160,9 +4178,11 @@ export class AgentSessionRuntimeService extends BaseService {
   private persistContextUsage(entry: AgentSessionRuntimeEntry, result: AgentSessionContextUsage['result']): void {
     if (!this.isCurrentEntry(entry)) return
     if (entry.contextUsageModel !== entry.modelId) return
-    application
-      .get('CacheService')
-      .setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), { modelId: entry.modelId, result })
+    application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), {
+      modelId: entry.modelId,
+      sessionId: entry.sessionId,
+      result
+    })
   }
 
   /**
@@ -4882,7 +4902,8 @@ export class AgentSessionRuntimeService extends BaseService {
     if (entry.agentType === 'pi-durable')
       agentSessionMessageService.publishStagedFollowup(entry.sessionId, pending.message.id)
     const liveAgent = agentService.getAgent(entry.agentId)
-    const sessionOverride = pending.headless ? null : this.readSessionModelOverride(entry.sessionId)
+    const sessionOverride =
+      pending.headless && !pending.message.delivery ? null : this.readSessionModelOverride(entry.sessionId)
     const effectiveModel = this.getAgentExecutionId(liveAgent, sessionOverride)
     if (effectiveModel && effectiveModel !== entry.modelId) {
       entry.modelId = effectiveModel
