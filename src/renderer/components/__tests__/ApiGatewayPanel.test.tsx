@@ -3,7 +3,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import en from '@renderer/i18n/locales/en-us.json'
 
@@ -29,6 +29,28 @@ vi.mock('react-i18next', async () => {
         ((locale as Record<string, string>)[key] ?? key).replace('{{name}}', options?.name ?? '')
     })
   }
+})
+
+const BROWSER_METHODS = ['hasPointerCapture', 'setPointerCapture', 'releasePointerCapture', 'scrollIntoView'] as const
+const originalBrowserMethods = BROWSER_METHODS.map((name) =>
+  Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)
+)
+
+beforeAll(() => {
+  for (const name of BROWSER_METHODS) {
+    Object.defineProperty(HTMLElement.prototype, name, {
+      configurable: true,
+      value: name === 'hasPointerCapture' ? () => false : () => {}
+    })
+  }
+})
+
+afterAll(() => {
+  BROWSER_METHODS.forEach((name, index) => {
+    const original = originalBrowserMethods[index]
+    if (original) Object.defineProperty(HTMLElement.prototype, name, original)
+    else Reflect.deleteProperty(HTMLElement.prototype, name)
+  })
 })
 
 const gatewayState = () => ({
@@ -155,5 +177,70 @@ describe('ApiGatewayPanel', () => {
     })
     rerender(<ApiGatewayPanel />)
     expect(keyField()).toHaveAttribute('type', 'password')
+  })
+
+  it('provides LAN help and describes the key transport when sharing is enabled in settings', () => {
+    const description = en['apiGateway.connections.lan_description']
+    const warning = en['apiGateway.connections.lan_http']
+    const { rerender } = render(<ApiGatewayPanel settingsLayout />)
+
+    expect(screen.getByRole('img', { name: description })).toBeVisible()
+    expect(screen.getByRole('switch', { name: en['apiGateway.connections.lan'] })).toHaveAccessibleDescription(
+      description
+    )
+    expect(screen.queryByText(warning)).not.toBeInTheDocument()
+
+    MockUsePreferenceUtils.setPreferenceValue('feature.api_gateway.lan_http_enabled', true)
+    rerender(<ApiGatewayPanel settingsLayout />)
+
+    expect(screen.getByText(warning)).toBeVisible()
+    expect(screen.getByLabelText(en['apiGateway.fields.apiKey.label'])).toHaveAccessibleDescription(warning)
+  })
+
+  it('renders a labeled ghost-sm address selector when multiple LAN origins exist and updates copied endpoints', async () => {
+    const firstOrigin = 'http://192.168.0.162:23335'
+    const secondOrigin = 'http://10.0.0.5:23335'
+    const state = gatewayState()
+    MockUsePreferenceUtils.setPreferenceValue('feature.api_gateway.lan_http_enabled', true)
+    useApiGatewayMock.mockReturnValue({
+      ...state,
+      apiGatewayConfig: { ...state.apiGatewayConfig, enabled: true, host: '0.0.0.0', port: 23335 },
+      apiGatewayRunning: true,
+      apiGatewayEndpoint: { host: '0.0.0.0', port: 23335 }
+    })
+    vi.mocked(window.api.ipcApi.request).mockImplementation((route) => {
+      if (route === 'api_gateway.lan_http.addresses') {
+        return Promise.resolve({ ok: true, data: [firstOrigin, secondOrigin] })
+      }
+      if (route === 'api_gateway.models') {
+        return Promise.resolve({ ok: true, data: [] })
+      }
+      return Promise.resolve({ ok: true, data: undefined })
+    })
+
+    const user = userEvent.setup()
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <ApiGatewayPanel />
+      </SWRConfig>
+    )
+
+    const lanRegion = screen.getByRole('region', { name: en['apiGateway.connections.lan_title'] })
+    const trigger = await within(lanRegion).findByRole('combobox', { name: en['deviceConnections.pairing.address'] })
+    expect(within(lanRegion).getByText(en['apiGateway.connections.lan_description'])).toBeVisible()
+    expect(within(lanRegion).getByText(en['deviceConnections.pairing.address'])).toBeVisible()
+    expect(trigger).toHaveAttribute('data-variant', 'ghost')
+    expect(trigger).toHaveAttribute('data-size', 'sm')
+    expect(trigger).toHaveTextContent(firstOrigin)
+
+    await user.click(trigger)
+    await user.click(await screen.findByRole('option', { name: secondOrigin }))
+    expect(trigger).toHaveTextContent(secondOrigin)
+
+    const copyButtons = within(lanRegion).getAllByRole('button', {
+      name: `Copy · ${en['settings.models.base_url']}`
+    })
+    await user.click(copyButtons[0])
+    expect(await navigator.clipboard.readText()).toBe(`${secondOrigin}/v1`)
   })
 })

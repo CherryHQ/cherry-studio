@@ -18,7 +18,11 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbType } from '@data/db/types'
-import { notifyModelsDeleted, selectSessionsUsingModelsTx } from '@data/services/modelDeletionEffects'
+import {
+  clearSessionsUsingLocalModelsTx,
+  notifyModelsDeleted,
+  selectSessionsUsingModelsTx
+} from '@data/services/modelDeletionEffects'
 import { pinService } from '@data/services/PinService'
 import {
   createCustomModel,
@@ -304,6 +308,7 @@ export const UPDATE_MODEL_FIELD_MAP: Array<keyof UpdateModelDto | [keyof UpdateM
   'maxInputTokens',
   'maxOutputTokens',
   'pricing',
+  'customParameters',
   'isEnabled',
   'isHidden',
   'isDeprecated',
@@ -343,6 +348,7 @@ function dtoToNewUserModel(dto: CreateModelDto): NewUserModelInput {
     reasoning: null,
     parameters: dto.parameterSupport ?? null,
     pricing: dto.pricing ?? null,
+    customParameters: dto.customParameters ?? null,
     isEnabled: true,
     isHidden: false
   }
@@ -408,6 +414,7 @@ function presetDeltaToNewUserModel(
     reasoning: mergeUserReasoning(null, dto.reasoning),
     parameters: fields.has('parameters') ? (dto.parameterSupport ?? null) : null,
     pricing: fields.has('pricing') ? (dto.pricing ?? null) : null,
+    customParameters: dto.customParameters ?? null,
     isEnabled: true,
     isHidden: false
   }
@@ -471,6 +478,7 @@ function customRowToRuntimeModel(row: UserModelRow): Model {
     userDefaultReasoningEffort: row.reasoning?.defaultEffort,
     parameterSupport: projectModelParameterSupport(row.parameters),
     pricing: row.pricing ?? undefined,
+    customParameters: row.customParameters ?? undefined,
     hasCustomPricing: row.pricing != null,
     isEnabled: row.isEnabled,
     isHidden: row.isHidden,
@@ -482,6 +490,7 @@ function customRowToRuntimeModel(row: UserModelRow): Model {
 function applyStoredModelState(model: Model, row: UserModelRow): Model {
   return {
     ...model,
+    customParameters: row.customParameters ?? undefined,
     hasCustomPricing: row.pricing != null,
     ...(model.reasoning && row.reasoning?.defaultEffort !== undefined
       ? { reasoning: { ...model.reasoning, defaultEffort: row.reasoning.defaultEffort } }
@@ -1211,11 +1220,9 @@ class ModelService {
               .all()
             deletedIds.push(...deletedRows.map((row) => row.id))
             if (deletedRows.length > 0) {
-              pinService.purgeForEntitiesTx(
-                tx,
-                'model',
-                deletedRows.map((row) => row.id)
-              )
+              const deletedChunkIds = deletedRows.map((row) => row.id)
+              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
           }
 
@@ -1268,6 +1275,7 @@ class ModelService {
             throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
           }
 
+          affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, [rows[0].id]))
           pinService.purgeForEntityTx(tx, 'model', rows[0].id)
         }),
       deleteModelsSqliteHandlers(`${providerId}/${modelId}`)
@@ -1332,11 +1340,9 @@ class ModelService {
               .all()
 
             if (deletedRows.length > 0) {
-              pinService.purgeForEntitiesTx(
-                tx,
-                'model',
-                deletedRows.map((row) => row.id)
-              )
+              const deletedChunkIds = deletedRows.map((row) => row.id)
+              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
           }
         }),

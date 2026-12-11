@@ -20,6 +20,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { EditorView } from '@renderer/types/app'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('NotesSettings')
 
@@ -40,7 +41,7 @@ const NotesSettings: FC = () => {
   const handleSelectWorkDirectory = async () => {
     try {
       setIsSelecting(true)
-      const result = await window.api.file.selectFolder({
+      const result = await ipcApi.request('file.select_folder', {
         title: t('notes.settings.data.current_work_directory')
       })
 
@@ -62,8 +63,9 @@ const NotesSettings: FC = () => {
     }
 
     try {
-      // 验证目录是否可用
-      const isValidDir = await window.api.file.validateNotesDirectory(tempPath)
+      const absolutePath = AbsoluteFilePathSchema.safeParse(tempPath)
+      const isValidDir =
+        absolutePath.success && (await ipcApi.request('file.validate_notes_directory', absolutePath.data))
 
       if (!isValidDir) {
         toast.error(t('notes.settings.data.invalid_directory'))

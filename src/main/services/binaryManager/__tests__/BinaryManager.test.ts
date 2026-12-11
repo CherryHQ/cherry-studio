@@ -106,6 +106,7 @@ vi.mock('@main/utils/shellEnv', () => ({
 }))
 
 vi.mock('@main/utils/commandResolver', () => ({
+  findAllCommandsInEnv: vi.fn(async () => []),
   findCommandInShellEnv: vi.fn(async () => null),
   findExecutable: vi.fn(() => null),
   findMiseExecutable: vi.fn(async () => null)
@@ -118,7 +119,8 @@ vi.mock('node:util', async (importOriginal) => {
 
 const { BinaryManager, validateBinaryToolDefinition } = await import('../BinaryManager')
 const { application } = await import('@application')
-const { findCommandInShellEnv, findExecutable, findMiseExecutable } = await import('@main/utils/commandResolver')
+const { findAllCommandsInEnv, findCommandInShellEnv, findExecutable, findMiseExecutable } =
+  await import('@main/utils/commandResolver')
 const { regionService } = await import('@main/services/RegionService')
 const { getInteractiveShellEnv, getRawShellEnv, refreshShellEnv } = await import('@main/utils/shellEnv')
 const { MockMainCacheServiceUtils } = await import('@test-mocks/main/CacheService')
@@ -253,17 +255,15 @@ describe('BinaryManager', () => {
 
   it('finds a system mise on PATH when the bundled binary is missing', async () => {
     const misePath = '/usr/local/bin/mise'
-    mockExecFileAsync.mockResolvedValue({ stdout: `${misePath}\n`, stderr: '' })
-    ;(mockFs.existsSync as any).mockImplementation((candidate: string) => candidate === misePath)
+    vi.mocked(findAllCommandsInEnv).mockImplementation(async (name) => (name === 'mise' ? [misePath] : []))
 
     const service = new BinaryManager()
 
     await expect((service as any).findMiseBin()).resolves.toBe(misePath)
-    expect(mockExecFileAsync).toHaveBeenCalledWith('which', ['mise'], expect.objectContaining({ timeout: 5000 }))
   })
 
-  it('reports no mise when the PATH lookup fails', async () => {
-    mockExecFileAsync.mockRejectedValue(Object.assign(new Error('not found'), { code: 1 }))
+  it('reports no mise when the PATH lookup finds nothing', async () => {
+    vi.mocked(findAllCommandsInEnv).mockResolvedValue([])
 
     const service = new BinaryManager()
 
