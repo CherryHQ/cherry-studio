@@ -1,4 +1,4 @@
-import { Check, ExternalLink, Plus } from 'lucide-react'
+import { Check, ArrowUpRight, Plus } from 'lucide-react'
 import { npxFinder } from 'npx-scope-finder'
 import { type FC, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -178,6 +178,7 @@ const NpxSearch: FC = () => {
                           toast.error(t('settings.mcp.addError'))
                         }
                       }}
+                      aria-label={isInstalled ? t('settings.mcp.npx_list.installed') : t('common.add')}
                       disabled={isInstalled}>
                       {isInstalled ? <Check size={14} className="text-primary" /> : <Plus size={14} />}
                     </Button>
@@ -194,7 +195,7 @@ const NpxSearch: FC = () => {
                     rel="noopener noreferrer"
                     className="selectable inline-flex items-center gap-1 text-sm text-link hover:underline">
                     {record.npmLink}
-                    <ExternalLink size={13} />
+                    <ArrowUpRight size={13} />
                   </a>
                 </div>
               </div>

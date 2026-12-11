@@ -17,12 +17,14 @@ interface TerminalOutputProps {
   content: string
   commandMode?: boolean
   maxHeight?: string
+  className?: string
 }
 
 export const TerminalOutput = memo(function TerminalOutput({
   content,
   commandMode = false,
-  maxHeight = '15rem'
+  maxHeight = '15rem',
+  className
 }: TerminalOutputProps) {
   const { theme } = useTheme()
   const isDark = theme !== ThemeMode.light
@@ -30,7 +32,7 @@ export const TerminalOutput = memo(function TerminalOutput({
   const colorized = useMemo(() => colorizeShellOutput(content, commandMode, palette), [content, commandMode, palette])
 
   return (
-    <TerminalContainer style={{ maxHeight }}>
+    <TerminalContainer className={className} style={{ maxHeight }}>
       <Ansi>{colorized}</Ansi>
     </TerminalContainer>
   )

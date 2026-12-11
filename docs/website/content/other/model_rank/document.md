@@ -4,7 +4,7 @@
 
 本榜单评测模型在文档理解与分析类任务（长文档、图表、扫描件等）上的表现。
 
-> **数据更新时间**: 2026-12-03 10:01:02 UTC / 2026-12-03 18:01:02 CST (北京时间)
+> **数据更新时间**: 2026-12-09 23:14:59 UTC / 2026-12-10 07:14:59 CST (北京时间)
 
 {% hint style="info" %}
 排行榜反映特定评测和用户投票偏好，不等同于模型在你的任务中一定更好。选择模型时还要考虑价格、速度、上下文、工具调用、隐私和地区可用性。
@@ -25,7 +25,7 @@
 |    9 | 5-16   | Gemini 3.8 Flash (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/3-8-flash-and-3-8-flash-cyber/)                   | 1484 (±7)  |  9,219 | $0.75 / $3.75  | 1M     |
 |   10 | 8-16   | Claude Sonnet 4.6 [<sup>1</sup>](https://www.anthropic.com/news/claude-sonnet-4-6)                                                                               | 1482 (±6)  | 60,926 | $1.5 / $7.5    | 1M     |
 |   11 | 8-17   | GPT-5.5 [<sup>1</sup>](https://openai.com/index/introducing-gpt-5-5/)                                                                                            | 1481 (±5)  | 27,656 | $5 / $30       | 1.1M   |
-|   12 | 8-19   | GPT-5.6 Sol (xHigh) [<sup>1</sup>](https://openai.com/index/gpt-5-6/)                                                                                            | 1480 (±7)  | 11,429 | $4 / $20       | N/A    |
+|   12 | 8-19   | GPT-5.6 Sol (xHigh) [<sup>1</sup>](https://openai.com/index/gpt-5-6/)                                                                                            | 1480 (±7)  | 11,429 | $5 / $30       | N/A    |
 |   13 | 8-20   | Gemini 3.7 Flash (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-3-7-flash/)                    | 1479 (±7)  | 10,005 | $0.75 / $3.75  | 1M     |
 |   14 | 8-23   | Claude Opus 4.8 (High) [<sup>1</sup>](https://www.anthropic.com/news/claude-opus-4-8)                                                                            | 1474 (±7)  | 12,037 | $5 / $25       | 1M     |
 |   15 | 9-23   | GPT-5.4 [<sup>1</sup>](https://platform.openai.com/docs/models/gpt-5.4)                                                                                          | 1472 (±6)  | 35,077 | $2.5 / $15     | 1.1M   |

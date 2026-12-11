@@ -81,16 +81,89 @@ describe('client tool validation through the gateway', () => {
       ])
       const { archive, prompt } = await createTestSession({ port: gatewayModel(model).upstream, tools: [tool] })
       const result = await prompt('use the optional tool')
-      if (input !== '{}') {
-        expect(executed).toEqual([])
-        expect(result?.outcome).toBe('failed')
-      } else {
+      if (input === '{}') {
         const archived = await archive()
         expect(executed).toEqual([{}])
         expect(archived.messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
           { type: 'text', text: 'complete' }
         ])
+      } else if (input === '{') {
+        const archived = await archive()
+        expect(executed).toEqual([])
+        expect(result?.outcome).toBe('completed')
+        expect(archived.messages.flatMap((message) => message.parts)).toContainEqual(
+          expect.objectContaining({ type: 'dynamic-tool', toolCallId: 'call', state: 'output-error' })
+        )
+        expect(archived.messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
+          { type: 'text', text: 'complete' }
+        ])
+      } else {
+        expect(executed).toEqual([])
+        expect(result?.outcome).toBe('failed')
       }
     }
   )
+
+  it('recovers when streamed tool call arguments are missing a closing brace', async () => {
+    const executed: unknown[] = []
+    const tool = defineTool({
+      name: 'read',
+      description: 'Read a file',
+      parameters: obj({ path: str(), intent: opt(str()) }),
+      async execute(args) {
+        executed.push(args)
+        return { output: [{ type: 'text', text: 'image loaded' }] }
+      }
+    })
+    const truncatedArgs = '{"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
+    const { model } = scriptedModel([
+      [
+        { type: 'tool-input-start', id: 'call_bad_json', toolName: 'read' },
+        { type: 'tool-input-delta', id: 'call_bad_json', delta: '{"path": "/tmp/az_ax2.png",' },
+        {
+          type: 'tool-input-delta',
+          id: 'call_bad_json',
+          delta: ' "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
+        },
+        { type: 'tool-input-end', id: 'call_bad_json' },
+        { type: 'tool-call', toolCallId: 'call_bad_json', toolName: 'read', input: truncatedArgs },
+        finish('tool-calls')
+      ],
+      [
+        { type: 'tool-call', toolCallId: 'call_fixed', toolName: 'read', input: '{"path":"/tmp/az_ax2.png"}' },
+        finish('tool-calls')
+      ],
+      [...textParts('answer', 'recovered'), finish('stop')]
+    ])
+    const { upstream, requests } = gatewayModel(model)
+    const { archive, prompt } = await createTestSession({ port: upstream, tools: [tool] })
+
+    const result = await prompt('Read the screenshot')
+    const archived = await archive()
+
+    expect(executed).toEqual([{ path: '/tmp/az_ax2.png' }])
+    expect(requests).toHaveLength(3)
+    expect(archived.messages.flatMap((message) => message.parts)).toContainEqual(
+      expect.objectContaining({ type: 'dynamic-tool', toolCallId: 'call_bad_json', state: 'output-error' })
+    )
+    expect(requests[1].messages).toContainEqual(
+      expect.objectContaining({
+        role: 'tool',
+        content: expect.arrayContaining([
+          expect.objectContaining({
+            toolCallId: 'call_bad_json',
+            output: expect.objectContaining({
+              value: expect.stringMatching(
+                /Invalid arguments for tool "read"[\s\S]*Expected ',' or '}' after property value in JSON at position 69[\s\S]*"intent": "确认辅助功能列表中 Cherry Studio 的开关状态"/
+              )
+            })
+          })
+        ])
+      })
+    )
+    expect(result?.outcome).toBe('completed')
+    expect(archived.messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
+      { type: 'text', text: 'recovered' }
+    ])
+  })
 })

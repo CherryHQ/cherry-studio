@@ -14,9 +14,25 @@ export const zcodeCli = {
   terminalArgs: [],
   cliLogin: [
     {
+      id: 'zcode-bigmodel-setup',
+      kind: 'terminal',
+      nameKey: 'local_agents.auth_zcode_bigmodel_setup',
+      hintKey: 'local_agents.auth_zcode_bigmodel_setup_hint',
+      args: ['setup', '--provider', 'bigmodel'],
+      recommended: true
+    },
+    {
+      id: 'zcode-zai-setup',
+      kind: 'terminal',
+      nameKey: 'local_agents.auth_zcode_zai_setup',
+      hintKey: 'local_agents.auth_zcode_zai_setup_hint',
+      args: ['setup', '--provider', 'zai']
+    },
+    {
       id: 'zcode-browser',
       kind: 'browser',
-      nameKey: 'local_agents.auth_open_browser',
+      nameKey: 'local_agents.auth_zcode_zai_browser',
+      hintKey: 'local_agents.auth_zcode_zai_browser_hint',
       args: ['login', '--no-browser'],
       autoOpenUrl: true
     }

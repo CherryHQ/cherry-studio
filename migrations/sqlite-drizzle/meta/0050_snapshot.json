@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f5c0c96e-7a19-492b-a4cf-6daf102f58c8",
+  "id": "0e6cd1d1-f5ae-435c-89a0-5bd57d8c667f",
   "prevId": "8b0da1c6-2a7a-4f74-ab7c-50298fd1cf2b",
   "tables": {
     "agent": {
@@ -3840,7 +3840,7 @@
       "checkConstraints": {
         "asmfr_role_check": {
           "name": "asmfr_role_check",
-          "value": "\"agent_session_message_file_ref\".\"role\" IN ('attachment', 'author_avatar', 'generated')"
+          "value": "\"agent_session_message_file_ref\".\"role\" IN ('attachment', 'author_avatar')"
         }
       }
     },
@@ -4035,7 +4035,7 @@
       "checkConstraints": {
         "cmfr_role_check": {
           "name": "cmfr_role_check",
-          "value": "\"chat_message_file_ref\".\"role\" IN ('attachment', 'tool_output', 'author_avatar', 'generated')"
+          "value": "\"chat_message_file_ref\".\"role\" IN ('attachment', 'tool_output', 'author_avatar')"
         }
       }
     },
@@ -7521,6 +7521,13 @@
         },
         "pricing": {
           "name": "pricing",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "custom_parameters": {
+          "name": "custom_parameters",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

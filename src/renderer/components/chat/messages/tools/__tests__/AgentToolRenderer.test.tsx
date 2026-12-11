@@ -189,7 +189,7 @@ describe('AgentExecutionTimeline', () => {
     'library.config.dialogs.create.result.start': 'Start conversation',
     'library.type.agent': 'Agent',
     'library.type.assistant': 'Assistant',
-    'settings.tool.file_processing.features.document_to_markdown.title': 'Document Processing',
+    'settings.tool.file_processing.features.document_to_markdown.title': 'Doc Parsing',
     'message.tools.subagent.requestedModel': 'Requested model: {{model}}',
     'message.tools.status.done': 'Done',
     'message.tools.units.item_one': '{{count}} item',

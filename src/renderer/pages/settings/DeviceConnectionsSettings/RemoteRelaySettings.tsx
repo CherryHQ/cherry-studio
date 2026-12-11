@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { relayOriginSchema } from '@cherrystudio/remote-protocol'
 import {
   Button,
+  ControlRow,
   Field,
   FieldError,
   FieldLabel,
@@ -20,6 +21,7 @@ import {
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
+import { settingsSelectContentClassName } from '@renderer/pages/settings/settingsStyles'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 
 import type { PairingPath, useRelayPreferences } from './useRelayPreferences'
@@ -38,7 +40,9 @@ export function RemoteRelaySettings({
   path,
   onCustomPath,
   isReady,
-  onScan
+  onScan,
+  draft,
+  onDraftChange
 }: {
   directSettings: ReactNode
   preferences: ReturnType<typeof useRelayPreferences>
@@ -46,6 +50,8 @@ export function RemoteRelaySettings({
   onCustomPath: (next: 'lan' | 'relay') => void
   isReady: boolean
   onScan: () => void
+  draft: string | undefined
+  onDraftChange: (next: string | undefined) => void
 }) {
   const { t } = useTranslation()
   const {
@@ -66,7 +72,6 @@ export function RemoteRelaySettings({
     : isOfficial && account && account.phase !== 'signed-in'
   const isAccountLoading = isOfficial && !enabled && loadState === 'loading'
   const isPlanRequired = enabled && runtime === 'entitlement_required'
-  const [draft, setDraft] = useState<string>()
   const [isInvalid, setIsInvalid] = useState(false)
   const address = draft ?? origin ?? ''
   const isSavedAddress = !!origin && address.trim() === origin
@@ -80,7 +85,7 @@ export function RemoteRelaySettings({
 
   const saveCustomAddress = async () => {
     if (!address.trim() && origin) {
-      if (await save({ origin: '', enabled: false })) setDraft(undefined)
+      if (await save({ origin: '', enabled: false })) onDraftChange(undefined)
       return
     }
     const parsed = relayOriginSchema.safeParse(address.trim())
@@ -88,12 +93,12 @@ export function RemoteRelaySettings({
       setIsInvalid(true)
       return
     }
-    if (await save({ mode: 'custom', origin: parsed.data, enabled: false })) setDraft(undefined)
+    if (await save({ mode: 'custom', origin: parsed.data, enabled: false })) onDraftChange(undefined)
   }
 
   const selectMode = async (mode: 'official' | 'custom') => {
     if (await save({ mode, enabled: false })) {
-      setDraft(undefined)
+      onDraftChange(undefined)
       setIsInvalid(false)
     }
   }
@@ -102,28 +107,87 @@ export function RemoteRelaySettings({
     if (enabled || (await save({ mode: 'official', enabled: true }))) await login()
   }
 
+  const methodSelect = (
+    <Select
+      value={isOfficial ? 'official' : 'custom'}
+      disabled={isSaving}
+      onValueChange={(next) => {
+        if (next === 'official' || next === 'custom') void selectMode(next)
+      }}>
+      <SelectTrigger id="device-connection-method" className="w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent className={settingsSelectContentClassName} align="end" position="popper">
+        <SelectItem value="official">{t('deviceConnections.relay.title')}</SelectItem>
+        <SelectItem value="custom">{t('deviceConnections.relay.customize')}</SelectItem>
+      </SelectContent>
+    </Select>
+  )
+
+  const showStatus = (isOfficial || enabled) && status !== 'sign_in_required'
+  const relayStatus = showStatus ? (
+    <span aria-live="polite" className="text-sm text-muted-foreground">
+      {isAccountLoading ? t('common.loading') : t(STATUS_MESSAGES[status])}
+    </span>
+  ) : null
+
+  const relayActions = (
+    <div className="flex flex-wrap items-center gap-2">
+      {isLoginRequired ? (
+        <Button size="lg" disabled={isSaving} loading={isAuthorizing} onClick={() => void signIn()}>
+          {t('deviceConnections.setup.login')}
+        </Button>
+      ) : isPlanRequired ? (
+        <Button size="lg" onClick={() => void startCherryCloudSubscription()}>
+          {t('deviceConnections.relay.view_plans')}
+        </Button>
+      ) : isReady && (isOfficial || isSavedAddress) ? (
+        <Button size="lg" onClick={onScan}>
+          {t('deviceConnections.setup.scan_action')}
+          <ArrowRight />
+        </Button>
+      ) : path === 'relay' && (!isSavedAddress || !enabled) ? (
+        <Button
+          size="lg"
+          variant={!address.trim() && origin ? 'outline' : 'default'}
+          type="submit"
+          form="pairing-relay-form"
+          disabled={isSaving || (!address.trim() && !origin)}>
+          {t(
+            isSavedAddress
+              ? 'deviceConnections.relay.connect'
+              : !address.trim() && origin
+                ? 'common.clear'
+                : 'common.save'
+          )}
+        </Button>
+      ) : isOfficial && !enabled && !isAccountLoading ? (
+        <Button size="lg" disabled={isSaving} onClick={() => void save({ enabled: true })}>
+          {t('deviceConnections.relay.connect')}
+        </Button>
+      ) : null}
+      {enabled && !isLoginRequired && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="font-normal text-muted-foreground"
+          disabled={isSaving}
+          onClick={() => void save({ enabled: false })}>
+          {t('deviceConnections.relay.disconnect')}
+        </Button>
+      )}
+    </div>
+  )
+
   return (
     <div className="flex flex-col gap-4">
       <Field className="gap-1.5">
         <FieldLabel htmlFor="device-connection-method">{t('deviceConnections.relay.method')}</FieldLabel>
-        <Select
-          value={isOfficial ? 'official' : 'custom'}
-          disabled={isSaving}
-          onValueChange={(next) => {
-            if (next === 'official' || next === 'custom') void selectMode(next)
-          }}>
-          <SelectTrigger id="device-connection-method" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent align="end" position="popper">
-            <SelectItem value="official">{t('deviceConnections.relay.title')}</SelectItem>
-            <SelectItem value="custom">{t('deviceConnections.relay.customize')}</SelectItem>
-          </SelectContent>
-        </Select>
+        {methodSelect}
       </Field>
       {!isOfficial && (
         <fieldset className="space-y-1.5">
-          <legend className="text-sm">{t('deviceConnections.setup.path')}</legend>
+          <legend className="text-sm font-medium">{t('deviceConnections.setup.path')}</legend>
           <RadioGroup
             className="flex flex-wrap gap-x-5"
             value={path}
@@ -132,10 +196,9 @@ export function RemoteRelaySettings({
               if (value === 'lan' || value === 'relay') onCustomPath(value)
             }}>
             {(['lan', 'relay'] as const).map((value) => (
-              <label key={value} className="flex cursor-pointer items-center gap-2 text-sm">
-                <RadioGroupItem value={value} />
+              <ControlRow key={value} control={<RadioGroupItem value={value} />}>
                 {t(value === 'lan' ? 'deviceConnections.lan.title' : 'deviceConnections.setup.self_hosted')}
-              </label>
+              </ControlRow>
             ))}
           </RadioGroup>
         </fieldset>
@@ -167,7 +230,7 @@ export function RemoteRelaySettings({
               aria-describedby={isInvalid ? 'remote-relay-error' : undefined}
               placeholder="https://relay.example.com"
               onChange={(event) => {
-                setDraft(event.target.value)
+                onDraftChange(event.target.value)
                 setIsInvalid(false)
               }}
             />
@@ -177,55 +240,8 @@ export function RemoteRelaySettings({
       )}
       {path !== 'lan' && (
         <div className="flex flex-col items-start gap-3">
-          {(isOfficial || enabled) && status !== 'sign_in_required' && (
-            <span aria-live="polite" className={isReady ? 'text-sm text-success' : 'text-sm text-muted-foreground'}>
-              {isAccountLoading ? t('common.loading') : t(STATUS_MESSAGES[status])}
-            </span>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            {isLoginRequired ? (
-              <Button size="lg" disabled={isSaving} loading={isAuthorizing} onClick={() => void signIn()}>
-                {t('deviceConnections.setup.login')}
-              </Button>
-            ) : isPlanRequired ? (
-              <Button size="lg" onClick={() => void startCherryCloudSubscription()}>
-                {t('deviceConnections.relay.view_plans')}
-              </Button>
-            ) : isReady && (isOfficial || isSavedAddress) ? (
-              <Button size="lg" onClick={onScan}>
-                {t('deviceConnections.setup.scan_action')}
-                <ArrowRight />
-              </Button>
-            ) : path === 'relay' && (!isSavedAddress || !enabled) ? (
-              <Button
-                size="lg"
-                type="submit"
-                form="pairing-relay-form"
-                disabled={isSaving || (!address.trim() && !origin)}>
-                {t(
-                  isSavedAddress
-                    ? 'deviceConnections.relay.connect'
-                    : !address.trim() && origin
-                      ? 'common.clear'
-                      : 'common.save'
-                )}
-              </Button>
-            ) : isOfficial && !enabled && !isAccountLoading ? (
-              <Button size="lg" disabled={isSaving} onClick={() => void save({ enabled: true })}>
-                {t('deviceConnections.relay.connect')}
-              </Button>
-            ) : null}
-            {enabled && !isLoginRequired && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="font-normal text-muted-foreground"
-                disabled={isSaving}
-                onClick={() => void save({ enabled: false })}>
-                {t('deviceConnections.relay.disconnect')}
-              </Button>
-            )}
-          </div>
+          {relayStatus}
+          {relayActions}
         </div>
       )}
       {path === 'lan' && directSettings}

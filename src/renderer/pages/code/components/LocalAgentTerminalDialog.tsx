@@ -7,6 +7,7 @@ import { useAvailableTerminals } from '@renderer/hooks/agent/useAvailableTermina
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { codeCliForLocalAgent } from '@renderer/utils/agent/codeCliForLocalAgent'
+import { getErrorMessage } from '@renderer/utils/error'
 import type { LocalAgentPreset } from '@shared/ai/localAgent'
 import type { CodeCliConfigs, CodeCliWorkspace } from '@shared/data/preference/preferenceTypes'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -68,7 +69,7 @@ export function LocalAgentTerminalDialog({
       })
       if (selected) setDirectory(selected)
     } catch (error) {
-      toast.error(String(error))
+      toast.error(getErrorMessage(error))
     }
   }
   const launch = async () => {
@@ -89,7 +90,7 @@ export function LocalAgentTerminalDialog({
       })
       if (await onLaunch({ directory, terminal })) close()
     } catch (error) {
-      toast.error(String(error))
+      toast.error(getErrorMessage(error))
     } finally {
       setLaunching(false)
     }
@@ -103,7 +104,7 @@ export function LocalAgentTerminalDialog({
         directoryHistory: shared.directoryHistory.filter((entry) => entry !== path)
       })
     } catch (error) {
-      toast.error(String(error))
+      toast.error(getErrorMessage(error))
     }
   }
   return (

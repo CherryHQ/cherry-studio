@@ -367,6 +367,16 @@ export const RuntimeModelPricingSchema = z
   })
 export type RuntimeModelPricing = z.infer<typeof RuntimeModelPricingSchema>
 
+export const CustomParametersSchema = z.array(
+  z.discriminatedUnion('type', [
+    z.object({ name: z.string(), type: z.literal('string'), value: z.string() }),
+    z.object({ name: z.string(), type: z.literal('number'), value: z.number() }),
+    z.object({ name: z.string(), type: z.literal('boolean'), value: z.boolean() }),
+    z.object({ name: z.string(), type: z.literal('json'), value: z.unknown() })
+  ])
+)
+export type CustomParameter = z.infer<typeof CustomParametersSchema>[number]
+
 export const ModelSchema = z.object({
   /** Unique identifier: "providerId::modelId" */
   id: UniqueModelIdSchema,
@@ -433,6 +443,7 @@ export const ModelSchema = z.object({
     .optional(),
   /** Parameter support */
   parameterSupport: RuntimeParameterSupportSchema.optional(),
+  customParameters: CustomParametersSchema.optional(),
 
   pricing: RuntimeModelPricingSchema.optional(),
   /** Runtime provenance; never inferred by comparing prices with the catalog. */

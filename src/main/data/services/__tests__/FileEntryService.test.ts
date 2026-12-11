@@ -59,9 +59,7 @@ describe('FileEntryService', () => {
       const entry = fileEntryService.findById(id)
       expect(entry?.id).toBe(id)
       expect(entry?.origin).toBe('internal')
-      if (entry?.origin === 'internal') {
-        expect(entry.size).toBe(11)
-      }
+      expect(entry).toMatchObject({ size: 11 })
     })
 
     it('returns null for missing id', async () => {
@@ -105,11 +103,7 @@ describe('FileEntryService', () => {
       })
 
       const entry = fileEntryService.findById(id)
-      if (entry?.origin === 'internal') {
-        expect(entry.deletedAt).toBe(now)
-      } else {
-        throw new Error('expected internal entry')
-      }
+      expect(entry).toMatchObject({ origin: 'internal', deletedAt: now })
     })
   })
 
@@ -1234,10 +1228,7 @@ describe('FileEntryService', () => {
       })
       expect(entry.id).toBe(id)
       expect(entry.origin).toBe('internal')
-      if (entry.origin === 'internal') {
-        expect(entry.size).toBe(11)
-        expect(entry.contentHash).toBeNull()
-      }
+      expect(entry).toMatchObject({ size: 11, contentHash: null })
       expect(entry.createdAt).toBeGreaterThan(0)
       expect(entry.updatedAt).toBeGreaterThan(0)
     })
@@ -1269,9 +1260,7 @@ describe('FileEntryService', () => {
       // come from File IPC `getMetadata`); the DB still stores `size: null`.
       expect(entry.origin).toBe('external')
       expect(entry).not.toHaveProperty('size')
-      if (entry.origin === 'external') {
-        expect(entry.externalPath).toBe('/Users/me/doc.pdf')
-      }
+      expect(entry).toMatchObject({ externalPath: '/Users/me/doc.pdf' })
     })
 
     it('throws when external row has non-null size (schema mirrors fe_size_internal_only)', async () => {
@@ -2272,9 +2261,7 @@ describe('FileEntryService', () => {
       const entries = fileEntryService.findMany({ origin: 'external' })
       expect(entries.map((e) => e.id)).toEqual([id])
       expect(entries[0].origin).toBe('external')
-      if (entries[0].origin === 'external') {
-        expect(entries[0].externalPath).toBe(nfdPath) // byte-faithful, still NFD
-      }
+      expect(entries[0]).toMatchObject({ externalPath: nfdPath }) // byte-faithful, still NFD
       expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
     })
 

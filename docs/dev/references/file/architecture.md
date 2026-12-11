@@ -173,10 +173,11 @@ Path mutations are guarded against targeting FileManager's managed storage.
 
 ### 3.3 Legacy Preload Surface
 
-The migration is incomplete. `FileManager.registerIpcHandlers()` still registers legacy channels
-for single internal/external creation, physical-path lookup, permanent deletion, and `runSweep`.
-`src/main/ipc.ts` still registers `listDirectory` and `listDirectoryEntries`. Existing renderer
-consumers reach these through `window.api.file`.
+The migration is incomplete. `FileManager` no longer registers legacy channels: single
+internal/external creation and physical-path lookup are IpcApi routes, and `runSweep` is main-only.
+`src/main/ipc.ts` still registers the remaining legacy `File_*` channels, such as `listDirectory`
+and `listDirectoryEntries`, behind `handleGuarded`. Existing renderer consumers reach these through
+`window.api.file`.
 
 New file routes should use IpcApi. When changing an existing route, first check whether its live
 contract is in `src/shared/ipc/schemas/file.ts` or is still one of the legacy handlers; do not infer

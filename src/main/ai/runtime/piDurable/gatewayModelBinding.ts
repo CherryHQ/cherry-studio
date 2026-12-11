@@ -105,7 +105,8 @@ export async function createPiGatewayModelBinding(
         input: modalities,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: resolveAgentContextWindow(model),
-        maxTokens: model.maxOutputTokens ?? 8_192,
+        // Durable treats zero as an unknown ceiling when budgeting summaries.
+        maxTokens: model.maxOutputTokens ?? 0,
         ...(Object.keys(compat).length > 0 ? { compat } : {})
       }
     ],
@@ -151,6 +152,9 @@ export async function createPiGatewayModelBinding(
           options?.signal?.throwIfAborted()
           const stream = streamSimple(model, preparePiReplay(context, model, routeId), {
             ...options,
+            // Anthropic Messages requires a request budget even when the model ceiling is unknown.
+            maxTokens:
+              options?.maxTokens ?? (model.api === 'anthropic-messages' && model.maxTokens === 0 ? 8_192 : undefined),
             objectTransports: gateway.createAgentObjectTransports({
               ...input,
               replayRouteId: routeId,

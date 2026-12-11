@@ -4,7 +4,7 @@
 
 本榜单评测多模态模型在图像理解类任务上的表现。
 
-> **数据更新时间**: 2026-12-03 10:01:02 UTC / 2026-12-03 18:01:02 CST (北京时间)
+> **数据更新时间**: 2026-12-09 23:14:59 UTC / 2026-12-10 07:14:59 CST (北京时间)
 
 {% hint style="info" %}
 排行榜反映特定评测和用户投票偏好，不等同于模型在你的任务中一定更好。选择模型时还要考虑价格、速度、上下文、工具调用、隐私和地区可用性。
@@ -30,7 +30,7 @@
 |   14 | 2-36   | GPT-6.1 Sol (Max) [<sup>1</sup>](https://openai.com/index/introducing-gpt-6-1-sol/)                                                                              | 1289 (±9)  |  5,555 | $2 / $10       | 1.1M  |
 |   15 | 2-35   | Gemini 3 Pro [<sup>1</sup>](https://aistudio.google.com/app/prompts/new_chat?model=gemini-3-pro-preview)                                                         | 1289 (±7)  | 13,465 | $2 / $12       | 1M    |
 |   16 | 2-36   | Claude Fable 5.1 (Max) [<sup>1</sup>](https://www.anthropic.com/claude-fable-and-mythos-5-1)                                                                     | 1289 (±8)  |  7,598 | $10 / $50      | 1M    |
-|   17 | 2-36   | GPT-5.6 Sol (xHigh) [<sup>1</sup>](https://openai.com/index/gpt-5-6/)                                                                                            | 1288 (±7)  | 12,237 | $4 / $20       | N/A   |
+|   17 | 2-36   | GPT-5.6 Sol (xHigh) [<sup>1</sup>](https://openai.com/index/gpt-5-6/)                                                                                            | 1288 (±7)  | 12,237 | $5 / $30       | N/A   |
 |   18 | 2-36   | Muse Spark 1.3 (Max) [<sup>1</sup>](https://developer.meta.com/ai/models/muse-spark/)                                                                            | 1287 (±7)  | 10,036 | N/A            | N/A   |
 |   19 | 4-37   | Claude Opus 4.8 (High) [<sup>1</sup>](https://www.anthropic.com/news/claude-opus-4-8)                                                                            | 1285 (±6)  | 18,104 | $5 / $25       | 1M    |
 |   20 | 5-37   | Claude Opus 5 (High) [<sup>1</sup>](https://www.anthropic.com/news/claude-opus-5)                                                                                | 1285 (±6)  | 19,202 | $5 / $25       | 1M    |

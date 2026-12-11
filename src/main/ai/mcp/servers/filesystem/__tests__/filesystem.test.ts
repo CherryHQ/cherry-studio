@@ -170,12 +170,12 @@ describe('filesystem MCP security', () => {
     await fs.symlink(outsideRoot, path.join(workspaceRoot, 'escape-dir'))
 
     // Mock ripgrep to return both files (simulating --follow traversing the symlink)
-    vi.spyOn(types, 'runRipgrep').mockResolvedValue({
-      ok: true,
-      stdout: [legitFile, secretFile].join('\n'),
-      stderr: '',
-      exitCode: 0
-    })
+    vi.spyOn(types, 'streamRipgrep').mockImplementation(async () => ({
+      lines: (async function* () {
+        yield* [legitFile, secretFile]
+      })(),
+      result: Promise.resolve({ started: true, exitCode: 0, stderr: '', timedOut: false })
+    }))
 
     const result = await globTool({ pattern: '*.txt' }, workspaceRoot)
     const content = result.content[0]

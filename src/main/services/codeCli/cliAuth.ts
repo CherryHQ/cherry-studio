@@ -2,8 +2,9 @@ import { application } from '@application'
 import type { RuntimeLoginHost, RuntimeLoginRequest } from '@cherrystudio/agent-runtime'
 import { type CliAuthCommandSpec, planCliLogin } from '@cherrystudio/agent-runtime/cli'
 import { runCliLogin } from '@cherrystudio/agent-runtime/stdio'
+import { prepareLocalRuntimeCliLogin } from '@main/ai/runtime/LocalRuntimeDriver'
 import { spawnLocalAgentStdio } from '@main/ai/runtime/stdioProcess'
-import { getLocalAgentProtocol, type LocalAgentConfiguration, localCliPresetById } from '@shared/ai/localAgent'
+import { type LocalAgentConfiguration, localCliPresetById } from '@shared/ai/localAgent'
 
 import { resolveLocalAgentCli } from './localAgentCli'
 
@@ -20,16 +21,10 @@ export async function authenticateViaCli(
   host: RuntimeLoginHost,
   signal: AbortSignal
 ) {
-  const prepareLogin =
-    getLocalAgentProtocol(config.presetId) === 'acp'
-      ? (await import('@main/ai/runtime/acp/acpPresets')).acpPreset(config.presetId)?.prepareLoginCommand
-      : undefined
-  const launch = prepareLogin
-    ? prepareLogin({
-        ...(await (await import('@main/ai/runtime/acp/acpLaunch')).resolveAcpLaunch(config, signal, 'account')),
-        args: spec.args
-      })
-    : { ...(await resolveLocalAgentCli(config, signal)), args: spec.args }
+  const launch = (await prepareLocalRuntimeCliLogin(config, spec, signal)) ?? {
+    ...(await resolveLocalAgentCli(config, signal)),
+    args: spec.args
+  }
   let openedUrl: string | undefined
   await runCliLogin(
     { ...launch, cwd: application.getPath('cherry.bin') },

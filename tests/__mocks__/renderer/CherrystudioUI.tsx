@@ -102,6 +102,22 @@ export const MockCherrystudioUI = {
     </button>
   ),
   ContextMenuTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  ControlRow: ({ as = 'label', control, slotClassName, children, ...props }: any) => {
+    const Comp = as === 'div' ? 'div' : 'label'
+    return (
+      <Comp data-slot="control-row" {...props}>
+        <span data-slot="control-slot" className={slotClassName}>
+          {control}
+        </span>
+        {children}
+      </Comp>
+    )
+  },
+  ControlSlot: ({ children, ...props }: any) => (
+    <span data-slot="control-slot" {...props}>
+      {children}
+    </span>
+  ),
   CustomTag: ({ children, ...props }: { children?: ReactNode }) => <span {...props}>{children}</span>,
   DescriptionSwitch: ({ checked, description, disabled, label, onCheckedChange, position = 'right' }: any) => (
     <label data-position={position}>
@@ -127,9 +143,10 @@ export const MockCherrystudioUI = {
     />
   ),
   Dialog: ({ children, open }: { children?: ReactNode; open?: boolean }) => (open ? <>{children}</> : null),
-  DialogContent: ({ children, closeOnOverlayClick, showCloseButton, ...props }: any) => {
+  DialogContent: ({ children, closeOnOverlayClick, showCloseButton, surface, ...props }: any) => {
     void closeOnOverlayClick
     void showCloseButton
+    void surface
     return (
       <div role="dialog" {...props}>
         {children}
@@ -147,6 +164,11 @@ export const MockCherrystudioUI = {
     </div>
   ),
   FieldError: ({ children, ...props }: { children?: ReactNode }) => <p {...props}>{children}</p>,
+  FloatingSurface: ({ children, ...props }: ComponentProps<'div'>) => (
+    <div data-slot="floating-surface" {...props}>
+      {children}
+    </div>
+  ),
   Input: (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
   Label: ({ children, ...props }: { children?: ReactNode }) => <label {...props}>{children}</label>,
   // Content deliberately dropped: a tooltip is not an accessible name, so a trigger that
