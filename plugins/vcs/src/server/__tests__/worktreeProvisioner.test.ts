@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 
 import { createGitContextProvider } from '../agentContext'
-import { createGit } from '../git'
+import { createGit, normalizeGitStderr } from '../git'
 import { DEFAULT_VCS_SETTINGS } from '../settings'
 import { createWorktreeProvisioner, parseStatus, type WorktreeState } from '../worktreeProvisioner'
 
@@ -349,5 +349,32 @@ describe('createWorktreeProvisioner with settings', () => {
         call()
       )
     ).rejects.toThrow(/Refusing to remove/)
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses a POSIX shell script hook and mode bits.
+  it.skipIf(process.platform === 'win32')(
+    'ignores broken post-checkout hooks in the source repository when creating a worktree',
+    async () => {
+      const hookPath = path.join(repo, '.git', 'hooks', 'post-checkout')
+      await writeFile(hookPath, '#!/bin/sh\necho "exec: prek: not found" >&2\nexit 127\n')
+      await chmod(hookPath, 0o755)
+
+      const p = createWorktreeProvisioner({
+        git,
+        worktreesRoot,
+        logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+      })
+      const { path: worktree } = await p.provision(
+        { parentPath: repo, options: { branch: 'pr/27180' }, onProgress: () => {} },
+        call()
+      )
+      expect(existsSync(path.join(worktree, 'a.txt'))).toBe(true)
+    }
+  )
+
+  it('collapses terminal carriage-return progress overwrites in Git stderr', () => {
+    const raw =
+      'Updating files: 12% (1800/15330)\rUpdating files: 64% (9812/15330)\rUpdating files: 100% (15330/15330), done.\nfatal: failed\r\n'
+    expect(normalizeGitStderr(raw)).toBe('Updating files: 100% (15330/15330), done.\nfatal: failed')
   })
 })

@@ -573,9 +573,9 @@ export function GitHubPrAgentDrawer({
           </div>
 
           {errorMsg && (
-            <div className="flex items-start gap-2 rounded-lg border border-error-border bg-error-subtle p-2.5 text-[11px] text-error-subtle-foreground">
+            <div className="flex max-h-36 items-start gap-2 overflow-y-auto rounded-lg border border-error-border bg-error-subtle p-2.5 text-[11px] text-error-subtle-foreground">
               <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-              <span className="break-words">{errorMsg}</span>
+              <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">{errorMsg}</span>
             </div>
           )}
 

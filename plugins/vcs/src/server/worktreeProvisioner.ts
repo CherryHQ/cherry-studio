@@ -100,9 +100,9 @@ export function createWorktreeProvisioner(deps: {
         onProgress({ stageKey: 'worktree.progress.creating' })
         await git.run(
           created
-            ? ['worktree', 'add', '-b', branch, worktreePath, baseRef]
-            : ['worktree', 'add', worktreePath, branch],
-          { cwd, signal, timeoutMs: 120_000 }
+            ? ['worktree', 'add', '--quiet', '-b', branch, worktreePath, baseRef]
+            : ['worktree', 'add', '--quiet', worktreePath, branch],
+          { cwd, signal, timeoutMs: 120_000, skipHooks: true }
         )
       } catch (error) {
         if (await isInside(activeWorktreesRoot, worktreePath)) {

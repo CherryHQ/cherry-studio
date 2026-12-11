@@ -10,6 +10,20 @@ const DEFAULT_TIMEOUT_MS = 30_000
 const MAX_BUFFER = 10 * 1024 * 1024
 const MACOS_GIT_SHIM = '/usr/bin/git'
 
+/** Collapses terminal CR progress overwrites (`\r`) in captured Git stderr lines. */
+export function normalizeGitStderr(raw: string): string {
+  return raw
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => {
+      if (!line.includes('\r')) return line
+      const segments = line.split('\r').filter((segment) => segment.length > 0)
+      return segments.at(-1) ?? ''
+    })
+    .join('\n')
+    .trim()
+}
+
 export type GitUnavailableReason = 'not_found' | 'macos_clt_missing'
 
 export class GitUnavailableError extends Error {
@@ -42,6 +56,7 @@ export interface GitExecOptions {
   readonly signal?: AbortSignal
   readonly timeoutMs?: number
   readonly env?: Readonly<Record<string, string>>
+  readonly skipHooks?: boolean
 }
 
 export interface GitEnvironmentStatus {
@@ -101,7 +116,11 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
           throw error
         }))
     const [executable, shellEnv] = await Promise.all([executablePromise, system.shellEnv(options.signal)])
-    const finalArgs = platform === 'win32' ? ['-c', 'core.longpaths=true', ...args] : [...args]
+    const finalArgs = [
+      ...(platform === 'win32' ? ['-c', 'core.longpaths=true'] : []),
+      ...(options.skipHooks ? ['-c', `core.hooksPath=${platform === 'win32' ? 'NUL' : '/dev/null'}`] : []),
+      ...args
+    ]
     try {
       const { stdout } = await execFileAsync(executable, finalArgs, {
         cwd: options.cwd,
@@ -122,7 +141,7 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     } catch (error) {
       if (options.signal?.aborted) throw error
       const failure = error as { code?: unknown; stderr?: unknown; stdout?: unknown; message?: string }
-      const stderr = typeof failure.stderr === 'string' ? failure.stderr.trim() : ''
+      const stderr = typeof failure.stderr === 'string' ? normalizeGitStderr(failure.stderr) : ''
       const stdout = typeof failure.stdout === 'string' ? failure.stdout : ''
       throw new GitCommandError(
         `git ${args.join(' ')} failed: ${stderr || failure.message || 'unknown error'}`,
