@@ -1,4 +1,4 @@
-import { Blocks, FolderOpen, Globe, Package, Server, Sparkles } from 'lucide-react'
+import { FolderOpen, Globe, Package } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
-  Separator,
+  ScrollArea,
   Tabs,
   TabsContent,
   TabsList,
@@ -21,6 +21,7 @@ import {
 } from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 
 type SourceTab = 'url' | 'local_dir' | 'zip'
@@ -35,6 +36,12 @@ function getTransportLabel(type: 'stdio' | 'sse' | 'streamableHttp'): string {
   if (type === 'streamableHttp') return 'Streamable HTTP'
   if (type === 'sse') return 'SSE'
   return 'stdio'
+}
+
+function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): string {
+  if (type === 'sse') return 'border border-success-border bg-success-subtle text-success-subtle-foreground'
+  if (type === 'streamableHttp') return 'border border-info-border bg-info-subtle text-info-subtle-foreground'
+  return 'border-0 bg-muted text-muted-foreground'
 }
 
 export function InstallPluginDialog({ open, onOpenChange, onInstalled }: InstallPluginDialogProps) {
@@ -148,7 +155,7 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent size="lg" closeLabel={t('common.close')} closeOnOverlayClick={!installing}>
         <DialogHeader>
           <DialogTitle>
             {preview ? t('settings.plugins.installReviewTitle') : t('settings.plugins.installDialogTitle')}
@@ -160,8 +167,8 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
 
         {!preview ? (
           <div className="flex flex-col gap-4">
-            <Tabs value={sourceTab} onValueChange={handleTabChange}>
-              <TabsList className="grid w-full grid-cols-3">
+            <Tabs variant="line" value={sourceTab} onValueChange={handleTabChange}>
+              <TabsList className="w-full border-b border-border-subtle">
                 <TabsTrigger value="url" className="gap-1.5">
                   <Globe className="size-3.5" />
                   <span>{t('settings.plugins.sourceUrl')}</span>
@@ -178,6 +185,7 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
 
               <TabsContent value="url" className="mt-3 flex flex-col gap-2">
                 <Input
+                  className="h-8 text-sm"
                   placeholder={t('settings.plugins.sourceUrlPlaceholder')}
                   value={target}
                   disabled={loading}
@@ -197,6 +205,7 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
               <TabsContent value="local_dir" className="mt-3 flex flex-col gap-2">
                 <div className="flex items-center gap-2">
                   <Input
+                    className="h-8 text-sm"
                     placeholder={t('settings.plugins.sourceLocalFolderPlaceholder')}
                     value={target}
                     disabled={loading}
@@ -205,7 +214,13 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
                       setErrorMessage(null)
                     }}
                   />
-                  <Button type="button" variant="outline" disabled={loading} onClick={() => void handlePickFolder()}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8"
+                    disabled={loading}
+                    onClick={() => void handlePickFolder()}>
                     {t('settings.plugins.browse')}
                   </Button>
                 </div>
@@ -214,6 +229,7 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
               <TabsContent value="zip" className="mt-3 flex flex-col gap-2">
                 <div className="flex items-center gap-2">
                   <Input
+                    className="h-8 text-sm"
                     placeholder={t('settings.plugins.sourceZipPlaceholder')}
                     value={target}
                     disabled={loading}
@@ -222,7 +238,13 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
                       setErrorMessage(null)
                     }}
                   />
-                  <Button type="button" variant="outline" disabled={loading} onClick={() => void handlePickZip()}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8"
+                    disabled={loading}
+                    onClick={() => void handlePickZip()}>
                     {t('settings.plugins.browse')}
                   </Button>
                 </div>
@@ -232,36 +254,37 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
             {errorMessage && <Alert type="error" showIcon description={errorMessage} />}
           </div>
         ) : (
-          <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto pr-1">
+          <ScrollArea className="-mx-1 max-h-[55vh]" contentProps={{ className: 'flex flex-col gap-4 px-1 py-0.5' }}>
             <div className="flex items-start gap-3">
-              {preview.display.logoDataUrl ? (
+              {preview.display.logoDataUrl && (
                 <img
                   src={preview.display.logoDataUrl}
                   alt={preview.display.displayName}
-                  className="size-10 shrink-0 rounded-lg border border-border object-contain p-1"
+                  className="size-9 shrink-0 rounded-lg border border-border-subtle object-contain p-1"
                 />
-              ) : (
-                <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-background-subtle">
-                  <Blocks className="size-5 text-muted-foreground" />
-                </div>
               )}
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="truncate text-sm font-medium text-foreground">{preview.display.displayName}</span>
-                  <Badge variant="secondary">v{preview.version}</Badge>
+                  <span className="truncate text-sm font-semibold text-foreground">{preview.display.displayName}</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">v{preview.version}</span>
                   {preview.isUpgrade && (
-                    <Badge variant="outline">
+                    <Badge
+                      variant="secondary"
+                      className="border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
                       {t('settings.plugins.upgradeBadge', {
                         version: preview.existingVersion ?? '0.0.0'
                       })}
                     </Badge>
                   )}
+                  {preview.display.developerName && (
+                    <span className="truncate text-xs text-muted-foreground">
+                      <span aria-hidden="true">· </span>
+                      <span>{preview.display.developerName}</span>
+                    </span>
+                  )}
                 </div>
-                {preview.display.developerName && (
-                  <div className="text-xs text-muted-foreground">{preview.display.developerName}</div>
-                )}
                 {(preview.display.shortDescription || preview.display.longDescription) && (
-                  <p className="mt-1 text-xs text-muted-foreground">
+                  <p className="mt-1 text-xs leading-4 text-muted-foreground">
                     {preview.display.shortDescription ?? preview.display.longDescription}
                   </p>
                 )}
@@ -273,22 +296,21 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
             )}
 
             {preview.skills.length > 0 && (
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                  <Sparkles className="size-3.5 text-muted-foreground" />
-                  <span>{t('settings.plugins.skillsSection', { count: preview.skills.length })}</span>
+              <div className="flex flex-col gap-1.5">
+                <div className="text-xs font-semibold text-foreground">
+                  {t('settings.plugins.skillsSection', { count: preview.skills.length })}
                 </div>
-                <div className="flex flex-col gap-1.5 rounded-md border border-border p-2.5">
+                <div className="divide-y divide-border-subtle border-y border-border-subtle">
                   {preview.skills.slice(0, 8).map((skill) => (
-                    <div key={skill.id} className="min-w-0">
+                    <div key={skill.id} className="min-w-0 py-2">
                       <div className="truncate text-xs font-medium text-foreground">{skill.name}</div>
                       {skill.description && (
-                        <div className="truncate text-xs text-muted-foreground">{skill.description}</div>
+                        <div className="mt-0.5 truncate text-xs text-muted-foreground">{skill.description}</div>
                       )}
                     </div>
                   ))}
                   {preview.skills.length > 8 && (
-                    <div className="text-xs text-muted-foreground">
+                    <div className="py-2 text-xs text-muted-foreground">
                       {t('settings.plugins.moreItemsCount', { count: preview.skills.length - 8 })}
                     </div>
                   )}
@@ -297,23 +319,27 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
             )}
 
             {preview.mcpServers.length > 0 && (
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                  <Server className="size-3.5 text-muted-foreground" />
-                  <span>{t('settings.plugins.mcpServersSection', { count: preview.mcpServers.length })}</span>
+              <div className="flex flex-col gap-1.5">
+                <div className="text-xs font-semibold text-foreground">
+                  {t('settings.plugins.mcpServersSection', { count: preview.mcpServers.length })}
                 </div>
-                <div className="flex flex-col gap-2 rounded-md border border-border p-2.5">
+                <div className="divide-y divide-border-subtle border-y border-border-subtle">
                   {preview.mcpServers.map((server) => (
-                    <div key={server.key} className="flex flex-col gap-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-xs font-medium text-foreground">{server.name}</span>
-                        <Badge variant="outline" className="text-[10px]">
-                          {getTransportLabel(server.type)}
-                        </Badge>
+                    <div key={server.key} className="flex items-center justify-between gap-3 py-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-foreground">{server.name}</div>
+                        <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                          {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
+                        </div>
                       </div>
-                      <div className="truncate font-mono text-[11px] text-muted-foreground">
-                        {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
-                      </div>
+                      <Badge
+                        variant="secondary"
+                        className={cn(
+                          'shrink-0 px-1.5 py-px text-[11px] font-normal',
+                          getTransportBadgeClass(server.type)
+                        )}>
+                        {getTransportLabel(server.type)}
+                      </Badge>
                     </div>
                   ))}
                 </div>
@@ -321,44 +347,69 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
             )}
 
             {preview.diagnostics.length > 0 && (
-              <>
-                <Separator />
-                <div className="flex flex-col gap-1">
-                  <div className="text-xs font-medium text-muted-foreground">
-                    {t('settings.plugins.diagnosticsTitle')}
-                  </div>
-                  {preview.diagnostics.map((diag, index) => (
-                    <div key={`${diag.code}-${index}`} className="text-xs text-muted-foreground">
-                      {diag.message}
-                    </div>
-                  ))}
+              <div className="flex flex-col gap-1 border-t border-border-subtle pt-3">
+                <div className="text-xs font-semibold text-muted-foreground">
+                  {t('settings.plugins.diagnosticsTitle')}
                 </div>
-              </>
+                {preview.diagnostics.map((diag, index) => (
+                  <div key={`${diag.code}-${index}`} className="text-xs text-muted-foreground">
+                    {diag.message}
+                  </div>
+                ))}
+              </div>
             )}
 
             {errorMessage && <Alert type="error" showIcon description={errorMessage} />}
-          </div>
+          </ScrollArea>
         )}
 
         <DialogFooter>
           {!preview ? (
             <>
-              <Button type="button" variant="outline" disabled={loading} onClick={() => handleOpenChange(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8"
+                disabled={loading}
+                onClick={() => handleOpenChange(false)}>
                 {t('common.cancel')}
               </Button>
-              <Button type="button" disabled={loading || !target.trim()} onClick={() => void handlePreview()}>
+              <Button
+                type="button"
+                size="sm"
+                className="h-8"
+                disabled={loading || !target.trim()}
+                onClick={() => void handlePreview()}>
                 {loading ? t('settings.plugins.loadingPreview') : t('settings.plugins.previewInstall')}
               </Button>
             </>
           ) : (
             <>
-              <Button type="button" variant="ghost" disabled={installing} onClick={handleBackToSource}>
-                {t('settings.plugins.back')}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="mr-auto h-8"
+                disabled={installing}
+                onClick={handleBackToSource}>
+                {t('common.back')}
               </Button>
-              <Button type="button" variant="outline" disabled={installing} onClick={() => handleOpenChange(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8"
+                disabled={installing}
+                onClick={() => handleOpenChange(false)}>
                 {t('common.cancel')}
               </Button>
-              <Button type="button" disabled={installing} onClick={() => void handleConfirm()}>
+              <Button
+                type="button"
+                size="sm"
+                className="h-8"
+                disabled={installing}
+                onClick={() => void handleConfirm()}>
                 {installing
                   ? t('settings.plugins.installing')
                   : preview.isUpgrade

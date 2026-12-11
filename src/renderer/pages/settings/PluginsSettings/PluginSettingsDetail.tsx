@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowLeft, Blocks, ExternalLink, Server, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowLeft, ExternalLink, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -15,6 +15,7 @@ import {
   Badge,
   Button,
   ConfirmDialog,
+  EmptyState,
   Input,
   Select,
   SelectContent,
@@ -25,14 +26,19 @@ import {
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
-  SettingDescription,
+  SettingDivider,
   SettingGroup,
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
-  SettingsPageHeader
+  SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsSelectContentClassName
+} from '@renderer/pages/settings/settingsStyles'
 import {
   clearPluginUiPersistCache,
   uiPluginRegistry,
@@ -40,6 +46,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
 const INITIAL_VISIBLE_SKILLS = 6
@@ -114,15 +121,17 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
     <SettingRow>
       <div className="min-w-0 flex-1">
         <SettingRowTitle>{t(field.labelKey)}</SettingRowTitle>
-        {field.descriptionKey && <SettingDescription>{t(field.descriptionKey)}</SettingDescription>}
+        {field.descriptionKey && (
+          <p className="mt-0.5 text-xs leading-4 text-muted-foreground">{t(field.descriptionKey)}</p>
+        )}
       </div>
       <div className="shrink-0">
         {field.type === 'boolean' && (
-          <Switch checked={Boolean(resolvedValue)} onCheckedChange={(checked) => onChange(checked)} />
+          <Switch size="sm" checked={Boolean(resolvedValue)} onCheckedChange={(checked) => onChange(checked)} />
         )}
         {field.type === 'string' && (
           <Input
-            className="w-60"
+            className={cn('h-8 text-sm', settingsControlClasses.field)}
             placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
             value={draft}
             onChange={(event) => scheduleCommitText(event.target.value)}
@@ -132,7 +141,7 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
         {field.type === 'number' && (
           <Input
             type="number"
-            className="w-32"
+            className={cn('h-8 text-right text-sm tabular-nums', settingsControlClasses.compact)}
             value={draft}
             onChange={(event) => scheduleCommitText(event.target.value)}
             onBlur={() => commitText(draft)}
@@ -140,10 +149,10 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
         )}
         {field.type === 'select' && (
           <Select value={typeof resolvedValue === 'string' ? resolvedValue : ''} onValueChange={onChange}>
-            <SelectTrigger className="w-48">
+            <SelectTrigger size="sm" className={cn('h-8', settingsControlClasses.field)}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className={settingsSelectContentClassName}>
               {(field.options ?? []).map((option) => (
                 <SelectItem key={option.value} value={option.value}>
                   {t(option.labelKey)}
@@ -161,6 +170,12 @@ function getTransportLabel(type: 'stdio' | 'sse' | 'streamableHttp'): string {
   if (type === 'streamableHttp') return 'Streamable HTTP'
   if (type === 'sse') return 'SSE'
   return 'stdio'
+}
+
+function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): string {
+  if (type === 'sse') return 'border border-success-border bg-success-subtle text-success-subtle-foreground'
+  if (type === 'streamableHttp') return 'border border-info-border bg-info-subtle text-info-subtle-foreground'
+  return 'border-0 bg-muted text-muted-foreground'
 }
 
 export function PluginSettingsDetail({
@@ -382,6 +397,7 @@ export function PluginSettingsDetail({
   const isExternalPackage = Boolean(catalogItem && !catalogItem.builtin)
   const isBusy = clearingCache || clearingData || uninstalling
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+  const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
 
   const infoRows: Array<{ readonly label: string; readonly value?: string; readonly href?: string }> = []
   if (isExternalPackage && catalogItem && display) {
@@ -412,14 +428,64 @@ export function PluginSettingsDetail({
   }
 
   return (
-    <SettingsContentColumn>
-      <SettingsPageHeader
-        title={title}
-        action={
-          <div className="flex items-center gap-2">
+    <SettingsContentColumn width="wide">
+      <div className="px-4">
+        <div className="mb-5 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="-ml-1.5 mt-0.5 size-8 shrink-0 text-muted-foreground hover:text-foreground"
+              aria-label={t('settings.plugins.back')}
+              title={t('settings.plugins.back')}
+              onClick={() => void navigate({ to: '/settings/plugins' })}>
+              <ArrowLeft className="size-4" />
+            </Button>
+            {display?.logoDataUrl && (
+              <img
+                src={display.logoDataUrl}
+                alt={display.displayName}
+                className="size-9 shrink-0 rounded-lg border border-border-subtle object-contain p-1"
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <h1 className="truncate text-[22px] leading-7 font-semibold tracking-tight text-foreground">{title}</h1>
+                {catalogItem?.version && (
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{catalogItem.version}</span>
+                )}
+                {catalogItem?.builtin && (
+                  <Badge
+                    variant="secondary"
+                    className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
+                    {t('settings.plugins.builtinBadge')}
+                  </Badge>
+                )}
+                {isExternalPackage && display?.developerName && (
+                  <span className="truncate text-xs text-muted-foreground">
+                    <span aria-hidden="true">· </span>
+                    <span>{display.developerName}</span>
+                  </span>
+                )}
+              </div>
+              {subtitleText && <p className="mt-1 text-[13px] leading-5 text-muted-foreground">{subtitleText}</p>}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {hasContent && (
+              <Switch
+                size="sm"
+                aria-label={title}
+                checked={isEnabled}
+                disabled={toggling || isBusy}
+                onCheckedChange={(checked) => void handleToggleEnabled(checked)}
+              />
+            )}
             <Button
               variant="outline"
               size="sm"
+              className="h-8"
               disabled={isBusy || !hasContent}
               onClick={() => void handleClearCache()}>
               {t('settings.plugins.clearCache')}
@@ -427,112 +493,75 @@ export function PluginSettingsDetail({
             <Button
               variant="outline"
               size="sm"
+              className="h-8"
               disabled={isBusy || !hasContent}
               onClick={() => setConfirmClearDataOpen(true)}>
               {t('settings.plugins.clearData')}
             </Button>
             {isExternalPackage && (
               <Button
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 disabled={isBusy}
-                className="text-destructive hover:text-destructive"
+                className="h-8 text-destructive hover:bg-error-subtle hover:text-destructive"
                 onClick={() => setConfirmUninstallOpen(true)}>
-                <Trash2 className="size-3.5" />
+                <Trash2 className="lucide-custom size-3.5" />
                 <span>{t('settings.plugins.uninstall')}</span>
               </Button>
             )}
-            <Button variant="ghost" size="sm" onClick={() => void navigate({ to: '/settings/plugins' })}>
-              <ArrowLeft className="size-4" />
-              <span>{t('settings.plugins.back')}</span>
-            </Button>
           </div>
-        }
-      />
+        </div>
+
+        <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
+      </div>
 
       {notFound ? (
-        <SettingGroup>
-          <div className="py-8 text-center text-sm text-muted-foreground">{t('settings.plugins.notFound')}</div>
-        </SettingGroup>
+        <EmptyState compact title={t('settings.plugins.notFound')} className="py-16" />
       ) : (
-        <div className="flex flex-col gap-4">
-          {isExternalPackage && display && (
-            <SettingGroup>
-              <div className="flex flex-col gap-4 p-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex min-w-0 items-center gap-3">
-                    {display.logoDataUrl ? (
-                      <img
-                        src={display.logoDataUrl}
-                        alt={display.displayName}
-                        className="size-10 shrink-0 rounded-lg border border-border object-contain p-1"
-                      />
-                    ) : (
-                      <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-background-subtle">
-                        <Blocks className="size-5 text-muted-foreground" />
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="truncate text-base font-medium text-foreground">{display.displayName}</h2>
-                        {catalogItem?.version && <Badge variant="secondary">v{catalogItem.version}</Badge>}
-                      </div>
-                      {display.developerName && (
-                        <div className="text-xs text-muted-foreground">{display.developerName}</div>
-                      )}
-                    </div>
+        <div>
+          {display?.starterPrompts && display.starterPrompts.length > 0 && (
+            <SettingGroup variant="plain" className="mt-6 border-t-0 px-4 pt-0">
+              <SettingTitle>{t('settings.plugins.starterPrompts')}</SettingTitle>
+              <SettingDivider className={settingsFlatDividerClassName} />
+              <div className="flex flex-col gap-2 py-2">
+                {display.starterPrompts.map((prompt, index) => (
+                  <div
+                    key={index}
+                    className="rounded-lg border border-border-subtle bg-background-subtle px-3 py-2 text-xs text-foreground">
+                    {prompt}
                   </div>
-                  <Switch
-                    checked={isEnabled}
-                    disabled={toggling || isBusy}
-                    onCheckedChange={(checked) => void handleToggleEnabled(checked)}
-                  />
-                </div>
-
-                {(display.longDescription || display.shortDescription) && (
-                  <p className="text-sm leading-relaxed text-foreground">
-                    {display.longDescription ?? display.shortDescription}
-                  </p>
-                )}
-
-                {display.starterPrompts && display.starterPrompts.length > 0 && (
-                  <div className="flex flex-col gap-2">
-                    <div className="text-xs font-medium text-muted-foreground">
-                      {t('settings.plugins.starterPrompts')}
-                    </div>
-                    <div className="grid gap-2">
-                      {display.starterPrompts.map((prompt, index) => (
-                        <div
-                          key={index}
-                          className="rounded-lg border border-border bg-background-subtle px-3 py-2 text-xs text-foreground">
-                          {prompt}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                ))}
               </div>
+              <SettingDivider className={settingsFlatDividerClassName} />
             </SettingGroup>
           )}
 
           {skills.length > 0 && (
-            <SettingGroup title={t('settings.plugins.skillsSection', { count: skills.length })}>
+            <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
+              <SettingTitle>{t('settings.plugins.skillsSection', { count: skills.length })}</SettingTitle>
+              <SettingDivider className={settingsFlatDividerClassName} />
               {visibleSkills.map((skill) => (
-                <SettingRow key={skill.id}>
-                  <div className="flex min-w-0 flex-1 items-start gap-3">
-                    <Sparkles className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <div key={skill.id}>
+                  <SettingRow className="py-1.5">
                     <div className="min-w-0 flex-1">
-                      <SettingRowTitle className="truncate">{skill.name}</SettingRowTitle>
+                      <SettingRowTitle className="truncate font-medium">{skill.name}</SettingRowTitle>
                       {skill.description && (
-                        <SettingDescription className="line-clamp-2">{skill.description}</SettingDescription>
+                        <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
+                          {skill.description}
+                        </p>
                       )}
                     </div>
-                  </div>
-                </SettingRow>
+                  </SettingRow>
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                </div>
               ))}
               {skills.length > INITIAL_VISIBLE_SKILLS && (
-                <div className="px-4 py-2">
-                  <Button variant="ghost" size="sm" onClick={() => setShowAllSkills((prev) => !prev)}>
+                <div className="pt-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 px-2 text-muted-foreground hover:text-foreground"
+                    onClick={() => setShowAllSkills((prev) => !prev)}>
                     {showAllSkills
                       ? t('settings.plugins.showLess')
                       : t('settings.plugins.showMore', { count: skills.length - INITIAL_VISIBLE_SKILLS })}
@@ -543,79 +572,84 @@ export function PluginSettingsDetail({
           )}
 
           {mcpServers.length > 0 && (
-            <SettingGroup title={t('settings.plugins.mcpServersSection', { count: mcpServers.length })}>
+            <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
+              <SettingTitle>{t('settings.plugins.mcpServersSection', { count: mcpServers.length })}</SettingTitle>
+              <SettingDivider className={settingsFlatDividerClassName} />
               {mcpServers.map((server) => (
-                <SettingRow key={server.key}>
-                  <div className="flex min-w-0 flex-1 items-start gap-3">
-                    <Server className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <div key={server.key}>
+                  <SettingRow className="flex-nowrap py-1.5">
                     <div className="min-w-0 flex-1">
-                      <SettingRowTitle className="flex items-center gap-2">
-                        <span className="truncate">{server.name}</span>
-                        <Badge variant="outline" className="text-[10px]">
-                          {getTransportLabel(server.type)}
-                        </Badge>
-                      </SettingRowTitle>
-                      <SettingDescription className="truncate font-mono text-xs">
+                      <SettingRowTitle className="truncate font-medium">{server.name}</SettingRowTitle>
+                      <p className="mt-0.5 truncate font-mono text-xs leading-4 text-muted-foreground">
                         {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
-                      </SettingDescription>
+                      </p>
                     </div>
-                  </div>
-                </SettingRow>
+                    <Badge
+                      variant="secondary"
+                      className={cn(
+                        'shrink-0 px-1.5 py-px text-[11px] font-normal',
+                        getTransportBadgeClass(server.type)
+                      )}>
+                      {getTransportLabel(server.type)}
+                    </Badge>
+                  </SettingRow>
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                </div>
               ))}
             </SettingGroup>
           )}
 
           {infoRows.length > 0 && (
-            <SettingGroup title={t('settings.plugins.informationSection')}>
-              <div className="flex flex-col divide-y divide-border-subtle px-4">
-                {infoRows.map((row) => (
-                  <div key={row.label} className="flex items-center justify-between gap-4 py-2.5 text-sm">
+            <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
+              <SettingTitle>{t('settings.plugins.informationSection')}</SettingTitle>
+              <SettingDivider className={settingsFlatDividerClassName} />
+              {infoRows.map((row) => (
+                <div key={row.label}>
+                  <SettingRow className="flex-nowrap py-1 text-[13.5px]">
                     <span className="w-36 shrink-0 text-muted-foreground">{row.label}</span>
                     {row.href ? (
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-auto px-1.5 py-0.5 text-link"
+                        className="h-8 px-1.5 text-link hover:text-link"
                         onClick={() => void openExternalWebsite(row.href!)}>
                         <span className="max-w-xs truncate">{row.href}</span>
-                        <ExternalLink className="size-3.5 shrink-0" />
+                        <ExternalLink className="lucide-custom size-3.5 shrink-0" />
                       </Button>
                     ) : (
                       <span className="min-w-0 flex-1 text-right text-foreground">{row.value}</span>
                     )}
-                  </div>
-                ))}
-              </div>
+                  </SettingRow>
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                </div>
+              ))}
             </SettingGroup>
           )}
 
           {hasSchema && entry?.contribution.schema && (
-            <SettingGroup>
+            <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
               {entry.contribution.schema.map((field) => (
-                <PluginSchemaFieldRow
-                  key={field.key}
-                  pluginId={pluginId}
-                  field={field}
-                  value={Object.hasOwn(settingsValues, field.key) ? settingsValues[field.key] : undefined}
-                  onChange={(nextValue) => void handleSettingChange(field.key, nextValue)}
-                />
+                <div key={field.key}>
+                  <PluginSchemaFieldRow
+                    pluginId={pluginId}
+                    field={field}
+                    value={Object.hasOwn(settingsValues, field.key) ? settingsValues[field.key] : undefined}
+                    onChange={(nextValue) => void handleSettingChange(field.key, nextValue)}
+                  />
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                </div>
               ))}
             </SettingGroup>
           )}
 
           {CustomComponent && (
-            <ErrorBoundary>
-              <PluginScopeProvider pluginId={pluginId}>
-                <CustomComponent pluginId={pluginId} />
-              </PluginScopeProvider>
-            </ErrorBoundary>
-          )}
-          {!hasSchema && !CustomComponent && description && (
-            <SettingGroup>
-              <SettingRow>
-                <SettingDescription>{description}</SettingDescription>
-              </SettingRow>
-            </SettingGroup>
+            <div className="mt-8 px-4 first:mt-6">
+              <ErrorBoundary>
+                <PluginScopeProvider pluginId={pluginId}>
+                  <CustomComponent pluginId={pluginId} />
+                </PluginScopeProvider>
+              </ErrorBoundary>
+            </div>
           )}
         </div>
       )}

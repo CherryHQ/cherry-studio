@@ -687,6 +687,9 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
     expect(await screen.findByText('Developer Tools')).toBeInTheDocument()
     expect(screen.getAllByText('Cloudflare, Inc.').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('Skills (1)')).toBeInTheDocument()
+    expect(screen.getByText('MCP Servers (1)')).toBeInTheDocument()
+    expect(screen.getByText('Information')).toBeInTheDocument()
     expect(screen.getByText('wrangler')).toBeInTheDocument()
     expect(screen.getByText('https://docs.mcp.cloudflare.com/mcp')).toBeInTheDocument()
 
@@ -698,5 +701,61 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare' })
     })
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/plugins' })
+  })
+
+  it('navigates when clicking a flat plugin list row and filters via search', async () => {
+    const registry = new UiPluginRegistry()
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') {
+        return [
+          {
+            id: 'alpha-tools',
+            version: '1.2.0',
+            builtin: false,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1,
+            source: 'local',
+            display: { displayName: 'Alpha Toolkit', shortDescription: 'Alpha description' },
+            skills: [],
+            mcpServers: [],
+            diagnostics: []
+          },
+          {
+            id: 'beta-tools',
+            version: '0.9.0',
+            builtin: false,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1,
+            source: 'local',
+            display: { displayName: 'Beta Utilities', shortDescription: 'Beta description' },
+            skills: [],
+            mcpServers: [],
+            diagnostics: []
+          }
+        ]
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginsSettings registry={registry} />)
+
+    const alphaRow = await screen.findByRole('button', { name: 'Alpha Toolkit' })
+    expect(screen.getByRole('button', { name: 'Beta Utilities' })).toBeInTheDocument()
+    fireEvent.click(alphaRow)
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: '/settings/plugins/$pluginId',
+      params: { pluginId: 'alpha-tools' }
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /(search|搜索)/i }))
+    const searchInput = await screen.findByRole('searchbox')
+    fireEvent.change(searchInput, { target: { value: 'Beta' } })
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Alpha Toolkit' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Beta Utilities' })).toBeInTheDocument()
+    })
   })
 })
