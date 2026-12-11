@@ -12,6 +12,7 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
+import { GEMINI_BUILTIN_TOOL_UNSUPPORTED, getSafeProviderErrorMessage } from '@shared/ai/providerError'
 
 function submissionDraft(message: AgentSessionMessageRecord, preparedText?: string): InputDraft {
   if (preparedText !== undefined) return { inputId: runtimeId(message.id), text: preparedText }
@@ -60,6 +61,24 @@ export function markLocalInput(sessionId: string, contextId: string, inputId: st
     .withWriteTx((tx) => messages.markInputLocallyHandledTx(tx, sessionId, inputId, contextId))
 }
 
+function readGeminiToolRefusal(message: string | undefined): Error | undefined {
+  if (!message?.startsWith('400: ')) return
+  try {
+    const envelope = JSON.parse(message.slice('400: '.length))
+    if (envelope?.cherryDiagnostic?.reason !== GEMINI_BUILTIN_TOOL_UNSUPPORTED) return
+    return Object.assign(
+      new Error(getSafeProviderErrorMessage({ data: envelope }) || 'Provider request failed (HTTP 400)'),
+      {
+        reason: GEMINI_BUILTIN_TOOL_UNSUPPORTED,
+        statusCode: 400,
+        ...(envelope.cherryDiagnostic.isRetryable === false && { isRetryable: false })
+      }
+    )
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * The product terminal for a Durable input outcome; the live turn and every host settle path share it.
  * @returns `undefined` while the input has no outcome.
@@ -76,13 +95,15 @@ export function nativeOutcomeTerminal(
     case 'unanswered':
       return {
         status: 'error',
-        error: Object.assign(new Error(input.error?.message ?? input.outcome), {
-          reason: input.error?.code,
-          ...(input.error?.code === 'output-truncated' && {
-            finishReason: 'length',
-            i18nKey: 'output_token_limit_reached'
+        error:
+          readGeminiToolRefusal(input.error?.message) ??
+          Object.assign(new Error(input.error?.message ?? input.outcome), {
+            reason: input.error?.code,
+            ...(input.error?.code === 'output-truncated' && {
+              finishReason: 'length',
+              i18nKey: 'output_token_limit_reached'
+            })
           })
-        })
       }
     default:
       return undefined

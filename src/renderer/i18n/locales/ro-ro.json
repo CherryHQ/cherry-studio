@@ -1750,6 +1750,7 @@
   "error.diagnosis.deprecated": "Acest model a fost retras, te rugăm să treci la alt model",
   "error.diagnosis.dsh": "Runtime-ul agentului nu a pornit. Reîncearcă sau repornește aplicația dacă problema persistă",
   "error.diagnosis.free_model_unavailable": "Diagnosticul AI este temporar indisponibil",
+  "error.diagnosis.gemini_builtin_tool_unsupported": "Modelul actual nu acceptă acest instrument.",
   "error.diagnosis.go_to_settings": "Mergi la setări",
   "error.diagnosis.knowledge": "Vectorizarea bazei de cunoștințe a eșuat",
   "error.diagnosis.local_agent_auth": "Agentul local necesită autentificare sau configurarea accesului. Conectați-vă prin CLI sau verificați setările în Servicii pentru agenți și încercați din nou.",

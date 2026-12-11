@@ -6,7 +6,7 @@ import { ElysiaCustomStatusResponse, type ErrorHandler, ValidationError } from '
 import { loggerService } from '@logger'
 import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { isDev } from '@main/core/platform'
-import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { GEMINI_BUILTIN_TOOL_UNSUPPORTED, getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { DataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
 import { GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
@@ -65,22 +65,64 @@ function detailsOf(error: unknown): ProviderDetails | undefined {
   return error !== null && typeof error === 'object' ? (error as InternalError)[providerDetails] : undefined
 }
 
+function geminiToolRefusal(error: Record<string, unknown> | undefined) {
+  if (error?.status !== 'INVALID_ARGUMENT' || !Array.isArray(error.details)) return
+  for (const entry of error.details) {
+    const detail = record(entry)
+    const metadata = record(detail?.metadata)
+    if (
+      detail?.['@type'] === 'type.googleapis.com/google.rpc.ErrorInfo' &&
+      detail.reason === 'refusal_guard' &&
+      metadata?.gemini_upstream_unsupported_category === 'acp_builtin_tool_denied'
+    ) {
+      return {
+        reason: GEMINI_BUILTIN_TOOL_UNSUPPORTED,
+        ...(metadata.retryable === 'false' && { isRetryable: false })
+      }
+    }
+  }
+  return undefined
+}
+
 /** Preserve the HTTP dialect's error semantics without encoding a response body. */
-export function objectGatewayError(error: unknown, fallback: SerializedError, format: OutputFormat): Error {
+export function objectGatewayError(
+  error: unknown,
+  fallback: SerializedError,
+  format: OutputFormat,
+  diagnoseGeminiToolRefusal = false
+): Error {
   error = getTerminalModelError(error)
   if (UnsupportedFunctionalityError.isInstance(error)) return error
   const status = extractError(error).status
   const retained = { ...internalGatewayError(error, fallback), ...(status !== undefined && { statusCode: status }) }
+  const details = detailsOf(retained)
+  const diagnosis =
+    diagnoseGeminiToolRefusal && APICallError.isInstance(error) && error.statusCode === 400
+      ? geminiToolRefusal(record(details?.body.error))
+      : undefined
+  if (diagnosis) {
+    const message =
+      getSafeProviderErrorMessage({ message: details?.error.message }) || 'Provider request failed (HTTP 400)'
+    return Object.assign(new Error(message), {
+      status: 400,
+      // Pi truncates the serialized envelope before Work reads the diagnosis.
+      error: { ...googleEnvelope(400, message), cherryDiagnostic: diagnosis },
+      headers: new Headers(details?.headers)
+    })
+  }
   const { statusCode, errorResponse } =
     format === 'anthropic'
       ? transformAnthropicError(retained)
       : format === 'gemini'
         ? transformGoogleError(retained)
         : transformOpenAiError(retained)
+  // The transformers may copy upstream fields into the private envelope.
+  const envelope: typeof errorResponse & { cherryDiagnostic?: unknown } = { ...errorResponse }
+  delete envelope.cherryDiagnostic
   return Object.assign(new Error(errorResponse.error.message), {
     status: statusCode,
-    error: errorResponse,
-    headers: new Headers(detailsOf(retained)?.headers)
+    error: envelope,
+    headers: new Headers(details?.headers)
   })
 }
 

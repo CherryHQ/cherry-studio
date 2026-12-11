@@ -1748,6 +1748,7 @@
   "error.diagnosis.deprecated": "Bu model kullanımdan kaldırıldı; başka bir modele geçin",
   "error.diagnosis.dsh": "Aracı çalışma zamanı başlatılamadı. Yeniden deneyin; sorun devam ederse uygulamayı yeniden başlatın",
   "error.diagnosis.free_model_unavailable": "Yapay zekâ tanılaması geçici olarak kullanılamıyor",
+  "error.diagnosis.gemini_builtin_tool_unsupported": "Mevcut model bu aracı desteklemiyor.",
   "error.diagnosis.go_to_settings": "Ayarlara Git",
   "error.diagnosis.knowledge": "Bilgi tabanı vektörleştirmesi başarısız oldu",
   "error.diagnosis.local_agent_auth": "Yerel aracı oturum açma veya kimlik doğrulama yapılandırması gerektiriyor. CLI üzerinden oturum açın veya Ajan Hizmetleri ayarlarını kontrol edip yeniden deneyin.",

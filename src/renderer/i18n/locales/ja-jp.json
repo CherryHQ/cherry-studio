@@ -1748,6 +1748,7 @@
   "error.diagnosis.deprecated": "このモデルは廃止されました。別のモデルに切り替えてください。",
   "error.diagnosis.dsh": "エージェントランタイムを起動できませんでした。再試行するか、問題が解決しない場合はアプリを再起動してください",
   "error.diagnosis.free_model_unavailable": "AI診断は一時的に利用できません",
+  "error.diagnosis.gemini_builtin_tool_unsupported": "現在のモデルはこのツールに対応していません。",
   "error.diagnosis.go_to_settings": "設定へ移動",
   "error.diagnosis.knowledge": "ナレッジベースのベクトル化に失敗しました",
   "error.diagnosis.local_agent_auth": "ローカルエージェントにはサインインまたは認証設定が必要です。CLI でサインインするか、エージェントサービス設定を確認して再試行してください。",

@@ -1748,6 +1748,7 @@
   "error.diagnosis.deprecated": "이 모델은 지원이 종료되었습니다. 다른 모델로 전환하세요",
   "error.diagnosis.dsh": "에이전트 런타임을 시작하지 못했습니다. 다시 시도하거나, 계속 실패하면 앱을 재시작하세요",
   "error.diagnosis.free_model_unavailable": "AI 진단을 일시적으로 사용할 수 없습니다",
+  "error.diagnosis.gemini_builtin_tool_unsupported": "현재 모델은 이 도구를 지원하지 않습니다.",
   "error.diagnosis.go_to_settings": "설정으로 이동",
   "error.diagnosis.knowledge": "지식 베이스 벡터화 실패",
   "error.diagnosis.local_agent_auth": "로컬 에이전트에 로그인 또는 인증 설정이 필요합니다. CLI에서 로그인하거나 에이전트 서비스 설정을 확인한 후 다시 시도하세요.",
