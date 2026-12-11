@@ -12,6 +12,7 @@ import {
 } from '@earendil-works/pi-ai'
 import { Harness, type ToolExecutionApi } from '@earendil-works/pi-durable'
 import { ExecutionError } from '@earendil-works/pi-durable/env'
+import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -27,14 +28,18 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
+import { mcpServerService } from '@data/services/McpServerService'
+import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { t } from '@main/i18n'
 import { rtkRewrite } from '@main/utils/rtk'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import type { McpTool } from '@shared/types/mcp'
 
 import type { AgentRuntimeConnectInput } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
-import { readPiApprovalFacts } from './piApprovalFacts'
+import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL, readPiApprovalFacts } from './piApprovalFacts'
+import { buildPiMcpToolName } from './piMcpExtension'
 
 vi.mock('@main/utils/shellEnv', () => ({
   getShellEnv: vi.fn(async (): Promise<Record<string, string>> => ({})),
@@ -48,6 +53,7 @@ const MODEL = 'wire::default-model'
 describe('Pi Durable desktop tools of a user Agent', () => {
   const dbh = setupTestDatabase()
   let root: string
+  let catalogTools: McpTool[]
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-durable-desktop-'))
@@ -58,7 +64,17 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       if (key === 'feature.provider_registry.data') return path.resolve('packages/provider-registry/data', file ?? '')
       return getPath(key, file)
     })
-    MockApplicationUtils.setService('McpCatalogService', { listTools: () => [] })
+    catalogTools = []
+    MockApplicationUtils.setService('McpCatalogService', {
+      listTools: (serverId: string) => catalogTools.filter((tool) => tool.serverId === serverId),
+      warmToolsCache: async () => {},
+      onToolsCacheUpdated: () => ({ dispose() {} })
+    })
+    MockApplicationUtils.setService('McpRuntimeService', {
+      getConnectedServerInstructions: () => undefined,
+      onCatalogChanged: () => ({ dispose() {} }),
+      onResourceUpdated: () => ({ dispose() {} })
+    })
     MockApplicationUtils.setService('ApiGatewayService', { getInternalGatewayOrigin: () => undefined })
     MockApplicationUtils.setService('AgentSessionRuntimeService', {
       getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
@@ -307,6 +323,70 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     })
   })
 
+  it('reads updated MCP Auto Approve rules without rebuilding the desktop', async () => {
+    const server = mcpServerService.create({ name: 'Custom Docs', isActive: true })
+    const safeRead = 'safe_read'
+    const dangerousWrite = `dangerous_write_${'documents_'.repeat(7)}`
+    catalogTools = [safeRead, dangerousWrite].map((name) => ({
+      id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: name }),
+      name,
+      serverId: server.id,
+      serverName: server.name,
+      type: 'mcp',
+      inputSchema: { type: 'object', properties: {} }
+    }))
+    mcpServerService.update(server.id, { disabledAutoApproveTools: [catalogTools[1].id] })
+    const agent = agentService.createAgentWithId('mcp-approval-agent', {
+      type: 'pi-durable',
+      name: 'MCP approval agent',
+      model: MODEL,
+      mcps: [server.id],
+      configuration: { permission_mode: 'auto' }
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    try {
+      const dangerousPiName = buildPiMcpToolName(server.id, dangerousWrite)
+      const safePiName = buildPiMcpToolName(server.id, safeRead)
+      const facts = (name: string) => readPiApprovalFacts(desktop.approval, name, {})
+      expect(dangerousPiName).toHaveLength(64)
+      expect(desktop.mcp.metadata.get(dangerousPiName)).toMatchObject({ serverName: server.id, name: dangerousWrite })
+      expect(desktop.mcp.metadata.get(safePiName)).toMatchObject({ serverName: server.id, name: safeRead })
+
+      const restrictedFacts = {
+        approvalRequired: true,
+        nonBypassable: false,
+        unattendedReason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
+      }
+      expect(await facts(dangerousPiName)).toMatchObject(restrictedFacts)
+      const initialSafe = await facts(safePiName)
+      expect(initialSafe).toMatchObject({ approvalRequired: false })
+      expect(initialSafe).not.toHaveProperty('unattendedReason')
+
+      mcpServerService.update(server.id, { disabledAutoApproveTools: [] })
+      const newlyAllowed = await facts(dangerousPiName)
+      expect(newlyAllowed).toMatchObject({ approvalRequired: false })
+      expect(newlyAllowed).not.toHaveProperty('unattendedReason')
+
+      mcpServerService.update(server.id, { disabledAutoApproveTools: [safeRead] })
+      expect(await facts(safePiName)).toMatchObject(restrictedFacts)
+      expect(await facts('mcp__cherry_tools__web_search')).toMatchObject({
+        autoApproved: true,
+        approvalRequired: false
+      })
+      const knowledgeManage = await facts('mcp__cherry_tools__kb_manage')
+      expect(knowledgeManage).toMatchObject({ approvalRequired: true })
+      expect(knowledgeManage).not.toHaveProperty('unattendedReason')
+    } finally {
+      await desktop.close()
+    }
+  })
+
   it('removes knowledge reads at startup and retains their restriction during active work', async () => {
     const base = dbh.db
       .insert(knowledgeBaseTable)
@@ -356,6 +436,28 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       }
     } finally {
       await reopened.close()
+    }
+  })
+
+  // Catches an isolated child task drawing UI that its parent, which reads only the child's final text, never sees.
+  it('removes render_ui from isolated child tasks and keeps it for the session', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
+    const agent = agentService.createAgentWithId('gen-ui-agent', { type: 'pi-durable', name: 'UI agent', model: MODEL })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    try {
+      const removesRenderUi = {
+        remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__cherry_tools__render_ui' })])
+      }
+      expect(desktop.agentConfig.tools).not.toMatchObject(removesRenderUi)
+      expect(desktop.childAgentConfig.tools).toMatchObject(removesRenderUi)
+    } finally {
+      await desktop.close()
     }
   })
 
@@ -486,6 +588,122 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     } finally {
       await native.close(BACKGROUND_CONTEXT)
       await desktop.close()
+    }
+  })
+
+  it('builds an isolated childAgentConfig with only workspace context and cwd', async () => {
+    const workspaceDir = path.join(root, 'workspace')
+    fs.mkdirSync(workspaceDir, { recursive: true })
+    fs.writeFileSync(path.join(workspaceDir, 'AGENTS.md'), 'Workspace guidance marker.')
+    const agent = agentService.createAgentWithId('prompt-split-agent', {
+      type: 'pi-durable',
+      name: 'Prompt split agent',
+      instructions: 'Introduce yourself to the user and clarify requirements.',
+      model: MODEL
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(workspaceDir)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const desktop = await prepareDurableDesktop(
+      { sessionId: session.id, agentId: agent.id, modelId: MODEL },
+      () => {},
+      { contextId: 'ctx-1', namespace: 'ns-1' }
+    )
+    try {
+      const rootExtensions = desktop.agentConfig.extensions as Array<{
+        name: string
+        sections?: Array<{ key: string }>
+      }>
+      const childExtensions = desktop.childAgentConfig.extensions as Array<{
+        name: string
+        sections?: Array<{ key: string }>
+      }>
+      const rootDesktop = rootExtensions.find((extension) => extension.name === 'ns-1/cherry.desktop')
+      const childDesktop = childExtensions.find((extension) => extension.name === 'ns-1/cherry.desktop-child')
+
+      expect(rootDesktop?.sections?.map((section) => section.key)).toEqual([
+        'agent_identity',
+        'project_context',
+        'skills',
+        'mcp_instructions',
+        'cwd'
+      ])
+      expect(rootExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop-child')
+      expect(desktop.agentConfig.instructions).toContain('Introduce yourself to the user')
+
+      expect(childDesktop?.sections?.map((section) => section.key)).toEqual(['project_context', 'cwd'])
+      expect(childExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop')
+      expect(desktop.childAgentConfig.instructions).toBeNull()
+      expect(desktop.childAgentConfig.cwd).toBe(workspaceDir)
+    } finally {
+      await desktop.close()
+    }
+  })
+
+  // Catches Support on Pi Durable losing the sandbox wiring, or keeping it on a machine the backend cannot serve (AC1, AC3, AC8).
+  it.each([
+    ['ready', true],
+    ['unavailable', false]
+  ] as const)('wires the shell sandbox for Support when the MXC probe reports %s', async (status, sandboxed) => {
+    const probe = vi.fn(async () => ({ status, checks: [], requirements: [], backend: null }))
+    MockApplicationUtils.setService('SandboxService', { probe, start: vi.fn() })
+    const getPath = vi.mocked(application.getPath).getMockImplementation()!
+    vi.mocked(application.getPath).mockImplementation((key, file) =>
+      key === 'feature.sandbox.temp' ? path.join(root, 'sandbox-temp') : getPath(key, file)
+    )
+    const support = agentService.ensureBuiltinAgent({
+      builtinRole: 'support',
+      name: 'Support',
+      type: 'pi-durable',
+      configuration: {},
+      preferredModelId: MODEL
+    })
+    const user = agentService.createAgentWithId('user-durable', { type: 'pi-durable', name: 'User', model: MODEL })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const open = (agentId: string) => {
+      const session = agentSessionService.create({
+        agentId,
+        name: 'Session',
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+      return prepareDurableDesktop({ sessionId: session.id, agentId, modelId: MODEL }, () => {})
+    }
+    const bashOf = (desktop: Awaited<ReturnType<typeof open>>) =>
+      desktop.registry
+        .snapshot()
+        .installed()
+        .flatMap((extension) => extension.tools ?? [])
+        .find((tool) => tool.name === 'bash')!
+
+    const desktop = await open(support.id)
+    try {
+      expect(desktop.approval.sandboxed).toBe(sandboxed)
+      expect('dangerouslyDisableSandbox' in (bashOf(desktop).parameters as { properties: object }).properties).toBe(
+        sandboxed
+      )
+    } finally {
+      await desktop.close()
+    }
+    expect(fs.readdirSync(path.join(root, 'sandbox-temp'))).toEqual([])
+
+    if (sandboxed) {
+      const failing = await open(support.id)
+      const cleanup = vi.spyOn(NodeExecutionEnv.prototype, 'cleanup').mockRejectedValueOnce(new Error('cleanup failed'))
+      await expect(failing.close()).rejects.toThrow('cleanup failed')
+      cleanup.mockRestore()
+      expect(fs.readdirSync(path.join(root, 'sandbox-temp'))).toEqual([])
+    }
+
+    probe.mockClear()
+    const plain = await open(user.id)
+    try {
+      expect(plain.approval.sandboxed).toBe(false)
+      expect(probe).not.toHaveBeenCalled()
+    } finally {
+      await plain.close()
     }
   })
 })

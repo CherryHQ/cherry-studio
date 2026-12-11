@@ -67,7 +67,12 @@ describe('MessageGenerateImageToolTitle', () => {
   beforeEach(() => {
     mocks.messageListActions = undefined
     mocks.getPhysicalPath.mockReset().mockResolvedValue('/data/f1.png')
-    ;(window as unknown as { api: unknown }).api = { file: { getPhysicalPath: mocks.getPhysicalPath } }
+    ;(window as unknown as { api: unknown }).api = {
+      ipcApi: {
+        request: async (route: string, input: unknown) =>
+          route === 'file.get_physical_path' ? { ok: true, data: await mocks.getPhysicalPath(input) } : undefined
+      }
+    }
   })
 
   it('renders the generated images resolved to file URLs', async () => {

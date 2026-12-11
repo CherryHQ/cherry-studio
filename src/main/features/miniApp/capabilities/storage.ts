@@ -29,7 +29,8 @@ const limiter = new WriteRateLimiter()
 export const storageCapability = {
   get(appId: string, params: unknown) {
     const { key } = KeyParams.parse(params)
-    return { value: readStorage(appId)[key] ?? null }
+    const map = readStorage(appId)
+    return { value: Object.hasOwn(map, key) ? map[key] : null }
   },
 
   set(appId: string, params: unknown) {
@@ -37,7 +38,9 @@ export const storageCapability = {
     limiter.check(appId, Buffer.byteLength(value, 'utf8'))
     // `writeStorage` refuses before it touches the disk, so a rejected save cannot
     // leave a half-written file behind and the previous contents stay readable.
-    writeStorage(appId, { ...readStorage(appId), [key]: value })
+    const map = readStorage(appId)
+    map[key] = value
+    writeStorage(appId, map)
     return { ok: true }
   },
 
@@ -47,7 +50,7 @@ export const storageCapability = {
     // hammering the disk with nothing counting it.
     limiter.check(appId)
     const map = readStorage(appId)
-    delete map[key]
+    if (Object.hasOwn(map, key)) delete map[key]
     writeStorage(appId, map)
     return { ok: true }
   },

@@ -1,14 +1,20 @@
+import gzip
+import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import subprocess
+import tarfile
+import tempfile
 from pathlib import Path, PurePosixPath
 
 from qcloud_cos import CosConfig, CosS3Client
 from qcloud_cos.cos_exception import CosServiceError
 
 BUCKET = "cherry-studio-1366585212"
+BUNDLE_CACHE_PREFIX = "releases-cache/js-bundle/v1"
 PLATFORMS = ("windows", "mac", "linux")
 
 
@@ -120,8 +126,199 @@ def download_assets(client, files, directory):
         download_asset(client, entry, directory / filename)
 
 
+def _validate_cache_key(unit, key):
+    if not re.fullmatch(r"[a-z0-9-]+", unit) or not re.fullmatch(r"[a-f0-9]{64}", key):
+        raise ValueError("Invalid cache unit or key")
+
+
+def _is_safe_relative_posix_path(value):
+    if not isinstance(value, str) or not value or value.startswith("/") or "\\" in value:
+        return False
+    parts = PurePosixPath(value).parts
+    return all(part not in ("", ".", "..") for part in parts)
+
+
+def _sha256_file(file_path):
+    digest = hashlib.sha256()
+    with open(file_path, "rb") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _build_unit_inventory(directory, excludes=()):
+    root = Path(directory)
+    exclude_set = set(excludes)
+    entries = {}
+    for current_root, dir_names, file_names in os.walk(root, followlinks=False):
+        rel_root = Path(current_root).relative_to(root)
+        kept_dirs = []
+        for dir_name in sorted(dir_names):
+            dir_path = Path(current_root) / dir_name
+            if dir_path.is_symlink():
+                raise ValueError(f"Unsupported symlink directory in bundle cache: {dir_path}")
+            kept_dirs.append(dir_name)
+        dir_names[:] = kept_dirs
+        for file_name in sorted(file_names):
+            file_path = Path(current_root) / file_name
+            if file_path.is_symlink() or not file_path.is_file():
+                raise ValueError(f"Unsupported bundle cache entry: {file_path}")
+            rel_posix = (rel_root / file_name).as_posix() if rel_root != Path(".") else file_name
+            if rel_posix in exclude_set:
+                continue
+            entries[rel_posix] = _sha256_file(file_path)
+    return dict(sorted(entries.items()))
+
+
+def cache_save(client, unit, key, src_dir, excludes=()):
+    _validate_cache_key(unit, key)
+    src_path = Path(src_dir)
+    if not src_path.is_dir():
+        raise ValueError(f"Cache source directory not found: {src_dir}")
+    files = _build_unit_inventory(src_path, excludes=excludes)
+    if not files:
+        raise ValueError(f"Cache source directory is empty: {src_dir}")
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        archive_path = Path(tmp_dir) / f"{unit}-{key}.tar.gz"
+        with open(archive_path, "wb") as raw_fp:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fp, mtime=0) as gz_fp:
+                with tarfile.open(fileobj=gz_fp, mode="w") as tar:
+                    for rel_posix in files:
+                        file_path = src_path / PurePosixPath(rel_posix)
+                        info = tar.gettarinfo(str(file_path), arcname=rel_posix)
+                        info.mtime = 0
+                        info.uid = 0
+                        info.gid = 0
+                        info.uname = ""
+                        info.gname = ""
+                        with open(file_path, "rb") as src_fp:
+                            tar.addfile(info, src_fp)
+
+        archive_size = archive_path.stat().st_size
+        archive_sha256 = _sha256_file(archive_path)
+        prefix = f"{BUNDLE_CACHE_PREFIX}/{unit}/{key}"
+        client.upload_file(Bucket=BUCKET, Key=f"{prefix}.tar.gz", LocalFilePath=str(archive_path), PartSize=16)
+        write_json(
+            client,
+            f"{prefix}.json",
+            {
+                "unit": unit,
+                "key": key,
+                "archiveSha256": archive_sha256,
+                "archiveSize": archive_size,
+                "files": files,
+            },
+        )
+
+
+def cache_restore(client, unit, key, dest_dir):
+    _validate_cache_key(unit, key)
+    prefix = f"{BUNDLE_CACHE_PREFIX}/{unit}/{key}"
+    dest_path = Path(dest_dir)
+    try:
+        manifest = read_json(client, f"{prefix}.json", optional=True)
+        if not manifest:
+            return False
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("unit") != unit
+            or manifest.get("key") != key
+            or not isinstance(manifest.get("archiveSize"), int)
+            or not re.fullmatch(r"[a-f0-9]{64}", str(manifest.get("archiveSha256", "")))
+            or not isinstance(manifest.get("files"), dict)
+            or len(manifest["files"]) == 0
+        ):
+            raise ValueError("Invalid bundle cache manifest")
+
+        expected_files = manifest["files"]
+        for rel_posix, digest in expected_files.items():
+            if not _is_safe_relative_posix_path(rel_posix) or not re.fullmatch(r"[a-f0-9]{64}", str(digest)):
+                raise ValueError(f"Invalid manifest entry: {rel_posix}")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            archive_path = Path(tmp_dir) / f"{unit}-{key}.tar.gz"
+            client.download_file(Bucket=BUCKET, Key=f"{prefix}.tar.gz", DestFilePath=str(archive_path))
+            if archive_path.stat().st_size != manifest["archiveSize"]:
+                raise RuntimeError("Archive size mismatch")
+            if _sha256_file(archive_path) != manifest["archiveSha256"]:
+                raise RuntimeError("Archive checksum mismatch")
+
+            shutil.rmtree(dest_path, ignore_errors=True)
+            dest_path.mkdir(parents=True, exist_ok=True)
+            resolved_dest = dest_path.resolve()
+
+            seen_files = set()
+            with tarfile.open(archive_path, "r:gz") as tar:
+                members = tar.getmembers()
+                for member in members:
+                    if member.issym() or member.islnk() or not (member.isreg() or member.isdir()):
+                        raise ValueError(f"Unsupported archive member: {member.name}")
+                    if not _is_safe_relative_posix_path(member.name):
+                        raise ValueError(f"Unsafe archive path: {member.name}")
+                    if member.isreg():
+                        if member.name not in expected_files:
+                            raise ValueError(f"Unexpected archive file: {member.name}")
+                        seen_files.add(member.name)
+
+                if seen_files != set(expected_files):
+                    raise ValueError("Archive file set mismatch")
+
+                for member in members:
+                    if not member.isreg():
+                        continue
+                    target = (resolved_dest / PurePosixPath(member.name)).resolve()
+                    if not target.is_relative_to(resolved_dest):
+                        raise ValueError(f"Escaping archive path: {member.name}")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    extracted = tar.extractfile(member)
+                    if extracted is None:
+                        raise ValueError(f"Unreadable archive member: {member.name}")
+                    with extracted, open(target, "wb") as out_fp:
+                        shutil.copyfileobj(extracted, out_fp)
+
+        restored_files = _build_unit_inventory(dest_path)
+        if restored_files != expected_files:
+            raise RuntimeError("Restored bundle checksum mismatch")
+        return True
+    except Exception as error:
+        shutil.rmtree(dest_path, ignore_errors=True)
+        print(f"Cache restore miss for {unit} ({key[:12]}): {error}", file=sys.stderr, flush=True)
+        return False
+
+
 def main():
     command, *args = sys.argv[1:]
+    if command in ("cache-restore", "cache-save"):
+        client = CosS3Client(CosConfig(
+            Region="ap-shanghai",
+            Domain=f"{BUCKET}.cos.accelerate.myqcloud.com",
+            SecretId=os.environ["TENCENT_CLOUD_SECRET_ID"],
+            SecretKey=os.environ["TENCENT_CLOUD_SECRET_KEY"],
+        ))
+        if command == "cache-restore":
+            if len(args) != 3:
+                raise ValueError("Usage: release-cos.py cache-restore <unit> <key> <dest_dir>")
+            unit, key, dest_dir = args
+            print("hit" if cache_restore(client, unit, key, dest_dir) else "miss", flush=True)
+            return
+        if len(args) < 3:
+            raise ValueError("Usage: release-cos.py cache-save <unit> <key> <src_dir> [--exclude <relpath> ...]")
+        unit, key, src_dir, *rest = args
+        excludes = []
+        idx = 0
+        while idx < len(rest):
+            if rest[idx] == "--exclude" and idx + 1 < len(rest):
+                excludes.append(rest[idx + 1])
+                idx += 2
+            else:
+                raise ValueError(f"Invalid cache-save option: {rest[idx]}")
+        cache_save(client, unit, key, src_dir, excludes=tuple(excludes))
+        return
+
     tag = os.environ["TAG"]
     run_id = os.environ.get("SOURCE_RUN_ID") or os.environ["GITHUB_RUN_ID"]
     if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", tag) or not run_id.isdecimal():

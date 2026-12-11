@@ -70,6 +70,7 @@ it('blocks invalid JSON and requires confirmation before discarding edits', asyn
   await userEvent.click(screen.getByRole('button', { name: 'CLI 配置文件' }))
   fireEvent.change(await screen.findByRole('textbox', { name: 'config' }), { target: { value: '{invalid' } })
   expect(screen.getByRole('button', { name: '保存' })).toBeDisabled()
+  expect(screen.getByRole('alert').textContent).not.toMatch(/^\w*Error: /)
   await userEvent.click(screen.getByRole('button', { name: '取消' }))
   expect(screen.getByRole('dialog')).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: '放弃修改' }))

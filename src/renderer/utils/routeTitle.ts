@@ -14,12 +14,13 @@ const routeTitleKeys: Record<string, string> = {
   '/app/marketplace': 'title.marketplace',
   '/app/translate': 'title.translate',
   '/app/launchpad': 'title.launchpad',
-  '/app/mini-app': 'title.apps',
+  '/app/mini-app': 'miniApp.title',
   '/app/knowledge': 'title.knowledge',
   '/app/files': 'title.files',
   '/app/code': 'title.code',
   '/app/notes': 'title.notes',
   '/app/api-gateway': 'code.api_gateway.title',
+  '/app/usage': 'settings.usage.title',
   '/app/release-notes': 'settings.about.releases.title',
   '/settings': 'title.settings'
 }

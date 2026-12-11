@@ -2304,6 +2304,66 @@ describe('ModelService — deleting a model an agent runs on', () => {
     ['delete', () => modelService.delete('openai', 'gpt-4o')],
     ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
     ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
+  ])('%s clears local session Cherry models and notifies affected sessions', async (_, deleteModel) => {
+    const otherModelId = createUniqueModelId('openai', 'gpt-5')
+    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o', name: 'GPT-4o' }),
+        modelRow('openai', 'gpt-5', { id: otherModelId, name: 'GPT-5' })
+      ])
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-local', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
+    await dbh.db.insert(agentWorkspaceTable).values({ id: 'ws-local', name: 'WS', path: '/ws-local', orderKey: 'a0' })
+    await dbh.db.insert(agentSessionTable).values([
+      {
+        id: 'session-cherry-target',
+        name: 'Target Cherry',
+        agentId: 'agent-local',
+        workspaceId: 'ws-local',
+        orderKey: 'a0',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId }
+      },
+      {
+        id: 'session-cherry-other',
+        name: 'Other Cherry',
+        agentId: 'agent-local',
+        workspaceId: 'ws-local',
+        orderKey: 'a1',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId: otherModelId }
+      },
+      {
+        id: 'session-native',
+        name: 'Native',
+        agentId: 'agent-local',
+        workspaceId: 'ws-local',
+        orderKey: 'a2',
+        lastActivityAt: 1,
+        localModel: { kind: 'native', modelId: 'gpt-4o' }
+      }
+    ])
+    notifyDataApiDataChangeMock.mockClear()
+
+    deleteModel()
+
+    const sessions = await dbh.db.select().from(agentSessionTable)
+    const byId = new Map(sessions.map((row) => [row.id, row.localModel]))
+    expect(byId.get('session-cherry-target')).toBeNull()
+    expect(byId.get('session-cherry-other')).toEqual({ kind: 'cherry', modelId: otherModelId })
+    expect(byId.get('session-native')).toEqual({ kind: 'native', modelId: 'gpt-4o' })
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+      expect.arrayContaining([{ endpoint: '/agent-sessions/:sessionId', entityIds: ['session-cherry-target'] }])
+    )
+  })
+
+  it.each([
+    ['delete', () => modelService.delete('openai', 'gpt-4o')],
+    ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
+    ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
   ])('%s notifies live agent reads', async (_, deleteModel) => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     // Preset-backed, so reconcile removes it instead of keeping it as a custom model.

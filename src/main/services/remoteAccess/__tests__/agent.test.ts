@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockFileIntakeUtils } from '@test-mocks/main/FileIntakeService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import type { UIMessageChunk } from 'ai'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -50,6 +51,8 @@ import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import type { DbOrTx } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -61,6 +64,7 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
+import type * as LocalRuntimeDriver from '@main/ai/runtime/LocalRuntimeDriver'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { StreamErrorResult } from '@main/ai/streamManager'
 import {
@@ -74,15 +78,18 @@ import { BaseService } from '@main/core/lifecycle'
 import { FileManager, FileIntakeService } from '@main/services/file'
 import type { FileManagerDeps } from '@main/services/file/internal/deps'
 import { createInternal } from '@main/services/file/internal/entry/create'
+import { LOCAL_AGENT_PRESETS, type LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
+import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 
 import { COALESCE_WINDOW_MS, RemoteAgentHub } from '../agentJournal'
 import { inputDigest, sha256, sliceContent, toMessageModel } from '../agentQueries'
 import { AttachmentPresenceService } from '../AttachmentPresenceService'
+import { clearLocalAgentModelCache, localNativeProviderId, supportsLocalAgentGatewayModels } from '../localAgentModels'
 import { RemoteAccessService } from '../RemoteAccessService'
 import { RemoteConnection } from '../RemoteConnection'
 import { RemotePairing } from '../RemotePairing'
@@ -114,6 +121,7 @@ const fake = vi.hoisted(() => {
       receipt: cloudReceipt,
       syncEntitledModelsIfStale: vi.fn(async (): Promise<unknown> => undefined)
     },
+    listLocalAgentModels: vi.fn(),
     replayBudget: undefined as number | undefined,
     onStarted: undefined as undefined | ((listeners: StreamListener[]) => Promise<void>),
     manager: {
@@ -173,6 +181,15 @@ vi.mock('@application', async () => {
     AgentSessionRuntimeService: fake.runtime,
     AgentSessionDeliveryService: fake.delivery
   } as never)
+})
+
+vi.mock('@main/ai/runtime/LocalRuntimeDriver', async (importOriginal) => {
+  const original = await importOriginal<typeof LocalRuntimeDriver>()
+  return {
+    ...original,
+    listLocalAgentModels: (...args: Parameters<typeof original.listLocalAgentModels>) =>
+      fake.listLocalAgentModels(...args)
+  }
 })
 
 vi.mock('@main/ai/streamManager', () => ({
@@ -350,6 +367,8 @@ describe('remote agent access', () => {
   })
 
   beforeEach(async () => {
+    clearLocalAgentModelCache()
+    fake.listLocalAgentModels.mockReset().mockResolvedValue({ models: [] })
     fake.cloud.receipt = { models: { freshness: 'unknown', error: null } }
     fake.cloud.syncEntitledModelsIfStale.mockReset().mockResolvedValue(undefined)
     fake.streams.clear()
@@ -1906,7 +1925,8 @@ describe('remote agent access', () => {
     expect(fake.runtime.respondToolApproval).toHaveBeenCalledWith(
       'read-approval',
       { approved: false, reason: '请勿读取', reasonSource: 'user' },
-      anchor
+      anchor,
+      `agent-session:${sessionId}`
     )
   })
 
@@ -1975,7 +1995,8 @@ describe('remote agent access', () => {
     expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
       'permissions',
       { approved: true, updatedInput: { localPermissionOption: 'session-only' } },
-      anchor
+      anchor,
+      `agent-session:${sessionId}`
     )
   })
 
@@ -2079,7 +2100,8 @@ describe('remote agent access', () => {
       expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
         approval.id,
         { approved: false, reason: 'Too much output', reasonSource: 'user' },
-        anchor
+        anchor,
+        `agent-session:${sessionId}`
       )
     }
   )
@@ -2155,6 +2177,7 @@ describe('remote agent access', () => {
       state.parts = new Proxy<typeof state.parts>(state.parts, guard)
       row.partIds = new Proxy([...Array.from({ length: siblings }, (_, i) => `sibling-${i}`), active], { get: visited })
       sink.part({ type: 'part-append', partId: 'tail', text: '世界' })
+      await settleDeltas()
       expect(journal.projection.parts[active]).toMatchObject({ content: { text: '世界' } })
     }
   )
@@ -2494,6 +2517,26 @@ describe('remote agent access', () => {
     })
   })
 
+  it('serializes live externalTool inputs under the legacy localAcpTool wire key', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    emit(
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-ext',
+        toolName: 'run_command',
+        input: { externalTool: { name: 'run_command', title: 'Run pwd', rawInput: { command: 'pwd' } } }
+      },
+      'answer'
+    )
+    expect(journal.projection.parts['answer:tool:call-ext:in']).toMatchObject({
+      toolName: 'ACP: Run pwd',
+      content: {
+        text: JSON.stringify({ localAcpTool: { name: 'run_command', title: 'Run pwd', rawInput: { command: 'pwd' } } })
+      }
+    })
+  })
+
   it('flushes reasoning and tool input before changing parts or replacing input', async () => {
     const journal = hub.journal(sessionId)
     await journal.startRun('hi', 'agent-1', () => {})
@@ -2645,7 +2688,12 @@ describe('remote agent access', () => {
       decision: 'approve'
     })
     expect(respond.status).toBe('applied')
-    expect(fake.runtime.respondToolApproval).toHaveBeenCalledWith('approval-1', { approved: true }, assistantId)
+    expect(fake.runtime.respondToolApproval).toHaveBeenCalledWith(
+      'approval-1',
+      { approved: true },
+      assistantId,
+      `agent-session:${sessionId}`
+    )
     emit({ type: 'tool-output-available', toolCallId: 'call-1', output: 'x'.repeat(5000) }, assistantId)
     projection = await drain(projection)
     expect(projection.interactions['approval-1'].status).toBe('approved')
@@ -2924,5 +2972,524 @@ describe('remote agent access', () => {
         expectedExecutionId: receipt.executionId
       })
     ).toMatchObject({ status: 'applied', result: { disposition: 'cancelled' } })
+  })
+
+  describe('Local Agent model discovery and per-session selection', () => {
+    function seedLocalAgent(
+      id: string,
+      name: string,
+      runtime: Partial<LocalAgentConfiguration> & { presetId?: string }
+    ) {
+      dbh.db.insert(agentTable).values({ id, type: 'local', name, instructions: '', model: null, orderKey: 'a1' }).run()
+      return agentProviderService.setBindingTx(dbh.db, id, {
+        enabled: true,
+        args: [],
+        env: {},
+        ...runtime
+      })
+    }
+
+    function seedGatewayProvider(
+      providerId: string,
+      name: string,
+      extra?: { presetProviderId?: string; isEnabled?: boolean }
+    ) {
+      dbh.db
+        .insert(userProviderTable)
+        .values({
+          providerId,
+          name,
+          isEnabled: extra?.isEnabled ?? true,
+          presetProviderId: extra?.presetProviderId,
+          orderKey: 'a0'
+        })
+        .onConflictDoUpdate({
+          target: userProviderTable.providerId,
+          set: { name, isEnabled: extra?.isEnabled ?? true, presetProviderId: extra?.presetProviderId }
+        })
+        .run()
+    }
+
+    function seedGatewayModel(
+      providerId: string,
+      modelId: string,
+      name: string,
+      extra?: {
+        isEnabled?: boolean
+        capabilities?: Array<'embedding' | 'reasoning'>
+      }
+    ) {
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: `${providerId}::${modelId}`,
+          providerId,
+          modelId,
+          name,
+          capabilities: extra?.capabilities ?? [],
+          supportsStreaming: true,
+          isEnabled: extra?.isEnabled ?? true,
+          orderKey: 'a0'
+        })
+        .run()
+    }
+
+    it('classifies Cherry Gateway support across all Local Agent presets and custom ACP agents', () => {
+      const expectedGatewayPresets = new Set([
+        'claude',
+        'codex',
+        'opencode',
+        'kilo',
+        'goose',
+        'kimi',
+        'pi-acp',
+        'omp',
+        'qwen',
+        'codebuddy-code',
+        'copilot',
+        'mistral-vibe',
+        'grok-build',
+        'cline',
+        'zcode',
+        'snow',
+        'deepagents',
+        'junie',
+        CodeCli.DEEPSEEK_HARNESS
+      ])
+
+      const actualGatewayPresets = new Set(
+        LOCAL_AGENT_PRESETS.filter((preset) =>
+          supportsLocalAgentGatewayModels({
+            presetId: preset.id,
+            args: 'args' in preset && preset.args ? [...preset.args] : [],
+            env: {}
+          })
+        ).map((preset) => preset.id)
+      )
+      expect(actualGatewayPresets).toEqual(expectedGatewayPresets)
+
+      // Overrides, retired presets, non-default DSH configs, and custom ACP must not advertise Cherry Gateway models.
+      expect(
+        supportsLocalAgentGatewayModels({ presetId: 'codex', executableOverride: '/tmp/codex', args: [], env: {} })
+      ).toBe(false)
+      expect(supportsLocalAgentGatewayModels({ presetId: 'glm', args: [], env: {} })).toBe(false)
+      expect(supportsLocalAgentGatewayModels({ presetId: 'poolside', args: [], env: {} })).toBe(false)
+      expect(
+        supportsLocalAgentGatewayModels({
+          presetId: CodeCli.DEEPSEEK_HARNESS,
+          args: ['--profile', 'acp'],
+          env: { DSH_HOME: '/tmp/custom-dsh' }
+        })
+      ).toBe(false)
+      expect(supportsLocalAgentGatewayModels({ presetId: CodeCli.DEEPSEEK_HARNESS, args: ['--custom'], env: {} })).toBe(
+        false
+      )
+      expect(
+        supportsLocalAgentGatewayModels({ presetId: undefined, executableOverride: '/tmp/acp', args: [], env: {} })
+      ).toBe(false)
+    })
+
+    it('lists native and eligible Cherry Gateway choices for Codex with TOML filtering and TTL caching', async () => {
+      const binding = seedLocalAgent('local-codex', 'Codex Agent', { presetId: 'codex' })
+      seedGatewayProvider('openai', 'OpenAI')
+      seedGatewayModel('openai', 'gpt-5', 'GPT-5')
+      seedGatewayModel('openai', "bad'quote", 'Bad Quote Model')
+      seedGatewayModel('openai', 'bad\nline', 'Bad Line Model')
+      seedGatewayModel('openai', 'disabled-chat', 'Disabled Chat', { isEnabled: false })
+      seedGatewayModel('openai', 'text-embedding-3-small', 'Embedding Model', { capabilities: ['embedding'] })
+      seedGatewayProvider('claude-code', 'Claude Code CLI', { presetProviderId: 'claude-code' })
+      seedGatewayModel('claude-code', 'sonnet', 'Agent Only Model')
+      seedGatewayProvider('disabled-provider', 'Disabled Provider', { isEnabled: false })
+      seedGatewayModel('disabled-provider', 'hidden', 'Hidden Model')
+
+      fake.listLocalAgentModels.mockResolvedValue({
+        models: [
+          { id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' },
+          { id: 'gpt-5.2-codex', name: 'GPT-5.2 Codex' },
+          { id: '   ', name: 'Blank Id' }
+        ]
+      })
+
+      const page1 = await call('agent.models.list', { agentId: 'local-codex', limit: 2 })
+      expect(page1.items).toEqual([
+        {
+          providerId: localNativeProviderId(binding.providerId),
+          modelId: 'gpt-5.3-codex',
+          name: 'GPT-5.3 Codex',
+          providerName: 'Codex'
+        },
+        {
+          providerId: localNativeProviderId(binding.providerId),
+          modelId: 'gpt-5.2-codex',
+          name: 'GPT-5.2 Codex',
+          providerName: 'Codex'
+        }
+      ])
+      expect(page1.nextCursor).toBeTruthy()
+      const page2 = await call('agent.models.list', { agentId: 'local-codex', cursor: page1.nextCursor, limit: 5 })
+      expect(page2.items).toEqual([
+        {
+          providerId: 'openai',
+          modelId: 'gpt-5',
+          name: 'GPT-5',
+          providerName: 'OpenAI'
+        }
+      ])
+      expect(page2.nextCursor).toBeNull()
+
+      const searched = await call('agent.models.list', { agentId: 'local-codex', search: 'codex' })
+      expect(searched.items).toHaveLength(2)
+      expect(fake.listLocalAgentModels).toHaveBeenCalledTimes(1)
+      expect(fake.listLocalAgentModels.mock.calls[0][0]).toMatchObject({
+        presetId: 'codex',
+        nativeModel: undefined,
+        sourceModelId: undefined,
+        sourceModelViaGateway: undefined
+      })
+    })
+
+    it('lists native and Cherry Gateway models for Claude Code and native-only for Cursor, Antigravity, and custom ACP', async () => {
+      const claudeBinding = seedLocalAgent('local-claude', 'Claude Code', { presetId: 'claude' })
+      const cursorBinding = seedLocalAgent('local-cursor', 'Cursor', { presetId: 'cursor' })
+      const antigravityBinding = seedLocalAgent('local-antigravity', 'Antigravity', { presetId: 'antigravity-acp' })
+      const customBinding = seedLocalAgent('local-custom', 'Custom ACP', { executableOverride: '/tmp/custom-acp' })
+      seedGatewayProvider('anthropic', 'Anthropic')
+      seedGatewayModel('anthropic', 'claude-sonnet-4-6', 'Claude Sonnet 4.6')
+
+      fake.listLocalAgentModels.mockImplementation(async (cfg) => ({
+        models: [{ id: `${cfg.presetId ?? 'custom'}-native`, name: 'Native Choice' }]
+      }))
+
+      const claudeList = await call('agent.models.list', { agentId: 'local-claude' })
+      expect(claudeList.items).toEqual([
+        {
+          providerId: localNativeProviderId(claudeBinding.providerId),
+          modelId: 'claude-native',
+          name: 'Native Choice',
+          providerName: 'Claude Code'
+        },
+        {
+          providerId: 'anthropic',
+          modelId: 'claude-sonnet-4-6',
+          name: 'Claude Sonnet 4.6',
+          providerName: 'Anthropic'
+        }
+      ])
+
+      for (const [id, binding, expectedModelId] of [
+        ['local-cursor', cursorBinding, 'cursor-native'],
+        ['local-antigravity', antigravityBinding, 'antigravity-acp-native'],
+        ['local-custom', customBinding, 'custom-native']
+      ] as const) {
+        const res = await call('agent.models.list', { agentId: id })
+        expect(
+          res.items.map((item: { providerId: string; modelId: string }) => [item.providerId, item.modelId])
+        ).toEqual([[localNativeProviderId(binding.providerId), expectedModelId]])
+      }
+    })
+
+    it('suppresses ACP current-only or empty native catalogs and isolates DSH synthetic gateway routes', async () => {
+      seedLocalAgent('local-acp-current-only', 'Current Only', { presetId: 'openclaw' })
+      seedLocalAgent('local-codex-fail', 'Codex Failing Probe', { presetId: 'codex' })
+      const dshBinding = seedLocalAgent('local-dsh', 'DeepSeek Harness', {
+        presetId: CodeCli.DEEPSEEK_HARNESS,
+        args: ['--profile', 'acp']
+      })
+      seedLocalAgent('local-disabled', 'Disabled Agent', { presetId: 'codex', enabled: false })
+      seedGatewayProvider('openai', 'OpenAI')
+      seedGatewayModel('openai', 'gpt-5', 'GPT-5')
+
+      fake.listLocalAgentModels.mockResolvedValueOnce({
+        models: [{ id: 'only-current', name: 'Only Current' }],
+        activeModel: { id: 'only-current' }
+      })
+      expect((await call('agent.models.list', { agentId: 'local-acp-current-only' })).items).toEqual([])
+
+      fake.listLocalAgentModels.mockRejectedValueOnce(new Error('probe timed out'))
+      const codexFallback = await call('agent.models.list', { agentId: 'local-codex-fail' })
+      expect(codexFallback.items).toEqual([
+        { providerId: 'openai', modelId: 'gpt-5', name: 'GPT-5', providerName: 'OpenAI' }
+      ])
+
+      fake.listLocalAgentModels.mockResolvedValueOnce({
+        models: [
+          { id: JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, 'openai:gpt-5']), name: 'Synthetic Gateway' },
+          { id: '["deepseek","deepseek-chat"]', name: 'DeepSeek Chat' },
+          { id: '["deepseek","deepseek-reasoner"]', name: 'DeepSeek Reasoner' }
+        ],
+        activeModel: { id: '["deepseek","deepseek-chat"]' }
+      })
+      const dshModels = await call('agent.models.list', { agentId: 'local-dsh' })
+      expect(dshModels.items).toEqual([
+        {
+          providerId: localNativeProviderId(dshBinding.providerId),
+          modelId: '["deepseek","deepseek-chat"]',
+          name: 'DeepSeek Chat',
+          providerName: 'DeepSeek Harness'
+        },
+        {
+          providerId: localNativeProviderId(dshBinding.providerId),
+          modelId: '["deepseek","deepseek-reasoner"]',
+          name: 'DeepSeek Reasoner',
+          providerName: 'DeepSeek Harness'
+        },
+        { providerId: 'openai', modelId: 'gpt-5', name: 'GPT-5', providerName: 'OpenAI' }
+      ])
+
+      const probeCallsBeforeDisabled = fake.listLocalAgentModels.mock.calls.length
+      expect((await call('agent.models.list', { agentId: 'local-disabled' })).items).toEqual([])
+      expect(fake.listLocalAgentModels).toHaveBeenCalledTimes(probeCallsBeforeDisabled)
+    })
+
+    it('reports configured Local Agent defaults in agent.agents.list', async () => {
+      const nativeBinding = seedLocalAgent('local-default-native', 'Native Default', {
+        presetId: 'codex',
+        nativeModel: 'gpt-5.3-codex'
+      })
+      seedGatewayProvider('openai', 'OpenAI')
+      seedGatewayModel('openai', 'gpt-5', 'GPT 5 Display')
+      seedLocalAgent('local-default-gateway', 'Gateway Default', {
+        presetId: 'codex',
+        sourceModelViaGateway: true,
+        sourceModelId: 'openai::gpt-5'
+      })
+      seedLocalAgent('local-default-follow', 'Follow CLI', { presetId: 'codex' })
+      seedLocalAgent('local-default-disabled', 'Disabled CLI', {
+        presetId: 'codex',
+        enabled: false,
+        nativeModel: 'hidden'
+      })
+
+      const listed = await call('agent.agents.list', {})
+      const byId = new Map(listed.items.map((item: { agentId: string; model: unknown }) => [item.agentId, item.model]))
+      expect(byId.get('local-default-native')).toEqual({
+        providerId: localNativeProviderId(nativeBinding.providerId),
+        modelId: 'gpt-5.3-codex',
+        name: 'gpt-5.3-codex'
+      })
+      expect(byId.get('local-default-gateway')).toEqual({
+        providerId: 'openai',
+        modelId: 'gpt-5',
+        name: 'GPT 5 Display'
+      })
+      expect(byId.get('local-default-follow')).toBeNull()
+      expect(byId.get('local-default-disabled')).toBeNull()
+    })
+
+    it('reports managed DeepSeek Harness gateway preferences in agent.agents.list unless overridden', async () => {
+      seedGatewayProvider('openai', 'OpenAI')
+      seedGatewayModel('openai', 'gpt-5', 'GPT 5 Display')
+      seedLocalAgent('dsh-managed', 'DSH Managed', { presetId: CodeCli.DEEPSEEK_HARNESS })
+      const dshNativeBinding = seedLocalAgent('dsh-native', 'DSH Native', {
+        presetId: CodeCli.DEEPSEEK_HARNESS,
+        nativeModel: '["deepseek","deepseek-chat"]'
+      })
+      seedLocalAgent('dsh-custom-home', 'DSH Custom Home', {
+        presetId: CodeCli.DEEPSEEK_HARNESS,
+        env: { DSH_HOME: '/tmp/custom-dsh' }
+      })
+
+      try {
+        MockMainPreferenceServiceUtils.setPreferenceValue('feature.code_cli.configs', {
+          [CodeCli.DEEPSEEK_HARNESS]: {
+            current: CLI_API_GATEWAY_PROVIDER_ID,
+            providers: {
+              [CLI_API_GATEWAY_PROVIDER_ID]: { modelId: 'openai::gpt-5', config: { agentPreset: 'code' } }
+            }
+          }
+        })
+
+        const listed = await call('agent.agents.list', {})
+        const byId = new Map(
+          listed.items.map((item: { agentId: string; model: unknown }) => [item.agentId, item.model])
+        )
+        expect(byId.get('dsh-managed')).toEqual({
+          providerId: 'openai',
+          modelId: 'gpt-5',
+          name: 'GPT 5 Display'
+        })
+        expect(byId.get('dsh-native')).toEqual({
+          providerId: localNativeProviderId(dshNativeBinding.providerId),
+          modelId: '["deepseek","deepseek-chat"]',
+          name: '["deepseek","deepseek-chat"]'
+        })
+        expect(byId.get('dsh-custom-home')).toBeNull()
+      } finally {
+        MockMainPreferenceServiceUtils.resetMocks()
+      }
+    })
+
+    it('validates and persists per-session native and gateway choices while isolating Agent defaults and replays', async () => {
+      const codex = seedLocalAgent('local-create-codex', 'Codex', { presetId: 'codex', nativeModel: 'gpt-5.1-codex' })
+      seedLocalAgent('local-create-cursor', 'Cursor', { presetId: 'cursor' })
+      seedGatewayProvider('openai', 'OpenAI')
+      seedGatewayModel('openai', 'gpt-5', 'GPT-5')
+      seedGatewayProvider(CHERRY_CLOUD_PROVIDER_ID, 'Cherry Cloud')
+      seedGatewayModel(CHERRY_CLOUD_PROVIDER_ID, 'cloud-pro', 'Cloud Pro')
+      const cloudId = `${CHERRY_CLOUD_PROVIDER_ID}::cloud-pro`
+      fake.cloud.receipt = {
+        models: {
+          freshness: 'fresh',
+          observedRevision: 1,
+          value: { availableModelIds: { agent: [cloudId], general: [] }, quotaExhaustedModelIds: [] }
+        }
+      }
+
+      // 1. Omitted model does not probe CLI and leaves localModel null.
+      const followReceipt = await call('agent.sessions.create', {
+        commandId: randomUUID(),
+        agentId: 'local-create-codex',
+        workspace: { kind: 'system' as const }
+      })
+      expect(followReceipt.status).toBe('applied')
+      expect(fake.listLocalAgentModels).not.toHaveBeenCalled()
+      expect(agentSessionService.getLocalModel(followReceipt.sessionId)).toBeUndefined()
+
+      // 2. Warm list cache, then verify creation bypasses the cache via fresh probe and leaves binding untouched.
+      fake.listLocalAgentModels.mockResolvedValue({
+        models: [
+          { id: 'gpt-5.1-codex', name: 'GPT-5.1 Codex' },
+          { id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' }
+        ]
+      })
+      await call('agent.models.list', { agentId: 'local-create-codex' })
+      expect(fake.listLocalAgentModels).toHaveBeenCalledTimes(1)
+
+      const nativeCmd = {
+        commandId: randomUUID(),
+        agentId: 'local-create-codex',
+        workspace: { kind: 'system' as const },
+        model: { providerId: localNativeProviderId(codex.providerId), modelId: 'gpt-5.3-codex' }
+      }
+      const nativeReceipt = await call('agent.sessions.create', nativeCmd)
+      expect(nativeReceipt.status).toBe('applied')
+      expect(fake.listLocalAgentModels).toHaveBeenCalledTimes(2)
+      expect(agentSessionService.getLocalModel(nativeReceipt.sessionId)).toEqual({
+        kind: 'native',
+        modelId: 'gpt-5.3-codex'
+      })
+      expect(agentSessionService.getById(nativeReceipt.sessionId).model).toBeNull()
+      expect(agentProviderService.getBinding('local-create-codex')?.nativeModel).toBe('gpt-5.1-codex')
+
+      // 3. Replay returns the recorded receipt even after the native model disappears.
+      fake.listLocalAgentModels.mockResolvedValue({ models: [{ id: 'gpt-5.1-codex', name: 'GPT-5.1 Codex' }] })
+      expect(await call('agent.sessions.create', nativeCmd)).toEqual(nativeReceipt)
+      expect(fake.listLocalAgentModels).toHaveBeenCalledTimes(2)
+
+      // 4. Stale native choice must reject with MODEL_UNAVAILABLE.
+      const staleNative = await call('agent.sessions.create', {
+        ...nativeCmd,
+        commandId: randomUUID()
+      })
+      expect(staleNative).toMatchObject({ status: 'rejected', error: { reason: 'MODEL_UNAVAILABLE' } })
+      expect(await call('agent.sessions.create', { ...nativeCmd, commandId: staleNative.commandId })).toEqual(
+        staleNative
+      )
+
+      // 5. Fingerprint race during probe (TOCTOU) must also reject inside the SQLite transaction.
+      fake.listLocalAgentModels.mockImplementationOnce(async () => {
+        agentProviderService.setBindingTx(dbh.db, 'local-create-codex', {
+          account: { methodId: 'oauth', accountId: 'changed-during-probe' }
+        })
+        return { models: [{ id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' }] }
+      })
+      expect(
+        await call('agent.sessions.create', {
+          commandId: randomUUID(),
+          agentId: 'local-create-codex',
+          workspace: { kind: 'system' as const },
+          model: { providerId: localNativeProviderId(codex.providerId), modelId: 'gpt-5.3-codex' }
+        })
+      ).toMatchObject({ status: 'rejected', error: { reason: 'MODEL_UNAVAILABLE' } })
+
+      // 6. Valid Cherry Gateway selection persists cleanly without altering Agent default.
+      const gatewayReceipt = await call('agent.sessions.create', {
+        commandId: randomUUID(),
+        agentId: 'local-create-codex',
+        workspace: { kind: 'system' as const },
+        model: { providerId: 'openai', modelId: 'gpt-5' }
+      })
+      expect(gatewayReceipt.status).toBe('applied')
+      expect(agentSessionService.getLocalModel(gatewayReceipt.sessionId)).toEqual({
+        kind: 'cherry',
+        modelId: 'openai::gpt-5'
+      })
+      expect(agentProviderService.getBinding('local-create-codex')?.sourceModelViaGateway).toBeUndefined()
+
+      // 7. Non-gateway Local Agent rejects Cherry Gateway models.
+      expect(
+        await call('agent.sessions.create', {
+          commandId: randomUUID(),
+          agentId: 'local-create-cursor',
+          workspace: { kind: 'system' as const },
+          model: { providerId: 'openai', modelId: 'gpt-5' }
+        })
+      ).toMatchObject({ status: 'rejected', error: { reason: 'MODEL_UNAVAILABLE' } })
+
+      // 8. Cloud refresh failure rejects Cherry Cloud model for Local Agent.
+      fake.cloud.syncEntitledModelsIfStale.mockRejectedValueOnce(new Error('offline'))
+      expect(
+        await call('agent.sessions.create', {
+          commandId: randomUUID(),
+          agentId: 'local-create-codex',
+          workspace: { kind: 'system' as const },
+          model: { providerId: CHERRY_CLOUD_PROVIDER_ID, modelId: 'cloud-pro' }
+        })
+      ).toMatchObject({ status: 'rejected', error: { reason: 'MODEL_UNAVAILABLE' } })
+
+      // 9. Non-local Agent rejects synthetic local-agent provider IDs.
+      expect(
+        await call('agent.sessions.create', {
+          commandId: randomUUID(),
+          agentId: 'agent-1',
+          workspace: { kind: 'system' as const },
+          model: { providerId: localNativeProviderId(codex.providerId), modelId: 'gpt-5.3-codex' }
+        })
+      ).toMatchObject({ status: 'rejected', error: { reason: 'MODEL_UNAVAILABLE' } })
+
+      // 10. Disabled Local Agent rejects even when model choice is passed.
+      agentService.updateAgent('local-create-codex', { localRuntime: { enabled: false } })
+      expect(
+        await call('agent.sessions.create', {
+          commandId: randomUUID(),
+          agentId: 'local-create-codex',
+          workspace: { kind: 'system' as const },
+          model: { providerId: 'openai', modelId: 'gpt-5' }
+        })
+      ).toMatchObject({ status: 'rejected', error: { reason: 'MODEL_UNAVAILABLE' } })
+    })
+
+    it('evicts cached native catalog when bypassCache create probe fails', async () => {
+      const codex = seedLocalAgent('local-evict-codex', 'Codex', { presetId: 'codex', nativeModel: 'gpt-5.1-codex' })
+      fake.listLocalAgentModels.mockResolvedValueOnce({
+        models: [
+          { id: 'gpt-5.1-codex', name: 'GPT-5.1 Codex' },
+          { id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' }
+        ]
+      })
+
+      const listed = await call('agent.models.list', { agentId: 'local-evict-codex' })
+      expect(listed.items.map((item: { modelId: string }) => item.modelId)).toContain('gpt-5.3-codex')
+      expect(fake.listLocalAgentModels).toHaveBeenCalledTimes(1)
+
+      fake.listLocalAgentModels.mockRejectedValueOnce(new Error('probe offline'))
+      expect(
+        await call('agent.sessions.create', {
+          commandId: randomUUID(),
+          agentId: 'local-evict-codex',
+          workspace: { kind: 'system' as const },
+          model: { providerId: localNativeProviderId(codex.providerId), modelId: 'gpt-5.3-codex' }
+        })
+      ).toMatchObject({ status: 'rejected', error: { reason: 'MODEL_UNAVAILABLE' } })
+      expect(fake.listLocalAgentModels).toHaveBeenCalledTimes(2)
+
+      fake.listLocalAgentModels.mockResolvedValueOnce({
+        models: [{ id: 'gpt-5.4-codex', name: 'GPT-5.4 Codex' }]
+      })
+      const relisted = await call('agent.models.list', { agentId: 'local-evict-codex' })
+      expect(fake.listLocalAgentModels).toHaveBeenCalledTimes(3)
+      expect(relisted.items.map((item: { modelId: string }) => item.modelId)).toContain('gpt-5.4-codex')
+      expect(relisted.items.map((item: { modelId: string }) => item.modelId)).not.toContain('gpt-5.3-codex')
+    })
   })
 })

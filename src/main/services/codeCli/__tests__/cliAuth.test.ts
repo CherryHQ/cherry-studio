@@ -66,6 +66,8 @@ describe('resolveCliAuthCommand', () => {
       args: ['login', '--no-browser'],
       autoOpenUrl: true
     })
+    expect(resolveCliAuthCommand('zcode', 'zcode-bigmodel-setup')).toBeUndefined()
+    expect(resolveCliAuthCommand('zcode', 'zcode-zai-setup')).toBeUndefined()
     expect(resolveCliAuthCommand('minimax', 'minimax-browser')).toEqual({ args: ['login'] })
   })
 })
