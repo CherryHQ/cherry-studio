@@ -76,7 +76,12 @@ import {
 import { PrDetailGhost } from './GitHubDetailGhosts'
 import { GitHubPrActionsMenu } from './GitHubPrActionsMenu'
 import { GitHubPrAgentDrawer } from './GitHubPrAgentDrawer'
-import { GitHubPrChecksPill, GitHubPrChecksSection } from './GitHubPrChecksPopover'
+import {
+  GitHubPrChecksPill,
+  GitHubPrChecksSection,
+  GitHubPrChecksTab,
+  type LoadCheckLogFn
+} from './GitHubPrChecksPopover'
 import { GitHubPrCodeTab } from './GitHubPrCodeTab'
 import { GitHubPrCommentBox, GitHubPrReviewPopover } from './GitHubPrComposer'
 import { GitHubPrConversation, ReviewStateBadge } from './GitHubPrConversation'
@@ -89,7 +94,7 @@ import { formatRelativeTime, GitHubLabelBadge, MERGED_TEXT_CLASS, PrStateIcon, S
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { DEFAULT_PR_CLIENT_FILTERS, extractPrFilterFacets, filterPrItems, type PrClientFilters } from './prFilterLogic'
 import type { PendingReviewComment } from './prReviewDraftStore'
-import { applyReactionToggle, toggleMarkdownTask } from './prReviewLogic'
+import { applyReactionToggle, summarizeChecks, toggleMarkdownTask } from './prReviewLogic'
 import {
   buildPrStackIndex,
   buildStackedListRows,
@@ -231,7 +236,7 @@ export function GitHubPrInboxPage() {
   const [loadingDetailKey, setLoadingDetailKey] = useState<string | null>(null)
   const [selectedCommitByKey, setSelectedCommitByKey] = useState<Record<string, string | null>>({})
   const [loadingDiffKey, setLoadingDiffKey] = useState<string | null>(null)
-  const [detailTab, setDetailTab] = useState<'overview' | 'activity' | 'code'>('overview')
+  const [detailTab, setDetailTab] = useState<'overview' | 'activity' | 'code' | 'checks'>('overview')
   const [submitting, setSubmitting] = useState(false)
 
   // Review / Comment / Merge / Inline editing controls
@@ -562,6 +567,22 @@ export function GitHubPrInboxPage() {
 
   const activeTab = useMemo(() => openTabs.find((tab) => tab.key === activeKey) ?? null, [activeKey, openTabs])
   const activeDetail = activeKey ? (detailsByKey[activeKey] ?? null) : null
+  const activeChecksSummary = useMemo(() => summarizeChecks(activeDetail?.checks ?? []), [activeDetail?.checks])
+  const loadPrCheckLog = useCallback<LoadCheckLogFn>(
+    async (check) => {
+      if (!activeTab || !check.runId) {
+        throw new Error('Missing workflow run ID')
+      }
+      return client.pr.checkLog({
+        owner: activeTab.owner,
+        repo: activeTab.repo,
+        runId: check.runId,
+        jobId: check.jobId,
+        jobName: check.name
+      })
+    },
+    [activeTab, client]
+  )
   const activeSeedItem = useMemo(
     () =>
       activeTab
@@ -1661,13 +1682,13 @@ export function GitHubPrInboxPage() {
                     </div>
                   </div>
 
-                  {/* 3 Tabs: Overview / Activity / Code */}
+                  {/* 4 Tabs: Overview / Activity / Checks / Code */}
                   <Tabs
                     value={detailTab}
-                    onValueChange={(v) => setDetailTab(v as 'overview' | 'activity' | 'code')}
+                    onValueChange={(v) => setDetailTab(v as 'overview' | 'activity' | 'code' | 'checks')}
                     className="flex min-h-0 flex-1 flex-col">
                     <div className="flex items-center justify-between border-b border-border px-6 py-2">
-                      <TabsList className="grid w-fit grid-cols-3">
+                      <TabsList className="inline-flex w-fit">
                         <TabsTrigger value="overview" className="px-3 text-xs">
                           {t('pr.tabs.overview')}
                         </TabsTrigger>
@@ -1677,13 +1698,34 @@ export function GitHubPrInboxPage() {
                             ({activeDetail.comments.length + activeDetail.reviewThreads.length})
                           </span>
                         </TabsTrigger>
+                        <TabsTrigger value="checks" className="gap-1.5 px-3 text-xs">
+                          <span>{t('pr.tabs.checks')}</span>
+                          {activeChecksSummary.failed > 0 ? (
+                            <span className="rounded-full bg-error-subtle px-1.5 py-0 text-[10px] font-medium tabular-nums text-error-subtle-foreground">
+                              {activeChecksSummary.failed}
+                            </span>
+                          ) : activeChecksSummary.pending > 0 ? (
+                            <span className="rounded-full bg-warning-subtle px-1.5 py-0 text-[10px] font-medium tabular-nums text-warning-subtle-foreground">
+                              {activeChecksSummary.pending}
+                            </span>
+                          ) : (
+                            activeChecksSummary.total > 0 && (
+                              <span className="text-[10px] text-muted-foreground">({activeChecksSummary.total})</span>
+                            )
+                          )}
+                        </TabsTrigger>
                         <TabsTrigger value="code" className="gap-1 px-3 text-xs">
                           <span>{t('inbox.tabs.code')}</span>
                           <span className="text-[10px] text-muted-foreground">({activeDetail.changedFiles})</span>
                         </TabsTrigger>
                       </TabsList>
 
-                      <GitHubPrChecksPill checks={activeDetail.checks} onOpenUrl={openExternalUrl} t={t} />
+                      <GitHubPrChecksPill
+                        checks={activeDetail.checks}
+                        onOpenUrl={openExternalUrl}
+                        onOpenChecksTab={() => setDetailTab('checks')}
+                        t={t}
+                      />
                     </div>
 
                     {detailTab === 'code' ? (
@@ -1789,6 +1831,17 @@ export function GitHubPrInboxPage() {
 
                             <Separator />
 
+                            {/* CI Checks Summary (failing/running expanded above description) */}
+                            <GitHubPrChecksSection
+                              key={activeTab.key}
+                              checks={activeDetail.checks}
+                              onOpenUrl={openExternalUrl}
+                              onOpenChecksTab={() => setDetailTab('checks')}
+                              onLoadCheckLog={loadPrCheckLog}
+                              onCopyText={(text) => void copyText(text)}
+                              t={t}
+                            />
+
                             {/* PR Description */}
                             <div className="group rounded-xl border border-border-subtle bg-card p-4 shadow-2xs">
                               {editingBody ? (
@@ -1826,9 +1879,6 @@ export function GitHubPrInboxPage() {
                                 </div>
                               )}
                             </div>
-
-                            {/* Collapsible Checks Summary (folded by default) */}
-                            <GitHubPrChecksSection checks={activeDetail.checks} onOpenUrl={openExternalUrl} t={t} />
                           </TabsContent>
 
                           <TabsContent value="activity" className="m-0 space-y-5">
@@ -1852,6 +1902,19 @@ export function GitHubPrInboxPage() {
                               submitting={submitting}
                               onAddComment={handleAddComment}
                               onSetStateWithComment={handleSetState}
+                              t={t}
+                            />
+                          </TabsContent>
+
+                          <TabsContent value="checks" className="m-0">
+                            <GitHubPrChecksTab
+                              key={activeTab.key}
+                              checks={activeDetail.checks}
+                              refreshing={loadingDetailKey === activeTab.key}
+                              onRefresh={() => void loadDetail(activeTab, true)}
+                              onOpenUrl={openExternalUrl}
+                              onLoadCheckLog={loadPrCheckLog}
+                              onCopyText={(text) => void copyText(text)}
                               t={t}
                             />
                           </TabsContent>

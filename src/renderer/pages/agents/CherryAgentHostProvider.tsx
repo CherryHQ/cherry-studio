@@ -1,6 +1,7 @@
 import { useRouter } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import {
   type AgentHostCapabilities,
@@ -12,8 +13,10 @@ import {
   type HostAgentWorkspaceSummary
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import { dataApiService } from '@data/DataApiService'
+import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { useSession } from '@renderer/hooks/agent/useSession'
+import { useCloseConversationTabs } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
@@ -21,6 +24,7 @@ import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import { AGENTS_MAX_LIMIT } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { isAgentSessionPinnedError } from '@shared/ipc/errors/ai'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import AgentChat from './AgentChat'
@@ -64,8 +68,10 @@ export function EmbeddedAgentChat({ sessionId, toolbar, className }: EmbeddedAge
 }
 
 export function CherryAgentHostProvider({ children }: { readonly children: ReactNode }): ReactNode {
+  const { t } = useTranslation()
   const router = useRouter({ warn: false })
   const invalidate = useInvalidateCache()
+  const closeConversationTabs = useCloseConversationTabs()
 
   const capabilities = useMemo<AgentHostCapabilities>(
     () => ({
@@ -166,9 +172,48 @@ export function CherryAgentHostProvider({ children }: { readonly children: React
         void router?.navigate({ to: '/app/agents', search: { sessionId } })
       },
 
+      async deleteSessionWithCleanup(sessionId: string): Promise<boolean> {
+        let session: AgentSessionEntity
+        try {
+          session = await dataApiService.get(`/agent-sessions/${sessionId}`)
+        } catch (err) {
+          if (isDataApiNotFoundError(err)) {
+            await invalidate(['/agent-sessions', '/agent-workspaces'])
+            return true
+          }
+          throw err
+        }
+
+        return permanentDeletePopup.show({
+          kind: 'conversation',
+          target: 'session',
+          workspace: session.workspace,
+          environment: session.environment ?? undefined,
+          sessionId,
+          name: session.name,
+          action: async () => {
+            try {
+              const result = await ipcApi.request('ai.agent.session.delete_permanently', {
+                sessionIds: [sessionId]
+              })
+              if (result.deletedIds.includes(sessionId)) {
+                closeConversationTabs('agents', result.deletedIds)
+              }
+              await invalidate(['/agent-sessions', '/agent-workspaces', '/pins', '/agent-channels'])
+            } catch (error) {
+              await invalidate(['/agent-sessions', '/agent-workspaces', '/pins', '/agent-channels']).catch(() => {})
+              if (isAgentSessionPinnedError(error)) {
+                throw new Error(t('recycle_bin.delete.pinned'))
+              }
+              throw error
+            }
+          }
+        })
+      },
+
       EmbeddedChat: EmbeddedAgentChat
     }),
-    [invalidate, router]
+    [closeConversationTabs, invalidate, router, t]
   )
 
   return <AgentHostProvider capabilities={capabilities}>{children}</AgentHostProvider>

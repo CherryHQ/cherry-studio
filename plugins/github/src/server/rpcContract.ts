@@ -128,7 +128,10 @@ export const PullRequestCheckSchema = z.object({
   detailsUrl: z.string().nullable(),
   runId: z.string().nullable(),
   jobId: z.string().optional(),
-  workflowName: z.string().nullable()
+  workflowName: z.string().nullable(),
+  startedAt: z.string().nullable().optional(),
+  completedAt: z.string().nullable().optional(),
+  description: z.string().nullable().optional()
 })
 export type PullRequestCheck = z.infer<typeof PullRequestCheckSchema>
 
