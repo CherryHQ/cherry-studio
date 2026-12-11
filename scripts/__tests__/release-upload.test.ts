@@ -44,25 +44,23 @@ function artifacts(
 }
 
 describe('release target uploads', () => {
-  it.each(['global', 'cn'])('publishes disjoint macOS architecture manifests for %s', async (edition) => {
-    const intel = artifacts('mac', 'x64', edition)
-    const arm = artifacts('mac', 'arm64', edition)
+  it('publishes disjoint macOS architecture manifests', async () => {
+    const intel = artifacts('mac', 'x64')
+    const arm = artifacts('mac', 'arm64')
     const x64 = await selectReleaseUpload({
-      edition,
       platform: 'mac',
       tag: 'v2.2.1',
       architecture: 'x64',
       distDirectory: intel.directory
     })
     const arm64 = await selectReleaseUpload({
-      edition,
       platform: 'mac',
       tag: 'v2.2.1',
       architecture: 'arm64',
       distDirectory: arm.directory
     })
-    expect(Object.keys(x64)).toContain(`${edition}/mac/${intel.manifest.replace('.yml', '-x64.yml')}`)
-    expect(Object.keys(arm64)).toContain(`${edition}/mac/${arm.manifest.replace('.yml', '-arm64.yml')}`)
+    expect(Object.keys(x64)).toContain(`global/mac/${intel.manifest.replace('.yml', '-x64.yml')}`)
+    expect(Object.keys(arm64)).toContain(`global/mac/${arm.manifest.replace('.yml', '-arm64.yml')}`)
     expect(Object.keys(x64).filter((name) => name in arm64)).toEqual([])
   })
 
@@ -70,7 +68,6 @@ describe('release target uploads', () => {
     for (const architecture of ['x64', 'arm64']) {
       const target = artifacts('linux', architecture)
       const files = await selectReleaseUpload({
-        edition: 'global',
         platform: 'linux',
         tag: 'v2.2.1',
         architecture,
@@ -86,7 +83,6 @@ describe('release target uploads', () => {
     writeFileSync(path.join(target.directory, `${target.base}.zip`), 'corrupted')
     await expect(
       selectReleaseUpload({
-        edition: 'global',
         platform: 'mac',
         tag: 'v2.2.1',
         architecture: 'x64',
@@ -104,7 +100,6 @@ describe('release target uploads', () => {
 
     await expect(
       selectReleaseUpload({
-        edition: 'global',
         platform: 'linux',
         tag: 'v2.2.1',
         architecture: 'x64',
@@ -119,7 +114,6 @@ describe('release target uploads', () => {
   ])('accepts the complete prerelease version %s', async (version, channel) => {
     const target = artifacts('linux', 'x64', 'global', { version, channel })
     const upload = await selectReleaseUpload({
-      edition: 'global',
       platform: 'linux',
       tag: `v${version}`,
       architecture: 'x64',
@@ -134,21 +128,20 @@ describe('release target uploads', () => {
     rmSync(path.join(target.directory, `${target.base}.zip.blockmap`))
     await expect(
       selectReleaseUpload({
-        edition: 'global',
         platform: 'mac',
         tag: 'v2.2.1',
         architecture: 'x64',
         distDirectory: target.directory
       })
-    ).rejects.toThrow('Missing global release artifact')
+    ).rejects.toThrow('Missing release artifact')
   })
 })
 
 describe('macOS updater manifest aggregation', () => {
-  it.each(['global', 'cn'])('retains both %s architectures, checksums, sizes, and release notes', (edition) => {
-    const intel = artifacts('mac', 'x64', edition)
-    const arm = artifacts('mac', 'arm64', edition)
-    const merged = mergeMacManifests({ edition, version: '2.2.1', manifests: [intel.contents, arm.contents] })
+  it('retains both architectures, checksums, sizes, and release notes', () => {
+    const intel = artifacts('mac', 'x64')
+    const arm = artifacts('mac', 'arm64')
+    const merged = mergeMacManifests({ version: '2.2.1', manifests: [intel.contents, arm.contents] })
     const update = parse(merged.contents)
     expect(update.files.map(({ url }) => url)).toEqual([`${intel.base}.zip`, `${arm.base}.zip`])
     for (const entry of update.files) {
@@ -160,23 +153,21 @@ describe('macOS updater manifest aggregation', () => {
     expect(update.path).toBe(`${intel.base}.zip`)
     expect(update.sha512).toBe(update.files[0].sha512)
     expect(update.releaseNotes).toBe('Reviewed bilingual release notes')
-    expect(merged.file).toBe(edition === 'cn' ? 'latest-cn-mac.yml' : 'latest-mac.yml')
+    expect(merged.file).toBe('latest-mac.yml')
   })
 
   it('rejects a missing architecture and duplicate or foreign-edition entries', () => {
     const intel = artifacts('mac', 'x64')
     const arm = artifacts('mac', 'arm64')
-    expect(() => mergeMacManifests({ edition: 'global', version: '2.2.1', manifests: [intel.contents] })).toThrow(
-      'Incomplete'
+    expect(() => mergeMacManifests({ version: '2.2.1', manifests: [intel.contents] })).toThrow('Incomplete')
+    expect(() => mergeMacManifests({ version: '2.2.1', manifests: [intel.contents, intel.contents] })).toThrow(
+      'Unexpected'
     )
     expect(() =>
-      mergeMacManifests({ edition: 'global', version: '2.2.1', manifests: [intel.contents, intel.contents] })
+      mergeMacManifests({ version: '2.2.1', manifests: [intel.contents, artifacts('mac', 'arm64', 'cn').contents] })
     ).toThrow('Unexpected')
-    expect(() =>
-      mergeMacManifests({ edition: 'cn', version: '2.2.1', manifests: [intel.contents, arm.contents] })
-    ).toThrow('Unexpected')
-    expect(() =>
-      mergeMacManifests({ edition: 'global', version: '2.2.2', manifests: [intel.contents, arm.contents] })
-    ).toThrow('version mismatch')
+    expect(() => mergeMacManifests({ version: '2.2.2', manifests: [intel.contents, arm.contents] })).toThrow(
+      'version mismatch'
+    )
   })
 })

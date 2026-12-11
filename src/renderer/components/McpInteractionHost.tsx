@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Checkbox,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -194,20 +195,24 @@ function McpInteractionDialog({ current, remove }: { current: Interaction; remov
                       {multiOptions.map((option) => {
                         const selected = Array.isArray(values[name]) ? (values[name] as string[]) : []
                         return (
-                          <Label key={option.const} className="flex items-center gap-2">
-                            <Checkbox
-                              checked={selected.includes(option.const)}
-                              onCheckedChange={(checked) =>
-                                setValue(
-                                  name,
-                                  checked
-                                    ? [...selected, option.const]
-                                    : selected.filter((item) => item !== option.const)
-                                )
-                              }
-                            />
+                          <ControlRow
+                            key={option.const}
+                            className="font-medium select-none"
+                            control={
+                              <Checkbox
+                                checked={selected.includes(option.const)}
+                                onCheckedChange={(checked) =>
+                                  setValue(
+                                    name,
+                                    checked
+                                      ? [...selected, option.const]
+                                      : selected.filter((item) => item !== option.const)
+                                  )
+                                }
+                              />
+                            }>
                             {option.title ?? option.const}
-                          </Label>
+                          </ControlRow>
                         )
                       })}
                     </div>
