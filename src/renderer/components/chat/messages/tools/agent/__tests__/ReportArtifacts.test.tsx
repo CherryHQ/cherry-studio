@@ -560,6 +560,26 @@ describe('getLocalWrittenFilePaths', () => {
       },
       {
         type: 'dynamic-tool',
+        toolCallId: 'codex-read-many',
+        toolName: 'commandExecution',
+        state: 'output-available',
+        input: { command: 'cat src/a.ts src/b.ts' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              name: 'commandExecution',
+              title: 'Read 2 files',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'src/read-only-a.ts' }, { path: 'src/read-only-b.ts' }]
+            }
+          }
+        }
+      },
+      {
+        type: 'dynamic-tool',
         toolCallId: 'pending-write',
         toolName: 'Write',
         state: 'input-available',

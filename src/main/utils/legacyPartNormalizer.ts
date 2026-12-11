@@ -12,24 +12,39 @@ import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
 import {
   CanonicalToolCallSchema,
   type CanonicalToolCall,
+  stripCanonicalToolOutput,
   ToolApprovalOptionSchema,
   type ToolApprovalPrompt
 } from '@cherrystudio/agent-runtime/tools'
-import { projectBuiltinToolCall } from '@shared/ai/builtinToolAdapter'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { projectContentBlocksToStandardParts, projectContentBlockToStandardPart } from '@shared/ai/contentBlocks'
-import { isDeferredToolOutput } from '@shared/ai/transport'
+import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { CherrySubagentMessageMeta } from '@shared/data/types/uiParts'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
-// Historical SQLite persistence compatibility for `localAcpTool` rows shipped in v2.2.5–v2.2.6.
-const LegacyLocalAcpToolSchema = z.object({
+const RECOGNIZED_ACP_TOOL_KINDS = new Set<NonNullable<AcpToolCallState['kind']>>([
+  'read',
+  'edit',
+  'delete',
+  'move',
+  'search',
+  'execute',
+  'think',
+  'fetch',
+  'switch_mode',
+  'other'
+])
+
+const LEGACY_EXTERNAL_TOOL_KEYS = ['externalTool', 'localAcpTool'] as const
+type LegacyExternalToolKey = (typeof LEGACY_EXTERNAL_TOOL_KEYS)[number]
+
+// Historical SQLite persistence compatibility for `externalTool` (PR #26669) & `localAcpTool` (v2.2.5–v2.2.6).
+const LegacyExternalToolSchema = z.object({
   turnEnded: z.boolean().optional(),
   title: z.string(),
   name: z.string().optional(),
-  kind: z
-    .enum(['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other'])
-    .optional(),
+  kind: z.string().optional(),
   status: z.enum(['pending', 'in_progress', 'completed', 'failed']).optional(),
   locations: z.array(z.object({ path: z.string(), line: z.number().nullish() })).optional(),
   content: z.array(z.unknown()).optional(),
@@ -56,31 +71,48 @@ const LegacyApprovalOptionsSchema = z.object({
 
 type LegacyAcpToolState = AcpToolCallState & { resultField?: 'content' | 'rawOutput' }
 
-function readLegacyAcpToolState(name: string | undefined, input: unknown): LegacyAcpToolState | undefined {
+function normalizeAcpToolKind(kind: string | undefined): AcpToolCallState['kind'] {
+  return kind && RECOGNIZED_ACP_TOOL_KINDS.has(kind as NonNullable<AcpToolCallState['kind']>)
+    ? (kind as NonNullable<AcpToolCallState['kind']>)
+    : undefined
+}
+
+function readLegacyExternalToolState(
+  name: string | undefined,
+  input: unknown
+): { state: LegacyAcpToolState; envelopeKey?: LegacyExternalToolKey } | undefined {
   if (!isPlainRecord(input)) return undefined
-  if ('localAcpTool' in input && input.localAcpTool !== undefined) {
-    const parsed = LegacyLocalAcpToolSchema.safeParse(input.localAcpTool)
-    if (parsed.success) {
-      const { content, kind, ...rest } = parsed.data
-      return {
-        ...rest,
-        ...(kind && { kind }),
-        ...(content && { content: content as AcpToolCallContent[] })
+  for (const key of LEGACY_EXTERNAL_TOOL_KEYS) {
+    if (key in input && input[key] !== undefined) {
+      const parsed = LegacyExternalToolSchema.safeParse(input[key])
+      if (parsed.success) {
+        const { content, kind, ...rest } = parsed.data
+        const normalizedKind = normalizeAcpToolKind(kind)
+        return {
+          envelopeKey: key,
+          state: {
+            ...rest,
+            ...(normalizedKind && { kind: normalizedKind }),
+            ...(content && { content: content as AcpToolCallContent[] })
+          }
+        }
       }
     }
   }
   if (name === 'ACP: Terminal' && typeof input.command === 'string') {
     const { command, args, cwd, env } = input
     return {
-      title: name.slice(5),
-      kind: 'execute',
-      rawInput: {
-        command,
-        args,
-        cwd,
-        env: Array.isArray(env)
-          ? env.flatMap((entry) => (isPlainRecord(entry) && typeof entry.name === 'string' ? [entry.name] : []))
-          : undefined
+      state: {
+        title: name.slice(5),
+        kind: 'execute',
+        rawInput: {
+          command,
+          args,
+          cwd,
+          env: Array.isArray(env)
+            ? env.flatMap((entry) => (isPlainRecord(entry) && typeof entry.name === 'string' ? [entry.name] : []))
+            : undefined
+        }
       }
     }
   }
@@ -187,22 +219,7 @@ function withCherryCallMeta(
   }
 }
 
-function omitOutput<T extends object>(value: T): T {
-  if (!('output' in value)) return value
-  const copy = { ...value }
-  delete (copy as { output?: unknown }).output
-  return copy
-}
-
-function stripRedundantCanonicalOutput(canonical: CanonicalToolCall): CanonicalToolCall {
-  const withoutOutput = omitOutput(canonical)
-  if (withoutOutput.kind === 'custom' && withoutOutput.fallback) {
-    return { ...withoutOutput, fallback: omitOutput(withoutOutput.fallback) }
-  }
-  return withoutOutput
-}
-
-function normalizeLegacyAcpContentPart<P>(record: Record<string, unknown>, original: P): P {
+function normalizeLegacyExternalContentPart<P>(record: Record<string, unknown>, original: P): P {
   if (!isPlainRecord(record.data)) return original
   const data = record.data
   const parentToolCallId = nonEmptyString(data.parentToolCallId)
@@ -220,8 +237,11 @@ function normalizeLegacyAcpContentPart<P>(record: Record<string, unknown>, origi
   return (projectContentBlockToStandardPart(block, { reasoning, providerMetadata }) ?? original) as unknown as P
 }
 
-function normalizeLegacyAcpSessionMessagePart<P>(record: Record<string, unknown>, original: P): P {
-  if (!isPlainRecord(record.data)) return original
+function normalizeLegacySessionMessageParts<P extends { type: string }>(
+  record: Record<string, unknown>,
+  original: P
+): P[] {
+  if (!isPlainRecord(record.data)) return [original]
   const data = record.data
   const parentToolCallId = nonEmptyString(data.parentToolCallId)
   const messageId = nonEmptyString(data.messageId) ?? nonEmptyString(record.id) ?? 'legacy-session-message'
@@ -249,26 +269,11 @@ function normalizeLegacyAcpSessionMessagePart<P>(record: Record<string, unknown>
       ? [{ type: 'text', text: data.text }]
       : []
   const projected = projectContentBlocksToStandardParts(blocks, { providerMetadata })
-  return (projected[0] ?? original) as unknown as P
+  return projected.length > 0 ? (projected as unknown as P[]) : [original]
 }
 
-/**
- * Single persistence read-boundary normalizer.
- * Converts historical SQLite payloads (`data-acp-content`, `data-acp-session-message` and
- * `input.localAcpTool` shipped in v2.2.5–v2.2.6, plus `localPermissionOptions`, `ACP: ...`,
- * `knowledge_search`, `builtin_*`, and pre-canonical tool parts) into standard parts.
- */
-export function normalizeStoredMessagePart<P extends { type: string }>(part: P): P {
-  if (!part || typeof part !== 'object') return part
+function normalizeDynamicOrLegacyToolPart<P extends { type: string }>(part: P): P {
   const record = part as unknown as Record<string, unknown>
-
-  if (record.type === 'data-acp-content') {
-    return normalizeLegacyAcpContentPart(record, part)
-  }
-  if (record.type === 'data-acp-session-message') {
-    return normalizeLegacyAcpSessionMessagePart(record, part)
-  }
-
   const partType = typeof record.type === 'string' ? record.type : ''
   const isTool = partType === 'dynamic-tool' || partType.startsWith('tool-')
   if (!isTool) return part
@@ -278,7 +283,7 @@ export function normalizeStoredMessagePart<P extends { type: string }>(part: P):
   const toolCallId = typeof record.toolCallId === 'string' ? record.toolCallId : 'tool'
   const state = typeof record.state === 'string' ? record.state : undefined
   const output = 'output' in record ? record.output : undefined
-  const safeOutput = isDeferredToolOutput(output) ? undefined : output
+  const safeOutput = isDeferredToolOutput(output) || isPersistedToolOutput(output) ? undefined : output
 
   // 1. Strip legacy localPermissionOptions from input into callProviderMetadata.cherry.approval
   let nextInput = record.input
@@ -293,17 +298,18 @@ export function normalizeStoredMessagePart<P extends { type: string }>(part: P):
     nextInput = restInput
   }
 
-  // 2. Unwrap historical v2.2.5–v2.2.6 `localAcpTool` / `ACP: ...` envelopes
+  // 2. Unwrap historical `externalTool` (PR #26669) and `localAcpTool` (v2.2.5–v2.2.6) / `ACP: ...` envelopes
   let nextToolName = rawToolName
   let legacyCanonical: CanonicalToolCall | undefined
-  const legacyAcp = readLegacyAcpToolState(rawToolName, nextInput)
-  if (legacyAcp) {
+  const legacyExternal = readLegacyExternalToolState(rawToolName, nextInput)
+  if (legacyExternal) {
+    const { state: legacyAcp, envelopeKey } = legacyExternal
     const status = legacyAcp.status ?? inferToolStatusFromPartState(state)
     const acpWithStatus: AcpToolCallState = { ...legacyAcp, ...(status && { status }) }
     const effectiveOutput =
       safeOutput ?? (legacyAcp.resultField === 'content' ? legacyAcp.content : legacyAcp.rawOutput)
     const projectedLegacy = projectAcpToolCall(acpWithStatus, effectiveOutput)
-    legacyCanonical = output !== undefined ? stripRedundantCanonicalOutput(projectedLegacy) : projectedLegacy
+    legacyCanonical = output !== undefined ? stripCanonicalToolOutput(projectedLegacy) : projectedLegacy
 
     if (legacyCanonical.kind === 'ask_user_question') {
       nextToolName = 'AskUserQuestion'
@@ -315,9 +321,9 @@ export function normalizeStoredMessagePart<P extends { type: string }>(part: P):
       if (nextToolName.startsWith('ACP: ')) {
         nextToolName = nextToolName.slice(5).trim() || legacyAcp.name?.trim() || 'Tool'
       }
-      if (isPlainRecord(nextInput) && 'localAcpTool' in nextInput) {
+      if (envelopeKey && isPlainRecord(nextInput) && envelopeKey in nextInput) {
         const rest = { ...nextInput }
-        delete rest.localAcpTool
+        delete rest[envelopeKey]
         const unwrappedRaw = isPlainRecord(legacyAcp.rawInput) ? { ...legacyAcp.rawInput, ...rest } : legacyAcp.rawInput
         nextInput = unwrappedRaw ?? (Object.keys(rest).length > 0 ? rest : {})
       }
@@ -351,7 +357,7 @@ export function normalizeStoredMessagePart<P extends { type: string }>(part: P):
   const canonicalTool =
     existingCanonical ??
     legacyCanonical ??
-    (inferredCanonical && output !== undefined ? stripRedundantCanonicalOutput(inferredCanonical) : inferredCanonical)
+    (inferredCanonical && output !== undefined ? stripCanonicalToolOutput(inferredCanonical) : inferredCanonical)
 
   const changedName = record.type === 'dynamic-tool' && nextToolName !== rawToolName
   const changedInput = nextInput !== record.input
@@ -375,12 +381,78 @@ export function normalizeStoredMessagePart<P extends { type: string }>(part: P):
   return next as unknown as P
 }
 
-export function normalizeStoredMessageParts(parts: readonly CherryMessagePart[]): CherryMessagePart[] {
+/**
+ * Single persistence read-boundary normalizer.
+ * Converts historical SQLite payloads (`data-external-content`, `data-agent-session-message`,
+ * `input.externalTool` from PR #26669, plus `data-acp-content`, `data-acp-session-message`,
+ * `input.localAcpTool`, `localPermissionOptions`, `ACP: ...`, `knowledge_search`,
+ * `builtin_*`, and pre-canonical tool parts) into standard parts.
+ */
+export function normalizeStoredMessagePart<P extends { type: string }>(part: P): P {
+  if (!part || typeof part !== 'object') return part
+  const record = part as unknown as Record<string, unknown>
+
+  if (record.type === 'data-external-content' || record.type === 'data-acp-content') {
+    return normalizeLegacyExternalContentPart(record, part)
+  }
+  if (record.type === 'data-agent-session-message' || record.type === 'data-acp-session-message') {
+    return normalizeLegacySessionMessageParts(record, part)[0]
+  }
+  return normalizeDynamicOrLegacyToolPart(part)
+}
+
+export function normalizeStoredMessagePartsWithIds(
+  parts: readonly CherryMessagePart[],
+  partIds?: readonly string[],
+  partPositions?: readonly (number | null)[]
+): {
+  parts: CherryMessagePart[]
+  partIds?: string[]
+  partPositions?: (number | null)[]
+} {
   let changed = false
-  const next = parts.map((part) => {
-    const normalized = normalizeStoredMessagePart(part)
-    if (normalized !== part) changed = true
-    return normalized
+  const nextParts: CherryMessagePart[] = []
+  const nextPartIds: string[] | undefined = partIds ? [] : undefined
+  const nextPartPositions: (number | null)[] | undefined = partPositions ? [] : undefined
+
+  parts.forEach((part, index) => {
+    const partId = partIds?.[index]
+    const partPos = partPositions?.[index]
+    const record = part && typeof part === 'object' ? (part as unknown as Record<string, unknown>) : undefined
+    const expanded =
+      record && (record.type === 'data-agent-session-message' || record.type === 'data-acp-session-message')
+        ? normalizeLegacySessionMessageParts(record, part)
+        : [normalizeStoredMessagePart(part)]
+
+    if (expanded.length !== 1 || expanded[0] !== part) {
+      changed = true
+    }
+
+    expanded.forEach((entry, blockIndex) => {
+      nextParts.push(entry)
+      if (nextPartIds && partId !== undefined) {
+        nextPartIds.push(blockIndex === 0 ? partId : `${partId}#${blockIndex}`)
+      }
+      if (nextPartPositions && partPos !== undefined) {
+        nextPartPositions.push(partPos)
+      }
+    })
   })
-  return changed ? next : (parts as CherryMessagePart[])
+
+  if (!changed) {
+    return {
+      parts: parts as CherryMessagePart[],
+      partIds: partIds as string[] | undefined,
+      partPositions: partPositions as (number | null)[] | undefined
+    }
+  }
+  return {
+    parts: nextParts,
+    ...(nextPartIds && { partIds: nextPartIds }),
+    ...(nextPartPositions && { partPositions: nextPartPositions })
+  }
+}
+
+export function normalizeStoredMessageParts(parts: readonly CherryMessagePart[]): CherryMessagePart[] {
+  return normalizeStoredMessagePartsWithIds(parts).parts
 }

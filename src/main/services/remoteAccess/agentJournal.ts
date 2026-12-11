@@ -38,6 +38,7 @@ import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import {
   contentOf,
+  decodeInlineDataUrl,
   formatRemoteExternalToolInput,
   formatRemoteExternalToolName,
   projectMessagePart,
@@ -624,6 +625,9 @@ export class SessionJournal {
           fileEntryId: meta.fileEntryId,
           remoteAttachment: meta.remoteAttachment
         })
+      } else {
+        const inlineBytes = decodeInlineDataUrl(source.url)
+        if (inlineBytes) this.pins.set(`${part.partId}:${part.ref.revision}`, inlineBytes)
       }
     }
     if (text.length > INLINE_TEXT_LIMIT) this.pins.set(`${part.partId}:${part.revision}`, utf8(text))

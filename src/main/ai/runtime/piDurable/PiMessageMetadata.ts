@@ -4,9 +4,10 @@ import * as z from 'zod'
 
 import { type LivePartInput } from '@cherrystudio/agent-runtime'
 import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
-import { projectBuiltinToolCall } from '@shared/ai/builtinToolAdapter'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import { PI_TOOL_CALL_TOOL_NAME, PI_TOOL_EXEC_TOOL_NAME, PI_TOOL_SEARCH_TOOL_NAME } from '@shared/ai/piBuiltinTools'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
@@ -53,7 +54,8 @@ function toolProviderMetadata(
 ) {
   const parsed = parseFunctionCallToolName(toolName)
   const serverName = parsed ? (CHERRY_SERVER_NAMES.get(parsed.serverPart) ?? parsed.serverPart) : undefined
-  const canonicalTool = projectBuiltinToolCall(toolName, input, output) ?? projectPiToolCall(toolName, input, output)
+  const rawCanonical = projectBuiltinToolCall(toolName, input, output) ?? projectPiToolCall(toolName, input, output)
+  const canonicalTool = output !== undefined ? stripCanonicalToolOutput(rawCanonical) : rawCanonical
   return {
     cherry: {
       transport: PI_TRANSPORT,

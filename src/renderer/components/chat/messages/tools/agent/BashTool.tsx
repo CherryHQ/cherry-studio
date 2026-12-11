@@ -14,11 +14,13 @@ import { TerminalOutput } from './TerminalOutput'
 export function BashTool({
   input,
   output,
-  hasError
+  hasError,
+  terminal
 }: {
   input?: BashToolInputType
   output?: BashToolOutputType
   hasError?: boolean
+  terminal?: { truncated?: boolean; exitCode?: number; signal?: string }
 }): ToolDisclosureItem {
   const { t } = useTranslation()
   const command = input?.command
@@ -48,6 +50,13 @@ export function BashTool({
           </div>
         ) : (
           <SkeletonValue value={null} width="100%" fallback={null} />
+        )}
+        {terminal && (terminal.exitCode !== undefined || terminal.signal || terminal.truncated) && (
+          <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+            {terminal.exitCode !== undefined && <span>exit {terminal.exitCode}</span>}
+            {terminal.signal && <span>signal {terminal.signal}</span>}
+            {terminal.truncated && <span>{t('common.truncated', 'Truncated')}</span>}
+          </div>
         )}
       </div>
     )

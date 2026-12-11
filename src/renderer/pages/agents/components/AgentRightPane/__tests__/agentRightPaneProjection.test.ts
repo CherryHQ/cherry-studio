@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import { getPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
-import { normalizeStoredMessagePart } from '@shared/ai/legacyPartNormalizer'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 import {
@@ -44,17 +43,30 @@ const toolPart = (
 
 // A dsh-runtime tool part: runtime-native lowercase name plus the cherry transport tag its
 // stream adapter stamps — the tag is what lets the projection resolve the canonical tool name.
-const dshToolPart = (toolCallId: string, toolName: string, state: string, input?: unknown): CherryMessagePart =>
-  normalizeStoredMessagePart({
+const dshToolPart = (
+  toolCallId: string,
+  toolName: string,
+  state: string,
+  input?: { todos?: Array<{ id?: string; content: string; status: string; activeForm?: string; priority?: string }> }
+): CherryMessagePart =>
+  ({
     type: 'dynamic-tool',
     toolCallId,
     toolName,
     state,
     input,
     callProviderMetadata: {
-      cherry: { transport: 'dsh-agent', tool: { type: 'builtin', name: toolName } }
+      cherry: {
+        transport: 'dsh-agent',
+        tool: { type: 'builtin', name: toolName },
+        canonicalTool: {
+          kind: 'todo_write',
+          rawName: toolName,
+          todos: input?.todos ?? []
+        }
+      }
     }
-  } as unknown as CherryMessagePart)
+  }) as unknown as CherryMessagePart
 
 const textPart = (text: string, parentToolCallId?: string): CherryMessagePart =>
   ({

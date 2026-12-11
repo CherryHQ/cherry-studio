@@ -42,7 +42,7 @@ import {
 } from '@renderer/utils/message/citations'
 import { readComposerFileTokenIdSuffix } from '@renderer/utils/message/composerFileTokenSource'
 import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
-import { collect, single, filterProjectionRow, type Range } from '@renderer/utils/message/projectionRange'
+import { collect, single, filterProjectionRow, foldLayout, type Range } from '@renderer/utils/message/projectionRange'
 import {
   type CitationReferenceView,
   convertReferencesToCitationReferences,
@@ -2524,6 +2524,41 @@ function MessageResultParts({
 const noSubscription = () => () => {}
 const noLayout = () => undefined
 
+interface SubagentOwnership {
+  readonly spawnCallIds: readonly string[]
+  readonly directIds: readonly string[]
+  readonly taskEvents: ReadonlyArray<{ readonly toolUseId: string; readonly taskId: string }>
+}
+
+const EMPTY_SUBAGENT_OWNERSHIP: SubagentOwnership = {
+  spawnCallIds: [],
+  directIds: [],
+  taskEvents: []
+}
+
+function concatNonEmpty<T>(left: readonly T[], right: readonly T[]): readonly T[] {
+  if (!left.length) return right
+  if (!right.length) return left
+  return [...left, ...right]
+}
+
+function collectPartSubagentOwnership(part: CherryMessagePart | undefined, partId: string): SubagentOwnership {
+  if (!part || hasPartParentToolCallId(part)) return EMPTY_SUBAGENT_OWNERSHIP
+  if (part.type === 'data-agent-task-event') {
+    return part.data.toolUseId && part.data.taskId
+      ? { spawnCallIds: [], directIds: [], taskEvents: [{ toolUseId: part.data.toolUseId, taskId: part.data.taskId }] }
+      : EMPTY_SUBAGENT_OWNERSHIP
+  }
+  if (!isToolUIPart(part)) return EMPTY_SUBAGENT_OWNERSHIP
+  const response = getCachedToolProjection(part, partId).toolResponse
+  if (!isSubagentToolResponse(response)) return EMPTY_SUBAGENT_OWNERSHIP
+  const spawnCallId = typeof part.toolCallId === 'string' && part.toolCallId ? [part.toolCallId] : []
+  const directIds = collectSubagentIdentifiersFromPart(part)
+  return spawnCallId.length || directIds.length
+    ? { spawnCallIds: spawnCallId, directIds, taskEvents: [] }
+    : EMPTY_SUBAGENT_OWNERSHIP
+}
+
 function useAddressedMessageParts(
   row: ProjectionRowReader | undefined,
   reader: ProjectionPartReader | undefined,
@@ -2534,6 +2569,37 @@ function useAddressedMessageParts(
   const { t } = useTranslation()
   const hoistFiles = !!(openFile || previewInputFile || previewFile)
   const hasTaskList = !!openAgentToolFlow
+  const tree = React.useSyncExternalStore(row?.subscribe ?? noSubscription, row?.getSnapshot ?? noLayout)
+  const foldSubagents = useMemo(
+    () =>
+      foldLayout<SubagentOwnership>(
+        ({ partId }) => collectPartSubagentOwnership(reader?.read(partId), partId),
+        (left, right) => {
+          if (left === EMPTY_SUBAGENT_OWNERSHIP) return right
+          if (right === EMPTY_SUBAGENT_OWNERSHIP) return left
+          return {
+            spawnCallIds: concatNonEmpty(left.spawnCallIds, right.spawnCallIds),
+            directIds: concatNonEmpty(left.directIds, right.directIds),
+            taskEvents: concatNonEmpty(left.taskEvents, right.taskEvents)
+          }
+        },
+        EMPTY_SUBAGENT_OWNERSHIP
+      ),
+    [reader]
+  )
+  const subagentIdsKey = useMemo(() => {
+    if (!tree || !hasTaskList) return ''
+    const ownership = foldSubagents(tree)
+    const ids = new Set<string>(ownership.directIds)
+    if (ownership.spawnCallIds.length && ownership.taskEvents.length) {
+      const spawnCallIds = new Set(ownership.spawnCallIds)
+      for (const event of ownership.taskEvents) {
+        if (spawnCallIds.has(event.toolUseId)) ids.add(event.taskId)
+      }
+    }
+    return [...ids].sort().join('\0')
+  }, [foldSubagents, hasTaskList, tree])
+  const ownSubagentIds = useMemo(() => new Set(subagentIdsKey ? subagentIdsKey.split('\0') : []), [subagentIdsKey])
   const project = useMemo(
     () =>
       projectAddressedLayout((partId) => {
@@ -2550,13 +2616,7 @@ function useAddressedMessageParts(
         const response = cached?.toolResponse
         if (hasTaskList && isSubagentToolResponse(response))
           return { layout: { side: single(partId, entry), visible: true } }
-        if (
-          hasTaskList &&
-          response?.canonicalTool?.kind === 'subagent_control' &&
-          response.canonicalTool.action === 'list' &&
-          response.status !== 'error' &&
-          response.canonicalTool.status !== 'failed'
-        ) {
+        if (hasTaskList && shouldAbsorbSubagentControlInStream(response, ownSubagentIds)) {
           return { layout: EMPTY_LAYOUT }
         }
         if (hoistAttachments && isHoistableFilePart(part, hoistFiles))
@@ -2603,9 +2663,8 @@ function useAddressedMessageParts(
         const meaningful = part.type === 'reasoning' || isToolUIPart(part) || isSubagentMsg ? 'process' : 'content'
         return { layout: result, first: meaningful, last: meaningful }
       }),
-    [hasTaskList, hoistAttachments, hoistFiles, keepIntermediateAssistantText, reader, t]
+    [hasTaskList, hoistAttachments, hoistFiles, keepIntermediateAssistantText, ownSubagentIds, reader, t]
   )
-  const tree = React.useSyncExternalStore(row?.subscribe ?? noSubscription, row?.getSnapshot ?? noLayout)
   const layout = tree && project(tree)
   const auxiliary = useMemo(() => collect(layout?.side), [layout?.side])
   const sideParts = useMemo(() => auxiliary.map((entry) => entry.part), [auxiliary])

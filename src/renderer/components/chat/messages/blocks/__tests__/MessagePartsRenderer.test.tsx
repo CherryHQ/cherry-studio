@@ -3972,5 +3972,134 @@ describe('MessagePartsRenderer', () => {
       fireEvent.click(screen.getByTestId('completed-process-trigger'))
       expect(screen.getAllByTestId('child-tool-group')).toHaveLength(2)
     })
+
+    it('absorbs same-turn wait/message subagent_control in live addressed layout while keeping failed and cross-turn controls', async () => {
+      const ipc = projectionIpc()
+      const store = new MessageProjectionService()
+      const target = { kind: 'topic', topicId: 'topic-1' } as const
+      const stop = store.subscribe(target, () => {})
+      const attachment = ipc.attachments[0]
+      const openAgentToolFlow = vi.fn()
+      const liveParts = [
+        toolPart('read-1', 'output-available', 'Read'),
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'spawn-1',
+          toolName: 'Agent',
+          state: 'output-available',
+          input: { description: 'Inspect module', prompt: 'Inspect module' },
+          output: { sessionId: 'worker-1' },
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'subagent',
+                rawName: 'Agent',
+                title: 'Inspect module',
+                description: 'Inspect module',
+                sessionId: 'worker-1'
+              }
+            }
+          }
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'ctrl-wait-same',
+          toolName: 'wait',
+          state: 'output-available',
+          input: { ids: ['worker-1'] },
+          output: { 'worker-1': { status: 'completed' } },
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'subagent_control',
+                rawName: 'wait',
+                action: 'wait',
+                targetIds: ['worker-1']
+              }
+            }
+          }
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'ctrl-msg-same',
+          toolName: 'SendMessage',
+          state: 'output-available',
+          input: { to: 'worker-1', message: 'ping' },
+          output: 'ok',
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'subagent_control',
+                rawName: 'SendMessage',
+                action: 'message',
+                targetIds: ['worker-1']
+              }
+            }
+          }
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'ctrl-stop-err',
+          toolName: 'stop_subagent',
+          state: 'output-error',
+          input: { targetId: 'worker-1' },
+          errorText: 'Worker exited',
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'subagent_control',
+                rawName: 'stop_subagent',
+                action: 'stop',
+                targetIds: ['worker-1'],
+                status: 'failed'
+              }
+            }
+          }
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'ctrl-wait-cross',
+          toolName: 'wait',
+          state: 'output-available',
+          input: { ids: ['other-turn-worker'] },
+          output: { 'other-turn-worker': { status: 'completed' } },
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'subagent_control',
+                rawName: 'wait',
+                action: 'wait',
+                targetIds: ['other-turn-worker']
+              }
+            }
+          }
+        }
+      ] as unknown as CherryMessagePart[]
+      const partIds = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5']
+      const row = { id: 'msg-live-absorb', role: 'assistant' as const, partIds, parts: liveParts }
+      await act(async () => attachment.resolve({ ...target, revision: 0, executions: [], messages: [row] }))
+      activateTurn('streaming')
+
+      const rendered = render(
+        <ProjectionReaderProvider reader={store.partsFor(target)}>
+          {renderPartsTree(
+            liveParts,
+            msg({ id: 'msg-live-absorb', status: 'pending', partIds }),
+            { openAgentToolFlow },
+            { ...defaultMessageRenderConfig, expandLiveToolSteps: true }
+          )}
+        </ProjectionReaderProvider>
+      )
+
+      expect(screen.getAllByTestId('mock-message-tools').map((n) => n.getAttribute('data-tool-name'))).toEqual([
+        'Read',
+        'stop_subagent',
+        'wait',
+        'Task'
+      ])
+
+      rendered.unmount()
+      stop()
+    })
   })
 })

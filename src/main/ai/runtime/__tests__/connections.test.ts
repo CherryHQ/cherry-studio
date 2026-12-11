@@ -43,7 +43,7 @@ import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { checkLocalAgent, listLocalAgentModels } from '../LocalRuntimeDriver'
 import type { AgentRuntimeEvent, AgentRuntimeUserInput } from '../types'
 import { localLaunch } from './fixtures/localLaunch'
-import { observedParts } from './observedParts'
+import { finalObservedParts, observedParts } from './observedParts'
 
 vi.mock('../../agentSession/localContext', () => ({
   localContext: () => ({ id: 'local-context', runtimeKind: 'local', localProviderId: 'local-backend' }),
@@ -4286,8 +4286,7 @@ describe('local protocol processes', () => {
             status: 'completed',
             filePath: '/tmp/a.txt',
             oldString: 'a',
-            newString: 'b',
-            output: 'saved'
+            newString: 'b'
           }
         })
       }
@@ -4515,8 +4514,7 @@ describe('local protocol processes', () => {
             canonicalTool: expect.objectContaining({
               kind: 'edit',
               title: 'Edit file',
-              filePath: 'a.txt',
-              output: 'done'
+              filePath: 'a.txt'
             })
           })
         }
@@ -5927,5 +5925,187 @@ describe('local protocol processes', () => {
       (await readWire()).slice(beforeFollow).filter((message) => message.method === 'session/set_config_option')
     ).toEqual([])
     await follow.closeAndDrain()
+  })
+
+  it('does not treat completed status as an AskUserQuestion answer when output is omitted', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'empty-output-single-question',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-q' })
+        if (method === 'session/prompt') {
+          update('s-q', {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'ask-empty',
+            title: 'AskUserQuestion',
+            name: 'AskUserQuestion',
+            kind: 'other',
+            status: 'in_progress',
+            rawInput: {
+              questions: [{ id: 'env', header: 'Env', question: 'Deploy target?', options: [{ label: 'Prod' }] }]
+            }
+          })
+          update('s-q', {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'ask-empty',
+            status: 'completed'
+          })
+          reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+
+    const completedAsk = observedParts(events).findLast(
+      (part) => part.type === 'dynamic-tool' && part.toolCallId === 'ask-empty' && part.state === 'output-available'
+    )
+    expect(completedAsk).toBeDefined()
+    if (completedAsk?.type !== 'dynamic-tool') throw new Error('Expected dynamic-tool part')
+    const canonical = (completedAsk.callProviderMetadata as { cherry?: { canonicalTool?: Record<string, unknown> } })
+      ?.cherry?.canonicalTool
+    expect(canonical?.kind).toBe('ask_user_question')
+    expect(canonical?.answers).toBeUndefined()
+    expect(completedAsk.output).not.toHaveProperty('answers')
+  })
+
+  it('retires surplus slots when a session_message is replaced with fewer or zero blocks', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'session-message-shrink',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-shrink' })
+        if (method === 'session/prompt') {
+          update('s-shrink', {
+            sessionUpdate: 'session_message',
+            messageId: 'peer-shrink',
+            content: [
+              { type: 'text', text: 'initial text' },
+              { type: 'image', mimeType: 'image/png', data: 'AQID' }
+            ]
+          })
+          update('s-shrink', {
+            sessionUpdate: 'session_message',
+            messageId: 'peer-shrink',
+            content: [{ type: 'text', text: 'updated text only' }]
+          })
+          update('s-shrink', {
+            sessionUpdate: 'session_message',
+            messageId: 'peer-shrink',
+            content: []
+          })
+          reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+
+    const finalParts = finalObservedParts(events)
+    expect(finalParts.filter((part) => part.type === 'text' && part.text.trim().length > 0)).toEqual([])
+    expect(finalParts.filter((part) => part.type === 'file' && part.url)).toEqual([])
+    expect(
+      finalParts.some(
+        (part) =>
+          part.type === 'file' &&
+          part.url === '' &&
+          (part.providerMetadata as { cherry?: { hidden?: boolean } })?.cherry?.hidden === true
+      )
+    ).toBe(true)
+    expect(
+      finalParts.some(
+        (part) =>
+          part.type === 'text' &&
+          part.text === '' &&
+          (part.providerMetadata as { cherry?: { hidden?: boolean } })?.cherry?.hidden === true
+      )
+    ).toBe(true)
+  })
+
+  it('keeps ordinary requestPermission out of AskUserQuestion and never falls back to allow_always implicitly', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'ordinary-perm-question-no-implicit-always',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-perm' })
+        if (method === 'session/prompt') {
+          void (async () => {
+            const first = await requestClient('session/request_permission', {
+              sessionId: 's-perm',
+              toolCall: {
+                toolCallId: 'q-perm-1',
+                title: 'Question Tool',
+                name: 'question_tool',
+                kind: 'other',
+                rawInput: {
+                  questions: [{ id: 'env', question: 'Deploy?', options: [{ label: 'Prod' }] }]
+                }
+              },
+              options: [
+                { optionId: 'always-opt', name: 'Always allow', kind: 'allow_always' },
+                { optionId: 'reject-opt', name: 'Reject', kind: 'reject_once' }
+              ]
+            })
+            const second = await requestClient('session/request_permission', {
+              sessionId: 's-perm',
+              toolCall: {
+                toolCallId: 'q-perm-2',
+                title: 'Question Tool',
+                name: 'question_tool',
+                kind: 'other',
+                rawInput: {
+                  questions: [{ id: 'env', question: 'Deploy?', options: [{ label: 'Prod' }] }]
+                }
+              },
+              options: [
+                { optionId: 'always-opt', name: 'Always allow', kind: 'allow_always' },
+                { optionId: 'reject-opt', name: 'Reject', kind: 'reject_once' }
+              ]
+            })
+            reply(id, { stopReason: first.outcome?.outcome === 'cancelled' && second.outcome?.outcome ? 'end_turn' : 'refusal' })
+          })()
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    const sending = connection.send(input)
+
+    const firstApproval = await waitForApproval(events, 0)
+    expect(firstApproval.request.toolName).toBe('question_tool')
+    expect(
+      readCherryCallMeta({ callProviderMetadata: firstApproval.request.providerMetadata })?.approval?.options
+    ).toEqual([
+      {
+        optionId: 'always-opt',
+        decision: 'acceptAlways',
+        label: 'allow_always',
+        name: 'Always allow'
+      },
+      { optionId: 'reject-opt', decision: 'decline', label: 'deny', name: 'Reject' }
+    ])
+    // Approving without an explicit localPermissionOption must NOT implicitly select allow_always.
+    toolApprovalRegistry.dispatch(firstApproval.request.approvalId, { approved: true })
+
+    // Because no persistent grant was recorded implicitly, the second request still prompts.
+    const secondApproval = await waitForApproval(events, 1)
+    expect(secondApproval.request.toolName).toBe('question_tool')
+    toolApprovalRegistry.dispatch(secondApproval.request.approvalId, {
+      approved: true,
+      updatedInput: { localPermissionOption: 'always-opt' }
+    })
+
+    await sending
+    await closeAndDrain()
   })
 })

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { CanonicalToolCallSchema, ToolApprovalPromptSchema } from '@cherrystudio/agent-runtime/tools'
-import { normalizeStoredMessagePart, normalizeStoredMessageParts } from '@shared/ai/legacyPartNormalizer'
+import {
+  normalizeStoredMessagePart,
+  normalizeStoredMessageParts,
+  normalizeStoredMessagePartsWithIds
+} from '@main/utils/legacyPartNormalizer'
 import { updatedPartValue } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -38,6 +42,117 @@ describe('normalizeStoredMessagePart', () => {
     })
   })
 
+  it('converts PR #26669 data-external-content and multi-block data-agent-session-message parts while keeping IDs aligned', () => {
+    const externalText = normalizeStoredMessagePart({
+      type: 'data-external-content',
+      data: {
+        reasoning: false,
+        messageId: 'ext-1',
+        parentToolCallId: 'sub-1',
+        content: { type: 'text', text: 'external body' }
+      }
+    } as unknown as CherryMessagePart)
+    expect(externalText).toEqual({
+      type: 'text',
+      text: 'external body',
+      state: 'done',
+      providerMetadata: {
+        cherry: { parentToolCallId: 'sub-1' },
+        acp: { messageId: 'ext-1' }
+      }
+    })
+
+    const externalReasoning = normalizeStoredMessagePart({
+      type: 'data-external-content',
+      data: {
+        reasoning: true,
+        content: { type: 'text', text: 'thinking step' }
+      }
+    } as unknown as CherryMessagePart)
+    expect(externalReasoning).toEqual({
+      type: 'reasoning',
+      text: 'thinking step',
+      state: 'done'
+    })
+
+    const externalImage = normalizeStoredMessagePart({
+      type: 'data-external-content',
+      data: {
+        reasoning: false,
+        content: { type: 'image', mimeType: 'image/png', data: 'AQID' }
+      }
+    } as unknown as CherryMessagePart)
+    expect(externalImage).toEqual({
+      type: 'file',
+      mediaType: 'image/png',
+      url: 'data:image/png;base64,AQID'
+    })
+
+    const followingTool = {
+      type: 'dynamic-tool' as const,
+      toolCallId: 'tc-after',
+      toolName: 'Read',
+      state: 'output-available' as const,
+      input: { file_path: '/repo/a.ts' },
+      output: { $deferredToolResult: { topicId: 't1', messageId: 'm1', partId: 'p-tail', toolCallId: 'tc-after' } }
+    } as unknown as CherryMessagePart
+
+    const expanded = normalizeStoredMessagePartsWithIds(
+      [
+        {
+          type: 'data-agent-session-message',
+          data: {
+            messageId: 'msg-multi',
+            senderSessionId: 'child-1',
+            senderTitle: 'Worker',
+            parentToolCallId: 'spawn-1',
+            content: [
+              { type: 'text', text: 'See image:' },
+              { type: 'image', mimeType: 'image/png', data: 'AQID' }
+            ]
+          }
+        } as unknown as CherryMessagePart,
+        followingTool
+      ],
+      ['p-multi', 'p-tail'],
+      [0, 1]
+    )
+
+    expect(expanded.parts).toHaveLength(3)
+    expect(expanded.parts[0]).toEqual({
+      type: 'text',
+      text: 'See image:',
+      state: 'done',
+      providerMetadata: {
+        cherry: {
+          parentToolCallId: 'spawn-1',
+          subagentMessage: {
+            messageId: 'msg-multi',
+            senderSessionId: 'child-1',
+            senderTitle: 'Worker'
+          }
+        }
+      }
+    })
+    expect(expanded.parts[1]).toEqual({
+      type: 'file',
+      mediaType: 'image/png',
+      url: 'data:image/png;base64,AQID',
+      providerMetadata: {
+        cherry: {
+          parentToolCallId: 'spawn-1',
+          subagentMessage: {
+            messageId: 'msg-multi',
+            senderSessionId: 'child-1',
+            senderTitle: 'Worker'
+          }
+        }
+      }
+    })
+    expect(expanded.partIds).toEqual(['p-multi', 'p-multi#1', 'p-tail'])
+    expect(expanded.partPositions).toEqual([0, 0, 1])
+  })
+
   it('extracts localPermissionOptions from input into callProviderMetadata.cherry.approval', () => {
     const part = {
       type: 'dynamic-tool' as const,
@@ -71,7 +186,39 @@ describe('normalizeStoredMessagePart', () => {
     })
   })
 
-  it('normalizes historical v2.2.5–v2.2.6 localAcpTool envelopes including AskUserQuestion', () => {
+  it('normalizes historical input.externalTool (PR #26669) and localAcpTool (v2.2.5–v2.2.6) envelopes', () => {
+    const externalPart = {
+      type: 'dynamic-tool' as const,
+      toolCallId: 'tc-ext-26669',
+      toolName: 'ACP: Run build',
+      state: 'output-available' as const,
+      input: {
+        externalTool: {
+          title: 'Run build',
+          kind: 'custom_kind',
+          status: 'completed',
+          locations: [{ path: '/repo/package.json', line: 1 }],
+          rawInput: { command: 'pnpm build' }
+        }
+      },
+      output: 'ok'
+    }
+    const normalizedExternal = normalizeStoredMessagePart(externalPart) as {
+      toolName: string
+      input: Record<string, unknown>
+      callProviderMetadata?: { cherry?: { canonicalTool?: unknown } }
+    }
+    expect(normalizedExternal.toolName).toBe('Run build')
+    expect(normalizedExternal.input).toEqual({ command: 'pnpm build' })
+    expect(normalizedExternal.input).not.toHaveProperty('externalTool')
+    expect(CanonicalToolCallSchema.parse(normalizedExternal.callProviderMetadata?.cherry?.canonicalTool)).toMatchObject(
+      {
+        kind: 'generic',
+        title: 'Run build',
+        locations: [{ path: '/repo/package.json', line: 1 }]
+      }
+    )
+
     const askPart = {
       type: 'dynamic-tool' as const,
       toolCallId: 'tc-ask',
@@ -182,7 +329,7 @@ describe('normalizeStoredMessagePart', () => {
     })
   })
 
-  it('projects builtin_*, pi-agent, claude-agent, and codex fileChange parts cleanly and is idempotent', () => {
+  it('projects builtin_*, pi-agent, dsh-agent, claude-agent, and codex fileChange parts cleanly and is idempotent', () => {
     const builtinPart = normalizeStoredMessagePart({
       type: 'dynamic-tool',
       toolCallId: 'tc-bi',
@@ -212,6 +359,19 @@ describe('normalizeStoredMessagePart', () => {
     expect(CanonicalToolCallSchema.parse(piPart.callProviderMetadata?.cherry?.canonicalTool)).toMatchObject({
       kind: 'shell',
       command: 'pwd'
+    })
+
+    const dshTodo = normalizeStoredMessagePart({
+      type: 'dynamic-tool',
+      toolCallId: 'tc-dsh',
+      toolName: 'todo_write',
+      state: 'output-available',
+      input: { todos: [{ content: 'Verify', status: 'in_progress' }] },
+      callProviderMetadata: { cherry: { transport: 'dsh-agent', tool: { type: 'builtin', name: 'todo_write' } } }
+    } as unknown as CherryMessagePart) as { callProviderMetadata?: { cherry?: { canonicalTool?: unknown } } }
+    expect(CanonicalToolCallSchema.parse(dshTodo.callProviderMetadata?.cherry?.canonicalTool)).toMatchObject({
+      kind: 'todo_write',
+      todos: [{ content: 'Verify', status: 'in_progress' }]
     })
 
     const codexPart = normalizeStoredMessagePart({

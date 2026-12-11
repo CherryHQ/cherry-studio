@@ -11,10 +11,11 @@ import type {
 import { isLivePartInput, partEdits, type LivePartInput, type RuntimePartEdit } from '@cherrystudio/agent-runtime'
 import type { ClaudeObservation } from '@cherrystudio/agent-runtime-claude-code'
 import { projectClaudeToolCall } from '@cherrystudio/agent-runtime-claude-code/tools'
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
 import type { MessageDecorator } from '@main/ai/agentSession/ThreadMessageProjection'
 import { extractSystemReminderBodies, SystemReminderTextFilter } from '@main/ai/steerReminder'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
-import { projectBuiltinToolCall } from '@shared/ai/builtinToolAdapter'
 import { stripClaudeCodeRejectionPrefix } from '@shared/ai/providerError'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -178,9 +179,10 @@ export class ClaudeMessageMetadata {
     }
     this.mergeToolDisplayMetadata(state)
     const output = part.state === 'output-available' ? this.buildToolOutput(part.output, state) : undefined
-    const canonicalTool =
+    const rawCanonical =
       projectBuiltinToolCall(part.toolName, part.input, output) ??
       projectClaudeToolCall(part.toolName, part.input, output)
+    const canonicalTool = part.state === 'output-available' ? stripCanonicalToolOutput(rawCanonical) : rawCanonical
     const metadata = this.buildToolProviderMetadata(state, canonicalTool)
     const title = this.getToolTitle(state)
     const decoration = {

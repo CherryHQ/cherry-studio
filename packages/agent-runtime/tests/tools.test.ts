@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest'
 import {
   CanonicalToolCallSchema,
   extractCanonicalWrittenPaths,
+  formatShellCommandArgv,
   getCanonicalToolDisplayTitle,
   patchCanonicalTerminalDelta,
+  stripCanonicalToolOutput,
   ToolApprovalPromptSchema
 } from '../src/tools'
 
@@ -54,12 +56,22 @@ describe('@cherrystudio/agent-runtime/tools', () => {
     expect(
       extractCanonicalWrittenPaths({
         kind: 'generic',
+        name: 'commandExecution',
+        title: 'Read 2 files',
+        category: 'file',
+        locations: [{ path: '/repo/read-only-a.ts' }, { path: '/repo/read-only-b.ts' }]
+      })
+    ).toEqual([])
+
+    expect(
+      extractCanonicalWrittenPaths({
+        kind: 'generic',
         title: 'Multi patch',
         category: 'file',
         locations: [{ path: '/repo/c.ts' }],
         blocks: [{ type: 'diff', path: '/repo/b.ts', oldText: '1', newText: '2' }]
       })
-    ).toEqual(['/repo/b.ts', '/repo/c.ts'])
+    ).toEqual(['/repo/b.ts'])
 
     expect(
       extractCanonicalWrittenPaths({
@@ -136,5 +148,52 @@ describe('@cherrystudio/agent-runtime/tools', () => {
         fallback: { kind: 'generic', title: 'KB Search' }
       })
     ).toBe('KB Search')
+  })
+
+  it('strips redundant output from canonical tool calls while preserving derived metadata', () => {
+    const strippedRead = stripCanonicalToolOutput({
+      kind: 'read',
+      filePath: '/repo/a.ts',
+      status: 'completed',
+      output: 'x'.repeat(1024)
+    })
+    expect(strippedRead).toEqual({
+      kind: 'read',
+      filePath: '/repo/a.ts',
+      status: 'completed'
+    })
+    expect('output' in strippedRead).toBe(false)
+
+    const strippedCustom = stripCanonicalToolOutput({
+      kind: 'custom',
+      customType: 'cherry:kb_search',
+      payload: { query: 'auth' },
+      output: { huge: true },
+      fallback: {
+        kind: 'generic',
+        title: 'Search',
+        writtenPaths: ['/repo/out.md'],
+        output: { huge: true }
+      }
+    })
+    expect(strippedCustom).toEqual({
+      kind: 'custom',
+      customType: 'cherry:kb_search',
+      payload: { query: 'auth' },
+      fallback: {
+        kind: 'generic',
+        title: 'Search',
+        writtenPaths: ['/repo/out.md']
+      }
+    })
+  })
+
+  it('formats shell command argv while preserving spaces, empty args, and metacharacters', () => {
+    expect(formatShellCommandArgv('git', ['status'])).toBe('git status')
+    expect(formatShellCommandArgv('/My Apps/tool', ['--flag', 'two words'])).toBe("'/My Apps/tool' --flag 'two words'")
+    expect(formatShellCommandArgv('git', ['commit', '-m', 'hello world', ''])).toBe("git commit -m 'hello world' ''")
+    expect(formatShellCommandArgv('sh', ['-c', "echo $HOME 'hi' && rm -rf /tmp/x"])).toBe(
+      "sh -c 'echo $HOME '\\''hi'\\'' && rm -rf /tmp/x'"
+    )
   })
 })

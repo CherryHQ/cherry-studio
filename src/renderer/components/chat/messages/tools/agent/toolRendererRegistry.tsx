@@ -1,4 +1,5 @@
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { isPlainRecord } from '@shared/utils/type'
 
 import { AgentToolsType, type ToolInputMap, type ToolOutputMap, type ToolRenderersMap } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
@@ -131,6 +132,16 @@ export function getCanonicalCoreDisplayToolName(canonical: CanonicalToolCall): A
   }
 }
 
+function isTerminalReferenceItem(value: unknown): boolean {
+  return isPlainRecord(value) && value.type === 'terminal' && typeof value.terminalId === 'string'
+}
+
+function isTerminalReferenceOnlyOutput(value: unknown): boolean {
+  if (value === undefined || value === null || value === '' || value === 'completed' || value === 'failed') return true
+  if (isTerminalReferenceItem(value)) return true
+  return Array.isArray(value) && value.every(isTerminalReferenceItem)
+}
+
 export function renderCanonicalTool(
   canonical: CanonicalToolCall,
   options: { output?: unknown; hasError?: boolean; toolCallId?: string; status?: ToolStatus } = {}
@@ -199,16 +210,22 @@ export function renderCanonicalTool(
         effectiveOutput as ToolOutputMap['Glob'],
         options.hasError
       )
-    case 'shell':
-      return renderTool(
-        AgentToolsType.Bash,
-        {
+    case 'shell': {
+      const terminal = canonical.terminal
+      const shellOutput =
+        terminal && (Boolean(terminal.output) || isTerminalReferenceOnlyOutput(effectiveOutput))
+          ? terminal.output
+          : effectiveOutput
+      return BashTool({
+        input: {
           command: canonical.command ?? canonical.description ?? canonical.title ?? '',
           description: canonical.description
         },
-        (effectiveOutput ?? canonical.terminal?.output) as ToolOutputMap['Bash'],
-        options.hasError
-      )
+        output: shellOutput as ToolOutputMap['Bash'],
+        hasError: options.hasError,
+        terminal
+      })
+    }
     case 'shell_output':
       return renderTool(
         AgentToolsType.BashOutput,

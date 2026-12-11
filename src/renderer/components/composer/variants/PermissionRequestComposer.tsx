@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import useSWRImmutable from 'swr/immutable'
 
 import {
+  formatShellCommandArgv,
   isAllowApprovalDecision,
   type CanonicalToolCall,
   type ToolApprovalOption
@@ -35,6 +36,7 @@ import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agent
 import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
 import { getPermissionRiskEffects, type PermissionRiskEffect } from '@shared/ai/permissionRisk'
 import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
+import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
 import type { ComposerOverride } from '../ComposerContext'
 import { AgentConfigChangePreview } from './AgentConfigChangePreview'
@@ -350,14 +352,35 @@ function McpPermissionPreview({
   )
 }
 
-function getShellCommand(toolResponse: ToolResponseLike): string | undefined {
-  if (isMcpToolResponse(toolResponse) || !['Bash', 'bash', 'pwsh', 'powershell'].includes(toolResponse.tool.name)) {
+function getShellPreview(
+  toolResponse: ToolResponseLike,
+  canonicalTool?: CanonicalToolCall,
+  commandPolicy?: CommandApprovalDetails
+): { command: string; cwd?: string } | undefined {
+  const isShellName = ['Bash', 'bash', 'pwsh', 'powershell'].includes(toolResponse.tool.name)
+  if (isMcpToolResponse(toolResponse) || (!isShellName && canonicalTool?.kind !== 'shell')) {
     return undefined
   }
-  const args = toolResponse.arguments
-  return args && typeof args === 'object' && 'command' in args && typeof args.command === 'string' && args.command
-    ? args.command
-    : undefined
+  const args = isPlainRecord(toolResponse.arguments) ? toolResponse.arguments : undefined
+  const rawCommand = nonEmptyString(args?.command)
+  let command: string | undefined
+  if (rawCommand) {
+    const argv =
+      Array.isArray(args?.args) && args.args.every((item): item is string => typeof item === 'string')
+        ? args.args
+        : undefined
+    command = argv?.length ? formatShellCommandArgv(rawCommand, argv) : rawCommand
+  } else if (canonicalTool?.kind === 'shell') {
+    command = nonEmptyString(canonicalTool.command)
+  }
+  if (!command) return undefined
+
+  const cwd =
+    nonEmptyString(commandPolicy?.cwd) ??
+    (canonicalTool?.kind === 'shell' ? nonEmptyString(canonicalTool.cwd) : undefined) ??
+    nonEmptyString(args?.cwd)
+
+  return { command, ...(cwd && { cwd }) }
 }
 
 function ShellCommandPreview({ command, cwd }: { command: string; cwd?: string }) {
@@ -594,7 +617,7 @@ export default function PermissionRequestComposer({
   const cannotApprove = isSubmitting || (requiresAgentConfigPreview && !!configKind && !configPreview?.ok)
   // The preview already shows the description, so an Agent config call needs no subtitle.
   const subtitle = configKind ? null : getPermissionRequestSubtitle(request)
-  const shellCommand = getShellCommand(request.toolResponse)
+  const shellPreview = getShellPreview(request.toolResponse, request.canonicalTool, request.commandPolicy)
 
   const respond = useCallback(
     async (input: MessageToolApprovalInput, action: 'approve' | 'deny') => {
@@ -740,10 +763,20 @@ export default function PermissionRequestComposer({
           ) : null}
         </div>
         {request.commandPolicy ? null : (
-          <PermissionRiskSummary toolName={request.toolResponse.tool.name} args={request.toolResponse.arguments} />
+          <PermissionRiskSummary
+            toolName={request.toolResponse.tool.name}
+            args={
+              shellPreview
+                ? {
+                    ...(isPlainRecord(request.toolResponse.arguments) ? request.toolResponse.arguments : {}),
+                    command: shellPreview.command
+                  }
+                : request.toolResponse.arguments
+            }
+          />
         )}
-        {shellCommand ? (
-          <ShellCommandPreview command={shellCommand} cwd={request.commandPolicy?.cwd} />
+        {shellPreview ? (
+          <ShellCommandPreview command={shellPreview.command} cwd={shellPreview.cwd} />
         ) : (
           <div
             className="mt-2 overflow-hidden rounded-[12px] bg-muted dark:bg-muted/30"
@@ -756,7 +789,11 @@ export default function PermissionRequestComposer({
           </div>
         )}
         {request.commandPolicy ? (
-          <CommandPolicySummary policy={request.commandPolicy} command={shellCommand} showCwd={!shellCommand} />
+          <CommandPolicySummary
+            policy={request.commandPolicy}
+            command={shellPreview?.command}
+            showCwd={!shellPreview?.cwd}
+          />
         ) : null}
 
         {!localOptions && (

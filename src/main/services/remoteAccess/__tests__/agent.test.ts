@@ -2306,6 +2306,87 @@ describe('remote agent access', () => {
     expect(journal.replayBytes).toBe(0)
   })
 
+  it('projects inline data-URL ACP image files as readable file parts live and persisted while skipping hidden retracted parts', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const answerId = randomUUID()
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    const imagePart = {
+      type: 'file' as const,
+      mediaType: 'image/png',
+      url: `data:image/png;base64,${pngBytes.toString('base64')}`
+    }
+    const hiddenFile = {
+      type: 'file' as const,
+      mediaType: 'application/octet-stream',
+      url: '',
+      providerMetadata: { cherry: { hidden: true } }
+    } as unknown as CherryMessagePart
+    const hiddenText = {
+      type: 'text' as const,
+      text: '',
+      state: 'done' as const,
+      providerMetadata: { cherry: { hidden: true } }
+    } as unknown as CherryMessagePart
+
+    for (const listener of fake.streams.get(`agent-session:${sessionId}`) ?? []) {
+      listener.content?.snapshot(
+        { id: answerId, role: 'assistant', parts: [imagePart, hiddenFile, hiddenText] },
+        'messages'
+      )
+    }
+
+    const liveParts = Object.values(journal.projection.parts)
+    expect(liveParts).toHaveLength(1)
+    const liveFile = liveParts[0]
+    if (liveFile.kind !== 'file') throw new Error(`Expected live kind file, got ${liveFile.kind}`)
+    expect(liveFile.name).toBe('image.png')
+    expect(liveFile.ref).toMatchObject({
+      mediaType: 'image/png',
+      byteLength: String(pngBytes.byteLength),
+      sha256: sha256(pngBytes)
+    })
+
+    const liveRead = await call('agent.content.read', {
+      sessionId,
+      contentId: liveFile.ref.contentId,
+      revision: liveFile.ref.revision,
+      offset: '0',
+      maxBytes: 24_576
+    })
+    expect(Buffer.from(liveRead.dataBase64, 'base64')).toEqual(pngBytes)
+
+    await finish(answerId, [imagePart, hiddenFile, hiddenText])
+    const { session: current } = await call('agent.sessions.get', { sessionId })
+    const history = await call('agent.messages.list', { sessionId, historyRevision: current.historyRevision })
+    const saved = history.items.find((item: { messageId: string }) => item.messageId === answerId)
+    expect(saved).toBeDefined()
+    const listed = await call('agent.parts.list', {
+      sessionId,
+      messageId: saved.messageId,
+      messageRevision: saved.revision
+    })
+    expect(listed.items).toHaveLength(1)
+    const persistedFile = listed.items[0]
+    expect(persistedFile).toMatchObject({
+      kind: 'file',
+      name: 'image.png',
+      ref: {
+        mediaType: 'image/png',
+        byteLength: String(pngBytes.byteLength),
+        sha256: sha256(pngBytes)
+      }
+    })
+    const persistedRead = await call('agent.content.read', {
+      sessionId,
+      contentId: persistedFile.ref.contentId,
+      revision: persistedFile.ref.revision,
+      offset: '0',
+      maxBytes: 24_576
+    })
+    expect(Buffer.from(persistedRead.dataBase64, 'base64')).toEqual(pngBytes)
+  })
+
   it('projects replacement views in order and replays removals without reviving old content', async () => {
     const journal = hub.journal(sessionId)
     await journal.startRun('hi', 'agent-1', () => {})

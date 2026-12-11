@@ -474,6 +474,38 @@ export function projectMessageParts(
   )
 }
 
+function isHiddenRemotePart(part: CherryMessagePart): boolean {
+  if (!('providerMetadata' in part) || !part.providerMetadata || typeof part.providerMetadata !== 'object') {
+    return false
+  }
+  const cherry = (part.providerMetadata as { cherry?: unknown }).cherry
+  return Boolean(cherry && typeof cherry === 'object' && (cherry as { hidden?: unknown }).hidden === true)
+}
+
+function defaultInlineFileName(mediaType: string | undefined): string {
+  if (!mediaType) return 'file'
+  const [kind, rawSubtype] = mediaType.split('/', 2)
+  const subtype = rawSubtype?.split(';', 1)[0]?.replaceAll(/[^a-z0-9.+-]/gi, '')
+  if (kind && subtype) return `${kind}.${subtype}`
+  return 'file'
+}
+
+export function decodeInlineDataUrl(url: string | undefined): Uint8Array | undefined {
+  if (!url || !url.startsWith('data:')) return undefined
+  const comma = url.indexOf(',')
+  if (comma < 0) return undefined
+  const header = url.slice(5, comma)
+  const payload = url.slice(comma + 1)
+  if (header.split(';').includes('base64')) {
+    return new Uint8Array(Buffer.from(payload, 'base64'))
+  }
+  try {
+    return utf8(decodeURIComponent(payload))
+  } catch {
+    return undefined
+  }
+}
+
 export function projectMessagePart(
   part: CherryMessagePart,
   partId: string,
@@ -484,6 +516,9 @@ export function projectMessagePart(
   precomputedFileRefs?: Map<string, ResolvedManagedFileRef>
 ): ProjectedPart[] {
   const projected: ProjectedPart[] = []
+  if (isHiddenRemotePart(part)) {
+    return projected
+  }
   if (part.type === 'text' || part.type === 'reasoning') {
     projected.push({
       part: {
@@ -546,12 +581,14 @@ export function projectMessagePart(
       )
     )
   } else if (part.type === 'file') {
+    if (!part.url) return projected
     const meta = readCherryMeta(part)
     const fileRef: ResolvedManagedFileRef | undefined = !resolveFiles
       ? undefined
       : precomputedFileRefs
         ? (meta?.remoteAttachment ?? (meta?.fileEntryId ? precomputedFileRefs.get(meta.fileEntryId) : undefined))
         : resolveManagedFileRef(meta)
+    const inlineBytes = !fileRef ? decodeInlineDataUrl(part.url) : undefined
     if (fileRef) {
       projected.push({
         text: '',
@@ -566,6 +603,23 @@ export function projectMessagePart(
             byteLength: String(fileRef.byteLength),
             mediaType: part.mediaType,
             sha256: fileRef.sha256
+          }
+        }
+      })
+    } else if (inlineBytes) {
+      projected.push({
+        text: '',
+        part: {
+          partId,
+          revision,
+          kind: 'file',
+          name: part.filename || defaultInlineFileName(part.mediaType),
+          ref: {
+            contentId: partId,
+            revision,
+            byteLength: String(inlineBytes.byteLength),
+            mediaType: part.mediaType,
+            sha256: sha256(inlineBytes)
           }
         }
       })
@@ -695,6 +749,9 @@ export function readPersistedContent(sessionId: string, contentId: string, revis
   if (!Number.isInteger(index) || index < 0 || String(index) !== indexText) return undefined
   const source = message.data.parts?.[index]
   if (!source) return undefined
+  if (source.type === 'file' && !readCherryMeta(source)?.fileEntryId) {
+    return decodeInlineDataUrl(source.url)
+  }
   const projected = projectMessagePart(
     source,
     `${message.id}:${index}`,

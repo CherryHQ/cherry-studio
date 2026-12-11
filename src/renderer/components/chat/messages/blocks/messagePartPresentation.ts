@@ -21,6 +21,13 @@ export function isTimelineMarkerPart(part: CherryMessagePart): boolean {
 }
 
 export function isHiddenPart(part: CherryMessagePart): boolean {
+  const meta = 'providerMetadata' in part ? part.providerMetadata : undefined
+  const cherry =
+    meta && typeof meta === 'object' && 'cherry' in meta
+      ? (meta as { cherry?: { hidden?: boolean } }).cherry
+      : undefined
+  if (cherry?.hidden === true) return true
+  if (part.type === 'file' && !part.url) return true
   if (part.type === 'data-agent-plan') return !isVisibleAgentPlan(part.data)
   return HIDDEN_PART_TYPES.has(part.type)
 }

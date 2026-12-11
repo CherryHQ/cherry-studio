@@ -30,7 +30,6 @@ import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
-import { normalizeStoredMessagePart } from '@shared/ai/legacyPartNormalizer'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { ComputerUseControl } from '@shared/ipc/schemas/computerUse'
 import type { EventPayload } from '@shared/ipc/types'
@@ -2923,21 +2922,24 @@ describe('AgentRightPane', () => {
   })
 
   it('shows a dsh todo_write snapshot in the floating task capsule', () => {
-    const todoPart = normalizeStoredMessagePart({
+    const todos = [
+      { content: 'Connect the task list', status: 'completed' as const },
+      { content: 'Verify the right pane', status: 'in_progress' as const }
+    ]
+    const todoPart = {
       type: 'dynamic-tool',
       toolCallId: 'dsh-todos-1',
       toolName: 'todo_write',
       state: 'output-available',
-      input: {
-        todos: [
-          { content: 'Connect the task list', status: 'completed' },
-          { content: 'Verify the right pane', status: 'in_progress' }
-        ]
-      },
+      input: { todos },
       callProviderMetadata: {
-        cherry: { transport: 'dsh-agent', tool: { type: 'builtin', name: 'todo_write' } }
+        cherry: {
+          transport: 'dsh-agent',
+          tool: { type: 'builtin', name: 'todo_write' },
+          canonicalTool: { kind: 'todo_write', rawName: 'todo_write', todos }
+        }
       }
-    } as unknown as CherryMessagePart)
+    } as unknown as CherryMessagePart
     const messages = [
       { id: 'm1', role: 'assistant', parts: [todoPart], metadata: { status: 'pending' } }
     ] as CherryUIMessage[]

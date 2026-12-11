@@ -1,7 +1,9 @@
 import type { CanonicalToolCall, GenericToolCall } from '@cherrystudio/agent-runtime/tools'
-import { asStringArray, isPlainRecord, nonEmptyString } from '@shared/utils/type'
-
-import { AGENT_DELEGATE_TOOL_NAME, SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from './agentSessionDelivery'
+import {
+  AGENT_DELEGATE_TOOL_NAME,
+  SESSION_CREATE_TOOL_NAME,
+  SESSION_SEND_TOOL_NAME
+} from '@shared/ai/agentSessionDelivery'
 import {
   GENERATE_IMAGE_TOOL_NAME,
   KB_LIST_TOOL_NAME,
@@ -15,7 +17,8 @@ import {
   TO_MARKDOWN_TOOL_NAME,
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME
-} from './builtinTools'
+} from '@shared/ai/builtinTools'
+import { asStringArray, isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
 const META_TOOL_NAMES = new Set(['tool_search', 'tool_inspect', 'tool_invoke', 'tool_exec', 'codemode'])
 

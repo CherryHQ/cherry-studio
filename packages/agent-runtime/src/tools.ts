@@ -359,9 +359,6 @@ export function extractCanonicalWrittenPaths(tool: CanonicalToolCall): string[] 
       for (const block of tool.blocks ?? []) {
         if (block.type === 'diff') add(block.path)
       }
-      if (tool.category === 'file') {
-        for (const loc of tool.locations ?? []) add(loc.path)
-      }
       return Array.from(seen)
     }
     default:
@@ -421,4 +418,32 @@ export function patchCanonicalTerminalDelta(
     return { ...tool, fallback: patchedFallback }
   }
   return undefined
+}
+
+function omitToolOutput<T extends object>(value: T): T {
+  if (!('output' in value)) return value
+  const copy = { ...value }
+  delete (copy as { output?: unknown }).output
+  return copy
+}
+
+export function stripCanonicalToolOutput<T extends CanonicalToolCall>(canonical: T): T {
+  const withoutOutput = omitToolOutput(canonical)
+  if (withoutOutput.kind === 'custom' && withoutOutput.fallback && 'output' in withoutOutput.fallback) {
+    return { ...withoutOutput, fallback: omitToolOutput(withoutOutput.fallback) }
+  }
+  return withoutOutput
+}
+
+const UNSAFE_SHELL_TOKEN_RE = /[\s"'\\$`|&;<>()!*?[\]{}~#]/
+
+function quoteShellToken(token: string): string {
+  if (token.length === 0) return "''"
+  if (!UNSAFE_SHELL_TOKEN_RE.test(token)) return token
+  return `'${token.replaceAll("'", "'\\''")}'`
+}
+
+export function formatShellCommandArgv(command: string, args?: readonly string[]): string {
+  if (!args?.length) return command
+  return [quoteShellToken(command), ...args.map(quoteShellToken)].join(' ')
 }

@@ -49,7 +49,9 @@ import {
   type AgentPermissionMode
 } from '@cherrystudio/agent-runtime/cli'
 import {
+  formatShellCommandArgv,
   isAllowApprovalDecision,
+  stripCanonicalToolOutput,
   type CanonicalToolCall,
   type ToolApprovalOption
 } from '@cherrystudio/agent-runtime/tools'
@@ -918,24 +920,21 @@ export class AcpConnection extends LocalConnection {
               name: 'Allow for session'
             })
           }
-          const canonicalTool = this.projectTool(tool)
-          const approvalInput =
-            canonicalTool.kind === 'ask_user_question'
-              ? {
-                  questions: canonicalTool.questions,
-                  ...(canonicalTool.answers && { answers: canonicalTool.answers })
-                }
-              : ((typeof tool.rawInput === 'object' && tool.rawInput !== null && !Array.isArray(tool.rawInput)
-                  ? tool.rawInput
-                  : {}) as Record<string, unknown>)
+          const canonicalTool = stripCanonicalToolOutput(this.projectTool(tool))
+          const approvalInput = (
+            typeof tool.rawInput === 'object' && tool.rawInput !== null && !Array.isArray(tool.rawInput)
+              ? tool.rawInput
+              : {}
+          ) as Record<string, unknown>
           const answer = await this.approve(
             approvalId,
-            canonicalTool.kind === 'ask_user_question'
-              ? 'AskUserQuestion'
-              : externalToolName(tool.name ?? previousTool?.name),
+            externalToolName(tool.name ?? previousTool?.name),
             approvalInput,
             signal,
-            { approval: { options: promptOptions }, canonicalTool }
+            {
+              approval: { options: promptOptions },
+              canonicalTool
+            }
           )
           const requested = answer.updatedInput?.localPermissionOption
           if (this.abort.signal.aborted || signal.aborted) {
@@ -959,7 +958,7 @@ export class AcpConnection extends LocalConnection {
             }
           } else {
             selected = answer.approved
-              ? (options.find((o) => o.kind === 'allow_once') ?? options.find((o) => o.kind === 'allow_always'))
+              ? options.find((o) => o.kind === 'allow_once')
               : (options.find((o) => o.kind === 'reject_once') ?? options.find((o) => o.kind === 'reject_always'))
           }
         }
@@ -1088,7 +1087,7 @@ export class AcpConnection extends LocalConnection {
               kind: 'shell',
               rawName: 'Terminal',
               title: 'Terminal',
-              command: [params.command, ...(params.args ?? [])].filter(Boolean).join(' '),
+              command: formatShellCommandArgv(params.command, params.args),
               cwd: terminalCwd
             }
             const answer = await this.approve(id, 'Terminal', terminalInput, signal, {
@@ -2077,14 +2076,44 @@ export class AcpConnection extends LocalConnection {
       } as unknown as Record<string, never>
     }
     const projected = projectContentBlocksToStandardParts(entry.content, { providerMetadata })
-    if (!projected.length) return
+    if (!projected.length && !existingSlot) return
+
+    const retireSlot = (targetSource: LocalSource, slot: { part: number; type: StandardContentPart['type'] }) => {
+      if (slot.type === 'text' || slot.type === 'reasoning') {
+        this.editPart(
+          {
+            type: 'correct',
+            kind: slot.type,
+            part: slot.part,
+            text: '',
+            state: 'done',
+            providerMetadata: { cherry: { hidden: true } }
+          },
+          targetSource
+        )
+      } else {
+        this.putData(
+          {
+            type: 'file',
+            mediaType: 'application/octet-stream',
+            url: '',
+            providerMetadata: { cherry: { hidden: true } }
+          },
+          slot.part,
+          targetSource
+        )
+      }
+    }
 
     const emitIntoSource = (
       targetSource: LocalSource,
       prevSlots?: Array<{ part: number; type: StandardContentPart['type'] }>
-    ) =>
-      projected.map((partValue, index) => {
+    ) => {
+      const nextSlots = projected.map((partValue, index) => {
         const prev = prevSlots?.[index]
+        if (prev && prev.type !== partValue.type) {
+          retireSlot(targetSource, prev)
+        }
         const part = this.emitStandardContentPart(
           partValue,
           targetSource,
@@ -2092,6 +2121,13 @@ export class AcpConnection extends LocalConnection {
         )
         return { part, type: partValue.type }
       })
+      if (prevSlots && prevSlots.length > projected.length) {
+        for (let index = projected.length; index < prevSlots.length; index += 1) {
+          retireSlot(targetSource, prevSlots[index])
+        }
+      }
+      return nextSlots
+    }
 
     if (parentToolCallId && (!existingSlot || existingSlot.parentToolCallId === parentToolCallId)) {
       const flow = linkedChildId ? this.getOrOpenSubagentFlow(linkedChildId, parentToolCallId) : undefined
@@ -2465,12 +2501,11 @@ export class AcpConnection extends LocalConnection {
   }
 
   private buildToolPart(id: string, tool: AcpToolCallState): DynamicToolUIPart {
-    const output =
-      tool.rawOutput ??
-      tool.content ??
-      (tool.status === 'completed' || tool.status === 'failed' ? tool.status : undefined)
-    const canonicalTool = this.projectTool(tool, output)
-    const callProviderMetadata = buildCherryProviderMetadata({ canonicalTool })
+    const actualOutput = tool.rawOutput ?? tool.content
+    const canonicalTool = this.projectTool(tool, actualOutput)
+    const isTerminal = tool.status === 'completed' || tool.status === 'failed'
+    const storedCanonical = isTerminal ? stripCanonicalToolOutput(canonicalTool) : canonicalTool
+    const callProviderMetadata = buildCherryProviderMetadata({ canonicalTool: storedCanonical })
 
     if (canonicalTool.kind === 'ask_user_question') {
       const identity = {

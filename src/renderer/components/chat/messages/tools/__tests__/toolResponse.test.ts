@@ -1,21 +1,29 @@
 import { describe, expect, it } from 'vitest'
 
-import { normalizeStoredMessagePart } from '@shared/ai/legacyPartNormalizer'
+import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { buildToolResponseFromPart, isSubagentCanonicalTool, isSubagentToolResponse } from '../toolResponse'
 
 describe('toolResponse adapter', () => {
-  it('preserves normalized ACP tool identity and details instead of classifying native tools as MCP', () => {
-    const input = { localAcpTool: { title: 'Edit example', kind: 'edit', locations: [{ path: '/example', line: 2 }] } }
-    const normalized = normalizeStoredMessagePart({
+  it('preserves canonical ACP tool identity and details instead of classifying native tools as MCP', () => {
+    const response = buildToolResponseFromPart({
       type: 'dynamic-tool',
       toolCallId: 'acp-edit',
-      toolName: 'ACP: Edit example',
+      toolName: 'Edit example',
       state: 'input-available',
-      input
+      input: {},
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'generic',
+            title: 'Edit example',
+            category: 'file',
+            locations: [{ path: '/example', line: 2 }]
+          }
+        }
+      }
     } as unknown as CherryMessagePart)
-    const response = buildToolResponseFromPart(normalized)
     expect(response).toMatchObject({
       tool: { name: 'Edit example', type: 'provider' },
       canonicalTool: { kind: 'generic', title: 'Edit example', locations: [{ path: '/example', line: 2 }] },
@@ -24,7 +32,7 @@ describe('toolResponse adapter', () => {
   })
 
   it('keeps preliminary tool output visible as running until the final result arrives', () => {
-    const rawPart = {
+    const part = {
       type: 'dynamic-tool' as const,
       toolCallId: 'child-bash',
       toolName: 'bash',
@@ -32,15 +40,21 @@ describe('toolResponse adapter', () => {
       preliminary: true,
       input: { command: 'long-running-command' },
       output: { content: [{ type: 'text', text: 'first output' }] },
-      callProviderMetadata: { cherry: { transport: 'pi-agent' } }
-    }
-    const part = normalizeStoredMessagePart(rawPart as unknown as CherryMessagePart)
+      callProviderMetadata: {
+        cherry: {
+          transport: 'pi-agent',
+          canonicalTool: { kind: 'shell', rawName: 'bash', command: 'long-running-command' }
+        }
+      }
+    } as unknown as CherryMessagePart
     expect(buildToolResponseFromPart(part)).toMatchObject({
       status: 'invoking',
       tool: { type: 'provider', name: 'Bash' },
       response: [{ type: 'text', text: 'first output' }]
     })
-    expect(buildToolResponseFromPart(normalizeStoredMessagePart({ ...rawPart, preliminary: false }))).toMatchObject({
+    expect(
+      buildToolResponseFromPart({ ...(part as Record<string, unknown>), preliminary: false } as CherryMessagePart)
+    ).toMatchObject({
       status: 'done'
     })
   })
@@ -351,16 +365,16 @@ describe('toolResponse adapter', () => {
     expect(response?.tool.name).toBe('webSearch')
   })
 
-  it.each([
-    ['pi-agent', 'bash', 'Bash'],
-    ['dsh-agent', 'bash', 'Bash'],
-    ['dsh-agent', 'pwsh', 'Bash'],
-    ['dsh-agent', 'read', 'Read'],
-    ['dsh-agent', 'write', 'Write'],
-    ['dsh-agent', 'edit', 'Edit'],
-    ['dsh-agent', 'skill', 'Skill'],
-    ['dsh-agent', 'todo_write', 'TodoWrite']
-  ])('maps %s builtin %s to the shared %s renderer identity', (transport, toolName, expectedName) => {
+  it.each<[string, string, string, CanonicalToolCall]>([
+    ['pi-agent', 'bash', 'Bash', { kind: 'shell', rawName: 'bash', command: 'ls' }],
+    ['dsh-agent', 'bash', 'Bash', { kind: 'shell', rawName: 'bash', command: 'ls' }],
+    ['dsh-agent', 'pwsh', 'Bash', { kind: 'shell', rawName: 'pwsh', command: 'ls' }],
+    ['dsh-agent', 'read', 'Read', { kind: 'read', rawName: 'read', filePath: 'a.ts' }],
+    ['dsh-agent', 'write', 'Write', { kind: 'write', rawName: 'write', filePath: 'a.ts', content: '' }],
+    ['dsh-agent', 'edit', 'Edit', { kind: 'edit', rawName: 'edit', filePath: 'a.ts', oldString: 'a', newString: 'b' }],
+    ['dsh-agent', 'skill', 'Skill', { kind: 'skill', rawName: 'skill', name: 'test' }],
+    ['dsh-agent', 'todo_write', 'TodoWrite', { kind: 'todo_write', rawName: 'todo_write', todos: [] }]
+  ])('maps %s builtin %s to the shared %s renderer identity', (transport, toolName, expectedName, canonicalTool) => {
     const part = {
       type: 'dynamic-tool',
       toolName,
@@ -369,11 +383,11 @@ describe('toolResponse adapter', () => {
       input: { command: 'ls' },
       output: 'ok',
       callProviderMetadata: {
-        cherry: { transport, tool: { type: 'builtin', name: toolName } }
+        cherry: { transport, canonicalTool, tool: { type: 'builtin', name: toolName } }
       }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(normalizeStoredMessagePart(part))
+    const response = buildToolResponseFromPart(part)
     expect(response?.status).toBe('done')
     expect(response?.tool.type).toBe('provider')
     expect(response?.tool.name).toBe(expectedName)
@@ -384,19 +398,19 @@ describe('toolResponse adapter', () => {
     [
       'read',
       { path: '/workspace/input.py', offset: 3, limit: 10 },
-      { kind: 'read', filePath: '/workspace/input.py', offset: 3, limit: 10 }
+      { kind: 'read', rawName: 'read', filePath: '/workspace/input.py', offset: 3, limit: 10 }
     ],
     [
       'write',
       { path: '/workspace/output.py', content: 'hello' },
-      { kind: 'write', filePath: '/workspace/output.py', content: 'hello' }
+      { kind: 'write', rawName: 'write', filePath: '/workspace/output.py', content: 'hello' }
     ],
     [
       'edit',
       { path: '/workspace/input.py', oldText: 'before', newText: 'after' },
-      { kind: 'edit', filePath: '/workspace/input.py', oldString: 'before', newString: 'after' }
+      { kind: 'edit', rawName: 'edit', filePath: '/workspace/input.py', oldString: 'before', newString: 'after' }
     ]
-  ])('adapts native Pi %s into canonicalTool without mutating raw arguments', (toolName, input, expectedCanonical) => {
+  ])('preserves native Pi %s canonicalTool without mutating raw arguments', (toolName, input, expectedCanonical) => {
     const part: CherryMessagePart = {
       type: 'dynamic-tool',
       toolCallId: 'pi-file',
@@ -404,11 +418,11 @@ describe('toolResponse adapter', () => {
       state: 'output-available',
       input,
       output: { content: [{ type: 'text', text: 'Success' }] },
-      callProviderMetadata: { cherry: { transport: 'pi-agent' } }
+      callProviderMetadata: { cherry: { transport: 'pi-agent', canonicalTool: expectedCanonical } }
     }
     // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const original = structuredClone(input)
-    const normalized = buildToolResponseFromPart(normalizeStoredMessagePart(part))
+    const normalized = buildToolResponseFromPart(part)
     expect(normalized?.canonicalTool).toMatchObject(expectedCanonical)
     expect(normalized?.arguments).toEqual(original)
     expect(part.input).toEqual(original)
@@ -430,7 +444,7 @@ describe('toolResponse adapter', () => {
     expect(response?.tool.name).toBe('read')
   })
 
-  it('renders every native Pi edit hunk without changing the stored arguments', () => {
+  it('renders every native Pi multi_edit hunk without changing the stored arguments', () => {
     const input = {
       path: '/workspace/input.py',
       edits: [
@@ -445,11 +459,24 @@ describe('toolResponse adapter', () => {
       state: 'output-available',
       input,
       output: { content: [{ type: 'text', text: 'Success' }] },
-      callProviderMetadata: { cherry: { transport: 'pi-agent' } }
+      callProviderMetadata: {
+        cherry: {
+          transport: 'pi-agent',
+          canonicalTool: {
+            kind: 'multi_edit',
+            rawName: 'edit',
+            filePath: '/workspace/input.py',
+            edits: [
+              { oldString: 'before first', newString: 'after first' },
+              { oldString: 'before second', newString: 'after second' }
+            ]
+          }
+        }
+      }
     }
     // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const original = structuredClone(input)
-    const response = buildToolResponseFromPart(normalizeStoredMessagePart(part))
+    const response = buildToolResponseFromPart(part)
     expect(response?.tool.name).toBe('MultiEdit')
     expect(response?.canonicalTool).toMatchObject({
       kind: 'multi_edit',
@@ -586,26 +613,35 @@ describe('toolResponse adapter', () => {
     expect(buildToolResponseFromPart(part)).toBeNull()
   })
 
-  it('normalizes persisted ACP AskUserQuestion parts and extracts approval options separately from input', () => {
-    const completedAcpAsk = buildToolResponseFromPart(
-      normalizeStoredMessagePart({
-        type: 'dynamic-tool',
-        toolCallId: 'acp-ask-1',
-        toolName: 'ACP: AskUserQuestion',
-        state: 'output-available',
-        input: {
-          localAcpTool: {
+  it('maps canonical ACP AskUserQuestion parts and extracts approval options separately from input', () => {
+    const questions = [
+      {
+        header: 'Deploy target?',
+        multiSelect: false,
+        question: 'Deploy target?',
+        options: [{ label: 'Staging' }, { label: 'Prod' }]
+      }
+    ]
+    const completedAcpAsk = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'acp-ask-1',
+      toolName: 'AskUserQuestion',
+      state: 'output-available',
+      input: { questions },
+      output: { answers: { 'Deploy target?': 'Prod' } },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'ask_user_question',
+            rawName: 'AskUserQuestion',
             title: 'AskUserQuestion',
-            name: 'AskUserQuestion',
             status: 'completed',
-            rawInput: {
-              questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
-            }
+            questions,
+            answers: { 'Deploy target?': 'Prod' }
           }
-        },
-        output: { answers: { 'Deploy target?': 'Prod' } }
-      } as unknown as CherryMessagePart)
-    )
+        }
+      }
+    } as unknown as CherryMessagePart)
 
     expect(completedAcpAsk).toMatchObject({
       tool: { name: 'AskUserQuestion', type: 'provider' },
@@ -620,25 +656,27 @@ describe('toolResponse adapter', () => {
       }
     })
 
-    const permissionPrompt = buildToolResponseFromPart(
-      normalizeStoredMessagePart({
-        type: 'dynamic-tool',
-        toolCallId: 'acp-ask-perm',
-        toolName: 'ACP: AskUserQuestion',
-        state: 'approval-requested',
-        approval: { id: 'approval-1' },
-        input: {
-          localAcpTool: {
+    const permissionPrompt = buildToolResponseFromPart({
+      type: 'dynamic-tool',
+      toolCallId: 'acp-ask-perm',
+      toolName: 'AskUserQuestion',
+      state: 'approval-requested',
+      approval: { id: 'approval-1' },
+      input: { questions },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'ask_user_question',
+            rawName: 'AskUserQuestion',
             title: 'AskUserQuestion',
-            name: 'AskUserQuestion',
-            rawInput: {
-              questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
-            }
+            questions
           },
-          localPermissionOptions: [{ optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' }]
+          approval: {
+            options: [{ optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' }]
+          }
         }
-      } as unknown as CherryMessagePart)
-    )
+      }
+    } as unknown as CherryMessagePart)
 
     expect(permissionPrompt).toMatchObject({
       tool: { name: 'AskUserQuestion', type: 'provider' },

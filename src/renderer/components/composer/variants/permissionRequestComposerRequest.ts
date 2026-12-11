@@ -151,10 +151,18 @@ export function findNextPendingPermissionRequest(
     for (const part of parts) {
       if (!isPendingApprovalPart(part)) continue
 
-      const toolPart = part as PermissionToolPart
+      const toolPart = part as PermissionToolPart & { callProviderMetadata?: unknown }
       const toolName = getToolName(toolPart)
       const approvalId = toolPart.approval?.id
-      if (toolName === AgentToolsType.AskUserQuestion || !approvalId) continue
+      const cherryMeta =
+        toolPart.callProviderMetadata &&
+        typeof toolPart.callProviderMetadata === 'object' &&
+        'cherry' in toolPart.callProviderMetadata
+          ? (toolPart.callProviderMetadata as { cherry?: { approval?: { options?: unknown[] } } }).cherry
+          : undefined
+      const hasExplicitPermissionOptions =
+        Array.isArray(cherryMeta?.approval?.options) && cherryMeta.approval.options.length > 0
+      if (!approvalId || (toolName === AgentToolsType.AskUserQuestion && !hasExplicitPermissionOptions)) continue
       const toolResponse = buildToolResponseFromPart(part)
       if (!toolResponse) continue
 

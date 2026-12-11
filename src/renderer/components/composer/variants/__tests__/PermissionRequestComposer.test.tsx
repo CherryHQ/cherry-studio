@@ -1245,4 +1245,35 @@ describe('PermissionRequestComposer', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('renders full ACP terminal argv and cwd in ShellCommandPreview', () => {
+    const toolResponse: NormalToolResponse = {
+      id: 'call-1',
+      toolCallId: 'call-1',
+      status: 'pending',
+      tool: { id: 'call-1', name: 'Bash', type: 'provider' },
+      arguments: {
+        command: 'git',
+        args: ['commit', '-m', 'hello world'],
+        cwd: '/workspace/repo',
+        env: []
+      }
+    }
+    const request = makeRequest({
+      toolResponse,
+      canonicalTool: {
+        kind: 'shell',
+        rawName: 'Terminal',
+        title: 'Terminal',
+        command: "git commit -m 'hello world'",
+        cwd: '/workspace/repo'
+      }
+    })
+
+    render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
+    const preview = screen.getByTestId('permission-preview')
+    expect(preview).toHaveTextContent('/workspace/')
+    expect(preview).toHaveTextContent('repo')
+    expect(preview).toHaveTextContent("git commit -m 'hello world'")
+  })
 })

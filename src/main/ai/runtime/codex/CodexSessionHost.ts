@@ -13,11 +13,15 @@ import {
 } from '@cherrystudio/agent-runtime-codex'
 import { projectCodexToolCall } from '@cherrystudio/agent-runtime-codex/tools'
 import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
-import { getCanonicalToolDisplayTitle, type CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import {
+  getCanonicalToolDisplayTitle,
+  stripCanonicalToolOutput,
+  type CanonicalToolCall
+} from '@cherrystudio/agent-runtime/tools'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
-import { projectBuiltinToolCall } from '@shared/ai/builtinToolAdapter'
 import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
@@ -106,14 +110,16 @@ function buildDynamicToolPart(
   canonicalTool: CanonicalToolCall | undefined,
   options: { output?: unknown; failed: boolean; complete: boolean; parentToolCallId?: string }
 ): DynamicToolUIPart {
+  const isTerminal = options.complete || canonicalTool?.status === 'completed' || canonicalTool?.status === 'failed'
+  const storedCanonicalTool = isTerminal && canonicalTool ? stripCanonicalToolOutput(canonicalTool) : canonicalTool
   const callProviderMetadata =
-    canonicalTool || options.parentToolCallId
+    storedCanonicalTool || options.parentToolCallId
       ? buildCherryProviderMetadata({
-          ...(canonicalTool && { canonicalTool }),
+          ...(storedCanonicalTool && { canonicalTool: storedCanonicalTool }),
           ...(options.parentToolCallId && { parentToolCallId: options.parentToolCallId })
         })
       : undefined
-  if (options.complete || canonicalTool?.status === 'completed' || canonicalTool?.status === 'failed') {
+  if (isTerminal) {
     const resolvedOutput = options.output ?? canonicalTool?.output ?? canonicalTool?.status
     return options.failed || canonicalTool?.status === 'failed'
       ? {
@@ -413,14 +419,15 @@ export class CodexSessionHost extends LocalConnection {
           liveOutput: toolState.liveOutput
         })
         if (canonicalTool) {
+          const resultOutput = canonicalTool.output ?? event.output
           this.tool(
             event.itemId,
             toolState.name,
             toolState.rawInput,
             true,
-            buildCherryProviderMetadata({ canonicalTool })
+            buildCherryProviderMetadata({ canonicalTool: stripCanonicalToolOutput(canonicalTool) })
           )
-          return this.result(event.itemId, canonicalTool.output ?? event.output, event.failed)
+          return this.result(event.itemId, resultOutput, event.failed)
         }
         return this.result(event.itemId, event.output, event.failed)
       }

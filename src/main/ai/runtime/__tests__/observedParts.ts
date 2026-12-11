@@ -1,6 +1,8 @@
-import { partEdits, type RuntimeMessage } from '@cherrystudio/agent-runtime'
+import { applyRuntimePartEdit, partEdits, type RuntimeMessage } from '@cherrystudio/agent-runtime'
 
 import type { AgentRuntimeEvent } from '../types'
+
+type RuntimePart = RuntimeMessage['parts'][number]
 
 type TextProviderMetadata = Extract<RuntimeMessage['parts'][number], { type: 'text' }>['providerMetadata']
 
@@ -38,4 +40,16 @@ export function observedParts(events: readonly AgentRuntimeEvent[]) {
     }
   }
   return observed
+}
+
+export function finalObservedParts(events: readonly AgentRuntimeEvent[]): RuntimePart[] {
+  const parts: RuntimePart[] = []
+  for (const event of events) {
+    if (!('ref' in event)) continue
+    for (const edit of partEdits(event)) {
+      const next = applyRuntimePartEdit(parts[edit.part], edit)
+      if (next) parts[edit.part] = next
+    }
+  }
+  return parts
 }

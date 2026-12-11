@@ -8,8 +8,9 @@ import {
 } from '@cherrystudio/agent-runtime-cursor'
 import { CURSOR_PERMISSION_MODES, resolveCursorModelId } from '@cherrystudio/agent-runtime-cursor/cli'
 import { projectCursorToolCall } from '@cherrystudio/agent-runtime-cursor/tools'
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { getShellEnv } from '@main/utils/shellEnv'
-import { projectBuiltinToolCall } from '@shared/ai/builtinToolAdapter'
 import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 
 import { acquireLocalAgentBrowserLease } from '../../mcp/localAgentBrowserBridge'
@@ -160,8 +161,9 @@ export class CursorConnection extends LocalConnection {
             if (signal.aborted) return
             const slot = this.tools.get(id)
             if (slot) {
-              const canonicalTool =
+              const rawCanonical =
                 projectBuiltinToolCall(slot.name, slot.input, output) ?? projectCursorToolCall(toolCall)
+              const canonicalTool = stripCanonicalToolOutput(rawCanonical)
               this.tool(id, slot.name, slot.input, true, buildCherryProviderMetadata({ canonicalTool }))
             }
             this.result(id, output, failed)

@@ -1,10 +1,11 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { type GenericToolCall } from '@cherrystudio/agent-runtime/tools'
+import { type CanonicalToolCall, type GenericToolCall } from '@cherrystudio/agent-runtime/tools'
 
 import { AgentToolCallCard } from '../AgentToolCallCard'
 import { getGenericToolDisclosure } from '../GenericTool'
+import { renderCanonicalTool } from '../toolRendererRegistry'
 
 const mockMessageListActions = vi.hoisted(() => vi.fn())
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -94,5 +95,37 @@ describe('GenericTool', () => {
     )
     expect(screen.getByText(/checking\s+done/)).toBeInTheDocument()
     expect(screen.getByText('exit 0')).toBeInTheDocument()
+  })
+
+  it('prefers canonical terminal output and renders exitCode, signal, and truncated badges for shell tools', () => {
+    const CanonicalShell = ({ canonical, output }: { canonical: CanonicalToolCall; output?: unknown }) => {
+      const item = renderCanonicalTool(canonical, { output })
+      return (
+        <>
+          {item.label}
+          {item.children}
+        </>
+      )
+    }
+
+    const streamingCanonical: CanonicalToolCall = {
+      kind: 'shell',
+      command: 'pnpm test',
+      terminal: { id: 't1', output: 'line 1\n', truncated: false }
+    }
+    const { container, rerender } = render(<CanonicalShell canonical={streamingCanonical} output="" />)
+    expect(container).toHaveTextContent('line 1')
+
+    const completedCanonical: CanonicalToolCall = {
+      kind: 'shell',
+      command: 'pnpm test',
+      terminal: { id: 't1', output: 'done\n', exitCode: 1, signal: 'SIGTERM', truncated: true }
+    }
+    rerender(<CanonicalShell canonical={completedCanonical} output={[{ type: 'terminal', terminalId: 't1' }]} />)
+    expect(container).toHaveTextContent('done')
+    expect(screen.getByText('exit 1')).toBeInTheDocument()
+    expect(screen.getByText('signal SIGTERM')).toBeInTheDocument()
+    expect(screen.getByText('common.truncated')).toBeInTheDocument()
+    expect(screen.queryByText(/terminalId/)).not.toBeInTheDocument()
   })
 })
