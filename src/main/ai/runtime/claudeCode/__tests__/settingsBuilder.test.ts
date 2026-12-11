@@ -2117,6 +2117,10 @@ describe('buildClaudeCodeSessionSettings', () => {
 
       await expect(decisionsOf({ command: 'Remove-Item -Recurse .\\output' })).resolves.toContain('ask')
       await expect(decisionsOf({ command: 'Remove-Item -Recurse .\\output' })).resolves.not.toContain('allow')
+      await expect(decisionsOf({ command: 'Move-Item -Force a b' })).resolves.toContain('ask')
+      await expect(decisionsOf({ command: 'Move-Item -Force a b' })).resolves.not.toContain('allow')
+      await expect(decisionsOf({ command: 'mv -Force a b' })).resolves.toContain('ask')
+      await expect(decisionsOf({ command: 'mv -Force a b' })).resolves.not.toContain('allow')
       await expect(decisionsOf({ command: 'npm install -g left-pad' })).resolves.toContain('ask')
       await expect(decisionsOf({ command: 'npm install -g left-pad' })).resolves.not.toContain('allow')
 
@@ -2188,6 +2192,8 @@ describe('buildClaudeCodeSessionSettings', () => {
       // 3. Risky PowerShell, global install PowerShell, and explicit matchedAskRule stay pending in auto.
       for (const [toolUseID, toolInput, matchedAskRule] of [
         ['tu-risky-ps', { command: 'Remove-Item -Recurse .\\output' }, undefined],
+        ['tu-force-move-ps', { command: 'Move-Item -Force a b' }, undefined],
+        ['tu-force-mv-ps', { command: 'mv -Force a b' }, undefined],
         ['tu-install-ps', { command: 'npm install -g left-pad' }, undefined],
         ['tu-ask-rule-ps', safeInput, 'PowerShell(Get-ChildItem *)']
       ] as const) {
