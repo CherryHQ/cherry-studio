@@ -289,6 +289,104 @@ describe('useAgentMessageListProviderValue', () => {
     expect(result.current.actions.readLocalImage).toBe(childReader)
   })
 
+  it('coalesces overlapping local image reads per session and source across hook instances without leaking across sessions or sources', async () => {
+    const useSession = (sessionId: string) =>
+      useAgentMessageListProviderValue({
+        topic: { id: `agent-session:${sessionId}`, name: 'Agent session' } as Topic,
+        messages: [],
+        partsByMessageId: {},
+        isLoading: false,
+        messageNavigation: 'none'
+      })
+    const hookA1 = renderHook(() => useSession('session-a'))
+    const hookA2 = renderHook(() => useSession('session-a'))
+    const hookB = renderHook(() => useSession('session-b'))
+    const payloadABig = { data: Uint8Array.of(1), mimeType: 'image/png' }
+    const payloadAOther = { data: Uint8Array.of(2), mimeType: 'image/png' }
+    const payloadBBig = { data: Uint8Array.of(3), mimeType: 'image/png' }
+    const aBig = Promise.withResolvers<typeof payloadABig>()
+    const aOther = Promise.withResolvers<typeof payloadAOther>()
+    const bBig = Promise.withResolvers<typeof payloadBBig>()
+    ipcApiRequest
+      .mockReturnValueOnce(aBig.promise)
+      .mockReturnValueOnce(aOther.promise)
+      .mockReturnValueOnce(bBig.promise)
+
+    try {
+      const readA1 = hookA1.result.current.actions.readLocalImage
+      const readA2 = hookA2.result.current.actions.readLocalImage
+      const readB = hookB.result.current.actions.readLocalImage
+      const bigReads = [readA1?.('./big.png'), readA1?.('./big.png'), readA2?.('./big.png'), readA2?.('./big.png')]
+      const otherRead = readA1?.('./other.png')
+      const bRead = readB?.('./big.png')
+
+      expect(ipcApiRequest.mock.calls).toEqual([
+        ['ai.agent.session.read_local_image', { sessionId: 'session-a', src: './big.png' }],
+        ['ai.agent.session.read_local_image', { sessionId: 'session-a', src: './other.png' }],
+        ['ai.agent.session.read_local_image', { sessionId: 'session-b', src: './big.png' }]
+      ])
+
+      aBig.resolve(payloadABig)
+      aOther.resolve(payloadAOther)
+      bBig.resolve(payloadBBig)
+      for (const read of bigReads) {
+        expect(read).toBe(bigReads[0])
+        expect(await read).toBe(payloadABig)
+      }
+      expect(await otherRead).toBe(payloadAOther)
+      expect(await bRead).toBe(payloadBBig)
+    } finally {
+      aBig.resolve(payloadABig)
+      aOther.resolve(payloadAOther)
+      bBig.resolve(payloadBBig)
+    }
+  })
+
+  it('starts a fresh local image IPC read after an in-flight read resolves or rejects', async () => {
+    const { result } = renderHook(() =>
+      useAgentMessageListProviderValue({
+        topic: { id: 'agent-session:session-a', name: 'Agent session' } as Topic,
+        messages: [],
+        partsByMessageId: {},
+        isLoading: false,
+        messageNavigation: 'none'
+      })
+    )
+    const read = () => result.current.actions.readLocalImage?.('./big.png')
+    const firstPayload = { data: Uint8Array.of(1), mimeType: 'image/png' }
+    const thirdPayload = { data: Uint8Array.of(3), mimeType: 'image/png' }
+    const failure = Promise.withResolvers<typeof firstPayload>()
+    const error = new Error('IPC read failed')
+    ipcApiRequest
+      .mockResolvedValueOnce(firstPayload)
+      .mockReturnValueOnce(failure.promise)
+      .mockResolvedValueOnce(thirdPayload)
+
+    try {
+      await expect(read()).resolves.toBe(firstPayload)
+      expect(ipcApiRequest).toHaveBeenCalledExactlyOnceWith('ai.agent.session.read_local_image', {
+        sessionId: 'session-a',
+        src: './big.png'
+      })
+
+      const rejectedRead = read()
+      const overlappingRead = read()
+      const outcomes = Promise.allSettled([rejectedRead, overlappingRead])
+      expect(ipcApiRequest).toHaveBeenCalledTimes(2)
+      expect(overlappingRead).toBe(rejectedRead)
+      failure.reject(error)
+      expect(await outcomes).toEqual([
+        { status: 'rejected', reason: error },
+        { status: 'rejected', reason: error }
+      ])
+
+      await expect(read()).resolves.toBe(thirdPayload)
+      expect(ipcApiRequest).toHaveBeenCalledTimes(3)
+    } finally {
+      failure.resolve(firstPayload)
+    }
+  })
+
   it('allows fork only at the final display segment and addresses the durable Run', async () => {
     const topic = { id: 'agent-session:fork-timeline', name: 'Timeline' } as Topic
     const run: CherryUIMessage = {

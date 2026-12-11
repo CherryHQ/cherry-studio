@@ -319,6 +319,75 @@ describe('Markdown sanitize schema', () => {
     expect(output).toContain('src="https://example.com/ok.png"')
   })
 
+  it('preserves validated http(s) source srcset attributes and strips any invalid candidate', async () => {
+    const { sanitize } = defaultRehypePlugins as Record<string, any>
+    const [sanitizeFn, schema] = sanitize
+    const pipeline = unified()
+      .use(rehypeParse, { fragment: true })
+      .use(sanitizeFn, createMarkdownSanitizeSchema(schema))
+      .use(rehypeStringify)
+    const validValues = [
+      'https://example.com/dark.avif 1x, https://example.com/dark@2x.avif 2x',
+      'http://example.com/a-480.webp 480w, HTTPS://example.com/a-800.webp 800w',
+      'https://res.cloudinary.com/demo/image/upload/w_400,c_scale/sample.jpg 1x, https://res.cloudinary.com/demo/image/upload/w_800,c_scale/sample.jpg 2x',
+      'https://example.com/sci.webp 1e0x, https://example.com/sci2.webp 1.5E+0x, https://example.com:8443/p.webp .5x'
+    ]
+    const sources = validValues.map(
+      (value, index) => `<source${index === 0 ? ' media="(prefers-color-scheme: dark)"' : ''} srcset="${value}">`
+    )
+    const output = String(
+      await pipeline.process(
+        `<picture>${sources.join('')}<source srcset="file:///outside/secret.png 1x"><img src="https://example.com/fallback.png" alt="ok"></picture>`
+      )
+    )
+    for (const value of validValues) {
+      expect(output).toContain(`srcset="${value}"`)
+    }
+    expect(output).toContain('media="(prefers-color-scheme: dark)"')
+    expect(output).toContain('<source><img src="https://example.com/fallback.png" alt="ok">')
+    expect(output).not.toContain('file:///outside')
+
+    const invalidValues = [
+      'http\u017f://example.com/a.webp 1x',
+      'https://example.com/ok.webp 1x, http\u017f://example.com/bad.webp 2x',
+      'https://example.com:invalid/a.webp 1x',
+      'https://example.com:65536/a.webp 1x',
+      'https://example.com:/a.webp 1x',
+      'https://example.com/ok.webp 0w',
+      'https://example.com/ok.webp 0x',
+      'https://example.com/ok.webp 0e0x',
+      'https://example.com/ok.webp 1X',
+      'file:///outside/secret.png 1x',
+      'file://localhost/outside/secret.png 1x',
+      './chart.png 1x',
+      'images/chart.png 1x',
+      '../outside/chart.png 1x',
+      '/outside/chart.png 1x',
+      '//cdn.example.com/a.webp 1x',
+      'javascript:alert(1) 1x',
+      'data:image/png;base64,AAAA 1x',
+      'blob:file:///uuid 1x',
+      'cherry-media://x 1x',
+      'C:/ws/a.png 1x',
+      '\\\\server\\share\\a.png 1x',
+      'https://example.com/ok.webp 1x, file:///outside/secret.png 2x',
+      'https://example.com/ok.webp 1x,file:///outside/secret.png 2x',
+      'https://example.com/ok.webp, file:///outside/secret.png',
+      'https://example.com/ok.webp ,file:///outside/secret.png',
+      'https://example.com,file:///outside/secret.png',
+      'https://example.com/ok.webp 1x, ./local.png 2x',
+      'https://example.com/ok.webp\u00a01x, file:///outside/secret.png',
+      'https://example.com/ok.webp (1x), file:///outside/secret.png',
+      'https://',
+      'https:///etc/passwd',
+      'https://user@example.com/ok.webp 1x'
+    ]
+    for (const value of invalidValues) {
+      const output = String(await pipeline.process(`<picture><source srcset="${value}"></picture>`))
+      expect(output, value).not.toContain('srcset')
+    }
+  })
+
   it('strips external SVG resource attributes and keeps document references and paint', async () => {
     const { sanitize, harden } = defaultRehypePlugins as Record<string, any>
     const [sanitizeFn, schema] = sanitize
@@ -419,6 +488,57 @@ describe('Markdown sanitize schema', () => {
     expect(output).not.toContain('data:image/svg+xml')
     expect(output).not.toContain('var(--evil)')
     expect(output).not.toContain('\\75rl')
+  })
+
+  it('preserves URL-free SVG color-mix() and light-dark() paint values while stripping disallowed payloads', async () => {
+    const { sanitize, harden } = defaultRehypePlugins as Record<string, any>
+    const [sanitizeFn, schema] = sanitize
+    const [hardenFn, hardenOptions] = harden
+    const pipeline = unified()
+      .use(rehypeParse, { fragment: true })
+      .use(sanitizeFn, createMarkdownSanitizeSchema(schema))
+      .use(rehypePrefixSvgReferences, schema.clobberPrefix)
+      .use(hardenFn, hardenOptions)
+      .use(rehypeStringify)
+    const output = String(
+      await pipeline.process(`
+        <svg>
+          <defs><linearGradient id="g" /></defs>
+          <rect fill="color-mix(in srgb, red 50%, blue)" />
+          <rect stroke="color-mix(in oklch longer hue, #ff0000 30%, rgb(0 0 255 / 50%))" />
+          <rect fill="color-mix(in display-p3, color(display-p3 1 0 0) calc(20% + 30%), transparent)" />
+          <rect fill="url(#g) color-mix(in srgb, red 50%, blue)" />
+          <rect fill="light-dark(#fff, #000)" />
+        </svg>
+      `)
+    )
+
+    expect(output).toContain('fill="color-mix(in srgb, red 50%, blue)"')
+    expect(output).toContain('stroke="color-mix(in oklch longer hue, #ff0000 30%, rgb(0 0 255 / 50%))"')
+    expect(output).toContain('fill="color-mix(in display-p3, color(display-p3 1 0 0) calc(20% + 30%), transparent)"')
+    expect(output).toContain('fill="url(#user-content-g) color-mix(in srgb, red 50%, blue)"')
+    expect(output).toContain('fill="light-dark(#fff, #000)"')
+
+    const invalidPaints = [
+      ['fill', 'color-mix()'],
+      ['stroke', 'light-dark()'],
+      ['fill', 'color-mix(in srgb, url(file:///outside/c.svg#c) 50%, blue)'],
+      ['stroke', 'light-dark(url(https://attacker.example/a.svg#a), black)'],
+      ['fill', 'color-mix(in srgb, var(--evil) 50%, blue)'],
+      ['stroke', 'light-dark(var(--evil), #000)'],
+      ['fill', 'color-mix(in srgb, env(safe-area-inset-top) 50%, blue)'],
+      ['stroke', 'light-dark(env(safe-area-inset-top), #000)'],
+      ['stroke', String.raw`\75rl(http://attacker.example/s.svg#s)`],
+      ['stroke', String.raw`color-mix(in srgb, \75rl(http://attacker.example/s.svg#s), blue)`],
+      ['fill', 'color-mix(in srgb, calc(1 /*)) url(#*/http://attacker.example/x), blue)'],
+      ['stroke', 'color-mix(in srgb, red /* comment */, blue)'],
+      ['fill', 'color-mix(in srgb, color-mix(in srgb, red, blue), white)']
+    ]
+    for (const [attr, value] of invalidPaints) {
+      const output = String(await pipeline.process(`<svg><rect ${attr}="${value}" /></svg>`))
+      expect(output, value).not.toContain(`${attr}=`)
+      expect(output, value).toBe('<svg><rect></rect></svg>')
+    }
   })
 })
 

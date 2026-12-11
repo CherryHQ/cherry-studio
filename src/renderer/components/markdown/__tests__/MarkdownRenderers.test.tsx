@@ -499,6 +499,49 @@ describe('Markdown local image renderer', () => {
     }
   )
 
+  it('renders all overlapping mounts from a shared in-flight read and isolates object URL revocation', async () => {
+    let nextUrlId = 0
+    createObjectURL.mockReset().mockImplementation(() => `blob:shared-${++nextUrlId}`)
+    const deferred = Promise.withResolvers<typeof image | null>()
+    const readLocalImage = vi.fn(() => deferred.promise)
+    const mounts = (showFirst: boolean) => (
+      <MarkdownHostProvider readLocalImage={readLocalImage}>
+        {(showFirst ? [1, 2, 3, 4] : [2, 3, 4]).map((i) => (
+          <Renderer key={i} name="img" src="./big.png" alt={`Chart ${i}`} />
+        ))}
+      </MarkdownHostProvider>
+    )
+
+    try {
+      const { container, rerender, unmount } = render(mounts(true))
+      expect(container.querySelectorAll('img')).toHaveLength(0)
+      expect(readLocalImage).toHaveBeenCalledTimes(4)
+
+      await act(async () => deferred.resolve(image))
+      expect(createObjectURL).toHaveBeenCalledTimes(4)
+      for (const i of [1, 2, 3, 4]) {
+        expect(screen.getByRole('img', { name: `Chart ${i}` })).toHaveAttribute('src', `blob:shared-${i}`)
+      }
+
+      rerender(mounts(false))
+      expect(screen.queryByRole('img', { name: 'Chart 1' })).not.toBeInTheDocument()
+      expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:shared-1')
+      for (const i of [2, 3, 4]) {
+        expect(screen.getByRole('img', { name: `Chart ${i}` })).toHaveAttribute('src', `blob:shared-${i}`)
+      }
+
+      unmount()
+      expect(revokeObjectURL.mock.calls).toEqual([
+        ['blob:shared-1'],
+        ['blob:shared-2'],
+        ['blob:shared-3'],
+        ['blob:shared-4']
+      ])
+    } finally {
+      await act(async () => deferred.resolve(image))
+    }
+  })
+
   it.each([
     { result: image, tagName: 'IMG' },
     { result: null, tagName: 'SPAN' }

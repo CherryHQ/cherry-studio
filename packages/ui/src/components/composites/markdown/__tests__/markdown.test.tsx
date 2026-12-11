@@ -42,6 +42,41 @@ describe('Markdown (static)', () => {
     expect(container.innerHTML).not.toContain('data:image/svg+xml')
   })
 
+  it('preserves valid http(s) picture source srcset while stripping disallowed attributes by default', () => {
+    const { container } = render(
+      <Markdown id="picture-web-default">
+        {
+          '<picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/dark.avif 1x, https://example.com/dark@2x.avif 2x" /><source srcset="file:///outside/secret.png 1x" /><source srcset="./local.webp 1x" /><source srcset="https://example.com/ok.webp 1x, file:///outside/mixed.png 2x" /><img src="https://example.com/fallback.png" alt="diagram" /></picture>'
+        }
+      </Markdown>
+    )
+
+    expect(container.querySelector('source[media="(prefers-color-scheme: dark)"]')?.getAttribute('srcset')).toBe(
+      'https://example.com/dark.avif 1x, https://example.com/dark@2x.avif 2x'
+    )
+    expect(container.querySelectorAll('source[srcset]')).toHaveLength(1)
+    expect(container.innerHTML).not.toContain('file:///')
+    expect(container.innerHTML).not.toContain('outside')
+    expect(container.innerHTML).not.toContain('./local.webp')
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('https://example.com/fallback.png')
+  })
+
+  it('keeps SVG color-mix() paint while stripping URL payloads by default', () => {
+    const { container } = render(
+      <Markdown id="svg-color-mix-default">
+        {
+          '<svg><rect fill="color-mix(in srgb, red 50%, blue)" stroke="light-dark(#fff, #000)" /><rect fill="color-mix(in srgb, url(file:///outside/a.svg#g), blue)" /></svg>'
+        }
+      </Markdown>
+    )
+
+    expect(
+      container.querySelector('rect[fill="color-mix(in srgb, red 50%, blue)"][stroke="light-dark(#fff, #000)"]')
+    ).not.toBeNull()
+    expect(container.innerHTML).not.toContain('outside')
+    expect(container.innerHTML).not.toContain('file:///')
+  })
+
   it('renders a heading with the prefixed id', () => {
     const { container } = render(<Markdown id="m1">{'# Hello World'}</Markdown>)
     const h1 = container.querySelector('h1')
@@ -438,6 +473,23 @@ describe('Markdown local image opt-in', () => {
     expect(container.innerHTML).not.toContain('file:///outside')
     expect(container.querySelector('img')?.getAttribute('src')).toBe('./chart.png')
     expect(container.querySelector('img')?.getAttribute('alt')).toBe('chart')
+  })
+
+  it('keeps valid web source srcset alongside a local fallback while stripping local or mixed source srcset', () => {
+    const { container } = render(
+      <Markdown id="picture-local-and-web" preserveLocalImageSrcs>
+        {
+          '<picture><source srcset="file:///outside/secret.png 1x" /><source srcset="./escape.webp 1x" /><source srcset="https://example.com/hero.webp 1x" /><img src="./chart.png" alt="chart" /></picture>'
+        }
+      </Markdown>
+    )
+
+    const sources = container.querySelectorAll('source[srcset]')
+    expect(sources).toHaveLength(1)
+    expect(sources[0].getAttribute('srcset')).toBe('https://example.com/hero.webp 1x')
+    expect(container.innerHTML).not.toContain('file:///outside')
+    expect(container.innerHTML).not.toContain('./escape.webp')
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('./chart.png')
   })
 
   it('strips external SVG resource attributes and preserves document references in local image mode', () => {

@@ -26,7 +26,9 @@ const SAFE_CSS_MATH_FUNC = String.raw`(?<![a-z0-9_-])(?:calc|min|max|clamp)\((?!
 const SAFE_CSS_FUNC_ARGS = String.raw`(?:[\d.%+,/\sa-z-]*${SAFE_CSS_MATH_FUNC})*[\d.%+,/\sa-z-]*`
 const SAFE_SVG_HEX_COLOR = String.raw`#[\da-f]{3,8}(?![a-z0-9_-])`
 const SAFE_SVG_COLOR_FUNC = String.raw`(?<![a-z0-9_-])(?:rgba?|hsla?|hwb|oklab|oklch|lab|lch|color)\((?!\s*\))${SAFE_CSS_FUNC_ARGS}\)`
-const SAFE_SVG_COLOR_VALUE = String.raw`(?:${SAFE_SVG_HEX_COLOR}|${SAFE_SVG_COLOR_FUNC}|[a-z-]+)`
+const SAFE_SVG_COLOR_ARG_TOKEN = String.raw`(?:${SAFE_CSS_MATH_FUNC}|${SAFE_SVG_COLOR_FUNC}|${SAFE_SVG_HEX_COLOR})`
+const SAFE_SVG_MIXED_COLOR_FUNC = String.raw`(?<![a-z0-9_-])(?:color-mix|light-dark)\((?!\s*\))(?:[\d.%+,/\sa-z-]*${SAFE_SVG_COLOR_ARG_TOKEN})*[\d.%+,/\sa-z-]*\)`
+const SAFE_SVG_COLOR_VALUE = String.raw`(?:${SAFE_SVG_HEX_COLOR}|${SAFE_SVG_MIXED_COLOR_FUNC}|${SAFE_SVG_COLOR_FUNC}|[a-z-]+)`
 const SAFE_SVG_PAINT_VALUE = new RegExp(
   String.raw`^\s*(?:${SAFE_SVG_COLOR_VALUE}|${SAFE_SVG_URL_REF_SOURCE}(?:\s+${SAFE_SVG_COLOR_VALUE})?)\s*$`,
   'i'
@@ -39,12 +41,24 @@ const SAFE_SVG_CLIP_PATH_VALUE = new RegExp(
   'i'
 )
 const SAFE_SVG_SIMPLE_FILTER_FUNC = String.raw`(?:blur|brightness|contrast|grayscale|hue-rotate|invert|opacity|saturate|sepia)\(${SAFE_CSS_FUNC_ARGS}\)`
-const SAFE_SVG_DROP_SHADOW_TOKEN = String.raw`(?:${SAFE_CSS_MATH_FUNC}|${SAFE_SVG_COLOR_FUNC}|${SAFE_SVG_HEX_COLOR})`
-const SAFE_SVG_DROP_SHADOW_FUNC = String.raw`drop-shadow\((?!\s*\))(?:[\d.%+,/\sa-z-]*${SAFE_SVG_DROP_SHADOW_TOKEN})*[\d.%+,/\sa-z-]*\)`
+const SAFE_SVG_DROP_SHADOW_FUNC = String.raw`drop-shadow\((?!\s*\))(?:[\d.%+,/\sa-z-]*${SAFE_SVG_COLOR_ARG_TOKEN})*[\d.%+,/\sa-z-]*\)`
 const SAFE_SVG_FILTER_ITEM = String.raw`(?:${SAFE_SVG_URL_REF_SOURCE}|${SAFE_SVG_SIMPLE_FILTER_FUNC}|${SAFE_SVG_DROP_SHADOW_FUNC})`
 const SAFE_SVG_FILTER_VALUE = new RegExp(
   String.raw`^\s*(?:none|${SAFE_SVG_FILTER_ITEM}(?:\s*${SAFE_SVG_FILTER_ITEM})*)\s*$`,
   'i'
+)
+
+// Validate the whole <source srcset> attribute with an anchored http(s) rule; drop the attribute if any candidate fails.
+const SAFE_SRCSET_WS = String.raw`[ \t\n\f\r]`
+const SAFE_SRCSET_URL_CHAR = String.raw`[^\s,\\\p{Cc}]`
+const SAFE_SRCSET_HOST = String.raw`(?:[^\s,/\\?#:@[\]<>^|%\p{Cc}]+|\[[0-9A-Fa-f:.]+\])`
+const SAFE_SRCSET_PORT = String.raw`(?::(?:6553[0-5]|655[0-2]\d|65[0-4]\d{2}|6[0-4]\d{3}|[1-5]\d{4}|[1-9]\d{0,3}|0))`
+const SAFE_SRCSET_URL = String.raw`[Hh][Tt][Tt][Pp][Ss]?://${SAFE_SRCSET_HOST}${SAFE_SRCSET_PORT}?(?:[/?#]${SAFE_SRCSET_URL_CHAR}*(?:,${SAFE_SRCSET_URL_CHAR}+)*)?`
+const SAFE_SRCSET_DESCRIPTOR = String.raw`(?:0*[1-9]\d*w|(?:0*[1-9]\d*(?:\.\d+)?|0*\.0*[1-9]\d*)(?:[Ee][+-]?\d+)?x)`
+const SAFE_SRCSET_SEP = String.raw`(?:,${SAFE_SRCSET_WS}+|${SAFE_SRCSET_WS}+(?:,${SAFE_SRCSET_WS}*|${SAFE_SRCSET_DESCRIPTOR}${SAFE_SRCSET_WS}*,${SAFE_SRCSET_WS}*))`
+const SAFE_WEB_SRCSET_VALUE = new RegExp(
+  String.raw`^${SAFE_SRCSET_WS}*${SAFE_SRCSET_URL}(?:${SAFE_SRCSET_SEP}${SAFE_SRCSET_URL})*(?:${SAFE_SRCSET_WS}+${SAFE_SRCSET_DESCRIPTOR})?${SAFE_SRCSET_WS}*$`,
+  'u'
 )
 
 const SVG_RESOURCE_ATTRIBUTE_RULES: Readonly<Record<string, RegExp>> = {
@@ -299,8 +313,11 @@ export function createMarkdownSanitizeSchema(
         ['style', SAFE_INLINE_COLOR_STYLE]
       ]),
       progress: mergeUnique(schema.attributes?.progress, ['max', 'value']),
-      // Responsive <source srcset> bypasses sanitize protocols and rehype-harden (allowing file: loads).
-      source: (schema.attributes?.source ?? []).filter((attribute) => sanitizeAttributeName(attribute) !== 'srcSet'),
+      // Sanitize protocols only check the first scheme and allow relative URLs; validate the whole srcSet string.
+      source: mergeUnique(
+        schema.attributes?.source?.filter((attribute) => sanitizeAttributeName(attribute) !== 'srcSet'),
+        [['srcSet', SAFE_WEB_SRCSET_VALUE]]
+      ),
       // The attribute is an opaque display id. Full citation JSON is deliberately rejected so
       // untrusted markdown cannot supply tooltip URLs, titles, or content.
       sup: mergeUnique(
