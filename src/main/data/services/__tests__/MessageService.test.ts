@@ -1064,6 +1064,13 @@ describe('MessageService', () => {
       expect(messageService.delete('m-a2', false, 'clear').newActiveNodeId).toBeNull()
       expect(messageService.getById('m-follow').parentId).toBe('m-root')
       expect(messageService.getById('m-a1').id).toBe('m-a1')
+
+      const branch = messageService.getBranchMessages('topic-1')
+      expect(branch.items).toEqual([])
+      expect(branch.activeNodeId).toBeNull()
+      const tree = messageService.getTree('topic-1')
+      expect(tree.activeNodeId).toBeNull()
+      expect(tree.nodes.length).toBeGreaterThan(0)
     })
 
     it('preserves the successor existing children and avoids group collisions', async () => {
@@ -1137,6 +1144,45 @@ describe('MessageService', () => {
         expect(branch.items[1].siblingsGroup?.map((sibling) => sibling.id)).toEqual(['m-a1'])
       }
     )
+
+    it.each([
+      ['m-a1', 'm-a2'],
+      ['m-a2', 'm-a1']
+    ])('deletes grouped reply %s using the read-recovered active branch', async (targetId, survivingId) => {
+      await seedMultiModelTree()
+      dbh.db.update(topicTable).set({ activeNodeId: 'missing-head' }).where(eq(topicTable.id, 'topic-1')).run()
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-follow')
+
+      expect(messageService.delete(targetId, false).deletedIds).toEqual([targetId])
+      expect(messageService.getById('m-follow').parentId).toBe(survivingId)
+      expect(messageService.getBranchMessages('topic-1').items.map(({ message }) => message.id)).toEqual([
+        'm-root',
+        survivingId,
+        'm-follow'
+      ])
+    })
+
+    it('clears an invalid stored head when deleting the read-recovered active node', async () => {
+      await seedMultiModelTree()
+      dbh.db.update(topicTable).set({ activeNodeId: 'missing-head' }).where(eq(topicTable.id, 'topic-1')).run()
+
+      expect(messageService.delete('m-follow', false, 'clear').newActiveNodeId).toBeNull()
+      const storedTopic = dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-1')).get()
+      expect(storedTopic?.activeNodeId).toBeNull()
+      expect(messageService.getBranchMessages('topic-1')).toMatchObject({ items: [], activeNodeId: null })
+      const tree = messageService.getTree('topic-1')
+      expect(tree.activeNodeId).toBeNull()
+      expect(tree.nodes.map(({ id }) => id)).toContain('m-root')
+    })
+
+    it('heals an invalid stored head when cascading through the read-recovered active node', async () => {
+      await seedMultiModelTree()
+      dbh.db.update(topicTable).set({ activeNodeId: 'missing-head' }).where(eq(topicTable.id, 'topic-1')).run()
+
+      expect(messageService.delete('m-a2', true, 'parent').newActiveNodeId).toBe('m-a1')
+      const storedTopic = dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-1')).get()
+      expect(storedTopic?.activeNodeId).toBe('m-a1')
+    })
   })
 
   describe('getBranchMessages — regression for raw SQL casing bug', () => {
@@ -3542,11 +3588,14 @@ describe('MessageService', () => {
       return rootId
     }
 
-    it('recovers an internal head within its branch and uses it for the next turn', async () => {
-      await seedFork('a1_old')
+    it('preserves an explicitly selected internal head and uses it for the next turn', async () => {
+      await seedFork('a2_new')
+      topicService.setActiveNode(topicId, 'a1_old')
 
-      const branch = expectEffectiveHead('a2_old')
-      expect(branch.items.map(({ message }) => message.id)).toEqual(oldPath)
+      const branch = messageService.getBranchMessages(topicId)
+      expect.soft(branch.activeNodeId).toBe('a1_old')
+      expect.soft(messageService.getTree(topicId).activeNodeId).toBe('a1_old')
+      expect(branch.items.map(({ message }) => message.id)).toEqual(['u1', 'a1_old'])
       expect(storedHead()).toBe('a1_old')
 
       const explicit = messageService.getBranchMessages(topicId, { nodeId: 'u2_old' })
@@ -3561,7 +3610,7 @@ describe('MessageService', () => {
         },
         placeholders: [{ role: 'assistant', data: { parts: [] }, status: 'pending' }]
       })
-      expect(userMessage.parentId).toBe('a2_old')
+      expect(userMessage.parentId).toBe('a1_old')
       expect(storedHead()).toBe(placeholders[0].id)
     })
 
@@ -3587,9 +3636,12 @@ describe('MessageService', () => {
         ])
         .run()
 
+      const totalChanges = dbh.sqlite.prepare('SELECT total_changes()').pluck()
       for (const invalidId of ['missing', 'deleted', 'foreign', rootId]) {
         setStoredHead(invalidId)
+        const changesBeforeReading = totalChanges.get()
         expect(expectEffectiveHead('a2_new').items.at(-1)?.message.id).toBe('a2_new')
+        expect(totalChanges.get()).toBe(changesBeforeReading)
         expect(storedHead()).toBe(invalidId)
       }
       for (const nodeId of ['missing', 'deleted', 'foreign']) {
@@ -3609,15 +3661,6 @@ describe('MessageService', () => {
       }
     })
 
-    it('displays surviving history after delete with clear and leaves the stored head null', async () => {
-      await seedFork('a2_new')
-
-      messageService.delete('a2_new', false, 'clear')
-      expect(storedHead()).toBeNull()
-      expect(expectEffectiveHead('u2_new').items.at(-1)?.message.id).toBe('u2_new')
-      expect(storedHead()).toBeNull()
-    })
-
     it('keeps a streaming anchor and then an explicitly activated blank reservation', async () => {
       await seedFork('a2_old')
 
@@ -3630,23 +3673,23 @@ describe('MessageService', () => {
       expect(storedHead()).toBe(reservation.id)
     })
 
-    it('descends through a blank user with a reply and stops before its newer blank reservations', async () => {
-      await seedFork('a1_old')
-      dbh.db
-        .update(messageTable)
-        .set({ data: { parts: [] } })
-        .where(eq(messageTable.id, 'u2_old'))
-        .run()
+    it('recovers through a blank user with a reply and stops before its newer blank reservations', async () => {
+      const rootId = await seedTopicWithRoot(topicId)
       dbh.db
         .insert(messageTable)
         .values([
-          { ...treeRow(topicId, 'r1', 'a2_old', 300), data: {} },
-          { ...treeRow(topicId, 'r2', 'a2_old', 302), createdAt: 401, data: { parts: [] } }
+          treeRow(topicId, 'u1', rootId, 0),
+          treeRow(topicId, 'a1', 'u1', 1),
+          { ...treeRow(topicId, 'u2', 'a1', 2), data: { parts: [] } },
+          { ...treeRow(topicId, 'a2', 'u2', 3), createdAt: 200 },
+          { ...treeRow(topicId, 'r1', 'a2', 200), data: {} },
+          { ...treeRow(topicId, 'r2', 'a2', 300), createdAt: 401, data: { parts: [] } }
         ])
         .run()
+      setStoredHead('missing')
 
-      expect(expectEffectiveHead('a2_old').items.map(({ message }) => message.id)).toEqual(oldPath)
-      expect(storedHead()).toBe('a1_old')
+      expect(expectEffectiveHead('a2').items.map(({ message }) => message.id)).toEqual(['u1', 'a1', 'u2', 'a2'])
+      expect(storedHead()).toBe('missing')
     })
 
     it('uses the newest reservation when no content endpoint exists and breaks timestamp ties by id', async () => {

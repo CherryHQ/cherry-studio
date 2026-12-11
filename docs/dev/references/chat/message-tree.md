@@ -79,7 +79,7 @@ reserved-branch submission before any write, closing renderer timing races.
 | Exactly one (live) virtual root per topic | `message_topic_root_uniq` — a partial `UNIQUE` index on `(topic_id)` `WHERE parent_id IS NULL AND deleted_at IS NULL`. Rejects a second live root on insert. |
 | Every content message has a non-null parent | **DB CHECK** `message_root_parent_check` `((role = 'root') = (parent_id IS NULL))` — a content row (`role != 'root'`) with a null parent is rejected at the storage layer, not by convention. First-turn content messages get `parentId = <virtual root>`. |
 | `role = 'root'` ⇔ `parentId IS NULL` | Same **DB CHECK** `message_root_parent_check`. `createRootMessageTx` (runtime) / `ChatMigrator` (migration) are the sole *writers* of the root row, but the biconditional itself is enforced structurally. |
-| The effective active node is never the virtual root | Default reads return a message below the virtual root or `null` when no live endpoint is reachable. |
+| The effective active node is never the virtual root | Default reads return a live non-root message in the topic or `null`. |
 | An awaiting-input branch is an empty successful user leaf | `MessageService.reserveBranch` creates two distinct rows for a leaf anchor, otherwise one. `createUserMessageWithPlaceholders(mode = 'fill-reserved')` revalidates the selected leaf and atomically fills it with its assistant placeholder(s). |
 | Deleting an awaiting-input node must never delete a message that was filled meanwhile | Canvas requests `DELETE /messages/:id?awaitingInputOnly=true`; `MessageService.delete` revalidates empty parts, success status, user role, and absence of live children before deleting it. |
 | The virtual root is deletable only via topic deletion | `delete()` hard-rejects it (see below); the topic FK `ON DELETE CASCADE` is the only path that removes it. |
@@ -131,11 +131,13 @@ they become first-turn nodes.)
   first turn (fail-safe). See [#16120](https://github.com/CherryHQ/cherry-studio/issues/16120).
 - **`getPathRowsToNodeTx`** walks from a node up to the virtual root and **excludes** the
   root — the displayed conversation starts at the first user message.
-- **Default branch and tree reads** keep a selected live leaf or an anchor whose only live
-  children are blank reservations. For an internal head with continued content, they find
-  the newest endpoint in its live subtree. For a missing, deleted, foreign, virtual-root,
-  or `NULL` head, they start from the topic's live virtual root. Content endpoints take
-  priority over blank reservations. Both reads report the effective head without persisting it.
+- **Default branch and tree reads** preserve any stored `activeNodeId` that identifies a
+  live non-root message in the same topic, including leaves and explicitly selected internal
+  nodes. A stored `NULL` yields `activeNodeId: null` and an empty branch path. The tree still
+  returns surviving nodes for browsing. A non-null head that is missing, soft-deleted, in
+  another topic, or the virtual root falls back to the newest reachable endpoint under the
+  topic's live virtual root. Content endpoints take priority over blank reservations. If no
+  endpoint is reachable, the effective head is `null`. These reads leave the stored head intact.
 - **An explicit `getBranchMessages({ nodeId })` endpoint** ends the path at that exact node
   and returns the stored `activeNodeId` as metadata. A missing, deleted, or foreign node
   raises `NOT_FOUND`.

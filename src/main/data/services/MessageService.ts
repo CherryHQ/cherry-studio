@@ -1812,6 +1812,7 @@ export class MessageService {
         )
       }
 
+      const effectiveActiveNodeId = this.resolveEffectiveActiveNodeIdTx(tx, message.topicId, topic.activeNodeId)
       const descendantIds = cascade ? this.getDescendantIdsTx(tx, id) : []
       let deletedIds: string[]
       let reparentedIds: string[] | undefined
@@ -1826,7 +1827,7 @@ export class MessageService {
         deletedIds = [id, ...descendantIds]
 
         // Check if activeNodeId is affected
-        activeNodeRemoved = Boolean(topic.activeNodeId && deletedIds.includes(topic.activeNodeId))
+        activeNodeRemoved = Boolean(effectiveActiveNodeId && deletedIds.includes(effectiveActiveNodeId))
 
         // Flatten the subtree before deleting so very deep chains do not exceed
         // SQLite's trigger-recursion limit when ON DELETE CASCADE fires.
@@ -1844,8 +1845,8 @@ export class MessageService {
           activeNodeStrategy === 'parent' &&
           message.role === 'assistant' &&
           message.siblingsGroupId !== 0 &&
-          topic.activeNodeId !== null &&
-          this.getPathIdsToNodeTx(tx, topic.activeNodeId, { topicId: message.topicId }).includes(id)
+          effectiveActiveNodeId !== null &&
+          this.getPathIdsToNodeTx(tx, effectiveActiveNodeId, { topicId: message.topicId }).includes(id)
         const group = isContextReply
           ? tx
               .select({ id: messageTable.id })
@@ -1875,7 +1876,7 @@ export class MessageService {
         deletedIds = [id]
 
         // Check if activeNodeId is affected
-        activeNodeRemoved = topic.activeNodeId === id
+        activeNodeRemoved = effectiveActiveNodeId === id
 
         tx.delete(messageTable).where(eq(messageTable.id, id)).run()
 
@@ -2435,35 +2436,35 @@ export class MessageService {
     tx: DbOrTx,
     topicId: string,
     storedActiveNodeId: string | null,
-    rootId: string | null
+    rootId?: string | null
   ): string | null {
-    const [head] =
-      storedActiveNodeId === null
-        ? []
-        : tx.all<{ id: string; has_content_child: number }>(sql`
-          SELECT m.id, ${hasContentChildSql} AS has_content_child
-          FROM message m
-          WHERE m.id = ${storedActiveNodeId} AND m.topic_id = ${topicId}
-            AND m.deleted_at IS NULL AND m.role != 'root'
-          LIMIT 1
-        `)
-    if (head && !head.has_content_child) return head.id
+    if (storedActiveNodeId === null) return null
 
-    const anchorId = head?.id ?? rootId
-    if (anchorId === null) return null
-    if (!head) {
-      const [child] = tx.all(sql`
-        SELECT 1 FROM message c
-        WHERE c.parent_id = ${anchorId} AND +c.topic_id = ${topicId} AND c.deleted_at IS NULL
-        LIMIT 1
-      `)
-      if (!child) return null
-    }
+    const [head] = tx.all<{ id: string }>(sql`
+      SELECT m.id
+      FROM message m
+      WHERE m.id = ${storedActiveNodeId} AND m.topic_id = ${topicId}
+        AND m.deleted_at IS NULL AND m.role != 'root'
+      LIMIT 1
+    `)
+    if (head) return head.id
+    const resolvedRootId =
+      rootId !== undefined
+        ? rootId
+        : (tx
+            .select({ id: messageTable.id })
+            .from(messageTable)
+            .where(
+              and(eq(messageTable.topicId, topicId), isNull(messageTable.parentId), isNull(messageTable.deletedAt))
+            )
+            .limit(1)
+            .get()?.id ?? null)
+    if (resolvedRootId === null) return null
 
     const [endpoint] = tx.all<{ id: string }>(sql`
       WITH RECURSIVE subtree(id) AS (
         SELECT id FROM message
-          WHERE id = ${anchorId} AND topic_id = ${topicId} AND deleted_at IS NULL
+          WHERE id = ${resolvedRootId} AND topic_id = ${topicId} AND deleted_at IS NULL
         UNION ALL
         -- Keep the subtree as the outer loop and probe the parent index for each node's children.
         SELECT m.id FROM subtree s
@@ -2475,7 +2476,7 @@ export class MessageService {
       ORDER BY ${blankUserTurnSql('m')} ASC, m.created_at DESC, m.id DESC
       LIMIT 1
     `)
-    return endpoint?.id ?? head?.id ?? null
+    return endpoint?.id ?? null
   }
 }
 

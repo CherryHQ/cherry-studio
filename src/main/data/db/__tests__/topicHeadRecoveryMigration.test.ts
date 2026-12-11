@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { replayMigration, rootRow, setupTestDatabase } from '@test-helpers/db'
 import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
+import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { describe, expect, it } from 'vitest'
 
@@ -39,7 +40,7 @@ function row(
 describe('topic head recovery migration on populated topics', () => {
   const dbh = setupTestDatabase({ beforeMigration: tag })
 
-  it('repairs only non-null stale or invalid heads and leaves topic metadata and message rows intact on upgrade and replay', () => {
+  it('repairs only invalid non-null heads and leaves topic metadata and message rows intact on upgrade and replay', () => {
     const journal = JSON.parse(readFileSync(join(migrationsPath, 'meta/_journal.json'), 'utf8')) as {
       entries: Array<{ tag: string; when: number }>
     }
@@ -79,19 +80,25 @@ describe('topic head recovery migration on populated topics', () => {
       ]
     }
 
-    seed('topic-stale-branch', 'a1_old', fork('topic-stale-branch'))
+    const imported = 'topic-imported-interior'
+    seed(imported, 'a1', [
+      row(imported, 'u1', rootRow(imported).id!, 'user', 50),
+      row(imported, 'a1', 'u1', 'assistant', 100),
+      row(imported, 'u2', 'a1', 'user', 150),
+      row(imported, 'a2', 'u2', 'assistant', 200)
+    ])
     seed('topic-old-leaf', 'old-a2_old', fork('topic-old-leaf', 'old-'))
     seed('topic-healthy-leaf', 'healthy-a2_new', fork('topic-healthy-leaf', 'healthy-'))
-    seed('topic-trashed-stale', 'trashed-a1_old', fork('topic-trashed-stale', 'trashed-'), 999)
+    seed('topic-trashed-stale', 'missing', fork('topic-trashed-stale', 'trashed-'), 999)
 
     const staleToBlank = 'topic-stale-to-blank-res'
-    seed(staleToBlank, 'a1', [
-      row(staleToBlank, 'turn1', rootRow(staleToBlank).id!, 'user', 50),
-      row(staleToBlank, 'a1', 'turn1', 'assistant', 100),
-      row(staleToBlank, 'u2', 'a1', 'user', 150, { data: { parts: [] } }),
-      row(staleToBlank, 'a2', 'u2', 'assistant', 200),
-      row(staleToBlank, 'r1', 'a2', 'user', 400, { data: {} }),
-      row(staleToBlank, 'r2', 'a2', 'user', 401, { data: { parts: [] } })
+    seed(staleToBlank, 'missing', [
+      row(staleToBlank, 'blank-u1', rootRow(staleToBlank).id!, 'user', 50),
+      row(staleToBlank, 'blank-a1', 'blank-u1', 'assistant', 100),
+      row(staleToBlank, 'blank-u2', 'blank-a1', 'user', 150, { data: { parts: [] } }),
+      row(staleToBlank, 'blank-a2', 'blank-u2', 'assistant', 200),
+      row(staleToBlank, 'r1', 'blank-a2', 'user', 400, { data: {} }),
+      row(staleToBlank, 'r2', 'blank-a2', 'user', 401, { data: { parts: [] } })
     ])
 
     for (const topicId of ['topic-selected-reservation', 'topic-streaming-anchor'] as const) {
@@ -141,44 +148,65 @@ describe('topic head recovery migration on populated topics', () => {
     const totalChanges = () => Number(dbh.sqlite.prepare('SELECT total_changes()').pluck().get())
     const topicsBefore = allTopics()
     const messagesBefore = allMessages()
-    const changesBeforeUpgrade = totalChanges()
+
+    dbh.sqlite.exec(`
+      CREATE TEMP TABLE _test_topic_updates(topic_id TEXT NOT NULL);
+      CREATE TEMP TRIGGER _test_topic_au AFTER UPDATE ON topic BEGIN
+        INSERT INTO _test_topic_updates(topic_id) VALUES (NEW.id);
+      END;
+    `)
+    const drainUpdatedTopicIds = () => {
+      const ids = dbh.sqlite
+        .prepare('SELECT topic_id FROM _test_topic_updates ORDER BY topic_id')
+        .pluck()
+        .all() as string[]
+      dbh.sqlite.exec('DELETE FROM _test_topic_updates')
+      return ids
+    }
 
     applyMigrations(dbh.db, migrationsPath)
 
     expect(applied.get(migration.when)).toEqual({ created_at: migration.when })
     const repairs = new Map<string, string | null>([
-      ['topic-stale-branch', 'a2_old'],
-      ['topic-stale-to-blank-res', 'a2'],
+      [staleToBlank, 'blank-a2'],
       ...Object.keys(invalidHeads).map((id): [string, string] => [id, `${id}-latest`]),
       ['topic-invalid-empty', null],
       [onlyReservations, 'only-r2']
     ])
+    expect(drainUpdatedTopicIds()).toEqual([...repairs.keys()].sort())
     const topicsAfter = allTopics()
-    expect(totalChanges() - changesBeforeUpgrade).toBe(repairs.size + 1)
     expect(topicsAfter).toEqual(
       topicsBefore.map((topic) => (repairs.has(topic.id) ? { ...topic, active_node_id: repairs.get(topic.id) } : topic))
     )
     expect(allMessages()).toEqual(messagesBefore)
-    expect(messageService.getBranchMessages('topic-null-cleared').items.at(-1)?.message.id).toBe('cleared-a2_new')
-    expect(messageService.getTree('topic-null-cleared').activeNodeId).toBe('cleared-a2_new')
+    const clearedBranch = messageService.getBranchMessages('topic-null-cleared')
+    expect(clearedBranch.items).toEqual([])
+    expect(clearedBranch.activeNodeId).toBeNull()
+    const clearedTree = messageService.getTree('topic-null-cleared')
+    expect(clearedTree.activeNodeId).toBeNull()
+    expect(clearedTree.nodes.length).toBeGreaterThan(0)
     expect(allTopics()).toEqual(topicsAfter)
 
-    const changesBeforeReapplying = totalChanges()
     applyMigrations(dbh.db, migrationsPath)
-    expect(totalChanges()).toBe(changesBeforeReapplying)
+    expect(drainUpdatedTopicIds()).toEqual([])
+    expect(allTopics()).toEqual(topicsAfter)
+    expect(allMessages()).toEqual(messagesBefore)
     replayMigration(dbh, tag)
-    // Replaying the migration removes and restores only its journal row.
-    expect(totalChanges()).toBe(changesBeforeReapplying + 2)
+    expect(drainUpdatedTopicIds()).toEqual([])
+    dbh.sqlite.exec('DROP TRIGGER _test_topic_au; DROP TABLE _test_topic_updates;')
     expect(allTopics()).toEqual(topicsAfter)
     expect(allMessages()).toEqual(messagesBefore)
     expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
     expect(dbh.sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
 
-    dbh.sqlite.prepare("UPDATE topic SET active_node_id = 'a1_old' WHERE id = 'topic-stale-branch'").run()
+    const invalidated = 'topic-old-leaf'
+    dbh.db.update(topicTable).set({ activeNodeId: 'missing' }).where(eq(topicTable.id, invalidated)).run()
     const topicsWithStaleHead = allTopics()
     const changesBeforeReading = totalChanges()
-    expect(messageService.getBranchMessages('topic-stale-branch').activeNodeId).toBe('a2_old')
-    expect(messageService.getTree('topic-stale-branch').activeNodeId).toBe('a2_old')
+    expect(messageService.getBranchMessages(invalidated).activeNodeId).toBe('old-a2_new')
+    expect(messageService.getTree(invalidated).activeNodeId).toBe('old-a2_new')
+    expect(messageService.getBranchMessages(imported).activeNodeId).toBe('a1')
+    expect(messageService.getTree(imported).activeNodeId).toBe('a1')
     expect(allTopics()).toEqual(topicsWithStaleHead)
     expect(totalChanges()).toBe(changesBeforeReading)
   })
@@ -221,33 +249,45 @@ describe('topic head recovery plans on a long history', () => {
         .join('\n')
     }
 
-    function measureBranch(label: string) {
+    function recursiveStepDetails(query: string, params: unknown[] = []) {
+      const rows = dbh.sqlite.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...params) as Array<{
+        id: number
+        parent: number
+        detail: string
+      }>
+      const stepIds = new Set(rows.filter(({ detail }) => detail === 'RECURSIVE STEP').map(({ id }) => id))
+      return rows.filter(({ parent }) => stepIds.has(parent)).map(({ detail }) => detail)
+    }
+
+    function measureBranch(label: string, expectedHead: string) {
       queries.length = 0
       const start = performance.now()
       const branch = messageService.getBranchMessages(topicId)
       const duration = performance.now() - start
-      expect(branch.activeNodeId).toBe(finalLeaf)
-      expect(branch.items.at(-1)?.message.id).toBe(finalLeaf)
+      expect(branch.activeNodeId).toBe(expectedHead)
+      expect(branch.items.at(-1)?.message.id).toBe(expectedHead)
       const plans = queries.map(({ query, params }) => plan(query, params)).join('\n')
       console.info(`${label} getBranchMessages: ${duration.toFixed(2)} ms\n${plans}`)
-      return plans
+      return {
+        branch,
+        plans,
+        recursiveSteps: queries.flatMap(({ query, params }) => recursiveStepDetails(query, params))
+      }
     }
 
-    const normalPlan = measureBranch('Healthy leaf')
-    expect(normalPlan).toContain('SEARCH c USING INDEX message_parent_id_idx (parent_id=?)')
-    expect(queries.some(({ query }) => query.includes('WITH RECURSIVE subtree'))).toBe(false)
-
     dbh.sqlite.prepare("UPDATE topic SET active_node_id = 'm-1' WHERE id = ?").run(topicId)
-    const stalePlan = measureBranch('Stale internal head')
-    expect(stalePlan).toMatch(/SCAN s\nSEARCH m USING INDEX message_parent_id_idx \(parent_id=\?\)/)
-    expect(stalePlan).not.toMatch(/(?:SCAN (?:m|c|ch)\b|SEARCH (?:m|c|ch) USING INDEX message_topic_created_idx)/)
+    const { branch } = measureBranch('Valid internal head', 'm-1')
+    expect(branch.items.map(({ message }) => message.id)).toEqual(['m-0', 'm-1'])
 
-    const [recovery] = readFileSync(join(migrationsPath, `${tag}.sql`), 'utf8').split('--> statement-breakpoint')
+    dbh.sqlite.prepare("UPDATE topic SET active_node_id = 'missing' WHERE id = ?").run(topicId)
+    const { plans: recoveryPlan, recursiveSteps: recoveryRecursiveSteps } = measureBranch('Invalid head', finalLeaf)
+    expect(recoveryRecursiveSteps).toContain('SEARCH m USING INDEX message_parent_id_idx (parent_id=?)')
+    expect(recoveryPlan).not.toContain('message_topic_created_idx')
+
+    const recovery = readFileSync(join(migrationsPath, `${tag}.sql`), 'utf8')
     const migrationPlan = plan(recovery)
-    expect(migrationPlan).toMatch(/SCAN r\nSEARCH child USING INDEX message_parent_id_idx \(parent_id=\?\)/)
-    expect(migrationPlan).not.toMatch(
-      /(?:SCAN (?:m|c|ch|child)\b|SEARCH (?:m|c|ch|child) USING INDEX message_topic_created_idx)/
-    )
+    expect(recursiveStepDetails(recovery)).toContain('SEARCH child USING INDEX message_parent_id_idx (parent_id=?)')
+    expect(migrationPlan).not.toContain('message_topic_created_idx')
     const migrationStatement = dbh.sqlite.prepare(recovery)
     const start = performance.now()
     const result = migrationStatement.run()

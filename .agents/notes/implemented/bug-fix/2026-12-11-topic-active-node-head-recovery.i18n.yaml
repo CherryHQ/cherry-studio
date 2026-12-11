@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-11-topic-active-node-head-recovery.md
-2026-12-11-topic-active-node-head-recovery.md: 029001cf66d4744cdafc381bcb6aa5a222ee2cdf
-2026-12-11-topic-active-node-head-recovery.zh.md: 41a42f8d206eaae58821a8b69bfc42329f9fcb43
+2026-12-11-topic-active-node-head-recovery.md: c7693bb49648cfd6c9e2c645d6727dc82ba416a0
+2026-12-11-topic-active-node-head-recovery.zh.md: 65c75f34eda18aaabb05deaa9b19d395d51bfdfa

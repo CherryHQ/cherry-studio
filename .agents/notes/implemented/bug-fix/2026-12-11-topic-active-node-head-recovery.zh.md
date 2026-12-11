@@ -1,4 +1,4 @@
-# Agent Note：在所选分支内恢复经典话题中过时的活动节点
+# Agent Note：恢复经典话题中失效的活动节点
 
 Status: implemented
 
@@ -6,26 +6,27 @@ Status: implemented
 
 ## 问题
 
-升级后，一个经典助手话题只显示到较早的节点。所有非根消息及其 `parent_id` 链都保持完整，`topic.active_node_id` 仍指向该旧节点。手动修改存储的活动节点指向后，完整历史恢复显示。[Issue #27184](https://github.com/CherryHQ/cherry-studio/issues/27184)
+升级后，一个经典助手话题只显示到较早的节点。消息行及其父节点链都保持完整。手动修改活动节点后，完整历史恢复显示。[Issue #27184](https://github.com/CherryHQ/cherry-studio/issues/27184)
 
-存储的活动节点可能指向过时的内部节点，也可能指向话题内没有对应有效消息的 ID。已发布的 `0043_agent_session_head_recovery.sql` 迁移只覆盖 `agent_session`。经典话题读取时直接使用存储的活动节点，导致过时内部节点下方的后续消息不可见。
+经典话题直接使用存储的活动节点，即使该值无法解析为同话题内存活的非根消息。存活的内部节点也可能是有意选择的。ChatGPT 和 Anthropic 导入时若过滤掉 `current_node`，可以回退到存活的祖先节点。显式调用 `PUT /active-node` 也可以选择内部节点。
 
 ## 决策
 
-1. 为经典 `topic` 表追加 `migrations/sqlite-drizzle/0053_topic_head_recovery.sql`。对于过时的内部活动节点，仅在其自身的有效子树中查找内容终点。保留有效叶节点，包括用户主动选择的旧分支叶节点，并保留已存储的 `NULL` 活动节点。对于无法解析的非空活动节点，从虚拟根节点下的有效子树查找终点。若无可达终点，则将活动节点清为 `NULL`。
-2. 在 `getBranchMessages` 和 `getTree` 的默认读取路径中使用只读的 `MessageService.resolveEffectiveActiveNodeIdTx`。显式传入 `options.nodeId` 时，读取以请求的节点为终点，响应元数据仍返回存储的活动节点。默认读取计算实际使用的活动节点，不将其写回数据库。`MessageService.create` 和 `TopicService.setActiveNode` 继续在写入时更新存储的活动节点。
+1. `migrations/sqlite-drizzle/0053_topic_head_recovery.sql` 修复经典话题中四类非空活动节点：缺失、已软删除、属于其他话题或指向虚拟根。它仅更新受影响的存活话题的活动节点字段。恢复时从话题的存活虚拟根选取最新的可达终点，优先选择内容终点，同一时间戳按 ID 降序选择。没有可达终点时，将失效的活动节点清为 `NULL`。
+2. `MessageService.resolveEffectiveActiveNodeIdTx` 在 `getBranchMessages` 和 `getTree` 的默认读取中采用相同的恢复规则，且不写入数据库。显式传入 `options.nodeId` 时，路径止于请求的节点，响应元数据返回存储的活动节点。
+3. 两层均保留所有有效活动节点，包括导入或显式选择的内部节点、流式锚点和已选空预约。存储的 `NULL` 保留 `origin/main` 中 `delete(..., 'clear')` 的行为：默认分支为空，树仍显示幸存节点且无活动选中项。
 
 ## 备选方案
 
-- 重新编号或改写已发布的 `0043` 迁移。已经运行过该迁移的数据库需要新的迁移来修复经典话题。
-- 总是跳转到话题中最新的叶节点。这可能在用户不知情的情况下覆盖其分支选择。
-- 在读取时将恢复的活动节点写回数据库。这会使 GET 请求执行数据库写入。
+- 复用已发布的 `0043_agent_session_head_recovery.sql` 的规则。两种修复均尊重可解析的内部节点。经典话题恢复还会保留存储的 `NULL`，将虚拟根视为失效，无可达终点时清空失效值，并优先选择内容终点。
+- 将存活的内部活动节点推进到其后代。导入或显式选择的内部节点与过时内部节点在 schema 中的表示相同，推进会覆盖有效选择。
+- 在读取时写回恢复的活动节点。这会使 GET 请求执行数据库写入。
 
 ## 后果
 
-迁移后，活动节点停在过时内部节点上的用户可以重新看到受影响分支的完整历史。用户主动选择的旧分支叶节点保持选中。迁移保留已存储的 `NULL` 活动节点。存储值为 `NULL` 时，默认读取可以显示从虚拟根节点可达的历史，只有根节点的话题仍返回空历史。
+升级会修复失效的非空活动节点，此后默认读取也可以为展示恢复失效值。若 #27184 原个案的旧内部头仍存活，它会保持选中，原个案仍待处理。短树场景下，用户仍需在分支画布手动选择后续分支。画布通过 `TREE_OFF_PATH_DEPTH_LIMIT` 限制非活动路径的深度。写侧修复需要先复现使旧头停留在原处的具体写路径。
 
 ## 验证
 
-- 回归 — `src/main/data/db/__tests__/topicHeadRecoveryMigration.test.ts` 覆盖过时活动节点的迁移修复、保留已选叶节点和已存储的 `NULL` 活动节点，以及只读的运行时恢复。
-- 回归 — `src/main/data/services/__tests__/MessageService.test.ts` 覆盖所选分支内的默认恢复，以及显式读取路径的终点与响应元数据中存储的活动节点不同的情况。
+- 回归 — `src/main/data/db/__tests__/topicHeadRecoveryMigration.test.ts` 覆盖带数据的 0052 数据库升级及重放，验证导入的内部节点和存储的 `NULL` 保留，逐行比对话题及消息，并检查 20,000 条消息历史使用索引恢复。
+- 回归 — `src/main/data/services/__tests__/MessageService.test.ts` 覆盖选择内部节点后续写、显式清空、四类失效头的只读恢复、预约排序，以及精确的显式路径与存储头元数据。
