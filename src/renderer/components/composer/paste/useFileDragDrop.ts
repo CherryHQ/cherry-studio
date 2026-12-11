@@ -6,7 +6,7 @@ import { useDrag } from '@renderer/hooks/useDrag'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
-import { filterSupportedFiles, isSupportedFile } from '@renderer/utils/file'
+import { filterSupportedFiles, getFileMetadataByPath, isSupportedFile } from '@renderer/utils/file'
 import { getFilesFromDropEvent, getTextFromDropEvent } from '@renderer/utils/input'
 import { type ComposerAttachment, toComposerAttachments } from '@renderer/utils/message/composerAttachment'
 import { isComposerFileTokenPathLike } from '@renderer/utils/message/composerFileTokenSource'
@@ -146,7 +146,7 @@ export function useFileDragDrop(options: UseFileDragDropOptions) {
 
         if (pathKind === 'file') {
           try {
-            const selectedFile = await window.api.file.get(droppedPath)
+            const selectedFile = await getFileMetadataByPath(droppedPath)
             if (!selectedFile) {
               options.onTextDropped?.(droppedText)
               return

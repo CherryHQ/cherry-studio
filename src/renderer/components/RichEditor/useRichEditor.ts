@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { loggerService } from '@logger'
 import type { FormattingState } from '@renderer/components/RichEditor/types'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
+import { ipcApi } from '@renderer/ipc'
 import { toFileUrl } from '@shared/utils/file'
 
 import { createRichEditorExtensions } from './createExtensions'
@@ -49,6 +50,8 @@ export interface UseRichEditorOptions {
   enableSpellCheck?: boolean
   /** Accessible name for the editing surface, for editors with no visible label */
   ariaLabel?: string
+  /** Directory used to resolve relative image sources for display only. */
+  imageBaseDir?: string
   /** Whether users can insert images */
   enableImageInsertion?: boolean
   /** Slash-menu commands hidden for this editor instance */
@@ -107,6 +110,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
     autoFocus = true,
     enableSpellCheck = false,
     ariaLabel,
+    imageBaseDir,
     enableImageInsertion = true,
     disabledCommands,
     onShowTableActionMenu,
@@ -275,11 +279,20 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
         onColumnActionClick: ({ colIndex, position }) => {
           showTableActionMenu('column', colIndex, position)
         },
+        imageBaseDir,
         enableImageInsertion,
         disabledCommands
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [placeholder, activeCodeTheme, handleLinkHover, handleLinkHoverEnd, enableImageInsertion, disabledCommands]
+    [
+      placeholder,
+      activeCodeTheme,
+      handleLinkHover,
+      handleLinkHoverEnd,
+      imageBaseDir,
+      enableImageInsertion,
+      disabledCommands
+    ]
   )
 
   const editor = useEditor({
@@ -460,7 +473,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
         const arrayBuffer = await blobToArrayBuffer(processedFile)
         const buffer = new Uint8Array(arrayBuffer)
 
-        const entry = await window.api.file.createInternalEntry({
+        const entry = await ipcApi.request('file.create_internal_entry', {
           source: 'bytes',
           data: buffer,
           name: 'Pasted Image',
@@ -476,7 +489,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
           // content scan over the notes tree, not a ref table.
           cleanupPolicy: 'manual'
         })
-        const physicalPath = await window.api.file.getPhysicalPath({ id: entry.id })
+        const physicalPath = await ipcApi.request('file.get_physical_path', { id: entry.id })
 
         // Insert image into editor using local file path
         if (editor && !editor.isDestroyed) {

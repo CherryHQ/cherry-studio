@@ -4,13 +4,14 @@ import { useTranslation } from 'react-i18next'
 import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { ipcApi } from '@renderer/ipc'
 import { toastAppError } from '@renderer/services/AppErrorDetailService'
+import { resolveLaunchModelId } from '@renderer/services/codeCliConfig'
 import { loggerService } from '@renderer/services/LoggerService'
 import { toast } from '@renderer/services/toast'
+import { cliTabIcon } from '@renderer/utils/tabIcons'
 import type { CliProviderConfig } from '@shared/data/preference/preferenceTypes'
 import type { Provider } from '@shared/data/types/provider'
 import { CodeCli, isApiGatewayProviderId, normalizeDeepSeekHarnessSettings } from '@shared/types/codeCli'
 
-import { resolveLaunchModelId } from '../cliConfig'
 import { useManagedToolStatus } from './useManagedToolStatus'
 
 const logger = loggerService.withContext('useDeepSeekHarnessController')
@@ -64,7 +65,7 @@ export function useDeepSeekHarnessController({
         appId: 'deepseek-harness-web',
         name: 'DeepSeek Harness',
         url: target.toString(),
-        logo: 'deepseek'
+        logo: cliTabIcon(CodeCli.DEEPSEEK_HARNESS)
       })
     },
     [openSmartMiniApp]
@@ -89,16 +90,9 @@ export function useDeepSeekHarnessController({
         ...settings
       })
       if (!result.success) {
-        const detail = result.message?.trim()
-        toast.error({
-          title: t('code.launch.error'),
-          description: detail,
-          cause: detail ? { message: detail } : undefined,
-          data: { source: 'code.deepseek', operation: 'deepseek_harness.start' }
-        })
+        toast.errorFromException(new Error(result.message))
         return
       }
-      openWebUi(result.url)
     } catch (error) {
       logger.error('Failed to launch DeepSeek Harness', error as Error)
       toastAppError(t('code.launch.error'), error, {
@@ -108,7 +102,7 @@ export function useDeepSeekHarnessController({
     } finally {
       setLaunching(false)
     }
-  }, [currentProviderConfig, enabledProvider, openWebUi, setCurrentProvider, settings, t, upsertProviderConfig])
+  }, [currentProviderConfig, enabledProvider, setCurrentProvider, settings, t, upsertProviderConfig])
 
   const handleStop = useCallback(async (): Promise<boolean> => {
     try {

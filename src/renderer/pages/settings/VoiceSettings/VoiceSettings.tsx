@@ -26,11 +26,16 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { appLanguageOptions, isAppLanguage } from '@renderer/i18n/languages'
-import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatGroupClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import {
   enumerateMicrophones,
@@ -42,6 +47,7 @@ import {
   VoiceDomainError,
   voiceService
 } from '@renderer/services/voice'
+import { cn } from '@renderer/utils/style'
 import { isVoiceRecognitionOff, VOICE_RECOGNITION_OFF } from '@renderer/utils/voiceRecognitionPreference'
 import {
   APPLE_ASR_MODEL_ID,
@@ -479,12 +485,22 @@ function VoiceSettings() {
     })
   }
   const recognitionLanguageOptions = useMemo<VoiceSelectOption[]>(() => {
-    if (!asrLocales) return []
     const displayNames = new Intl.DisplayNames([i18n.language], { type: 'language', languageDisplay: 'standard' })
     const worldLabel = t('settings.voice.language.world')
     const label = (tag: string) => languageLabel(tag, displayNames, worldLabel)
-    const options: VoiceSelectOption[] = asrLocales.supported.map((tag) => ({ value: tag, label: label(tag) }))
-    if (!asrLocales.supported.includes(effectiveRecognitionLanguage)) {
+    const options: VoiceSelectOption[] = asrLocales
+      ? asrLocales.supported.map((tag) => ({ value: tag, label: label(tag) }))
+      : []
+    const configuredLanguage = languageValue(recognitionLanguage)
+    if (!asrLocales) {
+      if (configuredLanguage) {
+        options.push({
+          value: configuredLanguage,
+          label: label(configuredLanguage),
+          disabled: true
+        })
+      }
+    } else if (!asrLocales.supported.includes(effectiveRecognitionLanguage)) {
       options.push({
         value: effectiveRecognitionLanguage,
         label: label(effectiveRecognitionLanguage),
@@ -498,7 +514,7 @@ function VoiceSettings() {
       },
       ...options.sort((a, b) => a.label.localeCompare(b.label, i18n.language))
     ]
-  }, [asrLocales, defaultLanguage, effectiveRecognitionLanguage, i18n.language, t])
+  }, [asrLocales, defaultLanguage, effectiveRecognitionLanguage, i18n.language, recognitionLanguage, t])
   const recognitionStatus: StatusState =
     hasConfiguredRecognitionModel && !configuredRecognitionModel
       ? { status: 'unsupported', reason: 'unsupported' }
@@ -981,8 +997,19 @@ function VoiceSettings() {
     installingLocale ? 'settings.voice.status.installing' : recognitionStatusKey(recognitionStatus)
   )
 
+  const selectorClassName = cn(settingsControlClasses.model, 'ml-auto [&_[data-slot=select-value]]:truncate')
+  const recognitionLanguageDisabled =
+    recognitionOff ||
+    installingLocale ||
+    (automaticLanguage ? !incompatibleLanguage : !recognitionDescriptor?.localeSelection || !asrLocales)
+
   return (
     <SettingsContentColumn theme={theme} className="[&_[data-slot=select-trigger]]:max-w-full">
+      <SettingsPageHeader
+        title={t('settings.voice.title')}
+        description={t('settings.voice.description')}
+        className="mb-5"
+      />
       {showLoadFailure ? (
         <ErrorNotice
           variant="inline"
@@ -1002,13 +1029,15 @@ function VoiceSettings() {
           }
         />
       ) : null}
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.voice.recognition.title')}</SettingTitle>
-        <SettingDivider />
-        <SettingRow id="setting-voice-microphone" className="scroll-mt-6 flex-wrap gap-3">
+      <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.voice.recognition.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-voice-microphone" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.voice.microphone.label')}</SettingRowTitle>
-          <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
-            <Button variant="outline" size="lg" onClick={() => void toggleMicrophoneTest()}>
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+            <Button variant="outline" size="sm" className="h-8" onClick={() => void toggleMicrophoneTest()}>
               {testingMicrophone ? <Square className="size-4" /> : <Mic className="size-4" />}
               {t(testingMicrophone ? 'settings.voice.microphone.stop_test' : 'settings.voice.microphone.test')}
             </Button>
@@ -1018,7 +1047,7 @@ function VoiceSettings() {
               onValueChange={(value) =>
                 savePreference(() => setMicrophoneDeviceId(value === EMPTY_VALUE ? null : value))
               }>
-              <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.microphone.label')}>
+              <SelectTrigger size="sm" className={selectorClassName} aria-label={t('settings.voice.microphone.label')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1043,7 +1072,7 @@ function VoiceSettings() {
         </SettingRow>
         {testingMicrophone || microphoneError || microphonesFailed ? (
           <div className="space-y-3 pt-3">
-            <div role="status" className="text-muted-foreground text-sm">
+            <div role="status" className="text-sm text-muted-foreground">
               {testingMicrophone
                 ? t(microphoneReady ? 'settings.voice.microphone.listening' : 'settings.voice.dictation.phase.starting')
                 : null}
@@ -1066,8 +1095,8 @@ function VoiceSettings() {
             ) : null}
           </div>
         ) : null}
-        <SettingDivider />
-        <SettingRow id="setting-voice-recognition-model" className="scroll-mt-6 flex-wrap gap-3">
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-voice-recognition-model" className="scroll-mt-6">
           <SettingRowTitle>
             {t('settings.voice.recognition.model')}
             {!recognitionOff && (
@@ -1101,7 +1130,7 @@ function VoiceSettings() {
                 })
               })
             }}>
-            <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.recognition.model')}>
+            <SelectTrigger size="sm" className={selectorClassName} aria-label={t('settings.voice.recognition.model')}>
               <SelectValue>
                 {recognitionModel && recognitionDescriptor?.resourceOperations.includes(VoiceResourceOperation.Download)
                   ? t(MODEL_LABEL_KEYS[recognitionDescriptor.id])
@@ -1136,7 +1165,7 @@ function VoiceSettings() {
                     className="group/model cursor-pointer hover:bg-accent data-[highlighted]:bg-accent [&>span:last-child]:flex-1">
                     <span>{t(MODEL_LABEL_KEYS[model.id])}</span>
                     {downloadable && status?.status !== 'ready' ? (
-                      <span className="text-link ml-auto inline-flex items-center gap-1 group-hover/model:underline group-data-[highlighted]/model:underline">
+                      <span className="ml-auto inline-flex items-center gap-1 text-link group-hover/model:underline group-data-[highlighted]/model:underline">
                         <Download className="size-3" aria-hidden="true" />
                         {t(
                           !status
@@ -1153,21 +1182,20 @@ function VoiceSettings() {
             </SelectContent>
           </Select>
         </SettingRow>
-        <SettingDivider />
-        <SettingRow id="setting-voice-recognition-language" className="scroll-mt-6 flex-wrap gap-3">
-          <SettingRowTitle>{t('common.language')}</SettingRowTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-voice-recognition-language" className="scroll-mt-6">
+          <SettingRowTitle className={recognitionLanguageDisabled ? 'text-muted-foreground' : undefined}>
+            {t('common.language')}
+          </SettingRowTitle>
           <Select
             value={
               automaticLanguage ? (incompatibleLanguage ?? 'auto') : (languageValue(recognitionLanguage) ?? EMPTY_VALUE)
             }
-            disabled={
-              recognitionOff ||
-              installingLocale ||
-              (automaticLanguage ? !incompatibleLanguage : !recognitionDescriptor?.localeSelection || !asrLocales)
-            }
+            disabled={recognitionLanguageDisabled}
             onValueChange={(value) => void selectRecognitionLanguage(value)}>
             <SelectTrigger
-              className={settingsControlClasses.model}
+              size="sm"
+              className={selectorClassName}
               aria-label={t('settings.voice.recognition.language')}>
               <SelectValue placeholder={t('common.select')}>
                 {automaticLanguage
@@ -1198,7 +1226,7 @@ function VoiceSettings() {
                     disabled={option.disabled}>
                     <span>{option.label}</span>
                     {needsLocaleInstallation(option.value) ? (
-                      <span className="text-link inline-flex items-center gap-1 group-hover/locale:underline group-data-[highlighted]/locale:underline">
+                      <span className="inline-flex items-center gap-1 text-link group-hover/locale:underline group-data-[highlighted]/locale:underline">
                         <Download className="size-3" aria-hidden="true" />
                         {t('settings.dependencies.localModels.download')}
                       </span>
@@ -1218,15 +1246,17 @@ function VoiceSettings() {
             </SelectContent>
           </Select>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <DictationShortcutSettings disabled={recognitionOff} />
         {canOpenMicrophoneSettings ? (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingRowTitle>{t('settings.voice.microphone.denied')}</SettingRowTitle>
               <Button
                 variant="outline"
+                size="sm"
+                className="ml-auto h-8"
                 onClick={() => {
                   clearActionFailure()
                   void voiceService.openMicrophoneSettings().catch((error: unknown) => reportActionFailure(error))
@@ -1236,12 +1266,15 @@ function VoiceSettings() {
             </SettingRow>
           </>
         ) : null}
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
 
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.voice.speech.title')}</SettingTitle>
-        <SettingDivider />
-        <SettingRow id="setting-voice-speech-model" className="scroll-mt-6 flex-wrap gap-3">
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.voice.speech.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-voice-speech-model" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.voice.speech.model')}</SettingRowTitle>
           {speechModels.length === 1 &&
           (!speechModel || speechModel === speechModels[0].id) &&
@@ -1263,7 +1296,7 @@ function VoiceSettings() {
                 }
                 savePreference(() => setSpeechPreferences({ modelId: value === EMPTY_VALUE ? '' : value, voiceId: '' }))
               }}>
-              <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.speech.model')}>
+              <SelectTrigger size="sm" className={selectorClassName} aria-label={t('settings.voice.speech.model')}>
                 <SelectValue>
                   {speechModel && isSpeechModelId(speechModel) ? t(MODEL_LABEL_KEYS[speechModel]) : undefined}
                 </SelectValue>
@@ -1306,8 +1339,8 @@ function VoiceSettings() {
             </Select>
           )}
         </SettingRow>
-        <SettingDivider />
-        <SettingRow id="setting-voice-speech-language" className="scroll-mt-6 flex-wrap gap-3">
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-voice-speech-language" className="scroll-mt-6">
           <SettingRowTitle>{t('common.language')}</SettingRowTitle>
           <Select
             value={languageValue(speechLanguage) ?? EMPTY_VALUE}
@@ -1319,7 +1352,7 @@ function VoiceSettings() {
               const language = value === EMPTY_VALUE ? '' : value
               savePreference(() => setSpeechPreferences({ language }))
             }}>
-            <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.speech.language')}>
+            <SelectTrigger size="sm" className={selectorClassName} aria-label={t('settings.voice.speech.language')}>
               <SelectValue placeholder={t('common.select')} />
             </SelectTrigger>
             <SelectContent>
@@ -1339,8 +1372,8 @@ function VoiceSettings() {
         </SettingRow>
         {effectiveSpeechLanguage ? (
           <>
-            <SettingDivider />
-            <SettingRow id="setting-voice-speech-voice" className="scroll-mt-6 flex-wrap gap-3">
+            <SettingDivider className={settingsFlatDividerClassName} />
+            <SettingRow id="setting-voice-speech-voice" className="scroll-mt-6">
               <SettingRowTitle>{t('settings.voice.speech.voice')}</SettingRowTitle>
               <Select
                 value={speechVoice || EMPTY_VALUE}
@@ -1351,7 +1384,7 @@ function VoiceSettings() {
                     })
                   )
                 }}>
-                <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.speech.voice')}>
+                <SelectTrigger size="sm" className={selectorClassName} aria-label={t('settings.voice.speech.voice')}>
                   <SelectValue placeholder={t('common.select')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -1365,11 +1398,11 @@ function VoiceSettings() {
             </SettingRow>
           </>
         ) : null}
-        <SettingDivider />
-        <SettingRow id="setting-voice-speech-speed" className="scroll-mt-6 flex-wrap gap-3">
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-voice-speech-speed" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.voice.speech.speed')}</SettingRowTitle>
           <InputNumber
-            className="w-24"
+            className={cn(settingsControlClasses.compact, 'ml-auto h-8 text-right')}
             aria-label={t('settings.voice.speech.speed')}
             min={0.5}
             max={2}
@@ -1378,24 +1411,26 @@ function VoiceSettings() {
             onBlur={(value) => savePreference(() => setSpeechSpeed(value ?? 1))}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <div
           id="setting-voice-speech-test"
           role="group"
           aria-label={t('settings.voice.action.play_preview')}
           className="scroll-mt-6 space-y-3">
-          <div id="setting-voice-speech-status" className="flex flex-wrap items-center gap-3">
+          <SettingRow id="setting-voice-speech-status">
+            <span role="status" data-testid="speech-status" className="text-sm text-muted-foreground">
+              {t(statusKey(speechStatus))}
+            </span>
             <Button
+              size="sm"
+              className="ml-auto h-8"
               aria-describedby={speechError ? 'voice-speech-error' : undefined}
               disabled={!speechBusy && (!configuredSpeechModel || speechStatus.status !== 'ready')}
               onClick={togglePreview}>
               {speechBusy ? <Square className="size-4" /> : <Play className="size-4" />}
               {t(speechBusy ? 'common.stop' : 'settings.voice.action.play_preview')}
             </Button>
-            <span role="status" data-testid="speech-status" className="text-muted-foreground text-sm">
-              {t(statusKey(speechStatus))}
-            </span>
-          </div>
+          </SettingRow>
           {speechError ? (
             <VoiceFailureDetail
               error={speechDetail}
@@ -1405,8 +1440,8 @@ function VoiceSettings() {
             />
           ) : null}
         </div>
-        <SettingDivider />
-        <SettingRow id="setting-voice-auto-read" className="scroll-mt-6 flex-wrap gap-3">
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-voice-auto-read" className="scroll-mt-6">
           <SettingRowTitle className="gap-1">
             <span>{t('settings.voice.auto_read.label')}</span>
             <HelpTooltip content={t('settings.voice.auto_read.description')} placement="right" />
@@ -1418,6 +1453,7 @@ function VoiceSettings() {
             onCheckedChange={(enabled) => void updateAutoRead(enabled)}
           />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
 
       {actionFailed ? (

@@ -70,7 +70,17 @@ const renderPreview = (refreshKey = 0) => (
 describe('MermaidFilePreview', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    Object.defineProperty(window, 'api', { configurable: true, value: { fs: { readText: mocks.readText } } })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        ipcApi: {
+          request: async (route: string, input: { path: string; detectEncoding?: boolean }) => {
+            if (route !== 'file.read_text' || !input.detectEncoding) throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await mocks.readText(input.path) }
+          }
+        }
+      }
+    })
   })
 
   it('renders the file’s source as a diagram that fills the preview', async () => {

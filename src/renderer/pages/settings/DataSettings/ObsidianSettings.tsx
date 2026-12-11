@@ -20,10 +20,22 @@ import {
   SettingGroup,
   SettingRow,
   SettingRowTitle,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { ipcApi } from '@renderer/ipc'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toastAppError } from '@renderer/services/AppErrorDetailService'
+import {
+  findPreferredObsidianVault,
+  getObsidianVaultOptions,
+  type ObsidianVaultOption
+} from '@renderer/utils/obsidianVault'
+
+import {
+  dataSettingsFieldActionsClassName,
+  dataSettingsFirstGroupClassName,
+  dataSettingsSelectContentClassName
+} from './dataSettingsStyles'
 
 const logger = loggerService.withContext('ObsidianSettings')
 
@@ -32,23 +44,23 @@ const ObsidianSettings: FC = () => {
 
   const [defaultObsidianVault, setDefaultObsidianVault] = usePreference('data.integration.obsidian.default_vault')
 
-  const [vaults, setVaults] = useState<Array<{ path: string; name: string }>>([])
+  const [vaults, setVaults] = useState<ObsidianVaultOption[]>([])
   const [loading, setLoading] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<unknown>(null)
   // A rejected write rolls the preference back to empty, which would re-trigger automatic selection forever.
   const autoSelectRejectedRef = useRef(false)
 
   const saveVault = useCallback(
-    async (vaultName: string, automatic = false) => {
+    async (preference: string, automatic = false) => {
       try {
-        await setDefaultObsidianVault(vaultName)
+        await setDefaultObsidianVault(preference)
       } catch (cause) {
         if (automatic) autoSelectRejectedRef.current = true
         logger.error('Failed to save Obsidian vault', cause as Error)
         toastAppError(t('common.save_failed'), cause, {
           source: 'settings.obsidian',
           operation: 'obsidian.vault.save',
-          recordId: vaultName
+          recordId: preference
         })
       }
     },
@@ -60,7 +72,7 @@ const ObsidianSettings: FC = () => {
       try {
         setLoading(true)
         setLoadError(null)
-        const vaultsData = await ipcApi.request('export.obsidian.get_vaults')
+        const vaultsData = getObsidianVaultOptions(await ipcApi.request('export.obsidian.get_vaults'))
 
         if (vaultsData.length === 0) {
           return
@@ -69,7 +81,7 @@ const ObsidianSettings: FC = () => {
         setVaults(vaultsData)
 
         if (!defaultObsidianVault && !autoSelectRejectedRef.current) {
-          void saveVault(vaultsData[0].name, true)
+          void saveVault(vaultsData[0].preference, true)
         }
       } catch (caught) {
         logger.error('Failed to fetch Obsidian vaults', caught as Error)
@@ -82,53 +94,59 @@ const ObsidianSettings: FC = () => {
     void fetchVaults()
   }, [defaultObsidianVault, saveVault])
 
-  const handleChange = (value: string) => {
-    void saveVault(value)
+  const handleChange = (id: string) => {
+    const vault = vaults.find((item) => item.id === id)
+    if (vault) void saveVault(vault.preference)
   }
 
   const fetchFailureSummary = t('settings.data.obsidian.default_vault_fetch_error')
 
   return (
-    <SettingGroup>
-      <SettingTitle>{t('settings.data.obsidian.title')}</SettingTitle>
-      <SettingDivider />
-      <SettingRow id="setting-data-obsidian-default-vault" className="scroll-mt-6">
-        <SettingRowTitle>{t('settings.data.obsidian.default_vault')}</SettingRowTitle>
-        <RowFlex className="gap-1.25">
-          {loading ? (
-            <Spinner text={t('common.loading')} />
-          ) : vaults.length > 0 ? (
-            <Select value={defaultObsidianVault || undefined} onValueChange={handleChange}>
-              <SelectTrigger className="w-75 max-w-full">
-                <SelectValue placeholder={t('settings.data.obsidian.default_vault_placeholder')} />
-              </SelectTrigger>
-              <SelectContent>
-                {vaults.map((vault) => (
-                  <SelectItem key={vault.name} value={vault.name}>
-                    {vault.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : loadError != null ? (
-            <ErrorNotice
-              variant="inline"
-              title={fetchFailureSummary}
-              detail={
-                <ErrorDetailAction
-                  error={loadError}
-                  message={fetchFailureSummary}
-                  source="settings.obsidian"
-                  operation="obsidian.vaults.fetch"
-                />
-              }
-            />
-          ) : (
-            <EmptyState compact description={t('settings.data.obsidian.default_vault_no_vaults')} />
-          )}
-        </RowFlex>
-      </SettingRow>
-    </SettingGroup>
+    <>
+      <SettingsPageHeader className="mb-5" title={t('settings.data.obsidian.title')} />
+      <SettingGroup variant="plain" className={dataSettingsFirstGroupClassName}>
+        <SettingRow id="setting-data-obsidian-default-vault" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.data.obsidian.default_vault')}</SettingRowTitle>
+          <RowFlex className={dataSettingsFieldActionsClassName}>
+            {loading ? (
+              <Spinner text={t('common.loading')} />
+            ) : vaults.length > 0 ? (
+              <Select value={findPreferredObsidianVault(vaults, defaultObsidianVault)?.id} onValueChange={handleChange}>
+                <SelectTrigger
+                  size="sm"
+                  aria-label={t('settings.data.obsidian.default_vault')}
+                  className="w-full min-w-0">
+                  <SelectValue placeholder={t('settings.data.obsidian.default_vault_placeholder')} />
+                </SelectTrigger>
+                <SelectContent className={dataSettingsSelectContentClassName}>
+                  {vaults.map((vault) => (
+                    <SelectItem key={vault.id} value={vault.id}>
+                      {vault.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : loadError != null ? (
+              <ErrorNotice
+                variant="inline"
+                title={fetchFailureSummary}
+                detail={
+                  <ErrorDetailAction
+                    error={loadError}
+                    message={fetchFailureSummary}
+                    source="settings.obsidian"
+                    operation="obsidian.vaults.fetch"
+                  />
+                }
+              />
+            ) : (
+              <EmptyState compact description={t('settings.data.obsidian.default_vault_no_vaults')} />
+            )}
+          </RowFlex>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+    </>
   )
 }
 

@@ -253,7 +253,15 @@ export default function ModelCheckDialog() {
   // Each check run, wherever it was started, yields a new result error object.
   const checkFaults = useRef(new WeakMap<object, AppErrorContext>())
   const effectiveAllKeySelection = getEffectiveKeySelection(allKeySelection, health.apiKeyEntries)
-  const sortedModels = useMemo(() => sortBy(health.models, 'name'), [health.models])
+  // Disabled models are never offered: the check only covers models the user enabled.
+  const sortedModels = useMemo(
+    () =>
+      sortBy(
+        health.models.filter((model) => model.isEnabled),
+        'name'
+      ),
+    [health.models]
+  )
   const checkableModels = useMemo(
     () => sortedModels.filter((model) => !getModelHealthCheckSkipReason(model)),
     [sortedModels]

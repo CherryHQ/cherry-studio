@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Checkbox,
+  ControlRow,
   DialogClose,
   DialogContent,
   DialogDescription,
@@ -281,26 +282,32 @@ function BrowserImportContent({
                   </summary>
                   <div className="space-y-3 ps-5 pt-3">
                     {source.history && (
-                      <div className="flex items-center gap-2">
-                        <Checkbox
-                          id="browser-import-history"
-                          checked={history}
-                          disabled={busy}
-                          onCheckedChange={(value) => setHistory(value === true)}
-                        />
+                      <ControlRow
+                        as="div"
+                        control={
+                          <Checkbox
+                            id="browser-import-history"
+                            checked={history}
+                            disabled={busy}
+                            onCheckedChange={(value) => setHistory(value === true)}
+                          />
+                        }>
                         <Label htmlFor="browser-import-history">{t('settings.browser.history')}</Label>
-                      </div>
+                      </ControlRow>
                     )}
                     {source.cookies !== 'unavailable' && (
-                      <div className="flex items-center gap-2">
-                        <Checkbox
-                          id="browser-import-site"
-                          checked={siteData}
-                          disabled={busy}
-                          onCheckedChange={(value) => setSiteData(value === true)}
-                        />
+                      <ControlRow
+                        as="div"
+                        control={
+                          <Checkbox
+                            id="browser-import-site"
+                            checked={siteData}
+                            disabled={busy}
+                            onCheckedChange={(value) => setSiteData(value === true)}
+                          />
+                        }>
                         <Label htmlFor="browser-import-site">{t('settings.browser.site_data')}</Label>
-                      </div>
+                      </ControlRow>
                     )}
                   </div>
                 </details>

@@ -8,6 +8,7 @@ import { Kbd, Tooltip } from '@cherrystudio/ui'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import type {
+  TopicCustomGroupTarget,
   TopicExportMenuOptions,
   TopicMoveAssistantTarget
 } from '@renderer/components/chat/actions/topicContextMenuActions'
@@ -87,6 +88,7 @@ const useTopicListStreamStatus = (topicId: string): TopicStreamState =>
 interface TopicListBodyProps {
   activeTopic?: Topic
   assistantMoveTargets: readonly TopicMoveAssistantTarget[]
+  customGroupTargets?: readonly TopicCustomGroupTarget[]
   displayMode: TopicDisplayMode
   exportMenuOptions: TopicExportMenuOptions
   listError: unknown
@@ -94,10 +96,12 @@ interface TopicListBodyProps {
   notesPath: string
   onAutoRename: (topic: Topic) => Promise<void>
   onClearMessages: (topic: Topic) => void
+  onCreateCustomGroup?: (topic: Topic) => void
   onDeleteFromMenu: (topic: Topic) => Promise<void>
   onDeletePermanently: (topic: Topic) => Promise<void>
   permanentDeleteShortcut: string
   onMoveToAssistant: (topic: Topic, assistantId: string) => void | Promise<void>
+  onMoveToCustomGroup?: (topic: Topic, groupId: string | null) => void | Promise<void>
   onOpenInNewTab?: (topic: Topic) => void
   onOpenInNewWindow?: (topic: Topic) => void
   onPinTopic: (topic: Topic) => Promise<void>
@@ -118,6 +122,7 @@ export function TopicListBody(props: TopicListBodyProps) {
   const {
     activeTopic,
     assistantMoveTargets,
+    customGroupTargets,
     displayMode,
     exportMenuOptions,
     listError,
@@ -125,10 +130,12 @@ export function TopicListBody(props: TopicListBodyProps) {
     notesPath,
     onAutoRename,
     onClearMessages,
+    onCreateCustomGroup,
     onDeleteFromMenu,
     onDeletePermanently,
     permanentDeleteShortcut,
     onMoveToAssistant,
+    onMoveToCustomGroup,
     onOpenInNewTab,
     onOpenInNewWindow,
     onPinTopic,
@@ -145,15 +152,18 @@ export function TopicListBody(props: TopicListBodyProps) {
   const rowProps = useMemo<TopicRowSharedProps>(
     () => ({
       assistantMoveTargets,
+      customGroupTargets,
       displayMode,
       exportMenuOptions,
       notesPath,
       onAutoRename,
       onClearMessages,
+      onCreateCustomGroup,
       onDeleteFromMenu,
       onDeletePermanently,
       permanentDeleteShortcut,
       onMoveToAssistant,
+      onMoveToCustomGroup,
       onOpenInNewTab,
       onOpenInNewWindow,
       onPinTopic,
@@ -167,15 +177,18 @@ export function TopicListBody(props: TopicListBodyProps) {
     }),
     [
       assistantMoveTargets,
+      customGroupTargets,
       displayMode,
       exportMenuOptions,
       notesPath,
       onAutoRename,
       onClearMessages,
+      onCreateCustomGroup,
       onDeleteFromMenu,
       onDeletePermanently,
       permanentDeleteShortcut,
       onMoveToAssistant,
+      onMoveToCustomGroup,
       onOpenInNewTab,
       onOpenInNewWindow,
       onPinTopic,
@@ -239,16 +252,19 @@ type TopicRowProps = TopicRowWithStatusProps
 
 const TopicRow = memo(function TopicRow({
   assistantMoveTargets,
+  customGroupTargets,
   displayMode,
   exportMenuOptions,
   isActive,
   notesPath,
   onAutoRename,
   onClearMessages,
+  onCreateCustomGroup,
   onDeleteFromMenu,
   onDeletePermanently,
   permanentDeleteShortcut,
   onMoveToAssistant,
+  onMoveToCustomGroup,
   onOpenInNewTab,
   onOpenInNewWindow,
   onPinTopic,
@@ -303,7 +319,7 @@ const TopicRow = memo(function TopicRow({
           : null
   const hasTopicStreamIndicator = conversationRowStatus !== null && conversationRowStatus !== 'approval'
   const showPinAction = !rowState.renaming
-  const showLeadingSlot = displayMode !== 'time'
+  const showLeadingSlot = displayMode !== 'time' && (topic.pinned === true || !topic.groupId)
   const isArchiveBlocked = isTopicStreamPending || isTopicAwaitingApproval
   const [renameDialogOpen, setRenameDialogOpen] = useState(false)
   const startInlineRename = useCallback(() => actions.startRename(topic.id), [actions, topic.id])
@@ -316,14 +332,17 @@ const TopicRow = memo(function TopicRow({
     isRenaming,
     notesPath,
     assistantMoveTargets,
+    customGroupTargets,
     onAutoRename,
     onClearMessages,
     onCopyImage: (topic) => onRequestTopicImageAction('copy', topic),
+    onCreateCustomGroup,
     onDelete: onDeleteFromMenu,
     onDeletePermanently,
     permanentDeleteShortcut,
     onExportImage: (topic) => onRequestTopicImageAction('export', topic),
     onMoveToAssistant,
+    onMoveToCustomGroup,
     onOpenInNewTab,
     onOpenInNewWindow,
     onPinTopic,

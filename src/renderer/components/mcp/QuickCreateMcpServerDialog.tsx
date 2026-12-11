@@ -23,7 +23,7 @@ import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { toast } from '@renderer/services/toast'
 import { isDataApiError } from '@shared/data/api/errors'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
-import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
+import type { McpServerType } from '@shared/data/types/mcpServer'
 
 import {
   buildMcpSchema,
@@ -41,11 +41,10 @@ import {
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
-  existingServers: McpServer[]
   onCreate: (dto: CreateMcpServerDto) => Promise<void>
 }
 
-const QuickCreateMcpServerDialog: FC<Props> = ({ open, onOpenChange, existingServers, onCreate }) => {
+const QuickCreateMcpServerDialog: FC<Props> = ({ open, onOpenChange, onCreate }) => {
   const { t } = useTranslation()
   const [serverType, setServerType] = useState<McpServerType>('stdio')
   const [advancedOpen, setAdvancedOpen] = useState(false)
@@ -83,13 +82,6 @@ const QuickCreateMcpServerDialog: FC<Props> = ({ open, onOpenChange, existingSer
 
     const values = form.getValues()
     const name = values.name.trim()
-    if (existingServers.some((server) => server.name === name)) {
-      form.setError('name', {
-        type: 'manual',
-        message: t('settings.mcp.addServer.importFrom.nameExists', { name })
-      })
-      return
-    }
 
     setSubmitting(true)
     setCreateFailure(null)

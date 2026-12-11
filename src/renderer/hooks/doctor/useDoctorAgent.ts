@@ -5,6 +5,7 @@ import { useSharedCacheValue } from '@data/hooks/useCache'
 import { ipcApi } from '@renderer/ipc'
 import { loggerService } from '@renderer/services/LoggerService'
 import { toast } from '@renderer/services/toast'
+import { getErrorMessage } from '@renderer/utils/error'
 import type { DoctorScopeKey } from '@shared/types/doctor'
 import type { DoctorAgentIncident, DoctorAgentState } from '@shared/types/doctorAgent'
 import { doctorAgentKey, doctorAgentStateCacheKey } from '@shared/utils/doctor'
@@ -112,7 +113,10 @@ export function useDoctorAgent({
         else setFailure({ key, message: t('settings.doctor.agent.messages.undo_failed', { message: result.message }) })
       } catch (error) {
         logger.error('Failed to undo a doctor change', error as Error)
-        setFailure({ key, message: t('settings.doctor.agent.messages.undo_failed', { message: String(error) }) })
+        setFailure({
+          key,
+          message: t('settings.doctor.agent.messages.undo_failed', { message: getErrorMessage(error) })
+        })
       } finally {
         setBusy(null)
       }

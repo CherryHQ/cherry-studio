@@ -1,4 +1,4 @@
-import { ExternalLink } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
 import type { ComponentProps, FC, ReactNode } from 'react'
 import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -17,11 +17,11 @@ import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { GatewayIcon } from '@renderer/components/icons/GatewayIcon'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import { SettingContainer, SettingGroup, SettingTitle } from '@renderer/components/SettingsPrimitives'
-import type { CliConfigFileDraft } from '@renderer/pages/code/cliConfig'
 import type { InlineErrorDetailInput } from '@renderer/services/AppErrorDetailService'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import type { Provider } from '@shared/data/types/provider'
 import { isApiGatewayProviderId } from '@shared/types/codeCli'
+import type { CliConfigFileDraft } from '@shared/utils/cliConfig'
 
 import { AdvancedConfigToggle } from './AdvancedConfigToggle'
 import { CliConfigEditor } from './CliConfigEditor'
@@ -121,7 +121,7 @@ export const ConfigEditDialogBody: FC<ConfigEditDialogBodyProps> = ({
                 onClose()
                 openSettingsTab(providerSettingsPath)
               }}>
-              <ExternalLink className="size-3.5" />
+              <ArrowUpRight className="size-3.5" />
             </Button>
           </DialogTitle>
         </DialogHeader>

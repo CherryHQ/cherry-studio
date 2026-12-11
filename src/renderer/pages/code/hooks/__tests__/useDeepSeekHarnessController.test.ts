@@ -9,7 +9,8 @@ import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   openSmartMiniApp: vi.fn(),
-  toastError: vi.fn()
+  toastError: vi.fn(),
+  toastErrorFromException: vi.fn()
 }))
 
 vi.mock('@renderer/hooks/useMiniAppPopup', () => ({
@@ -23,7 +24,9 @@ vi.mock('@renderer/services/LoggerService', () => ({
   loggerService: { withContext: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }) }
 }))
 
-vi.mock('@renderer/services/toast', () => ({ toast: { error: mocks.toastError } }))
+vi.mock('@renderer/services/toast', () => ({
+  toast: { error: mocks.toastError, errorFromException: mocks.toastErrorFromException }
+}))
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
@@ -65,7 +68,7 @@ describe('useDeepSeekHarnessController', () => {
 
   afterEach(() => vi.restoreAllMocks())
 
-  it('starts directly without passing a directory, terminal, URL, port, or key and opens the Mini App', async () => {
+  it('starts the service without opening a view and opens only on explicit request', async () => {
     const { result } = renderController()
     await act(async () => result.current.onLaunch())
 
@@ -75,18 +78,19 @@ describe('useDeepSeekHarnessController', () => {
       agentPreset: 'code',
       permissionMode: 'read-only'
     })
-    const descriptor = mocks.openSmartMiniApp.mock.calls[0][0]
-    expect(descriptor).toMatchObject({
-      appId: 'deepseek-harness-web',
-      name: 'DeepSeek Harness',
-      logo: 'deepseek'
-    })
-    expect(new URL(descriptor.url).searchParams.get('cherry_navigation_revision')).toBe('1776000000000')
-    // Running state is no longer written locally — it arrives as a main-pushed event.
+    expect(mocks.openSmartMiniApp).not.toHaveBeenCalled()
     await act(async () => {
       emitStatusChanged({ status: 'running', url: 'http://127.0.0.1:43123' })
     })
     expect(result.current.running).toBe(true)
+    await act(async () => result.current.onOpenWebUi())
+    const descriptor = mocks.openSmartMiniApp.mock.calls[0][0]
+    expect(descriptor).toMatchObject({
+      appId: 'deepseek-harness-web',
+      name: 'DeepSeek Harness',
+      logo: 'cli:deepseek-harness'
+    })
+    expect(new URL(descriptor.url).searchParams.get('cherry_navigation_revision')).toBe('1776000000000')
   })
 
   it('uses gateway mode for the synthetic gateway provider', async () => {
@@ -129,15 +133,18 @@ describe('useDeepSeekHarnessController', () => {
     const { result } = renderController()
     await act(async () => result.current.onLaunch())
     expect(mocks.openSmartMiniApp).not.toHaveBeenCalled()
-    const payload = mocks.toastError.mock.calls[0][0]
-    expect(payload).toMatchObject({ title: 'code.launch.error', description: 'config collision' })
-    const detail = appErrorContextService.contextForHostError('deepseek-start-rejected', payload)
-    expect(detail).toMatchObject({
-      message: 'config collision',
-      operation: 'deepseek_harness.start',
-      source: 'code.deepseek'
-    })
-    expect(detail.stack).toBeUndefined()
+    expect(mocks.toastErrorFromException).toHaveBeenCalledWith(new Error('config collision'))
+  })
+
+  it('routes a Harness startup failure through categorized guidance without opening the Mini App', async () => {
+    const message = 'DeepSeek Harness startup timed out'
+    mocks.request.mockResolvedValue({ success: false, message })
+    const { result } = renderController()
+    await act(async () => result.current.onLaunch())
+    expect(mocks.toastErrorFromException).toHaveBeenCalledWith(new Error(message))
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    expect(mocks.openSmartMiniApp).not.toHaveBeenCalled()
+    expect(result.current.launching).toBe(false)
   })
 
   it('tracks managed status via pushed events, reopens the current URL, and stops only through the managed IPC', async () => {
@@ -257,7 +264,9 @@ describe('useDeepSeekHarnessController', () => {
     await act(async () => {
       await result.current.onLaunch()
     })
-    expect(mocks.openSmartMiniApp).toHaveBeenCalledOnce()
+    // Launch starts the service only; the Web UI opens on an explicit request.
+    expect(mocks.request.mock.calls.filter(([route]) => route === 'deepseek_harness.start')).toHaveLength(2)
+    expect(result.current.launching).toBe(false)
   })
 
   it('keeps the not-running Web UI error instead of a caption-only toast', async () => {

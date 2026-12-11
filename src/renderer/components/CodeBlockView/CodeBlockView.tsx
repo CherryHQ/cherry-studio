@@ -11,10 +11,9 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { ErrorBoundary } from 'react-error-boundary'
 import { useTranslation } from 'react-i18next'
 
-import { type CodeEditorHandles } from '@cherrystudio/ui'
+import { type CodeEditorHandles, ErrorBoundary } from '@cherrystudio/ui'
 import { codeBlockHighlightStyle } from '@cherrystudio/ui/code-block'
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -35,6 +34,7 @@ import { FileIcon } from '@renderer/components/icons/FileIcon'
 import ImageViewer from '@renderer/components/ImageViewer'
 import { LazyCodeEditor } from '@renderer/components/LazyCodeEditor'
 import type { BasicPreviewHandles } from '@renderer/components/Preview/types'
+import { usePreviewImageReady } from '@renderer/components/Preview/usePreviewImageReady'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { pyodideService } from '@renderer/services/PyodideService'
 import { toast } from '@renderer/services/toast'
@@ -300,12 +300,18 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
     !previewFailed &&
     (viewMode === 'special' || viewMode === 'split')
 
+  const { previewImageReady, onImageReadyChange: handleImageReadyChange } = usePreviewImageReady(
+    JSON.stringify([language, source, isStreaming, showPreviewTools]),
+    language === 'plantuml'
+  )
+
   const handleToggleExpanded = useCallback(() => setExpandOverride((current) => !current), [])
   const handleToggleWrapped = useCallback(() => setWrapOverride((current) => !current), [])
 
   useCopyTool({
     showPreviewTools,
     previewRef: specialViewRef,
+    previewImageReady,
     onCopySource: handleCopySource,
     setTools
   })
@@ -437,12 +443,13 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
           ref={specialViewDefinition.supportsImageActions ? specialViewRef : undefined}
           enableToolbar={codeImageTools}
           isStreaming={isStreaming}
-          onErrorChange={specialViewDefinition.supportsImageActions ? setPreviewFailed : undefined}>
+          onErrorChange={specialViewDefinition.supportsImageActions ? setPreviewFailed : undefined}
+          onImageReadyChange={handleImageReadyChange}>
           {source}
         </SpecialView>
       </Suspense>
     )
-  }, [source, codeImageTools, isStreaming, specialViewDefinition])
+  }, [source, codeImageTools, isStreaming, specialViewDefinition, handleImageReadyChange])
 
   const renderHeader = useMemo(() => {
     if (isInSpecialView) {
@@ -497,7 +504,11 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
         <StatusBar>
           {executionResult.text}
           {executionResult.image && (
-            <ImageViewer src={executionResult.image} alt="Matplotlib plot" style={{ cursor: 'pointer' }} />
+            <ImageViewer
+              src={executionResult.image}
+              alt={t('code_block.execution.plot_alt')}
+              style={{ cursor: 'pointer' }}
+            />
           )}
         </StatusBar>
       )}

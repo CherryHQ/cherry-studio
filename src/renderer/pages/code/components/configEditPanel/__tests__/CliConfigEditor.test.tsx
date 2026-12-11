@@ -2,8 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { CliConfigFileDraft } from '@renderer/pages/code/cliConfig/types'
 import { toast } from '@renderer/services/toast'
+import type { CliConfigFileDraft } from '@shared/utils/cliConfig'
 
 import { CliConfigEditor } from '../CliConfigEditor'
 

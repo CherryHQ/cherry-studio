@@ -27,8 +27,7 @@ function makeAssistant(overrides: Partial<Assistant> = {}): Assistant {
       mcpMode: 'auto',
       maxToolCalls: 20,
       enableMaxToolCalls: true,
-      enableWebSearch: false,
-      customParameters: []
+      enableWebSearch: false
     },
     ...overrides
   } as Assistant
@@ -66,6 +65,17 @@ describe('assembleSystemPrompt', () => {
     expect(out).toContain('base')
 
     // tool_exec is intentionally NOT advertised to the model (privilege-escalation surface).
+  })
+
+  // Catches render_ui offered without guidance, which leaves models to use it only when asked.
+  it('adds the inline UI guidance, form use included, when render_ui is offered', async () => {
+    const out = await assembleSystemPrompt({
+      assistant: makeAssistant({ prompt: 'base' }),
+      model,
+      tools: { render_ui: {} } as unknown as ToolSet
+    })
+    expect(out).toContain('## Inline UI\n`render_ui` draws UI')
+    expect(out).toContain('fields and Buttons in a Card')
   })
 
   describe('reply language', () => {

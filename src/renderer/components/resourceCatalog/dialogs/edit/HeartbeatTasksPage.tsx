@@ -36,6 +36,14 @@ const runResultKeys: Record<HeartbeatRunResult, string> = {
   paused: 'agent.heartbeat.paused'
 }
 
+const runStatusKeys = {
+  cancelled: 'agent.tasks.logs.cancelled',
+  completed: 'agent.tasks.logs.completed',
+  failed: 'agent.tasks.logs.failed',
+  skipped: 'agent.tasks.logs.skipped',
+  running: 'agent.tasks.logs.running'
+}
+
 /** The job keeps only the thrown text, so recover its cause and the provider's own message from it. */
 function describeRunError(message: string) {
   const body = message.indexOf('{')
@@ -165,7 +173,7 @@ export function HeartbeatTasksPage({
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-muted-foreground text-xs">{t('agent.heartbeat.description')}</p>
+      <p className="text-xs text-muted-foreground">{t('agent.heartbeat.description')}</p>
       {/* The page title already names the field. */}
       <PromptEditorField
         label={null}
@@ -176,7 +184,7 @@ export function HeartbeatTasksPage({
         placeholder={t('agent.heartbeat.placeholder')}
         minHeight="12rem"
       />
-      <p className="text-muted-foreground text-xs">
+      <p className="text-xs text-muted-foreground">
         {!enabled
           ? t('agent.heartbeat.enable_first')
           : !hasHeartbeatTasks(content)
@@ -222,8 +230,7 @@ export function HeartbeatTasksPage({
         ) : latest ? (
           <>
             <p>
-              {running ? t('agent.tasks.logs.running') : t(`agent.tasks.logs.${latest.status}`)} ·{' '}
-              {formatTaskCardTime(latest.createdAt)}
+              {t(runStatusKeys[running ? 'running' : latest.status])} · {formatTaskCardTime(latest.createdAt)}
             </p>
             {latest.error ? (
               <ErrorNotice
@@ -245,7 +252,7 @@ export function HeartbeatTasksPage({
               <p className="wrap-anywhere text-muted-foreground text-xs">{runError.detail}</p>
             ) : null}
             {result?.result ? (
-              <p className="wrap-anywhere max-h-28 overflow-auto whitespace-pre-wrap text-muted-foreground">
+              <p className="max-h-28 overflow-auto wrap-anywhere whitespace-pre-wrap text-muted-foreground">
                 {result.result}
               </p>
             ) : null}
