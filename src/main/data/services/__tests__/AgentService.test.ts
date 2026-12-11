@@ -25,6 +25,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { groupService } from '@data/services/GroupService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { mcpServerService } from '@data/services/McpServerService'
@@ -2353,6 +2354,59 @@ describe('AgentService', () => {
         code: ErrorCode.NOT_FOUND
       })
       expect(await listAgentIds()).toEqual(beforeRejectedMove)
+    })
+  })
+
+  describe('agent group validation', () => {
+    it('rejects non-existent or cross-entity groups on create and update while accepting agent groups', () => {
+      const agentGroup = groupService.create({ entityType: 'agent', name: 'Agent Group' })
+      const assistantGroup = groupService.create({ entityType: 'assistant', name: 'Assistant Group' })
+
+      expect(
+        captureError(() =>
+          createAgentForTest({
+            type: 'pi-durable',
+            name: 'Missing Group Agent',
+            model: TEST_MODEL_ID,
+            groupId: '00000000-0000-4000-8000-000000000001'
+          })
+        )
+      ).toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
+
+      expect(
+        captureError(() =>
+          createAgentForTest({
+            type: 'pi-durable',
+            name: 'Wrong Entity Group Agent',
+            model: TEST_MODEL_ID,
+            groupId: assistantGroup.id
+          })
+        )
+      ).toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
+
+      const created = createAgentForTest({
+        type: 'pi-durable',
+        name: 'Grouped Agent',
+        model: TEST_MODEL_ID,
+        groupId: agentGroup.id
+      })
+      expect(created.groupId).toBe(agentGroup.id)
+
+      expect(
+        captureError(() =>
+          agentService.updateAgent(created.id, {
+            groupId: assistantGroup.id
+          })
+        )
+      ).toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
+      expect(agentService.getAgent(created.id)?.groupId).toBe(agentGroup.id)
+
+      const ungrouped = agentService.updateAgent(created.id, { groupId: null })
+      expect(ungrouped).not.toBeNull()
+      expect(ungrouped?.groupId).toBeUndefined()
+
+      const regrouped = agentService.updateAgent(created.id, { groupId: agentGroup.id })
+      expect(regrouped?.groupId).toBe(agentGroup.id)
     })
   })
 })

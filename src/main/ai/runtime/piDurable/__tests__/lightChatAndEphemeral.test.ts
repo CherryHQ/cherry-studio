@@ -28,6 +28,7 @@ import { getRawModelId } from '@shared/utils/model'
 
 import { prepareDurableDesktop } from '../durableDesktop'
 import { buildDurablePrompt } from '../durablePrompt'
+import { readDurableRequest, saveDurableRequest } from '../durableRequest'
 import { prepareDurableSandbox } from '../durableSandbox'
 import type * as DurableSandbox from '../durableSandbox'
 import { createEphemeralPiDurableSession, type EphemeralSessionEvent } from '../ephemeralSession'
@@ -828,6 +829,240 @@ describe('Pi Durable light-chat, inference forwarding, and ephemeral session', (
         expect(result.status).toBe('aborted')
       } finally {
         await session.dispose()
+      }
+    })
+
+    it('streams post-tool text and thinking deltas when prefixes differ across generations and opts out of persistent usage', async () => {
+      const [{ createRegistry, defineExtension, Harness, MemoryStorage }, { BACKGROUND_CONTEXT }] = await Promise.all([
+        import('@earendil-works/pi-durable'),
+        import('@earendil-works/chord/context')
+      ])
+      let stepCount = 0
+      MockApplicationUtils.setService('AiService', {
+        streamSingleStep: async (input: AiSingleStepStreamInput): Promise<AiSingleStepStreamResult> => {
+          capturedStreams.push(input)
+          stepCount += 1
+          const parts: Array<TextStreamPart<ToolSet>> =
+            stepCount === 1
+              ? [
+                  { type: 'start' },
+                  { type: 'reasoning-start', id: 'r-1' },
+                  { type: 'reasoning-delta', id: 'r-1', text: 'Inspecting with tool' },
+                  { type: 'reasoning-end', id: 'r-1' },
+                  { type: 'text-start', id: 't-1' },
+                  { type: 'text-delta', id: 't-1', text: 'Pre-tool prefix: checking...' },
+                  { type: 'text-end', id: 't-1' },
+                  { type: 'tool-input-start', id: 'call_1', toolName: 'echo_probe' },
+                  { type: 'tool-input-end', id: 'call_1' },
+                  {
+                    type: 'tool-call',
+                    toolCallId: 'call_1',
+                    toolName: 'echo_probe',
+                    input: { value: 'ok' }
+                  },
+                  {
+                    type: 'finish-step',
+                    finishReason: 'tool-calls',
+                    rawFinishReason: 'tool_calls',
+                    usage: {
+                      inputTokens: 10,
+                      outputTokens: 5,
+                      totalTokens: 15,
+                      inputTokenDetails: { noCacheTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 },
+                      outputTokenDetails: { reasoningTokens: 3 }
+                    },
+                    response: { id: 'resp-1', modelId: 'default-model', timestamp: new Date() },
+                    warnings: [],
+                    providerMetadata: undefined
+                  } as unknown as TextStreamPart<ToolSet>,
+                  {
+                    type: 'finish',
+                    finishReason: 'tool-calls',
+                    rawFinishReason: 'tool_calls',
+                    totalUsage: {
+                      inputTokens: 10,
+                      outputTokens: 5,
+                      totalTokens: 15,
+                      inputTokenDetails: { noCacheTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 },
+                      outputTokenDetails: { reasoningTokens: 3 }
+                    }
+                  } as unknown as TextStreamPart<ToolSet>
+                ]
+              : [
+                  { type: 'start' },
+                  { type: 'reasoning-start', id: 'r-2' },
+                  { type: 'reasoning-delta', id: 'r-2', text: 'Fresh post-tool reasoning' },
+                  { type: 'reasoning-end', id: 'r-2' },
+                  { type: 'text-start', id: 't-2' },
+                  { type: 'text-delta', id: 't-2', text: 'Different post-tool answer!' },
+                  { type: 'text-end', id: 't-2' },
+                  {
+                    type: 'finish-step',
+                    finishReason: 'stop',
+                    rawFinishReason: 'stop',
+                    usage: {
+                      inputTokens: 12,
+                      outputTokens: 6,
+                      totalTokens: 18,
+                      inputTokenDetails: { noCacheTokens: 12, cacheReadTokens: 0, cacheWriteTokens: 0 },
+                      outputTokenDetails: { reasoningTokens: 4 }
+                    },
+                    response: { id: 'resp-2', modelId: 'default-model', timestamp: new Date() },
+                    warnings: [],
+                    providerMetadata: undefined
+                  } as unknown as TextStreamPart<ToolSet>,
+                  {
+                    type: 'finish',
+                    finishReason: 'stop',
+                    rawFinishReason: 'stop',
+                    totalUsage: {
+                      inputTokens: 12,
+                      outputTokens: 6,
+                      totalTokens: 18,
+                      inputTokenDetails: { noCacheTokens: 12, cacheReadTokens: 0, cacheWriteTokens: 0 },
+                      outputTokenDetails: { reasoningTokens: 4 }
+                    }
+                  } as unknown as TextStreamPart<ToolSet>
+                ]
+
+          return {
+            fullStream: {
+              async *[Symbol.asyncIterator]() {
+                for (const part of parts) {
+                  yield part
+                  if (part.type === 'reasoning-delta' || part.type === 'text-delta') {
+                    await new Promise((resolve) => setTimeout(resolve, 25))
+                  }
+                }
+              }
+            },
+            endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+            adapter: 'openai-compatible',
+            providerOptionsKey: 'openai-compatible',
+            replayRouteId: 'route-tool-round',
+            requiresPlainToolReasoning: false
+          }
+        }
+      })
+
+      const provider = ProviderSchema.parse({
+        id: 'wire',
+        name: 'Wire provider',
+        isEnabled: true,
+        apiKeys: [],
+        authType: 'api-key',
+        settings: {},
+        reportsActualCost: false,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://openai.test/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const model = ModelSchema.parse({
+        id: TEST_MODEL_ID,
+        providerId: 'wire',
+        name: 'Default Model',
+        capabilities: [],
+        isEnabled: true,
+        isHidden: false,
+        supportsStreaming: true
+      })
+      registerGatewayModels(dbh, provider, [model])
+
+      const toolExt = defineExtension({
+        name: 'test.echo_probe',
+        tools: [
+          {
+            name: 'echo_probe',
+            label: 'Echo Probe',
+            description: 'Returns input value',
+            parameters: {
+              type: 'object',
+              properties: { value: { type: 'string' } },
+              required: ['value']
+            } as any,
+            async execute(args: unknown) {
+              const { value } = args as { value: string }
+              return { content: [{ type: 'text', text: `echo:${value}` }], details: {} }
+            }
+          }
+        ]
+      })
+
+      const events: EphemeralSessionEvent[] = []
+      const session = await createEphemeralPiDurableSession({
+        provider,
+        model,
+        instructions: 'Use tools carefully.',
+        extensions: [toolExt],
+        onEvent: (event) => events.push(event)
+      })
+      try {
+        const result = await session.sendPrompt('Run tool')
+        expect(result.status).toBe('done')
+        expect(result.text).toBe('Different post-tool answer!')
+        expect(capturedStreams).toHaveLength(2)
+        expect(typeof capturedStreams[0].usageContext?.recordInvocation).toBe('function')
+
+        const textDeltas = events
+          .filter(
+            (event): event is Extract<EphemeralSessionEvent, { type: 'text-delta' }> => event.type === 'text-delta'
+          )
+          .map((event) => event.delta)
+        expect(textDeltas.join('')).toBe('Pre-tool prefix: checking...Different post-tool answer!')
+
+        const thinkingDeltas = events
+          .filter(
+            (event): event is Extract<EphemeralSessionEvent, { type: 'thinking-delta' }> =>
+              event.type === 'thinking-delta'
+          )
+          .map((event) => event.delta)
+        expect(thinkingDeltas.join('')).toBe('Inspecting with toolFresh post-tool reasoning')
+      } finally {
+        await session.dispose()
+      }
+
+      // Verify durableRequest round-trips inference overrides as well.
+      const storage = new MemoryStorage()
+      const reqBinding = await createPiGatewayModelBinding({ sessionId: 'req-roundtrip' }, provider, model)
+      const harness = await Harness.open(
+        storage,
+        {
+          registry: createRegistry(),
+          models: reqBinding.modelRuntime
+        },
+        BACKGROUND_CONTEXT
+      )
+      try {
+        const conv = await harness.createConversation({ ownership: { kind: 'ownerless' } }, BACKGROUND_CONTEXT)
+        await saveDurableRequest({ durable: harness } as any, String(conv.id), {
+          sessionId: 's-1',
+          agentId: 'a-1',
+          modelId: TEST_MODEL_ID,
+          reasoningEffort: 'medium',
+          serviceTier: 'flex',
+          fastMode: true,
+          temperature: 0.4,
+          topP: 0.85,
+          maxOutputTokens: 2048,
+          reasoningSummary: 'concise'
+        })
+        const restored = await readDurableRequest(storage, String(conv.id))
+        expect(restored).toEqual({
+          modelId: TEST_MODEL_ID,
+          reasoningEffort: 'medium',
+          serviceTier: 'flex',
+          fastMode: true,
+          temperature: 0.4,
+          topP: 0.85,
+          maxOutputTokens: 2048,
+          reasoningSummary: 'concise'
+        })
+      } finally {
+        await harness.close(BACKGROUND_CONTEXT)
       }
     })
   })

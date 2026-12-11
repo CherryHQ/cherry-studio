@@ -213,7 +213,8 @@ export async function createEphemeralPiDurableSession(
     model,
     options.onUsage,
     undefined,
-    options.onRetry
+    options.onRetry,
+    { recordUsage: false }
   )
 
   const storage = new MemoryStorage()
@@ -248,8 +249,10 @@ export async function createEphemeralPiDurableSession(
     const seenEntryIds = new Set<EntryId>()
     const assistantByEntry = new Map<EntryId, AssistantMessage>()
     const turnListeners = new Set<(event: EphemeralSessionEvent) => void>()
-    let streamedText = ''
-    let streamedThinking = ''
+    let currentGenText = ''
+    let currentGenThinking = ''
+    let activeGenKey: string | undefined
+    let turnFinalText = ''
     let cachedMessages: Message[] = []
     let disposed = false
     let disposePromise: Promise<void> | undefined
@@ -268,34 +271,45 @@ export async function createEphemeralPiDurableSession(
         if (entry.kind !== 'pi.assistant' || entry.model?.[0]?.role !== 'assistant') continue
         const msg = entry.model[0]
         const fullText = extractAssistantText(msg)
-        if (fullText.length > streamedText.length && fullText.startsWith(streamedText)) {
-          const delta = fullText.slice(streamedText.length)
-          streamedText = fullText
+        if (fullText.length > currentGenText.length && fullText.startsWith(currentGenText)) {
+          const delta = fullText.slice(currentGenText.length)
           emit({ type: 'text-delta', delta, text: fullText })
         }
         const fullThinking = extractAssistantThinking(msg)
-        if (fullThinking.length > streamedThinking.length && fullThinking.startsWith(streamedThinking)) {
-          const delta = fullThinking.slice(streamedThinking.length)
-          streamedThinking = fullThinking
+        if (fullThinking.length > currentGenThinking.length && fullThinking.startsWith(currentGenThinking)) {
+          const delta = fullThinking.slice(currentGenThinking.length)
           emit({ type: 'thinking-delta', delta, thinking: fullThinking })
         }
+        turnFinalText = fullText
+        // Each committed assistant entry closes its generation so the next tool round
+        // starts fresh offsets instead of requiring a shared prefix.
+        currentGenText = ''
+        currentGenThinking = ''
+        activeGenKey = undefined
         assistantByEntry.set(entry.id, msg)
         emit({ type: 'assistant-message', entryId: entry.id, message: msg })
       }
 
       const live = view.docs['pi.live'] as LiveState | undefined
       if (live?.generation?.message) {
+        const genKey = `${live.run?.taskId ?? ''}:${live.run?.turns ?? 0}:${live.generation.attempt}:${seenEntryIds.size}`
+        if (genKey !== activeGenKey) {
+          activeGenKey = genKey
+          currentGenText = ''
+          currentGenThinking = ''
+        }
         const partial = live.generation.message as AssistantMessage
         const currentText = extractAssistantText(partial)
-        if (currentText.length > streamedText.length && currentText.startsWith(streamedText)) {
-          const delta = currentText.slice(streamedText.length)
-          streamedText = currentText
+        if (currentText.length > currentGenText.length && currentText.startsWith(currentGenText)) {
+          const delta = currentText.slice(currentGenText.length)
+          currentGenText = currentText
+          turnFinalText = currentText
           emit({ type: 'text-delta', delta, text: currentText })
         }
         const currentThinking = extractAssistantThinking(partial)
-        if (currentThinking.length > streamedThinking.length && currentThinking.startsWith(streamedThinking)) {
-          const delta = currentThinking.slice(streamedThinking.length)
-          streamedThinking = currentThinking
+        if (currentThinking.length > currentGenThinking.length && currentThinking.startsWith(currentGenThinking)) {
+          const delta = currentThinking.slice(currentGenThinking.length)
+          currentGenThinking = currentThinking
           emit({ type: 'thinking-delta', delta, thinking: currentThinking })
         }
         emit({ type: 'message-update', message: partial })
@@ -333,8 +347,10 @@ export async function createEphemeralPiDurableSession(
         throw opts.signal.reason ?? new DOMException('Aborted', 'AbortError')
       }
 
-      streamedText = ''
-      streamedThinking = ''
+      currentGenText = ''
+      currentGenThinking = ''
+      activeGenKey = undefined
+      turnFinalText = ''
       const listener = opts?.onEvent
       if (listener) turnListeners.add(listener)
 
@@ -356,7 +372,7 @@ export async function createEphemeralPiDurableSession(
           const message =
             assistantByEntry.get(answerEntryId) ??
             [...messages].reverse().find((item): item is AssistantMessage => item.role === 'assistant')
-          const finalText = message ? extractAssistantText(message) : streamedText
+          const finalText = message ? extractAssistantText(message) : turnFinalText
           emit({ type: 'turn-complete', submissionId: String(settled.id), answerEntryId, message, text: finalText })
           return {
             status: 'done',
@@ -370,11 +386,11 @@ export async function createEphemeralPiDurableSession(
 
         const reason = settled.status === 'unanswered' ? settled.reason : 'unanswered'
         if (reason === 'aborted') {
-          emit({ type: 'aborted', text: streamedText })
+          emit({ type: 'aborted', text: turnFinalText })
           return {
             status: 'aborted',
             submissionId: String(settled.id),
-            text: streamedText,
+            text: turnFinalText,
             messages
           }
         }

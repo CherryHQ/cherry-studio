@@ -14,8 +14,8 @@ import { assistantTable } from '@data/db/schemas/assistant'
 import { groupTable } from '@data/db/schemas/group'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
-describe('migration 0052 migrate-forward', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0052_slow_silver_sable' })
+describe('migration 0053 migrate-forward', () => {
+  const dbh = setupTestDatabase({ beforeMigration: '0053_old_dazzler' })
 
   it('adds unified columns without dropping legacy tables or auto-backfilling live rows', () => {
     const groupId = uuidv4()

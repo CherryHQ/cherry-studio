@@ -53,6 +53,7 @@ export async function createPiGatewayModelBinding(
   bindingOptions?: {
     nativeProviders?: readonly [string, ...string[]]
     transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
+    recordUsage?: boolean
   }
 ): Promise<{
   modelRuntime: ModelRuntime
@@ -71,7 +72,7 @@ export async function createPiGatewayModelBinding(
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
   const api = mapEndpointToPiApi(endpointType, adapterFamily) ?? endpointType ?? 'openai-completions'
   const gateway = application.get('ApiGatewayService')
-  const { nativeProviders, transportFailures } = bindingOptions ?? {}
+  const { nativeProviders, transportFailures, recordUsage } = bindingOptions ?? {}
   const modelId = formatGatewayModelId(provider.id, getRawModelId(model))
   const modalities: ('text' | 'image')[] = ['text']
   if (
@@ -136,7 +137,12 @@ export async function createPiGatewayModelBinding(
               undefined,
               modelRuntime,
               onRetry,
-              transportFailures ? { transportFailures } : undefined
+              transportFailures || recordUsage !== undefined
+                ? {
+                    ...(transportFailures && { transportFailures }),
+                    ...(recordUsage !== undefined && { recordUsage })
+                  }
+                : undefined
             )
             const stream = binding.modelRuntime.streamSimple(binding.model, context, options)
             for await (const event of stream) output.push(event)
@@ -163,6 +169,13 @@ export async function createPiGatewayModelBinding(
             headers: options?.headers,
             traceContext: getPiTraceContext(options?.telemetry)
           })
+          const effectiveUsageContext =
+            recordUsage === false
+              ? {
+                  ...(usageContext ?? { agentSessionId, source: null }),
+                  recordInvocation: () => {}
+                }
+              : usageContext
 
           let maxOutputTokens =
             options?.maxTokens ??
@@ -228,7 +241,7 @@ export async function createPiGatewayModelBinding(
             ...(input.serviceTier !== undefined && { serviceTier: input.serviceTier }),
             ...(input.fastMode !== undefined && { fastMode: input.fastMode }),
             agentSessionId,
-            ...(usageContext && { usageContext }),
+            ...(effectiveUsageContext && { usageContext: effectiveUsageContext }),
             tokenUsageSource: 'agent',
             maxRetries: 3,
             ...(options?.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }),
