@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-10-claude-code-replay-row-storage.md
+2026-12-10-claude-code-replay-row-storage.md: 6c692d695d4f1c75c9eae268eab55dff457a784a
+2026-12-10-claude-code-replay-row-storage.zh.md: 5ce669045dd3c3359b4cb16d4cf3f0bde27c683d

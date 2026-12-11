@@ -719,8 +719,8 @@ Public gateway clients continue to receive the sanitized errors above.
   serialization still run normally. Prompt assembly, deferred-tool discovery,
   and Responses system-message removal apply only to Cherry-owned context.
 - **Claude Code provider state.** For authenticated Claude Code Agent sessions,
-  the gateway records upstream replay state in the Agent session checkpoint and
-  matches it to assistant blocks that occur exactly once in the returned history.
+  the gateway records upstream replay state per assistant block for the Agent
+  session and matches it to blocks that occur exactly once in the returned history.
   The AI SDK applies route compatibility to matched state. When a pending tool
   continuation requires its original route, the gateway resolves that route
   directly, even if the newly requested model is disabled.

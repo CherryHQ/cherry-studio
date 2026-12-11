@@ -1,8 +1,5 @@
-import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import { sql } from 'drizzle-orm'
 import { type AnySQLiteColumn, check, index, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-
-import type { EndpointType } from '@shared/data/types/model'
 
 import { createUpdateTimestamps, uuidPrimaryKey } from './_columnHelpers'
 import { agentDurableStoreTable } from './agentDurableStore'
@@ -15,17 +12,8 @@ export interface AgentSessionContextRuntimeMeta {
   configDir: string
 }
 
-export interface ClaudeCodeReplayState {
-  modelAddress: string
-  endpointType?: EndpointType
-  metadata: SharedV3ProviderMetadata
-}
-
-export type ClaudeCodeReplayEntry = ClaudeCodeReplayState | 'ambiguous' | null
-
 export interface AgentSessionProjectionState {
   referenceHistory?: boolean
-  claudeCodeReplay?: Record<string, ClaudeCodeReplayEntry>
   root?: {
     version?: 2 | 3
     sources: Record<string, { messageId: string } & ({ partIds: string[] } | { offset: number; count: number })>

@@ -7,11 +7,14 @@ import { application } from '@application'
 import { agentDurableStoreTable as durableStores, type AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
 import {
+  agentSessionClaudeCodeReplayTable as claudeCodeReplay,
+  type ClaudeCodeReplayEntry
+} from '@data/db/schemas/agentSessionClaudeCodeReplay'
+import {
   agentSessionContextTable as contexts,
   type AgentSessionContextRow,
   type AgentSessionContextRuntimeKind,
-  type AgentSessionProjectionState,
-  type ClaudeCodeReplayEntry
+  type AgentSessionProjectionState
 } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextCheckpointTable as contextCheckpoints } from '@data/db/schemas/agentSessionContextCheckpoint'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
@@ -468,29 +471,22 @@ class AgentSessionContextService {
     this.reclaimableObserver?.(reclaimed)
   }
 
-  private claudeCodeReplayContext(tx: DbOrTx, sessionId: string) {
-    return tx
-      .select({ id: contexts.id, projectionState: contexts.projectionState })
-      .from(contexts)
-      .where(
-        and(
-          eq(contexts.sessionId, sessionId),
-          isNull(contexts.parentContextId),
-          eq(contexts.runtimeKind, 'claude-code')
-        )
-      )
-      .orderBy(
-        sql`json_type(${contexts.projectionState}, '$.claudeCodeReplay') IS NULL`,
-        contexts.createdAt,
-        contexts.id
-      )
-      .limit(1)
-      .get()
+  readClaudeCodeReplay(sessionId: string, keys: readonly string[]): Map<string, ClaudeCodeReplayEntry> {
+    return this.claudeCodeReplayStatesTx(application.get('DbService').getDb(), sessionId, keys)
   }
 
-  readClaudeCodeReplay(sessionId: string) {
-    return this.claudeCodeReplayContext(application.get('DbService').getDb(), sessionId)?.projectionState
-      ?.claudeCodeReplay
+  private claudeCodeReplayStatesTx(tx: DbOrTx, sessionId: string, keys: readonly string[]) {
+    const rows = tx
+      .select({ key: claudeCodeReplay.key, state: claudeCodeReplay.state })
+      .from(claudeCodeReplay)
+      .where(
+        and(
+          eq(claudeCodeReplay.sessionId, sessionId),
+          sql`${claudeCodeReplay.key} IN (SELECT value FROM json_each(${JSON.stringify(keys)}))`
+        )
+      )
+      .all()
+    return new Map(rows.map((row) => [row.key, row.state]))
   }
 
   saveClaudeCodeReplay(
@@ -498,17 +494,26 @@ class AgentSessionContextService {
     states: ReadonlyArray<[string, Exclude<ClaudeCodeReplayEntry, 'ambiguous'>]>
   ): void {
     application.get('DbService').withWriteTx((tx) => {
-      const context = this.claudeCodeReplayContext(tx, sessionId)
-      if (!context) return
-      const claudeCodeReplay = { ...context.projectionState?.claudeCodeReplay }
+      if (!tx.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, sessionId)).get()) return
+      const stored = this.claudeCodeReplayStatesTx(
+        tx,
+        sessionId,
+        states.map(([key]) => key)
+      )
+      const next = new Map(stored)
       for (const [key, state] of states) {
-        claudeCodeReplay[key] =
-          !Object.hasOwn(claudeCodeReplay, key) || isDeepStrictEqual(claudeCodeReplay[key], state) ? state : 'ambiguous'
+        next.set(key, !next.has(key) || isDeepStrictEqual(next.get(key), state) ? state : 'ambiguous')
       }
-      tx.update(contexts)
-        .set({ projectionState: { ...context.projectionState, claudeCodeReplay } })
-        .where(eq(contexts.id, context.id))
-        .run()
+      for (const [key, state] of next) {
+        if (stored.has(key) && isDeepStrictEqual(stored.get(key), state)) continue
+        tx.insert(claudeCodeReplay)
+          .values({ sessionId, key, state })
+          .onConflictDoUpdate({
+            target: [claudeCodeReplay.sessionId, claudeCodeReplay.key],
+            set: { state, updatedAt: Date.now() }
+          })
+          .run()
+      }
     })
   }
 
