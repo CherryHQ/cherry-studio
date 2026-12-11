@@ -17,7 +17,15 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
-import { AgentSessionForkOperations, readHistoryActions } from '@main/ai/agentSession/fork'
+import {
+  AgentSessionForkOperations,
+  type AgentSessionForkOptions,
+  createDefaultMultiModelForkPorts,
+  type MultiModelForkRunHandle,
+  MultiModelForkScheduler,
+  readHistoryActions,
+  type StartMultiModelForkRunInput
+} from '@main/ai/agentSession/fork'
 import { resolveAgentInferenceOverrides } from '@main/ai/runtime/agentConfigurationRuntime'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
@@ -101,6 +109,7 @@ import {
   type LocalAgentSessionView
 } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
+import type { MultiModelForkRunSnapshot } from '@shared/ai/multiModelFork'
 import { supportsPromptSuggestion, type PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import {
@@ -510,6 +519,7 @@ export class AgentSessionRuntimeService extends BaseService {
       this.closingSessions.has(sessionId) ||
       (entry && this.connectionAttempts.has(entry)) ||
       [...this.forks.pending.values()].some((operation) => operation.sourceSessionId === sessionId) ||
+      this.multiModelRuns.listRuns(sessionId).length > 0 ||
       toolApprovalRegistry.hasSession(sessionId) ||
       application.get('ComposerFollowupQueueService').hasQueuedItemsForSession(buildAgentSessionTopicId(sessionId)) ||
       (entry &&
@@ -554,17 +564,40 @@ export class AgentSessionRuntimeService extends BaseService {
     return editing.finally(() => this.syncRuntimeActivity())
   }
 
-  forkSession(sourceSessionId: string, messageId: string): Promise<string> {
+  forkSession(sourceSessionId: string, messageId: string, options?: AgentSessionForkOptions): Promise<string> {
     if (this.failedClosures.has(sourceSessionId)) throw new AgentSessionEditError('close_failed')
     this.assertSessionWritable(sourceSessionId)
     if (this.isShuttingDown || this.isWriteQuiesced) return Promise.reject(new Error('Session writes are paused'))
-    const forking = this.forks.fork(sourceSessionId, messageId)
+    const forking = this.forks.fork(sourceSessionId, messageId, options)
     this.syncRuntimeActivity()
     return forking.finally(() => this.syncRuntimeActivity())
   }
 
-  cancelSessionForks(sourceSessionId: string): Promise<void> {
-    return this.forks.cancel(sourceSessionId)
+  startMultiModelForkRun(input: StartMultiModelForkRunInput): Promise<MultiModelForkRunHandle> {
+    if (this.failedClosures.has(input.sourceSessionId)) throw new AgentSessionEditError('close_failed')
+    this.assertSessionWritable(input.sourceSessionId)
+    if (this.isShuttingDown || this.isWriteQuiesced) return Promise.reject(new Error('Session writes are paused'))
+    return this.multiModelRuns.start(input)
+  }
+
+  getMultiModelForkRun(runId: string): MultiModelForkRunSnapshot | undefined {
+    return this.multiModelRuns.getRun(runId)
+  }
+
+  listMultiModelForkRuns(sourceSessionId?: string): MultiModelForkRunSnapshot[] {
+    return this.multiModelRuns.listRuns(sourceSessionId)
+  }
+
+  cancelMultiModelForkBranch(runId: string, target: { index: number } | { sessionId: string }): Promise<boolean> {
+    return this.multiModelRuns.cancelBranch(runId, target)
+  }
+
+  cancelMultiModelForkRun(runId: string): Promise<boolean> {
+    return this.multiModelRuns.cancelRun(runId)
+  }
+
+  async cancelSessionForks(sourceSessionId: string): Promise<void> {
+    await Promise.allSettled([this.multiModelRuns.cancelAll(sourceSessionId), this.forks.cancel(sourceSessionId)])
   }
 
   recoverSessionForks(): Promise<void> {
@@ -579,6 +612,12 @@ export class AgentSessionRuntimeService extends BaseService {
   readonly onRuntimeIdle: Event<{ sessionId: string }> = this._onRuntimeIdle.event
   private runtimeActivity?: Disposable
   private readonly entries = new Map<string, AgentSessionRuntimeEntry>()
+  private readonly multiModelRuns = new MultiModelForkScheduler(
+    createDefaultMultiModelForkPorts(
+      (sourceSessionId, messageId, options) => this.forkSession(sourceSessionId, messageId, options),
+      () => this.syncRuntimeActivity()
+    )
+  )
   private readonly closingSessions = new Map<
     string,
     { promise: Promise<void>; resumeToken?: string; branchHead?: string; entry?: AgentSessionRuntimeEntry }
@@ -988,6 +1027,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (
       this.hasBusySessions() ||
       this.forks.pending.size > 0 ||
+      this.multiModelRuns.activeCount > 0 ||
       [...this.entries.values()].some((entry) => hasAgentSessionRuntimeBackgroundWork(entry.runtimeState))
     ) {
       this.runtimeActivity ??= application.get('RuntimeActivityService').begin('agent:runtime')
@@ -2276,6 +2316,13 @@ export class AgentSessionRuntimeService extends BaseService {
         const remove = () => pending.delete(fork.promise)
         fork.promise.then(remove, remove)
       }
+      for (const run of this.multiModelRuns.pendingEntries()) {
+        if (seen.has(run.promise)) continue
+        seen.add(run.promise)
+        pending.set(run.promise, run.sourceSessionId)
+        const remove = () => pending.delete(run.promise)
+        run.promise.then(remove, remove)
+      }
       for (const [{ sessionId }, launch] of this.inFlightTurnStarts) {
         if (seen.has(launch)) continue
         seen.add(launch)
@@ -2378,6 +2425,12 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     for (const operation of this.forks.pending.values()) {
       work.push({ id: operation.sourceSessionId, summary: 'forking=true' })
+    }
+    for (const run of this.multiModelRuns.listRuns()) {
+      work.push({
+        id: run.sourceSessionId,
+        summary: `multi-model-fork=${run.runId} branches=${run.branches.length}`
+      })
     }
     for (const sessionId of new Set(this.inFlightSessionWrites.values())) {
       if (!activeSessionIds.has(sessionId)) work.push({ id: sessionId, summary: 'session-write=true' })
@@ -2553,7 +2606,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.isShuttingDown = true
     this.startupRecovery.resolve()
     await Promise.allSettled([...this.replyRecoveries, this.recovery])
-    await this.forks.cancel()
+    await Promise.allSettled([this.multiModelRuns.cancelAll(), this.forks.cancel()])
     const streamManager = application.get('AiStreamManager')
     for (const entry of this.allEntries()) {
       if (this.liveTurn(entry)) streamManager.abort(entry.topicId, 'agent-session-runtime-stop')
@@ -2572,7 +2625,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.isShuttingDown = true
     await Promise.allSettled([...this.replyRecoveries, this.recovery])
     childTimelines.subscriptions.dispose()
-    await this.forks.cancel()
+    await Promise.allSettled([this.multiModelRuns.cancelAll(), this.forks.cancel()])
     this._onApprovalRequested.dispose()
     await this.closeAll()
     try {

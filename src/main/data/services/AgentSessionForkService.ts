@@ -122,6 +122,8 @@ export class AgentSessionForkService {
         }
       >
       checkpoints?: ReadonlyArray<{ contextId: string; messageId: string; checkpoint: unknown }>
+      modelOverride?: UniqueModelId
+      nameOverride?: string
     }
   ): void {
     const { source } = input
@@ -138,42 +140,51 @@ export class AgentSessionForkService {
       JSON.stringify(current.contexts) !== JSON.stringify(source.contexts)
     )
       throw new AgentSessionForkSourceError('source_changed')
-    // Allocate the suffix in the publishing transaction so concurrent forks cannot claim the same name.
-    const names = new Set(
-      tx
-        .select({ name: agentSessionTable.name })
-        .from(agentSessionTable)
-        .where(eq(agentSessionTable.agentId, current.agent.id))
-        .all()
-        .map((row) => row.name)
-    )
-    const suffixPattern = /^(.*?)(\s*)\((\d+)\)$/s
-    const suffix = current.session.name.match(suffixPattern)
-    const baseName = suffix ? suffix[1] : current.session.name
-    const separator = suffix ? suffix[2] : ' '
-    let number = 1n
-    for (const name of names) {
-      const existing = name.match(suffixPattern)
-      if (existing?.[1] === baseName) {
-        const next = BigInt(existing[3]) + 1n
-        if (next > number) number = next
+    const trimmedNameOverride = input.nameOverride?.trim()
+    let sessionName: string
+    if (trimmedNameOverride) {
+      sessionName = trimmedNameOverride
+    } else {
+      // Allocate the suffix in the publishing transaction so concurrent forks cannot claim the same name.
+      const names = new Set(
+        tx
+          .select({ name: agentSessionTable.name })
+          .from(agentSessionTable)
+          .where(eq(agentSessionTable.agentId, current.agent.id))
+          .all()
+          .map((row) => row.name)
+      )
+      const suffixPattern = /^(.*?)(\s*)\((\d+)\)$/s
+      const suffix = current.session.name.match(suffixPattern)
+      const baseName = suffix ? suffix[1] : current.session.name
+      const separator = suffix ? suffix[2] : ' '
+      let number = 1n
+      for (const name of names) {
+        const existing = name.match(suffixPattern)
+        if (existing?.[1] === baseName) {
+          const next = BigInt(existing[3]) + 1n
+          if (next > number) number = next
+        }
       }
+      sessionName = `${baseName}${separator}(${number})`
     }
+    const targetModel = input.modelOverride ?? source.session.model ?? undefined
+    const targetLocalModel = input.modelOverride !== undefined ? null : (source.session.localModel ?? null)
     agentSessionService.createTx(
       tx,
       input.targetSessionId,
       {
         agentId: source.agent.id,
-        name: `${baseName}${separator}(${number})`,
+        name: sessionName,
         description: source.session.description,
-        model: (source.session.model ?? undefined) as UniqueModelId | undefined,
+        model: targetModel as UniqueModelId | undefined,
         workspace:
           source.workspace.type === 'system' ? { type: 'system' } : { type: 'user', workspaceId: source.workspace.id }
       },
       'conversation',
       input.createdAt,
       null,
-      source.session.localModel ?? null
+      targetLocalModel
     )
     agentSessionMessageService.insertForkMessagesTx(
       tx,
