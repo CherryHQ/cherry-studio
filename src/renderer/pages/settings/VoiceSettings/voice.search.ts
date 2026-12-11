@@ -79,5 +79,22 @@ export const entries: SettingsSearchEntry[] = [
     anchorId: 'auto-read',
     titleKey: 'settings.voice.auto_read.label',
     descriptionKey: 'settings.voice.auto_read.description'
+  },
+  {
+    anchorId: 'realtime-model',
+    titleKey: 'settings.voice.realtime.model',
+    groupKey: 'settings.voice.realtime.title',
+    aliases: ['Realtime', 'voice call', '实时通话', '语音通话']
+  },
+  {
+    anchorId: 'realtime-voice',
+    titleKey: 'settings.voice.realtime.voice',
+    groupKey: 'settings.voice.realtime.title'
+  },
+  {
+    anchorId: 'realtime-output-device',
+    titleKey: 'settings.voice.realtime.output_device',
+    groupKey: 'settings.voice.realtime.title',
+    aliases: ['speaker', 'headphones', '扬声器', '耳机']
   }
 ]

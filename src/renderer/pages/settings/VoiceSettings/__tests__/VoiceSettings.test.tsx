@@ -1,10 +1,11 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { Activity, Profiler } from 'react'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
 import { useMultiplePreferences } from '@data/hooks/usePreference'
@@ -26,6 +27,8 @@ import {
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
+import { createUniqueModelId, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
+import { DEFAULT_PROVIDER_SETTINGS, type Provider } from '@shared/data/types/provider'
 import type { VoicePlaybackState, VoiceSessionEvent } from '@shared/ipc/schemas/voice'
 
 vi.unmock('@cherrystudio/ui')
@@ -70,8 +73,9 @@ const voice = vi.hoisted(() => {
 vi.mock('@renderer/services/voice', async () => ({
   VoiceDomainError: (await import('@renderer/services/voice/VoiceService')).VoiceDomainError,
   getDefaultVoiceLanguage: (await import('@renderer/services/voice/voiceLanguage')).getDefaultVoiceLanguage,
+  enumerateAudioOutputs: (await import('@renderer/services/voice/microphoneDevices')).enumerateAudioOutputs,
   enumerateMicrophones: voice.enumerateMicrophones,
-  subscribeMicrophoneChanges: () => () => undefined,
+  subscribeMicrophoneChanges: (await import('@renderer/services/voice/microphoneDevices')).subscribeMicrophoneChanges,
   voiceService: {
     testMicrophone: voice.testMicrophone,
     downloadModel: voice.funAsrDownload,
@@ -129,6 +133,53 @@ const models = [
   }
 ]
 
+const defaultQuery = mockUseQuery.getMockImplementation()!
+const provider = (id: string, name: string, isEnabled = true): Provider => ({
+  id,
+  name,
+  isEnabled,
+  apiKeys: [],
+  authType: 'api-key',
+  reportsActualCost: false,
+  settings: DEFAULT_PROVIDER_SETTINGS
+})
+
+function providerModel(
+  providerId: string,
+  apiModelId: string,
+  name: string,
+  capabilities: Model['capabilities'],
+  isEnabled = true
+): Model {
+  return {
+    id: createUniqueModelId(providerId, apiModelId),
+    providerId,
+    name,
+    capabilities,
+    isEnabled,
+    isHidden: false,
+    supportsStreaming: false
+  }
+}
+
+function setProviderCatalog(providers: Provider[], models: Model[]) {
+  mockUseQuery.mockImplementation((path, options) => {
+    const query = defaultQuery(path, options)
+    if (path === '/providers') return { ...query, data: providers }
+    if (path === '/models') return { ...query, data: models }
+    return query
+  })
+}
+
+const openai = provider('openai', 'OpenAI')
+const cloudSpeech = providerModel('openai', 'gpt-4o-mini-tts', 'Cloud Speech', [MODEL_CAPABILITY.AUDIO_GENERATION])
+const cloudRecognition = providerModel('openai', 'whisper-1', 'Whisper', [MODEL_CAPABILITY.AUDIO_TRANSCRIPT])
+const realtime = providerModel('openai', 'gpt-realtime', 'GPT Realtime', [
+  MODEL_CAPABILITY.REALTIME,
+  MODEL_CAPABILITY.AUDIO_GENERATION,
+  MODEL_CAPABILITY.AUDIO_TRANSCRIPT
+])
+
 function publishSpeech(snapshot: SpeechPlaybackSnapshot) {
   act(() => {
     voice.speech = snapshot
@@ -182,6 +233,11 @@ describe('VoiceSettings', () => {
     await i18n.changeLanguage('en-US')
     MockUsePreferenceUtils.resetMocks()
     MockCacheUtils.resetMocks()
+    setProviderCatalog([], [])
+    vi.stubGlobal('navigator', {
+      userAgent: navigator.userAgent,
+      mediaDevices: Object.assign(new EventTarget(), { enumerateDevices: vi.fn().mockResolvedValue([]) })
+    })
     voice.enumerateMicrophones.mockReset().mockResolvedValue([{ deviceId: 'usb-mic', label: 'USB Microphone' }])
     voice.testMicrophone.mockReset().mockResolvedValue([{ deviceId: 'usb-mic', label: 'USB Microphone' }])
     voice.microphone.mockReset()
@@ -231,6 +287,158 @@ describe('VoiceSettings', () => {
     voice.speech = { phase: 'idle', progress: { completed: 0, total: 0 } }
     confirm.mockReset()
     vi.clearAllMocks()
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('limits dictation and speech choices to enabled, compatible cloud models and resolves cloud dictation without local assets', async () => {
+    const gemini = provider('gemini', 'Gemini')
+    const elevenlabs = provider('elevenlabs', 'ElevenLabs')
+    const disabled = provider('disabled', 'Disabled provider', false)
+    setProviderCatalog(
+      [openai, gemini, elevenlabs, disabled],
+      [
+        cloudRecognition,
+        cloudSpeech,
+        realtime,
+        providerModel('elevenlabs', 'elevenlabs-stt', 'ElevenLabs STT', [MODEL_CAPABILITY.AUDIO_TRANSCRIPT]),
+        providerModel('gemini', 'gemini-stt', 'Gemini STT', [MODEL_CAPABILITY.AUDIO_TRANSCRIPT]),
+        providerModel('gemini', 'gemini-tts', 'Gemini TTS', [MODEL_CAPABILITY.AUDIO_GENERATION]),
+        providerModel('openai', 'disabled-stt', 'Disabled STT', [MODEL_CAPABILITY.AUDIO_TRANSCRIPT], false),
+        providerModel('openai', 'disabled-tts', 'Disabled TTS', [MODEL_CAPABILITY.AUDIO_GENERATION], false),
+        providerModel('disabled', 'provider-stt', 'Provider STT', [MODEL_CAPABILITY.AUDIO_TRANSCRIPT]),
+        providerModel('disabled', 'provider-tts', 'Provider TTS', [MODEL_CAPABILITY.AUDIO_GENERATION])
+      ]
+    )
+    voice.resolveTranscription.mockImplementation(async ({ modelId }) => ({
+      modelId: modelId ?? APPLE_ASR_MODEL_ID,
+      status: { status: 'ready' }
+    }))
+    const user = userEvent.setup()
+    const { rerender } = render(<VoiceSettings />)
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Recognition language' })).toBeEnabled())
+    voice.listTranscriptionLocales.mockClear()
+
+    await user.click(screen.getByRole('combobox', { name: 'Recognition model' }))
+    expect(screen.getByRole('option', { name: 'Apple System Speech Recognition' })).toBeEnabled()
+    expect(
+      screen.queryByRole('option', { name: /Disabled STT|Provider STT|GPT Realtime|ElevenLabs STT|Gemini STT/ })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('option', { name: 'Whisper (OpenAI)' }))
+    rerender(<VoiceSettings />)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.model_id')).toBe(cloudRecognition.id)
+    await waitFor(() => expect(recognitionStatus()).toHaveTextContent('Ready'))
+    expect(voice.resolveTranscription).toHaveBeenLastCalledWith({ modelId: cloudRecognition.id })
+    expect(voice.listTranscriptionLocales).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('combobox', { name: 'Speech model' }))
+    expect(screen.getByRole('option', { name: 'Apple System Speech' })).toBeEnabled()
+    expect(screen.getByRole('option', { name: 'Cloud Speech (OpenAI)' })).toBeEnabled()
+    expect(
+      screen.queryByRole('option', { name: /Disabled TTS|Provider TTS|GPT Realtime|Gemini TTS/ })
+    ).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+  })
+
+  it('lists a language-independent cloud voice and previews it with the existing playback service', async () => {
+    setProviderCatalog([openai], [cloudSpeech])
+    voice.listVoices.mockImplementation(async (modelId) =>
+      modelId === cloudSpeech.id ? [{ id: 'marin', name: 'Marin', language: '' }] : []
+    )
+    voice.resolveSpeech.mockImplementation(async ({ modelId, voice }) => ({
+      modelId,
+      voice: voice ?? 'marin',
+      speed: 1,
+      status: { status: 'ready' }
+    }))
+    const user = userEvent.setup()
+    const { rerender } = render(<VoiceSettings />)
+    await user.click(screen.getByRole('combobox', { name: 'Speech model' }))
+    await user.click(screen.getByRole('option', { name: 'Cloud Speech (OpenAI)' }))
+    rerender(<VoiceSettings />)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.speech.model_id')).toBe(cloudSpeech.id)
+    const select = screen.getByRole('combobox', { name: 'Speech voice' })
+    await waitFor(() => expect(select).toHaveTextContent('Language default · Marin'))
+    await user.click(select)
+    await user.click(screen.getByRole('option', { name: 'Marin' }))
+    rerender(<VoiceSettings />)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.speech.voice_id')).toBe('marin')
+    const preview = screen.getByRole('button', { name: 'Preview voice' })
+    await waitFor(() => expect(preview).toBeEnabled())
+    await user.click(preview)
+    expect(voice.listVoices).toHaveBeenCalledWith(cloudSpeech.id)
+    expect(voice.resolveSpeech).toHaveBeenCalledWith(
+      expect.objectContaining({ modelId: cloudSpeech.id, voice: 'marin' })
+    )
+    expect(voice.speechStart).toHaveBeenCalledWith(
+      expect.objectContaining({ trigger: 'manual', sourceLabel: 'preview' })
+    )
+  })
+
+  it('keeps local speech selected when the user declines sending automatic replies to a cloud provider', async () => {
+    setProviderCatalog([openai], [cloudSpeech])
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.voice.speech.model_id': APPLE_TTS_MODEL_ID,
+      'feature.voice.auto_read.enabled': true,
+      'feature.voice.auto_read.disclosure_confirmed': true
+    })
+    confirm.mockResolvedValue(false)
+    const user = userEvent.setup()
+    render(<VoiceSettings />)
+    await user.click(screen.getByRole('combobox', { name: 'Speech model' }))
+    await user.click(screen.getByRole('option', { name: 'Cloud Speech (OpenAI)' }))
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Enable cloud auto-read?' }))
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.speech.model_id')).toBe(APPLE_TTS_MODEL_ID)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.auto_read.enabled')).toBe(true)
+  })
+
+  it('saves realtime model, voice and audio output choices, excludes unsupported realtime relays, and opens Provider Settings', async () => {
+    const otherRealtime = providerModel('openai', 'gpt-realtime-mini', 'GPT Realtime Mini', [MODEL_CAPABILITY.REALTIME])
+    const unsupportedRelay = provider('relay', 'Relay')
+    const relayRealtime = providerModel('relay', 'gpt-4o-realtime-preview', 'Relay Realtime', [
+      MODEL_CAPABILITY.REALTIME
+    ])
+    setProviderCatalog([openai, unsupportedRelay], [cloudSpeech, realtime, otherRealtime, relayRealtime])
+    voice.listVoices.mockImplementation(async (modelId) =>
+      modelId === realtime.id ? [{ id: 'cedar', name: 'Cedar', language: '' }] : []
+    )
+    const user = userEvent.setup()
+    const { rerender } = render(<VoiceSettings />)
+    const modelSelect = screen.getByRole('combobox', { name: 'Realtime model' })
+    await user.click(modelSelect)
+    expect(screen.queryByRole('option', { name: 'Cloud Speech (OpenAI)' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Relay Realtime (Relay)' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('option', { name: 'GPT Realtime (OpenAI)' }))
+    rerender(<VoiceSettings />)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.realtime.model_id')).toBe(realtime.id)
+    const voiceSelect = screen.getByRole('combobox', { name: 'Realtime voice' })
+    await waitFor(() => expect(voiceSelect).toBeEnabled())
+    await user.click(voiceSelect)
+    await user.click(screen.getByRole('option', { name: 'Cedar' }))
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.realtime.voice_id')).toBe('cedar')
+    await user.click(modelSelect)
+    await user.click(screen.getByRole('option', { name: 'GPT Realtime Mini (OpenAI)' }))
+    rerender(<VoiceSettings />)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.realtime.voice_id')).toBe('')
+    expect(voiceSelect).toBeDisabled()
+
+    vi.mocked(navigator.mediaDevices.enumerateDevices).mockResolvedValue([
+      { kind: 'audiooutput', deviceId: 'speaker', label: 'USB Speaker' },
+      { kind: 'audioinput', deviceId: 'microphone', label: 'USB Microphone' },
+      { kind: 'audiooutput', deviceId: 'default', label: 'Duplicate default' }
+    ] as MediaDeviceInfo[])
+    await act(async () => navigator.mediaDevices.dispatchEvent(new Event('devicechange')))
+    const outputSelect = screen.getByRole('combobox', { name: 'Audio output' })
+    await user.click(outputSelect)
+    expect(screen.queryByRole('option', { name: /USB Microphone|Duplicate default/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('option', { name: 'USB Speaker' }))
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.realtime.output_device_id')).toBe('speaker')
+    rerender(<VoiceSettings />)
+    await user.click(outputSelect)
+    await user.click(screen.getByRole('option', { name: 'Follow system default' }))
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.realtime.output_device_id')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Open Provider Settings' }))
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings/provider' })
   })
 
   it('shows the follow-interface recognition language label while transcription locales are still loading', () => {

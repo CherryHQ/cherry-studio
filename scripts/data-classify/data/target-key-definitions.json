@@ -206,7 +206,7 @@
       "type": "string",
       "defaultValue": "",
       "status": "classified",
-      "description": "Exact local ASR model selection; empty means no explicit selection"
+      "description": "Exact local or cloud ASR model selection; empty means no explicit selection"
     },
     {
       "targetKey": "feature.voice.recognition.language",
@@ -220,14 +220,14 @@
       "type": "string",
       "defaultValue": "",
       "status": "classified",
-      "description": "Exact local TTS model selection; empty means no explicit selection"
+      "description": "Exact local or cloud TTS model selection; empty means no explicit selection"
     },
     {
       "targetKey": "feature.voice.speech.voice_id",
       "type": "string",
       "defaultValue": "",
       "status": "classified",
-      "description": "Exact installed system voice identifier; empty means no explicit selection"
+      "description": "Exact voice identifier for the selected speech model; empty means no explicit selection"
     },
     {
       "targetKey": "feature.voice.speech.speed",
@@ -242,6 +242,27 @@
       "defaultValue": "",
       "status": "classified",
       "description": "Speech language; empty is omitted at the Voice call boundary"
+    },
+    {
+      "targetKey": "feature.voice.realtime.model_id",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Exact provider model ID for realtime conversations; empty means no selection"
+    },
+    {
+      "targetKey": "feature.voice.realtime.voice_id",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Exact realtime voice ID; empty follows the model default"
+    },
+    {
+      "targetKey": "feature.voice.realtime.output_device_id",
+      "type": "string",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Exact realtime audio output device ID; null follows the system default"
     },
     {
       "targetKey": "feature.voice.auto_read.enabled",

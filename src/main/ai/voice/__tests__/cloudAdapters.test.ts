@@ -260,6 +260,25 @@ describe('cloud voice execution', () => {
     expect(new Headers(request?.headers).get('xi-api-key')).toBe(key)
   })
 
+  it.each([
+    ['openai', 'gpt-realtime', { id: 'marin', name: 'Marin', language: '' }],
+    ['gemini', 'gemini-2.5-flash-native-audio-preview-12-2025', { id: 'Aoede', name: 'Aoede', language: '' }],
+    [
+      'volcengine-speech',
+      'doubao-realtime',
+      { id: 'zh_female_vv_jupiter_bigtts', name: 'Vivi (Realtime)', language: 'zh-CN' }
+    ]
+  ])('lists %s realtime voices without a speech endpoint or API request', async (providerId, apiModelId, voice) => {
+    const id = createUniqueModelId(providerId, apiModelId)
+    vi.mocked(providerService.getByProviderId).mockReturnValue(makeProvider({ id: providerId }))
+    vi.mocked(modelService.getByKey).mockReturnValue(
+      makeModel({ id, providerId, apiModelId, capabilities: [MODEL_CAPABILITY.REALTIME] })
+    )
+    await expect(listCloudVoices(id)).resolves.toContainEqual(voice)
+    expect(providerService.getRotatedApiKey).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('streams MiniMax global audio using its regional host and wire model id', async () => {
     const id = configure(
       'minimax-global',
