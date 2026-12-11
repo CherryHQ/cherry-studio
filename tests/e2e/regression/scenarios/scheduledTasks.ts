@@ -71,7 +71,7 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
         window.api.ipcApi.request('ai.agent.create', {
           name,
           model,
-          type: 'pi',
+          type: 'pi-durable',
           configuration: { permission_mode: 'bypassPermissions' }
         }),
       { name: agentName, model: createUniqueModelId(providerId, server.modelId) }
@@ -101,7 +101,7 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
     await screenshot('MP-58 invalid cron validation')
     await dialog.getByRole('combobox', { name: 'Execution Frequency', exact: true }).click()
     await page.getByRole('option', { name: 'Custom interval', exact: true }).click()
-    await dialog.getByRole('textbox', { name: 'Interval', exact: true }).fill('1')
+    await dialog.getByRole('spinbutton', { name: 'Interval', exact: true }).fill('1')
     await dialog.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(dialog).toBeHidden()
     const card = page.getByRole('region', { name: 'Active', exact: true }).getByRole('button').filter({ hasText: name })

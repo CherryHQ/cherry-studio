@@ -34,6 +34,7 @@ export interface DoctorDialogParams {
   readonly initialDescription?: string
   readonly chatTopicId?: string
   readonly initialRunTier?: DoctorRunTier
+  readonly settingsLayout?: boolean
 }
 
 type DoctorDialogProps = DoctorDialogParams & PopupInjectedProps<Record<string, never>>
@@ -43,6 +44,7 @@ export function DoctorDialog({
   initialDescription,
   initialPanel,
   initialRunTier,
+  settingsLayout,
   open,
   resolve
 }: DoctorDialogProps) {
@@ -182,6 +184,7 @@ export function DoctorDialog({
           <DiagnosticUploadPanel
             ref={reportPanelRef}
             chatTopicId={chatTopicId}
+            settingsLayout={settingsLayout}
             description={controller.session.descriptionDraft}
             onBusyChange={setReportBusy}
             onDescriptionChange={controller.setDescription}

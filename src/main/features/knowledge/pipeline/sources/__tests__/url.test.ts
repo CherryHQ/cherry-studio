@@ -1,16 +1,13 @@
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WebSearchError } from '@cherrystudio/web-search'
 
 const fetchUrlsUnprocessedMock = vi.hoisted(() => vi.fn())
 
-vi.mock('@application', async () => {
-  const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  return mockApplicationFactory({
-    WebSearchService: { fetchUrlsUnprocessed: fetchUrlsUnprocessedMock },
-    PreferenceService: { get: () => 'en-US' }
-  } as never)
-})
+vi.mock('@main/services/webSearch', () => ({
+  webSearchService: { fetchUrlsUnprocessed: fetchUrlsUnprocessedMock }
+}))
 
 vi.mock('@logger', () => ({
   loggerService: {
@@ -52,6 +49,7 @@ function createDeferred<T>() {
 
 describe('fetchKnowledgeWebPage', () => {
   beforeEach(() => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
     vi.useRealTimers()
     fetchUrlsUnprocessedMock.mockReset()
   })

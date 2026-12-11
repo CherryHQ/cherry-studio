@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -18,6 +18,8 @@ import { BrowserSessionService } from '@main/features/browser'
 import type * as FileUtils from '@main/utils/file'
 
 import { GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL, SHELL_PLAN_DENIAL } from '../guardRules'
+import { createClaudeCodeQueryOptions } from '../queryOptions'
+import type * as SandboxSettings from '../sandboxSettings'
 
 const APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies()
   .filter(({ approval }) => approval !== 'auto')
@@ -69,7 +71,13 @@ const mocks = vi.hoisted(() => ({
   getTurnTrustedNotifyChannels: vi.fn(),
   rtkRewrite: vi.fn(),
   platform: { isLinux: false, isMac: false },
-  isWin: false
+  isWin: false,
+  sandboxAvailability: vi.fn()
+}))
+
+vi.mock('../sandboxSettings', async (importOriginal) => ({
+  ...(await importOriginal<typeof SandboxSettings>()),
+  checkClaudeCodeSandboxAvailability: mocks.sandboxAvailability
 }))
 
 vi.mock('electron', () => ({
@@ -333,6 +341,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     mocks.applicationGetPath.mockImplementation((key: string) => `/app/${key}`)
     mocks.platform.isLinux = false
     mocks.platform.isMac = false
+    mocks.sandboxAvailability.mockResolvedValue({ available: false, reason: 'not under test' })
     mocks.getShellEnv.mockResolvedValue({})
     mocks.refreshShellEnv.mockResolvedValue({})
     mocks.getBinaryPath.mockResolvedValue('/usr/local/bin/bun')
@@ -501,6 +510,22 @@ describe('buildClaudeCodeSessionSettings', () => {
     )
 
     expect(settings.settings).toMatchObject({ cleanupPeriodDays: 365_000 })
+  })
+
+  it('excludes personal Claude instructions from the ancestor walk while allowing workspace settings', async () => {
+    const settings = await buildClaudeCodeSessionSettings(
+      {
+        id: 'session-1',
+        agentId: 'agent-1',
+        workspace: { type: 'user', path: '/workspace/project' }
+      } as never,
+      {} as never
+    )
+
+    expect(settings.settings).toMatchObject({
+      claudeMdExcludes: ['/app/external.claude.config/CLAUDE.md', '/app/external.claude.config/rules/**']
+    })
+    expect(settings.settingSources).toContain('project')
   })
 
   it('only overrides commit attribution when the preference explicitly turns it off', async () => {
@@ -880,6 +905,168 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.skills).not.toContain('pdf') // shared SKILL.md name never whitelisted
     expect(settings.skills).not.toContain('pdf-legacy') // disabled skill excluded
     expect(settings.skills?.some((skill) => path.isAbsolute(skill))).toBe(false)
+  })
+
+  describe('managed skill working directories', () => {
+    let root: string
+    let workspace: string
+    let library: string
+    let mirror: string
+    let installed: string
+    let mirrored: string
+    let outside: string
+
+    beforeEach(async () => {
+      root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'claude-skill-roots-')))
+      workspace = path.join(root, 'workspace')
+      library = path.join(root, 'Skills')
+      mirror = path.join(root, 'Agents', '.claude', 'skills')
+      installed = path.join(library, 'enabled-skill')
+      mirrored = path.join(mirror, 'enabled-skill')
+      outside = path.join(root, 'outside')
+      await Promise.all(
+        [workspace, installed, mirrored, outside, path.join(library, 'disabled-skill')].map((directory) =>
+          mkdir(directory, { recursive: true })
+        )
+      )
+      await writeFile(path.join(library, 'file-not-directory'), '')
+      mocks.applicationGetPath.mockImplementation((key: string, filename?: string) => {
+        const base =
+          key === 'feature.agents.skills' ? library : key === 'feature.agents.claude.skills' ? mirror : `/app/${key}`
+        return filename ? path.join(base, filename) : base
+      })
+      mocks.listSkills.mockResolvedValue([
+        { folderName: 'enabled-skill', isEnabled: true, source: 'local' },
+        { folderName: 'enabled-skill', isEnabled: true, source: 'local' },
+        { folderName: 'disabled-skill', isEnabled: false, source: 'local' },
+        { folderName: 'missing-skill', isEnabled: true, source: 'local' },
+        { folderName: 'file-not-directory', isEnabled: true, source: 'local' },
+        { folderName: 'replaced-skill', isEnabled: true, source: 'local' },
+        { folderName: '', isEnabled: true, source: 'local' }
+      ])
+    })
+
+    afterEach(async () => {
+      await rm(root, { recursive: true, force: true })
+    })
+
+    const build = () =>
+      buildClaudeCodeSessionSettings(
+        { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: workspace } } as never,
+        {} as never
+      )
+
+    it('gives the Full Access SDK only persistent folders for enabled user skills', async () => {
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { permission_mode: 'bypassPermissions' } })
+      await symlink(outside, path.join(library, 'replaced-skill'), 'junction')
+      await symlink(outside, path.join(mirror, 'replaced-skill'), 'junction')
+      const options = createClaudeCodeQueryOptions({ modelId: 'claude-sonnet', settings: await build() })
+
+      expect(options.permissionMode).toBe('bypassPermissions')
+      expect(options.additionalDirectories).toEqual([path.join('/app/feature.agents.data', 'agent-1'), installed])
+    })
+
+    it('directs tools to the installed skill instead of its detached discovery copy', async () => {
+      const settings = await build()
+
+      expect(settings.systemPrompt).toMatchObject({
+        append: expect.stringContaining(JSON.stringify(installed))
+      })
+    })
+
+    it.each(['Write', 'Edit'])('retains normal approval for %s on a detached user skill copy', async (tool) => {
+      const decide = fileDecision(await build())
+
+      await expect(decide(tool, path.join(mirrored, 'reference.md'))).resolves.toBe('ask')
+      await expect(decide(tool, path.join(installed, 'reference.md'))).resolves.toBeUndefined()
+    })
+
+    it('keeps built-in skills discoverable without adding their shared directories to the Full Access SDK query', async () => {
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { permission_mode: 'bypassPermissions' } })
+      await Promise.all(
+        [library, mirror].map((parent) => mkdir(path.join(parent, 'builtin-skill'), { recursive: true }))
+      )
+      mocks.listSkills.mockResolvedValue([
+        { folderName: 'builtin-skill', isEnabled: true, source: 'builtin' },
+        { folderName: 'enabled-skill', isEnabled: true, source: 'local' }
+      ])
+      const settings = await build()
+      const options = createClaudeCodeQueryOptions({ modelId: 'claude-sonnet', settings })
+
+      expect(options.skills).toEqual(['builtin-skill', 'enabled-skill'])
+      expect(options.additionalDirectories).toEqual([path.join('/app/feature.agents.data', 'agent-1'), installed])
+    })
+
+    it.each(['Write', 'Edit'])('retains approval for %s on a shared built-in skill mirror', async (tool) => {
+      mocks.listSkills.mockResolvedValue([{ folderName: 'enabled-skill', isEnabled: true, source: 'builtin' }])
+      const decide = fileDecision(await build())
+
+      await expect(decide(tool, path.join(mirrored, 'reference.md'))).resolves.toBe('ask')
+    })
+
+    it('does not add host skill folders for sealed agents', async () => {
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { builtin_role: 'support' } })
+      const settings = await build()
+
+      expect(settings.additionalDirectories).toEqual([path.join('/app/feature.agents.data', 'agent-1')])
+      expect(settings.settingSources).toEqual([])
+      expect(JSON.stringify(settings.systemPrompt)).not.toContain('Managed Skill Directories')
+    })
+
+    function fileDecision(settings: Awaited<ReturnType<typeof build>>) {
+      const hook = settings.hooks?.PreToolUse?.[0]?.hooks.find((candidate) => candidate.name === 'toolGuardHook')
+      expect(hook).toBeDefined()
+      return async (toolName: string, filePath: string) => {
+        const result = await hook!(
+          { hook_event_name: 'PreToolUse', tool_name: toolName, tool_input: { file_path: filePath } } as never,
+          'tool-use-1',
+          {} as never
+        )
+        return (result as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput
+          ?.permissionDecision
+      }
+    }
+
+    it('uses real paths for skill file operations without allowing disabled skills or symlink escapes', async () => {
+      await symlink(outside, path.join(installed, 'escape'), 'junction')
+      await rm(mirrored, { recursive: true })
+      await symlink(installed, mirrored, 'junction')
+      const settings = await build()
+      const decide = fileDecision(settings)
+
+      for (const tool of ['Read', 'Write', 'Edit']) {
+        await expect(decide(tool, path.join(mirrored, 'reference.md'))).resolves.toBeUndefined()
+        await expect(decide(tool, path.join(library, 'disabled-skill', 'reference.md'))).resolves.toBe('ask')
+        await expect(decide(tool, path.join(installed, 'escape', 'private.txt'))).resolves.toBe('ask')
+        await expect(decide(tool, path.join(outside, 'private.txt'))).resolves.toBe('ask')
+      }
+      expect(settings.additionalDirectories).toEqual([path.join('/app/feature.agents.data', 'agent-1'), installed])
+    })
+
+    it('keeps ordinary skill Bash available in Full Access and retains mandatory command denials', async () => {
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { permission_mode: 'bypassPermissions' } })
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: () => ({ approval: 'auto' }),
+        isDisabled: () => false,
+        getPermissionMode: () => 'bypassPermissions',
+        update: vi.fn(),
+        setPermissionMode: vi.fn()
+      })
+      const settings = await build()
+      const options = { signal: new AbortController().signal, toolUseID: 'tool-use-1', requestId: 'request-1' }
+      const script = { command: `bash "${path.join(installed, 'run.sh').replaceAll('\\', '/')}"` }
+
+      await expect(settings.canUseTool!('Bash', script, options)).resolves.toEqual({
+        behavior: 'allow',
+        updatedInput: script
+      })
+      await expect(settings.canUseTool!('Bash', { command: 'mise use --global node' }, options)).resolves.toMatchObject(
+        {
+          behavior: 'deny',
+          message: expect.stringContaining('direct mise mutation')
+        }
+      )
+    })
   })
 
   it('keeps Task management available on newer models while leaving TodoWrite disabled', async () => {
@@ -1708,6 +1895,253 @@ describe('buildClaudeCodeSessionSettings', () => {
         expect(mocks.approvalRegister).not.toHaveBeenCalled()
       }
     )
+
+    it('reevaluates parked Write and Bash approvals on permission mode change while keeping AskUserQuestion pending', async () => {
+      let currentMode = 'default'
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn((name: string) => ({
+          approval:
+            currentMode === 'bypassPermissions'
+              ? 'auto'
+              : currentMode === 'acceptEdits' && name === 'Write'
+                ? 'auto'
+                : 'prompt'
+        })),
+        isDisabled: vi.fn(() => false),
+        getPermissionMode: vi.fn(() => currentMode),
+        update: vi.fn(),
+        setPermissionMode: vi.fn((next: string) => {
+          currentMode = next
+        })
+      })
+      const originalGet = mocks.applicationGet.getMockImplementation()!
+      mocks.applicationGet.mockImplementation((name: string) =>
+        name === 'AgentSessionRuntimeService'
+          ? { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
+          : originalGet(name)
+      )
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+
+      // 1. Write parked in default -> bypassPermissions allows it; plan blocks it.
+      const writeInput = { file_path: '/workspace/project/out.txt', content: 'hi' }
+      const writePending = settings.canUseTool!('Write', writeInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-write',
+        requestId: 'req-write',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const writeReg = mocks.approvalRegister.mock.lastCall![0]
+      await expect(writeReg.reevaluate!()).resolves.toBeUndefined()
+      currentMode = 'plan'
+      await expect(writeReg.reevaluate!()).resolves.toMatchObject({ approved: false, reevaluated: true })
+      currentMode = 'bypassPermissions'
+      const writeDecision = await writeReg.reevaluate!()
+      expect(writeDecision).toEqual({ approved: true, reevaluated: true, updatedInput: writeInput })
+      if (!writeDecision) throw new Error('Expected writeDecision')
+      writeReg.resolve(writeDecision)
+      await expect(writePending).resolves.toEqual({ behavior: 'allow', updatedInput: writeInput })
+
+      // 2. Bash parked in default -> stays pending in acceptEdits, allowed in bypassPermissions without stale-context denial.
+      currentMode = 'default'
+      mocks.approvalRegister.mockClear()
+      const bashInput = { command: 'echo hello' }
+      const bashPending = settings.canUseTool!('Bash', bashInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-bash',
+        requestId: 'req-bash',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const bashReg = mocks.approvalRegister.mock.lastCall![0]
+      currentMode = 'acceptEdits'
+      await expect(bashReg.reevaluate!()).resolves.toBeUndefined()
+      currentMode = 'bypassPermissions'
+      const bashDecision = await bashReg.reevaluate!()
+      expect(bashDecision).toEqual({ approved: true, reevaluated: true, updatedInput: bashInput })
+      if (!bashDecision) throw new Error('Expected bashDecision')
+      bashReg.resolve(bashDecision)
+      await expect(bashPending).resolves.toEqual({ behavior: 'allow', updatedInput: bashInput })
+
+      // 3. AskUserQuestion never provides a mode-switch reevaluator.
+      mocks.approvalRegister.mockClear()
+      void settings.canUseTool!(
+        'AskUserQuestion',
+        { questions: [] },
+        {
+          signal: new AbortController().signal,
+          toolUseID: 'tu-ask',
+          requestId: 'req-ask',
+          matchedAskRule: undefined
+        }
+      )
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      expect(mocks.approvalRegister.mock.lastCall![0].reevaluate).toBeUndefined()
+    })
+
+    it('allows parked safe Bash on switch to auto while preserving explicit approval holds', async () => {
+      let currentMode = 'default'
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn((name: string) => ({
+          approval:
+            currentMode === 'bypassPermissions'
+              ? 'auto'
+              : currentMode === 'acceptEdits' && name === 'Write'
+                ? 'auto'
+                : 'prompt'
+        })),
+        isDisabled: vi.fn(() => false),
+        getPermissionMode: vi.fn(() => currentMode),
+        update: vi.fn(),
+        setPermissionMode: vi.fn((next: string) => {
+          currentMode = next
+        })
+      })
+      const originalGet = mocks.applicationGet.getMockImplementation()!
+      mocks.applicationGet.mockImplementation((name: string) =>
+        name === 'AgentSessionRuntimeService'
+          ? { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
+          : originalGet(name)
+      )
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+
+      // 1. Safe Bash parked in default -> auto allows it.
+      const safeInput = { command: 'echo hello' }
+      const safePending = settings.canUseTool!('Bash', safeInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-safe-bash',
+        requestId: 'req-safe-bash',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const safeReg = mocks.approvalRegister.mock.lastCall![0]
+      currentMode = 'auto'
+      const safeDecision = await safeReg.reevaluate!()
+      expect(safeDecision).toEqual({ approved: true, reevaluated: true, updatedInput: safeInput })
+      if (!safeDecision) throw new Error('Expected safeDecision')
+      safeReg.resolve(safeDecision)
+      await expect(safePending).resolves.toEqual({ behavior: 'allow', updatedInput: safeInput })
+
+      // 2. Global install Bash parked in default -> auto keeps it pending; bypassPermissions allows it.
+      currentMode = 'default'
+      mocks.approvalRegister.mockClear()
+      const installInput = { command: 'npm install -g left-pad' }
+      const installPending = settings.canUseTool!('Bash', installInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-install-bash',
+        requestId: 'req-install-bash',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const installReg = mocks.approvalRegister.mock.lastCall![0]
+      currentMode = 'auto'
+      await expect(installReg.reevaluate!()).resolves.toBeUndefined()
+      currentMode = 'bypassPermissions'
+      const installDecision = await installReg.reevaluate!()
+      expect(installDecision).toEqual({ approved: true, reevaluated: true, updatedInput: installInput })
+      if (!installDecision) throw new Error('Expected installDecision')
+      installReg.resolve(installDecision)
+      await expect(installPending).resolves.toEqual({ behavior: 'allow', updatedInput: installInput })
+
+      // 3. Safe Bash with explicit matchedAskRule parked in default -> auto keeps it pending.
+      currentMode = 'default'
+      mocks.approvalRegister.mockClear()
+      const askRulePending = settings.canUseTool!('Bash', safeInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-ask-rule-bash',
+        requestId: 'req-ask-rule-bash',
+        matchedAskRule: 'Bash(echo *)' as never
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const askRuleReg = mocks.approvalRegister.mock.lastCall![0]
+      currentMode = 'auto'
+      await expect(askRuleReg.reevaluate!()).resolves.toBeUndefined()
+      askRuleReg.resolve({ approved: false })
+      await expect(askRulePending).resolves.toMatchObject({ behavior: 'deny' })
+    })
+
+    it('denies parked Write on mode-switch reevaluation when Write has been disabled', async () => {
+      let currentMode = 'default'
+      const disabled = new Set<string>()
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn((name: string) => ({
+          approval:
+            currentMode === 'bypassPermissions'
+              ? 'auto'
+              : currentMode === 'acceptEdits' && name === 'Write'
+                ? 'auto'
+                : 'prompt'
+        })),
+        isDisabled: vi.fn((name: string) => disabled.has(name)),
+        getPermissionMode: vi.fn(() => currentMode),
+        update: vi.fn(),
+        setPermissionMode: vi.fn((next: string) => {
+          currentMode = next
+        })
+      })
+      const originalGet = mocks.applicationGet.getMockImplementation()!
+      mocks.applicationGet.mockImplementation((name: string) =>
+        name === 'AgentSessionRuntimeService'
+          ? { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
+          : originalGet(name)
+      )
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+
+      const writeInput = { file_path: '/workspace/project/out.txt', content: 'hi' }
+      const writePending = settings.canUseTool!('Write', writeInput, {
+        signal: new AbortController().signal,
+        toolUseID: 'tu-write-disabled',
+        requestId: 'req-write-disabled',
+        matchedAskRule: undefined
+      })
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const writeReg = mocks.approvalRegister.mock.lastCall![0]
+
+      disabled.add('Write')
+      currentMode = 'acceptEdits'
+      await expect(writeReg.reevaluate!()).resolves.toEqual({
+        approved: false,
+        reevaluated: true,
+        reason: 'The Write tool is disabled for this agent.'
+      })
+      currentMode = 'bypassPermissions'
+      const decision = await writeReg.reevaluate!()
+      expect(decision).toEqual({
+        approved: false,
+        reevaluated: true,
+        reason: 'The Write tool is disabled for this agent.'
+      })
+      if (!decision) throw new Error('Expected deny decision')
+      writeReg.resolve(decision)
+      await expect(writePending).resolves.toEqual({
+        behavior: 'deny',
+        message: 'The Write tool is disabled for this agent.'
+      })
+    })
 
     it('denies non-read-only Bash via both PreToolUse and canUseTool in plan mode while passing read-only exploration', async () => {
       const settings = await installSettings('plan', 'stream')
@@ -3461,6 +3895,217 @@ describe('buildClaudeCodeSessionSettings', () => {
       disposeToolPolicySnapshot('session-1')
 
       expect(mocks.mcpSubscriptionDispose).toHaveBeenCalledOnce()
+    })
+  })
+
+  describe('Bash sandbox wiring', () => {
+    function useAgent(configuration: Record<string, unknown>) {
+      mocks.getAgent.mockReturnValue({
+        id: 'agent-1',
+        type: 'claude-code',
+        model: 'anthropic::claude-sonnet',
+        mcps: [],
+        allowedTools: [],
+        configuration
+      })
+    }
+
+    function build() {
+      return buildClaudeCodeSessionSettings(
+        { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+        {} as never
+      )
+    }
+
+    async function preToolUseDecision(
+      settings: Awaited<ReturnType<typeof buildClaudeCodeSessionSettings>>,
+      toolInput: Record<string, unknown>
+    ) {
+      const hook = settings.hooks?.PreToolUse?.[0]?.hooks.find((candidate) => candidate.name === 'toolGuardHook')
+      const output = await hook?.(
+        { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: toolInput } as never,
+        'tool-use-1',
+        {} as never
+      )
+      return (output as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput
+        ?.permissionDecision
+    }
+
+    beforeEach(() => {
+      mocks.sandboxAvailability.mockResolvedValue({ available: true })
+    })
+
+    describe('on Linux', () => {
+      const untrustedPath = [
+        'tools',
+        '',
+        '/workspace/project/node_modules/.bin',
+        '/app/feature.agents.data/agent-1/bin',
+        `/tmp/claude-${process.getuid?.() ?? 0}/bin`,
+        '/tmp/claude/bin',
+        '/usr/local/bin',
+        '/usr/bin'
+      ].join(path.delimiter)
+
+      beforeEach(() => {
+        mocks.platform.isLinux = true
+        mocks.getShellEnv.mockResolvedValue({ PATH: untrustedPath, DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/bus' })
+      })
+
+      it('probes and sandboxes the CLI with only PATH entries the session cannot write', async () => {
+        useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
+
+        const settings = await build()
+
+        const trusted = ['/usr/local/bin', '/usr/bin'].join(path.delimiter)
+        expect(mocks.sandboxAvailability.mock.calls[0][1].PATH).toBe(trusted)
+        expect(settings.sandbox).toBeDefined()
+        expect(settings.env?.PATH).toBe(trusted)
+      })
+
+      it('keeps per-call approval and the session PATH when the trusted dependencies are missing', async () => {
+        mocks.sandboxAvailability.mockResolvedValue({ available: false, reason: 'bubblewrap (bwrap) not installed' })
+        useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
+
+        const settings = await build()
+
+        expect(settings.sandbox).toBeUndefined()
+        expect(settings.env?.PATH).toBe(untrustedPath)
+        await expect(preToolUseDecision(settings, { command: 'ls' })).resolves.toBe('ask')
+      })
+    })
+
+    it('sandboxes Support Bash on macOS and runs local commands without asking (AC1, AC2)', async () => {
+      useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
+
+      const settings = await build()
+
+      expect(settings.sandbox).toMatchObject({
+        enabled: true,
+        failIfUnavailable: true,
+        autoAllowBashIfSandboxed: true,
+        network: { strictAllowlist: true, allowedDomains: [] },
+        filesystem: { denyRead: ['/app/sys.home'], allowRead: expect.arrayContaining(['/app/sys.home/.gitconfig']) }
+      })
+      // Relative PATH entries must resolve in the probe as they will for the CLI.
+      expect(mocks.sandboxAvailability).toHaveBeenCalledWith(expect.any(String), expect.any(Object), settings.cwd)
+      await expect(preToolUseDecision(settings, { command: 'ls -la' })).resolves.toBeUndefined()
+      // A blocked file access reports no violation the escape hook can read, so the prompt states the limits.
+      expect(JSON.stringify(settings.systemPrompt)).toContain('dangerouslyDisableSandbox')
+    })
+
+    it('shows the Bash card with the sandbox reason when a command asks to leave (AC3)', async () => {
+      useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn(() => ({ approval: 'auto' })),
+        isDisabled: vi.fn(() => false),
+        getPermissionMode: vi.fn(() => 'acceptEdits'),
+        update: vi.fn(),
+        setPermissionMode: vi.fn()
+      })
+      const settings = await build()
+      const emit = vi.fn()
+      settings.approvalEmitter!.emit = emit
+      const input = { command: 'gh issue create --title bug', dangerouslyDisableSandbox: true }
+
+      await expect(preToolUseDecision(settings, input)).resolves.toBe('ask')
+      void settings.canUseTool!('Bash', input, {
+        signal: new AbortController().signal,
+        toolUseID: 'escape',
+        matchedAskRule: undefined
+      } as never)
+
+      await vi.waitFor(() =>
+        expect(emit).toHaveBeenCalledWith(
+          expect.objectContaining({
+            toolName: 'Bash',
+            input,
+            providerMetadata: {
+              cherry: expect.objectContaining({
+                commandPolicy: expect.objectContaining({ reason: expect.stringContaining('outside the sandbox') })
+              })
+            }
+          })
+        )
+      )
+    })
+
+    it('keeps per-call approval and no sandbox for Support when the CLI reports none', async () => {
+      mocks.sandboxAvailability.mockResolvedValue({ available: false, reason: 'bubblewrap is not installed' })
+      useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
+
+      const settings = await build()
+
+      expect(settings.sandbox).toBeUndefined()
+      await expect(preToolUseDecision(settings, { command: 'ls -la' })).resolves.toBe('ask')
+      expect(JSON.stringify(settings.systemPrompt)).not.toContain('dangerouslyDisableSandbox')
+    })
+
+    it.each([
+      ['Assistant', { builtin_role: 'assistant' }],
+      ['Doctor', { builtin_role: 'doctor' }],
+      ['a user Agent', {}]
+    ])('gives %s no sandbox (AC7)', async (_label, configuration) => {
+      useAgent(configuration)
+
+      expect((await build()).sandbox).toBeUndefined()
+    })
+
+    describe('escape guidance on network denials (AC12)', () => {
+      const denial =
+        'Exit code 1\n<sandbox_violations>\ndeny network-outbound api.github.com:443 (host is not on the allow list)\n</sandbox_violations>'
+
+      async function guidanceFor(
+        settings: Awaited<ReturnType<typeof buildClaudeCodeSessionSettings>>,
+        event: 'PostToolUse' | 'PostToolUseFailure',
+        toolInput: Record<string, unknown>
+      ) {
+        const input = {
+          hook_event_name: event,
+          tool_name: 'Bash',
+          tool_input: toolInput,
+          tool_use_id: 'tool-use-1',
+          ...(event === 'PostToolUse' ? { tool_response: { stdout: '', stderr: denial } } : { error: denial })
+        }
+        const outputs = await Promise.all(
+          (settings.hooks?.[event]?.[0]?.hooks ?? []).map((hook) => hook(input as never, 'tool-use-1', {} as never))
+        )
+        return outputs
+          .map((output) => (output as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput)
+          .map((specific) => specific?.additionalContext)
+          .filter((context): context is string => context !== undefined)
+      }
+
+      it.each(['PostToolUse', 'PostToolUseFailure'] as const)(
+        'tells the model how to escape after a sandboxed denial reported through %s',
+        async (event) => {
+          useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
+          const settings = await build()
+
+          const [guidance, ...rest] = await guidanceFor(settings, event, { command: 'gh auth status' })
+
+          expect(rest).toEqual([])
+          expect(guidance).toContain('api.github.com')
+          expect(guidance).toContain('`dangerouslyDisableSandbox: true`')
+        }
+      )
+
+      it('adds nothing to an escape call', async () => {
+        useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
+        const settings = await build()
+
+        await expect(
+          guidanceFor(settings, 'PostToolUseFailure', { command: 'gh auth status', dangerouslyDisableSandbox: true })
+        ).resolves.toEqual([])
+      })
+
+      it('adds nothing when the session has no sandbox', async () => {
+        mocks.sandboxAvailability.mockResolvedValue({ available: false, reason: 'bubblewrap is not installed' })
+        useAgent({ builtin_role: 'support', permission_mode: 'acceptEdits' })
+        const settings = await build()
+
+        await expect(guidanceFor(settings, 'PostToolUseFailure', { command: 'gh auth status' })).resolves.toEqual([])
+      })
     })
   })
 })

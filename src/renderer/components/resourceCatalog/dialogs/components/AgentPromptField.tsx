@@ -41,6 +41,7 @@ const BLOCK_TITLES: Record<string, string> = {
   instruction_precedence: 'library.config.agent.prompt.block.instruction_precedence',
   report_artifacts: 'library.config.agent.prompt.block.report_artifacts',
   config_tools: 'library.config.agent.prompt.block.config_tools',
+  gen_ui: 'library.config.agent.prompt.block.gen_ui',
   instructions: 'library.config.agent.prompt.block.instructions',
   bootstrap: 'library.config.agent.prompt.block.bootstrap',
   memories: 'library.config.agent.prompt.block.memories',
