@@ -226,7 +226,7 @@ describe('ErrorBlock', () => {
     { language: 'zh-CN', detail: '' },
     { language: 'zh-CN', detail: 'Provider unavailable' }
   ] as const)(
-    'shows localized response interruption for a persisted stream failure ($language, $detail)',
+    'shows a neutral diagnosis for a persisted unclassified stream failure ($language, $detail)',
     ({ language, detail }) => {
       const catalog = language === 'en-US' ? enUS : zhCN
       mocks.language = language
@@ -240,8 +240,8 @@ describe('ErrorBlock', () => {
         />
       )
 
-      expect(screen.getAllByText(catalog['error.diagnosis.stream'], { exact: true })).toHaveLength(1)
-      expect(screen.queryByText(catalog['error.diagnosis.unknown'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.getByText(catalog['error.diagnosis.unknown'], { exact: true })).toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.stream'], { exact: true })).not.toBeInTheDocument()
       if (detail) expect(screen.getByText(detail, { exact: true })).toBeInTheDocument()
     }
   )

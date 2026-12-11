@@ -87,6 +87,7 @@ import { OfficialAnnouncementService } from '@main/services/OfficialAnnouncement
 import { OpenClawService } from '@main/services/OpenClawService'
 import { OvmsManager } from '@main/services/OvmsManager'
 import { PdfTranslationService } from '@main/services/PdfTranslationService'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { ProtocolService } from '@main/services/protocol/ProtocolService'
 import { ProviderRegistryUpdaterService } from '@main/services/ProviderRegistryUpdaterService'
 import { ProxyService } from '@main/services/proxy/ProxyService'
@@ -94,7 +95,6 @@ import { PythonService } from '@main/services/PythonService'
 import { QuickAssistantService } from '@main/services/QuickAssistantService'
 import { AttachmentPresenceService, OfficialRelayAccessService, RemoteAccessService } from '@main/services/remoteAccess'
 import { RuntimeQuitConfirmationService } from '@main/services/RuntimeQuitConfirmationService'
-import { SandboxDiagnosticsService } from '@main/services/SandboxDiagnosticsService'
 import { SandboxService } from '@main/services/SandboxService'
 import { ScreenshotOverlayService } from '@main/services/screenshot'
 import { ScreenshotChatService } from '@main/services/ScreenshotChatService'
@@ -198,7 +198,6 @@ export const services = {
   LogRetentionService,
   PythonService,
   SandboxService,
-  SandboxDiagnosticsService,
   TrayService,
   WebviewService,
   BrowserSessionService,
@@ -216,6 +215,7 @@ export const services = {
   PowerShellRuntimeService,
   OpenClawService,
   PdfTranslationService,
+  PluginRegistryService,
   ClaudeCodeBinaryService,
   ClaudeCodeProcessManager,
   AgentSessionRuntimeService,

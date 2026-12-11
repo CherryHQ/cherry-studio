@@ -556,8 +556,8 @@ describe('AiSdkToOpenAiResponsesSse', () => {
   })
 })
 
-it.each([null, undefined, [], true, 42, 'invalid json'])(
-  'rejects non-object tool input without fabricating arguments: %j',
+it.each([undefined, '', '   '])(
+  'rejects empty or missing tool-input-error without fabricating arguments: %j',
   (input) => {
     const adapter = new AiSdkToOpenAiResponsesSse({ model: 'test-model' })
     expect(() =>
@@ -571,6 +571,77 @@ it.each([null, undefined, [], true, 42, 'invalid json'])(
     ).toThrow('Invalid tool arguments')
   }
 )
+
+describe('raw malformed tool-input-error forwarding', () => {
+  it.each([
+    { input: null, expected: 'null' },
+    { input: [], expected: '[]' },
+    { input: true, expected: 'true' },
+    { input: 42, expected: '42' },
+    { input: '{}', expected: '"{}"' }
+  ])('preserves non-object tool-input-error %j as wire arguments without fabricating {}', ({ input, expected }) => {
+    const adapter = new AiSdkToOpenAiResponsesSse({ model: 'test-model' })
+    const events = [
+      ...adapter.transformChunk({
+        type: 'tool-input-error',
+        toolCallId: 'call-1',
+        toolName: 'read_file',
+        input,
+        errorText: 'Invalid tool arguments'
+      }),
+      ...adapter.transformChunk(createFinish('tool-calls')),
+      ...adapter.finalizeEvents()
+    ]
+    const argsDone = events.find((e) => e.type === 'response.function_call_arguments.done')
+    expect(argsDone).toMatchObject({ arguments: expected })
+    expect(adapter.buildNonStreamingResponse().output[0]).toMatchObject({ arguments: expected })
+  })
+
+  it('forwards streamed raw malformed JSON string without double-encoding', async () => {
+    const raw = '{"path": "/tmp/az_ax2.png", "intent": "确认"'
+    const adapter = new AiSdkToOpenAiResponsesSse({ model: 'test-model' })
+    const events = await collectEvents(
+      adapter.transform(
+        createMockStream([
+          { type: 'tool-input-start', toolCallId: 'call-1', toolName: 'read' },
+          { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '{"path": "/tmp/az_ax2.png",' },
+          {
+            type: 'tool-input-error',
+            toolCallId: 'call-1',
+            toolName: 'read',
+            input: raw,
+            errorText: 'JSON parsing failed'
+          },
+          createFinish('tool-calls')
+        ])
+      )
+    )
+    const argsDone = events.find((e) => e.type === 'response.function_call_arguments.done')
+    expect(argsDone).toMatchObject({ arguments: raw })
+    const itemDone = events.find((e) => e.type === 'response.output_item.done' && e.item.type === 'function_call')
+    expect(itemDone && 'item' in itemDone ? itemDone.item : undefined).toMatchObject({ arguments: raw })
+    expect(adapter.buildNonStreamingResponse().output[0]).toMatchObject({ arguments: raw })
+  })
+
+  it('forwards single-shot raw malformed JSON string verbatim', () => {
+    const raw = '{"path":"/tmp/az_ax2.png"'
+    const adapter = new AiSdkToOpenAiResponsesSse({ model: 'test-model' })
+    const events = [
+      ...adapter.transformChunk({
+        type: 'tool-input-error',
+        toolCallId: 'call-1',
+        toolName: 'read',
+        input: raw,
+        errorText: 'JSON parsing failed'
+      }),
+      ...adapter.transformChunk(createFinish('tool-calls')),
+      ...adapter.finalizeEvents()
+    ]
+    const argsDone = events.find((e) => e.type === 'response.function_call_arguments.done')
+    expect(argsDone).toMatchObject({ arguments: raw })
+    expect(adapter.buildNonStreamingResponse().output[0]).toMatchObject({ arguments: raw })
+  })
+})
 
 it('completes an other finish reason successfully', async () => {
   const adapter = new AiSdkToOpenAiResponsesSse({ model: 'test:model' })

@@ -133,6 +133,7 @@ describe('local agent settings navigation', () => {
 
   it('runs TRAE terminal login even when ACP advertises an enterprise PAT method', async () => {
     navigation.search = { id: 'trae' }
+    publishAgent(localAgent('TRAE', { presetId: 'trae' }))
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'trae', path: '/test/traecli' }] as never
       if (route === 'ai.local_agents.read_account') return { status: 'signed-out' }
@@ -308,6 +309,7 @@ describe('local agent settings navigation', () => {
 
   it('recognizes an existing Antigravity session and clears its status after authentication is rejected', async () => {
     navigation.search = { id: 'antigravity-acp' }
+    publishAgent(localAgent('Google Antigravity', { presetId: 'antigravity-acp' }))
     const methods = [{ id: 'oauth-personal', name: 'Google', type: 'agent' }]
     let failure: string | undefined
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
@@ -338,6 +340,7 @@ describe('local agent settings navigation', () => {
 
   it('signs out an Antigravity session through ai.local_agents.logout and clears fresh catalog login state', async () => {
     navigation.search = { id: 'antigravity-acp' }
+    publishAgent(localAgent('Google Antigravity', { presetId: 'antigravity-acp' }))
     const methods = [{ id: 'oauth-personal', name: 'Google', type: 'agent' }]
     let signedOut = false
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
@@ -368,6 +371,7 @@ describe('local agent settings navigation', () => {
 
   it('closes the sign-in dialog and reports a model refresh failure on the card after successful OAuth', async () => {
     navigation.search = { id: 'antigravity-acp' }
+    publishAgent(localAgent('Google Antigravity', { presetId: 'antigravity-acp' }))
     let authenticated = false
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'antigravity-acp', path: '/test/agent' }] as never
@@ -436,7 +440,7 @@ describe('local agent settings navigation', () => {
     await waitFor(() => expect(retry).toBeEnabled())
     expect(toast.error).not.toHaveBeenCalled()
     await userEvent.click(retry)
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Error: discovery unavailable'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('discovery unavailable'))
   })
 
   it.each([
@@ -551,6 +555,7 @@ describe('local agent settings navigation', () => {
   })
 
   it('keeps automatic authentication failures quiet and reports failures after a manual model refresh', async () => {
+    publishAgent(localAgent('Claude Code', { presetId: 'claude' }))
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', path: '/usr/local/bin/claude' }] as never
       if (route === 'ai.local_agents.models') throw new Error('Authentication required')
@@ -577,8 +582,13 @@ describe('local agent settings navigation', () => {
         }
         return { models: [] } as never
       })
-      render(<LocalAgentDirectory />)
+      const { rerender } = render(<LocalAgentDirectory />)
       expect(await screen.findByText('v1.0.0')).toBeInTheDocument()
+      await waitFor(() =>
+        expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'claude', latest: true })
+      )
+      await act(async () => {})
+      rerender(<LocalAgentDirectory />)
       const upgradeButton = await screen.findByRole('button', { name: '更新到 v2.0.0' })
       expect(upgradeButton).toHaveTextContent('更新到 v2.0.0')
       if (!canUpgrade) {
@@ -630,7 +640,12 @@ describe('local agent settings navigation', () => {
       }
       return { models: [] } as never
     })
-    render(<LocalAgentDirectory />)
+    const { rerender } = render(<LocalAgentDirectory />)
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'claude', latest: true })
+    )
+    await act(async () => {})
+    rerender(<LocalAgentDirectory />)
     await user.click(await screen.findByRole('button', { name: '更新到 v2.0.0' }))
     try {
       await user.click(screen.getByRole('button', { name: /^Codex ·/ }))
@@ -1358,5 +1373,50 @@ describe('local agent settings navigation', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(await screen.findByRole('heading', { name: 'My Custom ACP' })).toBeVisible()
+  })
+
+  it('does not auto-probe Antigravity while disabled and discovers auth only when Sign in is clicked', async () => {
+    const user = userEvent.setup()
+    navigation.search = { id: 'antigravity-acp' }
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'antigravity-acp', path: '/test/agent' }] as never
+      if (route === 'ai.local_agents.check') {
+        return {
+          ok: true,
+          status: 'ready',
+          protocolInfo: { authMethods: [{ id: 'oauth-personal', name: 'Google', type: 'agent' }] }
+        } as never
+      }
+      return { models: [] } as never
+    })
+
+    render(<LocalAgentDirectory />)
+    const signIn = await screen.findByRole('button', { name: '登录' })
+    fireEvent(window, new Event('focus'))
+    expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.models', expect.anything())
+    expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.read_account', expect.anything())
+    expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.check', expect.anything())
+
+    await user.click(signIn)
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByRole('button', { name: 'Google' })).toBeVisible()
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'ai.local_agents.check',
+      expect.objectContaining({ presetId: 'antigravity-acp' })
+    )
+    expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.models', expect.anything())
+  })
+
+  it('labels bundled Claude Code detections as built-in instead of user-installed', async () => {
+    navigation.search = { id: 'claude' }
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect')
+        return [{ presetId: 'claude', source: 'bundled', path: '/cherry/bin/claude', version: '2.1.100' }] as never
+      return { models: [] } as never
+    })
+
+    render(<LocalAgentDirectory />)
+    expect(await screen.findAllByText('内置')).not.toHaveLength(0)
+    expect(screen.queryByText('已检测到')).not.toBeInTheDocument()
   })
 })

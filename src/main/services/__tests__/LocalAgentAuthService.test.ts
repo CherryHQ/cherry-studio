@@ -9,6 +9,7 @@ import { application } from '@application'
 import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
 import { cursorLoginMethod } from '@cherrystudio/agent-runtime-cursor/cli'
 import { agentService } from '@data/services/AgentService'
+import '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { AgentSessionTurnTerminalEvent } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import type * as AcpDriver from '@main/ai/runtime/acp/acpDriver'
@@ -620,6 +621,78 @@ describe('subscription usage caching and backoff', () => {
     await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
     expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
   })
+
+  it('returns unsupported instead of throwing when reading subscription usage for a missing or deleted session', async () => {
+    const agent = createCursorAgent('cursor-missing-session')
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Deleted Session',
+      workspace: { type: 'system' }
+    })
+
+    await expect(quotaService.readSubscriptionUsage(agent.id, 'missing-session-id')).resolves.toEqual({
+      status: 'unsupported'
+    })
+
+    agentSessionService.delete(session.id)
+    await expect(quotaService.readSubscriptionUsage(agent.id, session.id)).resolves.toEqual({
+      status: 'unsupported'
+    })
+    expect(mocks.readCursorQuota).not.toHaveBeenCalled()
+  })
+
+  it('discards an in-flight probe cleanly as unavailable when the session is deleted mid-read', async () => {
+    mocks.broadcast.mockReset()
+    const agent = createCursorAgent('cursor-deleted-mid-read')
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Mid-read Deleted Session',
+      workspace: { type: 'system' }
+    })
+    const started = Promise.withResolvers<void>()
+    const deferred = Promise.withResolvers<{ status: 'available'; readAt: number; windows: [] }>()
+    mocks.readCursorQuota.mockImplementationOnce(() => {
+      started.resolve()
+      return deferred.promise
+    })
+
+    const viewMock = vi.mocked(application.get('AgentSessionRuntimeService').getLocalSessionView)
+    viewMock
+      .mockImplementationOnce(() => ({ info: null }))
+      .mockImplementationOnce((id: string) => {
+        agentSessionService.getById(id)
+        return { info: null }
+      })
+
+    try {
+      const reading = quotaService.readSubscriptionUsage(agent.id, session.id)
+      await started.promise
+
+      agentSessionService.delete(session.id)
+      deferred.resolve({ status: 'available', readAt: 100, windows: [] })
+
+      await expect(reading).resolves.toEqual({ status: 'unavailable' })
+      expect(mocks.broadcast).not.toHaveBeenCalled()
+      await expect(quotaService.readSubscriptionUsage(agent.id, session.id)).resolves.toEqual({
+        status: 'unsupported'
+      })
+    } finally {
+      deferred.resolve({ status: 'available', readAt: 100, windows: [] })
+      viewMock.mockImplementation(() => ({ info: null }))
+    }
+  })
+
+  it('rethrows unexpected database errors during session lookup', async () => {
+    const agent = createCursorAgent('cursor-session-db-error')
+    const getByIdSpy = vi.spyOn(agentSessionService, 'getById').mockImplementationOnce(() => {
+      throw new Error('db failure')
+    })
+    try {
+      await expect(quotaService.readSubscriptionUsage(agent.id, 'session-err')).rejects.toThrow('db failure')
+    } finally {
+      getByIdSpy.mockRestore()
+    }
+  })
 })
 
 describe('subscription usage lifecycle triggers', () => {
@@ -885,5 +958,27 @@ describe('subscription usage lifecycle triggers', () => {
     emitTurn()
     await broadcasted.promise
     expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores turn completion for a missing or deleted session without throwing', async () => {
+    const agent = createCursorAgent('turn-deleted-session')
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Turn Deleted Session',
+      workspace: { type: 'system' }
+    })
+
+    await quotaService._doInit()
+    agentSessionService.delete(session.id)
+
+    expect(() => {
+      for (const listener of mocks.turnListeners) {
+        listener({ sessionId: session.id, assistantMessageId: 'm1', status: 'success', boundary: 'turn' })
+        listener({ sessionId: 'missing-session-id', assistantMessageId: 'm2', status: 'success', boundary: 'turn' })
+      }
+    }).not.toThrow()
+
+    await Promise.resolve()
+    expect(mocks.readCursorQuota).not.toHaveBeenCalled()
   })
 })

@@ -21,6 +21,7 @@ import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
+import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -37,7 +38,6 @@ import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { FileUIPart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
-import { IpcChannel } from '@shared/IpcChannel'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 
@@ -118,7 +118,7 @@ const mocks = vi.hoisted(() => ({
   shortcutOptions: new Map<string, Record<string, unknown> | undefined>(),
   topicFulfilled: false,
   markTopicSeen: vi.fn(),
-  ipcListeners: new Map<string, (_event: unknown, payload: unknown) => void>(),
+  ipcListeners: new Map<string, (payload: unknown) => void>(),
   ipcOn: vi.fn(),
   sessionLayout: undefined as string | undefined,
   runtimeHostProps: undefined as
@@ -330,8 +330,12 @@ vi.mock('@renderer/ipc', () => ({
     }, [event, callback])
   },
   ipcApi: {
-    request: (route: string, input: unknown) => mocks.ipcApiRequest(route, input),
-    on: vi.fn(() => () => {})
+    request: (route: string, input: unknown) => {
+      if (route === 'file.create_internal_entry') return mocks.createInternalEntry(input)
+      if (route === 'file.get_physical_path') return mocks.getPhysicalPath(input)
+      return mocks.ipcApiRequest(route, input)
+    },
+    on: (event: string, listener: (payload: unknown) => void) => mocks.ipcOn(event, listener)
   }
 }))
 
@@ -936,9 +940,7 @@ describe('AgentComposer', () => {
       file: {
         ...window.api.file,
         listDirectory: mocks.listDirectory,
-        listDirectoryEntries: mocks.listDirectoryEntries,
-        createInternalEntry: mocks.createInternalEntry,
-        getPhysicalPath: mocks.getPhysicalPath
+        listDirectoryEntries: mocks.listDirectoryEntries
       }
     }
     mocks.updateModel.mockReset()
@@ -990,7 +992,7 @@ describe('AgentComposer', () => {
     mocks.shortcutOptions.clear()
     mocks.ipcListeners.clear()
     mocks.ipcOn.mockReset()
-    mocks.ipcOn.mockImplementation((channel: string, listener: (_event: unknown, payload: unknown) => void) => {
+    mocks.ipcOn.mockImplementation((channel: string, listener: (payload: unknown) => void) => {
       mocks.ipcListeners.set(channel, listener)
       return () => mocks.ipcListeners.delete(channel)
     })
@@ -1026,6 +1028,29 @@ describe('AgentComposer', () => {
     )
 
     expect(mocks.surfaceProps?.markdownLivePreview).toBe(enabled)
+  })
+
+  it('refreshes the idle placeholder in both language directions with a stable translator', () => {
+    const key = 'agent.input.placeholder'
+    let catalog = enUs
+    mocks.translate = (translationKey) => (translationKey === key ? catalog[key] : translationKey)
+    const props = {
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      sendMessage: mocks.sendMessage,
+      stop: mocks.stop,
+      isStreaming: false
+    }
+    const { rerender } = render(<AgentComposer {...props} />)
+    expect(mocks.surfaceProps?.placeholder).toBe(enUs[key])
+
+    catalog = zhCn
+    rerender(<AgentComposer {...props} />)
+    expect(mocks.surfaceProps?.placeholder).toBe(zhCn[key])
+
+    catalog = enUs
+    rerender(<AgentComposer {...props} />)
+    expect(mocks.surfaceProps?.placeholder).toBe(enUs[key])
   })
 
   it('blocks sending and shows the quota notice while the current model is out of quota', () => {
@@ -1971,21 +1996,21 @@ describe('AgentComposer', () => {
     expect(accessory.queryByLabelText(/context_usage/)).not.toBeInTheDocument()
   })
 
-  it('allows arbitrary workspace files for local agents while honoring ACP image/audio capability exclusions', async () => {
+  it('allows arbitrary workspace files including images and audio for local agents even when ACP capabilities are false', async () => {
     mocks.ipcApiRequest.mockImplementation(async (route) =>
       route === 'ai.local_agents.session_info'
         ? { info: { models: [], images: false, audio: false, resume: false, supportsEmbeddedContext: false } }
         : null
     )
 
-    const { rerender } = render(
+    const renderComposer = (props: { sessionId: string; agentId: string; presetId: string }) => (
       <AgentComposer
-        sessionId="session-acp-caps"
-        agentId="agent-acp"
+        sessionId={props.sessionId}
+        agentId={props.agentId}
         resolvedAgent={{
           ...createControlledAgent(),
           type: 'local',
-          localRuntime: { presetId: 'pi-acp', enabled: true } as any
+          localRuntime: { presetId: props.presetId, enabled: true } as any
         }}
         resolvedModel={undefined}
         sendMessage={mocks.sendMessage}
@@ -1994,14 +2019,21 @@ describe('AgentComposer', () => {
       />
     )
 
-    await waitFor(() => expect(mocks.derivedToolState?.couldAddImageFile).toBe(false))
+    const { rerender } = render(
+      renderComposer({ sessionId: 'session-acp-caps', agentId: 'agent-acp', presetId: 'pi-acp' })
+    )
+
+    await waitFor(() =>
+      expect(mocks.ipcApiRequest).toHaveBeenCalledWith('ai.local_agents.session_info', expect.anything())
+    )
+    expect(mocks.derivedToolState?.couldAddImageFile).toBe(true)
     const acpExts = mocks.surfaceProps?.supportedExts ?? []
     expect(acpExts).toContain(anyFileExt)
     expect(isSupportedExtension('.sqlite', acpExts)).toBe(true)
-    expect(isSupportedExtension('.png', acpExts)).toBe(false)
-    expect(isSupportedExtension('.mp3', acpExts)).toBe(false)
+    expect(isSupportedExtension('.png', acpExts)).toBe(true)
+    expect(isSupportedExtension('.mp3', acpExts)).toBe(true)
 
-    // File-pane attach respects ACP image exclusion instead of letting unsupported files reach send.
+    // File-pane attach allows images and audio for local agents (transport degrades to local paths).
     await act(async () => {
       await EventEmitter.emit(EVENT_NAMES.ATTACH_AGENT_COMPOSER_PATH, {
         topicId: 'agent-session:session-acp-caps',
@@ -2009,27 +2041,25 @@ describe('AgentComposer', () => {
         kind: 'file'
       })
     })
-    expect(mocks.files).toEqual([])
-    expect(toast.info).toHaveBeenCalledWith('chat.input.file_not_supported')
+    rerender(renderComposer({ sessionId: 'session-acp-caps', agentId: 'agent-acp', presetId: 'pi-acp' }))
+    await act(async () => {
+      await EventEmitter.emit(EVENT_NAMES.ATTACH_AGENT_COMPOSER_PATH, {
+        topicId: 'agent-session:session-acp-caps',
+        path: '/ws/voice.mp3',
+        kind: 'file'
+      })
+    })
+    expect(mocks.files).toEqual([
+      expect.objectContaining({ path: '/ws/photo.png' }),
+      expect.objectContaining({ path: '/ws/voice.mp3' })
+    ])
+    expect(toast.info).not.toHaveBeenCalledWith('chat.input.file_not_supported')
 
-    // Native protocols (Claude/Codex) attach arbitrary files including audio by path.
-    rerender(
-      <AgentComposer
-        sessionId="session-claude-files"
-        agentId="agent-claude"
-        resolvedAgent={{
-          ...createControlledAgent(),
-          type: 'local',
-          localRuntime: { presetId: 'claude', enabled: true } as any
-        }}
-        resolvedModel={undefined}
-        sendMessage={mocks.sendMessage}
-        stop={mocks.stop}
-        isStreaming={false}
-      />
-    )
+    // Native protocols (Claude/Codex) attach arbitrary files including images and audio by path.
+    rerender(renderComposer({ sessionId: 'session-claude-files', agentId: 'agent-claude', presetId: 'claude' }))
     const claudeExts = mocks.surfaceProps?.supportedExts ?? []
     expect(claudeExts).toContain(anyFileExt)
+    expect(isSupportedExtension('.png', claudeExts)).toBe(true)
     expect(isSupportedExtension('.mp3', claudeExts)).toBe(true)
     expect(isSupportedExtension('.sqlite', claudeExts)).toBe(true)
   })
@@ -6540,11 +6570,11 @@ describe('AgentComposer', () => {
     )
 
     await waitFor(() => {
-      expect(mocks.ipcOn).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, expect.any(Function))
+      expect(mocks.ipcOn).toHaveBeenCalledWith('window.quote_received', expect.any(Function))
     })
 
     act(() => {
-      mocks.ipcListeners.get(IpcChannel.App_QuoteToMain)?.({}, 'Selected message text')
+      mocks.ipcListeners.get('window.quote_received')?.('Selected message text')
     })
 
     expect(mocks.insertToken).toHaveBeenCalledWith(
