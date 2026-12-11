@@ -27,7 +27,6 @@ import {
 import type { ProjectionNotification, MessageProjectionView, ProjectionTarget } from '@shared/ai/messageProjection'
 import { ProfileStarterModeSchema, ProfileStartersSchema } from '@shared/ai/profileStarters'
 import type {
-  AiStreamAttachResponse,
   AiStreamOpenResponse,
   AiToolApprovalRespondRequest,
   AiToolApprovalRespondResponse,
@@ -492,14 +491,6 @@ export const aiRequestSchemas = {
       ])
     ),
     output: z.custom<AiStreamOpenResponse>()
-  }),
-  'ai.stream.attach': defineRoute({
-    input: z.strictObject({ topicId: z.string().min(1) }),
-    output: z.custom<AiStreamAttachResponse>()
-  }),
-  'ai.stream.detach': defineRoute({
-    input: z.strictObject({ topicId: z.string().min(1) }),
-    output: z.void()
   }),
   'ai.stream.abort': defineRoute({
     input: z.strictObject({ topicId: z.string().min(1) }),

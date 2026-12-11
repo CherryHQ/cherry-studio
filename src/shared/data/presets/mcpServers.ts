@@ -82,34 +82,6 @@ export const PRESET_MCP_SERVERS = freezePresets([
     isTrusted: true
   },
   {
-    name: BuiltinMcpServerNames.sequentialThinking,
-    type: 'inMemory',
-    isActive: true,
-    provider: 'CherryAI',
-    installSource: 'builtin',
-    isTrusted: true
-  },
-  {
-    name: BuiltinMcpServerNames.braveSearch,
-    type: 'inMemory',
-    isActive: false,
-    env: {
-      BRAVE_API_KEY: 'YOUR_API_KEY'
-    },
-    shouldConfig: true,
-    provider: 'CherryAI',
-    installSource: 'builtin',
-    isTrusted: true
-  },
-  {
-    name: BuiltinMcpServerNames.fetch,
-    type: 'inMemory',
-    isActive: true,
-    provider: 'CherryAI',
-    installSource: 'builtin',
-    isTrusted: true
-  },
-  {
     name: BuiltinMcpServerNames.filesystem,
     type: 'inMemory',
     // An unconfigured server uses <userData>/Workspace; a platform-shaped path would bypass that fallback.
@@ -167,9 +139,4 @@ export const PRESET_MCP_SERVERS = freezePresets([
 ])
 
 /** Presets that can run without user setup or a separately installed application. */
-export const FEATURED_MCP_PRESETS = PRESET_MCP_SERVERS.filter(
-  ({ name }) =>
-    name === BuiltinMcpServerNames.sequentialThinking ||
-    name === BuiltinMcpServerNames.fetch ||
-    name === BuiltinMcpServerNames.python
-)
+export const FEATURED_MCP_PRESETS = PRESET_MCP_SERVERS.filter(({ name }) => name === BuiltinMcpServerNames.python)

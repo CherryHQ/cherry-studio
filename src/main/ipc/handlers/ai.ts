@@ -26,6 +26,7 @@ import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/strea
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/codeCli'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
+import { translateService } from '@main/services/translate/translateService'
 import { PathStaleVersionError } from '@main/utils/file'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -253,17 +254,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     const dispatchRequest: MainDispatchRequest = { ...request, interactionWindowId: senderId }
     return exposeAiStreamAdmission(() => application.get('AiStreamManager').dispatchCommand(dispatchRequest))
   },
-  'ai.stream.attach': async (request, { senderId }) => {
-    const wc = senderWebContents(senderId)
-    if (!wc) throw new Error('ai.stream.attach requires a managed window')
-    return application.get('AiStreamManager').attach(wc, request)
-  },
-  'ai.stream.detach': async (request, { senderId }) => {
-    // Best-effort: a gone window has no listener to remove, so a missing WebContents is a no-op.
-    const wc = senderWebContents(senderId)
-    if (wc) application.get('AiStreamManager').detach(wc, request)
-  },
   'ai.stream.abort': async ({ topicId }) => {
+    if (translateService.abort(topicId)) return
     await application.get('AiStreamManager').abortAndDrain(topicId, 'user-requested')
   },
 

@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { StreamListener } from '@main/ai/streamManager/types'
 import { createUniqueModelId, ENDPOINT_TYPE } from '@shared/data/types/model'
 
 /**
@@ -10,22 +9,20 @@ import { createUniqueModelId, ENDPOINT_TYPE } from '@shared/data/types/model'
  * external requests must not.
  */
 
-const { mockStreamPrompt, mockGetProvider, mockListModels, mockGetAgentSessionId, captured } = vi.hoisted(() => ({
-  mockStreamPrompt: vi.fn(),
+const { mockStreamText, mockGetProvider, mockListModels, mockGetAgentSessionId, captured } = vi.hoisted(() => ({
+  mockStreamText: vi.fn(),
   mockGetProvider: vi.fn(),
   mockListModels: vi.fn(),
   mockGetAgentSessionId: vi.fn(),
   captured: {
-    opts: undefined as
-      | { listener?: StreamListener; callOverrides?: { providerOptions?: Record<string, Record<string, unknown>> } }
-      | undefined
+    opts: undefined as { callOverrides?: { providerOptions?: Record<string, Record<string, unknown>> } } | undefined
   }
 }))
 
 vi.mock('@application', () => ({
   application: {
     get: vi.fn((name: string) => {
-      if (name === 'AiStreamManager') return { streamPrompt: mockStreamPrompt, abort: vi.fn() }
+      if (name === 'AiService') return { streamText: mockStreamText }
       if (name === 'ApiGatewayService')
         return {
           isInternalRequest: vi.fn(() => mockGetAgentSessionId() !== undefined),
@@ -93,24 +90,30 @@ beforeEach(() => {
       endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
     }
   ])
-  mockStreamPrompt.mockImplementation((opts) => {
+  mockStreamText.mockImplementation(async (opts) => {
     captured.opts = opts
+    return {
+      kind: 'chunks' as const,
+      stream: new ReadableStream({
+        start(controller) {
+          controller.close()
+        }
+      })
+    }
   })
 })
 
+const getCapturedOpts = () => captured.opts
+
 async function resolveRequest(): Promise<Record<string, Record<string, unknown>> | undefined> {
   captured.opts = undefined
-  const promise = processMessage({
+  await processMessage({
     params: { model: `${PROVIDER_ID}:${MODEL_ID}`, messages: [] },
     inputFormat: 'openai',
     outputFormat: 'openai',
     requestHeaders: new Headers()
   })
-  await vi.waitFor(() => expect(captured.opts).toBeDefined())
-  const providerOptions = captured.opts!.callOverrides?.providerOptions
-  void captured.opts!.listener!.onDone({} as any)
-  await promise
-  return providerOptions
+  return getCapturedOpts()?.callOverrides?.providerOptions
 }
 
 describe('processMessage internal Agent prompt cache key', () => {

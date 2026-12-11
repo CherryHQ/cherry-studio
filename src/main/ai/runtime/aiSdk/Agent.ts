@@ -173,7 +173,6 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
     input: { prompt: string } | { messages: ModelMessage[] },
     signal?: AbortSignal,
     mode: 'generate' | 'stream' = 'generate',
-    /** Stream mode only: each text delta as it arrives, before the result resolves. */
     onTextDelta?: (delta: string) => void
   ): Promise<{ text: string; usage: LanguageModelUsage; finishReason: FinishReason; rawFinishReason?: string }> {
     const hooks = this.composedHooks()
@@ -185,8 +184,6 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         'prompt' in input
           ? { prompt: input.prompt, ...(signal && { abortSignal: signal }) }
           : {
-              // Same wire-media gate `stream()` applies: without it, structured tool-result
-              // media (images/audio) rides as JSON/base64 or is rejected on OpenAI/Ollama.
               messages: routeToolResultMedia(
                 input.messages,
                 this.params.mediaCapabilities ?? ALL_MEDIA,

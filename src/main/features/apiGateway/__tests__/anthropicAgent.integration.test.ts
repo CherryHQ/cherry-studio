@@ -2,8 +2,7 @@ import { resolve } from 'node:path'
 
 import Anthropic from '@anthropic-ai/sdk'
 import type { Message, MessageCreateParamsNonStreaming, MessageParam } from '@anthropic-ai/sdk/resources/messages'
-import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
-import { ModelRuntime } from '@earendil-works/pi-coding-agent'
+import { normalizeContext } from '@earendil-works/pi-ai'
 import { createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { obj, opt, str } from '@earendil-works/pi-schema'
@@ -22,40 +21,40 @@ import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
 import '@data/services/ProviderRegistryService'
 import { AiService } from '@main/ai/AiService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
-import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
+import { createPiGatewayModelBinding } from '@main/ai/runtime/piDurable/gatewayModelBinding'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
-import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import type * as CustomFetch from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
-import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
 
 const mocks = vi.hoisted(() => ({
   internal: true,
   sessionId: 'agent-session',
   transport: vi.fn<typeof fetch>(),
-  manager: undefined as AiStreamManager | undefined,
   ai: undefined as AiService | undefined
 }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory, defaultServiceInstances } = await import('@test-mocks/main/application')
   const overrides = {
     ...defaultServiceInstances,
-    AiStreamManager: {
-      streamPrompt: (input: Parameters<AiStreamManager['streamPrompt']>[0]) => mocks.manager!.streamPrompt(input),
-      abort: (id: string) => mocks.manager!.abort(id, 'client disconnected')
+    AiService: {
+      streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input),
+      streamSingleStep: (input: Parameters<AiService['streamSingleStep']>[0]) => mocks.ai!.streamSingleStep(input)
     },
-    AiService: { streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input) },
     ApiGatewayService: {
       isInternalRequest: () => mocks.internal,
       getAgentSessionId: () => (mocks.internal ? mocks.sessionId : undefined),
       resolveAgentSessionUsage: () =>
-        mocks.internal ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null } : undefined
+        mocks.internal ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null } : undefined,
+      resolveInProcessAgentUsage: (input: { sessionId: string }) => ({
+        agentSessionId: mocks.internal ? mocks.sessionId : input.sessionId
+      })
     }
   }
   return mockApplicationFactory(overrides)
@@ -150,7 +149,6 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     BaseService.resetInstances()
     mocks.internal = true
     mocks.sessionId = 'agent-session'
-    mocks.manager = new AiStreamManager()
     mocks.ai = new AiService()
     mocks.transport.mockReset()
     dbh.db
@@ -339,26 +337,19 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
         headers: { 'content-type': 'text/event-stream' }
       })
     })
-    const transport = createGatewayObjectTransports({
-      agentContext: {
-        agentSessionId: mocks.sessionId,
-        reasoningEffort: 'default',
-        fastMode: false,
-        resolveUsage: () => undefined
-      }
-    })['openai-completions']
-    const response = await transport(
-      {
-        model: `wire:${model}`,
-        messages: [{ role: 'user', content: 'Hello' }],
-        tools: [{ type: 'function', function: { name: 'workflow', parameters, strict: false } }],
-        stream: true
-      },
-      {}
+    const wireProvider = providerService.getByProviderId('wire')
+    const wireModel = modelService.getByKey('wire', model)
+    const binding = await createPiGatewayModelBinding({ sessionId: mocks.sessionId }, wireProvider, wireModel)
+    const answer = await binding.modelRuntime.completeSimple(
+      binding.model,
+      normalizeContext({
+        messages: [{ role: 'user', content: 'Hello', timestamp: 1 }],
+        tools: [{ name: 'workflow', description: 'Run workflow', parameters }]
+      })
     )
 
-    const events = await Array.fromAsync(response.events)
-    expect(JSON.stringify(events)).toContain('Model answer')
+    expect(answer.stopReason, answer.errorMessage).toBe('stop')
+    expect(JSON.stringify(answer.content)).toContain('Model answer')
     expect(sentParameters).toEqual([{ type: 'object', properties: { script: { type: 'string' } } }])
     expect(parameters.properties.script.maxLength).toBe(10_001)
   })
@@ -640,7 +631,6 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     ]
 
     BaseService.resetInstances()
-    mocks.manager = new AiStreamManager()
     mocks.ai = new AiService()
     dbh.db
       .update(userModelTable)
@@ -1576,45 +1566,11 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       }
     })
 
-    const objectTransports = createGatewayObjectTransports({
-      agentContext: {
-        agentSessionId: mocks.sessionId,
-        reasoningEffort: 'default',
-        fastMode: false,
-        resolveUsage: () => undefined
-      }
-    })
-    const nativeStream = await loadPiApiStreamSimple('openai-completions')
-    const modelRuntime = await ModelRuntime.create({
-      credentials: new InMemoryCredentialStore(),
-      modelsPath: null,
-      refreshOnCreate: false
-    })
-    modelRuntime.registerProvider('wire', {
-      api: 'openai-completions',
-      apiKey: 'cherry-object-transport',
-      baseUrl: 'http://cherry-runtime.invalid',
-      models: [
-        {
-          id: `wire:${modelId}`,
-          name: modelId,
-          api: 'openai-completions',
-          baseUrl: 'http://cherry-runtime.invalid',
-          reasoning: true,
-          input: ['text'],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 32_000,
-          maxTokens: 4_096
-        }
-      ],
-      streamSimple: (model, context, options) =>
-        nativeStream(model, context, {
-          ...options,
-          maxRetries: 0,
-          objectTransports
-        })
-    })
-    const registeredModel = modelRuntime.getModel('wire', `wire:${modelId}`)!
+    const wireProvider = providerService.getByProviderId('wire')
+    const wireModel = modelService.getByKey('wire', modelId)
+    const binding = await createPiGatewayModelBinding({ sessionId: mocks.sessionId }, wireProvider, wireModel)
+    const modelRuntime = binding.modelRuntime
+    const registeredModel = binding.model
     const registry = createRegistry()
     registry.install(defineExtension({ name: 'test-tools', tools: [readTool] }))
     const created = await createPiDurableRuntime({

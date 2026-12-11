@@ -52,7 +52,6 @@ export type AgentType = z.infer<typeof AgentTypeSchema>
 export const AGENT_SUBAGENT_CONTEXTS = ['clean', 'inherit'] as const
 export const AgentSubagentContextSchema = z.enum(AGENT_SUBAGENT_CONTEXTS)
 export type AgentSubagentContext = z.infer<typeof AgentSubagentContextSchema>
-export const AgentSchedulerTypeSchema = z.enum(['cron', 'interval', 'one-time'])
 
 const LocalAgentBindingInputSchema = LocalAgentConfigurationSchema.extend({
   enabled: LocalAgentConfigurationSchema.shape.enabled.removeDefault().optional(),
@@ -71,18 +70,11 @@ export const UpdateLocalAgentBindingSchema = LocalAgentBindingInputSchema.partia
 export const AgentConfigurationSchema = z
   .object({
     avatar: z.string().optional(),
-    slash_commands: z.array(z.string()).optional(),
     permission_mode: AgentPermissionModeSchema.optional(),
     reasoning_effort: ReasoningEffortOptionSchema.optional(),
     service_tier: ServiceTierSelectionSchema.optional(),
     env_vars: z.record(z.string(), z.string()).optional(),
     bootstrap_completed: z.boolean().optional(),
-    scheduler_enabled: z.boolean().optional(),
-    scheduler_type: AgentSchedulerTypeSchema.optional(),
-    scheduler_cron: z.string().optional(),
-    scheduler_interval: z.number().optional(),
-    scheduler_one_time_delay: z.number().optional(),
-    scheduler_last_run: z.string().optional(),
     heartbeat_enabled: z.boolean().optional(),
     heartbeat_interval: z.number().optional(),
     heartbeat_timeout_minutes: z.number().int().positive().max(MAX_HEARTBEAT_TIMEOUT_MINUTES).optional(),

@@ -22,7 +22,8 @@ const {
   createBuiltinSkillSession,
   createBuiltinSupportSession,
   localAgentAuthService,
-  openRequestPath
+  openRequestPath,
+  translateService
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
   agentSessionMessageService: {
@@ -42,7 +43,8 @@ const {
     onLocalAgentEnabled: vi.fn(),
     onLocalAgentDisabled: vi.fn()
   },
-  openRequestPath: vi.fn()
+  openRequestPath: vi.fn(),
+  translateService: { abort: vi.fn(() => false) }
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
@@ -50,6 +52,7 @@ vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
 vi.mock('@data/services/MessageService', () => ({ messageService }))
 vi.mock('@main/services/file', () => ({ openRequestPath }))
+vi.mock('@main/services/translate/translateService', () => ({ translateService }))
 vi.mock('@main/ai/agents/createAgent', () => ({ createAgent }))
 vi.mock('@main/ai/agents/createBuiltinAssistantSession', () => ({ createBuiltinAssistantSession }))
 vi.mock('@main/ai/agents/createBuiltinSkillSession', () => ({ createBuiltinSkillSession }))
@@ -78,8 +81,6 @@ const aiService = {
 
 const aiStreamManager = {
   dispatchCommand: vi.fn(),
-  attach: vi.fn(),
-  detach: vi.fn(),
   abort: vi.fn(),
   abortAndDrain: vi.fn(),
   getDeferredToolOutput: vi.fn()
@@ -127,6 +128,7 @@ const ipcApiService = { send: vi.fn() }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  translateService.abort.mockReturnValue(false)
   createAgent.mockImplementation(async (request: object) => ({ id: 'agent-1', ...request }))
   createBuiltinSkillSession.mockReturnValue({ id: 'skill-session', agentId: 'cherry-assistant' })
   createBuiltinSupportSession.mockReturnValue({ id: 'feedback-session', agentId: 'cherry-support' })
@@ -562,34 +564,6 @@ describe('aiHandlers — streaming', () => {
     })
   })
 
-  it('stream_attach delegates to AiStreamManager.attach and returns its response', async () => {
-    aiStreamManager.attach.mockReturnValue({ status: 'not-found' })
-
-    const result = await aiHandlers['ai.stream.attach']({ topicId: 't' }, { senderId: 'w1' })
-
-    expect(aiStreamManager.attach).toHaveBeenCalledWith(fakeWebContents, { topicId: 't' })
-    expect(result).toEqual({ status: 'not-found' })
-  })
-
-  it('stream_attach throws when the sender is not a managed window', async () => {
-    windowManager.getWindow.mockReturnValue(undefined)
-    await expect(aiHandlers['ai.stream.attach']({ topicId: 't' }, { senderId: null })).rejects.toThrow(
-      'requires a managed window'
-    )
-    expect(aiStreamManager.attach).not.toHaveBeenCalled()
-  })
-
-  it('stream_detach delegates when the sender window exists', async () => {
-    await aiHandlers['ai.stream.detach']({ topicId: 't' }, { senderId: 'w1' })
-    expect(aiStreamManager.detach).toHaveBeenCalledWith(fakeWebContents, { topicId: 't' })
-  })
-
-  it('stream_detach is a no-op when the sender window is gone', async () => {
-    windowManager.getWindow.mockReturnValue(undefined)
-    await aiHandlers['ai.stream.detach']({ topicId: 't' }, { senderId: 'w1' })
-    expect(aiStreamManager.detach).not.toHaveBeenCalled()
-  })
-
   it('stream_abort resolves only after the topic has drained without resolving a WebContents', async () => {
     let finishDrain!: () => void
     aiStreamManager.abortAndDrain.mockReturnValueOnce(
@@ -611,6 +585,17 @@ describe('aiHandlers — streaming', () => {
 
     finishDrain()
     await expect(aborting).resolves.toBeUndefined()
+  })
+
+  it('stream_abort stops an active translate stream without calling AiStreamManager', async () => {
+    translateService.abort.mockReturnValueOnce(true)
+
+    await expect(
+      aiHandlers['ai.stream.abort']({ topicId: 'translate:123' }, { senderId: null })
+    ).resolves.toBeUndefined()
+
+    expect(translateService.abort).toHaveBeenCalledWith('translate:123')
+    expect(aiStreamManager.abortAndDrain).not.toHaveBeenCalled()
   })
 
   it('get_tool_result prefers the active stream over the persisted copy', async () => {

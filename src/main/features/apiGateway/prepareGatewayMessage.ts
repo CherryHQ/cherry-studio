@@ -2,6 +2,7 @@ import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
 import { loggerService } from '@logger'
+import type { AsInProcessChat } from '@main/ai/AiService'
 import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
 import {
   resolveAiSdkProviderId,
@@ -9,7 +10,7 @@ import {
   resolveEndpointProviderOptionsKey
 } from '@main/ai/provider/endpoint'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
-import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
+import type { AiStreamRequest, CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { MessageConverterFactory, type StreamAdapterOptions } from './adapters'
@@ -225,23 +226,33 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   }
 }
 
-export function gatewayPromptOptions(
+export function buildGatewayStreamRequest(
   request: Awaited<ReturnType<typeof prepareGatewayMessage>>,
   usageContext: InProcessUsageContext | undefined,
+  streamId: string,
+  signal: AbortSignal,
   idleTimeoutMs = GATEWAY_STREAM_IDLE_TIMEOUT_MS
-) {
+): AsInProcessChat<AiStreamRequest> {
   return {
     ...request.turnOptions,
+    conversation: {
+      id: usageContext ? usageContext.agentSessionId : streamId,
+      topicId: streamId
+    },
+    trigger: 'submit-message',
     uniqueModelId: request.uniqueModelId,
-    resolvedModel: request.resolvedModel,
+    ...(request.resolvedModel ? { resolvedModel: request.resolvedModel } : {}),
     messages: request.messages,
     callOverrides: request.callOverrides,
-    contextOwner: 'caller' as const,
+    contextOwner: 'caller',
     ...(request.adapterOptions.captureReplay && { replayProviderState: true }),
     ...(request.internal && request.agentSessionId && { repairRejectedRequest: true }),
     ...(usageContext ? { usageContext } : {}),
     ...(request.agentSessionId ? { tokenUsageSource: 'agent' as const } : {}),
-    idleTimeoutMs,
-    maxRetries: 0 as const
+    requestOptions: {
+      timeout: idleTimeoutMs,
+      maxRetries: 0,
+      signal
+    }
   }
 }

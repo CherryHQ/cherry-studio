@@ -276,16 +276,6 @@ export type AiToolApprovalRespondResponse =
   | { ok: true; approved?: false }
   | { ok: false; reason: 'undelivered' | 'rejected' }
 
-/** Subscribe to a topic's stream state. */
-export interface AiStreamAttachRequest {
-  topicId: string
-}
-
-/** Unsubscribe from a topic. */
-export interface AiStreamDetachRequest {
-  topicId: string
-}
-
 /** Abort the active generation on a topic. */
 export interface AiStreamAbortRequest {
   topicId: string
@@ -310,30 +300,6 @@ export type AiToolResultResponse =
   | { status: 'ready'; purpose: 'full'; output: unknown }
   | { status: 'pending' }
   | { status: 'unavailable' }
-
-/** Result of an attach attempt.
- *
- * Terminal-state variants (`done` / `paused` / `error`) carry per-execution
- * `finalMessages` so multi-model topics can rebuild every sibling — not just
- * the first one. `finalMessage` (without `s`) is kept as a backwards-compatible
- * convenience pointing at whichever execution iterated first; `undefined`
- * when the stream errored before any execution accumulated content.
- */
-export interface AiStreamAttachTerminal {
-  finalMessage?: CherryUIMessage
-  finalMessages: Partial<Record<UniqueModelId, CherryUIMessage>>
-}
-export type AiStreamAttachResponse =
-  | { status: 'not-found' }
-  | {
-      status: 'attached'
-      bufferedChunks: StreamChunkPayload[]
-      replayThrough: Record<number, number>
-      replayFrom?: Record<number, number>
-    }
-  | ({ status: 'done' } & AiStreamAttachTerminal)
-  | ({ status: 'paused' } & AiStreamAttachTerminal)
-  | { status: 'error'; error?: SerializedError }
 
 /** Result of an open attempt. */
 export type AiStreamOpenResponse =

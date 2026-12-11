@@ -3,12 +3,13 @@
  *
  * Stateless orchestration — resolves the configured translate model, builds the
  * interpolated prompt, and gates the configured model parameters against that
- * model, all from main-side preferences/DataApi; then hands the stream off to
- * `AiStreamManager.streamPrompt` with a `WebContentsListener` keyed by the
- * renderer-supplied `translate:*` streamId.
+ * model, all from main-side preferences/DataApi; then opens a single-step
+ * stream on `AiService.streamSingleStep` and forwards text deltas to a
+ * `WebContentsListener` keyed by the renderer-supplied `translate:*` streamId.
  *
  * Renderer subscribers consume `ai.stream.chunk` / `done` / `error` events
- * filtered by that streamId; abort flows back through `ai.stream.abort`.
+ * filtered by that streamId; abort flows back through `ai.stream.abort`
+ * into `translateService.abort(streamId)`.
  *
  * Per CLAUDE.md's lifecycle-decision guide this is a **direct-import
  * singleton**, not a `BaseService` — no long-lived resources, no persistent
@@ -25,6 +26,7 @@ import {
   type ResolvedReasoningKind,
   resolveSelection
 } from '@main/ai/utils/reasoningSerializers'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { translateLanguageService } from '@main/data/services/TranslateLanguageService'
@@ -91,10 +93,12 @@ interface ResolvedPayload {
 }
 
 export class TranslateService {
+  private readonly activeStreams = new Map<string, AbortController>()
+
   /**
-   * IPC entry-point (called from `AiService.onInit`). Resolves the model +
-   * prompt, then dispatches the stream through `AiStreamManager.streamPrompt`.
-   * Returns the `streamId` synchronously so the renderer can subscribe to
+   * IPC entry-point. Resolves the model + prompt, then pumps a single-step
+   * stream through `AiService.streamSingleStep`. Returns the `streamId`
+   * synchronously so the renderer can subscribe to
    * `ai.stream.chunk` / `ai.stream.done` / `ai.stream.error` before chunks
    * start flowing.
    */
@@ -109,17 +113,19 @@ export class TranslateService {
     const { uniqueModelId, content, model } = this.resolveTranslatePayload(req.text, targetLanguage)
     const { reasoningEffort, callOverrides } = this.resolveRequestParameters(model)
 
-    const wcListener = new WebContentsListener(sender, req.streamId)
+    this.activeStreams.get(req.streamId)?.abort('translate-superseded')
+    const controller = new AbortController()
+    this.activeStreams.set(req.streamId, controller)
 
-    const streamManager = application.get('AiStreamManager')
-    streamManager.streamPrompt({
+    const wcListener = new WebContentsListener(sender, req.streamId)
+    void this.pumpStream({
       streamId: req.streamId,
       uniqueModelId,
-      utilityTask: true,
-      prompt: content,
-      listener: wcListener,
+      content,
       reasoningEffort,
-      callOverrides
+      callOverrides,
+      wcListener,
+      controller
     })
 
     // `info`, and with the overrides: this is the only record of what translate
@@ -134,14 +140,85 @@ export class TranslateService {
     return { streamId: req.streamId }
   }
 
+  /** Abort an active translate stream by `streamId`. Returns `true` if one was active. */
+  abort(streamId: string): boolean {
+    const controller = this.activeStreams.get(streamId)
+    if (!controller) return false
+    this.activeStreams.delete(streamId)
+    controller.abort('user-requested')
+    return true
+  }
+
+  private async pumpStream(input: {
+    streamId: string
+    uniqueModelId: UniqueModelId
+    content: string
+    reasoningEffort: ReasoningEffortOption
+    callOverrides: CallOverrides
+    wcListener: WebContentsListener
+    controller: AbortController
+  }): Promise<void> {
+    const { streamId, uniqueModelId, content, reasoningEffort, callOverrides, wcListener, controller } = input
+    try {
+      const { fullStream } = await application.get('AiService').streamSingleStep({
+        conversation: { id: streamId, topicId: streamId },
+        uniqueModelId,
+        utilityTask: true,
+        messages: [{ role: 'user', content }],
+        reasoningEffort,
+        callOverrides,
+        signal: controller.signal
+      })
+
+      for await (const part of fullStream) {
+        if (!wcListener.isAlive()) {
+          controller.abort('translate-sender-destroyed')
+          return
+        }
+        if (controller.signal.aborted) break
+        if (part.type === 'text-delta') {
+          if (part.text) {
+            wcListener.onChunk({ type: 'text-delta', id: part.id, delta: part.text }, uniqueModelId)
+          }
+        } else if (part.type === 'error') {
+          throw part.error
+        } else if (part.type === 'abort') {
+          if (controller.signal.aborted) break
+          const abortedError = new Error('Translation stream aborted')
+          abortedError.name = 'AbortError'
+          throw abortedError
+        }
+      }
+
+      if (controller.signal.aborted) {
+        if (wcListener.isAlive()) {
+          wcListener.onPaused({ status: 'paused', reason: 'user-requested', modelId: uniqueModelId, isTopicDone: true })
+        }
+      } else if (wcListener.isAlive()) {
+        wcListener.onDone({ status: 'success', modelId: uniqueModelId, isTopicDone: true })
+      }
+    } catch (error) {
+      if (controller.signal.aborted) {
+        if (wcListener.isAlive()) {
+          wcListener.onPaused({ status: 'paused', reason: 'user-requested', modelId: uniqueModelId, isTopicDone: true })
+        }
+      } else if (wcListener.isAlive()) {
+        wcListener.onError({ status: 'error', modelId: uniqueModelId, isTopicDone: true, error: serializeError(error) })
+      }
+    } finally {
+      if (this.activeStreams.get(streamId) === controller) {
+        this.activeStreams.delete(streamId)
+      }
+    }
+  }
+
   /**
    * Read the translate model parameters and gate them against the model.
    *
-   * Sampling rides `callOverrides` because `streamPrompt` offers no other
-   * channel for a caller without an assistant — the field exists for exactly
-   * that (`CallOverrides`, used by the API gateway). Downstream re-gating drops
-   * only `topK` (`filterStandardParams`), so temperature and topP reach the wire
-   * as given and translate has to gate them here.
+   * Sampling rides `callOverrides` because single-step caller streams have no
+   * assistant settings — the field exists for callers like Translate and API gateway.
+   * Downstream re-gating drops only `topK` (`filterStandardParams`), so temperature
+   * and topP reach the wire as given and translate has to gate them here.
    *
    * That forces the gate to run before the pipeline resolves reasoning, which an
    * assistant's settings never do — `buildAgentParams` gates them after. Sharing

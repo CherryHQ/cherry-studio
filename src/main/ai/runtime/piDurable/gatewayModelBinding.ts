@@ -7,6 +7,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { getPiTraceContext } from '@main/ai/observability'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
+import type { CallOverrides } from '@main/ai/types'
 import { resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
 import { isPiCompatibleModel, mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
 import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
@@ -14,24 +15,23 @@ import type { Provider } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { getRawModelId } from '@shared/utils/model'
-import { resolveEndpointDialect } from '@shared/utils/provider'
 
-import { resolveEffectiveEndpoint } from '../../provider/endpoint'
+import {
+  resolveAiSdkProviderId,
+  resolveEffectiveEndpoint,
+  resolveEndpointProviderOptionsKey
+} from '../../provider/endpoint'
 import { resolveReplayRouteId } from '../../provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '../../replay/routePolicy'
 import { resolveAgentContextWindow } from '../agentContextWindow'
 import type { AgentRuntimeConnectInput } from '../types'
-import { loadPiAi, loadPiApiStreamSimple, loadPiSdk } from './piSdk'
-import {
-  getForeignPiToolOrdinals,
-  getPendingPiReplay,
-  preparePiReplay,
-  type ReplayAssistantMessage
-} from './replayHistory'
+import { piContextToAiSdkRequest, pipeAiSdkFullStreamToPi } from './piAiSdkBridge'
+import { loadPiAi, loadPiSdk } from './piSdk'
+import { getPendingPiReplay } from './replayHistory'
 
-const OBJECT_TRANSPORT_API_KEY = 'cherry-object-transport'
+const INTERNAL_MODEL_API_KEY = 'cherry-internal'
 
-/** Native Pi protocols target Cherry's internal gateway; Cherry retains provider credentials and billing. */
+/** Direct Pi <-> AI SDK model binding backed by `AiService.streamSingleStep`. */
 export async function createPiGatewayModelBinding(
   input: Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'>,
   provider: Provider,
@@ -58,7 +58,7 @@ export async function createPiGatewayModelBinding(
       : undefined
   const { endpointType } = resolveEffectiveEndpoint(provider, model, preferredEndpoint)
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
-  const api = mapEndpointToPiApi(endpointType, adapterFamily) ?? 'openai-completions'
+  const api = mapEndpointToPiApi(endpointType, adapterFamily) ?? endpointType ?? 'openai-completions'
   const gateway = application.get('ApiGatewayService')
   const { nativeProviders, transportFailures } = bindingOptions ?? {}
   const modelId = formatGatewayModelId(provider.id, getRawModelId(model))
@@ -69,18 +69,8 @@ export async function createPiGatewayModelBinding(
   ) {
     modalities.push('image')
   }
-  const [{ InMemoryCredentialStore, createAssistantMessageEventStream }, { ModelRuntime }, streamSimple] =
-    await Promise.all([loadPiAi(), loadPiSdk(), loadPiApiStreamSimple(api)])
-  const compat: Record<string, unknown> = {
-    // CherryIN can omit the signature delta on thinking blocks that must be replayed.
-    ...(provider.id === 'cherryin' && api === 'anthropic-messages' ? { allowEmptySignature: true } : {}),
-    // Cherry's endpoint capability overrides pi's always-true stream usage inference
-    // (pi-ai `supportsUsageInStreaming !== false` sends `stream_options.include_usage`).
-    // `stream_options` is chat-completions-only; Responses never carries it.
-    ...(api === 'openai-completions'
-      ? { supportsUsageInStreaming: resolveEndpointDialect(provider, endpointType).streamOptions }
-      : {})
-  }
+  const [piAi, { ModelRuntime }] = await Promise.all([loadPiAi(), loadPiSdk()])
+  const { InMemoryCredentialStore, createAssistantMessageEventStream } = piAi
   const modelRuntime =
     sharedModels ??
     (await ModelRuntime.create({
@@ -95,8 +85,7 @@ export async function createPiGatewayModelBinding(
     name: provider.name,
     api,
     baseUrl: 'http://cherry-runtime.invalid',
-    // Native clients require a key even though object calls use Cherry's trusted execution path.
-    apiKey: OBJECT_TRANSPORT_API_KEY,
+    apiKey: INTERNAL_MODEL_API_KEY,
     models: [
       {
         id: modelId,
@@ -106,17 +95,16 @@ export async function createPiGatewayModelBinding(
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: resolveAgentContextWindow(model),
         // Durable treats zero as an unknown ceiling when budgeting summaries.
-        maxTokens: model.maxOutputTokens ?? 0,
-        ...(Object.keys(compat).length > 0 ? { compat } : {})
+        maxTokens: model.maxOutputTokens ?? 0
       }
     ],
-    streamSimple: (model, context, options) => {
+    streamSimple: (boundModel, context, options) => {
       const output = createAssistantMessageEventStream()
       void (async () => {
         let transportFailure: RecoverableModelTransportFailure | undefined
         try {
           options?.signal?.throwIfAborted()
-          const target = await resolveGatewayModelAddress(model.id, true)
+          const target = await resolveGatewayModelAddress(boundModel.id, true)
             .then((current) => ({
               current,
               endpoint: resolveEffectiveEndpoint(current.provider, current.model, preferredEndpoint)
@@ -126,7 +114,7 @@ export async function createPiGatewayModelBinding(
             ? needsPlainToolReasoning(target.endpoint.endpointType, target.current.model)
             : true
           const pending = getPendingPiReplay(context, { targetRequiresPlainReasoning })
-          if (pending && pending.model !== model.id) {
+          if (pending && pending.model !== boundModel.id) {
             const origin = await resolveGatewayModelAddress(pending.model, true).catch(() => {
               throw new ToolContinuationRouteError()
             })
@@ -144,61 +132,108 @@ export async function createPiGatewayModelBinding(
             output.end(await stream.result())
             return
           }
-          const current = target?.current ?? (await resolveGatewayModelAddress(model.id, true))
+
+          const current = target?.current ?? (await resolveGatewayModelAddress(boundModel.id, true))
           const endpoint =
             target?.endpoint ?? resolveEffectiveEndpoint(current.provider, current.model, preferredEndpoint)
           const routeId = await resolveReplayRouteId(current.provider, current.model, endpoint)
           if (pending && pending.cherryReplayRouteId !== routeId) throw new ToolContinuationRouteError()
           options?.signal?.throwIfAborted()
-          const stream = streamSimple(model, preparePiReplay(context, model, routeId), {
-            ...options,
-            // Anthropic Messages requires a request budget even when the model ceiling is unknown.
-            maxTokens:
-              options?.maxTokens ?? (model.api === 'anthropic-messages' && model.maxTokens === 0 ? 8_192 : undefined),
-            objectTransports: gateway.createAgentObjectTransports({
-              ...input,
-              replayRouteId: routeId,
-              ...(model.api === 'google-generative-ai' && {
-                omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)
-              }),
-              headers: options?.headers,
-              traceContext: getPiTraceContext(options?.telemetry),
-              onRetryEvent: (event) => {
-                if (options?.sessionId && !options.readOnlyFork) onRetry?.(event, options.sessionId)
-              },
-              ...(transportFailures &&
-                !options?.readOnlyFork && {
-                  onModelTransportFailure: (failure) => {
-                    transportFailure = failure
-                  }
-                })
-            }),
-            disableContinuation: true,
-            reasoning: undefined,
-            maxRetries: 0
+
+          const pinnedModel =
+            endpoint.endpointType && endpoint.endpointType !== current.model.endpointTypes?.[0]
+              ? { ...current.model, endpointTypes: [endpoint.endpointType] }
+              : current.model
+
+          const adapter = resolveAiSdkProviderId(current.provider, endpoint.endpointType)
+          const providerOptionsKey = resolveEndpointProviderOptionsKey(current.provider, endpoint)
+          const { agentSessionId, usageContext } = gateway.resolveInProcessAgentUsage({
+            sessionId: input.sessionId,
+            headers: options?.headers,
+            traceContext: getPiTraceContext(options?.telemetry)
           })
-          for await (const event of stream) {
-            if (event.type === 'done') {
-              const message = event.message as ReplayAssistantMessage
-              message.cherryReplayRouteId = routeId
-              if (needsPlainToolReasoning(endpoint.endpointType, current.model))
-                message.cherryRequiresToolReasoning = true
-            }
-            output.push(event)
+
+          let maxOutputTokens =
+            options?.maxTokens ??
+            (endpoint.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES && current.model.maxOutputTokens === undefined
+              ? 8_192
+              : undefined)
+          if (maxOutputTokens !== undefined && current.model.maxOutputTokens !== undefined) {
+            maxOutputTokens = Math.min(maxOutputTokens, current.model.maxOutputTokens)
           }
-          const result = await stream.result()
-          if (transportFailure && !options?.signal?.aborted && result.stopReason === 'error') {
-            transportFailures?.set(result, transportFailure)
+
+          const { system, messages, tools } = piContextToAiSdkRequest(piAi, context, {
+            model: boundModel,
+            routeId,
+            endpointType: endpoint.endpointType,
+            adapter,
+            providerOptionsKey
+          })
+          const callOverrides: CallOverrides = {
+            ...(maxOutputTokens !== undefined && { maxOutputTokens }),
+            ...(options?.temperature !== undefined && { temperature: options.temperature }),
+            ...(options?.toolChoice !== undefined && { toolChoice: options.toolChoice })
           }
-          output.end(result)
+
+          const {
+            fullStream,
+            providerOptionsKey: resolvedProviderOptionsKey,
+            replayRouteId,
+            requiresPlainToolReasoning
+          } = await application.get('AiService').streamSingleStep({
+            conversation: { id: agentSessionId, topicId: agentSessionId },
+            uniqueModelId: current.uniqueModelId,
+            resolvedModel: { provider: current.provider, model: pinnedModel, replayRouteId: routeId },
+            ...(system !== undefined && { system }),
+            messages,
+            ...(tools && { tools }),
+            ...(Object.keys(callOverrides).length > 0 && { callOverrides }),
+            ...(input.reasoningEffort !== undefined && { reasoningEffort: input.reasoningEffort }),
+            ...(input.serviceTier !== undefined && { serviceTier: input.serviceTier }),
+            ...(input.fastMode !== undefined && { fastMode: input.fastMode }),
+            agentSessionId,
+            ...(usageContext && { usageContext }),
+            tokenUsageSource: 'agent',
+            maxRetries: 3,
+            ...(options?.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }),
+            ...(options?.signal && { signal: options.signal }),
+            onRetryEvent: (event) => {
+              if (options?.sessionId && !options.readOnlyFork) onRetry?.(event, options.sessionId)
+            },
+            ...(transportFailures &&
+              !options?.readOnlyFork && {
+                onModelTransportFailure: (failure) => {
+                  transportFailure = failure
+                }
+              })
+          })
+
+          await pipeAiSdkFullStreamToPi(piAi, fullStream, output, {
+            model: boundModel,
+            routeId: replayRouteId,
+            requiresPlainToolReasoning,
+            providerOptionsKey: resolvedProviderOptionsKey,
+            signal: options?.signal,
+            ...(transportFailures &&
+              !options?.readOnlyFork && {
+                onTransportFailure: (failure) => {
+                  transportFailure ??= failure
+                },
+                onErrorBeforeEnd: (errorMessage) => {
+                  if (transportFailure && !options?.signal?.aborted) {
+                    transportFailures.set(errorMessage, transportFailure)
+                  }
+                }
+              })
+          })
         } catch (cause) {
           const reason = options?.signal?.aborted ? 'aborted' : 'error'
           const error: AssistantMessage = {
             role: 'assistant',
             content: [],
-            api: model.api,
-            provider: model.provider,
-            model: model.id,
+            api: boundModel.api,
+            provider: boundModel.provider,
+            model: boundModel.id,
             usage: {
               input: 0,
               output: 0,
@@ -229,7 +264,7 @@ export async function createPiGatewayModelBinding(
   }
   for (const name of new Set(nativeProviders ?? [providerName])) {
     modelRuntime.registerProvider(name, registration)
-    await modelRuntime.setRuntimeApiKey(name, OBJECT_TRANSPORT_API_KEY)
+    await modelRuntime.setRuntimeApiKey(name, INTERNAL_MODEL_API_KEY)
   }
   const registered = modelRuntime.getModel(providerName, modelId)
   if (!registered) throw new Error(`Pi gateway model ${modelId} was not registered`)

@@ -98,9 +98,6 @@ export function createChatStreamLifecycle(
         })
       }
     },
-    canAttach() {
-      return true
-    },
     cleanup(stream, evict) {
       stream.expiresAt = Date.now() + gracePeriodMs
       stream.cleanupTimer = setTimeout(evict, gracePeriodMs)

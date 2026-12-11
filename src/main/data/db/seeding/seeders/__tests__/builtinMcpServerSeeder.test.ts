@@ -2,6 +2,8 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 
+import { agentTable } from '@data/db/schemas/agent'
+import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { BuiltinMcpServerSeeder } from '@data/db/seeding/seeders/builtinMcpServerSeeder'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
@@ -122,5 +124,32 @@ describe('BuiltinMcpServerSeeder', () => {
     new BuiltinMcpServerSeeder().run(dbh.db)
 
     expect(await dbh.db.select().from(mcpServerTable)).toEqual([])
+  })
+
+  it('deletes retired in-memory builtin servers and cascades bindings while keeping manual servers', async () => {
+    const [agent] = await dbh.db
+      .insert(agentTable)
+      .values({
+        type: 'pi-durable',
+        name: 'Agent',
+        instructions: '',
+        orderKey: 'a0'
+      })
+      .returning()
+    await insert({ id: 'srv-seq', name: '@cherry/sequentialthinking', type: 'inMemory', installSource: 'builtin' })
+    await insert({ id: 'srv-fetch', name: '@cherry/fetch', type: 'inMemory', installSource: null })
+    await insert({ id: 'srv-brave', name: '@cherry/brave-search', type: 'inMemory', installSource: 'builtin' })
+    await insert({ id: 'srv-manual', name: '@cherry/fetch', type: 'inMemory', installSource: 'manual' })
+    await dbh.db.insert(agentMcpServerTable).values([
+      { agentId: agent.id, mcpServerId: 'srv-seq' },
+      { agentId: agent.id, mcpServerId: 'srv-manual' }
+    ])
+
+    new BuiltinMcpServerSeeder().run(dbh.db)
+
+    const remaining = await dbh.db.select().from(mcpServerTable)
+    expect(remaining.map((row) => row.id)).toEqual(['srv-manual'])
+    const bindings = await dbh.db.select().from(agentMcpServerTable)
+    expect(bindings.map((row) => row.mcpServerId)).toEqual(['srv-manual'])
   })
 })
