@@ -1,6 +1,11 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { MockMainPreferenceService } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { dialog } from 'electron'
+import iconv from 'iconv-lite'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as FileFailureModule from '@main/services/file/failureFacts'
@@ -16,6 +21,7 @@ const {
   clipboardStatusMock,
   assertOutsideManagedStorageMutationMock,
   copyNewMock,
+  extractTextMock,
   getMetadataByPathMock,
   readByPathMock,
   readChunkByPathMock,
@@ -29,6 +35,7 @@ const {
   clipboardStatusMock: vi.fn(),
   assertOutsideManagedStorageMutationMock: vi.fn(),
   copyNewMock: vi.fn(),
+  extractTextMock: vi.fn(),
   getMetadataByPathMock: vi.fn(),
   readByPathMock: vi.fn(),
   readChunkByPathMock: vi.fn(),
@@ -39,6 +46,7 @@ const {
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@main/services/notesDirectory', () => ({ validateNotesDirectory: validateNotesDirectoryMock }))
+vi.mock('@main/services/FileStorage', () => ({ fileStorage: { extractText: extractTextMock } }))
 vi.mock('@main/utils/file', async (importOriginal) => ({
   ...(await importOriginal<typeof FileUtilsModule>()),
   copyNew: copyNewMock
@@ -164,6 +172,28 @@ describe('fileHandlers', () => {
       expect.objectContaining({ defaultPath, properties: ['openDirectory'] })
     )
     await expect(fileHandlers['file.select_folder']({}, windowCtx)).resolves.toBeNull()
+  })
+
+  it('reads text as UTF-8 unless asked to detect the encoding, and hands documents to the extractor', async () => {
+    const text = '编码检测：这是一段用来验证自动识别编码的简体中文文本，长度足够让检测结果稳定。'
+    const dir = await mkdtemp(join(tmpdir(), 'file-read-text-'))
+    const gbkPath = join(dir, 'gbk.txt') as AbsoluteFilePath
+    const utf8Path = join(dir, 'utf8.txt') as AbsoluteFilePath
+    await writeFile(gbkPath, iconv.encode(text, 'gbk'))
+    await writeFile(utf8Path, text)
+    extractTextMock.mockResolvedValueOnce('document text')
+
+    try {
+      await expect(fileHandlers['file.read_text']({ path: gbkPath, detectEncoding: true }, ctx)).resolves.toBe(text)
+      await expect(fileHandlers['file.read_text']({ path: gbkPath }, ctx)).resolves.not.toBe(text)
+      await expect(fileHandlers['file.read_text']({ path: utf8Path }, ctx)).resolves.toBe(text)
+      await expect(
+        fileHandlers['file.extract_text']({ path: '/docs/report.docx' as AbsoluteFilePath }, ctx)
+      ).resolves.toBe('document text')
+      expect(extractTextMock).toHaveBeenCalledWith('/docs/report.docx')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('lets a caller title the folder picker and allow creating the target directory in it', async () => {

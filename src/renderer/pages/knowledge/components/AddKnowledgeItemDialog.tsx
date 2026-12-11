@@ -7,7 +7,7 @@ import { useAddKnowledgeItems } from '@renderer/hooks/useKnowledgeItems'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import { getFileExtension } from '@renderer/utils/file'
+import { getFileExtension, readTextFile } from '@renderer/utils/file'
 import {
   type KnowledgeFileItemData,
   resolveFileEntryDataFromFile,
@@ -163,7 +163,7 @@ const AddKnowledgeItemDialog = ({ open, onOpenChange }: AddKnowledgeItemDialogPr
         selectedNotes.map(async (note) => {
           // Name the note in the failure so a read error (e.g. it was moved or
           // deleted while the dialog was open) points at the specific source.
-          const content = await window.api.file.readExternal(note.externalPath).catch((cause) => {
+          const content = await readTextFile(note.externalPath).catch((cause) => {
             throw new Error(`${note.name}: ${cause instanceof Error ? cause.message : String(cause)}`)
           })
           return { type: 'note' as const, data: { source: note.name, content } }

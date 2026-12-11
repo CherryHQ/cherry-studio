@@ -13,7 +13,7 @@ const mockUseAddKnowledgeItems = vi.fn()
 const mockFileSelect = vi.fn()
 const mockSelectFolder = vi.fn()
 const mockGetPathForFile = vi.fn()
-const mockReadExternal = vi.fn()
+const mockReadNote = vi.fn()
 const mockUseDirectoryTree = vi.fn()
 const mockProjectNotesTree = vi.fn()
 
@@ -46,6 +46,9 @@ vi.mock('@renderer/ipc', () => ({
     request: vi.fn(async (route: string, handle?: { path?: string }) => {
       if (route === 'file.select_folder') {
         return mockSelectFolder(handle)
+      }
+      if (route === 'file.read_text') {
+        return mockReadNote(handle?.path)
       }
       if (route !== 'file.get_metadata') {
         return undefined
@@ -334,8 +337,7 @@ describe('AddKnowledgeItemDialog', () => {
     ;(window as any).api = {
       file: {
         select: mockFileSelect,
-        getPathForFile: mockGetPathForFile,
-        readExternal: mockReadExternal
+        getPathForFile: mockGetPathForFile
       }
     }
   })
@@ -690,7 +692,7 @@ describe('AddKnowledgeItemDialog', () => {
     it('submits note source body through the generic hook', async () => {
       setPendingAddSource('note')
       mockProjectNotesTree.mockReturnValue([createNoteNode('Meeting notes', '/notes/Meeting notes.md')])
-      mockReadExternal.mockResolvedValueOnce('# Meeting\n\nbody')
+      mockReadNote.mockResolvedValueOnce('# Meeting\n\nbody')
       render(<AddKnowledgeItemDialog open onOpenChange={vi.fn()} />)
 
       fireEvent.click(screen.getByRole('checkbox', { name: /Meeting notes/ }))
@@ -702,12 +704,12 @@ describe('AddKnowledgeItemDialog', () => {
           'detect'
         )
       })
-      expect(mockReadExternal).toHaveBeenCalledWith('/notes/Meeting notes.md')
+      expect(mockReadNote).toHaveBeenCalledWith('/notes/Meeting notes.md')
     })
 
     it('submits every selected note in one call when more than 20 are selected', async () => {
       setPendingAddSource('note')
-      mockReadExternal.mockResolvedValue('body')
+      mockReadNote.mockResolvedValue('body')
       const notes = Array.from({ length: 25 }, (_, index) => createNoteNode(`Note ${index}`, `/notes/Note ${index}.md`))
       mockProjectNotesTree.mockReturnValue(notes)
       render(<AddKnowledgeItemDialog open onOpenChange={vi.fn()} />)
@@ -737,7 +739,7 @@ describe('AddKnowledgeItemDialog', () => {
     it('shows an inline error naming the note when its content cannot be read', async () => {
       setPendingAddSource('note')
       mockProjectNotesTree.mockReturnValue([createNoteNode('Meeting notes', '/notes/Meeting notes.md')])
-      mockReadExternal.mockRejectedValueOnce(new Error('ENOENT'))
+      mockReadNote.mockRejectedValueOnce(new Error('ENOENT'))
       render(<AddKnowledgeItemDialog open onOpenChange={vi.fn()} />)
 
       fireEvent.click(screen.getByRole('checkbox', { name: /Meeting notes/ }))
@@ -818,7 +820,7 @@ describe('AddKnowledgeItemDialog', () => {
         )
       })
       // A drafted note never touches the notes directory.
-      expect(mockReadExternal).not.toHaveBeenCalled()
+      expect(mockReadNote).not.toHaveBeenCalled()
     })
 
     it('ignores notes picked before the switch and keeps the footer count quiet', async () => {
