@@ -6,6 +6,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
+import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
   type McpServerSnapshotMap,
@@ -22,6 +23,8 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
+import { resolveAgentCompactionPolicy } from '../agentConfigurationRuntime'
+import { resolveAgentContextWindow } from '../agentContextWindow'
 import { taskCompactionPercent } from '../taskCompaction'
 import { resolvePromptMode } from './durablePrompt'
 
@@ -105,7 +108,15 @@ export async function capturePiConnectionSnapshot(
   const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
   const configuration = { ...agent.configuration, permission_mode: undefined, prompt_mode: promptMode }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
-  const compactionPercent = taskCompactionPercent(session)
+  const compactionPercent = taskCompactionPercent(session, agent)
+  const compactionPolicy =
+    agent.configuration?.context_settings != null
+      ? resolveAgentCompactionPolicy(
+          agent.configuration,
+          resolveGlobalContextSettings(),
+          resolveAgentContextWindow(model)
+        )
+      : undefined
   const signature = createHash('sha256')
     .update(
       JSON.stringify(
@@ -113,6 +124,7 @@ export async function capturePiConnectionSnapshot(
           agent: { ...agent, updatedAt: undefined, configuration },
           session: { workspaceId: session.workspaceId, workspace: session.workspace },
           compactionPercent,
+          compactionPolicy,
           modelId,
           provider,
           model,

@@ -18,6 +18,7 @@ import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions } from '@main/ai/agentSession/fork'
+import { resolveAgentInferenceOverrides } from '@main/ai/runtime/agentConfigurationRuntime'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -114,6 +115,7 @@ import {
   createUniqueModelId,
   isUniqueModelId,
   parseUniqueModelId,
+  type ReasoningSummary,
   UniqueModelIdSchema,
   type ServiceTierSelection,
   type UniqueModelId
@@ -305,6 +307,10 @@ type AgentSessionRun = {
   serviceTier: ServiceTierSelection
   knowledgeBaseIds: readonly string[]
   fastMode: boolean
+  temperature?: number
+  topP?: number
+  maxOutputTokens?: number
+  reasoningSummary?: ReasoningSummary
   abortController: AbortController
   controller?: Pick<ReadableStreamDefaultController<AgentControlChunk>, 'enqueue' | 'error' | 'close'> & {
     message: (entries: readonly ExecutionPart[]) => void
@@ -345,6 +351,10 @@ type AgentSessionConnectionTarget = AgentSessionRuntimeConnectionTarget & {
   reasoningEffort: ReasoningEffortOption
   serviceTier: ServiceTierSelection
   fastMode: boolean
+  temperature?: number
+  topP?: number
+  maxOutputTokens?: number
+  reasoningSummary?: ReasoningSummary
   /** The target turn's dispatch mode: headless turns resolve against the agent default. */
   headless?: boolean
   permissionModeOverride?: AgentPermissionMode
@@ -1100,6 +1110,7 @@ export class AgentSessionRuntimeService extends BaseService {
       if (closing) closing.resumeToken = undefined
       this.closeConnectionAsync(existing)
     }
+    const agent = agentService.getAgent(input.agentId)
     const turn = createSessionRun({
       taskIds: input.userMessage ? [input.userMessage.id] : [],
       runId: input.assistantMessageId,
@@ -1111,6 +1122,7 @@ export class AgentSessionRuntimeService extends BaseService {
       serviceTier: input.serviceTier ?? 'standard',
       knowledgeBaseIds: getKnowledgeBaseIdsFromParts(userMessage.data.parts ?? []) ?? [],
       fastMode: input.fastMode === true,
+      ...resolveAgentInferenceOverrides(agent?.configuration),
       headless: input.headless === true,
       permissionModeOverride: input.permissionModeOverride,
       trustedNotifyChannels: input.trustedNotifyChannels
@@ -1317,6 +1329,10 @@ export class AgentSessionRuntimeService extends BaseService {
       serviceTier: source.serviceTier,
       knowledgeBaseIds: source.knowledgeBaseIds,
       fastMode: source.fastMode,
+      ...(source.temperature !== undefined && { temperature: source.temperature }),
+      ...(source.topP !== undefined && { topP: source.topP }),
+      ...(source.maxOutputTokens !== undefined && { maxOutputTokens: source.maxOutputTokens }),
+      ...(source.reasoningSummary !== undefined && { reasoningSummary: source.reasoningSummary }),
       headless: source.headless === true && inputs.every((item) => item.headless === true),
       trustedNotifyChannels: source.trustedNotifyChannels
     })
@@ -2686,6 +2702,10 @@ export class AgentSessionRuntimeService extends BaseService {
           serviceTier: turn.serviceTier,
           knowledgeBaseIds: turn.knowledgeBaseIds,
           fastMode: turn.fastMode,
+          ...(turn.temperature !== undefined && { temperature: turn.temperature }),
+          ...(turn.topP !== undefined && { topP: turn.topP }),
+          ...(turn.maxOutputTokens !== undefined && { maxOutputTokens: turn.maxOutputTokens }),
+          ...(turn.reasoningSummary !== undefined && { reasoningSummary: turn.reasoningSummary }),
           headless: turn.headless === true,
           ...(turn.permissionModeOverride ? { permissionModeOverride: turn.permissionModeOverride } : {}),
           trustedNotifyChannels: turn.trustedNotifyChannels
@@ -2695,9 +2715,10 @@ export class AgentSessionRuntimeService extends BaseService {
           ...(localPermissionMode ? { localPermissionMode } : {}),
           modelId: entry.modelId,
           reasoningEffort: agent?.configuration?.reasoning_effort ?? 'default',
-          serviceTier: 'standard',
+          serviceTier: agent?.configuration?.service_tier ?? 'standard',
           knowledgeBaseIds: [],
           fastMode: false,
+          ...resolveAgentInferenceOverrides(agent?.configuration),
           trustedNotifyChannels: undefined
         }
   }
@@ -2713,6 +2734,10 @@ export class AgentSessionRuntimeService extends BaseService {
       current.reasoningEffort === target.reasoningEffort &&
       current.serviceTier === target.serviceTier &&
       current.fastMode === target.fastMode &&
+      current.temperature === target.temperature &&
+      current.topP === target.topP &&
+      current.maxOutputTokens === target.maxOutputTokens &&
+      current.reasoningSummary === target.reasoningSummary &&
       (current.headless === true) === (target.headless === true) &&
       current.permissionModeOverride === target.permissionModeOverride &&
       knowledgeScopeEquals(
@@ -2891,6 +2916,10 @@ export class AgentSessionRuntimeService extends BaseService {
       serviceTier: target.serviceTier,
       knowledgeBaseIds: target.knowledgeBaseIds,
       fastMode: target.fastMode,
+      ...(target.temperature !== undefined && { temperature: target.temperature }),
+      ...(target.topP !== undefined && { topP: target.topP }),
+      ...(target.maxOutputTokens !== undefined && { maxOutputTokens: target.maxOutputTokens }),
+      ...(target.reasoningSummary !== undefined && { reasoningSummary: target.reasoningSummary }),
       headless: target.headless,
       ...(target.localPermissionMode ? { localPermissionMode: target.localPermissionMode } : {}),
       ...(target.permissionModeOverride ? { permissionModeOverride: target.permissionModeOverride } : {}),
@@ -4880,6 +4909,7 @@ export class AgentSessionRuntimeService extends BaseService {
       serviceTier: pending.serviceTier,
       knowledgeBaseIds: pending.knowledgeBaseIds,
       fastMode: pending.fastMode,
+      ...resolveAgentInferenceOverrides(liveAgent?.configuration),
       headless: pending.headless,
       permissionModeOverride: pending.permissionModeOverride,
       trustedNotifyChannels: pending.trustedNotifyChannels

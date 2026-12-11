@@ -8426,6 +8426,115 @@ describe('AgentSessionRuntimeService', () => {
     expect(mocks.broadcastTopicError).not.toHaveBeenCalled()
     expect(service.isSessionBusy('session-1')).toBe(false)
   })
+
+  it('forwards unified agent inference overrides to driver.connect and reconciles configuration updates', async () => {
+    const initialConfiguration = {
+      enable_temperature: true,
+      temperature: 0.3,
+      enable_top_p: true,
+      top_p: 0.85,
+      enable_max_tokens: true,
+      max_tokens: 1024,
+      reasoning_summary: 'concise' as const
+    }
+    const agent = {
+      id: 'agent-1',
+      type: 'test-runtime',
+      model: baseTurnInput.modelId,
+      configuration: initialConfiguration
+    }
+    mocks.getAgent.mockReturnValue(agent)
+
+    const connects: AgentRuntimeConnectInput[] = []
+    const reconciles: Array<Parameters<AgentRuntimeConnection['reconcile']>[0]> = []
+
+    runtimeDriverRegistry.register({
+      type: 'test-runtime',
+      validateSession() {},
+      async connect(input) {
+        connects.push(input)
+        const events = createAsyncQueue<AgentRuntimeEvent>()
+        return {
+          ...events,
+          retainWhileIdle: true,
+          async send() {
+            events.push({ type: 'turn-complete' })
+          },
+          async reconcile(target) {
+            reconciles.push(target)
+            return target.temperature !== input.temperature ? 'rebuild' : 'current'
+          },
+          close: async () => {
+            events.end()
+          }
+        }
+      }
+    })
+
+    const service = new AgentSessionRuntimeService()
+    const handle = service.beginTurn({
+      ...baseTurnInput,
+      userMessage: userMessage('user-1')
+    })
+
+    const reader = openChunkStream(service, {
+      sessionId: 'session-1',
+      turnId: handle.turnId,
+      signal: new AbortController().signal
+    }).getReader()
+    await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    await expect(reader.read()).resolves.toMatchObject({ done: true })
+    await terminalListener(handle).onDone?.({ status: 'success', isTopicDone: true })
+
+    expect(connects).toHaveLength(1)
+    expect(connects[0]).toMatchObject({
+      temperature: 0.3,
+      topP: 0.85,
+      maxOutputTokens: 1024,
+      reasoningSummary: 'concise'
+    })
+
+    const updatedConfiguration = {
+      ...initialConfiguration,
+      temperature: 0.7
+    }
+    const updatedAgent = { ...agent, configuration: updatedConfiguration }
+    mocks.getAgent.mockReturnValue(updatedAgent)
+    await (service as any).handleAgentUpdated('agent-1', { configuration: updatedConfiguration }, updatedAgent)
+
+    await vi.waitFor(() => expect(reconciles).toHaveLength(1))
+    expect(reconciles[0]).toMatchObject({
+      temperature: 0.7,
+      topP: 0.85,
+      maxOutputTokens: 1024,
+      reasoningSummary: 'concise'
+    })
+
+    // Reconcile closes the stale idle connection; the next turn connects with updated overrides.
+    const nextHandle = service.beginTurn({
+      ...baseTurnInput,
+      assistantMessageId: 'assistant-2',
+      userMessage: userMessage('user-2')
+    })
+    const nextReader = openChunkStream(service, {
+      sessionId: 'session-1',
+      turnId: nextHandle.turnId,
+      signal: new AbortController().signal
+    }).getReader()
+    await expect(nextReader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    await expect(nextReader.read()).resolves.toMatchObject({ done: true })
+    await terminalListener(nextHandle).onDone?.({ status: 'success', isTopicDone: true })
+
+    expect(connects).toHaveLength(2)
+    expect(connects[1]).toMatchObject({
+      temperature: 0.7,
+      topP: 0.85,
+      maxOutputTokens: 1024,
+      reasoningSummary: 'concise'
+    })
+
+    await service.closeSession('session-1')
+  })
 })
 
 function turnUsage(totalTokens: number): Extract<AgentRuntimeEvent, { type: 'message-metadata' }> {

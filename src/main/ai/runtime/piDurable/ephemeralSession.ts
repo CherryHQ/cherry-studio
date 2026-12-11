@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
-import type { AssistantMessage, TextContent, ThinkingContent } from '@earendil-works/pi-ai'
-import type { ConversationView, EntryId, Harness as DurableHarness, LiveState } from '@earendil-works/pi-durable'
+import type { AssistantMessage, Message, TextContent, ThinkingContent } from '@earendil-works/pi-ai'
+import type {
+  ConversationView,
+  EntryId,
+  Harness as DurableHarness,
+  LiveState,
+  UserInput
+} from '@earendil-works/pi-durable'
 
 import type { Model, ReasoningSummary, ServiceTierSelection } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -38,6 +44,7 @@ interface CreateEphemeralPiDurableSessionOptions {
   model: Model
   instructions?: string
   effectiveLanguage?: string | null
+  seedMessages?: readonly Message[]
   temperature?: number
   topP?: number
   maxOutputTokens?: number
@@ -49,7 +56,7 @@ interface CreateEphemeralPiDurableSessionOptions {
 
 interface EphemeralPiDurableSession {
   readonly sessionId: string
-  sendPrompt(text: string, opts?: EphemeralSendPromptOptions): Promise<EphemeralTurnResult>
+  sendPrompt(input: string | UserInput, opts?: EphemeralSendPromptOptions): Promise<EphemeralTurnResult>
   abort(): Promise<void>
   dispose(): Promise<void>
 }
@@ -140,13 +147,27 @@ export async function createEphemeralPiDurableSession(
       BACKGROUND_CONTEXT
     )
 
+    const seedMessages = options.seedMessages
     const conversation = await harness.createConversation(
       {
         ownership: { kind: 'ownerless' },
         agent: {
           model: { provider: binding.model.provider, modelId: binding.model.id },
           ...(resolvedInstructions !== undefined && { instructions: resolvedInstructions })
-        }
+        },
+        ...(seedMessages?.length && {
+          init: async (tx, conversationId) => {
+            for (const msg of seedMessages) {
+              const kind =
+                msg.role === 'user'
+                  ? 'cherry.seed-user'
+                  : msg.role === 'assistant'
+                    ? 'cherry.seed-assistant'
+                    : 'cherry.seed-message'
+              await tx.appendEntry(conversationId, { kind, model: [msg] })
+            }
+          }
+        })
       },
       BACKGROUND_CONTEXT
     )
@@ -235,7 +256,10 @@ export async function createEphemeralPiDurableSession(
       await conversation.abort(BACKGROUND_CONTEXT)
     }
 
-    const sendPrompt = async (text: string, opts?: EphemeralSendPromptOptions): Promise<EphemeralTurnResult> => {
+    const sendPrompt = async (
+      input: string | UserInput,
+      opts?: EphemeralSendPromptOptions
+    ): Promise<EphemeralTurnResult> => {
       if (disposed) throw new Error('Ephemeral Pi Durable session has been disposed')
       if (opts?.signal?.aborted) {
         throw opts.signal.reason ?? new DOMException('Aborted', 'AbortError')
@@ -255,7 +279,7 @@ export async function createEphemeralPiDurableSession(
 
       try {
         const submission = await conversation.submit(
-          { type: 'input', content: text, requestId: opts?.requestId ?? randomUUID() },
+          { type: 'input', content: input, requestId: opts?.requestId ?? randomUUID() },
           BACKGROUND_CONTEXT
         )
         const settled = await submission.wait(BACKGROUND_CONTEXT)

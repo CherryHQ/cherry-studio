@@ -5,6 +5,7 @@ import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { mcpServerService } from '@data/services/McpServerService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -15,6 +16,8 @@ import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import { isUniqueModelId } from '@shared/data/types/model'
 
+import { resolveAgentCompactionPolicy, resolveAgentMaxTurns } from '../agentConfigurationRuntime'
+import { resolveAgentContextWindow } from '../agentContextWindow'
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
@@ -206,7 +209,13 @@ export async function prepareDurableDesktop(
       extensions: installed.filter((extension) => extension.name !== childDesktopName),
       tools: { remove: disabledTools },
       cwd,
-      instructions: prompt.instructions
+      instructions: prompt.instructions,
+      maxTurns: resolveAgentMaxTurns(agent.configuration),
+      compaction: resolveAgentCompactionPolicy(
+        agent.configuration,
+        resolveGlobalContextSettings(),
+        resolveAgentContextWindow(snapshot.model)
+      )
     }
     const isGenUiTool = (name: string) => {
       const tool = mcp.metadata.get(name)

@@ -6,6 +6,7 @@
 
 import { v7 as uuidv7 } from 'uuid'
 
+import { application } from '@application'
 import { assistantDataService } from '@data/services/AssistantService'
 import { loggerService } from '@logger'
 import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
@@ -129,6 +130,13 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       })
     ]
 
+    const knowledgeBaseIds = getKnowledgeBaseIdsFromParts(req.userMessageParts)
+    const oneShot = req.trigger === 'submit-message' && req.oneShot === true
+    const useEphemeralPiDurable =
+      !assistant &&
+      !knowledgeBaseIds?.length &&
+      (oneShot || !application.get('PreferenceService').get('chat.gen_ui.enabled'))
+
     const streamRequest: AiStreamRequest = {
       conversation: { id: req.topicId, topicId: req.topicId },
       trigger: 'submit-message',
@@ -136,11 +144,12 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       uniqueModelId: model.id,
       messageId,
       messages: history,
-      knowledgeBaseIds: getKnowledgeBaseIdsFromParts(req.userMessageParts),
+      knowledgeBaseIds,
       reasoningEffort: req.trigger === 'submit-message' ? req.reasoningEffort : undefined,
       serviceTier: req.trigger === 'submit-message' ? req.serviceTier : undefined,
       ...(req.trigger === 'submit-message' && req.fastMode ? { fastMode: true } : {}),
-      ...(req.trigger === 'submit-message' && req.oneShot ? { oneShot: true } : {})
+      ...(oneShot ? { oneShot: true } : {}),
+      ...(useEphemeralPiDurable ? { runtime: { kind: 'ephemeral-pi-durable' } } : {})
     }
 
     temporaryChatService.retainAvatar(req.topicId, messageSnapshot?.avatarFileId)

@@ -138,6 +138,13 @@ export interface ListModelsRequest {
 
 export type ChatTrigger = Parameters<ChatTransport<UIMessage>['sendMessages']>[0]['trigger']
 
+export type AgentSessionStreamRuntime = { kind: 'agent-session'; sessionId: string; turnId: string }
+
+export type EphemeralPiDurableStreamRuntime = {
+  kind: 'ephemeral-pi-durable'
+  instructions?: string
+}
+
 /** Main-internal streaming chat request with a required stream topic. */
 export interface AiStreamRequest extends AiChatRequest {
   conversation: ConversationRef & { topicId: string }
@@ -152,7 +159,7 @@ export interface AiStreamRequest extends AiChatRequest {
    * consumers fall back to scanning `messages`.
    */
   retainedContext?: RetainedContext
-  runtime?: { kind: 'agent-session'; sessionId: string; turnId: string }
+  runtime?: AgentSessionStreamRuntime | EphemeralPiDurableStreamRuntime
   /**
    * Attribution for callers with no assistant to derive it from. Neutral on purpose:
    * `usageContext` identifies a trusted agent turn; reusing it for source
