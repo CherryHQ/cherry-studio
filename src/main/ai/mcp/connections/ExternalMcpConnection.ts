@@ -101,6 +101,7 @@ export async function createExternalMcpConnection({
   events,
   log,
   connectTimeoutMs,
+  versionMode = 'auto',
   oauthCoordinator = new McpOAuthCoordinator(),
   allowInteractiveAuthorization = true,
   authorizationWindowId,
@@ -112,6 +113,7 @@ export async function createExternalMcpConnection({
   events: McpConnectionEvents
   log: ExternalMcpConnectionLog
   connectTimeoutMs: number
+  versionMode?: 'auto' | 'legacy'
   oauthCoordinator?: McpOAuthCoordinator
   allowInteractiveAuthorization?: boolean
   authorizationWindowId?: string
@@ -387,7 +389,7 @@ export async function createExternalMcpConnection({
 
     for (const candidate of candidates) {
       try {
-        const { connection, authenticated } = await connectWithOAuth(candidate, 'auto')
+        const { connection, authenticated } = await connectWithOAuth(candidate, versionMode)
         if (authenticated) log.info('Server authenticated', { era: connection.era })
         else log.info('Server connected', { era: connection.era, serverVersion: connection.serverVersion })
         return finishConnection(connection)
@@ -395,7 +397,12 @@ export async function createExternalMcpConnection({
         lastError = error
         await releasePendingAuthorization(initialAuthorization, error)
 
-        if (isLegacyProbeRejection(error) && !initialAuthorization.signal.aborted && Boolean(server.baseUrl)) {
+        if (
+          versionMode === 'auto' &&
+          isLegacyProbeRejection(error) &&
+          !initialAuthorization.signal.aborted &&
+          Boolean(server.baseUrl)
+        ) {
           log.warn('Server rejected probe; retrying in legacy mode', {
             status: SdkHttpError.isInstance(error) ? error.status : undefined,
             message: error.message
