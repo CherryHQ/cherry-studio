@@ -332,7 +332,7 @@
   "paintings.generate_failed": "Fehler beim Generieren des Bildes",
   "paintings.image_download_failed": "Das Bild wurde erstellt, konnte aber nicht heruntergeladen werden.",
   "paintings.image_mix_failed": "Fehler beim Mischen der Bilder",
-  "paintings.mask.resolution_unsupported": "Beim Bearbeiten mit einer Maske werden 4K und 8K nicht unterstützt. Wählen Sie 1K oder 2K oder entfernen Sie die Maske.",
+  "paintings.mask.resolution_unsupported": "Maskierte Bearbeitungen erfordern ein Basisbild bis 2K (etwa 4,2 MP) und eine Ausgabe in 1K oder 2K. Verwende ein kleineres Basisbild oder entferne die Maske.",
   "paintings.upscale.requires_2k_for_8k": "Für die Hochskalierung auf 8K ist ein Eingabebild mit mindestens 2K (oder einer längsten Seite von ≥ 4096 px) erforderlich. Skaliere das Bild zuerst auf 2K hoch.",
   "paintings.upscale.unverifiable_size_for_8k": "Die Größe des Eingabebilds für die Hochskalierung auf 8K konnte nicht überprüft werden. Verwende ein lokales Bild mit mindestens 2K (oder einer längsten Seite von ≥ 4096 px) oder skaliere es zuerst auf 2K hoch.",
   "remote.interaction.accept": "Annehmen",

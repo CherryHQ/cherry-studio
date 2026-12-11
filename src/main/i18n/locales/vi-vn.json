@@ -332,7 +332,7 @@
   "paintings.generate_failed": "Không thể tạo hình ảnh",
   "paintings.image_download_failed": "Ảnh đã được tạo nhưng không thể tải xuống.",
   "paintings.image_mix_failed": "Không thể trộn các hình ảnh",
-  "paintings.mask.resolution_unsupported": "Chỉnh sửa bằng mặt nạ không hỗ trợ độ phân giải 4K hoặc 8K. Hãy chọn 1K hoặc 2K, hoặc xóa mặt nạ.",
+  "paintings.mask.resolution_unsupported": "Chỉnh sửa bằng mặt nạ yêu cầu ảnh gốc tối đa 2K (khoảng 4,2 MP) và đầu ra 1K hoặc 2K. Hãy dùng ảnh gốc nhỏ hơn hoặc bỏ mặt nạ.",
   "paintings.upscale.requires_2k_for_8k": "Để nâng lên 8K, ảnh đầu vào phải có độ phân giải ít nhất 2K hoặc có cạnh dài nhất ≥ 4096 px. Hãy nâng ảnh lên 2K trước.",
   "paintings.upscale.unverifiable_size_for_8k": "Không thể xác minh kích thước ảnh đầu vào để nâng lên 8K. Hãy dùng ảnh trên thiết bị có độ phân giải ít nhất 2K hoặc có cạnh dài nhất ≥ 4096 px, hoặc nâng ảnh lên 2K trước.",
   "remote.interaction.accept": "Chấp nhận",

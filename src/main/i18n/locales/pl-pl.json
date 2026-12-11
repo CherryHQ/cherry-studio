@@ -332,7 +332,7 @@
   "paintings.generate_failed": "Nie udało się wygenerować obrazu",
   "paintings.image_download_failed": "Obraz został wygenerowany, ale nie udało się go pobrać.",
   "paintings.image_mix_failed": "Nie udało się połączyć obrazów",
-  "paintings.mask.resolution_unsupported": "Edycja z maską nie obsługuje rozdzielczości 4K ani 8K. Wybierz 1K lub 2K albo usuń maskę.",
+  "paintings.mask.resolution_unsupported": "Edycja z maską wymaga obrazu bazowego do 2K (około 4,2 MP) i wyjścia 1K lub 2K. Użyj mniejszego obrazu bazowego lub usuń maskę.",
   "paintings.upscale.requires_2k_for_8k": "Skalowanie do 8K wymaga obrazu wejściowego o rozdzielczości co najmniej 2K (lub o dłuższym boku ≥ 4096 px). Najpierw przeskaluj obraz do 2K.",
   "paintings.upscale.unverifiable_size_for_8k": "Nie udało się zweryfikować wymiarów obrazu wejściowego do skalowania do 8K. Użyj lokalnego obrazu o rozdzielczości co najmniej 2K (lub o dłuższym boku ≥ 4096 px) albo najpierw przeskaluj obraz do 2K.",
   "remote.interaction.accept": "Zaakceptuj",

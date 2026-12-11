@@ -332,7 +332,7 @@
   "paintings.generate_failed": "無法產生圖片",
   "paintings.image_download_failed": "圖片已生成，但下載失敗。",
   "paintings.image_mix_failed": "無法混合圖片",
-  "paintings.mask.resolution_unsupported": "遮罩編輯不支援 4K 或 8K 解析度。請選擇 1K 或 2K，或移除遮罩。",
+  "paintings.mask.resolution_unsupported": "遮罩編輯要求底圖不超過 2K（約 420 萬像素），輸出選擇 1K 或 2K。請縮小底圖或移除遮罩。",
   "paintings.upscale.requires_2k_for_8k": "8K 放大需要至少 2K（或最長邊 ≥ 4096px）的輸入圖片，請先放大到 2K 再放大到 8K。",
   "paintings.upscale.unverifiable_size_for_8k": "無法驗證 8K 放大的輸入圖片尺寸。請使用至少 2K（或最長邊 ≥ 4096px）的本機圖片，或先放大到 2K 再放大到 8K。",
   "remote.interaction.accept": "接受",

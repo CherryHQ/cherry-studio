@@ -332,7 +332,7 @@
   "paintings.generate_failed": "Generazione dell'immagine non riuscita",
   "paintings.image_download_failed": "L’immagine è stata generata, ma non è stato possibile scaricarla.",
   "paintings.image_mix_failed": "Fusione delle immagini non riuscita",
-  "paintings.mask.resolution_unsupported": "La modifica con maschera non supporta le risoluzioni 4K e 8K. Scegli 1K o 2K oppure rimuovi la maschera.",
+  "paintings.mask.resolution_unsupported": "La modifica con maschera richiede un’immagine di base fino a 2K (circa 4,2 MP) e un’uscita a 1K o 2K. Usa un’immagine di base più piccola o rimuovi la maschera.",
   "paintings.upscale.requires_2k_for_8k": "L’ingrandimento a 8K richiede un’immagine di partenza di almeno 2K (o con il lato più lungo ≥ 4096 px). Ingrandisci prima l’immagine a 2K.",
   "paintings.upscale.unverifiable_size_for_8k": "Impossibile verificare le dimensioni dell’immagine di partenza per l’ingrandimento a 8K. Usa un’immagine locale di almeno 2K (o con il lato più lungo ≥ 4096 px) oppure ingrandiscila prima a 2K.",
   "remote.interaction.accept": "Accetta",

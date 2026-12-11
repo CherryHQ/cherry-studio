@@ -1476,19 +1476,20 @@ describe('AiService', () => {
       ]).toContainEqual([...outputPixels.subarray(editable * 3, editable * 3 + 3)])
     })
 
-    it('sends the 2800×2800 masked WebP edit within the Google inline request cap', async ({ annotate }) => {
-      const base = (await noisyImage(2800, 4).webp({ quality: 95 }).toBuffer()).toString('base64')
+    it('sends the 2048×2048 masked WebP edit within the Google inline request cap', async ({ annotate }) => {
+      const base = (await noisyImage(2048, 4).webp({ quality: 95 }).toBuffer()).toString('base64')
       const mask = (
-        await sharp(Buffer.alloc(2800 * 2800, 255).fill(0, 0, 2800 * 1400), {
-          raw: { width: 2800, height: 2800, channels: 1 }
+        await sharp(Buffer.alloc(2048 * 2048, 255).fill(0, 0, 2048 * 1024), {
+          raw: { width: 2048, height: 2048, channels: 1 }
         })
           .png()
           .toBuffer()
       ).toString('base64')
+      const reference = (await noisyImage(1200, 3).png().toBuffer()).toString('base64')
       const { generate, recordedBytes } = setupRecordedGoogleRequest()
 
       const result = await generate({
-        inputImages: [`data:image/webp;base64,${base}`, dataUrl],
+        inputImages: [`data:image/webp;base64,${base}`, `data:image/png;base64,${reference}`],
         mask: `data:image/png;base64,${mask}`
       })
 
@@ -1502,12 +1503,12 @@ describe('AiService', () => {
       expect(basePart?.inlineData?.mimeType).toBe('image/jpeg')
       expect(await sharp(Buffer.from(basePart?.inlineData?.data ?? '', 'base64')).metadata()).toMatchObject({
         format: 'jpeg',
-        width: 2800,
-        height: 2800,
+        width: 2048,
+        height: 2048,
         channels: 3,
         hasAlpha: false
       })
-      expect(parts.find((part) => part.inlineData && !part.imageMetadata)?.inlineData?.data).toBe(pngBase64)
+      expect(parts.find((part) => part.inlineData && !part.imageMetadata)?.inlineData?.data).toBe(reference)
       expect(parts.find((part) => part.imageMetadata?.referenceType === 'MASK')?.inlineData?.data).toBe(mask)
     }, 30_000)
 
@@ -1572,6 +1573,26 @@ describe('AiService', () => {
         expect.objectContaining({ prompt: { text: 'a banana', images: [base], mask } })
       )
     })
+
+    it.each(['1K', '2K'])(
+      'rejects a 4096-pixel Vertex masked base at %s before transport resolution',
+      async (imageResolution) => {
+        const base = await sharp({ create: { width: 4096, height: 4096, channels: 3, background: 'white' } })
+          .jpeg()
+          .toBuffer()
+        const { generate, resolveTransport } = setupImageModel('gemini-nano-banana-3', 'google-vertex')
+
+        await expect(
+          generate({
+            inputImages: [`data:image/jpeg;base64,${base.toString('base64')}`],
+            mask: dataUrl,
+            paramValues: { imageResolution }
+          })
+        ).rejects.toMatchObject({ code: 'REMOTE_ERROR', message: t('paintings.mask.resolution_unsupported') })
+        expect(resolveTransport).not.toHaveBeenCalled()
+        expect(mockGenerateImage).not.toHaveBeenCalled()
+      }
+    )
 
     it('rejects an unreadable masked NB3 base image before resolving credentials or sending it', async () => {
       const { generate, resolveTransport } = setupImageModel('gemini-nano-banana-3')

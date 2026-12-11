@@ -172,6 +172,53 @@ describe('Nano Banana 3 (gemini-nano-banana-3)', () => {
     ])
   })
 
+  it('routes a models-prefixed Nano Banana 3 Vertex edit through generateContent', async () => {
+    const requests: Array<{ url: string; body: any }> = []
+    const vertex = createVertex({
+      project: 'test-project',
+      location: 'global',
+      apiKey: 'test-key',
+      fetch: async (input, init) => {
+        requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+        return Response.json({
+          candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }] } }]
+        })
+      }
+    })
+
+    await vertex.image('models/gemini-nano-banana-3').doGenerate(callOptions({ files: [baseImage], mask: maskImage }))
+
+    expect(requests[0].url).toMatch(/\/models\/gemini-nano-banana-3:generateContent/)
+    expect(requests[0].body.contents[0].parts).toContainEqual({
+      inlineData: { mimeType: 'image/png', data: maskImage.data },
+      imageMetadata: { referenceType: 'MASK' }
+    })
+  })
+
+  it('declares a Vertex URL mask as PNG', async () => {
+    const requests: Array<{ body: any }> = []
+    const vertex = createVertex({
+      project: 'test-project',
+      location: 'global',
+      apiKey: 'test-key',
+      fetch: async (_input, init) => {
+        requests.push({ body: JSON.parse(String(init?.body)) })
+        return Response.json({
+          candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }] } }]
+        })
+      }
+    })
+
+    await vertex
+      .image(modelId)
+      .doGenerate(callOptions({ files: [baseImage], mask: { type: 'url', url: 'gs://bucket/mask.png' } }))
+
+    expect(requests[0].body.contents[0].parts).toContainEqual({
+      fileData: { mimeType: 'image/png', fileUri: 'gs://bucket/mask.png' },
+      imageMetadata: { referenceType: 'MASK' }
+    })
+  })
+
   it.each([
     ['gemini-nano-banana-3', [], 'requires a base image file'],
     ['gemini-nano-banana-2.1', [baseImage], 'do not support mask-based image editing']

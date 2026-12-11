@@ -41,7 +41,7 @@ diff --git a/dist/index.js b/dist/index.js
 +      type: "file",
 +      ...(file.type === "url" ? {
 +        data: new URL(file.url),
-+        mediaType: "image/*"
++        mediaType: referenceType === "MASK" ? "image/png" : "image/*"
 +      } : {
 +        data: typeof file.data === "string" ? file.data : new Uint8Array(file.data),
 +        mediaType: file.mediaType
@@ -56,6 +56,12 @@ diff --git a/dist/index.js b/dist/index.js
      }
      const languageModelPrompt = [
        { role: "user", content: userContent }
+@@ -1181,4 +1186,5 @@
+   const createImageModel = (modelId) => {
+     var _a;
++    modelId = modelId.replace(/^models\/(?=gemini-nano-banana-3(?:$|-))/i, "");
+     return new GoogleVertexImageModel(modelId, {
+       ...createConfig("image"),
 diff --git a/dist/index.mjs b/dist/index.mjs
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
@@ -99,7 +105,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
 +      type: "file",
 +      ...(file.type === "url" ? {
 +        data: new URL(file.url),
-+        mediaType: "image/*"
++        mediaType: referenceType === "MASK" ? "image/png" : "image/*"
 +      } : {
 +        data: typeof file.data === "string" ? file.data : new Uint8Array(file.data),
 +        mediaType: file.mediaType
@@ -114,6 +120,12 @@ diff --git a/dist/index.mjs b/dist/index.mjs
      }
      const languageModelPrompt = [
        { role: "user", content: userContent }
+@@ -1181,4 +1186,5 @@
+   const createImageModel = (modelId) => {
+     var _a;
++    modelId = modelId.replace(/^models\/(?=gemini-nano-banana-3(?:$|-))/i, "");
+     return new GoogleVertexImageModel(modelId, {
+       ...createConfig("image"),
 diff --git a/dist/edge/index.js b/dist/edge/index.js
 --- a/dist/edge/index.js
 +++ b/dist/edge/index.js
@@ -157,7 +169,7 @@ diff --git a/dist/edge/index.js b/dist/edge/index.js
 +      type: "file",
 +      ...(file.type === "url" ? {
 +        data: new URL(file.url),
-+        mediaType: "image/*"
++        mediaType: referenceType === "MASK" ? "image/png" : "image/*"
 +      } : {
 +        data: typeof file.data === "string" ? file.data : new Uint8Array(file.data),
 +        mediaType: file.mediaType
@@ -172,6 +184,12 @@ diff --git a/dist/edge/index.js b/dist/edge/index.js
      }
      const languageModelPrompt = [
        { role: "user", content: userContent }
+@@ -1181,4 +1186,5 @@
+   const createImageModel = (modelId) => {
+     var _a;
++    modelId = modelId.replace(/^models\/(?=gemini-nano-banana-3(?:$|-))/i, "");
+     return new GoogleVertexImageModel(modelId, {
+       ...createConfig("image"),
 diff --git a/dist/edge/index.mjs b/dist/edge/index.mjs
 --- a/dist/edge/index.mjs
 +++ b/dist/edge/index.mjs
@@ -215,7 +233,7 @@ diff --git a/dist/edge/index.mjs b/dist/edge/index.mjs
 +      type: "file",
 +      ...(file.type === "url" ? {
 +        data: new URL(file.url),
-+        mediaType: "image/*"
++        mediaType: referenceType === "MASK" ? "image/png" : "image/*"
 +      } : {
 +        data: typeof file.data === "string" ? file.data : new Uint8Array(file.data),
 +        mediaType: file.mediaType
@@ -230,3 +248,9 @@ diff --git a/dist/edge/index.mjs b/dist/edge/index.mjs
      }
      const languageModelPrompt = [
        { role: "user", content: userContent }
+@@ -1181,4 +1186,5 @@
+   const createImageModel = (modelId) => {
+     var _a;
++    modelId = modelId.replace(/^models\/(?=gemini-nano-banana-3(?:$|-))/i, "");
+     return new GoogleVertexImageModel(modelId, {
+       ...createConfig("image"),

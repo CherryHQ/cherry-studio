@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-09-nano-banana-3-image-model.md
-2026-12-09-nano-banana-3-image-model.md: 7249f118fa569ca6fc40d1b00b92dab957e3708d
-2026-12-09-nano-banana-3-image-model.zh.md: 1f7d7d14aed95cad5c8b74965ff3ca446e6d2874
+2026-12-09-nano-banana-3-image-model.md: fa84c55c9773bfd71480407392a83cd77b40ac68
+2026-12-09-nano-banana-3-image-model.zh.md: c1c25abcbfc47741c9bab0e503d713b4b05b3369

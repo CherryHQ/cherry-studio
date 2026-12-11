@@ -332,7 +332,7 @@
   "paintings.generate_failed": "Nu s-a putut genera imaginea",
   "paintings.image_download_failed": "Imaginea a fost generată, dar nu a putut fi descărcată.",
   "paintings.image_mix_failed": "Nu s-au putut combina imaginile",
-  "paintings.mask.resolution_unsupported": "Editarea cu mască nu acceptă rezoluțiile 4K și 8K. Alegeți 1K sau 2K ori eliminați masca.",
+  "paintings.mask.resolution_unsupported": "Editarea cu mască necesită o imagine de bază de până la 2K (aproximativ 4,2 MP) și ieșire 1K sau 2K. Folosiți o imagine de bază mai mică sau eliminați masca.",
   "paintings.upscale.requires_2k_for_8k": "Mărirea la 8K necesită o imagine de intrare de cel puțin 2K (sau cu latura cea mai lungă ≥ 4096 px). Măriți mai întâi imaginea la 2K.",
   "paintings.upscale.unverifiable_size_for_8k": "Nu s-au putut verifica dimensiunile imaginii de intrare pentru mărirea la 8K. Folosiți o imagine locală de cel puțin 2K (sau cu latura cea mai lungă ≥ 4096 px) ori măriți mai întâi imaginea la 2K.",
   "remote.interaction.accept": "Acceptă",

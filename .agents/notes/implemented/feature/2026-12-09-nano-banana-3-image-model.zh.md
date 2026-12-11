@@ -32,7 +32,7 @@ Google 的 `gemini-nano-banana-3`（`Nano Banana 3`）引入了此前 Gemini 图
 ## Consequences
 
 - 当上游 `@ai-sdk/google` 原生支持 Nano Banana 3 后，需要重新评估或移除 `patches/@ai-sdk__google@3.0.146.patch`。
-- 固定版本的 Vertex 图像适配器复用已打补丁的 Google 序列化器，在 Nano Banana 3 编辑请求中发送 `BASE_IMAGE` 和 `MASK`。Google 文档要求使用全局端点，二值蒙版编辑最高支持 2K。Vertex 放大请求格式单独见 [#26988](https://github.com/CherryHQ/cherry-studio/issues/26988)。
+- 固定版本的 Vertex 图像适配器复用已打补丁的 Google 序列化器，在 Nano Banana 3 编辑请求中发送 `BASE_IMAGE` 和 `MASK`，并支持带 `models/` 前缀的模型 ID 和 PNG URL 蒙版。Google 文档要求使用全局端点，底图最高约 420 万像素。输出尺寸由底图决定，选择 1K 或 2K 不会改变底图尺寸，因此过大的内联底图会在解析传输配置前被拒绝。Vertex 放大请求格式单独见 [#26988](https://github.com/CherryHQ/cherry-studio/issues/26988)。
 - Google 实时接口对带透明通道（RGBA）的底图执行 `BASE_IMAGE + MASK` 编辑时会返回 `400 INVALID_ARGUMENT`，仅接受不透明 PNG 底图。
 
 ## Verification

@@ -1358,6 +1358,17 @@ export class AiService extends BaseService {
         ? await normalizeImageEditInputs(request.inputImages, signal, flattenBaseImageAlpha)
         : undefined
 
+    const baseImage = flattenBaseImageAlpha ? normalizedInputImages?.[0] : undefined
+    const basePrefix = baseImage && /^data:[^,]*;base64,/i.exec(baseImage)
+    if (baseImage && basePrefix) {
+      const sharp = (await import('sharp')).default
+      const { width, height } = await sharp(Buffer.from(baseImage.slice(basePrefix[0].length), 'base64')).metadata()
+      signal?.throwIfAborted()
+      if (width && height && width * height > 4_200_000) {
+        throw createPaintingGenerateError('REMOTE_ERROR', { message: t('paintings.mask.resolution_unsupported') })
+      }
+    }
+
     if (useJobTransport && effectiveUniqueModelId) {
       return await this.generateImageViaJob(
         { ...request, uniqueModelId: effectiveUniqueModelId, inputImages: normalizedInputImages },

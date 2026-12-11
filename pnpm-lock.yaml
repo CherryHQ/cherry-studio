@@ -252,7 +252,7 @@ packageExtensionsChecksum: sha256-ITv62IW2wnif8KP1r902sedCe3h1V+9KZiGKzHjv5pc=
 patchedDependencies:
   '@ai-sdk/amazon-bedrock@4.0.96': 7f2fa5c38067d9e6a9f575a279b30ca54ee5bfc4984d97ad2f13a7c2662d85ee
   '@ai-sdk/anthropic': cc908f295d7011f21ee5a0781ace85c81fb9e11041ceb406b26152bfa495118c
-  '@ai-sdk/google-vertex@4.0.188': 4ded220466ce3bf32a11cb29ad221112861c529afc4d6d3d430bb69e17f11376
+  '@ai-sdk/google-vertex@4.0.188': 03976f1b470a43719bd74fe5e312cc71ae8606a60d89e08f7e3d6afb8718bab1
   '@ai-sdk/google@3.0.146': fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501
   '@ai-sdk/mistral@3.0.30': 3710fecbbc04d615926d406e0c6beb4fc855a1491e8014d2ada2c1ee7f86a452
   '@ai-sdk/open-responses@1.0.34': 65ba6f6ecfda3207c661980ab6f4fa4b7a7bc5ba163ff6048186db6947e2e8b9
@@ -480,7 +480,7 @@ importers:
         version: 3.0.146(patch_hash=fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501)(zod@4.6.6)
       '@ai-sdk/google-vertex':
         specifier: ^4.0.188
-        version: 4.0.188(patch_hash=4ded220466ce3bf32a11cb29ad221112861c529afc4d6d3d430bb69e17f11376)(supports-color@8.1.1)(zod@4.6.6)
+        version: 4.0.188(patch_hash=03976f1b470a43719bd74fe5e312cc71ae8606a60d89e08f7e3d6afb8718bab1)(supports-color@8.1.1)(zod@4.6.6)
       '@ai-sdk/groq':
         specifier: ^3.0.35
         version: 3.0.35(zod@4.6.6)
@@ -17413,7 +17413,7 @@ snapshots:
       '@vercel/oidc': 3.2.0
       zod: 4.6.6
 
-  '@ai-sdk/google-vertex@4.0.188(patch_hash=4ded220466ce3bf32a11cb29ad221112861c529afc4d6d3d430bb69e17f11376)(supports-color@8.1.1)(zod@4.6.6)':
+  '@ai-sdk/google-vertex@4.0.188(patch_hash=03976f1b470a43719bd74fe5e312cc71ae8606a60d89e08f7e3d6afb8718bab1)(supports-color@8.1.1)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/anthropic': 3.0.125(patch_hash=cc908f295d7011f21ee5a0781ace85c81fb9e11041ceb406b26152bfa495118c)(zod@4.6.6)
       '@ai-sdk/google': 3.0.146(patch_hash=fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501)(zod@4.6.6)

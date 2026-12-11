@@ -32,7 +32,7 @@ In addition, the Paintings UI had no Draw/Upscale mode switch, no vector-layer (
 ## Consequences
 
 - `patches/@ai-sdk__google@3.0.146.patch` must be revisited or dropped once upstream `@ai-sdk/google` adds native Nano Banana 3 support.
-- The pinned Vertex image adapter uses the patched Google serializer to send `BASE_IMAGE` and `MASK` on Nano Banana 3 edits. Google documents binary mask editing on the global endpoint and at up to 2K. Vertex upscale request formatting is tracked separately in [#26988](https://github.com/CherryHQ/cherry-studio/issues/26988).
+- The pinned Vertex image adapter uses the patched Google serializer to send `BASE_IMAGE` and `MASK` on Nano Banana 3 edits, including `models/`-prefixed IDs and PNG URL masks. Google documents binary mask editing on the global endpoint with base images up to about 4.2 MP. The base image determines the output dimensions regardless of the selected 1K or 2K tier, so oversized inline base images are rejected before transport resolution. Vertex upscale request formatting is tracked separately in [#26988](https://github.com/CherryHQ/cherry-studio/issues/26988).
 - Live Gemini `BASE_IMAGE + MASK` requests reject transparent RGBA base images with `400 INVALID_ARGUMENT` while accepting opaque PNG base images.
 
 ## Verification
