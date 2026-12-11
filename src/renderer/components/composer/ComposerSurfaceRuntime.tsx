@@ -1545,7 +1545,7 @@ export default function ComposerSurfaceRuntime({
             }
           }
           const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
-          if (completion || /\s/.test(query)) {
+          if (completion || /\s/.test(query) || query.includes(char)) {
             if (!completion?.items.length) {
               if (
                 quickPanel.isVisible &&

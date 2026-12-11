@@ -2104,6 +2104,64 @@ describe('ComposerSurface', () => {
     }
   })
 
+  it('does not reopen the tracked root panel when "//" is typed on the first line', async () => {
+    const emptyCommands: ComposerSurfaceProps['agentSlashCommands'] = []
+    mocks.quickPanelOpen.mockImplementation(({ list, symbol, triggerInfo }) => {
+      mocks.quickPanelList = list
+      mocks.quickPanelSymbol = symbol
+      mocks.quickPanelTriggerInfo = triggerInfo
+      mocks.quickPanelIsVisible = true
+    })
+    mocks.quickPanelClose.mockImplementation(() => {
+      mocks.quickPanelList = []
+      mocks.quickPanelSymbol = ''
+      mocks.quickPanelTriggerInfo = undefined
+      mocks.quickPanelIsVisible = false
+    })
+
+    const view = render(
+      <ComposerSurface {...baseProps} quickPanelEnabled agentSlashCommands={emptyCommands} toolLaunchersVersion={1} />
+    )
+    const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
+    const editor = new Editor({ extensions: createComposerEditorPreset(mocks.editorPresetOptions) })
+    try {
+      await act(async () => {
+        editor.commands.insertContent('/')
+      })
+      expect(mocks.quickPanelOpen).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          symbol: '/',
+          triggerInfo: expect.objectContaining({ type: 'input', originalText: '/' })
+        })
+      )
+      view.rerender(
+        <ComposerSurface {...baseProps} quickPanelEnabled agentSlashCommands={emptyCommands} toolLaunchersVersion={1} />
+      )
+      mocks.quickPanelOpen.mockClear()
+      mocks.quickPanelClose.mockClear()
+
+      await act(async () => {
+        editor.commands.insertContent('/')
+      })
+      expect(mocks.quickPanelOpen).not.toHaveBeenCalled()
+      expect(mocks.quickPanelClose).toHaveBeenCalledWith('input_prefix_invalid')
+      expect(mocks.quickPanelIsVisible).toBe(false)
+
+      view.rerender(
+        <ComposerSurface {...baseProps} quickPanelEnabled agentSlashCommands={emptyCommands} toolLaunchersVersion={2} />
+      )
+      expect(mocks.quickPanelOpen).not.toHaveBeenCalled()
+
+      await act(async () => {
+        editor.commands.insertContent('x')
+      })
+      expect(editor.getText()).toBe('//x')
+      expect(mocks.quickPanelOpen).not.toHaveBeenCalled()
+    } finally {
+      editor.destroy()
+    }
+  })
+
   describe('agent command completion', () => {
     const usage = { command: '/usage', description: zhCn['chat.input.slash_commands.commands.usage'] }
     const securityReview = {
