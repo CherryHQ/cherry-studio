@@ -23,7 +23,7 @@ import { CherryTextMetaSchema } from '@shared/data/types/uiParts'
 import { KeyedMessageActivityStore } from '../../hooks/useMessageActivityState'
 import { MessageListProvider } from '../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem, type MessageListProviderValue } from '../../types'
-import { PartsProvider } from '../MessagePartsContext'
+import { MessagePartsScopeProvider, PartsProvider } from '../MessagePartsContext'
 import type * as PlaceholderBlockModule from '../PlaceholderBlock'
 import type * as ToolBlockGroupModule from '../ToolBlockGroup'
 
@@ -3402,6 +3402,77 @@ describe('MessagePartsRenderer', () => {
 
       rerender(renderPartsTree(parts, message, {}, config(false)))
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('collapses a manually opened reasoning group when the turn finishes with auto-collapse on', () => {
+      const parts = [
+        { type: 'reasoning', text: 'Deep thought', state: 'done' },
+        toolPart('read'),
+        { type: 'text', text: 'done' }
+      ] as unknown as CherryMessagePart[]
+      const config = { ...defaultMessageRenderConfig, expandToolSteps: false, thoughtAutoCollapse: true }
+      const activeMessage = msg({ status: 'pending', isBeforeLatestRunInput: true })
+      const finishedMessage = msg({ isBeforeLatestRunInput: true })
+
+      activateTurn('streaming')
+      const { rerender } = render(
+        <MessagePartsScopeProvider messageId={activeMessage.id} parts={parts}>
+          {renderPartsTree(parts, activeMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      const historyTrigger = screen.getByTestId('completed-process-trigger')
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'false')
+
+      fireEvent.click(historyTrigger)
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'true')
+
+      finishTurn('done')
+      rerender(
+        <MessagePartsScopeProvider messageId={finishedMessage.id} parts={parts}>
+          {renderPartsTree(parts, finishedMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('keeps a manually opened intent-hidden group open when the turn finishes with auto-collapse on', () => {
+      const withIntent = (id: string) => ({ ...toolPart(id), input: { path: `${id}.txt`, intent: `check ${id}` } })
+      const parts = [
+        { type: 'reasoning', text: 'Weighing the next step', state: 'done' },
+        withIntent('read'),
+        { type: 'text', text: 'done' }
+      ] as unknown as CherryMessagePart[]
+      const config = { ...defaultMessageRenderConfig, expandToolSteps: false, thoughtAutoCollapse: true }
+      const activeMessage = msg({ status: 'pending', isBeforeLatestRunInput: true })
+      const finishedMessage = msg({ isBeforeLatestRunInput: true })
+
+      activateTurn('streaming')
+      const { rerender } = render(
+        <MessagePartsScopeProvider messageId={activeMessage.id} parts={parts}>
+          {renderPartsTree(parts, activeMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      // Reasoning is hidden behind the tool intent, so the settled group mounts
+      // collapsed even while the turn is still running.
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+      const historyTrigger = screen.getByTestId('completed-process-trigger')
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'false')
+
+      fireEvent.click(historyTrigger)
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'true')
+
+      finishTurn('done')
+      rerender(
+        <MessagePartsScopeProvider messageId={finishedMessage.id} parts={parts}>
+          {renderPartsTree(parts, finishedMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
     })
 
     it('keeps a finished turn’s steps open when tool steps expand, until the user closes them', () => {

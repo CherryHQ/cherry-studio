@@ -2093,7 +2093,9 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
         const keysToCollapse = new Set<string>()
         for (const item of completed.items) {
           if (item.kind !== 'process') continue
-          if (item.entries.some((entry) => isReasoningMessagePart(entry.part))) {
+          // Match the mount-time sync predicate: tool-intent-hidden reasoning
+          // leaves the outer fold state alone, so the reset must too.
+          if (hasVisibleReasoningInCompletedHistory(item.entries, message.id)) {
             keysToCollapse.add(`completed-process:${String(item.key)}`)
           }
         }

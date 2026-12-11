@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-以外层分组是否包含推理内容为条件，将其与偏好同步。`MessageProcessLayout` 计算 `reasoningSyncTarget = hasReasoning ? !thoughtAutoCollapse : undefined`，并作为 `syncExpanded` 传给 `MessageProcessGroup`。该分组沿用 `ThinkingBlock` 的模式：用 `completed-process-preference` 记录上一个目标，effect 在两个方向上把 `completed-process` 强制设为新目标。`undefined`（纯工具历史）跳过 effect，因此切换思考设置不会干扰手动的工具展开状态。默认值变为 `reasoningSyncTarget === true || (!oversized && expandToolSteps)`，即关闭自动折叠时，即使超大，含推理的历史也会展开。`ThinkingBlock` 面板仅在流式传输时保留视口自适应上限（保证跟随区域有界），已完成的推理按自然高度渲染。内层推理块在流式传输期间及结束后均使用缓存的展开状态，但在开启自动折叠时会在流式结束时自动收起：流式期间的手动展开不会泄漏到已完成态。`MessagePartsRendererContent` 另在回合由活跃转为完成时，若开启自动折叠，会把本消息的全部 `reasoning:*` 与含推理的 `completed-process:*` 折叠，因此推理结束后、任务结束前发生的手动展开仍会在任务结束时收起。任务结束后的手动切换会更新缓存并在重新挂载后保留。偏好变化时会在两个方向上重置缓存为新默认值。开启自动折叠时，推理块初始收起。
+以外层分组是否包含推理内容为条件，将其与偏好同步。`MessageProcessLayout` 计算 `reasoningSyncTarget = hasReasoning ? !thoughtAutoCollapse : undefined`，并作为 `syncExpanded` 传给 `MessageProcessGroup`。该分组沿用 `ThinkingBlock` 的模式：用 `completed-process-preference` 记录上一个目标，effect 在两个方向上把 `completed-process` 强制设为新目标。`undefined`（纯工具历史）跳过 effect，因此切换思考设置不会干扰手动的工具展开状态。默认值变为 `reasoningSyncTarget === true || (!oversized && expandToolSteps)`，即关闭自动折叠时，即使超大，含推理的历史也会展开。`ThinkingBlock` 面板仅在流式传输时保留视口自适应上限（保证跟随区域有界），已完成的推理按自然高度渲染。内层推理块在流式传输期间及结束后均使用缓存的展开状态，但在开启自动折叠时会在流式结束时自动收起：流式期间的手动展开不会泄漏到已完成态。`MessagePartsRendererContent` 另在回合由活跃转为完成时，若开启自动折叠，会把本消息的全部 `reasoning:*` 与含可见推理的 `completed-process:*` 折叠，因此推理结束后、任务结束前发生的手动展开仍会在任务结束时收起。外层分组的重置与挂载时同步采用同一 `hasVisibleReasoningInCompletedHistory` 判定，因此推理被工具意图隐藏的分组保持手动折叠状态。任务结束后的手动切换会更新缓存并在重新挂载后保留。偏好变化时会在两个方向上重置缓存为新默认值。开启自动折叠时，推理块初始收起。
 
 ## 考虑过的替代方案
 
