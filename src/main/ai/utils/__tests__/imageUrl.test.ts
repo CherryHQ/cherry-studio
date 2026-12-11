@@ -50,12 +50,9 @@ describe('sniffBase64ImageMime', () => {
 })
 
 describe('isUsableToolResultImageData', () => {
-  it.each([[PNG], [`data:image/png;base64,${PNG}`], ['https://example.com/x.png'], ['file:///tmp/x.png']])(
-    'accepts %j',
-    (data) => {
-      expect(isUsableToolResultImageData(data)).toBe(true)
-    }
-  )
+  it.each([[PNG], [`data:image/png;base64,${PNG}`], ['https://example.com/x.png']])('accepts %j', (data) => {
+    expect(isUsableToolResultImageData(data)).toBe(true)
+  })
 
   it('accepts unpadded base64 alphabet (SDK decoders tolerate it; the wire layer re-checks)', () => {
     expect(isUsableToolResultImageData('BASE64')).toBe(true)
@@ -67,11 +64,19 @@ describe('isUsableToolResultImageData', () => {
       expect(isUsableToolResultImageData(data)).toBe(false)
     }
   )
+
+  it.each([['file:///tmp/x.png'], ['data:image/png;base64'], ['data:image/png;base64,!!!']])(
+    'rejects %j that would throw during SDK prompt preparation before the wire transform runs',
+    (data) => {
+      expect(isUsableToolResultImageData(data)).toBe(false)
+    }
+  )
 })
 
 describe('normalizeImageUrlForOpenAIWire', () => {
   it.each([
     ['data:image/png;base64,AAAA', 'keep', undefined],
+    [`data:image/png;base64,${PNG}`, 'keep', undefined],
     ['data:image/svg+xml,<svg></svg>', 'keep', undefined],
     ['https://example.com/x.png', 'keep', undefined],
     ['http://127.0.0.1:8000/x.png', 'keep', undefined],
@@ -105,5 +110,13 @@ describe('normalizeImageUrlForOpenAIWire', () => {
     [`data:image/png;base64,data:image/png;base64,${PNG}`]
   ])('drops malformed base64 data: payloads like %j', (url) => {
     expect(normalizeImageUrlForOpenAIWire(url)).toEqual({ kind: 'drop' })
+  })
+
+  it('canonicalizes a spaced data: payload to its compact form instead of keeping the original', () => {
+    const spaced = `data:image/png;base64,${PNG.slice(0, 8)} ${PNG.slice(8)}`
+    expect(normalizeImageUrlForOpenAIWire(spaced)).toEqual({
+      kind: 'dataUrl',
+      url: `data:image/png;base64,${PNG}`
+    })
   })
 })
