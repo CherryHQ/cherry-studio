@@ -1,7 +1,6 @@
-import { createHash } from 'node:crypto'
-
 import type { LanguageModelV3Message, LanguageModelV3Prompt } from '@ai-sdk/provider'
 
+import { sha256Hex } from '@cherrystudio/model-runtime/wire'
 import { resolveAihubmixChatRoute, resolveDmxapiChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import { isDeepSeekModel } from '@shared/utils/model'
@@ -61,7 +60,7 @@ export function getReplayRouteId(
     'project' in settings ? settings.project : undefined,
     'location' in settings ? settings.location : undefined
   ]
-  return createHash('sha256').update(JSON.stringify(route)).digest('hex')
+  return sha256Hex(JSON.stringify(route))
 }
 
 export class ToolContinuationRouteError extends Error {
