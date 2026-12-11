@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const actions = vi.hoisted(() => ({
@@ -77,12 +77,8 @@ describe('AgentToolCallCard failure details', () => {
   })
 
   it('opens details with the original cause of a failure Main deferred for size', async () => {
-    ipcRequest.mockResolvedValue({
-      status: 'ready',
-      purpose: 'preview',
-      output: { isError: true, content: [{ type: 'text', text: 'EACCES: permission denied' }] },
-      truncated: false
-    })
+    const preview = Promise.withResolvers<unknown>()
+    ipcRequest.mockReturnValue(preview.promise)
     const resultRef = { topicId: 'agent-session:s1', messageId: 'm1', toolCallId: 'call-big' }
     render(
       <AgentToolCallCard
@@ -93,11 +89,21 @@ describe('AgentToolCallCard failure details', () => {
       />
     )
 
-    await waitFor(() => {
-      fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
-      expect(detailMocks.open.mock.calls.at(-1)?.[0]).toMatchObject({
-        context: { recordId: 'call-big', message: 'EACCES: permission denied' }
+    // One click while the bounded preview is still loading must wait for the real cause.
+    fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
+    expect(detailMocks.open).not.toHaveBeenCalled()
+    await act(async () => {
+      preview.resolve({
+        status: 'ready',
+        purpose: 'preview',
+        output: { isError: true, content: [{ type: 'text', text: 'EACCES: permission denied' }] },
+        truncated: false
       })
+    })
+
+    await waitFor(() => expect(detailMocks.open).toHaveBeenCalledOnce())
+    expect(detailMocks.open.mock.calls[0][0]).toMatchObject({
+      context: { recordId: 'call-big', message: 'EACCES: permission denied' }
     })
     // A bounded read: Details must not pull the full oversized output.
     expect(ipcRequest).toHaveBeenCalledWith('ai.tool.get_result', { ...resultRef, purpose: 'preview' })
