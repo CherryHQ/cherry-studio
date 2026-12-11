@@ -3,6 +3,40 @@ import type { StandardJSONSchemaV1, StandardSchemaV1 } from '@standard-schema/sp
 export type { StandardJSONSchemaV1, StandardSchemaV1 }
 
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/
+export const MAX_PLUGIN_STORAGE_KEY_LENGTH = 512
+export const PLUGIN_SETTINGS_KEY_PREFIX = 'settings.'
+export const MAX_PLUGIN_SETTING_KEY_LENGTH = MAX_PLUGIN_STORAGE_KEY_LENGTH - PLUGIN_SETTINGS_KEY_PREFIX.length
+export const RESERVED_PLUGIN_SETTING_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
+
+export function isValidPluginSettingKey(key: string): boolean {
+  return (
+    typeof key === 'string' &&
+    key.length > 0 &&
+    key.length <= MAX_PLUGIN_SETTING_KEY_LENGTH &&
+    !RESERVED_PLUGIN_SETTING_KEYS.has(key)
+  )
+}
+
+/** Validates that a plugin setting key fits prefixed storage bounds and is not a reserved property name. */
+export function assertValidPluginSettingKey(key: string): void {
+  if (typeof key !== 'string' || key.length === 0) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin setting key must be a non-empty string', {
+      outcome: 'not-dispatched'
+    })
+  }
+  if (key.length > MAX_PLUGIN_SETTING_KEY_LENGTH) {
+    throw new PluginError(
+      PluginErrorCode.INVALID_ARGUMENT,
+      `Plugin setting key exceeds max length of ${MAX_PLUGIN_SETTING_KEY_LENGTH} characters`,
+      { outcome: 'not-dispatched' }
+    )
+  }
+  if (RESERVED_PLUGIN_SETTING_KEYS.has(key)) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Plugin setting key "${key}" is reserved`, {
+      outcome: 'not-dispatched'
+    })
+  }
+}
 
 /** Validates that `pluginId` uses safe lowercase dotted/hyphenated segments without path traversal. */
 export function assertValidPluginId(pluginId: string): void {

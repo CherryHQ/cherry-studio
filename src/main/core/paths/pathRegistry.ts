@@ -292,6 +292,11 @@ export function buildPathRegistry() {
       'product-manifest.json'
     ),
 
+    // Plugins: disposable cache (`Clear Cache`/`Clear Data`), private data (`Clear Data`), and user-owned assets (never auto-purged)
+    'feature.plugins.cache': path.join(appUserData, 'Cache', 'Plugins'),
+    'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
+    'feature.plugins.user_assets': path.join(appUserDataData, 'PluginAssets'),
+
     // Files / Notes / Knowledgebase
     'feature.files.data': path.join(appUserDataData, 'Files'),
     'feature.notes.data': path.join(appUserDataData, 'Notes'),
@@ -572,7 +577,11 @@ const NO_ENSURE = [
   // the concrete session directory later, keeping database writes filesystem-free.
   'feature.agents.system_workspaces',
   // Claude Code owns materialization of its transcript store.
-  'feature.agents.claude.projects'
+  'feature.agents.claude.projects',
+  // Plugin path roots; each plugin materializes its own `<pluginId>` subdirectory on demand.
+  'feature.plugins.cache',
+  'feature.plugins.data',
+  'feature.plugins.user_assets'
 ] as const satisfies readonly NoEnsureEntry[]
 
 /** Whether Application.getPath() should auto-create the directory for this key. */
