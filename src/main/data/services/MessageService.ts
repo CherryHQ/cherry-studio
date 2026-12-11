@@ -61,6 +61,23 @@ const logger = loggerService.withContext('DataApi:MessageService')
 const SQLITE_INARRAY_CHUNK = 500
 const SQLITE_INSERT_CHUNK = 100
 
+function blankUserTurnSql(alias: 'c' | 'm'): SQL {
+  const message = sql.raw(alias)
+  return sql`CASE WHEN ${message}.role = 'user' AND ${message}.status = 'success' AND json_valid(${message}.data)
+    THEN json_type(${message}.data, '$.parts') IS NULL
+      OR (json_type(${message}.data, '$.parts') = 'array' AND json_array_length(${message}.data, '$.parts') = 0)
+    ELSE 0 END`
+}
+
+const hasContentChildSql = sql`EXISTS (
+    SELECT 1 FROM message c
+    WHERE c.parent_id = m.id AND +c.topic_id = m.topic_id AND c.deleted_at IS NULL
+      AND NOT (${blankUserTurnSql('c')} AND NOT EXISTS (
+        SELECT 1 FROM message ch
+        WHERE ch.parent_id = c.id AND +ch.topic_id = c.topic_id AND ch.deleted_at IS NULL
+      ))
+)`
+
 /**
  * Input for `createUserMessageWithPlaceholders` — one chat turn (user
  * message + assistant placeholder rows).
@@ -434,8 +451,6 @@ export class MessageService {
   getTree(topicId: string): TreeResponse {
     const db = application.get('DbService').getDb()
     const topic = this.getActiveTopicTx(db, topicId)
-    const activeNodeId = topic.activeNodeId
-
     const rows = db
       .select()
       .from(messageTable)
@@ -470,6 +485,7 @@ export class MessageService {
       return { nodes: [], siblingsGroups: [], activeNodeId: null, rootId: virtualRootId }
     }
 
+    const activeNodeId = this.resolveEffectiveActiveNodeIdTx(db, topicId, topic.activeNodeId, virtualRootId)
     const activePath = new Set<string>()
     let pathNodeId = activeNodeId
     while (pathNodeId && !activePath.has(pathNodeId)) {
@@ -588,7 +604,10 @@ export class MessageService {
       .all()
     const rootId = rootRow?.id ?? null
 
-    const nodeId = options.nodeId || topic.activeNodeId
+    const hasExplicitNodeId = Boolean(options.nodeId)
+    const nodeId = hasExplicitNodeId
+      ? options.nodeId!
+      : this.resolveEffectiveActiveNodeIdTx(db, topicId, topic.activeNodeId, rootId)
 
     // Return empty if no active node
     if (!nodeId) {
@@ -687,7 +706,7 @@ export class MessageService {
     return {
       items: result,
       nextCursor,
-      activeNodeId: topic.activeNodeId,
+      activeNodeId: hasExplicitNodeId ? topic.activeNodeId : nodeId,
       assistantId: topic.assistantId,
       rootId
     }
@@ -1793,6 +1812,7 @@ export class MessageService {
         )
       }
 
+      const effectiveActiveNodeId = this.resolveEffectiveActiveNodeIdTx(tx, message.topicId, topic.activeNodeId)
       const descendantIds = cascade ? this.getDescendantIdsTx(tx, id) : []
       let deletedIds: string[]
       let reparentedIds: string[] | undefined
@@ -1807,7 +1827,7 @@ export class MessageService {
         deletedIds = [id, ...descendantIds]
 
         // Check if activeNodeId is affected
-        activeNodeRemoved = Boolean(topic.activeNodeId && deletedIds.includes(topic.activeNodeId))
+        activeNodeRemoved = Boolean(effectiveActiveNodeId && deletedIds.includes(effectiveActiveNodeId))
 
         // Flatten the subtree before deleting so very deep chains do not exceed
         // SQLite's trigger-recursion limit when ON DELETE CASCADE fires.
@@ -1825,8 +1845,8 @@ export class MessageService {
           activeNodeStrategy === 'parent' &&
           message.role === 'assistant' &&
           message.siblingsGroupId !== 0 &&
-          topic.activeNodeId !== null &&
-          this.getPathIdsToNodeTx(tx, topic.activeNodeId, { topicId: message.topicId }).includes(id)
+          effectiveActiveNodeId !== null &&
+          this.getPathIdsToNodeTx(tx, effectiveActiveNodeId, { topicId: message.topicId }).includes(id)
         const group = isContextReply
           ? tx
               .select({ id: messageTable.id })
@@ -1856,7 +1876,7 @@ export class MessageService {
         deletedIds = [id]
 
         // Check if activeNodeId is affected
-        activeNodeRemoved = topic.activeNodeId === id
+        activeNodeRemoved = effectiveActiveNodeId === id
 
         tx.delete(messageTable).where(eq(messageTable.id, id)).run()
 
@@ -2410,6 +2430,53 @@ export class MessageService {
       LIMIT 1
     `)
     return leaf?.id ?? nodeId
+  }
+
+  private resolveEffectiveActiveNodeIdTx(
+    tx: DbOrTx,
+    topicId: string,
+    storedActiveNodeId: string | null,
+    rootId?: string | null
+  ): string | null {
+    if (storedActiveNodeId === null) return null
+
+    const [head] = tx.all<{ id: string }>(sql`
+      SELECT m.id
+      FROM message m
+      WHERE m.id = ${storedActiveNodeId} AND m.topic_id = ${topicId}
+        AND m.deleted_at IS NULL AND m.role != 'root'
+      LIMIT 1
+    `)
+    if (head) return head.id
+    const resolvedRootId =
+      rootId !== undefined
+        ? rootId
+        : (tx
+            .select({ id: messageTable.id })
+            .from(messageTable)
+            .where(
+              and(eq(messageTable.topicId, topicId), isNull(messageTable.parentId), isNull(messageTable.deletedAt))
+            )
+            .limit(1)
+            .get()?.id ?? null)
+    if (resolvedRootId === null) return null
+
+    const [endpoint] = tx.all<{ id: string }>(sql`
+      WITH RECURSIVE subtree(id) AS (
+        SELECT id FROM message
+          WHERE id = ${resolvedRootId} AND topic_id = ${topicId} AND deleted_at IS NULL
+        UNION ALL
+        -- Keep the subtree as the outer loop and probe the parent index for each node's children.
+        SELECT m.id FROM subtree s
+          CROSS JOIN message m ON m.parent_id = s.id AND +m.topic_id = ${topicId} AND m.deleted_at IS NULL
+      )
+      SELECT m.id FROM subtree s
+      CROSS JOIN message m ON m.id = s.id
+      WHERE m.role != 'root' AND NOT ${hasContentChildSql}
+      ORDER BY ${blankUserTurnSql('m')} ASC, m.created_at DESC, m.id DESC
+      LIMIT 1
+    `)
+    return endpoint?.id ?? null
   }
 }
 
