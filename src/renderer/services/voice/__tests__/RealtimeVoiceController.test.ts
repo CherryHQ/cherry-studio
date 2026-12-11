@@ -7,6 +7,7 @@ import { RealtimeVoiceController } from '../RealtimeVoiceController'
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
+  replaceInput: vi.fn(),
   on: vi.fn(),
   write: undefined as ((chunk: SpeechPcmChunk) => Promise<void>) | undefined
 }))
@@ -19,6 +20,7 @@ vi.mock('../PcmCapture', () => ({
       mocks.write = write
     }
     async startWithStream() {}
+    replaceInput = mocks.replaceInput
     async cancel() {}
   }
 }))
@@ -71,7 +73,8 @@ class Peer extends EventTarget {
   static latest: Peer
   connectionState = 'new'
   channel = new Channel()
-  addTrack = vi.fn()
+  replaceTrack = vi.fn(async () => undefined)
+  addTrack = vi.fn(() => ({ replaceTrack: this.replaceTrack }))
   createDataChannel = vi.fn(() => this.channel)
   close = vi.fn()
   createOffer = async () => ({ type: 'offer', sdp: 'local-offer' })
@@ -118,6 +121,7 @@ beforeEach(() => {
     return vi.fn()
   })
   mic.track.stop.mockClear()
+  mocks.replaceInput.mockClear()
   AudioGraph.sources = []
   controller = new RealtimeVoiceController()
 })
@@ -167,6 +171,39 @@ describe('RealtimeVoiceController', () => {
     expect(AudioGraph.sources[1].stop).toHaveBeenCalledOnce()
   })
 
+  it('changes the PCM input without reopening the call and releases only the replaced microphone', async () => {
+    await controller.start({ modelId })
+    controller.setMuted(true)
+    const replacement = new Stream('audio')
+    getUserMedia.mockResolvedValueOnce(replacement)
+    await controller.setMicrophoneDevice('headset')
+
+    expect(getUserMedia).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        audio: expect.objectContaining({ deviceId: { exact: 'headset' }, echoCancellation: true })
+      })
+    )
+    expect(mocks.replaceInput).toHaveBeenCalledWith(replacement)
+    expect(mic.track.stop).toHaveBeenCalledOnce()
+    expect(replacement.track.enabled).toBe(false)
+    expect(mocks.request.mock.calls.filter(([route]) => route === 'ai.voice.realtime.start')).toHaveLength(1)
+    await controller.end()
+    expect(replacement.track.stop).toHaveBeenCalledOnce()
+  })
+
+  it('releases a replacement microphone that arrives after the conversation is ended', async () => {
+    await controller.start({ modelId })
+    const capture = Promise.withResolvers<Stream>()
+    getUserMedia.mockReturnValueOnce(capture.promise)
+    const switching = controller.setMicrophoneDevice('headset')
+    await controller.end()
+    const replacement = new Stream('audio')
+    capture.resolve(replacement)
+    await expect(switching).rejects.toMatchObject({ reason: 'aborted' })
+    expect(replacement.track.stop).toHaveBeenCalledOnce()
+    expect(mocks.replaceInput).not.toHaveBeenCalled()
+  })
+
   it('negotiates OpenAI WebRTC, tracks turns and sends text over the data channel', async () => {
     const callsUrl = 'https://api.openai.com/v1/realtime/calls'
     mocks.request.mockImplementation(async (name, input) => {
@@ -189,6 +226,12 @@ describe('RealtimeVoiceController', () => {
       })
     )
     expect(Peer.latest.setRemoteDescription).toHaveBeenCalledWith({ type: 'answer', sdp: 'remote-answer' })
+    const replacement = new Stream('audio')
+    getUserMedia.mockResolvedValueOnce(replacement)
+    await controller.setMicrophoneDevice('headset')
+    expect(Peer.latest.replaceTrack).toHaveBeenCalledWith(replacement.track)
+    expect(mic.track.stop).toHaveBeenCalledOnce()
+
     await controller.sendText('A question')
     const channel = Peer.latest.channel
     channel.receive({

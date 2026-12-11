@@ -40,6 +40,7 @@ export interface RealtimeVoiceSnapshot {
 }
 
 type Link = {
+  replaceMicrophone(stream: MediaStream, track: MediaStreamTrack): void | Promise<void>
   sendText(text: string): void | Promise<void>
   interrupt(): void | Promise<void>
 }
@@ -119,28 +120,12 @@ export class RealtimeVoiceController {
       const setup = await voiceService.startRealtime(call.input)
       call.abort.signal.throwIfAborted()
       call.admitted = true
-      const stream = await navigator.mediaDevices
-        .getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            ...(microphoneDeviceId && { deviceId: { exact: microphoneDeviceId } })
-          },
-          video: false
-        })
-        .catch((error: unknown) => {
-          throw new VoiceDomainError(microphoneErrorReason(error))
-        })
+      const { stream, track } = await this.openMicrophone(microphoneDeviceId)
       if (call.abort.signal.aborted) {
         stopMediaStream(stream)
         throw new VoiceDomainError('aborted')
       }
-      call.mic = stream
-      const track = stream.getAudioTracks()[0]
-      if (!track || track.readyState === 'ended') throw new VoiceDomainError('microphone_unavailable')
-      track.enabled = !this.snapshot.muted
-      track.addEventListener('ended', () => this.fail(call, 'microphone_unavailable'), { signal: call.abort.signal })
+      this.setMicrophone(call, stream, track)
 
       if (setup.transport === 'webrtc') {
         try {
@@ -215,6 +200,23 @@ export class RealtimeVoiceController {
   async setOutputDevice(deviceId: string | null): Promise<void> {
     await this.call?.output?.setSink(deviceId)
     this.publish({ outputDeviceId: deviceId })
+  }
+
+  async setMicrophoneDevice(deviceId: string | null): Promise<void> {
+    const call = this.call
+    const link = call?.link
+    if (!call || !link) throw new VoiceDomainError('busy')
+    const { stream, track } = await this.openMicrophone(deviceId)
+    try {
+      if (call.link !== link) throw new VoiceDomainError('aborted')
+      track.enabled = !this.snapshot.muted
+      await link.replaceMicrophone(stream, track)
+      if (call.link !== link) throw new VoiceDomainError('aborted')
+      this.setMicrophone(call, stream, track)
+    } catch (error) {
+      stopMediaStream(stream)
+      throw error
+    }
   }
 
   async interrupt(): Promise<void> {
@@ -301,6 +303,41 @@ export class RealtimeVoiceController {
     this.publish({ [key]: '' })
   }
 
+  private async openMicrophone(deviceId?: string | null) {
+    const stream = await navigator.mediaDevices
+      .getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          ...(deviceId && { deviceId: { exact: deviceId } })
+        },
+        video: false
+      })
+      .catch((error: unknown) => {
+        throw new VoiceDomainError(microphoneErrorReason(error))
+      })
+    const track = stream.getAudioTracks()[0]
+    if (!track || track.readyState === 'ended') {
+      stopMediaStream(stream)
+      throw new VoiceDomainError('microphone_unavailable')
+    }
+    return { stream, track }
+  }
+
+  private setMicrophone(call: Call, stream: MediaStream, track: MediaStreamTrack) {
+    stopMediaStream(call.mic)
+    call.mic = stream
+    track.enabled = !this.snapshot.muted
+    track.addEventListener(
+      'ended',
+      () => {
+        if (call.mic === stream) this.fail(call, 'microphone_unavailable')
+      },
+      { signal: call.abort.signal }
+    )
+  }
+
   private async openWebSocket(call: Call, supportsWork = false): Promise<void> {
     const { sessionId } = call.input
     call.abort.signal.throwIfAborted()
@@ -320,6 +357,7 @@ export class RealtimeVoiceController {
     call.abort.signal.throwIfAborted()
     if (call.startupDisconnected) throw new VoiceDomainError('operation_failed')
     call.link = {
+      replaceMicrophone: (stream) => capture.replaceInput(stream),
       sendText: (text) => voiceService.writeRealtimeText({ sessionId, text }),
       interrupt: async () => {
         const audioEndMs = output.playedMs()
@@ -362,7 +400,7 @@ export class RealtimeVoiceController {
     const output = new RealtimeAudioOutput(document.createElement('audio'))
     call.output = output
     const inputAnalyser = output.analyseInput(call.mic!)
-    peer.addTrack(track, call.mic!)
+    const sender = peer.addTrack(track, call.mic!)
     peer.addEventListener('track', (event) => output.attachRemoteTrack(event.track), { signal })
     channel.addEventListener(
       'message',
@@ -455,6 +493,10 @@ export class RealtimeVoiceController {
     }
     negotiation.throwIfAborted()
     call.link = {
+      replaceMicrophone: async (stream, track) => {
+        await sender.replaceTrack(track)
+        if (!signal.aborted) output.analyseInput(stream)
+      },
       sendText: (text) => driver.sendText(text),
       interrupt: () => driver.interrupt()
     }

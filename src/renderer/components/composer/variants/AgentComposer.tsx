@@ -168,6 +168,7 @@ import { ComposerDictationButton } from './shared/ComposerDictationButton'
 import { emptyActions, type ProviderActionHandlers } from './shared/composerProviderActions'
 import { buildComposerQueuedPayload, getComposerHistoryText } from './shared/composerQueuedPayload'
 import { useComposerQuoteInsertion } from './shared/composerQuote'
+import { ComposerRealtimeButton } from './shared/ComposerRealtimeButton'
 import { type ComposerToolbarCustomTool, ComposerToolbarShortcuts } from './shared/ComposerToolbarShortcuts'
 import { useComposerFileCapabilities } from './shared/useComposerFileCapabilities'
 import { useComposerKnowledgeBaseScope } from './shared/useComposerKnowledgeBaseScope'
@@ -2262,6 +2263,7 @@ const AgentComposerInner = ({
       ) : null}
       <AgentComposerContextUsage model={model} sessionId={sessionId} />
       <ComposerDictationButton inputAdapter={inputAdapter} />
+      {!launchOptions?.editing && <ComposerRealtimeButton topicId={sessionTopicId} />}
     </>
   )
 

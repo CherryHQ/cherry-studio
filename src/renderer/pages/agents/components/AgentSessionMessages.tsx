@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo } from 'react'
+import { memo, useCallback, useEffect, useMemo } from 'react'
 
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
@@ -10,6 +10,7 @@ import type {
   MessageStreamingLayers
 } from '@renderer/components/chat/messages/types'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
+import { RealtimeVoiceLiveMessages } from '@renderer/components/voice/RealtimeVoiceLiveMessages'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
@@ -25,7 +26,11 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
-import { type NavigateToForkSource, useAgentMessageListProviderValue } from '../messages/agentMessageListAdapter'
+import {
+  type NavigateToForkSource,
+  scrollAgentMessageListToEnd,
+  useAgentMessageListProviderValue
+} from '../messages/agentMessageListAdapter'
 import { AgentPendingAttachments } from '../messages/AgentPendingAttachments'
 import AgentSessionBackgroundTasks from '../messages/AgentSessionBackgroundTasks'
 
@@ -168,9 +173,17 @@ const AgentSessionMessages = ({
   const diagnosticReport = useMemo(() => ({ location: 'agent' }), [])
 
   const messageIds = useStableStringArray(messages.map((message) => message.id))
+  const onTranscriptUpdate = useCallback(() => {
+    scrollAgentMessageListToEnd(sessionTopicId)
+  }, [sessionTopicId])
   const afterMessages = useMemo(
-    () => <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />,
-    [messageIds, sessionId]
+    () => (
+      <>
+        <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />
+        <RealtimeVoiceLiveMessages topicId={sessionTopicId} onTranscriptUpdate={onTranscriptUpdate} />
+      </>
+    ),
+    [messageIds, onTranscriptUpdate, sessionId, sessionTopicId]
   )
   const messageList = useAgentMessageListProviderValue({
     topic: derivedTopic,

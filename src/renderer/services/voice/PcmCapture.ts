@@ -96,11 +96,18 @@ export class PcmCapture {
       })
       void this.sending.catch((error: unknown) => this.fail(error))
     }
-    this.source = this.context.createMediaStreamSource(stream)
-    this.source.connect(this.analyser)
-    this.source.connect(this.node)
+    this.replaceInput(stream)
     this.node.connect(this.context.destination)
     await this.context.resume()
+  }
+
+  replaceInput(stream: MediaStream): void {
+    if (!this.node || this.closed) throw new VoiceDomainError('aborted')
+    const source = this.context.createMediaStreamSource(stream)
+    source.connect(this.analyser)
+    source.connect(this.node)
+    this.source?.disconnect()
+    this.source = source
   }
 
   stop(): Promise<number> {

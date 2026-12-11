@@ -55,8 +55,18 @@ Cherry Studio 本地的语音链路（`VoiceSessionService`、`VoiceStream`、`P
 - AC5 — `VoiceSessionService` 强制执行 `realtime` 会话租约互斥，并在停止、窗口关闭与系统休眠中断时完成连接与资源清理 (verification: unit)
 - AC6 — 原生 S2S Realtime 支持 OpenAI WebRTC（Main 签发短效令牌并支持 WebSocket 降级）以及 Gemini Live / 豆包 Realtime（Main WebSocket 代理），支持打断清队列、通话中文本插话，并在 `agent-session:<sessionId>` 会话上支持非阻塞异步 `submit_work`（`follow-up`/`steer`）、`get_work_status`、`stop_work` 工具调用及 `onTurnTerminal` 实时状态推送 (verification: unit | Electron)
 - AC7 — 挂断（或异常结束）非空的 `agent-session:<sessionId>` 实时通话时，自动向 Agent 消息列表追加可折叠的语音通话记录消息，并经 `cherry.reference-context`（`type: 'write'`）静默同步到 `pi-durable` 上下文（不触发额外文本回复；尚无原生轮次的冷会话则通过 `readSessionHistory` 自动继承），且不落盘原始音频；后台 `pi-durable` 任务继续独立运行，通话中显式触发的「发送到会话」仍原生经 `AiStreamManager` 进入会话 (verification: unit | Electron)
-- AC8 — 桌面端 Realtime 对话界面统一挂载于 `AgentComposer`，提供实时波形/光球、双边实时转录、带系统权限前置引导的麦克风控制、音频设备选择、快捷键、断线重连恢复及 Agent 会话工作状态/停止/转交控制 (verification: renderer | Electron)
+- AC8 — 桌面端 Realtime 对话界面统一挂载于 `AgentComposer`，仅在输入区位置呈现单色 24 柱实时声波面板（`RealtimeVoiceDock`），不遮挡上方 Agent 消息流与工具执行，通话语音轮次通过物理弹簧动画（`RealtimeVoiceLiveMessages`）实时进入消息列表，并提供带系统权限前置引导的麦克风控制、音频设备选择、快捷键、断线重连恢复及 Agent 会话工作状态/停止/转交控制 (verification: renderer | Electron)
 
 ## 风险
 
 在 `listModels.ts` 中放开音频与实时模型后，若个别消费者未检查 `isNonChatModel` 或 `endpointImpliedCapability`，可能影响对话模型列表或 API 网关选型。OpenAI WebRTC 短效令牌、跨 macOS/Windows/Linux 的麦克风权限以及真实设备硬件回声消除均需在 Electron 实机环境补齐运行验证。摄像头与屏幕流传输（如后续需要应复用现有 `ScreenshotOverlayService` / `ComputerUseService`）以及 #15578 中的非实时聊天 `AudioBlock` 渲染均不在本组 Stack 范围内，后续单独评估拆出。
+
+## 证据
+
+- **AC1** — voice-runtime 包通过单元测试、依赖边界检查和以 `voice/spec` 为基线的 Changesets 校验。现有 `dist` 产物的四个公开入口均可导入。
+- **AC2–AC3** — 主进程单元测试覆盖模型拉取、API 网关排除规则、基于提供商的云端语音识别和合成选型以及语音执行链路。模型选择器和提供商模型列表的渲染测试覆盖受影响的展示入口。
+- **AC4** — 两套 `VoiceSettings` 渲染测试覆盖提供商的语音模型设置，包括实时通话选项。
+- **AC5–AC7** — 主进程语音会话、`pi-durable` 运行时及实时对话测试覆盖租约、资源释放、传输连接、`agent-session:<sessionId>` 校验（拒绝旧版 UUID 与子线程）、双脑控制桥接（`submit_work` / `get_work_status` / `stop_work` 与 `onTurnTerminal` 状态推送），以及挂断自动入库（经 `AgentSessionRuntimeService.recordExternalContext` 追加可折叠语音通话记录消息、通过 `cherry.reference-context` 静默同步活跃 `pi-durable` 上下文，并让冷会话经 `readSessionHistory` 自动继承而不再触发额外文本回复）。渲染进程控制器测试覆盖 WebRTC 协商与工具调用、WebSocket 降级、断线重连、打断播放、文本插话、通话内麦克风切换、工作状态广播、一键转交会话、WebRTC 增量同步以及超长通话挂断分批/截断处理。
+- **AC8** — 渲染测试覆盖 `AgentComposer` 入口的可用条件与 `agent-session:<sessionId>` 会话上下文、实时对话能力提示、仅遮挡输入区的单色 24 柱 `RealtimeVoiceDock` 与声波包络计算、经物理弹簧进入消息流的 `RealtimeVoiceLiveMessages` 实时气泡、重连状态、快捷键、音频设备选择、麦克风权限引导、工作状态/停止/转交控制及挂断清理。
+
+使用提供商凭证的 Electron 实机通话、操作系统权限弹窗和真实设备回声消除仍待验证。包的导出检查使用了已有构建产物。
