@@ -36,6 +36,101 @@ function captureRequest() {
   return { requests, fetch }
 }
 
+describe('CherryIN image routing', () => {
+  it('uses generateContent with the full Nano Banana 2.1 ID on the default chat endpoint', async () => {
+    const { requests, fetch } = captureRequest()
+    const provider = createCherryIn({
+      apiKey: 'test-key',
+      endpointType: 'openai',
+      geminiBaseURL: 'https://open.cherryin.ai/v1beta',
+      fetch
+    })
+    const model = provider.imageModel('google/gemini-nano-banana-2.1')
+    const prompt = 'A red apple on a white table.'
+
+    await expect(
+      model.doGenerate({
+        prompt,
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {}
+      })
+    ).rejects.toMatchObject({ statusCode: 400 })
+
+    expect(requests).toHaveLength(1)
+    expect(requests[0].url).toBe('https://open.cherryin.ai/v1beta/models/google/gemini-nano-banana-2.1:generateContent')
+    expect(requests[0].body.contents).toEqual([{ role: 'user', parts: [{ text: prompt }] }])
+  })
+
+  describe('Nano Banana 3 imageConfig', () => {
+    const createNanoBanana3 = () => {
+      const capture = captureRequest()
+      const provider = createCherryIn({
+        apiKey: 'test-key',
+        endpointType: 'openai',
+        geminiBaseURL: 'https://open.cherryin.ai/v1beta',
+        fetch: capture.fetch
+      })
+      return { ...capture, model: provider.imageModel('google/gemini-nano-banana-3') }
+    }
+    const baseOptions = {
+      prompt: 'a banana',
+      n: 1,
+      size: undefined,
+      aspectRatio: undefined,
+      seed: undefined,
+      files: undefined,
+      mask: undefined
+    }
+    const generationConfigOf = (body: unknown) =>
+      (body as { generationConfig: Record<string, unknown> }).generationConfig
+
+    it('forwards 8K, background and svg output from the cherryin bag', async () => {
+      const { requests, model } = createNanoBanana3()
+
+      await expect(
+        model.doGenerate({
+          ...baseOptions,
+          aspectRatio: '16:9',
+          providerOptions: { cherryin: { imageResolution: '8K', background: 'transparent', outputFormat: 'svg' } }
+        })
+      ).rejects.toMatchObject({ statusCode: 400 })
+
+      expect(generationConfigOf(requests[0].body)).toEqual(
+        expect.objectContaining({
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: { aspectRatio: '16:9', imageSize: '8K', background: 'TRANSPARENT', task: 'SVG_LAYERING' }
+        })
+      )
+    })
+
+    it('omits the prompt and aspectRatio for an UPSCALE task', async () => {
+      const { requests, model } = createNanoBanana3()
+
+      await expect(
+        model.doGenerate({
+          ...baseOptions,
+          aspectRatio: '1:1',
+          files: [{ type: 'file', mediaType: 'image/png', data: 'QkFTRQ==' }],
+          providerOptions: {
+            google: { imageConfig: { aspectRatio: '1:1', task: 'UPSCALE' } },
+            cherryin: { imageResolution: '4K' }
+          }
+        })
+      ).rejects.toMatchObject({ statusCode: 400 })
+
+      expect(requests[0].body.contents).toEqual([
+        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: 'QkFTRQ==' } }] }
+      ])
+      expect(generationConfigOf(requests[0].body).imageConfig).toEqual({ imageSize: '4K', task: 'UPSCALE' })
+    })
+  })
+})
+
 function successfulAnthropicFetch(): typeof globalThis.fetch {
   return async (_input, init) => {
     const message = {
