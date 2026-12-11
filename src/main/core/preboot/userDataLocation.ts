@@ -8,6 +8,9 @@ import { DEV_PROFILE_ROOT, resolveDevUserDataPath } from '@main/core/paths/const
 import { isLinux, isPortable, isWin } from '@main/core/platform'
 import { bootConfigService } from '@main/data/bootConfig'
 
+import type { MsixHandoff } from './windowsMsixHandoff'
+import { findMsixHandoff, getMsixPackageFamily } from './windowsMsixHandoff'
+
 const logger = loggerService.withContext('Preboot')
 
 /**
@@ -31,16 +34,8 @@ export function getUserDataLocationKey(): string {
   const executable = getNormalizedExecutablePath()
   if (!isWin || !process.windowsStore) return executable
 
-  // The package full name contains the version and architecture. Keep only the
-  // name and publisher ID, which form the package family shared by upgrades.
-  let directory = path.win32.dirname(executable)
-  if (path.win32.basename(directory).toLowerCase() === 'app') directory = path.win32.dirname(directory)
-  const parts = /^([a-z\d.-]+)_\d+\.\d+\.\d+\.\d+_(?:arm64|x64)_[a-z\d.-]*_([a-z\d]{13})$/i.exec(
-    path.win32.basename(directory)
-  )
-  if (!parts) return executable
-  const [, name, publisherId] = parts
-  return 'msix:' + (name + '_' + publisherId).toLowerCase()
+  const family = getMsixPackageFamily(executable)
+  return family ? 'msix:' + family.toLowerCase() : executable
 }
 
 export function canonicalizeUserDataPath(userDataPath: string): string {
@@ -64,7 +59,7 @@ export function canonicalizeUserDataPath(userDataPath: string): string {
  * therefore carries Cookies, Local Storage, IndexedDB, and other Chromium
  * storage to the selected directory as well.
  */
-export function resolveUserDataLocation(): void {
+export function resolveUserDataLocation(): MsixHandoff | undefined {
   if (!app.isPackaged) {
     const devPath = resolveDevUserDataPath()
     if (DEV_PROFILE_ROOT) {
@@ -79,7 +74,22 @@ export function resolveUserDataLocation(): void {
   }
 
   const locationKey = getUserDataLocationKey()
-  const resolved = bootConfigService.get('app.user_data_path')?.[locationKey]
+  const locations = bootConfigService.get('app.user_data_path') ?? {}
+  if (locationKey.startsWith('msix:')) {
+    const executable = getNormalizedExecutablePath()
+    const family = getMsixPackageFamily(executable)
+    if (family) {
+      const handoff = findMsixHandoff(executable, family, locationKey, locations)
+      if (handoff) {
+        if (!path.isAbsolute(handoff.profile) || !isUsableDataDir(handoff.profile)) {
+          throw new Error('Cherry Studio data directory is unavailable: ' + handoff.profile)
+        }
+        app.setPath('userData', handoff.profile)
+        return handoff
+      }
+    }
+  }
+  const resolved = locations[locationKey]
   if (resolved && isUsableDataDir(resolved)) {
     app.setPath('userData', resolved)
     logger.info('userData set from BootConfig', { locationKey, resolved })
@@ -92,6 +102,7 @@ export function resolveUserDataLocation(): void {
     app.setPath('userData', portablePath)
     logger.info('userData set for portable build', { portablePath })
   }
+  return undefined
 }
 
 /**
