@@ -4682,7 +4682,6 @@ describe('ComposerSurface', () => {
         count: 1
       }
       vi.mocked(window.api.file.getPathForFile).mockReturnValue(file.path)
-      window.api.file.get = vi.fn().mockResolvedValue(file)
       if (selected) {
         mocks.selection = {
           empty: false,

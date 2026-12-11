@@ -239,7 +239,8 @@ vi.mock('@renderer/utils/style', () => ({
 vi.mock('@renderer/utils/file', () => ({
   getFileExtension: fileMock.getFileExtension,
   isTextFile: fileMock.isTextFile,
-  readTextFile: (path: string) => fileMock.readText(path)
+  readTextFile: (path: string) => fileMock.readText(path),
+  getFileMetadataByPath: (path: string) => fileMock.get(path)
 }))
 
 vi.mock('@renderer/utils/uuid', () => ({
@@ -603,8 +604,7 @@ describe('TranslatePage', () => {
       file: {
         getPathForFile: fileMock.getPathForFile,
         createTempFile: fileMock.createTempFile,
-        write: fileMock.write,
-        get: fileMock.get
+        write: fileMock.write
       }
     }
   })

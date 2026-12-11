@@ -72,7 +72,6 @@ export async function registerIpc() {
   handleGuarded(IpcChannel.File_MoveDir, fileManager.moveDir.bind(fileManager))
   handleGuarded(IpcChannel.File_Rename, fileManager.renameFile.bind(fileManager))
   handleGuarded(IpcChannel.File_RenameDir, fileManager.renameDir.bind(fileManager))
-  handleGuarded(IpcChannel.File_Get, fileManager.getFile.bind(fileManager))
   handleGuarded(IpcChannel.File_CreateTempFile, fileManager.createTempFile.bind(fileManager))
   handleGuarded(IpcChannel.File_Mkdir, fileManager.mkdir.bind(fileManager))
   handleGuarded(IpcChannel.File_Write, fileManager.writeFile.bind(fileManager))

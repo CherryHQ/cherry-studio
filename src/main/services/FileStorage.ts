@@ -126,27 +126,6 @@ class FileStorage {
     return Promise.all(fileMetadataPromises)
   }
 
-  public getFile = async (_: Electron.IpcMainInvokeEvent, filePath: string): Promise<FileMetadata | null> => {
-    if (!fs.existsSync(filePath)) {
-      return null
-    }
-
-    const stats = fs.statSync(filePath)
-    const fileType = await getFileType(filePath as AbsoluteFilePath)
-
-    return {
-      id: uuidv4(),
-      origin_name: path.basename(filePath),
-      name: path.basename(filePath),
-      path: filePath,
-      created_at: stats.birthtime.toISOString(),
-      size: stats.size,
-      ext: path.extname(filePath),
-      type: fileType,
-      count: 1
-    }
-  }
-
   // Trash is unavailable in some environments (e.g. Flatpak); fall back to permanent removal.
   private trashOrRemove = async (nativePath: string): Promise<void> => {
     try {

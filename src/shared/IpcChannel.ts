@@ -24,7 +24,6 @@ export enum IpcChannel {
   File_MoveDir = 'file:moveDir',
   File_Rename = 'file:rename',
   File_RenameDir = 'file:renameDir',
-  File_Get = 'file:get',
   File_CreateTempFile = 'file:createTempFile',
   File_Mkdir = 'file:mkdir',
   File_Write = 'file:write',
