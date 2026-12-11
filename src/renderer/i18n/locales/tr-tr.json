@@ -2488,7 +2488,6 @@
   "library.config.basic.model_not_found": "Model bulunamadı (kaldırılmış olabilir): {{id}}",
   "library.config.basic.model_pick": "Model seç",
   "library.config.basic.precise": "Hassas",
-  "library.config.basic.stream_output": "Akışlı çıktı",
   "library.config.basic.tag_empty": "Kullanılabilir etiket yok",
   "library.config.basic.tag_placeholder": "Etiket seç",
   "library.config.basic.tag_search": "Etiketlerde ara",

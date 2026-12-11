@@ -189,14 +189,6 @@ describe('INTERNAL_FEATURES — decision matrix', () => {
     // Without the explicit request selection, assistant-less scopes stay inactive.
   })
 
-  // params-core-2: the documented hard invariant `reasoning-extraction` < `simulate-streaming`.
-  // Both gate predicates hold for the OpenAI chat wire with streamOutput === false; a
-  // reorder of INTERNAL_FEATURES would otherwise pass unnoticed.
-
-  // params-core-2: the hard invariant `reasoning-extraction` < `simulate-streaming` asserted as a
-  // STATIC contract over the declaration order of INTERNAL_FEATURES — by feature `name`,
-  // independent of any activation predicate.
-
   // The documented hard invariant `context-build` < `anthropic-cache`:
   // truncation must rewrite tool results before cache markers are placed.
 

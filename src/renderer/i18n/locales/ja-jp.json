@@ -2488,7 +2488,6 @@
   "library.config.basic.model_not_found": "モデルが見つかりません（削除された可能性があります）: {{id}}",
   "library.config.basic.model_pick": "+ モデルを選択",
   "library.config.basic.precise": "正確",
-  "library.config.basic.stream_output": "ストリーム出力",
   "library.config.basic.tag_empty": "タグがありません",
   "library.config.basic.tag_placeholder": "タグを選択",
   "library.config.basic.tag_search": "検索タグ",

@@ -766,10 +766,6 @@
       "status": "sunk",
       "target": "packages/model-runtime/src/middlewares/reasoningExtraction.ts"
     },
-    "src/main/ai/runtime/aiSdk/params/features/simulateStreaming.ts": {
-      "status": "desktop-only",
-      "reason": "Thin RequestFeature wrapping AI SDK built-in simulateStreamingMiddleware"
-    },
     "src/main/ai/runtime/aiSdk/params/features/steerYield.ts": {
       "status": "desktop-only",
       "reason": "Desktop AiStreamManager pending-steer loop stop condition"

@@ -25,7 +25,7 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
-import { BuiltinMcpServerNames, isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
+import { BuiltinMcpServerNames, isBrowserMcpServer, isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
 
 import { resolveLinkedNotifyChannel, type LinkedChannelSnapshot, type NotifyChannel } from './linkedNotifyChannel'
 
@@ -57,6 +57,17 @@ export interface AgentNotificationContext {
   allowAnyOwnedChannel: boolean
 }
 
+/** Resolve effective user MCP server IDs from `configuration.mcp_mode` and `agent.mcps`. */
+export function resolveAgentMcpServerIds(agent: Pick<AgentEntity, 'mcps' | 'configuration'>): string[] {
+  const mode = agent.configuration?.mcp_mode
+  if (mode === 'disabled') return []
+  if (mode === 'auto') {
+    const { items } = mcpServerService.list({ isActive: true })
+    return items.filter((server) => !isBrowserMcpServer(server)).map((server) => server.id)
+  }
+  return agent.mcps ?? []
+}
+
 /** Build the complete MCP server set exposed by an agent session, independent of runtime transport. */
 export function buildAgentMcpServers(
   session: AgentSessionEntity,
@@ -84,7 +95,14 @@ export function buildAgentMcpServers(
     genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
   })
 
-  for (const mcpId of agent.mcps ?? []) {
+  const effectiveMcpIds =
+    agent.configuration?.mcp_mode === 'disabled'
+      ? []
+      : mcpServerSnapshots && agent.configuration?.mcp_mode === 'auto'
+        ? [...mcpServerSnapshots.keys()]
+        : resolveAgentMcpServerIds(agent)
+
+  for (const mcpId of effectiveMcpIds) {
     try {
       const serverSnapshot = mcpServerSnapshots?.get(mcpId)
       const legacyServer = mcpServerSnapshots ? serverSnapshot : mcpServerService.findByIdOrName(mcpId)

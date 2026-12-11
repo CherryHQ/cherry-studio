@@ -2488,7 +2488,6 @@
   "library.config.basic.model_not_found": "模型未找到(可能被删除):{{id}}",
   "library.config.basic.model_pick": "选择模型",
   "library.config.basic.precise": "精确",
-  "library.config.basic.stream_output": "流式输出",
   "library.config.basic.tag_empty": "没有可选的标签",
   "library.config.basic.tag_placeholder": "选择标签",
   "library.config.basic.tag_search": "搜索标签",

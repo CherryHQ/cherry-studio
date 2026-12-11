@@ -11,6 +11,7 @@ import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
   type McpServerSnapshotMap,
   type NotifyChannel,
+  resolveAgentMcpServerIds,
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
 } from '@main/ai/runtime/agentMcpServers'
@@ -92,7 +93,7 @@ export async function capturePiConnectionSnapshot(
       ? { enabledSkills: [], workspaceSkillPaths: [] }
       : await listPiSessionSkillSources(agent, session, linkedChannel !== null)
   const mcpServerSnapshots = new Map<string, ReturnType<typeof mcpServerService.findByIdOrName>>()
-  const mcpServers = (agent.mcps ?? []).map((idOrName) => {
+  const mcpServers = resolveAgentMcpServerIds(agent).map((idOrName) => {
     const server = mcpServerService.findByIdOrName(idOrName)
     mcpServerSnapshots.set(idOrName, server)
     return server ?? { idOrName }

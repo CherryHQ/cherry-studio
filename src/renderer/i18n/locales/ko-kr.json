@@ -2488,7 +2488,6 @@
   "library.config.basic.model_not_found": "모델을 찾을 수 없습니다(삭제되었을 수 있음): {{id}}",
   "library.config.basic.model_pick": "모델 선택",
   "library.config.basic.precise": "정밀함",
-  "library.config.basic.stream_output": "스트리밍 출력",
   "library.config.basic.tag_empty": "사용 가능한 태그 없음",
   "library.config.basic.tag_placeholder": "태그 선택",
   "library.config.basic.tag_search": "태그 검색",

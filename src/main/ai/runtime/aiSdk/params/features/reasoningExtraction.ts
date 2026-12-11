@@ -21,9 +21,7 @@ const createReasoningExtractionPlugin = (options: { tagName?: string } = {}) =>
   })
 
 /**
- * Must run BEFORE simulateStreaming so that after `wrapLanguageModel`
- * reverses the middleware chain, reasoning extraction wraps simulateStreaming
- * and resolves unclosed `<think>` tags produced by the simulated stream.
+ * Resolves unclosed `<think>` tags emitted inline by reasoning templates.
  *
  * Applies to `openai-chat-completions` and Ollama. Chat-completions has no native reasoning field;
  * Ollama supports one, but custom model templates can still emit inline `<tag>…</tag>` text. Native

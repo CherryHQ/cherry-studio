@@ -2488,7 +2488,6 @@
   "library.config.basic.model_not_found": "Modèle introuvable (peut avoir été supprimé) : {{id}}",
   "library.config.basic.model_pick": "+ Choisir le modèle",
   "library.config.basic.precise": "Précis",
-  "library.config.basic.stream_output": "Sortie de flux",
   "library.config.basic.tag_empty": "Aucune étiquette disponible",
   "library.config.basic.tag_placeholder": "Sélectionner les étiquettes",
   "library.config.basic.tag_search": "Étiquettes de recherche",

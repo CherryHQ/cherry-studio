@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   listLocalSkillPaths: vi.fn(),
   getInstalledSkillDirectory: vi.fn(),
   findMcp: vi.fn(),
+  listMcp: vi.fn(),
   listTools: vi.fn(),
   getInstructions: vi.fn(),
   findBySessionId: vi.fn(),
@@ -46,7 +47,9 @@ vi.mock('@data/services/ProviderService', () => ({
   providerService: { getByProviderId: mocks.getProvider, getApiKeys: mocks.getApiKeys }
 }))
 vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.getModel } }))
-vi.mock('@data/services/McpServerService', () => ({ mcpServerService: { findByIdOrName: mocks.findMcp } }))
+vi.mock('@data/services/McpServerService', () => ({
+  mcpServerService: { findByIdOrName: mocks.findMcp, list: mocks.listMcp }
+}))
 vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: { findBySessionId: mocks.findBySessionId }
 }))
@@ -84,6 +87,7 @@ beforeEach(() => {
   mocks.listLocalSkillPaths.mockResolvedValue([])
   mocks.getInstalledSkillDirectory.mockImplementation((skill: { folderName: string }) => `/skills/${skill.folderName}`)
   mocks.findMcp.mockReturnValue({ id: 'mcp-1', name: 'server', updatedAt: 1 })
+  mocks.listMcp.mockReturnValue({ items: [] })
   mocks.listTools.mockReturnValue([{ name: 'search', inputSchema: { type: 'object' } }])
   mocks.findBySessionId.mockReturnValue(null)
   MockMainPreferenceServiceUtils.setPreferenceValue('agent.language', null)
@@ -303,5 +307,37 @@ describe('capturePiConnectionSnapshot', () => {
     mocks.gatewayOrigin = 'http://127.0.0.1:9001'
     const after = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     expect(after.signature).toBe(before.signature)
+  })
+
+  it('captures active non-browser MCP servers when mcp_mode is auto and omits them when disabled', async () => {
+    const autoServer = { id: 'mcp-auto-1', name: 'Auto Server', updatedAt: 1 }
+    const browserServer = { id: 'builtin-browser', name: '@cherry/browser', type: 'inMemory', updatedAt: 1 }
+    const secondAutoServer = { id: 'mcp-auto-2', name: 'Auto Server 2', updatedAt: 1 }
+
+    mocks.getAgent.mockReturnValue({
+      ...agent,
+      mcps: ['mcp-1'],
+      configuration: { permission_mode: 'acceptEdits', mcp_mode: 'auto' }
+    })
+    mocks.findMcp.mockImplementation((id: string) =>
+      id === autoServer.id ? autoServer : id === secondAutoServer.id ? secondAutoServer : undefined
+    )
+    mocks.listMcp.mockReturnValue({ items: [autoServer, browserServer] })
+
+    const firstAuto = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect([...firstAuto.mcpServerSnapshots.keys()]).toEqual(['mcp-auto-1'])
+
+    mocks.listMcp.mockReturnValue({ items: [autoServer, browserServer, secondAutoServer] })
+    const secondAuto = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect([...secondAuto.mcpServerSnapshots.keys()]).toEqual(['mcp-auto-1', 'mcp-auto-2'])
+    expect(secondAuto.signature).not.toBe(firstAuto.signature)
+
+    mocks.getAgent.mockReturnValue({
+      ...agent,
+      mcps: ['mcp-1'],
+      configuration: { permission_mode: 'acceptEdits', mcp_mode: 'disabled' }
+    })
+    const disabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(disabled.mcpServerSnapshots.size).toBe(0)
   })
 })

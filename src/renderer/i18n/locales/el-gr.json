@@ -2488,7 +2488,6 @@
   "library.config.basic.model_not_found": "Το μοντέλο δεν βρέθηκε (μπορεί να έχει αφαιρεθεί): {{id}}",
   "library.config.basic.model_pick": "+ Επιλέξτε μοντέλο",
   "library.config.basic.precise": "Ακριβής",
-  "library.config.basic.stream_output": "Έξοδος ροής",
   "library.config.basic.tag_empty": "Δεν υπάρχουν διαθέσιμες ετικέτες",
   "library.config.basic.tag_placeholder": "Επιλέξτε ετικέτες",
   "library.config.basic.tag_search": "ετικέτες αναζήτησης",

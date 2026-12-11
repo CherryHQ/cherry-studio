@@ -2488,7 +2488,6 @@
   "library.config.basic.model_not_found": "Modell nicht gefunden (möglicherweise entfernt): {{id}}",
   "library.config.basic.model_pick": "+ Modell auswählen",
   "library.config.basic.precise": "Präzise",
-  "library.config.basic.stream_output": "Stream-Ausgabe",
   "library.config.basic.tag_empty": "Keine Tags verfügbar",
   "library.config.basic.tag_placeholder": "Tags auswählen",
   "library.config.basic.tag_search": "Suchbegriffe",
