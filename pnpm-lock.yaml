@@ -2759,7 +2759,7 @@ importers:
         version: 3.0.116(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 3.0.146
-        version: 3.0.146(patch_hash=73b7a033087691b4e830869748477ddf483a4a316d49b624b614a03e9ea9fa06)(zod@4.6.6)
+        version: 3.0.146(patch_hash=fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.137
         version: 3.0.137(patch_hash=f49e614071663727b55c2418fcd32d2a9013fc8f51e67c94f0898f8b42faf636)(zod@4.6.6)
