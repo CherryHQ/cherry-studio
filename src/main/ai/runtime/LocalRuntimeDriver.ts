@@ -1,8 +1,16 @@
 import type { RuntimeAccountAccess, RuntimeAccountResult } from '@cherrystudio/agent-runtime'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { authenticateViaCli, readCliAccount, resolveCliAuthCommand } from '@main/services/codeCli'
 import {
+  authenticateViaCli,
+  type CliAuthCommandSpec,
+  type CodeCliService,
+  readCliAccount,
+  resolveCliAuthCommand
+} from '@main/services/codeCli'
+import { replacePromptVariables } from '@main/utils/prompt'
+import {
+  getLocalAgentLaunchMode,
   getLocalAgentPreset,
   getLocalAgentProtocol,
   type LocalAgentCheckResult,
@@ -10,13 +18,16 @@ import {
   type LocalAgentModelCatalog,
   type LocalAgentProtocol,
   type LocalAgentProtocolInfo,
-  type LocalAgentRuntime
+  type LocalAgentRuntime,
+  type LocalAgentSessionView
 } from '@shared/ai/localAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 import { resolveLocalLaunch, type LocalLaunchTarget } from '../agentSession/localContext'
+import { buildAcpIdleSessionView } from './acp/acpPermissionPolicy'
 import { prepareAgentSessionWorkspaceDirectory } from './agentSessionWorkspace'
+import type { CliLaunchPolicy } from './cli/cliProgram'
 import { enrichLocalAgentModels } from './localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from './LocalAgentSessionRestoreError'
 import type {
@@ -26,6 +37,21 @@ import type {
   RuntimeCommandCapabilities,
   RuntimeCommandContext
 } from './types'
+
+export type LocalAgentIdleSessionView = Pick<
+  Extract<LocalAgentSessionView, { info: null }>,
+  'connecting' | 'permissionUnavailable' | 'idleMode' | 'idleHostPermission' | 'idleLaunchPermission'
+>
+
+export type LocalAgentIdleSessionContext = {
+  isOrdinaryConversation: boolean
+  isConnecting: boolean
+}
+
+export type ResolvedLocalTerminalAuth = Pick<
+  Parameters<CodeCliService['openTerminal']>[0],
+  'executable' | 'args' | 'env' | 'usesCherryExecutionEnv'
+>
 
 interface LocalRuntimeAdapter {
   commands?(context: RuntimeCommandContext): RuntimeCommandCapabilities | Promise<RuntimeCommandCapabilities>
@@ -37,6 +63,31 @@ interface LocalRuntimeAdapter {
   listModels(config: LocalAgentConfiguration): Promise<LocalAgentModelCatalog>
   bindAccount?(config: LocalAgentConfiguration): RuntimeAccountAccess | Promise<RuntimeAccountAccess>
   check(config: LocalAgentConfiguration): Promise<LocalAgentProtocolInfo | void>
+  logout?(config: LocalAgentConfiguration, signal: AbortSignal): Promise<void>
+  resolveTerminalAuth?(config: LocalAgentConfiguration, methodId: string): Promise<ResolvedLocalTerminalAuth>
+  resolveCliPolicy?(config: LocalAgentConfiguration): CliLaunchPolicy | undefined
+  prepareCliLogin?(
+    config: LocalAgentConfiguration,
+    spec: CliAuthCommandSpec,
+    signal: AbortSignal
+  ): Promise<{ executable: string; args: string[]; env: Record<string, string> } | undefined>
+}
+
+const idleSessionViewBuilders: Record<
+  LocalAgentProtocol,
+  (config: LocalAgentRuntime, context: LocalAgentIdleSessionContext) => LocalAgentIdleSessionView
+> = {
+  acp: buildAcpIdleSessionView,
+  claude: (config) => ({ idleMode: getLocalAgentLaunchMode(config) }),
+  codex: (config) => ({ idleMode: getLocalAgentLaunchMode(config) }),
+  cursor: (config) => ({ idleMode: getLocalAgentLaunchMode(config) })
+}
+
+export function buildLocalIdleSessionView(
+  config: LocalAgentRuntime,
+  context: LocalAgentIdleSessionContext
+): LocalAgentIdleSessionView {
+  return idleSessionViewBuilders[getLocalAgentProtocol(config.presetId)](config, context)
 }
 
 const localRuntimeAdapters: Record<LocalAgentProtocol, () => Promise<LocalRuntimeAdapter>> = {
@@ -67,7 +118,9 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
   async connect(input: AgentRuntimeConnectInput) {
     const session = agentSessionService.getById(input.sessionId)
     this.validateSession(session)
-    const launch = resolveLocalLaunch(input.sessionId, input.agentId, input.branchHead)
+    const launch = resolveLocalLaunch(input.sessionId, input.agentId, input.branchHead, {
+      headless: Boolean(input.headless)
+    })
     const context = launch?.target.kind === 'resume' ? launch.target.context : undefined
     if (
       !launch ||
@@ -83,6 +136,17 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     }
     await prepareAgentSessionWorkspaceDirectory(session)
     const { config, target } = launch
+    const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
+    const promptModelName =
+      config.sourceModelId ??
+      config.nativeModel ??
+      (!input.headless ? session.model : undefined) ??
+      agent?.modelName ??
+      undefined
+    const resolvedInstructions = agent?.instructions?.trim()
+      ? await replacePromptVariables(agent.instructions, promptModelName)
+      : undefined
+    const instructions = resolvedInstructions?.trim() ? resolvedInstructions : undefined
     const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
     const connect = (localTarget: LocalLaunchTarget) => {
       const saved = localTarget.kind === 'resume' ? localTarget.context : undefined
@@ -90,6 +154,7 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
         {
           ...input,
           localTarget,
+          ...(instructions ? { systemPrompt: instructions } : {}),
           resumeToken: saved?.status === 'active' ? (saved.nativeThreadId ?? undefined) : undefined,
           nativeSessionId: saved?.nativeThreadId ?? undefined
         },
@@ -160,4 +225,38 @@ export async function readLocalAgentAccount(config: LocalAgentConfiguration): Pr
       status: 'unsupported'
     }
   )
+}
+
+export async function logoutLocalAgent(
+  config: LocalAgentConfiguration,
+  signal = AbortSignal.timeout(30_000)
+): Promise<void> {
+  const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
+  if (!adapter.logout) throw new Error('Sign-out is not supported by this agent')
+  return adapter.logout(config, signal)
+}
+
+export async function resolveLocalRuntimeTerminalAuth(
+  config: LocalAgentConfiguration,
+  methodId: string
+): Promise<ResolvedLocalTerminalAuth> {
+  const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
+  if (!adapter.resolveTerminalAuth) throw new Error('This agent does not support terminal login')
+  return adapter.resolveTerminalAuth(config, methodId)
+}
+
+export async function resolveLocalRuntimeCliPolicy(
+  config: LocalAgentConfiguration
+): Promise<CliLaunchPolicy | undefined> {
+  const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
+  return adapter.resolveCliPolicy?.(config)
+}
+
+export async function prepareLocalRuntimeCliLogin(
+  config: LocalAgentConfiguration,
+  spec: CliAuthCommandSpec,
+  signal: AbortSignal
+): Promise<{ executable: string; args: string[]; env: Record<string, string> } | undefined> {
+  const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
+  return adapter.prepareCliLogin?.(config, spec, signal)
 }

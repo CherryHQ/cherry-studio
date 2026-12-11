@@ -22,6 +22,7 @@ import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentWorkspaceService, rowToAgentWorkspace } from '@data/services/AgentWorkspaceService'
 import { getDataService } from '@data/services/dataServiceRegistry'
+import { groupService } from '@data/services/GroupService'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { providerService } from '@data/services/ProviderService'
@@ -31,6 +32,7 @@ import { Emitter, type Event } from '@main/core/lifecycle'
 import { getAppLanguage } from '@main/i18n'
 import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import { type LocalAgentModelSelection, LocalAgentModelSelectionSchema } from '@shared/ai/localAgent'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
@@ -42,6 +44,7 @@ import type {
   GetAgentSessionQuery,
   LatestAgentSessionQuery,
   ListAgentSessionsQuery,
+  MoveAgentSessionDto,
   ReusableAgentSessionPlaceholdersResponse,
   ReuseOrCreateAgentSessionDto,
   UpdateAgentSessionDto
@@ -134,6 +137,7 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     id: clean.id,
     // agentId is legitimately nullable (orphans only via cascade) — preserve T | null.
     agentId: row.session.agentId,
+    groupId: row.session.groupId ?? null,
     model: (row.session.model ?? null) as UniqueModelId | null,
     name: clean.name,
     isNameManuallyEdited: clean.isNameManuallyEdited,
@@ -147,6 +151,21 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     createdAt: timestampToISO(row.session.createdAt),
     updatedAt: timestampToISO(row.session.updatedAt),
     deletedAt: row.session.deletedAt != null ? timestampToISO(row.session.deletedAt) : undefined
+  }
+}
+
+function validateSessionGroupTx(tx: Pick<DbOrTx, 'select'>, groupId: string | null | undefined): void {
+  if (groupId == null) return
+
+  const group = groupService.findByIdTx(tx, groupId)
+  if (!group) {
+    const message = `Session group not found: ${groupId}`
+    throw DataApiErrorFactory.validation({ groupId: [message] }, message)
+  }
+
+  if (group.entityType !== 'session') {
+    const message = `Session group must have entityType 'session': ${groupId}`
+    throw DataApiErrorFactory.validation({ groupId: [message] }, message)
   }
 }
 
@@ -228,12 +247,16 @@ export class AgentSessionService {
       .get()
     if (row?.owner) throw new Error('Child execution must be accessed through its native owner')
   }
-  private readonly sessionUpdated = new Emitter<{ sessionId: string }>()
-  readonly onSessionUpdated: Event<{ sessionId: string }> = this.sessionUpdated.event
+  private readonly sessionUpdated = new Emitter<{ sessionId: string; messagesChanged?: boolean }>()
+  readonly onSessionUpdated: Event<{ sessionId: string; messagesChanged?: boolean }> = this.sessionUpdated.event
 
   notifyModelUpdated(sessionId: string): void {
     this.notifyReadModelChange([sessionId], 'projection')
     this.sessionUpdated.fire({ sessionId })
+  }
+
+  notifySessionUpdated(sessionId: string, messagesChanged = true): void {
+    this.sessionUpdated.fire({ sessionId, messagesChanged })
   }
 
   notifyReadModelChange(
@@ -389,7 +412,8 @@ export class AgentSessionService {
     dto: CreateAgentSessionDto,
     type: AgentSessionType = 'conversation',
     createdAt = Date.now(),
-    taskId: string | null = null
+    taskId: string | null = null,
+    localModel: LocalAgentModelSelection | null = null
   ): void {
     this.assertAgentExistsTx(tx, dto.agentId)
     if (dto.model !== undefined && dto.model !== null && !isUniqueModelId(dto.model)) {
@@ -398,6 +422,24 @@ export class AgentSessionService {
     const [owner] = tx.select({ type: agentsTable.type }).from(agentsTable).where(eq(agentsTable.id, dto.agentId)).all()
     if (owner?.type === 'local' && !agentProviderService.isEnabledTx(tx, dto.agentId))
       throw DataApiErrorFactory.invalidOperation('create session', 'Local agent is disabled')
+    if (owner?.type === 'local' && dto.model != null) {
+      throw DataApiErrorFactory.invalidOperation(
+        'create session',
+        'Local agent sessions do not accept a provider model override'
+      )
+    }
+    if (localModel != null) {
+      if (owner?.type !== 'local') {
+        throw DataApiErrorFactory.invalidOperation(
+          'create session',
+          'Only local agent sessions accept a local model override'
+        )
+      }
+      const parsed = LocalAgentModelSelectionSchema.safeParse(localModel)
+      if (!parsed.success || parsed.data.kind === 'native-default') {
+        throw DataApiErrorFactory.invalidOperation('create session', 'Invalid local session model override')
+      }
+    }
 
     let workspaceId: string
     switch (dto.workspace.type) {
@@ -432,6 +474,7 @@ export class AgentSessionService {
       name: dto.name,
       description: dto.description,
       model: dto.model,
+      ...(localModel ? { localModel } : {}),
       taskId,
       workspaceId,
       createdAt,
@@ -494,6 +537,42 @@ export class AgentSessionService {
 
   getById(id: string, options?: { includeTaskReuse: boolean }) {
     return this.readById(id, undefined, options?.includeTaskReuse)
+  }
+
+  getLocalModel(sessionId: string): LocalAgentModelSelection | undefined {
+    return this.getLocalModelTx(application.get('DbService').getDb(), sessionId)
+  }
+
+  getLocalModelTx(tx: Pick<DbOrTx, 'select'>, sessionId: string): LocalAgentModelSelection | undefined {
+    const row = tx
+      .select({ localModel: sessionsTable.localModel })
+      .from(sessionsTable)
+      .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
+      .get()
+    if (!row?.localModel) return undefined
+    const parsed = LocalAgentModelSelectionSchema.safeParse(row.localModel)
+    return parsed.success && parsed.data.kind !== 'native-default' ? parsed.data : undefined
+  }
+
+  clearLocalModelsForAgentTx(tx: DbOrTx, agentId: string, kind?: 'cherry' | 'native'): string[] {
+    return tx
+      .update(sessionsTable)
+      .set({ localModel: null })
+      .where(
+        and(
+          eq(sessionsTable.agentId, agentId),
+          isNotNull(sessionsTable.localModel),
+          ...(kind
+            ? [
+                sql`json_valid(${sessionsTable.localModel})`,
+                sql`json_extract(${sessionsTable.localModel}, '$.kind') = ${kind}`
+              ]
+            : [])
+        )
+      )
+      .returning({ id: sessionsTable.id })
+      .all()
+      .map((row) => row.id)
   }
 
   isOrdinaryConversation(id: string): boolean {
@@ -798,6 +877,7 @@ export class AgentSessionService {
                 isNull(sessionsTable.deletedAt),
                 workspaceFilter,
                 dto.excludeSessionId ? notInArray(sessionsTable.id, [dto.excludeSessionId]) : undefined,
+                isNull(sessionsTable.localModel),
                 eq(sessionsTable.isNameManuallyEdited, false),
                 sql`trim(${sessionsTable.name}) = ''`,
                 sql`NOT EXISTS (
@@ -1151,6 +1231,7 @@ export class AgentSessionService {
     }
     if (dto.description !== undefined) patch.description = dto.description
     if (dto.agentId !== undefined) patch.agentId = dto.agentId
+    if (dto.groupId !== undefined) patch.groupId = dto.groupId
     if (dto.model !== undefined) patch.model = dto.model
     if (Object.keys(patch).length === 0) return this.getById(id)
 
@@ -1185,8 +1266,25 @@ export class AgentSessionService {
       .all()
     if (!current) return { row: undefined, clearedTaskScheduleIds: [], artifactOwnershipChanged: false }
     if (patch.agentId !== undefined) this.assertAgentExistsTx(tx, patch.agentId)
-    if (patch.model !== undefined && patch.model !== null && !isUniqueModelId(patch.model)) {
-      throw DataApiErrorFactory.invalidOperation('update session', `unknown model: ${patch.model}`)
+    if (patch.groupId !== undefined) validateSessionGroupTx(tx, patch.groupId)
+    if (patch.model !== undefined && patch.model !== null) {
+      if (!isUniqueModelId(patch.model)) {
+        throw DataApiErrorFactory.invalidOperation('update session', `unknown model: ${patch.model}`)
+      }
+      const effectiveAgentId = patch.agentId ?? current.agentId
+      if (effectiveAgentId) {
+        const [effectiveOwner] = tx
+          .select({ type: agentsTable.type })
+          .from(agentsTable)
+          .where(eq(agentsTable.id, effectiveAgentId))
+          .all()
+        if (effectiveOwner?.type === 'local') {
+          throw DataApiErrorFactory.invalidOperation(
+            'update session',
+            'Local agent sessions do not accept a provider model override'
+          )
+        }
+      }
     }
 
     const previousAgentId = current.agentId
@@ -1214,8 +1312,11 @@ export class AgentSessionService {
           if (typeOf.get(previousAgentId) !== typeOf.get(patch.agentId as string)) {
             patch.model = null
           }
-        } else if (typeOf.get(patch.agentId as string) === 'pi-durable' && !isPiServableUniqueModel(current.model)) {
-          // A deleted parent leaves no runtime type to compare; discard an override the new Pi agent
+        } else if (
+          typeOf.get(patch.agentId as string) === 'local' ||
+          (typeOf.get(patch.agentId as string) === 'pi-durable' && !isPiServableUniqueModel(current.model))
+        ) {
+          // A deleted parent leaves no runtime type to compare; discard an override the new agent
           // cannot serve so the session can use its default.
           patch.model = null
         }
@@ -1227,7 +1328,7 @@ export class AgentSessionService {
     }
     const [row] = tx
       .update(sessionsTable)
-      .set(patch)
+      .set(reassigned ? { ...patch, localModel: null } : patch)
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .returning()
       .all()
@@ -1958,6 +2059,60 @@ export class AgentSessionService {
 
     pinService.purgeForEntitiesTx(tx, 'session', deletedIds)
     return deletedIds
+  }
+
+  /** Atomically update a session's custom group and/or global order. */
+  move(id: string, dto: MoveAgentSessionDto): AgentSessionEntity {
+    application.get('DbService').withWriteTx((tx) => {
+      const [target] = tx
+        .select({ id: sessionsTable.id })
+        .from(sessionsTable)
+        .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
+        .limit(1)
+        .all()
+      if (!target) throw DataApiErrorFactory.notFound('Session', id)
+
+      if (dto.groupId !== undefined) {
+        validateSessionGroupTx(tx, dto.groupId)
+      }
+
+      if ('before' in dto.order || 'after' in dto.order) {
+        const anchorId = 'before' in dto.order ? dto.order.before : dto.order.after
+        if (anchorId === id) {
+          const message = 'move: anchor session must differ from the moved session'
+          throw DataApiErrorFactory.validation({ order: [message] }, message)
+        }
+
+        const [anchor] = tx
+          .select({ groupId: sessionsTable.groupId })
+          .from(sessionsTable)
+          .where(and(eq(sessionsTable.id, anchorId), isNull(sessionsTable.deletedAt)))
+          .limit(1)
+          .all()
+        if (!anchor) throw DataApiErrorFactory.notFound('Session', anchorId)
+        if (typeof dto.groupId === 'string' && anchor.groupId !== dto.groupId) {
+          const message = 'move: anchor session must belong to the target group'
+          throw DataApiErrorFactory.validation({ order: [message] }, message)
+        }
+        if (dto.groupId === null && anchor.groupId !== null) {
+          const message = 'move: anchor session must not belong to a custom group'
+          throw DataApiErrorFactory.validation({ order: [message] }, message)
+        }
+      }
+
+      if (dto.groupId !== undefined) {
+        tx.update(sessionsTable).set({ groupId: dto.groupId }).where(eq(sessionsTable.id, id)).run()
+      }
+
+      applyMoves(tx, sessionsTable, [{ id, anchor: dto.order }], {
+        pkColumn: sessionsTable.id,
+        scope: isNull(sessionsTable.deletedAt)
+      })
+    })
+
+    notifyDataApiDataChange(agentSessionReadModelEffects([id], 'projection'))
+    this.sessionUpdated.fire({ sessionId: id })
+    return this.getById(id)
   }
 
   reorder(id: string, anchor: OrderRequest): void {

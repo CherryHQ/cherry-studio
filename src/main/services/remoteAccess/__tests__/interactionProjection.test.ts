@@ -156,6 +156,31 @@ describe('remote interaction projection', () => {
       { actionId: 'native-persist', tone: 'info', text: expect.any(String) }
     ])
     expect(acpForm?.blocks).toEqual([{ kind: 'json', value: acp.localAcpTool }])
+
+    const external = {
+      externalTool: { title: 'Archive', rawInput: { targets: ['tmp'] } },
+      localPermissionOptions: options
+    }
+    const externalForm = projectInteractionForm('run_command', external)
+    expect(externalForm?.title).toBe('ACP: Archive')
+    expect(externalForm?.blocks).toEqual([{ kind: 'json', value: external.externalTool }])
+
+    const hostWriteForm = projectInteractionForm('Write', {
+      path: '/tmp/out.txt',
+      content: 'hello',
+      externalTool: { title: 'Write', name: 'Write', kind: 'edit', locations: [{ path: '/tmp/out.txt' }] },
+      localPermissionOptions: options
+    })
+    expect(hostWriteForm?.title).toBe('ACP: Write')
+    expect(hostWriteForm?.blocks).toEqual([
+      {
+        kind: 'kv',
+        entries: [
+          { label: 'path', value: '/tmp/out.txt' },
+          { label: 'content', value: 'hello' }
+        ]
+      }
+    ])
     const claude = {
       localPermissionOptions: [
         { optionId: 'allow', decision: 'accept', name: 'Allow' },
@@ -217,6 +242,37 @@ describe('remote interaction projection', () => {
   it('keeps single-question header as subtitle', () => {
     const form = projectInteractionForm('AskUserQuestion', { questions: [firstQuestion] })
     expect(form).toMatchObject({ presentation: 'sheet', subtitle: 'Scope' })
+  })
+
+  it('omits customText and preserves option ids when allowCustomAnswer is false', () => {
+    const form = projectInteractionForm('AskUserQuestion', {
+      responseMode: 'native-request',
+      questions: [
+        {
+          id: 'interaction_1',
+          question: 'Choose target',
+          header: 'Question',
+          allowCustomAnswer: false,
+          options: [
+            { id: 'opt-a', label: 'Same' },
+            { id: 'opt-b', label: 'Same' }
+          ],
+          multiSelect: false
+        }
+      ]
+    })
+    expect(form?.formType).toBe('native-question')
+    if (!form?.fields?.length) throw new Error('Expected projected form fields')
+    const [field] = form.fields
+    expect(field).toMatchObject({
+      id: 'interaction_1',
+      kind: 'select',
+      options: [
+        { value: 'opt-a', label: 'Same' },
+        { value: 'opt-b', label: 'Same' }
+      ]
+    })
+    expect('customText' in field ? field.customText : undefined).toBeUndefined()
   })
 
   it('returns classic answers and supplemental notes, and allows cancellation with empty fields', () => {

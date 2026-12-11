@@ -44,6 +44,7 @@ function registerGatewayModels(provider: Provider, models: Model[], authConfig?:
         name: model.name,
         capabilities: model.capabilities,
         endpointTypes: model.endpointTypes,
+        maxOutputTokens: model.maxOutputTokens,
         supportsStreaming: model.supportsStreaming,
         isEnabled: true,
         orderKey: `a${index}`
@@ -127,17 +128,24 @@ afterEach(() => {
 })
 
 it.each([
-  ['anthropic-messages', 'anthropic', '/v1/messages'],
-  ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions'],
-  ['openai-responses', 'openai', '/v1/responses'],
-  ['google-generate-content', 'google', '/v1beta/'],
+  ['anthropic-messages', 'anthropic', '/v1/messages', { expected: 8192 }],
+  ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { expected: undefined }],
+  ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { model: 32768, expected: 32768 }],
+  ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { call: 4096, expected: 4096 }],
+  [undefined, 'openai-compatible', '/v1/chat/completions', { expected: undefined }],
+  [undefined, 'openai-compatible', '/v1/chat/completions', { model: 32768, expected: 32768 }],
+  [undefined, 'openai-compatible', '/v1/chat/completions', { call: 4096, expected: 4096 }],
+  ['openai-responses', 'openai', '/v1/responses', { expected: undefined }],
+  ['openai-responses', 'openai', '/v1/responses', { call: 12000, expected: 12000 }],
+  ['google-generate-content', 'google', '/v1beta/', { expected: undefined }],
+  ['google-generate-content', 'google', '/v1beta/', { call: 12000, expected: 12000 }],
   ['openai-chat-completions', 'azure', '/v1/chat/completions'],
   ['openai-responses', 'azure-responses', '/v1/chat/completions'],
   ['anthropic-messages', 'bedrock', '/v1/chat/completions'],
   ['google-generate-content', 'google-vertex', '/v1/chat/completions'],
   ['anthropic-messages', 'google-vertex-anthropic', '/v1/chat/completions'],
   ['ollama-chat', 'ollama', '/v1/chat/completions']
-] as const)('routes %s / %s through protocol objects', async (endpointType, adapterFamily, path) => {
+] as const)('routes %s / %s through %s (%j)', async (endpointType, adapterFamily, path, budget?) => {
   const provider = ProviderSchema.parse({
     isEnabled: true,
     apiKeys: [],
@@ -147,7 +155,9 @@ it.each([
     name: 'Route fixture',
     reportsActualCost: false,
     defaultChatEndpoint: endpointType,
-    endpointConfigs: { [endpointType]: { adapterFamily, baseUrl: 'https://upstream.invalid' } }
+    endpointConfigs: {
+      [endpointType ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily, baseUrl: 'https://upstream.invalid' }
+    }
   })
   const model = ModelSchema.parse({
     isEnabled: true,
@@ -157,6 +167,7 @@ it.each([
     providerId: provider.id,
     name: 'Route fixture',
     apiModelId: 'wire-model',
+    maxOutputTokens: budget && 'model' in budget ? budget.model : undefined,
     capabilities: []
   })
   registerGatewayModels(
@@ -169,7 +180,8 @@ it.each([
   const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
   const reply = await binding.modelRuntime.completeSimple(
     binding.model,
-    normalizeContext({ messages: [{ role: 'user', content: 'fixture', timestamp: 1 }] })
+    normalizeContext({ messages: [{ role: 'user', content: 'fixture', timestamp: 1 }] }),
+    { maxTokens: budget && 'call' in budget ? budget.call : undefined }
   )
   expect(gateway.requests, reply.errorMessage).toHaveLength(1)
   expect(gateway.requests[0].api).toBe(
@@ -182,6 +194,13 @@ it.each([
           : 'openai-completions'
   )
   expect(gateway.requests[0].body).toMatchObject({ model: 'route-fixture:wire-model' })
+  if (budget) {
+    const body = JSON.parse(JSON.stringify(gateway.requests[0].body))
+    expect(
+      body.max_tokens ?? body.max_completion_tokens ?? body.max_output_tokens ?? body.config?.maxOutputTokens
+    ).toBe(budget.expected)
+  }
+  if (budget && budget.expected === undefined) expect(binding.model.maxTokens).toBe(0)
 })
 
 it.each(['grok-cli', 'openai-codex'])('registers %s OAuth models with internal credentials', async (providerId) => {

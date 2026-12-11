@@ -236,6 +236,20 @@ Web Worker; the app runs it in a worker. A worker must load the theme's `fontFac
 `renderMermaidSvg` does. It applies shared Cherry Studio colours through Mermaid's site configuration.
 The Markdown `withMermaid()` preset uses the same renderer for Streamdown.
 
+### Charts
+
+`@cherrystudio/ui/chart` draws bar, line and pie charts with ECharts, taking colours from the
+`--chart-*` theme variables and following theme changes. It is a separate entry so that the main
+component entry never loads ECharts; consumers usually load it lazily.
+
+### Generative UI
+
+`@cherrystudio/ui/gen-ui` renders a `render_ui` tool input as Cherry Studio components through
+json-render. `@cherrystudio/gen-ui-protocol` owns the catalog and reads the input leniently, so this
+entry only maps protocol elements to components and holds form values. Callers supply whether
+controls accept input, where a Button's message goes, and an optional draft. The Gen UI section of Storybook documents each catalog component, with controls
+generated from the protocol schema.
+
 ### Icon Generation
 
 Provider and Model logos are full-canvas tiles. Source SVGs own each brand's artwork scale and negative space;
@@ -396,6 +410,15 @@ The Shadcn-compatible native input primitive.
 - accepts standard React input props, including native `type`, `value`, and event-based `onChange`
 - use `aria-invalid` for invalid-state styling
 - use `className` for supported layout composition
+
+### ControlRow and ControlSlot
+
+Use `ControlRow` whenever an inline `Checkbox` or `RadioGroupItem` sits beside label text, instead of `items-center` (which slides the control to the middle when the label wraps) or `items-start` with manual `mt-*` / `translate-y-*` offsets.
+
+- `ControlRow` aligns items to the top (`items-start`) and wraps the `control` prop inside `ControlSlot`, which sets `height: 1lh` (`h-[1lh]`) and centers the control vertically against the first line of text at any control size, font size, or line height.
+- By default `ControlRow` renders a `<label>`. Pass `as="div"` when linking explicitly via `id`/`htmlFor` (e.g. with `<Label>` or when the text includes links/buttons).
+- Put typography utilities (`text-*`, `leading-*`) on `ControlRow` rather than only on a child text node so `ControlSlot`'s `1lh` matches line 1 of the label.
+- Use `ControlSlot` directly for additional leading inline items (such as an icon beside a checkbox) or inside `Field orientation="horizontal"`.
 
 ## Hooks
 

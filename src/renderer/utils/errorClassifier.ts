@@ -240,6 +240,17 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   if (!error || error.errorSource === 'local') return classify('unknown')
 
   if (
+    getErrorHttpStatus(error) === undefined &&
+    error.message?.includes('GitHub Copilot CLI: no platform package found.')
+  ) {
+    return {
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.local_agent_host_required',
+      navTarget: '/settings/local-agents?id=copilot'
+    }
+  }
+
+  if (
     /model is not supported when using Codex with a ChatGPT account/i.test(
       [error.message, getSafeProviderErrorMessage(error)].join('\n')
     )
@@ -325,10 +336,6 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     if (!nestedRecovery && nestedClassification.navTarget) nestedRecovery = nestedClassification
   }
   if (nestedRecovery) return nestedRecovery
-
-  if (category === 'unknown' && error.streamStage === 'response-stream' && !error.i18nKey) {
-    return classify('stream')
-  }
 
   return classify(category)
 }

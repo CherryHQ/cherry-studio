@@ -139,7 +139,7 @@ export class ComposerFollowupQueueService extends BaseService {
   private publish(record: QueueRecord): void {
     const cache = application.get('CacheService')
     const key = COMPOSER_FOLLOWUPS_CACHE_KEY(record.topicId)
-    if (!record.items.length && !record.editors.size) {
+    if (!record.items.length && !record.editors.size && !record.sendingIds.size) {
       cache.deleteShared(key)
       record.unsubscribeStatus?.()
       this.queues.delete(record.topicId)
@@ -182,7 +182,7 @@ export class ComposerFollowupQueueService extends BaseService {
 
   remove(topicId: string, id: string): boolean {
     const record = this.existingRecord(topicId)
-    if (!record) return false
+    if (!record || record.sendingIds.has(id)) return false
     const index = record.items.findIndex((item) => item.id === id)
     if (index === -1) return false
     record.items.splice(index, 1)
@@ -291,10 +291,10 @@ export class ComposerFollowupQueueService extends BaseService {
 
   private async maybeDrain(topicId: string): Promise<void> {
     const record = this.existingRecord(topicId)
-    if (!record || record.paused) return
+    if (!record || record.paused || record.sendingIds.size > 0) return
     const status = application.get('CacheService').getShared(this.statusKey(record.statusTopicId))
     if (status?.status !== 'done' || status.lastCompletedAt == null) return
-    const head = record.items.find((item) => !record.sendingIds.has(item.id) && !record.editors.has(item.id))
+    const head = record.items.find((item) => !record.editors.has(item.id))
     if (!head) return
     await this.send(topicId, head.id)
   }

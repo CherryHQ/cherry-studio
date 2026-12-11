@@ -300,6 +300,13 @@
       "description": "Prefer model-native web search and URL fetching over configured services when both are available"
     },
     {
+      "targetKey": "chat.gen_ui.enabled",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Offer the render_ui tool and its prompt section in Assistant topics and Agent sessions (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "chat.web_search.compression.cutoff_limit",
       "type": "number",
       "defaultValue": 2000,

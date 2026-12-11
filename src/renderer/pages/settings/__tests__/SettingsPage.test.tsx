@@ -81,14 +81,15 @@ vi.mock('react-i18next', () => ({
         'settings.dependencies.localModels.title': '本地模型',
         'settings.general.common.title': zhCN['settings.general.common.title'],
         'settings.menuGroups.automation': '效率',
-        'settings.menuGroups.builtinTools': '内置工具',
-        'settings.menuGroups.capabilities': '工具',
+        'settings.menuGroups.builtinTools': zhCN['settings.menuGroups.builtinTools'],
+        'settings.menuGroups.capabilities': '扩展',
         'settings.menuGroups.personal': '偏好',
         'settings.menuGroups.quickAccess': '快捷入口',
         'settings.menuGroups.system': '系统',
         'settings.model': '默认模型',
         'settings.computerUse.title': '电脑操作',
         'settings.browser.title': '浏览器',
+        'settings.genUi.title': '界面组件',
         'settings.tool.websearch.title': '网络搜索',
         'settings.prompts.title': '提示词',
         'settings.quickAssistant.title': '快捷助手',
@@ -98,7 +99,8 @@ vi.mock('react-i18next', () => ({
         'settings.skills.title': '技能',
         'settings.system.title': '系统',
         'settings.tool.file_processing.features.image_to_text.title': 'OCR',
-        'settings.tool.file_processing.features.document_to_markdown.title': '文档处理'
+        'settings.tool.file_processing.features.document_to_markdown.title':
+          zhCN['settings.tool.file_processing.features.document_to_markdown.title']
       })[key] ?? key
   })
 }))
@@ -205,26 +207,28 @@ describe('SettingsPage', () => {
   it('opens skills and built-in prompt management', () => {
     render(<SettingsPage />)
 
+    expect(screen.getByText('扩展', { exact: true })).toBeVisible()
     const skillsItem = screen.getByRole('button', { name: '技能' })
 
     fireEvent.click(skillsItem)
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/skills' })
 
-    const builtinToolsItem = screen.getByRole('button', { name: '内置工具' })
+    const builtinToolsItem = screen.getByRole('button', { name: '工具' })
     fireEvent.click(builtinToolsItem)
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/prompts' })
   })
 
-  it('shows the six built-in settings destinations in a secondary menu and preserves their routes', () => {
+  it('shows the seven built-in settings destinations in a secondary menu and preserves their routes', () => {
     locationMock.pathname = '/settings/browser'
     render(<SettingsPage />)
-    const menu = within(screen.getByRole('navigation', { name: '内置工具' }))
+    const menu = within(screen.getByRole('navigation', { name: '工具' }))
     const destinations = [
       ['提示词', '/settings/prompts'],
       ['电脑操作', '/settings/computer-use'],
       ['浏览器', '/settings/browser'],
+      ['界面组件', '/settings/gen-ui'],
       ['网络搜索', '/settings/websearch'],
-      ['文档处理', '/settings/file-processing'],
+      ['文档解析', '/settings/file-processing'],
       ['OCR', '/settings/ocr']
     ]
     expect(menu.getAllByRole('button').map((button) => button.textContent)).toEqual(
@@ -241,9 +245,9 @@ describe('SettingsPage', () => {
   it('updates the secondary selection on direct navigation and removes it on other settings pages', () => {
     locationMock.pathname = '/settings/browser'
     const { rerender } = render(<SettingsPage />)
-    const selectedItem = () => within(screen.getByRole('navigation', { name: '内置工具' }))
+    const selectedItem = () => within(screen.getByRole('navigation', { name: '工具' }))
     expect(selectedItem().getByRole('button', { name: '浏览器' })).toHaveAttribute('data-active', 'true')
-    expect(screen.getByRole('button', { name: '内置工具' })).toHaveAttribute('data-active', 'true')
+    expect(screen.getByRole('button', { name: '工具' })).toHaveAttribute('data-active', 'true')
 
     locationMock.pathname = '/settings/ocr'
     rerender(<SettingsPage />)
@@ -252,8 +256,8 @@ describe('SettingsPage', () => {
 
     locationMock.pathname = '/settings/data'
     rerender(<SettingsPage />)
-    expect(screen.queryByRole('navigation', { name: '内置工具' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '内置工具' })).not.toHaveAttribute('data-active')
+    expect(screen.queryByRole('navigation', { name: '工具' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '工具' })).not.toHaveAttribute('data-active')
   })
 
   it('shows a Beta badge with tooltip copy on the Agent services menu item and navigates when clicked', () => {
