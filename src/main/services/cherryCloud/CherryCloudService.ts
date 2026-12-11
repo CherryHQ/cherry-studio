@@ -1127,11 +1127,14 @@ export class CherryCloudService extends BaseService {
     signal: AbortSignal,
     deadlineAt: number
   ): Promise<Infer<typeof cloudGatewayModelListSchema> | null> {
-    const budgetMs = Math.min(
-      CLOUD_GATEWAY_CATALOG_TIMEOUT_MS,
-      deadlineAt - CLOUD_GATEWAY_CATALOG_DEADLINE_MARGIN_MS - performance.now()
+    // AbortSignal.timeout throws RangeError on fractional delays, and performance.now() is fractional.
+    const budgetMs = Math.floor(
+      Math.min(
+        CLOUD_GATEWAY_CATALOG_TIMEOUT_MS,
+        deadlineAt - CLOUD_GATEWAY_CATALOG_DEADLINE_MARGIN_MS - performance.now()
+      )
     )
-    if (budgetMs <= 0) {
+    if (budgetMs < 1) {
       logger.warn('Cherry Cloud gateway model catalog skipped', { reason: 'no time left before the sync deadline' })
       return null
     }

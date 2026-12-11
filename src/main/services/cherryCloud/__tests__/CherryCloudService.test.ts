@@ -1702,6 +1702,8 @@ describe('CherryCloudService', () => {
       const timers: { dueAt: number; controller: AbortController }[] = []
       const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
       const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+        // Native AbortSignal.timeout rejects fractional delays the same way.
+        if (!Number.isInteger(ms)) throw new RangeError(`The value of "delay" is out of range. Received ${ms}`)
         const controller = new AbortController()
         timers.push({ dueAt: now + ms, controller })
         return controller.signal
@@ -1715,7 +1717,8 @@ describe('CherryCloudService', () => {
 
       const pending = start()
       await vi.waitFor(() => expect(timers).toHaveLength(1))
-      now = 28_000
+      // performance.now() is fractional, so the time left is too.
+      now = 28_000.25
       releaseSlowRefresh()
       await vi.waitFor(() => expect(requestCalls('/v1/gateway/models')).toHaveLength(1))
       // The first timer due fires; the account, model and plan reads have already answered.
