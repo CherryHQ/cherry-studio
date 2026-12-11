@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { MAX_PLUGIN_SETTING_KEY_LENGTH, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
   type CallContext,
   defineCollectorHook,
@@ -17,6 +17,8 @@ import {
   oc,
   type ServerPluginContext
 } from '@cherrystudio/plugin-sdk/server'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
@@ -492,6 +494,18 @@ describe('PluginRegistryService', () => {
   describe('ctx.storage, ctx.secrets, generation fence, and plugin.clear_data IPC', () => {
     setupTestDatabase()
 
+    function seedSessionRow(id: string): void {
+      const db = application.get('DbService').getDb()
+      db.insert(agentWorkspaceTable)
+        .values({ id: 'ws-plugin-test', name: 'ws', path: '/tmp/ws-plugin-test', type: 'user', orderKey: 'a0' })
+        .onConflictDoNothing()
+        .run()
+      db.insert(agentSessionTable)
+        .values({ id, workspaceId: 'ws-plugin-test', name: id, orderKey: 'a0' })
+        .onConflictDoNothing()
+        .run()
+    }
+
     it('isolates storage/secrets per plugin, fences stale handles on disable, separates clear_cache from clear_data, and exposes no secret read IPC', async () => {
       // IPC contract guard: clear_data exists and no secret read route is exposed to Renderer
       expect(Object.keys(pluginRequestSchemas)).toContain('plugin.clear_data')
@@ -517,6 +531,7 @@ describe('PluginRegistryService', () => {
         })
       )
 
+      seedSessionRow('sess-1')
       const firstCtxA = contextsA[0]
       await firstCtxA.storage.kv.set('cursor', { page: 1 })
       await firstCtxA.storage.entity.set('session', 'sess-1', 'binding', 'primary', { branch: 'feat/a' })
@@ -620,6 +635,7 @@ describe('PluginRegistryService', () => {
       fs.writeFileSync(scratchPath, '{}')
       fs.writeFileSync(path.join(staleDir, 'old.txt'), 'remove me')
 
+      seedSessionRow('sess-1')
       const guard = service.registerProtectedDataPathsProvider((id) => (id === pluginId ? [activeDir] : []))
 
       await capturedCtx.storage.entity.set('session', 'sess-1', 'binding', 'primary', { ok: true })
@@ -640,7 +656,7 @@ describe('PluginRegistryService', () => {
       expect(fs.existsSync(activeDir)).toBe(false)
     })
 
-    it('surfaces filesystem purge failure, emits no storage_cleared event, and restores enabled plugin runtime', async () => {
+    it('broadcasts storage_cleared after SQLite purge even when directory removal fails, reports partial completion, and restores runtime', async () => {
       const pluginId = 'fixture.rm.fail'
       let capturedCtx!: ServerPluginContext
       await service.registerPlugin(
@@ -651,6 +667,7 @@ describe('PluginRegistryService', () => {
           }
         })
       )
+      await capturedCtx.storage.kv.set('settings.mode', 'custom')
       fs.mkdirSync(capturedCtx.paths.data, { recursive: true })
       fs.writeFileSync(path.join(capturedCtx.paths.data, 'locked.dat'), 'busy')
 
@@ -658,15 +675,111 @@ describe('PluginRegistryService', () => {
       fs.chmodSync(capturedCtx.paths.data, 0o500)
 
       try {
-        await expect(service.clearPluginData(pluginId)).rejects.toThrow(/Failed to clear plugin directory/i)
+        await expect(service.clearPluginData(pluginId)).rejects.toThrow(
+          /Plugin database storage was cleared; failed to clear plugin directory/i
+        )
       } finally {
         fs.chmodSync(capturedCtx.paths.data, 0o700)
       }
 
-      expect(broadcastSpy).not.toHaveBeenCalledWith('plugin.storage_cleared', expect.anything())
+      expect(pluginStorageService.getKv(pluginId, 'settings.mode')).toBeUndefined()
+      expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
+        pluginId,
+        scope: 'data'
+      })
       const summary = service.listPlugins().find((item) => item.id === pluginId)
       expect(summary?.installState).toBe('installed-enabled')
       expect(summary?.runtimeState).toBe('active')
+    })
+
+    it('enforces consistent settings key bounds up to MAX_PLUGIN_SETTING_KEY_LENGTH and rejects or filters reserved keys safely', async () => {
+      const pluginId = 'fixture.settings.bounds'
+      await service.registerPlugin(defineServerPlugin({ id: pluginId, setup() {} }))
+
+      const maxKey = 'k'.repeat(MAX_PLUGIN_SETTING_KEY_LENGTH)
+      expect(
+        pluginRequestSchemas['plugin.settings.set'].input.safeParse({ pluginId, key: maxKey, value: 'ok' }).success
+      ).toBe(true)
+      service.setPluginSetting(pluginId, maxKey, 'ok')
+      expect(service.getPluginSettings(pluginId)).toEqual({ [maxKey]: 'ok' })
+
+      const tooLongKey = 'k'.repeat(MAX_PLUGIN_SETTING_KEY_LENGTH + 1)
+      expect(
+        pluginRequestSchemas['plugin.settings.set'].input.safeParse({ pluginId, key: tooLongKey, value: 'no' }).success
+      ).toBe(false)
+      expect(() => service.setPluginSetting(pluginId, tooLongKey, 'no')).toThrowError(PluginError)
+
+      for (const reserved of ['__proto__', 'constructor', 'prototype']) {
+        expect(
+          pluginRequestSchemas['plugin.settings.set'].input.safeParse({
+            pluginId,
+            key: reserved,
+            value: { polluted: true }
+          }).success
+        ).toBe(false)
+        expect(() => service.setPluginSetting(pluginId, reserved, { polluted: true })).toThrowError(PluginError)
+      }
+
+      // Even if SQLite holds a manually injected reserved key row, getPluginSettings skips it safely.
+      pluginStorageService.setKv(pluginId, 'settings.__proto__', { polluted: true })
+      const loaded = service.getPluginSettings(pluginId)
+      expect(Object.hasOwn(loaded, '__proto__')).toBe(false)
+      expect(loaded.polluted).toBeUndefined()
+    })
+
+    it('serializes concurrent clearPluginData calls across held async teardown without provider conflict', async () => {
+      const pluginId = 'fixture.clear.concurrent'
+      let activationCount = 0
+      let teardownCount = 0
+      let enteredFirstTeardown!: () => void
+      const firstTeardownStarted = new Promise<void>((resolve) => {
+        enteredFirstTeardown = resolve
+      })
+      let releaseFirstTeardown!: () => void
+      const firstTeardownGate = new Promise<void>((resolve) => {
+        releaseFirstTeardown = resolve
+      })
+
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: pluginId,
+          setup(ctx) {
+            activationCount += 1
+            const genNum = activationCount
+            ctx.registerProvider(fixtureDemoProviderToken, {
+              id: `${pluginId}.provider`,
+              label: `gen-${genNum}`
+            })
+            ctx.onDispose(async () => {
+              teardownCount += 1
+              if (genNum === 1) {
+                enteredFirstTeardown()
+                await firstTeardownGate
+              }
+            })
+          }
+        })
+      )
+
+      const firstClear = service.clearPluginData(pluginId)
+      await firstTeardownStarted
+
+      // Launch second clearPluginData while first teardown is still draining.
+      const secondClear = service.clearPluginData(pluginId)
+      await Promise.resolve()
+      releaseFirstTeardown()
+
+      await Promise.all([firstClear, secondClear])
+
+      expect(teardownCount).toBe(2)
+      expect(activationCount).toBe(3)
+      expect(service.getProvider(fixtureDemoProviderToken, `${pluginId}.provider`)?.label).toBe('gen-3')
+      const summary = service.listPlugins().find((item) => item.id === pluginId)
+      expect(summary).toMatchObject({
+        installState: 'installed-enabled',
+        runtimeState: 'active'
+      })
+      expect(summary?.lastError).toBeUndefined()
     })
 
     it('preserves previous installState and runtime when preference persistence fails on toggle', async () => {

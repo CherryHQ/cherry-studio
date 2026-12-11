@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
+import { isValidPluginSettingKey, type PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import {
   getPluginI18nNamespace,
   PluginScopeProvider,
@@ -243,24 +243,44 @@ export function PluginSettingsDetail({
 
   useIpcOn('plugin.storage_cleared', ({ pluginId: clearedPluginId, scope }) => {
     if (clearedPluginId === pluginId && scope === 'data') {
+      clearPluginUiPersistCache(pluginId)
       void reloadSettings()
     }
   })
 
   const handleSettingChange = useCallback(
     async (key: string, nextValue: unknown) => {
+      if (!isValidPluginSettingKey(key)) {
+        toast.error({ title: t('common.save_failed') })
+        return
+      }
       let previousValue: unknown
       setSettingsValues((prev) => {
-        previousValue = prev[key]
-        return { ...prev, [key]: nextValue }
+        previousValue = Object.hasOwn(prev, key) ? prev[key] : undefined
+        const next = { ...prev }
+        Object.defineProperty(next, key, {
+          value: nextValue,
+          enumerable: true,
+          writable: true,
+          configurable: true
+        })
+        return next
       })
       try {
         await ipcApi.request('plugin.settings.set', { pluginId, key, value: nextValue })
       } catch {
         setSettingsValues((prev) => {
           const restored = { ...prev }
-          if (previousValue === undefined) delete restored[key]
-          else restored[key] = previousValue
+          if (previousValue === undefined) {
+            delete restored[key]
+          } else {
+            Object.defineProperty(restored, key, {
+              value: previousValue,
+              enumerable: true,
+              writable: true,
+              configurable: true
+            })
+          }
           return restored
         })
         toast.error({ title: t('common.save_failed') })
@@ -291,6 +311,7 @@ export function PluginSettingsDetail({
       setConfirmClearDataOpen(false)
       toast.success({ title: t('settings.plugins.clearDataSuccess', { name: title }) })
     } catch {
+      await reloadSettings()
       toast.error({ title: t('settings.plugins.clearDataFailed', { name: title }) })
     } finally {
       setClearingData(false)
@@ -338,7 +359,7 @@ export function PluginSettingsDetail({
                   key={field.key}
                   pluginId={pluginId}
                   field={field}
-                  value={settingsValues[field.key]}
+                  value={Object.hasOwn(settingsValues, field.key) ? settingsValues[field.key] : undefined}
                   onChange={(nextValue) => void handleSettingChange(field.key, nextValue)}
                 />
               ))}

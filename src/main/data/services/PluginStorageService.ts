@@ -1,25 +1,48 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm'
+import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { chunk } from 'es-toolkit'
 
 import { application } from '@application'
-import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { MAX_PLUGIN_STORAGE_KEY_LENGTH, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { PluginEntityWriteIntent, PluginStorageBatchOp, PluginStoredRecord } from '@cherrystudio/plugin-sdk/server'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { appStateTable } from '@data/db/schemas/appState'
+import { assistantTable } from '@data/db/schemas/assistant'
+import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { pluginEntityStateTable, pluginKvTable, pluginSecretTable } from '@data/db/schemas/pluginStorage'
+import { topicTable } from '@data/db/schemas/topic'
+import { userModelTable } from '@data/db/schemas/userModel'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
 import { type EntityType, EntityTypeSchema } from '@shared/data/types/entityType'
 
 const logger = loggerService.withContext('DataApi:PluginStorageService')
 
+export { MAX_PLUGIN_STORAGE_KEY_LENGTH }
+export const MAX_PLUGIN_STORAGE_ENTITY_ID_LENGTH = 1024
 export const MAX_PLUGIN_STORAGE_VALUE_BYTES = 256 * 1024
 export const MAX_PLUGIN_STORAGE_BATCH_OPS = 100
-export const MAX_PLUGIN_STORAGE_KEY_LENGTH = 128
+const MAX_PLUGIN_STORAGE_JSON_DEPTH = 64
 const SQLITE_INARRAY_CHUNK = 500
+const KV_REVISION_SEQ_KEY = 'plugin-storage:kv-revision-seq'
+const ENTITY_REVISION_SEQ_KEY = 'plugin-storage:entity-revision-seq'
 
 const WRITE_INTENT_ENTITY_TYPE: Record<PluginEntityWriteIntent['target'], EntityType> = {
   'created-session': 'session',
   'created-workspace': 'workspace'
 }
+
+const ENTITY_EXISTENCE_TABLES = {
+  assistant: assistantTable,
+  topic: topicTable,
+  model: userModelTable,
+  agent: agentTable,
+  knowledge: knowledgeBaseTable,
+  session: agentSessionTable,
+  workspace: agentWorkspaceTable
+} as const satisfies Record<EntityType, { readonly id: AnySQLiteColumn }>
 
 export interface VerifiedPluginEntityWriteIntent {
   readonly pluginId: string
@@ -46,6 +69,21 @@ function assertBoundedIdentifier(label: string, value: string): void {
   }
 }
 
+function assertEntityId(entityId: string): void {
+  if (typeof entityId !== 'string' || entityId.length === 0) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin storage entityId must be a non-empty string', {
+      outcome: 'not-dispatched'
+    })
+  }
+  if (entityId.length > MAX_PLUGIN_STORAGE_ENTITY_ID_LENGTH) {
+    throw new PluginError(
+      PluginErrorCode.INVALID_ARGUMENT,
+      `Plugin storage entityId exceeds max length of ${MAX_PLUGIN_STORAGE_ENTITY_ID_LENGTH} characters`,
+      { outcome: 'not-dispatched' }
+    )
+  }
+}
+
 function assertValidEntityType(entityType: string): asserts entityType is EntityType {
   if (!EntityTypeSchema.safeParse(entityType).success) {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid plugin storage entityType "${entityType}"`, {
@@ -54,12 +92,72 @@ function assertValidEntityType(entityType: string): asserts entityType is Entity
   }
 }
 
-function serializeJsonValue(value: unknown): string {
-  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
-    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin storage value must be JSON-serializable', {
+function assertStrictJsonValue(value: unknown, seen = new Set<object>(), depth = 0): void {
+  if (depth > MAX_PLUGIN_STORAGE_JSON_DEPTH) {
+    throw new PluginError(
+      PluginErrorCode.INVALID_ARGUMENT,
+      `Plugin storage value exceeds max nesting depth of ${MAX_PLUGIN_STORAGE_JSON_DEPTH}`,
+      { outcome: 'not-dispatched' }
+    )
+  }
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+    return
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin storage numbers must be finite', {
+        outcome: 'not-dispatched'
+      })
+    }
+    return
+  }
+  if (typeof value !== 'object') {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin storage value must be strict JSON', {
       outcome: 'not-dispatched'
     })
   }
+  if (seen.has(value)) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin storage value contains circular reference', {
+      outcome: 'not-dispatched'
+    })
+  }
+  seen.add(value)
+  try {
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i += 1) {
+        if (!Object.hasOwn(value, i)) {
+          throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin storage array cannot contain sparse holes', {
+            outcome: 'not-dispatched'
+          })
+        }
+        assertStrictJsonValue(value[i], seen, depth + 1)
+      }
+      return
+    }
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) {
+      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin storage object must be a plain JSON object', {
+        outcome: 'not-dispatched'
+      })
+    }
+    if (Object.getOwnPropertySymbols(value).length > 0) {
+      throw new PluginError(
+        PluginErrorCode.INVALID_ARGUMENT,
+        'Plugin storage object cannot contain symbol properties',
+        { outcome: 'not-dispatched' }
+      )
+    }
+    const record = value as Record<string, unknown>
+    for (const key of Object.keys(record)) {
+      assertStrictJsonValue(record[key], seen, depth + 1)
+    }
+  } finally {
+    seen.delete(value)
+  }
+}
+
+function serializeJsonValue(value: unknown): string {
+  assertStrictJsonValue(value)
   let json: string | undefined
   try {
     json = JSON.stringify(value)
@@ -97,10 +195,6 @@ function assertSecretValue(value: string): void {
       { outcome: 'not-dispatched' }
     )
   }
-}
-
-function escapeLikePrefix(prefix: string): string {
-  return prefix.replace(/[\\%_]/g, (ch) => `\\${ch}`)
 }
 
 function parseStoredRecord<T>(row: { valueJson: string; revision: number; updatedAt: number }): PluginStoredRecord<T> {
@@ -159,6 +253,39 @@ export class PluginStorageService {
     return this.setKvSerializedTx(tx, pluginId, key, valueJson)
   }
 
+  private allocateNextRevisionTx(tx: DbOrTx, seqKey: string): number {
+    const now = Date.now()
+    const row = tx
+      .insert(appStateTable)
+      .values({
+        key: seqKey,
+        value: 1,
+        createdAt: now,
+        updatedAt: now
+      })
+      .onConflictDoUpdate({
+        target: appStateTable.key,
+        set: {
+          value: sql`CAST(CAST(${appStateTable.value} AS INTEGER) + 1 AS TEXT)`,
+          updatedAt: now
+        }
+      })
+      .returning({ value: appStateTable.value })
+      .get()
+    return Number(row.value)
+  }
+
+  private assertEntityExistsTx(tx: DbOrTx, entityType: EntityType, entityId: string): void {
+    const table = ENTITY_EXISTENCE_TABLES[entityType]
+    // Query without deletedAt filter so soft-deleted Trash entities stay writable until permanent purge.
+    const existing = tx.select({ id: table.id }).from(table).where(eq(table.id, entityId)).get()
+    if (!existing) {
+      throw new PluginError(PluginErrorCode.NOT_FOUND, `Target entity "${entityType}:${entityId}" does not exist`, {
+        outcome: 'not-dispatched'
+      })
+    }
+  }
+
   private setKvSerializedTx(
     tx: DbOrTx,
     pluginId: string,
@@ -166,13 +293,14 @@ export class PluginStorageService {
     valueJson: string
   ): { readonly revision: number } {
     const now = Date.now()
+    const revision = this.allocateNextRevisionTx(tx, KV_REVISION_SEQ_KEY)
     const row = tx
       .insert(pluginKvTable)
       .values({
         pluginId,
         key,
         valueJson,
-        revision: 1,
+        revision,
         createdAt: now,
         updatedAt: now
       })
@@ -180,7 +308,7 @@ export class PluginStorageService {
         target: [pluginKvTable.pluginId, pluginKvTable.key],
         set: {
           valueJson,
-          revision: sql`${pluginKvTable.revision} + 1`,
+          revision,
           updatedAt: now
         }
       })
@@ -216,7 +344,8 @@ export class PluginStorageService {
       prefix !== undefined && prefix.length > 0
         ? and(
             eq(pluginKvTable.pluginId, pluginId),
-            sql`${pluginKvTable.key} LIKE ${`${escapeLikePrefix(prefix)}%`} ESCAPE '\\'`
+            gte(pluginKvTable.key, prefix),
+            sql`substr(${pluginKvTable.key}, 1, length(${prefix})) = ${prefix}`
           )
         : eq(pluginKvTable.pluginId, pluginId)
 
@@ -246,7 +375,7 @@ export class PluginStorageService {
   ): PluginStoredRecord<T> | undefined {
     assertBoundedIdentifier('pluginId', pluginId)
     assertValidEntityType(entityType)
-    assertBoundedIdentifier('entityId', entityId)
+    assertEntityId(entityId)
     assertBoundedIdentifier('namespace', namespace)
     assertBoundedIdentifier('key', key)
 
@@ -280,7 +409,7 @@ export class PluginStorageService {
   ): { readonly revision: number } {
     assertBoundedIdentifier('pluginId', pluginId)
     assertValidEntityType(entityType)
-    assertBoundedIdentifier('entityId', entityId)
+    assertEntityId(entityId)
     assertBoundedIdentifier('namespace', namespace)
     assertBoundedIdentifier('key', key)
     const valueJson = serializeJsonValue(value)
@@ -300,7 +429,7 @@ export class PluginStorageService {
   ): { readonly revision: number } {
     assertBoundedIdentifier('pluginId', pluginId)
     assertValidEntityType(entityType)
-    assertBoundedIdentifier('entityId', entityId)
+    assertEntityId(entityId)
     assertBoundedIdentifier('namespace', namespace)
     assertBoundedIdentifier('key', key)
     const valueJson = serializeJsonValue(value)
@@ -316,7 +445,9 @@ export class PluginStorageService {
     key: string,
     valueJson: string
   ): { readonly revision: number } {
+    this.assertEntityExistsTx(tx, entityType, entityId)
     const now = Date.now()
+    const revision = this.allocateNextRevisionTx(tx, ENTITY_REVISION_SEQ_KEY)
     const row = tx
       .insert(pluginEntityStateTable)
       .values({
@@ -326,7 +457,7 @@ export class PluginStorageService {
         namespace,
         key,
         valueJson,
-        revision: 1,
+        revision,
         createdAt: now,
         updatedAt: now
       })
@@ -340,7 +471,7 @@ export class PluginStorageService {
         ],
         set: {
           valueJson,
-          revision: sql`${pluginEntityStateTable.revision} + 1`,
+          revision,
           updatedAt: now
         }
       })
@@ -352,7 +483,7 @@ export class PluginStorageService {
   deleteEntity(pluginId: string, entityType: EntityType, entityId: string, namespace: string, key: string): void {
     assertBoundedIdentifier('pluginId', pluginId)
     assertValidEntityType(entityType)
-    assertBoundedIdentifier('entityId', entityId)
+    assertEntityId(entityId)
     assertBoundedIdentifier('namespace', namespace)
     assertBoundedIdentifier('key', key)
     this.dbService.withWriteTx((tx) => this.deleteEntityTx(tx, pluginId, entityType, entityId, namespace, key))
@@ -368,7 +499,7 @@ export class PluginStorageService {
   ): void {
     assertBoundedIdentifier('pluginId', pluginId)
     assertValidEntityType(entityType)
-    assertBoundedIdentifier('entityId', entityId)
+    assertEntityId(entityId)
     assertBoundedIdentifier('namespace', namespace)
     assertBoundedIdentifier('key', key)
     tx.delete(pluginEntityStateTable)
@@ -392,7 +523,7 @@ export class PluginStorageService {
   ): Array<{ readonly namespace: string; readonly key: string; readonly record: PluginStoredRecord }> {
     assertBoundedIdentifier('pluginId', pluginId)
     assertValidEntityType(entityType)
-    assertBoundedIdentifier('entityId', entityId)
+    assertEntityId(entityId)
     if (namespace !== undefined) assertBoundedIdentifier('namespace', namespace)
 
     const conditions = [
@@ -442,7 +573,7 @@ export class PluginStorageService {
 
     const uniqueIds = [...new Set(entityIds)]
     if (uniqueIds.length === 0) return {}
-    for (const id of uniqueIds) assertBoundedIdentifier('entityId', id)
+    for (const id of uniqueIds) assertEntityId(id)
 
     const result: Record<string, Array<{ readonly key: string; readonly record: PluginStoredRecord }>> = {}
 
@@ -545,13 +676,13 @@ export class PluginStorageService {
           return item
         case 'assertEntityRevision':
           assertValidEntityType(item.entityType)
-          assertBoundedIdentifier('entityId', item.entityId)
+          assertEntityId(item.entityId)
           assertBoundedIdentifier('namespace', item.namespace)
           assertBoundedIdentifier('key', item.key)
           return item
         case 'setEntity':
           assertValidEntityType(item.entityType)
-          assertBoundedIdentifier('entityId', item.entityId)
+          assertEntityId(item.entityId)
           assertBoundedIdentifier('namespace', item.namespace)
           assertBoundedIdentifier('key', item.key)
           return {
@@ -564,7 +695,7 @@ export class PluginStorageService {
           }
         case 'deleteEntity':
           assertValidEntityType(item.entityType)
-          assertBoundedIdentifier('entityId', item.entityId)
+          assertEntityId(item.entityId)
           assertBoundedIdentifier('namespace', item.namespace)
           assertBoundedIdentifier('key', item.key)
           return item
@@ -675,8 +806,8 @@ export class PluginStorageService {
    */
   remapEntityTx(tx: DbOrTx, entityType: EntityType, fromEntityId: string, toEntityId: string): void {
     assertValidEntityType(entityType)
-    assertBoundedIdentifier('entityId', fromEntityId)
-    assertBoundedIdentifier('entityId', toEntityId)
+    assertEntityId(fromEntityId)
+    assertEntityId(toEntityId)
     if (fromEntityId === toEntityId) return
 
     const sourceRows = tx
@@ -686,6 +817,8 @@ export class PluginStorageService {
       .all()
 
     if (sourceRows.length === 0) return
+
+    this.assertEntityExistsTx(tx, entityType, toEntityId)
 
     const now = Date.now()
     for (const row of sourceRows) {

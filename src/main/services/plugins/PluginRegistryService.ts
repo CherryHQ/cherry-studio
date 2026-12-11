@@ -5,8 +5,11 @@ import path from 'node:path'
 import { application } from '@application'
 import {
   assertValidPluginId,
+  assertValidPluginSettingKey,
   type Disposable,
   DisposableStore,
+  isValidPluginSettingKey,
+  PLUGIN_SETTINGS_KEY_PREFIX,
   type PluginDescriptorSummary,
   PluginError,
   PluginErrorCode,
@@ -63,6 +66,7 @@ interface PluginRecord {
   generation: number
   lastError?: string
   activeSession: ActivationSession | null
+  drainingPromise: Promise<void> | null
   readonly memoryCache: Map<string, MemoryCacheEntry>
 }
 
@@ -83,6 +87,7 @@ export class PluginRegistryService extends BaseService {
   private readonly rpcRouters = new PluginRpcRouterRegistry()
   private readonly providers = new Map<string, Map<string, { pluginId: string; provider: unknown }>>()
   private readonly activeCalls = new Map<string, ActiveRpcCall>()
+  private readonly clearDataLocks = new Map<string, Promise<void>>()
   private readonly protectedDataPathProviders = new Set<(pluginId: string) => readonly string[]>()
 
   protected async onReady(): Promise<void> {
@@ -132,6 +137,7 @@ export class PluginRegistryService extends BaseService {
       runtimeState: 'dormant',
       generation: 0,
       activeSession: null,
+      drainingPromise: null,
       memoryCache: new Map()
     }
     this.plugins.set(mod.id, record)
@@ -148,7 +154,10 @@ export class PluginRegistryService extends BaseService {
     }
     await this.setPluginDisabled(pluginId, false)
     record.installState = 'installed-enabled'
-    if (record.runtimeState !== 'active') {
+    while (this.clearDataLocks.has(pluginId) || record.drainingPromise !== null) {
+      await (this.clearDataLocks.get(pluginId) ?? record.drainingPromise)?.catch(() => {})
+    }
+    if (record.installState === 'installed-enabled' && record.runtimeState !== 'active') {
       await this.activatePlugin(pluginId)
     }
     const summary = this.toSummary(record)
@@ -200,44 +209,81 @@ export class PluginRegistryService extends BaseService {
     return protectedPaths
   }
 
+  private async withClearDataLock<T>(pluginId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.clearDataLocks.get(pluginId) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const tail = previous.catch(() => {}).then(() => current)
+    this.clearDataLocks.set(pluginId, tail)
+    await previous.catch(() => {})
+    try {
+      return await task()
+    } finally {
+      release()
+      if (this.clearDataLocks.get(pluginId) === tail) {
+        this.clearDataLocks.delete(pluginId)
+      }
+    }
+  }
+
   /**
    * Purge caches, private plugin files, and durable SQLite storage (`plugin_kv`,
    * `plugin_entity_state`) for `pluginId`. Preserves `plugin_secret` unless
    * `includeSecrets: true` is set, respects any host-registered protected paths,
-   * and never touches `feature.plugins.user_assets`. Quiesces active plugins first
-   * so no in-flight generation can resurrect cleared rows, and always restores
-   * enabled plugins.
+   * and never touches `feature.plugins.user_assets`. Quiesces active/draining
+   * plugins and serializes concurrent Clear Data calls per `pluginId`.
    */
   async clearPluginData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
     const record = this.plugins.get(pluginId)
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
-    const wasEnabled = record.installState === 'installed-enabled'
-    if (
-      record.runtimeState === 'active' ||
-      record.runtimeState === 'activating' ||
-      record.runtimeState === 'draining' ||
-      record.activeSession !== null
-    ) {
-      await this.deactivatePlugin(pluginId, 'disposed')
-    } else {
-      // Bump generation synchronously before purging so stale handles cannot write back.
-      record.generation += 1
-    }
-    try {
-      const protectedDataPaths = this.getProtectedDataPaths(pluginId)
-      record.memoryCache.clear()
-      this.clearPersistedPluginCache(pluginId)
-      pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
-      this.purgePluginDirectory('feature.plugins.cache', pluginId)
-      this.purgePluginDirectory('feature.plugins.data', pluginId, protectedDataPaths)
-      this.broadcastStorageCleared(pluginId, 'data')
-    } finally {
-      if (wasEnabled && record.installState === 'installed-enabled') {
-        await this.activatePlugin(pluginId)
+    await this.withClearDataLock(pluginId, async () => {
+      const wasEnabled = record.installState === 'installed-enabled'
+      if (
+        record.runtimeState === 'active' ||
+        record.runtimeState === 'activating' ||
+        record.runtimeState === 'draining' ||
+        record.activeSession !== null ||
+        record.drainingPromise !== null
+      ) {
+        await this.deactivatePlugin(pluginId, 'disposed')
+      } else {
+        // Bump generation synchronously before purging so stale handles cannot write back.
+        record.generation += 1
       }
-    }
+      const dirErrors: Error[] = []
+      try {
+        const protectedDataPaths = this.getProtectedDataPaths(pluginId)
+        record.memoryCache.clear()
+        this.clearPersistedPluginCache(pluginId)
+        pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
+        try {
+          this.purgePluginDirectory('feature.plugins.cache', pluginId)
+        } catch (err) {
+          dirErrors.push(toLogError(err))
+        }
+        try {
+          this.purgePluginDirectory('feature.plugins.data', pluginId, protectedDataPaths)
+        } catch (err) {
+          dirErrors.push(toLogError(err))
+        }
+        // Broadcast right after database purge commits so UI reloads cleared state even if folder removal fails.
+        this.broadcastStorageCleared(pluginId, 'data')
+        if (dirErrors.length > 0) {
+          throw new IpcError(
+            IpcErrorCode.INTERNAL,
+            `Plugin database storage was cleared; failed to clear plugin directory: ${dirErrors.map((err) => err.message).join('; ')}`
+          )
+        }
+      } finally {
+        if (wasEnabled && record.installState === 'installed-enabled') {
+          await this.activatePlugin(pluginId)
+        }
+      }
+    })
   }
 
   listPlugins(): PluginDescriptorSummary[] {
@@ -389,8 +435,23 @@ export class PluginRegistryService extends BaseService {
     record.activeSession = null
     record.runtimeState = 'draining'
 
-    if (session) {
-      await this.disposeActivationSession(pluginId, session)
+    const priorDrain = record.drainingPromise
+    const drainTask = (async () => {
+      if (priorDrain) {
+        await priorDrain.catch(() => {})
+      }
+      if (session) {
+        await this.disposeActivationSession(pluginId, session)
+      }
+    })()
+    record.drainingPromise = drainTask
+
+    try {
+      await drainTask
+    } finally {
+      if (record.drainingPromise === drainTask) {
+        record.drainingPromise = null
+      }
     }
 
     if (record.activeSession === null && record.generation === deactivateGeneration) {
@@ -729,17 +790,24 @@ export class PluginRegistryService extends BaseService {
   }
 
   getPluginSettings(pluginId: string): Record<string, unknown> {
-    const prefix = 'settings.'
-    const entries = pluginStorageService.listKv(pluginId, prefix)
+    const entries = pluginStorageService.listKv(pluginId, PLUGIN_SETTINGS_KEY_PREFIX)
     const result: Record<string, unknown> = {}
     for (const entry of entries) {
-      result[entry.key.slice(prefix.length)] = entry.record.value
+      const fieldKey = entry.key.slice(PLUGIN_SETTINGS_KEY_PREFIX.length)
+      if (!isValidPluginSettingKey(fieldKey)) continue
+      Object.defineProperty(result, fieldKey, {
+        value: entry.record.value,
+        enumerable: true,
+        writable: true,
+        configurable: true
+      })
     }
     return result
   }
 
   setPluginSetting(pluginId: string, key: string, value: unknown): void {
-    pluginStorageService.setKv(pluginId, `settings.${key}`, value)
+    assertValidPluginSettingKey(key)
+    pluginStorageService.setKv(pluginId, `${PLUGIN_SETTINGS_KEY_PREFIX}${key}`, value)
   }
 
   private toSummary(record: PluginRecord): PluginDescriptorSummary {

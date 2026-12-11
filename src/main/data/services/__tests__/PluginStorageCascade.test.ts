@@ -9,6 +9,7 @@ import '@data/services/AgentSessionMessageService'
 import '@data/services/AgentTaskService'
 import '@data/services/MessageService'
 import '@data/services/ProviderRegistryService'
+import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -225,5 +226,68 @@ describe('PluginStorageService permanent-delete cascade across all EntityType ow
 
     expect(pluginStorageService.getEntity(PLUGIN_ID, 'workspace', ws.id, 'meta', 'root')).toBeUndefined()
     expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', session.id, 'worktree', 'repo')).toBeUndefined()
+  })
+
+  it('cascades plugin_entity_state purge to child archive sessions on root-only permanent delete and expired purge', () => {
+    const { modelUniqueIds } = seedCustomProviderAndModels(['child-cascade-model'])
+    const agent = agentService.createAgentWithId(randomUUID(), {
+      name: 'Child Cascade Owner',
+      type: 'claude-code',
+      model: modelUniqueIds[0]
+    })
+    const ws = agentWorkspaceService.findOrCreateByPath(`/tmp/cherry-plugin-ws-child-${randomUUID()}`)
+    const root = agentSessionService.create({
+      name: 'Root User WS Session',
+      agentId: agent.id,
+      workspace: { type: 'user', workspaceId: ws.id }
+    })
+    const sibling = agentSessionService.create({
+      name: 'Sibling User WS Session',
+      agentId: agent.id,
+      workspace: { type: 'user', workspaceId: ws.id }
+    })
+    const childId = application
+      .get('DbService')
+      .withWriteTx((tx) => agentSessionService.createChildArchiveTx(tx, root.id, 'Child Archive'))
+
+    pluginStorageService.setEntity(PLUGIN_ID, 'session', root.id, 'meta', 'role', { kind: 'root' })
+    pluginStorageService.setEntity(PLUGIN_ID, 'session', childId, 'meta', 'role', { kind: 'child' })
+    pluginStorageService.setEntity(PLUGIN_ID, 'session', sibling.id, 'meta', 'role', { kind: 'sibling' })
+
+    // Trash preserves both root and child metadata; root-only permanent delete purges both without touching sibling.
+    agentSessionService.delete(root.id)
+    expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', root.id, 'meta', 'role')?.value).toEqual({
+      kind: 'root'
+    })
+    expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', childId, 'meta', 'role')?.value).toEqual({
+      kind: 'child'
+    })
+
+    agentSessionService.delete(root.id, { permanent: true })
+    expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', root.id, 'meta', 'role')).toBeUndefined()
+    expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', childId, 'meta', 'role')).toBeUndefined()
+    expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', sibling.id, 'meta', 'role')?.value).toEqual({
+      kind: 'sibling'
+    })
+
+    // purgeExpiredByIdsTx targeting an expired root also purges its cascaded child archive.
+    const expiredRoot = agentSessionService.create({
+      name: 'Expired Root',
+      agentId: agent.id,
+      workspace: { type: 'user', workspaceId: ws.id }
+    })
+    const expiredChildId = application
+      .get('DbService')
+      .withWriteTx((tx) => agentSessionService.createChildArchiveTx(tx, expiredRoot.id, 'Expired Child'))
+    pluginStorageService.setEntity(PLUGIN_ID, 'session', expiredRoot.id, 'meta', 'role', { kind: 'exp-root' })
+    pluginStorageService.setEntity(PLUGIN_ID, 'session', expiredChildId, 'meta', 'role', { kind: 'exp-child' })
+
+    application.get('DbService').withWriteTx((tx) => {
+      agentSessionService.trashByIdsTx(tx, [expiredRoot.id], { deletedAt: 100 })
+      const purged = agentSessionService.purgeExpiredByIdsTx(tx, [expiredRoot.id], 200)
+      expect(purged).toEqual(expect.arrayContaining([expiredRoot.id, expiredChildId]))
+    })
+    expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', expiredRoot.id, 'meta', 'role')).toBeUndefined()
+    expect(pluginStorageService.getEntity(PLUGIN_ID, 'session', expiredChildId, 'meta', 'role')).toBeUndefined()
   })
 })

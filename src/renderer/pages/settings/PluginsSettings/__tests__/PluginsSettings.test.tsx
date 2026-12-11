@@ -390,6 +390,66 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     })
   })
 
+  it('reloads settings and clears UI persist cache on partial clear_data failure after DB purge commits', async () => {
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.partial',
+        settings: {
+          titleKey: 'Fixture Partial',
+          schema: [{ key: 'customPath', type: 'string', labelKey: 'Custom Path', defaultValue: '' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    let settingsReads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.list') {
+        return [
+          {
+            id: 'fixture.partial',
+            version: '1.0.0',
+            builtin: true,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1
+          }
+        ]
+      }
+      if (route === 'plugin.settings.get') {
+        settingsReads += 1
+        return settingsReads === 1 ? { customPath: '/stale/path' } : {}
+      }
+      if (route === 'plugin.clear_data') {
+        emitIpcEvent('plugin.storage_cleared', { pluginId: 'fixture.partial', scope: 'data' })
+        throw new Error('directory cleanup failed')
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      'fixture.partial': { filter: 'open' },
+      'fixture.other': { filter: 'closed' }
+    })
+
+    render(<PluginSettingsDetail pluginId="fixture.partial" registry={registry} />)
+
+    expect(await screen.findByDisplayValue('/stale/path')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /(clear data|清除数据)/i }))
+    const confirmButtons = screen.getAllByRole('button', { name: /(clear data|清除数据)/i })
+    fireEvent.click(confirmButtons[confirmButtons.length - 1])
+
+    await waitFor(() => {
+      expect(screen.getByRole('textbox')).toHaveValue('')
+    })
+    expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
+      'fixture.other': { filter: 'closed' }
+    })
+  })
+
   it('keeps inert UI plugins inactive when plugin.list rejects or reports disabled, and activates only enabled plugins', async () => {
     const disabledSetup = vi.fn()
     const enabledSetup = vi.fn()

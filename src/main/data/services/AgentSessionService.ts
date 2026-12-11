@@ -1776,17 +1776,19 @@ export class AgentSessionService {
     if (rows.length === 0) return []
 
     const purgedIds = rows.map((row) => row.session.id)
+    const descendantIds = this.collectDescendantSessionIdsTx(tx, purgedIds)
+    const allPurgedIds = Array.from(new Set([...purgedIds, ...descendantIds]))
     const systemWorkspaceIds = rows
       .filter((row) => row.session.ownerSessionId === null && row.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM)
       .map((row) => row.workspace.id)
     for (const idChunk of chunk(purgedIds, SQLITE_INARRAY_CHUNK)) {
       tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
     }
-    deleteImportedHistoryTx(tx, purgedIds)
-    pinService.purgeForEntitiesTx(tx, 'session', purgedIds)
-    pluginStorageService.purgeForEntitiesTx(tx, 'session', purgedIds)
+    deleteImportedHistoryTx(tx, allPurgedIds)
+    pinService.purgeForEntitiesTx(tx, 'session', allPurgedIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', allPurgedIds)
     for (const workspaceId of systemWorkspaceIds) agentWorkspaceService.deleteByIdTx(tx, workspaceId)
-    return purgedIds
+    return allPurgedIds
   }
 
   deleteWorkspaceCascade(workspaceId: string): DeleteAgentSessionsResult {
@@ -2046,9 +2048,42 @@ export class AgentSessionService {
       .flatMap((row) => (row.taskScheduleId ? [row.taskScheduleId] : []))
   }
 
+  private collectDescendantSessionIdsTx(tx: DbOrTx, seedIds: readonly string[]): string[] {
+    const rootSet = new Set(seedIds)
+    const descendants = new Set<string>()
+    let frontier = Array.from(rootSet)
+    while (frontier.length > 0) {
+      const nextFrontier: string[] = []
+      for (const idChunk of chunk(frontier, SQLITE_INARRAY_CHUNK)) {
+        const children = tx
+          .select({ id: sessionsTable.id })
+          .from(sessionsTable)
+          .where(inArray(sessionsTable.ownerSessionId, idChunk))
+          .all()
+        for (const child of children) {
+          if (!rootSet.has(child.id) && !descendants.has(child.id)) {
+            descendants.add(child.id)
+            nextFrontier.push(child.id)
+          }
+        }
+      }
+      frontier = nextFrontier
+    }
+    return Array.from(descendants)
+  }
+
   private deleteByIdsTx(tx: DbOrTx, ids: string[]): string[] {
     const uniqueIds = Array.from(new Set(ids))
     if (uniqueIds.length === 0) return []
+
+    // Collect FK-cascaded descendants before deletion because SQLite RETURNING omits cascaded rows.
+    const existingIds = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
+      tx.select({ id: sessionsTable.id }).from(sessionsTable).where(inArray(sessionsTable.id, idChunk)).all()
+    )
+    const descendantIds = this.collectDescendantSessionIdsTx(
+      tx,
+      existingIds.map((row) => row.id)
+    )
 
     const deletedIds = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
       tx
@@ -2058,11 +2093,12 @@ export class AgentSessionService {
         .all()
         .map((row) => row.id)
     )
-    deleteImportedHistoryTx(tx, deletedIds)
+    const allDeletedIds = deletedIds.length > 0 ? Array.from(new Set([...deletedIds, ...descendantIds])) : []
+    deleteImportedHistoryTx(tx, allDeletedIds)
 
-    pinService.purgeForEntitiesTx(tx, 'session', deletedIds)
-    pluginStorageService.purgeForEntitiesTx(tx, 'session', deletedIds)
-    return deletedIds
+    pinService.purgeForEntitiesTx(tx, 'session', allDeletedIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', allDeletedIds)
+    return allDeletedIds
   }
 
   /** Atomically update a session's custom group and/or global order. */

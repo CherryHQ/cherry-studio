@@ -1,10 +1,17 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 
 import { application } from '@application'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { topicTable } from '@data/db/schemas/topic'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import {
   MAX_PLUGIN_STORAGE_BATCH_OPS,
+  MAX_PLUGIN_STORAGE_ENTITY_ID_LENGTH,
   MAX_PLUGIN_STORAGE_KEY_LENGTH,
   MAX_PLUGIN_STORAGE_VALUE_BYTES,
   pluginStorageService
@@ -12,6 +19,53 @@ import {
 
 const PLUGIN_A = 'plugin.alpha'
 const PLUGIN_B = 'plugin.beta'
+
+function seedWorkspace(id: string): void {
+  const db = application.get('DbService').getDb()
+  db.insert(agentWorkspaceTable)
+    .values({ id, name: id, path: `/tmp/${id}`, type: 'user', orderKey: 'a0' })
+    .onConflictDoNothing()
+    .run()
+}
+
+function seedSession(id: string, opts?: { workspaceId?: string; deletedAt?: number | null }): void {
+  const workspaceId = opts?.workspaceId ?? 'ws-default'
+  seedWorkspace(workspaceId)
+  application
+    .get('DbService')
+    .getDb()
+    .insert(agentSessionTable)
+    .values({
+      id,
+      workspaceId,
+      name: id,
+      orderKey: 'a0',
+      ...(opts?.deletedAt !== undefined ? { deletedAt: opts.deletedAt } : {})
+    })
+    .onConflictDoNothing()
+    .run()
+}
+
+function seedTopic(id: string): void {
+  application
+    .get('DbService')
+    .getDb()
+    .insert(topicTable)
+    .values({ id, name: id, orderKey: 'a0' })
+    .onConflictDoNothing()
+    .run()
+}
+
+function seedModel(providerId: string, modelId: string): string {
+  const db = application.get('DbService').getDb()
+  const uniqueId = `${providerId}::${modelId}`
+  db.insert(userProviderTable).values({ providerId, name: providerId, orderKey: 'a0' }).onConflictDoNothing().run()
+  db.insert(userModelTable)
+    .values({ id: uniqueId, providerId, modelId, presetModelId: modelId, orderKey: 'a0' })
+    .onConflictDoNothing()
+    .run()
+  return uniqueId
+}
 
 describe('PluginStorageService', () => {
   setupTestDatabase()
@@ -35,11 +89,17 @@ describe('PluginStorageService', () => {
       expect(loaded?.revision).toBe(2)
       expect(typeof loaded?.updatedAt).toBe('number')
 
-      // Prefix filtering escapes LIKE metacharacters (% and _)
+      // Literal prefix filtering handles metacharacters (%, _) and enforces exact case sensitivity
       pluginStorageService.setKv(PLUGIN_A, 'acc_100%:host', { ok: true })
       pluginStorageService.setKv(PLUGIN_A, 'accX100ZZ:host', { ok: false })
       const prefixed = pluginStorageService.listKv(PLUGIN_A, 'acc_100%')
       expect(prefixed.map((entry) => entry.key)).toEqual(['acc_100%:host'])
+
+      pluginStorageService.setKv(PLUGIN_A, 'config:theme', 'dark')
+      pluginStorageService.setKv(PLUGIN_A, 'Config:theme', 'light')
+      pluginStorageService.setKv(PLUGIN_A, '🔥:badge', 'hot')
+      expect(pluginStorageService.listKv(PLUGIN_A, 'config:').map((entry) => entry.key)).toEqual(['config:theme'])
+      expect(pluginStorageService.listKv(PLUGIN_A, '🔥:').map((entry) => entry.key)).toEqual(['🔥:badge'])
 
       pluginStorageService.deleteKv(PLUGIN_A, 'config')
       expect(pluginStorageService.getKv(PLUGIN_A, 'config')).toBeUndefined()
@@ -49,28 +109,31 @@ describe('PluginStorageService', () => {
 
   describe('entity state and chunked batch hydration', () => {
     it('supports CRUD, namespace filtering, and chunked listByEntities across >500 IDs', () => {
-      const r1 = pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-1', 'worktree', 'repo-a', {
+      seedSession('sess-1')
+      const r1 = pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-1', 'meta-ns', 'repo-a', {
         branch: 'feat/x'
       })
       expect(r1.revision).toBe(1)
 
-      const r2 = pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-1', 'worktree', 'repo-a', {
+      const r2 = pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-1', 'meta-ns', 'repo-a', {
         branch: 'feat/y'
       })
       expect(r2.revision).toBe(2)
 
       pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-1', 'review', 'file-1', { reviewed: true })
-      pluginStorageService.setEntity(PLUGIN_B, 'session', 'sess-1', 'worktree', 'repo-a', { branch: 'other' })
+      pluginStorageService.setEntity(PLUGIN_B, 'session', 'sess-1', 'meta-ns', 'repo-a', { branch: 'other' })
 
       expect(pluginStorageService.listByEntity(PLUGIN_A, 'session', 'sess-1')).toHaveLength(2)
-      expect(pluginStorageService.listByEntity(PLUGIN_A, 'session', 'sess-1', 'worktree')).toHaveLength(1)
+      expect(pluginStorageService.listByEntity(PLUGIN_A, 'session', 'sess-1', 'meta-ns')).toHaveLength(1)
 
       // Seed > 500 entity IDs to exercise SQLite inArray chunking
       const ids: string[] = []
+      seedWorkspace('ws-default')
       application.get('DbService').withWriteTx((tx) => {
         for (let i = 0; i < 550; i += 1) {
           const id = `sess-bulk-${i}`
           ids.push(id)
+          tx.insert(agentSessionTable).values({ id, workspaceId: 'ws-default', name: id, orderKey: 'a0' }).run()
           pluginStorageService.setEntityTx(tx, PLUGIN_A, 'session', id, 'meta', 'tag', { index: i })
         }
       })
@@ -80,16 +143,17 @@ describe('PluginStorageService', () => {
       expect(hydrated['sess-bulk-0']?.[0]?.record.value).toEqual({ index: 0 })
       expect(hydrated['sess-bulk-549']?.[0]?.record.value).toEqual({ index: 549 })
 
-      pluginStorageService.deleteEntity(PLUGIN_A, 'session', 'sess-1', 'worktree', 'repo-a')
-      expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 'sess-1', 'worktree', 'repo-a')).toBeUndefined()
-      expect(pluginStorageService.getEntity(PLUGIN_B, 'session', 'sess-1', 'worktree', 'repo-a')?.value).toEqual({
+      pluginStorageService.deleteEntity(PLUGIN_A, 'session', 'sess-1', 'meta-ns', 'repo-a')
+      expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 'sess-1', 'meta-ns', 'repo-a')).toBeUndefined()
+      expect(pluginStorageService.getEntity(PLUGIN_B, 'session', 'sess-1', 'meta-ns', 'repo-a')?.value).toEqual({
         branch: 'other'
       })
     })
   })
 
   describe('atomic batch with optimistic revision CAS', () => {
-    it('commits all ops when assertions match and rolls back every op on CONFLICT', () => {
+    it('commits all ops when assertions match, rolls back every op on CONFLICT, and never reuses revisions after delete', () => {
+      seedSession('s1')
       pluginStorageService.executeBatch(PLUGIN_A, [
         { op: 'assertKvRevision', key: 'schema', expectedRevision: null },
         { op: 'setKv', key: 'schema', value: { v: 1 } },
@@ -104,10 +168,10 @@ describe('PluginStorageService', () => {
         { op: 'setEntity', entityType: 'session', entityId: 's1', namespace: 'ns', key: 'k', value: { step: 1 } }
       ])
 
-      expect(pluginStorageService.getKv(PLUGIN_A, 'schema')?.revision).toBe(1)
-      expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 's1', 'ns', 'k')?.revision).toBe(1)
+      const initialKvRev = pluginStorageService.getKv(PLUGIN_A, 'schema')!.revision
+      const initialEntityRev = pluginStorageService.getEntity(PLUGIN_A, 'session', 's1', 'ns', 'k')!.revision
 
-      // Write then fail CAS on later op -> entire transaction must roll back
+      // Write then fail CAS on later op -> entire transaction and sequence allocation must roll back
       let caught: unknown
       try {
         pluginStorageService.executeBatch(PLUGIN_A, [
@@ -129,13 +193,46 @@ describe('PluginStorageService', () => {
       expect(caught).toBeInstanceOf(PluginError)
       expect((caught as PluginError).code).toBe(PluginErrorCode.CONFLICT)
       expect(pluginStorageService.getKv(PLUGIN_A, 'schema')?.value).toEqual({ v: 1 })
-      expect(pluginStorageService.getKv(PLUGIN_A, 'schema')?.revision).toBe(1)
+      expect(pluginStorageService.getKv(PLUGIN_A, 'schema')?.revision).toBe(initialKvRev)
       expect(pluginStorageService.getKv(PLUGIN_A, 'should-rollback')).toBeUndefined()
+
+      // Delete + recreate produces strictly higher revisions so stale tokens cannot overwrite replacements
+      pluginStorageService.deleteKv(PLUGIN_A, 'schema')
+      const recreatedKv = pluginStorageService.setKv(PLUGIN_A, 'schema', { v: 'recreated' })
+      expect(recreatedKv.revision).toBeGreaterThan(initialKvRev)
+
+      pluginStorageService.deleteEntity(PLUGIN_A, 'session', 's1', 'ns', 'k')
+      const recreatedEntity = pluginStorageService.setEntity(PLUGIN_A, 'session', 's1', 'ns', 'k', { step: 2 })
+      expect(recreatedEntity.revision).toBeGreaterThan(initialEntityRev)
+
+      expect(() =>
+        pluginStorageService.executeBatch(PLUGIN_A, [
+          { op: 'assertKvRevision', key: 'schema', expectedRevision: initialKvRev },
+          { op: 'setKv', key: 'schema', value: { v: 'stale' } }
+        ])
+      ).toThrowError(PluginError)
+      expect(() =>
+        pluginStorageService.executeBatch(PLUGIN_A, [
+          {
+            op: 'assertEntityRevision',
+            entityType: 'session',
+            entityId: 's1',
+            namespace: 'ns',
+            key: 'k',
+            expectedRevision: initialEntityRev
+          },
+          { op: 'setEntity', entityType: 'session', entityId: 's1', namespace: 'ns', key: 'k', value: { step: 99 } }
+        ])
+      ).toThrowError(PluginError)
     })
   })
 
   describe('write intents, remap, and purge helpers', () => {
     it('commits write intents inside caller transaction and remaps entity IDs without PK conflicts', () => {
+      seedWorkspace('ws-new')
+      seedSession('sess-new', { workspaceId: 'ws-new' })
+      seedSession('sess-merged', { workspaceId: 'ws-new' })
+
       application.get('DbService').withWriteTx((tx) => {
         pluginStorageService.applyEntityWriteIntentsTx(
           tx,
@@ -176,6 +273,7 @@ describe('PluginStorageService', () => {
     })
 
     it('purges plugin data while preserving secrets unless includeSecrets is true', () => {
+      seedTopic('t1')
       pluginStorageService.setKv(PLUGIN_A, 'k1', 1)
       pluginStorageService.setEntity(PLUGIN_A, 'topic', 't1', 'ns', 'k1', 1)
       pluginStorageService.setSecret(PLUGIN_A, 'token', 'secret-value')
@@ -244,6 +342,73 @@ describe('PluginStorageService', () => {
       ).toThrowError(PluginError)
       expect(() => pluginStorageService.setKv(PLUGIN_A, 'undef', undefined)).toThrowError(PluginError)
       expect(() => pluginStorageService.setKv(PLUGIN_A, 'bigint', 1n)).toThrowError(PluginError)
+    })
+
+    it('rejects non-strict nested JSON values without overwriting existing records', () => {
+      seedSession('sess-json')
+      pluginStorageService.setKv(PLUGIN_A, 'strict', { stable: true })
+      pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-json', 'ns', 'strict', { stable: 1 })
+
+      const circular: Record<string, unknown> = {}
+      circular.self = circular
+
+      for (const bad of [
+        { optional: undefined, limit: Infinity },
+        [1, undefined],
+        NaN,
+        new Date(),
+        { [Symbol('k')]: 1 },
+        circular
+      ]) {
+        expect(() => pluginStorageService.setKv(PLUGIN_A, 'strict', bad)).toThrowError(PluginError)
+        expect(() =>
+          pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-json', 'ns', 'strict', bad)
+        ).toThrowError(PluginError)
+      }
+
+      expect(pluginStorageService.getKv(PLUGIN_A, 'strict')?.value).toEqual({ stable: true })
+      expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 'sess-json', 'ns', 'strict')?.value).toEqual({
+        stable: 1
+      })
+    })
+
+    it('accepts long canonical model IDs over 128 chars and rejects missing or permanently deleted entity targets while preserving Trash writes', () => {
+      const longCanonicalId = seedModel('openrouter', `org/family/${'m'.repeat(140)}`)
+      expect(longCanonicalId.length).toBeGreaterThan(128)
+      pluginStorageService.setEntity(PLUGIN_A, 'model', longCanonicalId, 'caps', 'override', { enabled: true })
+      expect(pluginStorageService.getEntity(PLUGIN_A, 'model', longCanonicalId, 'caps', 'override')?.value).toEqual({
+        enabled: true
+      })
+      expect(
+        pluginStorageService.listByEntities(PLUGIN_A, 'model', [longCanonicalId], 'caps', 'override')[longCanonicalId]
+      ).toHaveLength(1)
+
+      seedTopic('topic-oversized')
+      expect(() =>
+        pluginStorageService.getEntity(
+          PLUGIN_A,
+          'topic',
+          'x'.repeat(MAX_PLUGIN_STORAGE_ENTITY_ID_LENGTH + 1),
+          'ns',
+          'k'
+        )
+      ).toThrowError(PluginError)
+
+      seedSession('sess-trash', { deletedAt: Date.now() })
+      pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-trash', 'ns', 'k', { inTrash: true })
+      expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 'sess-trash', 'ns', 'k')?.value).toEqual({
+        inTrash: true
+      })
+
+      application.get('DbService').getDb().delete(agentSessionTable).where(eq(agentSessionTable.id, 'sess-trash')).run()
+      try {
+        pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-trash', 'ns', 'late', { orphan: true })
+        expect.unreachable('should have thrown NOT_FOUND')
+      } catch (err) {
+        expect(err).toBeInstanceOf(PluginError)
+        expect((err as PluginError).code).toBe(PluginErrorCode.NOT_FOUND)
+      }
+      expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 'sess-trash', 'ns', 'late')).toBeUndefined()
     })
   })
 })
