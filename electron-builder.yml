@@ -234,7 +234,7 @@ releaseInfo:
     Cherry Studio 2.2.8 - Inline UI, Agent Sandbox, and Nano Banana 3
 
     ✨ New Features
-    - [Agent] AI replies in Assistant topics and Agent sessions can now include inline UI such as charts, key figures, progress, status overviews, and short forms whose Button sends your answers as the next message. Turn it off under Settings › Built-in Tools › Inline UI.
+    - [Agent] AI replies in Assistant topics and Agent sessions can now include inline UI such as charts, key figures, progress, status overviews, and short forms whose Button sends your answers as the next message. Turn it off under Settings › Tools › Inline UI.
     - [Agent] Cherry Support runs local shell commands in a sandbox without asking for approval each time on macOS, on Linux and WSL2 with Bubblewrap and socat, and on Pi Durable through MXC. Commands that need network access or files outside the sandbox ask before leaving it.
     - [Paintings] Added Google Nano Banana 3 (gemini-nano-banana-3) with 8K output, adaptive auto aspect ratios, native transparent backgrounds, direct upscaling that requires a 2K input before 8K, layered SVG output, and a zoomable full-screen mask editor opened from a reference image.
     - [Devices] Device Connections splits Remote Relay from LAN or VPN direct access into independent controls, so both can run side by side with on-demand Relay or LAN QR pairing.
