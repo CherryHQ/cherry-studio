@@ -684,6 +684,9 @@ importers:
       '@cherrystudio/ui':
         specifier: workspace:*
         version: link:packages/ui
+      '@cherrystudio/voice-runtime':
+        specifier: workspace:*
+        version: link:packages/voice-runtime
       '@cherrystudio/web-search':
         specifier: workspace:*
         version: link:packages/web-search
@@ -3167,6 +3170,21 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.10.4)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@26.1.0(supports-color@8.1.1))(msw@2.12.7(@types/node@24.10.4)(typescript@7.1.1-rc))(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
+
+  packages/voice-runtime:
+    devDependencies:
+      '@typescript/native':
+        specifier: npm:typescript@7.1.1-rc
+        version: typescript@7.1.1-rc
+      tsdown:
+        specifier: 0.23.8
+        version: 0.23.8(oxc-resolver@11.21.2)(tsrs@0.25.0-ts7.1.0-beta)(tsx@4.21.0)(typescript@7.1.1-rc)(unrun@0.2.27(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2))
+      typescript:
+        specifier: 7.1.1-rc
+        version: 7.1.1-rc
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.10.4)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@26.1.0(supports-color@10.2.2))(msw@2.12.7(@types/node@24.10.4)(typescript@7.1.1-rc))(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
 
   packages/web-search:
     dependencies:
