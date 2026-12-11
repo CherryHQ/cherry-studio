@@ -267,7 +267,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU nu a finalizat procesarea documentului (stare: {{status}}). Verificați serverul și reîncercați.",
   "file_processing.errors.open_mineru_unreachable": "Conectarea la Open MinerU a eșuat. Verificați dacă serverul rulează și adresa este corectă.",
   "file_processing.errors.pdf_page_limit_exceeded": "Acest PDF depășește limita de {{maxPages}} pagini pentru serviciul curent de analiză a documentelor. Împarte manual PDF-ul, apoi adaugă-l din nou.",
-  "file_processing.notices.local_ocr_unsupported_script": "Notificare OCR pentru pagina {{page}}: Modelul OCR local selectat nu acceptă sistemul de scriere al acestei pagini (acceptă chineza, engleza, japoneza și alfabetul latin) sau textul detectat nu a putut fi recunoscut.",
+  "file_processing.notices.local_ocr_unsupported_script": "Notificare OCR pentru pagina {{page}}: Modelul OCR local selectat nu a putut recunoaște textul de pe această pagină, probabil pentru că nu acceptă sistemul de scriere folosit.",
   "knowledge.source.invalid_url": "Introduceți un URL valid care începe cu http:// sau https://.",
   "local_agent.configuration_required": "Configurați un model și o cheie API în terminalul agentului, apoi încercați din nou.",
   "local_agent.host_required": "{{agent}} necesită instalarea {{host}} și disponibilitatea acestuia în PATH.",

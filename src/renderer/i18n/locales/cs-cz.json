@@ -5203,6 +5203,7 @@
   "settings.dependencies.localModels.notice.incompleteCache": "Soubory modelu jsou neúplné. Opravte je opětovným stažením.",
   "settings.dependencies.localModels.notice.missingRuntime": "Soubory modelu jsou k dispozici, ale chybí sdílené běhové prostředí potřebné k jejich použití. Stažením jej nainstalujete.",
   "settings.dependencies.localModels.notice.removeFailed": "Odstranění se nezdařilo. Podrobnosti najdete v protokolu.",
+  "settings.dependencies.localModels.ocr.cyrillic_name": "Místní OCR (cyrilice)",
   "settings.dependencies.localModels.ocr.name": "Lokální model OCR",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · ~140 MB",
   "settings.dependencies.localModels.remove": "Odstranit",

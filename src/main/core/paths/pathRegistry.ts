@@ -317,6 +317,7 @@ export function buildPathRegistry() {
     'feature.ocr.tesseract': path.join(appUserData, 'tesseract'),
     // Local OCR model files (PaddleOCR / ppu-paddle-ocr, downloaded on demand)
     'feature.ocr.paddleocr': path.join(appUserDataRuntime, 'models', 'pp-ocrv6'),
+    'feature.ocr.paddleocr_cyrillic': path.join(appUserDataRuntime, 'models', 'pp-ocrv6-cyrillic'),
 
     // Version log
     'feature.legacy_upgrade.cache': path.join(CHERRY_HOME, 'cache', 'legacy-upgrade'),

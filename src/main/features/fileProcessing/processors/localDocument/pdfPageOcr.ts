@@ -7,6 +7,7 @@ import type { OcrLine } from '@main/ai/localModel'
 import { t } from '@main/i18n'
 import { ensureDir, remove, removeDir, write } from '@main/utils/file'
 import { createPdfParser } from '@main/utils/pdf'
+import type { LocalOcrModelBundleId } from '@shared/data/presets/localModel'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { preprocessImage } from '../../utils/ocr'
@@ -22,12 +23,18 @@ const logger = loggerService.withContext('LocalDocumentPdfPageOcr')
 const RENDER_SCALE = 3
 
 const MIN_BODY_BOX_PX = 12
+const SHORT_PAGE_BOXES = 6
 const MIN_BODY_BOXES = 8
 const MIN_COLLAPSED_BOXES = 6
 const MIN_COLLAPSED_RATIO = 0.65
 const MAX_LETTER_BOX_RATIO = 0.15
 const WIDE_LINE_ASPECT_RATIO = 4
 const MAX_SPARSE_NON_LETTER_DENSITY = 0.35
+const MAX_WEAK_LETTER_CONFIDENCE = 0.7
+
+function countNonSpaceChars(text: string): number {
+  return [...text.replace(/\s+/g, '')].length
+}
 
 function isCollapsedBodyBox(run: OcrLine): boolean {
   const trimmed = run.text.trim()
@@ -40,14 +47,38 @@ function isCollapsedBodyBox(run: OcrLine): boolean {
 
   // DBNet can merge a full line into one box, and CTC confidence reflects only surviving tokens.
   // Sparse punctuation or clause numbers in a wide box can therefore have high confidence.
-  const nonSpaceChars = [...trimmed.replace(/\s+/g, '')].length
+  const nonSpaceChars = countNonSpaceChars(trimmed)
   return nonSpaceChars / aspect < MAX_SPARSE_NON_LETTER_DENSITY
+}
+
+function isWeakWideLetterBox(run: OcrLine): boolean {
+  const aspect = run.box.width / run.box.height
+  const letterCount = run.text.match(/\p{L}/gu)?.length ?? 0
+  return (
+    aspect >= WIDE_LINE_ASPECT_RATIO &&
+    letterCount > 0 &&
+    typeof run.confidence === 'number' &&
+    Number.isFinite(run.confidence) &&
+    run.confidence <= MAX_WEAK_LETTER_CONFIDENCE &&
+    countNonSpaceChars(run.text) / aspect <= 0.85
+  )
 }
 
 function hasUnrecognizedPageText(lines: OcrLine[][]): boolean {
   const bodyBoxes = lines.flat().filter((run) => run.box.height >= MIN_BODY_BOX_PX && run.box.width >= MIN_BODY_BOX_PX)
 
-  if (bodyBoxes.length < MIN_BODY_BOXES) return false
+  if (bodyBoxes.length < SHORT_PAGE_BOXES) return false
+
+  // An uncovered page can emit a few low-confidence letters in every wide line.
+  if (bodyBoxes.every(isWeakWideLetterBox)) return true
+
+  if (bodyBoxes.length < MIN_BODY_BOXES) {
+    // A short scan can leave wide fragments and one readable header or ID.
+    const wideCollapsedCount = bodyBoxes.filter(
+      (run) => run.box.width / run.box.height >= WIDE_LINE_ASPECT_RATIO && isCollapsedBodyBox(run)
+    ).length
+    return wideCollapsedCount >= bodyBoxes.length - 1
+  }
 
   let collapsedCount = 0
   let letterBoxCount = 0
@@ -82,6 +113,7 @@ function hasUnrecognizedPageText(lines: OcrLine[][]): boolean {
 export async function ocrPdfPagesToMarkdown(
   pdfBytes: Uint8Array,
   pageCount: number,
+  ocrModelId: LocalOcrModelBundleId,
   executionContext: FileProcessingExecutionContext
 ): Promise<string> {
   const workDir = AbsoluteFilePathSchema.parse(
@@ -100,7 +132,14 @@ export async function ocrPdfPagesToMarkdown(
       for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
         executionContext.signal.throwIfAborted()
 
-        const { text, rendered } = await recognizePage(parser, pageNumber, pageCount, workDir, executionContext.signal)
+        const { text, rendered } = await recognizePage(
+          parser,
+          pageNumber,
+          pageCount,
+          workDir,
+          executionContext.signal,
+          ocrModelId
+        )
         if (rendered) {
           renderedCount += 1
         }
@@ -155,7 +194,8 @@ async function recognizePage(
   pageNumber: number,
   pageCount: number,
   workDir: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  ocrModelId: LocalOcrModelBundleId
 ): Promise<{ text: string; rendered: boolean }> {
   const screenshot = await parser.getScreenshot({
     partial: [pageNumber],
@@ -178,7 +218,9 @@ async function recognizePage(
   await write(imagePath, await preprocessImage(Buffer.from(rendered)))
 
   try {
-    const { text, lines } = await application.get('OcrInferenceService').recognize({ kind: 'path', imagePath }, signal)
+    const { text, lines } = await application
+      .get('OcrInferenceService')
+      .recognize({ kind: 'path', imagePath }, signal, ocrModelId)
     if (hasUnrecognizedPageText(lines)) {
       // Detection found text but the model's dictionary cannot read this script, so
       // `text` holds only the surviving digits and punctuation. Say so instead of

@@ -386,6 +386,106 @@ export const LOCAL_MODEL_BUNDLES = {
       }
     ]
   },
+  'pp-ocrv6-medium-cyrillic': {
+    id: 'pp-ocrv6-medium-cyrillic',
+    runtime: { recognitionWidthPadding: { minWidth: 640, widthScale: 1.5 } },
+    capability: 'ocr',
+    installDirKey: 'feature.ocr.paddleocr_cyrillic',
+    requires: ['onnxruntime-node'],
+    provenance: {
+      license: {
+        spdx: 'Apache-2.0',
+        url: 'https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/blob/56787d99816ae8a26017a04a3daf359a74900c3f/LICENSE'
+      },
+      upstream: {
+        url: 'https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic',
+        revision: 'd27719aed650c3d091682742d243632c363d9a5c'
+      },
+      conversion: {
+        url: 'https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx',
+        revision: '56787d99816ae8a26017a04a3daf359a74900c3f',
+        license: {
+          spdx: 'Apache-2.0',
+          url: 'https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/blob/56787d99816ae8a26017a04a3daf359a74900c3f/LICENSE'
+        }
+      }
+    },
+    files: [
+      {
+        key: 'detection',
+        relPath: 'PP-OCRv6_medium_det.onnx',
+        sha256: 'eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1',
+        sizeBytes: 62_032_837,
+        minBytes: 1_000_000,
+        weight: 59,
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'PaddlePaddle/PP-OCRv6_medium_det_onnx',
+            revision: '61323801669c338b7891481ec7bac61ce31b576a',
+            remoteFile: 'inference.onnx'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'PaddlePaddle/PP-OCRv6_medium_det_onnx',
+            revision: '61323801669c338b7891481ec7bac61ce31b576a',
+            remoteFile: 'inference.onnx'
+          },
+          {
+            source: 'modelscope',
+            repo: 'PaddlePaddle/PP-OCRv6_medium_det_onnx',
+            revision: '8cb026ecab7a28b7f7e479dccd7f93ebe3ff47c1',
+            remoteFile: 'inference.onnx'
+          }
+        ]
+      },
+      {
+        key: 'recognition',
+        relPath: 'PP-OCRv6_medium_rec_cyrillic.onnx',
+        sha256: '7783d40db0a9a09a6c8bdd35bc707132b1308d6ad03e03e5ec174b8c14ca0920',
+        sizeBytes: 62_764_959,
+        minBytes: 1_000_000,
+        weight: 60,
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx',
+            revision: '56787d99816ae8a26017a04a3daf359a74900c3f',
+            remoteFile: 'inference.onnx'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx',
+            revision: '56787d99816ae8a26017a04a3daf359a74900c3f',
+            remoteFile: 'inference.onnx'
+          }
+        ]
+      },
+      {
+        key: 'dictionary',
+        relPath: 'ppocrv6_cyrillic_dict.txt',
+        sha256: 'e12f6431b18adab6688549491b4adb99692c8a06b3943955fbed3d4564620628',
+        sizeBytes: 7_875,
+        minBytes: 2_000,
+        weight: 1,
+        derivation: 'paddle_dict_from_inference_yml',
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx',
+            revision: '56787d99816ae8a26017a04a3daf359a74900c3f',
+            remoteFile: 'inference.yml'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx',
+            revision: '56787d99816ae8a26017a04a3daf359a74900c3f',
+            remoteFile: 'inference.yml'
+          }
+        ]
+      }
+    ]
+  },
   'funasr-nano-int8': {
     id: 'funasr-nano-int8',
     capability: 'asr',

@@ -1,4 +1,6 @@
 import fs from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -10,6 +12,7 @@ import type { InstallState } from '../catalog/types'
 
 const EMBEDDING = 'qwen3-embedding-0.6b'
 const OCR = 'pp-ocrv6-medium'
+const CYRILLIC_OCR = 'pp-ocrv6-medium-cyrillic'
 const ASR = 'funasr-nano-int8'
 
 const { scanBundleFiles, isArtifactReady, removeArtifactIfUnused, sweepStaleDownloads } = vi.hoisted(() => ({
@@ -51,12 +54,13 @@ vi.mock('../installation/LocalModelStorageService', () => ({
     removeArtifactIfUnused,
     sweepStaleDownloads,
     bundleInstallDir: () => '/install',
-    bundleRootDir: () => '/install',
+    bundleRootDir: vi.fn(() => '/install'),
     pendingBundleFiles: () => [],
     reserveArtifacts: vi.fn(async () => () => {})
   }
 }))
 
+const { localModelStorageService } = await import('../installation/LocalModelStorageService')
 const { LocalModelService } = await import('../LocalModelService')
 const localModelService = new LocalModelService()
 
@@ -72,7 +76,7 @@ beforeEach(() => {
   MockMainCacheServiceUtils.resetMocks()
   MockMainPreferenceServiceUtils.resetMocks()
   isArtifactReady.mockReturnValue(true)
-  removeArtifactIfUnused.mockResolvedValue(true)
+  removeArtifactIfUnused.mockReset().mockResolvedValue(true)
   sweepStaleDownloads.mockResolvedValue(undefined)
   onDisk({})
   vi.spyOn(fs.promises, 'rm').mockResolvedValue(undefined)
@@ -86,7 +90,15 @@ describe('lifecycle', () => {
 
     const swept = sweepStaleDownloads.mock.calls.map((call) => call[0].id).sort()
     expect(swept).toEqual(
-      [EMBEDDING, OCR, ASR, 'qwen3-asr-1.7b-8bit', 'qwen3-tts-0.6b-customvoice-8bit', 'kokoro-multi-lang-v1.1'].sort()
+      [
+        EMBEDDING,
+        OCR,
+        CYRILLIC_OCR,
+        ASR,
+        'qwen3-asr-1.7b-8bit',
+        'qwen3-tts-0.6b-customvoice-8bit',
+        'kokoro-multi-lang-v1.1'
+      ].sort()
     )
   })
 
@@ -250,6 +262,54 @@ describe('removing the OCR model', () => {
     await expect(localModelService.remove(OCR)).resolves.toEqual({ removed: true })
 
     expect(MockMainPreferenceServiceUtils.getPreferenceValue(DEFAULT_KEY)).toBeNull()
+  })
+
+  it('preserves the active sibling’s files and runtime until both OCR bundles are removed', async () => {
+    const dir = fs.mkdtempSync(path.join(tmpdir(), 'ocr-removal-'))
+    const standardDir = path.join(dir, OCR)
+    const cyrillicDir = path.join(dir, CYRILLIC_OCR)
+    const activeFile = path.join(cyrillicDir, 'recognition.onnx')
+    const runtime = path.join(dir, 'onnxruntime.node')
+    fs.mkdirSync(standardDir)
+    fs.mkdirSync(cyrillicDir)
+    fs.writeFileSync(activeFile, 'selected recognition weights')
+    fs.writeFileSync(runtime, 'shared native binding')
+    vi.mocked(fs.promises.rm).mockRestore()
+    const rootDir = vi.mocked(localModelStorageService.bundleRootDir)
+    rootDir.mockImplementation(({ id }) => path.join(dir, id))
+    scanBundleFiles.mockImplementation(({ id }) => (fs.existsSync(path.join(dir, id)) ? INSTALLED : ABSENT))
+    removeArtifactIfUnused.mockImplementation(async (id) => {
+      if (id === 'onnxruntime-node') fs.rmSync(runtime)
+      return true
+    })
+    MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
+      [DEFAULT_KEY]: 'local-paddleocr',
+      'feature.file_processing.default_document_to_markdown': 'local-document',
+      'feature.local_model.ocr.model_id': CYRILLIC_OCR
+    })
+
+    try {
+      await expect(localModelService.remove(OCR)).resolves.toEqual({ removed: true })
+      expect(fs.existsSync(standardDir)).toBe(false)
+      expect(fs.readFileSync(activeFile, 'utf8')).toBe('selected recognition weights')
+      expect(fs.existsSync(runtime)).toBe(true)
+      expect(MockMainPreferenceServiceUtils.getPreferenceValue(DEFAULT_KEY)).toBe('local-paddleocr')
+      expect(
+        MockMainPreferenceServiceUtils.getPreferenceValue('feature.file_processing.default_document_to_markdown')
+      ).toBe('local-document')
+
+      await expect(localModelService.remove(CYRILLIC_OCR)).resolves.toEqual({ removed: true })
+      expect(fs.existsSync(activeFile)).toBe(false)
+      expect(fs.existsSync(runtime)).toBe(false)
+      expect(MockMainPreferenceServiceUtils.getPreferenceValue(DEFAULT_KEY)).toBeNull()
+      expect(
+        MockMainPreferenceServiceUtils.getPreferenceValue('feature.file_processing.default_document_to_markdown')
+      ).toBeNull()
+      expect(MockMainPreferenceServiceUtils.getPreferenceValue('feature.local_model.ocr.model_id')).toBe(CYRILLIC_OCR)
+    } finally {
+      rootDir.mockReset()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('leaves a different default untouched', async () => {

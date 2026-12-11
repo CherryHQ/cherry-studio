@@ -4,7 +4,8 @@ import { FUNASR_SUPPORTED_PLATFORM_KEYS } from '@shared/ai/localVoice'
 import {
   DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY,
   LOCAL_MODEL_BUNDLE_IDS,
-  LOCAL_MODEL_CAPABILITIES
+  LOCAL_MODEL_CAPABILITIES,
+  LOCAL_OCR_MODEL_BUNDLE_IDS
 } from '@shared/data/presets/localModel'
 
 import { bundleDtype, bundleFile, defaultBundleForCapability, LOCAL_MODEL_BUNDLES, SHARED_ARTIFACTS } from '../catalog'
@@ -47,6 +48,47 @@ describe('local model catalog', () => {
     const matching = bundles.filter((bundle) => bundle.capability === capability)
 
     expect(matching.map((bundle) => bundle.id)).toContain(defaultBundleForCapability(capability).id)
+  })
+
+  it('pins the Cyrillic OCR files to their published sources and isolates their install root', () => {
+    const id = 'pp-ocrv6-medium-cyrillic'
+    const bundle = LOCAL_MODEL_BUNDLES[id]
+    const upstream = 'metrika-labs/PP-OCRv6_medium_rec_cyrillic'
+    const conversion = 'metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx'
+    const revision = '56787d99816ae8a26017a04a3daf359a74900c3f'
+    const detectorRepo = 'PaddlePaddle/PP-OCRv6_medium_det_onnx'
+    const detectorRevisions = {
+      huggingface: '61323801669c338b7891481ec7bac61ce31b576a',
+      'hf-mirror': '61323801669c338b7891481ec7bac61ce31b576a',
+      modelscope: '8cb026ecab7a28b7f7e479dccd7f93ebe3ff47c1'
+    }
+    const license = { spdx: 'Apache-2.0', url: `https://huggingface.co/${conversion}/blob/${revision}/LICENSE` }
+
+    expect(bundle.provenance).toEqual({
+      license,
+      upstream: { url: `https://huggingface.co/${upstream}`, revision: 'd27719aed650c3d091682742d243632c363d9a5c' },
+      conversion: { url: `https://huggingface.co/${conversion}`, revision, license }
+    })
+    expect(bundles.filter((other) => other.installDirKey === bundle.installDirKey).map((other) => other.id)).toEqual([
+      id
+    ])
+    expect([...LOCAL_OCR_MODEL_BUNDLE_IDS].sort()).toEqual(
+      bundles
+        .filter(({ capability }) => capability === 'ocr')
+        .map(({ id }) => id)
+        .sort()
+    )
+    expect(bundleFile(bundle, 'dictionary').minBytes).toBeLessThanOrEqual(2_782)
+
+    for (const file of bundle.files) {
+      expect(file.sizeBytes).toBeGreaterThan(0)
+      expect(file.sources).toBeDefined()
+      for (const source of file.sources ?? []) {
+        expect(source.revision).toMatch(/^[0-9a-f]{40}$/)
+        expect(source.repo).toBe(file.key === 'detection' ? detectorRepo : conversion)
+        expect(source.revision).toBe(file.key === 'detection' ? detectorRevisions[source.source] : revision)
+      }
+    }
   })
 
   it('agrees with the vocabulary the renderer addresses it by', () => {

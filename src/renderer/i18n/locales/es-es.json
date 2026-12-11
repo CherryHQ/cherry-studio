@@ -5199,6 +5199,7 @@
   "settings.dependencies.localModels.notice.incompleteCache": "Los archivos del modelo están incompletos. Reintenta la descarga para repararlos.",
   "settings.dependencies.localModels.notice.missingRuntime": "Los archivos del modelo están presentes, pero falta el entorno de ejecución compartido necesario para usarlos. Descárgalo para instalarlo.",
   "settings.dependencies.localModels.notice.removeFailed": "Error al eliminar. Consulta los registros para más detalles.",
+  "settings.dependencies.localModels.ocr.cyrillic_name": "OCR local (cirílico)",
   "settings.dependencies.localModels.ocr.name": "OCR local",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · ~140 MB",
   "settings.dependencies.localModels.remove": "Eliminar",

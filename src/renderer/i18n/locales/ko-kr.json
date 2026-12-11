@@ -5199,6 +5199,7 @@
   "settings.dependencies.localModels.notice.incompleteCache": "모델 파일이 불완전합니다. 다운로드를 다시 시도하여 복구하세요.",
   "settings.dependencies.localModels.notice.missingRuntime": "모델 파일은 있지만 사용에 필요한 공용 런타임이 없습니다. 다운로드하여 설치하세요.",
   "settings.dependencies.localModels.notice.removeFailed": "제거에 실패했습니다. 자세한 내용은 로그를 확인하세요.",
+  "settings.dependencies.localModels.ocr.cyrillic_name": "로컬 OCR(키릴 문자)",
   "settings.dependencies.localModels.ocr.name": "로컬 OCR",
   "settings.dependencies.localModels.ocr.subtitle": "PaddleOCR PP-OCRv6 · 약 140 MB",
   "settings.dependencies.localModels.remove": "제거",

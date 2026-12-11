@@ -49,7 +49,14 @@ import { UtilityProcessManager } from '@main/core/utilityProcess/UtilityProcessM
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { asrInferenceProcess } from '../../capabilities/asr/AsrInferenceService'
-import { embeddingInferenceProcess, type InferenceProcessDefinition, ocrInferenceProcess } from '../inferenceProcess'
+import { OcrInferenceService } from '../../capabilities/ocr/OcrInferenceService'
+import { localModelStorageService } from '../../installation/LocalModelStorageService'
+import {
+  embeddingInferenceProcess,
+  type InferenceProcessDefinition,
+  type OcrInferenceContract,
+  ocrInferenceProcess
+} from '../inferenceProcess'
 import { InferenceServiceBase } from '../InferenceServiceBase'
 
 /**
@@ -135,6 +142,53 @@ afterEach(() => {
 })
 
 describe('InferenceServiceBase lifecycle', () => {
+  it('recycles the OCR worker and opens the newly selected weights for the same image', async () => {
+    const installedDir = vi
+      .spyOn(localModelStorageService, 'resolveInstalledDir')
+      .mockImplementation(({ id }) => `/models/${id}`)
+    const artifact = vi.spyOn(localModelStorageService, 'artifactPath').mockReturnValue('/ort/onnxruntime.node')
+    const artifactReady = vi.spyOn(localModelStorageService, 'isArtifactReady').mockReturnValue(true)
+    const adapter = createMemoryProcessAdapter((child) => {
+      const { options } = echoServeOptions((error) => child.triggerFatal(error), { id: ocrInferenceProcess.id })
+      child.serve<OcrInferenceContract>({
+        ...options,
+        handlers: {
+          recognize: async ({ modelPaths, source }) => ({
+            text: source.kind === 'path' ? `${source.imagePath} → ${modelPaths.recognition}` : '',
+            lines: []
+          })
+        }
+      })
+    })
+    const manager = new UtilityProcessManager({
+      adapter,
+      logger: createRecordingLogger(),
+      resolveEntry: () => '/out/inferenceOcr.js',
+      getTempDir: () => '/tmp/cherry-test'
+    })
+    await manager._doInit()
+    utilityProcessManager.current = manager
+    const service = new OcrInferenceService()
+    await service._doInit()
+
+    try {
+      const source = { kind: 'path', imagePath: '/scans/same.png' } as const
+      const standard = await service.recognize(source)
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.local_model.ocr.model_id', 'pp-ocrv6-medium-cyrillic')
+      const cyrillic = await service.recognize(source)
+
+      expect(standard.text).toMatch(/same\.png → .*pp-ocrv6-medium[/\\]PP-OCRv6_medium_rec\.onnx$/)
+      expect(cyrillic.text).toMatch(/same\.png → .*pp-ocrv6-medium-cyrillic[/\\]PP-OCRv6_medium_rec_cyrillic\.onnx$/)
+      expect(adapter.spawns).toHaveLength(2)
+      expect(adapter.spawns[0].child.exited).toBe(true)
+    } finally {
+      await service.terminate()
+      installedDir.mockRestore()
+      artifact.mockRestore()
+      artifactReady.mockRestore()
+    }
+  })
+
   it('declares UtilityProcessManager as a dependency so onInit registers against an initialized manager', () => {
     expect(getDependencies(TestInferenceService)).toContain('UtilityProcessManager')
   })

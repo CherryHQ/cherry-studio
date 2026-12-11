@@ -72,6 +72,10 @@ const MODEL_METADATA = {
   'pp-ocrv6-medium': {
     nameKey: 'settings.dependencies.localModels.ocr.name',
     sources: ['PaddlePaddle/PP-OCRv6_medium_det_onnx', 'PaddlePaddle/PP-OCRv6_medium_rec_onnx']
+  },
+  'pp-ocrv6-medium-cyrillic': {
+    nameKey: 'settings.dependencies.localModels.ocr.cyrillic_name',
+    sources: ['PaddlePaddle/PP-OCRv6_medium_det_onnx', 'metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx']
   }
 } as const satisfies Record<LocalModelBundleId, { nameKey: string; sources: readonly string[] }>
 

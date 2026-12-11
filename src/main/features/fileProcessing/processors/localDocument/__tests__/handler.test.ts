@@ -1,6 +1,7 @@
 import type * as FsPromises from 'node:fs/promises'
 import path from 'node:path'
 
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { OcrLine } from '@main/ai/localModel'
@@ -50,7 +51,7 @@ vi.mock('@application', async () => {
   const originalGet = result.application.get.getMockImplementation()!
   result.application.get.mockImplementation((name: string) => {
     if (name === 'OcrInferenceService') return { recognize: recognizeMock }
-    if (name === 'LocalModelService') return { isDefaultModelReady: isLocalModelReadyMock }
+    if (name === 'LocalModelService') return { isModelReady: isLocalModelReadyMock }
     return originalGet(name)
   })
   const originalGetPath = result.application.getPath.getMockImplementation()!
@@ -146,6 +147,7 @@ async function prepareBackground(file = pdfFile, signal?: AbortSignal) {
 describe('localDocumentToMarkdownHandler', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     isLocalModelReadyMock.mockReturnValue(true)
     formatFromExtensionMock.mockReturnValue('pdf')
     readFileMock.mockResolvedValue(PDF_BYTES)
@@ -251,7 +253,8 @@ describe('localDocumentToMarkdownHandler', () => {
       expect(recognizeMock).toHaveBeenNthCalledWith(
         1,
         { kind: 'path', imagePath: expect.any(String) },
-        expect.anything()
+        expect.anything(),
+        'pp-ocrv6-medium'
       )
       // Each job renders into its own directory under the file-processing temp root.
       const firstImagePath = recognizeMock.mock.calls[0][0].imagePath
@@ -353,10 +356,91 @@ describe('localDocumentToMarkdownHandler', () => {
             expect(result.markdownContent).not.toContain(clause)
           }
 
-          const englishNotice = t('file_processing.notices.local_ocr_unsupported_script', { page: 2 }, 'en-US')
-          expect(englishNotice).toContain('page 2')
-          expect(englishNotice).toContain("The selected local OCR model does not support this page's script")
-          expect(englishNotice).toContain('Chinese, English, Japanese, and Latin')
+          expect(t('file_processing.notices.local_ocr_unsupported_script', { page: 2 }, 'en-US')).toBe(
+            "OCR notice for page 2: The selected local OCR model could not recognize this page's text; the page's script may not be supported by this model."
+          )
+        })
+
+        it('replaces six detected lines of fragments on the middle page and preserves both neighbors', async () => {
+          const fragments = [
+            '1.7        .',
+            '2.1    .',
+            '2.2       .',
+            '2.3    .',
+            '.1       .',
+            'Contract ID: RU-2026-01'
+          ]
+          const page1 = latinRows.join('\n')
+          const page3 = cjkRows.join('\n')
+          const result = await executeScannedPdf(
+            { text: page1, lines: ocrRows(latinRows) },
+            { text: fragments.join('\n'), lines: ocrRows(fragments, 920, 47) },
+            { text: page3, lines: ocrRows(cjkRows) }
+          )
+
+          expect(result.markdownContent).toBe(
+            [page1, t('file_processing.notices.local_ocr_unsupported_script', { page: 2 }), page3].join('\n\n')
+          )
+        })
+
+        it('replaces six wide lines of low-confidence letter fragments', async () => {
+          const fragments = ['1.1 ур даа', '1.2 ур даа', '2.1 вура даы', '2.2 у ра даа', '2.3 ъура даы', '3.1 ьура дыы']
+          const result = await executeScannedPdf({
+            text: fragments.join('\n'),
+            lines: ocrRows(fragments, 620, 49, 0.65)
+          })
+
+          expect(result.markdownContent).toBe(t('file_processing.notices.local_ocr_unsupported_script', { page: 1 }))
+        })
+
+        it('replaces a seven-line Russian scan with six collapsed clauses under the standard bundle', async () => {
+          const fragments = ['1.7 .', '2.1 .', '2.2 .', '2.3 .', '.1 .', '3.2 .', 'Contract ID: RU-2026-01']
+          const result = await executeScannedPdf({
+            text: fragments.join('\n'),
+            lines: ocrRows(fragments, 920, 47)
+          })
+
+          expect(result.markdownContent).toBe(t('file_processing.notices.local_ocr_unsupported_script', { page: 1 }))
+          expect(recognizeMock).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'pp-ocrv6-medium')
+        })
+
+        it('replaces eight wide lines of low-confidence letter fragments', async () => {
+          const fragments = [
+            '1.1 ур даа',
+            '1.2 ур даа',
+            '2.1 вура даы',
+            '2.2 у ра даа',
+            '2.3 ъура даы',
+            '3.1 ьура дыы',
+            '3.2 ур даа',
+            '3.3 ур даа'
+          ]
+          const result = await executeScannedPdf({
+            text: fragments.join('\n'),
+            lines: ocrRows(fragments, 620, 49, 0.65)
+          })
+
+          expect(result.markdownContent).toBe(t('file_processing.notices.local_ocr_unsupported_script', { page: 1 }))
+        })
+
+        it('pins the Cyrillic bundle across pages even if the preference changes during OCR', async () => {
+          const modelId = 'pp-ocrv6-medium-cyrillic'
+          MockMainPreferenceServiceUtils.setPreferenceValue('feature.local_model.ocr.model_id', modelId)
+          isLocalModelReadyMock.mockImplementation((id) => id === modelId)
+          const first = '1.7 Настоящий договор вступает в силу с момента подписания.'
+          const second = '2.1 Стороны обязуются соблюдать конфиденциальность.'
+          const pageImage = { pages: [{ data: new Uint8Array([1]) }] }
+          getScreenshotMock.mockResolvedValueOnce(pageImage).mockImplementationOnce(async () => {
+            MockMainPreferenceServiceUtils.setPreferenceValue('feature.local_model.ocr.model_id', 'pp-ocrv6-medium')
+            return pageImage
+          })
+          const result = await executeScannedPdf(
+            { text: first, lines: ocrRows([first]) },
+            { text: second, lines: ocrRows([second]) }
+          )
+
+          expect(result.markdownContent).toBe(`${first}\n\n${second}`)
+          expect(recognizeMock.mock.calls.map((call) => call[2])).toEqual([modelId, modelId])
         })
 
         const wideFragments = [...Array<string>(7).fill('   ,   .'), ...Array<string>(7).fill('1.7.   ,')]
@@ -393,6 +477,18 @@ describe('localDocumentToMarkdownHandler', () => {
         const formLabels = ['Name', 'Date', '所属', '備考']
         const homoglyphRows = clauseNumbers.map((number) => `${number} MAMA`)
         const unknownConfidence = undefined as unknown as number
+        const blurryRows = [...latinParagraph, ...latinParagraph.slice(0, 2)]
+        const ledgerRows = [
+          'AR  2026-01-07  1042  1,245.00  18.50',
+          'AP  2026-01-08  1043  2,510.50  37.25',
+          'AR  2026-01-09  1044  3,120.75  46.80',
+          'AP  2026-01-10  1045  4,410.20  66.15',
+          'AR  2026-01-11  1046  5,630.40  84.45',
+          'AP  2026-01-12  1047  6,980.90  99.70'
+        ]
+        const ledgerConfidences = [0.43, 0.48, 0.52, 0.56, 0.61, 0.65]
+        const weakRows = ['1.1 ур даа', '1.2 ур даа', '2.1 вура даы', '2.2 у ра даа', '2.3 ъура даы']
+        const clearRow = '3.1 Срок'
 
         it.each([
           { name: 'Latin prose', text: latinRows.join('\n'), lines: [...ocrRows(latinRows), ...emptyBoxes(1)] },
@@ -427,6 +523,25 @@ describe('localDocumentToMarkdownHandler', () => {
             lines: [...emptyBoxes(15), ...ocrRows([...formLabels, '17'], 96)]
           },
           { name: 'homoglyph-only Latin text', text: homoglyphRows.join('\n'), lines: ocrRows(homoglyphRows, 260) },
+          {
+            name: 'six wide lines of blurry but readable text',
+            text: blurryRows.join('\n'),
+            lines: ocrRows(blurryRows, 620, 49, 0.65)
+          },
+          {
+            name: 'six wide blurry ledger rows',
+            text: ledgerRows.join('\n'),
+            lines: ocrRows(ledgerRows, 980, 49).map(([run], index) => [
+              { ...run, confidence: ledgerConfidences[index] }
+            ])
+          },
+          {
+            name: 'five weak wide lines with one clear line',
+            text: [...weakRows, clearRow].join('\n'),
+            lines: ocrRows([...weakRows, clearRow], 620, 49, 0.65).map((row, index) =>
+              index === weakRows.length ? row.map((run) => ({ ...run, confidence: 0.85 })) : row
+            )
+          },
           {
             name: 'text with undefined confidence',
             text: numericRows.join('\n'),
