@@ -11,7 +11,14 @@ Some tools are not loaded inline. Discover and call them through the meta-tools 
 
 const CODE_MODE_BODY = `\`tool_exec({ code })\` — Code Mode (opt-in): run JavaScript that chains multiple tool calls in one round via \`tools.invoke(name, params)\`. Prefer it for fan-out over many tools, filtering large results, or conditional flows that would otherwise need N round-trips. Return only the final filtered value with \`return\`; intermediate results never re-enter context. Helpers: \`parallel(...)\`, \`settle(...)\`, \`console.*\`, \`tools.log(level, msg, fields?)\`. Tools that need user approval cannot run inside \`tool_exec\` — call those directly.`
 
-const CODE_MODE_USAGE = `4. ${CODE_MODE_BODY}`
+// Emitted-prompt routing for citable lookups: nested web/KB calls return only
+// through the outer `tool_exec` result, so citations.ts cannot resolve their
+// IDs. The deferred-pool variant can name `tool_invoke` (it is injected); the
+// code-mode-only variant must not (it is never injected without a pool).
+const CODE_MODE_CITATION_WITH_INVOKE = ` Web/KB lookups run inside \`tool_exec\` do not produce citations — call those via \`tool_invoke\` or directly when you need citations.`
+const CODE_MODE_CITATION_DIRECT = ` Web/KB lookups run inside \`tool_exec\` do not produce citations — call those directly when you need citations.`
+
+const CODE_MODE_USAGE = `4. ${CODE_MODE_BODY}${CODE_MODE_CITATION_WITH_INVOKE}`
 
 /**
  * Code Mode with no deferred pool: there is nothing to search, inspect, or
@@ -20,14 +27,15 @@ const CODE_MODE_USAGE = `4. ${CODE_MODE_BODY}`
  *
  * NOTE: citable web/KB lookups run inside `tool_exec` return only through the
  * outer `tool_exec` result, so `renderer/utils/message/citations.ts` cannot
- * resolve their IDs. Models needing citations should call those lookups via
- * `tool_invoke` or directly.
+ * resolve their IDs. The emitted `<code-mode>` prompt routes those lookups to
+ * direct calls (the only citable route without a deferred pool); the deferred
+ * variant additionally names `tool_invoke`.
  */
 const CODE_MODE_ONLY_HEADER = `<code-mode>
 Code Mode (opt-in) is enabled. Chain multiple tool calls in one round through a single cell.
 
 <usage>
-1. ${CODE_MODE_BODY}
+1. ${CODE_MODE_BODY}${CODE_MODE_CITATION_DIRECT}
 </usage>`
 
 /**
