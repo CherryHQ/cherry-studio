@@ -213,7 +213,9 @@ export interface ServerPluginContext {
 export interface ServerPluginModule {
   readonly id: string
   readonly version?: string
-  setup(ctx: ServerPluginContext): void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>
+  readonly setup?: (
+    ctx: ServerPluginContext
+  ) => void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>
 }
 
 export function defineServerPlugin(mod: ServerPluginModule): ServerPluginModule {

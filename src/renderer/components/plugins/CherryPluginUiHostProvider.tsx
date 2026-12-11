@@ -32,22 +32,40 @@ function usePluginHostActionsBridge(): PluginHostActions {
   )
 }
 
+function readPluginUiCacheBucket(
+  cacheMap: Record<string, Record<string, unknown>>,
+  pluginId: string
+): Record<string, unknown> {
+  if (!Object.prototype.hasOwnProperty.call(cacheMap, pluginId)) return {}
+  const bucket = cacheMap[pluginId]
+  return bucket && typeof bucket === 'object' && !Array.isArray(bucket) ? bucket : {}
+}
+
 function usePluginPersistCacheBridge<T>(
-  namespaceKey: string,
+  pluginId: string,
+  key: string,
   initialValue: T
 ): readonly [T, (next: T | ((prev: T) => T)) => void] {
   const [cacheMap, setCacheMap] = useCherryPersistCache('plugin.ui_persist_cache')
-  const value = (namespaceKey in cacheMap ? cacheMap[namespaceKey] : initialValue) as T
+  const bucket = readPluginUiCacheBucket(cacheMap, pluginId)
+  const value = (Object.prototype.hasOwnProperty.call(bucket, key) ? bucket[key] : initialValue) as T
 
   const setValue = useCallback(
     (next: T | ((prev: T) => T)) => {
       setCacheMap((prev) => {
-        const current = (namespaceKey in prev ? prev[namespaceKey] : initialValue) as T
+        const prevBucket = readPluginUiCacheBucket(prev, pluginId)
+        const current = (Object.prototype.hasOwnProperty.call(prevBucket, key) ? prevBucket[key] : initialValue) as T
         const resolved = typeof next === 'function' ? (next as (prev: T) => T)(current) : next
-        return { ...prev, [namespaceKey]: resolved }
+        return {
+          ...prev,
+          [pluginId]: {
+            ...prevBucket,
+            [key]: resolved
+          }
+        }
       })
     },
-    [initialValue, namespaceKey, setCacheMap]
+    [initialValue, key, pluginId, setCacheMap]
   )
 
   return [value, setValue] as const

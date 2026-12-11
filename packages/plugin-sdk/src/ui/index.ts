@@ -11,7 +11,7 @@ import {
   useSyncExternalStore
 } from 'react'
 
-import { type Disposable, DisposableStore, toDisposable } from '../shared'
+import { assertValidPluginId, type Disposable, DisposableStore, toDisposable } from '../shared'
 
 export type { AnyContractRouter, ContractRouterClient }
 
@@ -67,13 +67,9 @@ export type PluginI18nLoader = () => Promise<PluginI18nBundle | { readonly defau
 
 export type PluginI18nChangeEvent =
   | {
-      readonly type: 'resources'
+      readonly type: 'sync'
       readonly pluginId: string
       readonly resources: Readonly<Record<string, PluginI18nBundle>>
-    }
-  | {
-      readonly type: 'loaders'
-      readonly pluginId: string
       readonly loaders: Readonly<Record<string, PluginI18nLoader>>
     }
   | { readonly type: 'dispose'; readonly pluginId: string }
@@ -178,6 +174,13 @@ export interface UiPluginRegistrySnapshot {
   readonly plugins: readonly { readonly id: string; readonly enabled: boolean }[]
 }
 
+interface PluginI18nBucket {
+  readonly staticResources: Array<{ readonly data: Record<string, PluginI18nBundle> }>
+  readonly staticLoaders: Array<{ readonly data: Record<string, PluginI18nLoader> }>
+  readonly setupResources: Array<{ readonly data: Record<string, PluginI18nBundle> }>
+  readonly setupLoaders: Array<{ readonly data: Record<string, PluginI18nLoader> }>
+}
+
 /**
  * Renderer-side registry owning UI plugin slots, settings pages, commands,
  * i18n registrations, and per-plugin `DisposableStore` lifetimes.
@@ -191,8 +194,7 @@ export class UiPluginRegistry {
   private readonly commands = new Map<string, RegisteredPluginCommandEntry>()
   private readonly listeners = new Set<() => void>()
   private readonly i18nListeners = new Set<(event: PluginI18nChangeEvent) => void>()
-  private readonly i18nResources = new Map<string, { store: DisposableStore; data: Record<string, PluginI18nBundle> }>()
-  private readonly i18nLoaders = new Map<string, { store: DisposableStore; data: Record<string, PluginI18nLoader> }>()
+  private readonly i18nBuckets = new Map<string, PluginI18nBucket>()
   private version = 0
   private cachedSnapshot: UiPluginRegistrySnapshot = { version: 0, plugins: [] }
 
@@ -216,13 +218,66 @@ export class UiPluginRegistry {
     return this.cachedSnapshot
   }
 
+  private getOrCreateI18nBucket(pluginId: string): PluginI18nBucket {
+    let bucket = this.i18nBuckets.get(pluginId)
+    if (!bucket) {
+      bucket = {
+        staticResources: [],
+        staticLoaders: [],
+        setupResources: [],
+        setupLoaders: []
+      }
+      this.i18nBuckets.set(pluginId, bucket)
+    }
+    return bucket
+  }
+
+  private computeEffectiveI18n(bucket: PluginI18nBucket): {
+    readonly resources: Readonly<Record<string, PluginI18nBundle>>
+    readonly loaders: Readonly<Record<string, PluginI18nLoader>>
+  } {
+    const resources: Record<string, Record<string, string>> = {}
+    for (const entry of [...bucket.staticResources, ...bucket.setupResources]) {
+      for (const [locale, bundle] of Object.entries(entry.data)) {
+        resources[locale] = { ...resources[locale], ...bundle }
+      }
+    }
+    const loaders: Record<string, PluginI18nLoader> = {}
+    for (const entry of [...bucket.staticLoaders, ...bucket.setupLoaders]) {
+      Object.assign(loaders, entry.data)
+    }
+    return { resources, loaders }
+  }
+
+  private syncPluginI18n(pluginId: string): void {
+    const bucket = this.i18nBuckets.get(pluginId)
+    if (!bucket) {
+      this.emitI18nEvent({ type: 'dispose', pluginId })
+      return
+    }
+    const { resources, loaders } = this.computeEffectiveI18n(bucket)
+    if (Object.keys(resources).length === 0 && Object.keys(loaders).length === 0) {
+      if (
+        bucket.staticResources.length === 0 &&
+        bucket.staticLoaders.length === 0 &&
+        bucket.setupResources.length === 0 &&
+        bucket.setupLoaders.length === 0
+      ) {
+        this.i18nBuckets.delete(pluginId)
+      }
+      this.emitI18nEvent({ type: 'dispose', pluginId })
+      return
+    }
+    this.emitI18nEvent({ type: 'sync', pluginId, resources, loaders })
+  }
+
   onI18nChange(listener: (event: PluginI18nChangeEvent) => void): Disposable {
     this.i18nListeners.add(listener)
-    for (const [pluginId, entry] of this.i18nResources.entries()) {
-      listener({ type: 'resources', pluginId, resources: entry.data })
-    }
-    for (const [pluginId, entry] of this.i18nLoaders.entries()) {
-      listener({ type: 'loaders', pluginId, loaders: entry.data })
+    for (const [pluginId, bucket] of this.i18nBuckets.entries()) {
+      const { resources, loaders } = this.computeEffectiveI18n(bucket)
+      if (Object.keys(resources).length > 0 || Object.keys(loaders).length > 0) {
+        listener({ type: 'sync', pluginId, resources, loaders })
+      }
     }
     return toDisposable(() => {
       this.i18nListeners.delete(listener)
@@ -255,56 +310,51 @@ export class UiPluginRegistry {
   private registerI18nResources(
     pluginId: string,
     resources: Readonly<Record<string, PluginI18nBundle>>,
-    store: DisposableStore
+    store: DisposableStore,
+    tier: 'static' | 'setup'
   ): Disposable {
     const normalized: Record<string, PluginI18nBundle> = {}
     for (const [lng, bundle] of Object.entries(resources)) {
       normalized[normalizePluginLocale(lng)] = bundle
     }
-    const existing = this.i18nResources.get(pluginId)
-    const merged = { ...existing?.data, ...normalized }
-    const ownerStore = existing?.store ?? store
-    this.i18nResources.set(pluginId, { store: ownerStore, data: merged })
-    this.emitI18nEvent({ type: 'resources', pluginId, resources: normalized })
+    const bucket = this.getOrCreateI18nBucket(pluginId)
+    const targetList = tier === 'static' ? bucket.staticResources : bucket.setupResources
+    const entry = { data: normalized }
+    targetList.push(entry)
+    this.syncPluginI18n(pluginId)
     return store.addCleanup(() => {
-      const current = this.i18nResources.get(pluginId)
-      if (!current || current.store !== store) return
-      this.i18nResources.delete(pluginId)
-      const currentLoaders = this.i18nLoaders.get(pluginId)
-      if (!currentLoaders || currentLoaders.store === store) {
-        this.i18nLoaders.delete(pluginId)
-        this.emitI18nEvent({ type: 'dispose', pluginId })
-      }
+      const index = targetList.indexOf(entry)
+      if (index < 0) return
+      targetList.splice(index, 1)
+      this.syncPluginI18n(pluginId)
     })
   }
 
   private registerI18nLoaders(
     pluginId: string,
     loaders: Readonly<Record<string, PluginI18nLoader>>,
-    store: DisposableStore
+    store: DisposableStore,
+    tier: 'static' | 'setup'
   ): Disposable {
     const normalized: Record<string, PluginI18nLoader> = {}
     for (const [lng, loader] of Object.entries(loaders)) {
       normalized[normalizePluginLocale(lng)] = loader
     }
-    const existing = this.i18nLoaders.get(pluginId)
-    const merged = { ...existing?.data, ...normalized }
-    const ownerStore = existing?.store ?? store
-    this.i18nLoaders.set(pluginId, { store: ownerStore, data: merged })
-    this.emitI18nEvent({ type: 'loaders', pluginId, loaders: normalized })
+    const bucket = this.getOrCreateI18nBucket(pluginId)
+    const targetList = tier === 'static' ? bucket.staticLoaders : bucket.setupLoaders
+    const entry = { data: normalized }
+    targetList.push(entry)
+    this.syncPluginI18n(pluginId)
     return store.addCleanup(() => {
-      const current = this.i18nLoaders.get(pluginId)
-      if (!current || current.store !== store) return
-      this.i18nLoaders.delete(pluginId)
-      const currentResources = this.i18nResources.get(pluginId)
-      if (!currentResources || currentResources.store === store) {
-        this.i18nResources.delete(pluginId)
-        this.emitI18nEvent({ type: 'dispose', pluginId })
-      }
+      const index = targetList.indexOf(entry)
+      if (index < 0) return
+      targetList.splice(index, 1)
+      this.syncPluginI18n(pluginId)
     })
   }
 
   registerPlugin(mod: UiPluginModule, options?: { enabled?: boolean }): Disposable {
+    assertValidPluginId(mod.id)
     if (this.modules.has(mod.id)) {
       throw new Error(`UI plugin "${mod.id}" is already registered`)
     }
@@ -312,8 +362,8 @@ export class UiPluginRegistry {
     this.modules.set(mod.id, mod)
     this.registrationStores.set(mod.id, regStore)
     try {
-      if (mod.i18n?.resources) this.registerI18nResources(mod.id, mod.i18n.resources, regStore)
-      if (mod.i18n?.loaders) this.registerI18nLoaders(mod.id, mod.i18n.loaders, regStore)
+      if (mod.i18n?.resources) this.registerI18nResources(mod.id, mod.i18n.resources, regStore, 'static')
+      if (mod.i18n?.loaders) this.registerI18nLoaders(mod.id, mod.i18n.loaders, regStore, 'static')
       if (mod.settings) this.registerSettingsEntry(mod.id, mod.settings, regStore)
     } catch (err) {
       this.registrationStores.delete(mod.id)
@@ -386,8 +436,8 @@ export class UiPluginRegistry {
         }
       },
       i18n: {
-        registerResources: (resources) => this.registerI18nResources(pluginId, resources, store),
-        registerLoaders: (loaders) => this.registerI18nLoaders(pluginId, loaders, store)
+        registerResources: (resources) => this.registerI18nResources(pluginId, resources, store, 'setup'),
+        registerLoaders: (loaders) => this.registerI18nLoaders(pluginId, loaders, store, 'setup')
       },
       onDispose: (cleanup) => store.addCleanup(cleanup)
     }
@@ -455,7 +505,7 @@ export interface PluginUiHostBridge {
     event: string,
     listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
   ): () => void
-  usePersistCache<T>(namespaceKey: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
+  usePersistCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
   useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
   useTranslation(pluginId: string): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
 }
@@ -540,7 +590,7 @@ export function usePersistCache<T>(
 ): readonly [T, (next: T | ((prev: T) => T)) => void] {
   const bridge = useRequiredHostBridge()
   const pluginId = useCurrentPluginId(explicitPluginId)
-  return bridge.usePersistCache(`plugin:${pluginId}:${key}`, initialValue)
+  return bridge.usePersistCache(pluginId, key, initialValue)
 }
 
 export function usePluginContextKey(

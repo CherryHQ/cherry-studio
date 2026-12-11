@@ -2,6 +2,18 @@ import type { StandardJSONSchemaV1, StandardSchemaV1 } from '@standard-schema/sp
 
 export type { StandardJSONSchemaV1, StandardSchemaV1 }
 
+export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/
+
+/** Validates that `pluginId` uses safe lowercase dotted/hyphenated segments without path traversal. */
+export function assertValidPluginId(pluginId: string): void {
+  if (!PLUGIN_ID_PATTERN.test(pluginId) || pluginId.includes('..')) {
+    throw new PluginError(
+      PluginErrorCode.INVALID_ARGUMENT,
+      `Invalid plugin ID "${pluginId}". Expected lowercase alphanumeric segments separated by ".", "-", or "_".`
+    )
+  }
+}
+
 /**
  * Known framework error codes for plugin calls. The type stays open with
  * `| (string & {})` so plugins can surface domain error codes across process

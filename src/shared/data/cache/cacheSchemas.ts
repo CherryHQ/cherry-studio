@@ -578,8 +578,8 @@ export type RendererPersistCacheSchema = {
   // Paid plan models last seen while signed in; the plans API needs a session, and the model picker
   // keeps offering them as locked rows after sign-out.
   'ui.cherry_cloud.plan_models': CherryCloudPlanModel[]
-  // Disposable plugin UI persist cache partitioned by `plugin:<pluginId>:<key>`.
-  'plugin.ui_persist_cache': Record<string, unknown>
+  // Disposable plugin UI persist cache partitioned by pluginId -> key.
+  'plugin.ui_persist_cache': Record<string, Record<string, unknown>>
 }
 
 export const DefaultRendererPersistCache: RendererPersistCacheSchema = {

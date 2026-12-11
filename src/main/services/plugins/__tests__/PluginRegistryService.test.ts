@@ -9,7 +9,8 @@ import {
   defineProvider,
   defineServerPlugin,
   implement,
-  oc
+  oc,
+  type ServerPluginContext
 } from '@cherrystudio/plugin-sdk/server'
 import { BaseService } from '@main/core/lifecycle'
 
@@ -67,7 +68,7 @@ describe('PluginRegistryService', () => {
   })
 
   it('activates, routes oRPC + hooks + providers, disables with generation fencing, preserves persist cache on disable, and clears cache explicitly', async () => {
-    let capturedCtx!: Parameters<Parameters<typeof defineServerPlugin>[0]['setup']>[0]
+    let capturedCtx!: ServerPluginContext
     let abortedInFlight = false
     let resolveEntered!: () => void
     const enteredInFlight = new Promise<void>((resolve) => {
@@ -260,5 +261,164 @@ describe('PluginRegistryService', () => {
       .getHooks()
       .runCollector(demoContextHook, { target: '/workspace' }, (id, gen) => service.makeHookContext(id, gen))
     expect(collected).toEqual([])
+  })
+
+  it('rejects malformed plugin IDs and supports UI-only canonical Main descriptors without setup', async () => {
+    await expect(service.registerPlugin(defineServerPlugin({ id: 'bad:plugin..id' }))).rejects.toMatchObject({
+      code: PluginErrorCode.INVALID_ARGUMENT
+    })
+
+    const uiOnlySummary = await service.registerPlugin(
+      defineServerPlugin({ id: 'fixture.ui-only', version: '1.2.3' }),
+      { builtin: true }
+    )
+    expect(uiOnlySummary).toMatchObject({
+      id: 'fixture.ui-only',
+      version: '1.2.3',
+      builtin: true,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1
+    })
+
+    const disabled = await service.disablePlugin('fixture.ui-only')
+    expect(disabled).toMatchObject({
+      id: 'fixture.ui-only',
+      installState: 'installed-disabled',
+      runtimeState: 'disposed'
+    })
+    expect(disabledPluginIds).toEqual(['fixture.ui-only'])
+
+    const enabled = await service.enablePlugin('fixture.ui-only')
+    expect(enabled).toMatchObject({
+      id: 'fixture.ui-only',
+      installState: 'installed-enabled',
+      runtimeState: 'active'
+    })
+    expect(disabledPluginIds).toEqual([])
+
+    service.clearPluginCache('fixture.ui-only')
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
+      pluginId: 'fixture.ui-only',
+      scope: 'cache'
+    })
+  })
+
+  it('isolates deferred setup completion after disable and re-enable without touching replacement generation resources', async () => {
+    let releaseSetup1!: () => void
+    const setupGate1 = new Promise<void>((resolve) => {
+      releaseSetup1 = resolve
+    })
+    const lateOnDispose1 = vi.fn()
+    const returnedTeardown1 = vi.fn()
+    const onDispose3 = vi.fn()
+    let activationSeq = 0
+
+    const racePlugin = defineServerPlugin({
+      id: 'fixture.deferred',
+      async setup(ctx) {
+        const seq = ++activationSeq
+        if (seq === 1) {
+          await setupGate1
+          ctx.hooks.tap(demoContextHook, async () => ({ id: 'stale', content: 'from-gen-1' }))
+          ctx.registerProvider(fixtureDemoProviderToken, { id: 'fixture.deferred', label: 'Gen 1 Provider' })
+          ctx.registerRpcRouter(
+            implement({ status: oc.input(z.void()).output(z.object({ gen: z.number() })) })
+              .$context<CallContext>()
+              .router({
+                status: implement({ status: oc.input(z.void()).output(z.object({ gen: z.number() })) })
+                  .$context<CallContext>()
+                  .status.handler(async () => ({ gen: 1 }))
+              })
+          )
+          ctx.onDispose(lateOnDispose1)
+          return returnedTeardown1
+        }
+        const osContract = implement({
+          status: oc.input(z.void()).output(z.object({ gen: z.number() }))
+        }).$context<CallContext>()
+        ctx.registerRpcRouter(
+          osContract.router({
+            status: osContract.status.handler(async () => ({ gen: 3 }))
+          })
+        )
+        ctx.onDispose(onDispose3)
+        return undefined
+      }
+    })
+
+    const registerPromise = service.registerPlugin(racePlugin, { builtin: true })
+    await Promise.resolve()
+
+    const disabled = await service.disablePlugin('fixture.deferred')
+    expect(disabled.generation).toBe(2)
+    expect(disabled.runtimeState).toBe('disposed')
+
+    const enabled = await service.enablePlugin('fixture.deferred')
+    expect(enabled.generation).toBe(3)
+    expect(enabled.runtimeState).toBe('active')
+
+    releaseSetup1()
+    await registerPromise
+
+    expect(lateOnDispose1).toHaveBeenCalledTimes(1)
+    expect(returnedTeardown1).toHaveBeenCalledTimes(1)
+    expect(onDispose3).not.toHaveBeenCalled()
+    expect(service.getProvider(fixtureDemoProviderToken, 'fixture.deferred')).toBeUndefined()
+    expect(
+      await service
+        .getHooks()
+        .runCollector(demoContextHook, { target: '/workspace' }, (id, gen) => service.makeHookContext(id, gen))
+    ).toEqual([])
+    expect(await service.invokeRpc({ pluginId: 'fixture.deferred', path: ['status'], input: undefined })).toEqual({
+      ok: true,
+      data: { gen: 3 }
+    })
+
+    const afterGen3 = service.listPlugins().find((item) => item.id === 'fixture.deferred')
+    expect(afterGen3).toMatchObject({ generation: 3, runtimeState: 'active', installState: 'installed-enabled' })
+  })
+
+  it('ignores stale setup rejection after disable and re-enable so replacement generation stays active', async () => {
+    let rejectSetup1!: (err: Error) => void
+    const setupGate1 = new Promise<void>((_, reject) => {
+      rejectSetup1 = reject
+    })
+    let activationSeq = 0
+
+    const raceRejectPlugin = defineServerPlugin({
+      id: 'fixture.deferred.reject',
+      async setup(ctx) {
+        const seq = ++activationSeq
+        if (seq === 1) {
+          await setupGate1
+          return
+        }
+        const osContract = implement({ ping: oc.input(z.void()).output(z.string()) }).$context<CallContext>()
+        ctx.registerRpcRouter(osContract.router({ ping: osContract.ping.handler(async () => 'alive-gen-3') }))
+      }
+    })
+
+    const registerPromise = service.registerPlugin(raceRejectPlugin)
+    await Promise.resolve()
+
+    await service.disablePlugin('fixture.deferred.reject')
+    const enabled = await service.enablePlugin('fixture.deferred.reject')
+    expect(enabled).toMatchObject({ generation: 3, runtimeState: 'active', installState: 'installed-enabled' })
+
+    rejectSetup1(new Error('stale gen-1 boom'))
+    await registerPromise
+
+    const current = service.listPlugins().find((item) => item.id === 'fixture.deferred.reject')
+    expect(current).toMatchObject({
+      generation: 3,
+      runtimeState: 'active',
+      installState: 'installed-enabled'
+    })
+    expect(current?.lastError).toBeUndefined()
+    expect(await service.invokeRpc({ pluginId: 'fixture.deferred.reject', path: ['ping'], input: undefined })).toEqual({
+      ok: true,
+      data: 'alive-gen-3'
+    })
   })
 })

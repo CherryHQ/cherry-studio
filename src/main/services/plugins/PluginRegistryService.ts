@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { application } from '@application'
 import {
+  assertValidPluginId,
   type Disposable,
   DisposableStore,
   type PluginDescriptorSummary,
@@ -41,6 +42,13 @@ interface MemoryCacheEntry {
   expiresAt?: number
 }
 
+interface ActivationSession {
+  readonly generation: number
+  readonly store: DisposableStore
+  readonly asyncCleanups: Array<() => void | Promise<void>>
+  disposed: boolean
+}
+
 interface PluginRecord {
   readonly module: ServerPluginModule
   readonly version: string
@@ -49,8 +57,7 @@ interface PluginRecord {
   runtimeState: PluginRuntimeState
   generation: number
   lastError?: string
-  store: DisposableStore | null
-  readonly asyncCleanups: Array<() => void | Promise<void>>
+  activeSession: ActivationSession | null
   readonly memoryCache: Map<string, MemoryCacheEntry>
 }
 
@@ -106,6 +113,7 @@ export class PluginRegistryService extends BaseService {
     mod: ServerPluginModule,
     options?: { readonly builtin?: boolean; readonly enabled?: boolean }
   ): Promise<PluginDescriptorSummary> {
+    assertValidPluginId(mod.id)
     if (this.plugins.has(mod.id)) {
       throw new PluginError(PluginErrorCode.CONFLICT, `Plugin "${mod.id}" is already registered`)
     }
@@ -117,8 +125,7 @@ export class PluginRegistryService extends BaseService {
       installState: enabled ? 'installed-enabled' : 'installed-disabled',
       runtimeState: 'dormant',
       generation: 0,
-      store: null,
-      asyncCleanups: [],
+      activeSession: null,
       memoryCache: new Map()
     }
     this.plugins.set(mod.id, record)
@@ -218,29 +225,76 @@ export class PluginRegistryService extends BaseService {
     return true
   }
 
+  private async runAsyncCleanup(pluginId: string, cleanup: () => void | Promise<void>): Promise<void> {
+    try {
+      await cleanup()
+    } catch (err) {
+      logger.error(`Error running async cleanup for plugin "${pluginId}"`, toLogError(err))
+    }
+  }
+
+  private async disposeActivationSession(pluginId: string, session: ActivationSession): Promise<void> {
+    if (session.disposed) return
+    session.disposed = true
+
+    try {
+      session.store.dispose()
+    } catch (err) {
+      logger.error(`Error disposing sync resources for plugin "${pluginId}"`, toLogError(err))
+    }
+
+    const cleanups = session.asyncCleanups.splice(0).reverse()
+    for (const cleanup of cleanups) {
+      await this.runAsyncCleanup(pluginId, cleanup)
+    }
+  }
+
   private async activatePlugin(pluginId: string): Promise<void> {
     const record = this.plugins.get(pluginId)
     if (!record || record.runtimeState === 'active' || record.runtimeState === 'activating') return
 
     record.generation += 1
     const generation = record.generation
+    const session: ActivationSession = {
+      generation,
+      store: new DisposableStore(),
+      asyncCleanups: [],
+      disposed: false
+    }
+    record.activeSession = session
     record.runtimeState = 'activating'
     record.lastError = undefined
-    const store = new DisposableStore()
-    record.store = store
-    record.asyncCleanups.length = 0
 
-    const ctx = this.createPluginContext(record, generation, store)
+    if (!record.module.setup) {
+      if (record.activeSession === session && record.installState === 'installed-enabled') {
+        record.runtimeState = 'active'
+      }
+      return
+    }
+
+    const ctx = this.createPluginContext(record, session)
 
     try {
       const teardown = await record.module.setup(ctx)
-      if (typeof teardown === 'function') {
-        record.asyncCleanups.push(teardown)
+      if (session.disposed || record.activeSession !== session || record.generation !== generation) {
+        if (typeof teardown === 'function') {
+          await this.runAsyncCleanup(pluginId, teardown)
+        }
+        await this.disposeActivationSession(pluginId, session)
+        return
       }
-      if (record.generation === generation && record.installState === 'installed-enabled') {
+      if (typeof teardown === 'function') {
+        session.asyncCleanups.push(teardown)
+      }
+      if (record.installState === 'installed-enabled') {
         record.runtimeState = 'active'
       }
     } catch (err) {
+      if (session.disposed || record.activeSession !== session || record.generation !== generation) {
+        logger.error(`Stale activation failed for plugin "${pluginId}"`, toLogError(err))
+        await this.disposeActivationSession(pluginId, session)
+        return
+      }
       record.lastError = err instanceof Error ? err.message : String(err)
       logger.error(`Failed to activate plugin "${pluginId}"`, toLogError(err))
       await this.deactivatePlugin(pluginId, 'faulted')
@@ -256,6 +310,7 @@ export class PluginRegistryService extends BaseService {
 
     // Quiesce first: bump generation and abort in-flight RPCs before disposing resources.
     record.generation += 1
+    const deactivateGeneration = record.generation
     for (const [callId, active] of this.activeCalls.entries()) {
       if (active.pluginId === pluginId) {
         active.controller.abort()
@@ -263,32 +318,24 @@ export class PluginRegistryService extends BaseService {
       }
     }
 
-    const store = record.store
-    record.store = null
-    if (store) {
-      try {
-        store.dispose()
-      } catch (err) {
-        logger.error(`Error disposing sync resources for plugin "${pluginId}"`, toLogError(err))
-      }
+    const session = record.activeSession
+    record.activeSession = null
+    record.runtimeState = 'draining'
+
+    if (session) {
+      await this.disposeActivationSession(pluginId, session)
     }
 
-    const cleanups = record.asyncCleanups.splice(0).reverse()
-    for (const cleanup of cleanups) {
-      try {
-        await cleanup()
-      } catch (err) {
-        logger.error(`Error running async cleanup for plugin "${pluginId}"`, toLogError(err))
-      }
+    if (record.activeSession === null && record.generation === deactivateGeneration) {
+      record.runtimeState = nextState
     }
-
-    record.runtimeState = nextState
   }
 
-  private createPluginContext(record: PluginRecord, generation: number, store: DisposableStore): ServerPluginContext {
+  private createPluginContext(record: PluginRecord, session: ActivationSession): ServerPluginContext {
     const pluginId = record.module.id
+    const generation = session.generation
     const pluginLogger = loggerService.withContext(`plugin:${pluginId}`)
-    const isStale = () => record.generation !== generation
+    const isStale = () => session.disposed || record.activeSession !== session || record.generation !== generation
 
     return {
       pluginId,
@@ -319,13 +366,15 @@ export class PluginRegistryService extends BaseService {
       },
       hooks: {
         tap: (token, handler) => {
+          if (isStale()) return toDisposable(() => {})
           const disposable = this.hooks.tap(pluginId, generation, token, handler)
-          return store.add(disposable)
+          return session.store.add(disposable)
         }
       },
       registerRpcRouter: (router) => {
+        if (isStale()) return toDisposable(() => {})
         const disposable = this.rpcRouters.register(pluginId, generation, router)
-        return store.add(disposable)
+        return session.store.add(disposable)
       },
       registerProvider: <TProvider>(token: ProviderToken<TProvider>, provider: TProvider): Disposable => {
         if (isStale()) return toDisposable(() => {})
@@ -336,7 +385,7 @@ export class PluginRegistryService extends BaseService {
         }
         bucket.set(providerId, { pluginId, provider })
         this.providers.set(token.id, bucket)
-        return store.add(
+        return session.store.add(
           toDisposable(() => {
             const current = this.providers.get(token.id)
             if (current?.get(providerId)?.provider === provider) {
@@ -350,10 +399,14 @@ export class PluginRegistryService extends BaseService {
         return this.getProviders(token)
       },
       onDispose: (cleanup) => {
-        record.asyncCleanups.push(cleanup)
+        if (isStale()) {
+          void this.runAsyncCleanup(pluginId, cleanup)
+          return toDisposable(() => {})
+        }
+        session.asyncCleanups.push(cleanup)
         return toDisposable(() => {
-          const index = record.asyncCleanups.indexOf(cleanup)
-          if (index >= 0) record.asyncCleanups.splice(index, 1)
+          const index = session.asyncCleanups.indexOf(cleanup)
+          if (index >= 0) session.asyncCleanups.splice(index, 1)
         })
       }
     }

@@ -11,9 +11,12 @@ import {
   type AgentRightPanelSlotContribution,
   type AgentSessionScope
 } from '@cherrystudio/plugin-sdk/ui/agent'
+import { loggerService } from '@logger'
 import type { RightPanelCapability, RightPanelComponentProps } from '@renderer/components/chat/panes/Shell'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+
+const logger = loggerService.withContext('PluginRightPanel')
 
 function createPluginRightPanelCapability<TScope>(
   entry: RegisteredSlotEntry<AgentRightPanelSlotContribution>,
@@ -39,7 +42,15 @@ function createPluginRightPanelCapability<TScope>(
     resolve: (scope) => {
       const sessionScope = toSessionScopeRef.current(scope)
       if (!sessionScope) return null
-      const resolved = entry.contribution.resolve(sessionScope)
+      let resolved: ReturnType<AgentRightPanelSlotContribution['resolve']>
+      try {
+        resolved = entry.contribution.resolve(sessionScope)
+      } catch (err) {
+        logger.warn(`Plugin "${entry.pluginId}" right-panel resolver "${entry.contribution.id}" threw`, {
+          error: err instanceof Error ? err.message : String(err)
+        })
+        return null
+      }
       if (!resolved) return null
       return {
         id: entry.contribution.id,

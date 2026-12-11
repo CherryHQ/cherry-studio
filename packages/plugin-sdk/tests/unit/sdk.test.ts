@@ -12,7 +12,14 @@ import {
   ORPCError,
   PluginRpcRouterRegistry
 } from '../../src/server'
-import { DisposableStore, PluginError, PluginErrorCode, type StandardSchemaV1 } from '../../src/shared'
+import {
+  assertValidPluginId,
+  DisposableStore,
+  PLUGIN_ID_PATTERN,
+  PluginError,
+  PluginErrorCode,
+  type StandardSchemaV1
+} from '../../src/shared'
 import {
   createPluginRpcClient,
   defineSlot,
@@ -43,6 +50,33 @@ function stringObjectSchema<K extends string>(key: K): StandardSchemaV1<unknown,
     }
   }
 }
+
+describe('assertValidPluginId', () => {
+  it('accepts safe lowercase identifiers and rejects malformed or path-traversal IDs', () => {
+    for (const valid of ['a', 'fixture.alpha', 'my-plugin_v2']) {
+      expect(PLUGIN_ID_PATTERN.test(valid)).toBe(true)
+      expect(() => assertValidPluginId(valid)).not.toThrow()
+    }
+
+    for (const invalid of [
+      '',
+      'fixture:alpha',
+      'Fixture.Alpha',
+      '.leading',
+      '-leading',
+      'a..b',
+      'a/b',
+      'x'.repeat(129)
+    ]) {
+      expect(() => assertValidPluginId(invalid)).toThrowError(PluginError)
+      try {
+        assertValidPluginId(invalid)
+      } catch (err) {
+        expect(err).toMatchObject({ code: PluginErrorCode.INVALID_ARGUMENT })
+      }
+    }
+  })
+})
 
 describe('DisposableStore', () => {
   it('runs cleanups in LIFO order, tolerates throwing cleanups, and disposes late additions immediately', () => {
@@ -294,17 +328,32 @@ describe('UiPluginRegistry', () => {
     )
 
     expect(events[0]).toMatchObject({
-      type: 'resources',
+      type: 'sync',
       pluginId: 'fixture.alpha',
-      resources: { 'en-US': { 'panel.title': 'Demo' } }
+      resources: { 'en-US': { 'panel.title': 'Demo' } },
+      loaders: {}
     })
-    expect(events[1]).toMatchObject({ type: 'loaders', pluginId: 'fixture.alpha' })
+    expect(events[1]).toMatchObject({
+      type: 'sync',
+      pluginId: 'fixture.alpha',
+      resources: { 'en-US': { 'panel.title': 'Demo' } },
+      loaders: { 'zh-CN': expect.any(Function) }
+    })
 
     registry.disablePlugin('fixture.alpha')
     expect(events.some((event) => event.type === 'dispose' && event.pluginId === 'fixture.alpha')).toBe(true)
+
+    expect(() =>
+      registry.registerPlugin(
+        defineUiPlugin({
+          id: 'bad:plugin..id',
+          setup() {}
+        })
+      )
+    ).toThrowError(PluginError)
   })
 
-  it('retains static settings and i18n metadata while disabled and removes them only when unregistered', () => {
+  it('retains static settings and i18n metadata while disabled, rolls back only setup i18n additions, and removes static metadata on unregister', () => {
     const registry = new UiPluginRegistry()
     const events: PluginI18nChangeEvent[] = []
     registry.onI18nChange((event) => events.push(event))
@@ -321,6 +370,11 @@ describe('UiPluginRegistry', () => {
         },
         setup(ctx) {
           ctx.slots.register(demoHeaderSlot, { id: 'static.badge', label: 'Badge' })
+          ctx.i18n.registerResources({
+            'en-us': { 'panel.dynamic': 'Dynamic Value' },
+            'fr-fr': { 'panel.dynamic': 'Valeur Dynamique' }
+          })
+          ctx.i18n.registerLoaders({ 'zh-cn': async () => ({ 'panel.dynamic': '动态值' }) })
         }
       })
     )
@@ -328,13 +382,20 @@ describe('UiPluginRegistry', () => {
     expect(registry.getSettingsPage('fixture.static')?.contribution.titleKey).toBe('plugin.title')
     expect(registry.getSlotEntries(demoHeaderSlot).map((e) => e.contribution.id)).toEqual(['static.badge'])
 
+    const eventsBeforeDisable = events.length
     registry.disablePlugin('fixture.static')
     expect(registry.getSlotEntries(demoHeaderSlot)).toEqual([])
     expect(registry.getSettingsPage('fixture.static')?.contribution.titleKey).toBe('plugin.title')
-    expect(events.some((event) => event.type === 'dispose' && event.pluginId === 'fixture.static')).toBe(false)
+    expect(events.slice(eventsBeforeDisable).some((event) => event.type === 'dispose')).toBe(false)
+    expect(events.at(-1)).toEqual({
+      type: 'sync',
+      pluginId: 'fixture.static',
+      resources: { 'en-US': { 'plugin.title': 'Static Plugin' } },
+      loaders: {}
+    })
 
     reg.dispose()
     expect(registry.getSettingsPage('fixture.static')).toBeUndefined()
-    expect(events.some((event) => event.type === 'dispose' && event.pluginId === 'fixture.static')).toBe(true)
+    expect(events.at(-1)).toEqual({ type: 'dispose', pluginId: 'fixture.static' })
   })
 })

@@ -22,14 +22,10 @@ export const uiPluginRegistry = new UiPluginRegistry()
 
 /** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId`. */
 export function clearPluginUiPersistCache(pluginId: string): void {
-  const prefix = `plugin:${pluginId}:`
   cacheService.setPersist('plugin.ui_persist_cache', (prev) => {
-    const keys = Object.keys(prev)
-    if (!keys.some((key) => key.startsWith(prefix))) return prev
-    const next: Record<string, unknown> = {}
-    for (const key of keys) {
-      if (!key.startsWith(prefix)) next[key] = prev[key]
-    }
+    if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev
+    const next = { ...prev }
+    delete next[pluginId]
     return next
   })
 }
@@ -49,6 +45,7 @@ function unwrapBundle(loaded: PluginI18nBundle | { readonly default: PluginI18nB
  */
 export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance: I18nInstance = i18n): Disposable {
   const loadedLocalesByPlugin = new Map<string, Set<string>>()
+  const loaderFetchedLocalesByPlugin = new Map<string, Set<string>>()
   const loadersByPlugin = new Map<string, Record<string, PluginI18nLoader>>()
   const generationByPlugin = new Map<string, number>()
 
@@ -77,10 +74,13 @@ export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance:
     for (const locale of localesToLoad) {
       const loader = loaders[locale]
       if (!loader) continue
-      if (loadedLocalesByPlugin.get(pluginId)?.has(locale)) continue
+      if (loaderFetchedLocalesByPlugin.get(pluginId)?.has(locale)) continue
       try {
         const result = await loader()
         if ((generationByPlugin.get(pluginId) ?? 0) !== generation) return
+        const fetched = loaderFetchedLocalesByPlugin.get(pluginId) ?? new Set<string>()
+        fetched.add(locale)
+        loaderFetchedLocalesByPlugin.set(pluginId, fetched)
         addBundle(pluginId, locale, unwrapBundle(result))
       } catch (err) {
         logger.warn(`Failed to load i18n bundle "${locale}" for plugin "${pluginId}"`, {
@@ -93,6 +93,7 @@ export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance:
   const removeAllBundles = (pluginId: string): void => {
     bumpGeneration(pluginId)
     loadersByPlugin.delete(pluginId)
+    loaderFetchedLocalesByPlugin.delete(pluginId)
     const loaded = loadedLocalesByPlugin.get(pluginId)
     if (!loaded) return
     const ns = getPluginI18nNamespace(pluginId)
@@ -115,16 +116,15 @@ export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance:
       removeAllBundles(event.pluginId)
       return
     }
-    if (event.type === 'resources') {
+    if (event.type === 'sync') {
+      removeAllBundles(event.pluginId)
       for (const [locale, bundle] of Object.entries(event.resources)) {
         addBundle(event.pluginId, locale, bundle)
       }
-      return
-    }
-    if (event.type === 'loaders') {
-      const existing = loadersByPlugin.get(event.pluginId) ?? {}
-      loadersByPlugin.set(event.pluginId, { ...existing, ...event.loaders })
-      void loadForLanguage(event.pluginId, i18nInstance.language || FALLBACK_LOCALE)
+      if (Object.keys(event.loaders).length > 0) {
+        loadersByPlugin.set(event.pluginId, { ...event.loaders })
+        void loadForLanguage(event.pluginId, i18nInstance.language || FALLBACK_LOCALE)
+      }
     }
   })
 
@@ -132,7 +132,11 @@ export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance:
     dispose() {
       unsubscribeRegistry.dispose()
       i18nInstance.off('languageChanged', onLanguageChanged)
-      const pluginIds = new Set([...loadedLocalesByPlugin.keys(), ...loadersByPlugin.keys()])
+      const pluginIds = new Set([
+        ...loadedLocalesByPlugin.keys(),
+        ...loadersByPlugin.keys(),
+        ...generationByPlugin.keys()
+      ])
       for (const pluginId of pluginIds) {
         removeAllBundles(pluginId)
       }

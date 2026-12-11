@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n, { createInstance } from 'i18next'
 import type { ReactNode } from 'react'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -21,7 +21,7 @@ import {
   AgentSessionPluginProvider,
   type AgentSessionScope
 } from '@cherrystudio/plugin-sdk/ui/agent'
-import { RightPanelProvider, RightPanelViewport } from '@renderer/components/chat/panes/Shell'
+import { RightPanelProvider, RightPanelViewport, useRightPanelActions } from '@renderer/components/chat/panes/Shell'
 import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
 import { useCommandContextSnapshot } from '@renderer/hooks/command'
 import { ipcApi } from '@renderer/ipc'
@@ -395,5 +395,187 @@ describe('Renderer plugin host bridges', () => {
 
     registry.disablePlugin(pluginId)
     bridgeDisposable.dispose()
+  })
+
+  it('rolls back setup i18n on disable while preserving static resources and cancels in-flight retired loaders across disable and bridge dispose', async () => {
+    const testI18n = createInstance()
+    await testI18n.init({
+      lng: 'en-US',
+      fallbackLng: 'en-US',
+      load: 'currentOnly',
+      keySeparator: false,
+      initImmediate: false
+    })
+
+    let resolveZh!: (bundle: Record<string, string>) => void
+    const deferredZh = new Promise<Record<string, string>>((resolve) => {
+      resolveZh = resolve
+    })
+
+    const registry = new UiPluginRegistry()
+    const bridgeDisposable = attachPluginI18nBridge(registry, testI18n)
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.mixed',
+        i18n: { resources: { 'en-us': { 'plugin.title': 'Static Title' } } },
+        setup(ctx) {
+          ctx.i18n.registerResources({
+            'en-us': { 'panel.dynamic': 'Dynamic Panel' },
+            'fr-fr': { 'panel.dynamic': 'Panneau' }
+          })
+          ctx.i18n.registerLoaders({ 'zh-cn': () => deferredZh })
+        }
+      })
+    )
+
+    const ns = getPluginI18nNamespace('fixture.mixed')
+    expect(testI18n.t('plugin.title', { ns })).toBe('Static Title')
+    expect(testI18n.t('panel.dynamic', { ns })).toBe('Dynamic Panel')
+    expect(testI18n.hasResourceBundle('fr-FR', ns)).toBe(true)
+
+    await testI18n.changeLanguage('zh-CN')
+    registry.disablePlugin('fixture.mixed')
+
+    await act(async () => {
+      resolveZh({ 'panel.dynamic': 'Stale Zh' })
+      await deferredZh
+    })
+
+    expect(testI18n.hasResourceBundle('fr-FR', ns)).toBe(false)
+    expect(testI18n.hasResourceBundle('zh-CN', ns)).toBe(false)
+    expect(testI18n.getResourceBundle('en-US', ns)).toEqual({ 'plugin.title': 'Static Title' })
+
+    let resolvePendingDispose!: (bundle: Record<string, string>) => void
+    const pendingDisposePromise = new Promise<Record<string, string>>((resolve) => {
+      resolvePendingDispose = resolve
+    })
+
+    const pendingRegistry = new UiPluginRegistry()
+    const pendingBridge = attachPluginI18nBridge(pendingRegistry, testI18n)
+    pendingRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.pending.dispose',
+        setup(ctx) {
+          ctx.i18n.registerLoaders({ 'en-us': () => pendingDisposePromise })
+        }
+      })
+    )
+
+    pendingBridge.dispose()
+    await act(async () => {
+      resolvePendingDispose({ 'panel.title': 'Should Not Inject' })
+      await pendingDisposePromise
+    })
+    expect(testI18n.hasResourceBundle('en-US', getPluginI18nNamespace('fixture.pending.dispose'))).toBe(false)
+    bridgeDisposable.dispose()
+  })
+
+  it('isolates throwing right-panel resolve() without breaking sibling plugin panels and updates reactively when scope.isStreaming flips', () => {
+    const registry = new UiPluginRegistry()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    function StreamingPanel({ scope }: { readonly scope: AgentSessionScope }) {
+      const [clicks, setClicks] = useState(0)
+      return (
+        <div>
+          <span data-testid="streaming-state">{scope.isStreaming ? 'streaming' : 'idle'}</span>
+          <span data-testid="panel-clicks">{clicks}</span>
+          <button type="button" onClick={() => setClicks((c) => c + 1)}>
+            bump
+          </button>
+        </div>
+      )
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.throwing.resolver',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'fixture.throwing.panel',
+            order: 10,
+            resolve: () => {
+              throw new Error('resolve crashed')
+            },
+            component: () => <div>Should Never Render</div>
+          })
+        }
+      })
+    )
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.healthy.panel',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'fixture.healthy.panel',
+            order: 20,
+            resolve: (s) => ({
+              instanceKey: `healthy:${s.sessionId}`,
+              title: s.isStreaming ? 'Streaming Ready' : 'Idle Standby',
+              readiness: s.isStreaming ? 'ready' : 'pending',
+              headerMode: 'content'
+            }),
+            component: StreamingPanel
+          })
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'fixture.live-only.panel',
+            order: 30,
+            resolve: (s) =>
+              s.isStreaming
+                ? {
+                    instanceKey: `live-only:${s.sessionId}`,
+                    title: 'Live Only',
+                    readiness: 'ready',
+                    headerMode: 'content'
+                  }
+                : null,
+            component: () => <div>Live Only Content</div>
+          })
+        }
+      })
+    )
+
+    function PanelObserver() {
+      const actions = useRightPanelActions()
+      return <span data-testid="live-only-resolved">{String(actions.canOpen('fixture.live-only.panel'))}</span>
+    }
+
+    function Harness({ streaming }: { readonly streaming: boolean }) {
+      const scope: AgentSessionScope = {
+        sessionId: 'sess-live',
+        workspaceId: 'ws-1',
+        workspacePath: '/workspace',
+        isStreaming: streaming
+      }
+      const identity = useCallback((s: AgentSessionScope) => s, [])
+      const capabilities = usePluginRightPanelCapabilities<AgentSessionScope>(identity, registry)
+      return (
+        <CherryPluginUiHostProvider>
+          <AgentSessionPluginProvider scope={scope}>
+            <RightPanelProvider
+              capabilities={capabilities}
+              scope={scope}
+              defaultPanelId="fixture.healthy.panel"
+              defaultOpen>
+              <PanelObserver />
+              <RightPanelViewport />
+            </RightPanelProvider>
+          </AgentSessionPluginProvider>
+        </CherryPluginUiHostProvider>
+      )
+    }
+
+    const { rerender } = render(<Harness streaming />)
+    expect(screen.getByTestId('streaming-state')).toHaveTextContent('streaming')
+    expect(screen.getByTestId('live-only-resolved')).toHaveTextContent('true')
+    fireEvent.click(screen.getByText('bump'))
+    expect(screen.getByTestId('panel-clicks')).toHaveTextContent('1')
+
+    rerender(<Harness streaming={false} />)
+    expect(screen.getByTestId('streaming-state')).toHaveTextContent('idle')
+    expect(screen.getByTestId('live-only-resolved')).toHaveTextContent('false')
+    expect(screen.getByTestId('panel-clicks')).toHaveTextContent('1')
+    warnSpy.mockRestore()
   })
 })

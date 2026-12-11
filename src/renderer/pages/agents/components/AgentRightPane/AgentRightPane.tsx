@@ -306,6 +306,7 @@ interface AgentRightPanelScope {
   developerMode: boolean
   filePreviewSelection: ArtifactPaneFileSelection | null
   hasSystemWorkspaceEntries: boolean
+  isStreaming: boolean
   filesTitle: string
   profileTitle: string
   flowTab: AgentFlowTab | null
@@ -329,6 +330,7 @@ interface AgentRightPaneScopeProps extends Omit<AgentRightPaneMeta, 'conversatio
   onFileNavigationRequestChange?: (request: AgentFileNavigationRequest | null) => void
   userOpenIntentSeq?: number
   revealRequest?: ResourceListRevealRequest
+  isStreaming?: boolean
   streamingLayers?: MessageStreamingLayers
   isMessageHistoryLoading?: boolean
   messages: CherryUIMessage[]
@@ -640,6 +642,7 @@ function AgentRightPaneStateProvider({
   onFileNavigationRequestChange,
   userOpenIntentSeq,
   revealRequest,
+  isStreaming = false,
   streamingLayers,
   isMessageHistoryLoading = false
 }: AgentRightPaneScopeProps) {
@@ -1027,6 +1030,7 @@ function AgentRightPaneStateProvider({
       developerMode: enableDeveloperMode,
       filePreviewSelection: previewFileSelection,
       hasSystemWorkspaceEntries,
+      isStreaming,
       filesTitle: t('agent.right_pane.tabs.files'),
       flowTab,
       previousFlowTab,
@@ -1042,6 +1046,7 @@ function AgentRightPaneStateProvider({
       previousFlowTab,
       goBackFlow,
       hasSystemWorkspaceEntries,
+      isStreaming,
       meta,
       previewFileSelection,
       resourcePane,
@@ -1049,18 +1054,15 @@ function AgentRightPaneStateProvider({
     ]
   )
 
-  const toPluginSessionScope = useCallback(
-    (panelScope: AgentRightPanelScope): AgentSessionScope | null => {
-      if (!panelScope.meta.sessionId) return null
-      return {
-        sessionId: panelScope.meta.sessionId,
-        workspaceId: panelScope.meta.workspaceId ?? null,
-        workspacePath: panelScope.meta.workspacePath ?? null,
-        isStreaming: Boolean(streamingLayers && streamingLayers.liveMessageIds.length > 0)
-      }
-    },
-    [streamingLayers]
-  )
+  const toPluginSessionScope = useCallback((panelScope: AgentRightPanelScope): AgentSessionScope | null => {
+    if (!panelScope.meta.sessionId) return null
+    return {
+      sessionId: panelScope.meta.sessionId,
+      workspaceId: panelScope.meta.workspaceId ?? null,
+      workspacePath: panelScope.meta.workspacePath ?? null,
+      isStreaming: panelScope.isStreaming
+    }
+  }, [])
   const pluginCapabilities = usePluginRightPanelCapabilities(toPluginSessionScope)
   const capabilities = useMemo(() => {
     if (pluginCapabilities.length === 0) return AGENT_RIGHT_PANEL_CAPABILITIES
