@@ -100,6 +100,11 @@ function splitIncludePatterns(include: string): string[] {
       }
       continue
     }
+    // ripgrep's --glob uses gitignore semantics and treats backslashes as escapes on all platforms.
+    if (ch === '\\') {
+      i++
+      continue
+    }
     if (ch === '[') {
       inCharClass = true
       charClassStart = i
