@@ -409,6 +409,13 @@ describe('buildPathRegistry', () => {
     expect(shouldAutoEnsure('feature.mini_app.builtin')).toBe(false)
   })
 
+  it('keeps credential-bearing terminal launch scripts out of the shared OS temp directory', () => {
+    const registry = buildPathRegistry()
+
+    expect(registry['feature.cli.launch']).toBe(path.join('/mock/userData', 'Runtime', 'cli-launch'))
+    expect(registry['feature.cli.launch'].startsWith(registry['sys.temp'])).toBe(false)
+  })
+
   it('keeps Antigravity session data in a Cherry-owned isolated directory', () => {
     const registry = buildPathRegistry()
 
