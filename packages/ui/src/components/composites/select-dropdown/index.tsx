@@ -304,6 +304,12 @@ export function SelectDropdown<T extends { id: string }>({
         align="start"
         sideOffset={4}
         style={{ width: 'var(--radix-popover-trigger-width)' }}
+        onKeyDown={(event) => {
+          if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            event.preventDefault()
+            setOpen(false)
+          }
+        }}
         className="p-1">
         <div ref={setListNode} role="listbox" aria-label={listboxLabel ?? placeholder} onKeyDown={handleListKeyDown}>
           {items.length === 0 && emptyText ? (
