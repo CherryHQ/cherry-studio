@@ -152,6 +152,11 @@ resolved model right before constructing the `ToolLoopAgent`.
 > handle the request shape. Per-fallback tools/system without a separate
 > `buildAgentParams` recompute would need the context-driven feature refactor
 > tracked in #16197.
+>
+> **Exception:** GPT-6.2+ OpenAI Responses fallbacks that send the system prompt
+> as a `developer` message rewrite the leading system turn to their own assembled
+> prompt (`withFallbackSystemPrompt`). Every other fallback keeps the primary's,
+> including OpenAI Codex OAuth, which sends top-level `instructions`.
 
 The `wrapModel` hook input is typed `LanguageModelV3` on purpose. The plugin
 engine validates the resolved value at its public `resolveModel` boundary
