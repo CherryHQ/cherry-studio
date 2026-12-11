@@ -12,6 +12,7 @@ import { parse } from 'yaml'
 import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import type * as ProcessRunner from '@main/utils/processRunner'
+import { CommandFailedError } from '@main/utils/processRunner'
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -1004,6 +1005,83 @@ describe('DeepSeekHarnessService', () => {
       await service.stop()
 
       expect(statusPayloads()).toEqual([{ status: 'stopped' }])
+    })
+  })
+
+  describe('plugin sync', () => {
+    let dshHome: string
+
+    beforeEach(async () => {
+      dshHome = await mkdtemp(path.join(tmpdir(), 'dsh-plugin-sync-'))
+      mocks.appGetPath.mockImplementation((key: string) => {
+        if (key === 'external.deepseek_harness.config') return dshHome
+        throw new Error(`Unexpected application.getPath(${key})`)
+      })
+      const web = path.join(dshHome, 'profiles', 'web')
+      await mkdir(web, { recursive: true })
+      await writeFile(
+        path.join(web, 'package.json'),
+        JSON.stringify({
+          dependencies: { '@nanmicoder/dsh-agent-teams': '0.1.33', 'dsh-plugin-other': '2.0.0' },
+          dsh: { profile: { bundles: ['@nanmicoder/dsh-agent-teams', 'dsh-plugin-other'] } }
+        })
+      )
+    })
+
+    afterEach(async () => {
+      await rm(dshHome, { recursive: true, force: true })
+    })
+
+    it('installs an available plugin into the acp profile with the managed home and scrubbed credentials', async () => {
+      const results = await new DeepSeekHarnessService().syncPlugins(['@nanmicoder/dsh-agent-teams'])
+
+      expect(results).toEqual([{ name: '@nanmicoder/dsh-agent-teams', success: true }])
+      expect(mocks.executeCommand).toHaveBeenCalledExactlyOnceWith(
+        '/usr/local/bin/dsh',
+        ['plugin', '--profile', 'acp', 'add', '--save-exact', '@nanmicoder/dsh-agent-teams@0.1.33'],
+        expect.objectContaining({ env: expect.objectContaining({ DSH_HOME: dshHome, PATH: '/system/bin' }) })
+      )
+      const { env } = mocks.executeCommand.mock.calls[0][2] as { env: NodeJS.ProcessEnv }
+      expect(env).not.toHaveProperty('CHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY')
+      expect(env).not.toHaveProperty('CHERRY_STUDIO_CODEMATE_481BD06FDD6C_API_KEY')
+    })
+
+    it('refuses names that no other profile provides without running dsh', async () => {
+      const results = await new DeepSeekHarnessService().syncPlugins(['evil-package@latest'])
+
+      expect(results).toEqual([
+        {
+          name: 'evil-package@latest',
+          success: false,
+          message: t('deepseek_harness.plugin_not_available', { name: 'evil-package@latest' })
+        }
+      ])
+      expect(mocks.executeCommand).not.toHaveBeenCalled()
+    })
+
+    it('reports a failed install with dsh output and still installs the remaining plugins', async () => {
+      mocks.executeCommand.mockRejectedValueOnce(
+        new CommandFailedError(1, '', 'dsh: pnpm was not found; install pnpm and make it available on PATH.\n')
+      )
+
+      const results = await new DeepSeekHarnessService().syncPlugins([
+        '@nanmicoder/dsh-agent-teams',
+        'dsh-plugin-other'
+      ])
+
+      expect(results).toEqual([
+        {
+          name: '@nanmicoder/dsh-agent-teams',
+          success: false,
+          message: 'dsh: pnpm was not found; install pnpm and make it available on PATH.'
+        },
+        { name: 'dsh-plugin-other', success: true }
+      ])
+      expect(mocks.executeCommand).toHaveBeenLastCalledWith(
+        '/usr/local/bin/dsh',
+        ['plugin', '--profile', 'acp', 'add', '--save-exact', 'dsh-plugin-other@2.0.0'],
+        expect.anything()
+      )
     })
   })
 })

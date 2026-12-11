@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { TooltipProvider } from '@cherrystudio/ui'
@@ -6,6 +7,7 @@ import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { createSidebarShortcutTarget, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
 import { CodeCli } from '@shared/types/codeCli'
 
+import { DeepSeekHarnessPlugins } from './components/DeepSeekHarnessPlugins'
 import { LocalAgentCliConfig } from './components/LocalAgentCliConfig'
 import { LocalAgentDetails, LocalAgentDirectory } from './components/LocalAgentDirectory'
 import { ManagedLocalAgentDetails } from './components/ManagedLocalAgentDetails'
@@ -32,7 +34,12 @@ export default function LocalAgentsPage() {
             }
           ]
         }}
-        renderCliConfig={(tool) => <LocalAgentCliConfig key={tool} tool={tool} />}
+        renderCliConfig={(tool) => (
+          <Fragment key={tool}>
+            <LocalAgentCliConfig tool={tool} />
+            {tool === CodeCli.DEEPSEEK_HARNESS && <DeepSeekHarnessPlugins />}
+          </Fragment>
+        )}
         renderDetails={(props) =>
           props.preset?.id === 'deepseek-harness' || props.preset?.id === 'openclaw' ? (
             <ManagedLocalAgentDetails

@@ -13,6 +13,7 @@ import { isWin } from '@main/core/platform'
 import { getGatewayModelCatalog } from '@main/features/apiGateway/utils/models'
 import { t } from '@main/i18n'
 import {
+  CommandFailedError,
   createOutputTail,
   crossPlatformSpawn,
   executeCommand,
@@ -22,6 +23,10 @@ import {
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { parseUniqueModelId, type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
+import type {
+  DeepSeekHarnessPluginInventory,
+  DeepSeekHarnessPluginSyncResult
+} from '@shared/ipc/schemas/deepSeekHarness'
 import type { BinaryAvailability } from '@shared/types/binary'
 import {
   CLI_API_GATEWAY_PROVIDER_ID,
@@ -51,6 +56,7 @@ import {
   writeDeepSeekHarnessAgentPreset,
   writeDeepSeekHarnessConfig
 } from './config'
+import { CODE_MATE_PROFILE, readDeepSeekHarnessPluginInventory, toPluginInstallSpec } from './plugins'
 
 const logger = loggerService.withContext('DeepSeekHarnessService')
 
@@ -64,6 +70,8 @@ const CONFIGS_KEY = 'feature.code_cli.configs'
 const LAUNCH_GATEWAY_CREDENTIAL_REF = 'CHERRY_DSH_GATEWAY_API_KEY'
 const GATEWAY_CREDENTIAL_REF = 'CHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY'
 const MANAGED_CREDENTIAL_ENV = /^CHERRY_STUDIO_CODEMATE_(?:[A-F0-9]{12}|GATEWAY)_API_KEY$/i
+const PLUGIN_INSTALL_TIMEOUT_MS = 5 * 60_000
+const PLUGIN_OUTPUT_LIMIT = 1024 * 1024
 
 interface DeepSeekHarnessStartInput extends DeepSeekHarnessSettings {
   mode: DeepSeekHarnessMode
@@ -108,6 +116,7 @@ export type DeepSeekHarnessModelOverride =
 @DependsOn(['ApiGatewayService'])
 export class DeepSeekHarnessService extends BaseService {
   private readonly operationMutex = new Mutex()
+  private readonly pluginMutex = new Mutex()
   private status: ManagedToolStatus = 'stopped'
   private url: string | undefined
   private child: ChildProcess | null = null
@@ -129,6 +138,48 @@ export class DeepSeekHarnessService extends BaseService {
 
   getStatus(): ManagedToolStatusState {
     return { status: this.status, ...(this.url ? { url: this.url } : {}) }
+  }
+
+  /** Lists Code Mate's DSH plugins and the plugins other profiles of the managed DSH home could contribute. */
+  listPlugins(): Promise<DeepSeekHarnessPluginInventory> {
+    return readDeepSeekHarnessPluginInventory(application.getPath('external.deepseek_harness.config'))
+  }
+
+  /**
+   * Installs plugins that another profile already has into Code Mate's `acp` profile, one at a time.
+   * Only names found available on disk are installed, so the renderer can never choose what gets installed.
+   */
+  async syncPlugins(names: readonly string[]): Promise<DeepSeekHarnessPluginSyncResult[]> {
+    return this.pluginMutex.runExclusive(async () => {
+      const dshHome = application.getPath('external.deepseek_harness.config')
+      const { available } = await readDeepSeekHarnessPluginInventory(dshHome)
+      let runtime: DeepSeekHarnessRuntime | undefined
+      const results: DeepSeekHarnessPluginSyncResult[] = []
+      for (const name of new Set(names)) {
+        const plugin = available.find((candidate) => candidate.name === name)
+        if (!plugin) {
+          results.push({ name, success: false, message: t('deepseek_harness.plugin_not_available', { name }) })
+          continue
+        }
+        try {
+          runtime ??= await this.resolveRuntime()
+          await executeCommand(
+            runtime.path,
+            ['plugin', '--profile', CODE_MATE_PROFILE, 'add', '--save-exact', toPluginInstallSpec(plugin, dshHome)],
+            {
+              env: stripManagedCredentialEnv({ ...runtime.env, DSH_HOME: dshHome }),
+              timeout: PLUGIN_INSTALL_TIMEOUT_MS,
+              maxOutputBytes: PLUGIN_OUTPUT_LIMIT
+            }
+          )
+          results.push({ name, success: true })
+        } catch (error) {
+          logger.warn('Failed to sync DeepSeek Harness plugin', { name, error })
+          results.push({ name, success: false, message: pluginFailureMessage(error) })
+        }
+      }
+      return results
+    })
   }
 
   async writeConfigFiles<T>(write: () => Promise<T>): Promise<T> {
@@ -615,6 +666,16 @@ export class DeepSeekHarnessService extends BaseService {
 
 function sanitizeDiagnostic(value: string, secret?: string): string {
   return redactSecretText(redactLiteral(value, secret)).slice(0, DIAGNOSTIC_LIMIT)
+}
+
+function pluginFailureMessage(error: unknown): string {
+  const output =
+    error instanceof CommandFailedError
+      ? error.stderr.trim() || error.stdout.trim() || error.message
+      : error instanceof Error
+        ? error.message
+        : String(error)
+  return redactSecretText(output).slice(-DIAGNOSTIC_LIMIT)
 }
 
 function stripManagedCredentialEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

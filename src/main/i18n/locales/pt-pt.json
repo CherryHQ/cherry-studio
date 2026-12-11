@@ -211,6 +211,7 @@
   "common.wecom_unsupported_message": "Este tipo de mensagem não é suportado. Envie texto, mensagens de voz, imagens, vídeos ou ficheiros.",
   "deepseek_harness.gateway_requires_default_profile": "Os modelos do gateway requerem o perfil ACP predefinido do DeepSeek Harness. Remova os argumentos de perfil personalizados ou escolha um modelo de um fornecedor direto.",
   "deepseek_harness.model_unavailable": "O modelo selecionado já não existe. Selecione outro modelo antes de iniciar o serviço.",
+  "deepseek_harness.plugin_not_available": "{{name}} não está instalado noutro perfil do DeepSeek Harness, ou o Cherry Studio já o tem.",
   "dialog.all_files": "Todos os Ficheiros",
   "dialog.architecture_mismatch.detail": "O seu Mac utiliza um chip Apple, mas esta versão Intel do Cherry Studio está a ser executada através do Rosetta. Isto pode tornar o funcionamento mais lento. Transfira e instale a versão macOS para Apple Silicon (ARM64) a partir do nosso site oficial.",
   "dialog.architecture_mismatch.download": "Ir para a página de transferência",

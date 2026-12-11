@@ -23,5 +23,7 @@ export const deepSeekHarnessHandlers: IpcHandlersFor<typeof deepSeekHarnessReque
     } catch (error) {
       return { success: false, message: error instanceof Error ? error.message : 'Unknown error' }
     }
-  }
+  },
+  'deepseek_harness.plugin.list': () => application.get('DeepSeekHarnessService').listPlugins(),
+  'deepseek_harness.plugin.sync': ({ names }) => application.get('DeepSeekHarnessService').syncPlugins(names)
 }

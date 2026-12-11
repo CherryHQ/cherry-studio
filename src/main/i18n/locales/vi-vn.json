@@ -211,6 +211,7 @@
   "common.wecom_unsupported_message": "Loại tin nhắn này chưa được hỗ trợ. Hãy gửi văn bản, tin nhắn thoại, hình ảnh, video hoặc tệp.",
   "deepseek_harness.gateway_requires_default_profile": "Mô hình cổng yêu cầu hồ sơ ACP mặc định của DeepSeek Harness. Hãy xóa các đối số hồ sơ tùy chỉnh hoặc chọn mô hình của nhà cung cấp kết nối trực tiếp.",
   "deepseek_harness.model_unavailable": "Mô hình đã chọn không còn tồn tại. Hãy chọn mô hình khác trước khi khởi động dịch vụ.",
+  "deepseek_harness.plugin_not_available": "{{name}} chưa được cài trong profile DeepSeek Harness khác, hoặc Cherry Studio đã có plugin này.",
   "dialog.all_files": "Tất cả các tệp",
   "dialog.architecture_mismatch.detail": "Máy Mac của bạn sử dụng chip Apple, nhưng phiên bản Intel của Cherry Studio này đang chạy qua Rosetta. Điều này có thể làm ứng dụng chạy chậm. Vui lòng tải xuống và cài đặt phiên bản macOS Apple Silicon (ARM64) từ trang web chính thức của chúng tôi.",
   "dialog.architecture_mismatch.download": "Mở trang tải xuống",
