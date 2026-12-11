@@ -71,6 +71,9 @@ describe('CherryInSettings', () => {
     expect(checkedHostOptions()).toHaveLength(0)
   })
 
+  // Registry merge order is not stable, so a non-default endpoint can be stored
+  // ahead of the default one. The label must follow the provider's primary
+  // endpoint, not whichever entry happens to come first.
   it('reads the primary endpoint host when a non-default endpoint is listed first', async () => {
     const user = userEvent.setup()
     renderProvider({
