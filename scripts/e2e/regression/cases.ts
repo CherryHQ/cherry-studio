@@ -753,6 +753,13 @@ export const REGRESSION_CASES = [
     tasks: ['cherryin-chat'],
     phase: 'cherryIn',
     capabilities: []
+  },
+  {
+    id: 'MP-20',
+    title: 'Start a conversation from the new conversation screen and reopen it from the recent list',
+    tasks: ['daily-20261211'],
+    phase: 'modelsAndAssistants',
+    capabilities: []
   }
 ] as const
 
