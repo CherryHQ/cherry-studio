@@ -1,7 +1,7 @@
 import type { FC } from 'react'
 import { useEffect } from 'react'
-import type { FallbackProps } from 'react-error-boundary'
 
+import type { FallbackProps } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { AppErrorRuntime } from '@renderer/components/AppErrorRuntime'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
