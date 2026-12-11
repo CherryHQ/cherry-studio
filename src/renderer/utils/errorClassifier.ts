@@ -295,6 +295,12 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     return localFailure.providerId && !localFailure.modelId ? { ...model, navTarget: '/settings/provider' } : model
   }
   const numStatus = getErrorHttpStatus(error)
+  if (
+    numStatus === undefined &&
+    error.message === 'Compaction failed: Summarization hit the token limit; the summary is incomplete'
+  ) {
+    return { category: 'unknown', i18nKey: 'chat.compaction.failed', navTarget: null }
+  }
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''

@@ -85,6 +85,14 @@ describe('classifyError', () => {
     }
   )
 
+  it('keeps an HTTP server failure authoritative over compaction diagnostic text', () => {
+    const message = 'Compaction failed: Summarization hit the token limit; the summary is incomplete'
+    expect(classifyError(makeError({ message, statusCode: 503 }))).toMatchObject({
+      category: 'server',
+      i18nKey: 'error.diagnosis.server'
+    })
+  })
+
   it.each([
     ['write', '{"path":"draft.md","content":"unfinished markdown'],
     ['AskUserQuestion', '{"questions":[{"label":"connection reset']
