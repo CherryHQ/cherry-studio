@@ -15,6 +15,7 @@ import { codeCliRequestSchemas } from './codeCli'
 import { commandRequestSchemas } from './command'
 import { type ComputerUseEventSchemas, computerUseRequestSchemas } from './computerUse'
 import { conversationImportRequestSchemas } from './conversationImport'
+import { copilotRequestSchemas } from './copilot'
 import { deepSeekHarnessRequestSchemas } from './deepSeekHarness'
 import { diagnosticsRequestSchemas } from './diagnostics'
 import { doctorRequestSchemas } from './doctor'
@@ -79,6 +80,7 @@ export const ipcRequestSchemas = {
   ...commandRequestSchemas,
   ...conversationImportRequestSchemas,
   ...computerUseRequestSchemas,
+  ...copilotRequestSchemas,
   ...deepSeekHarnessRequestSchemas,
   ...diagnosticsRequestSchemas,
   ...doctorRequestSchemas,
