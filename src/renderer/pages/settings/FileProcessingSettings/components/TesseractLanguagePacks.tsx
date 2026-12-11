@@ -2,7 +2,9 @@ import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Combobox, type ComboboxOption } from '@cherrystudio/ui'
-import { SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
+import { SettingDivider, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
+import { settingsFlatDividerClassName, settingsFlatFieldClassName } from '@renderer/pages/settings/settingsStyles'
+import { cn } from '@renderer/utils/style'
 
 type TesseractLanguagePacksProps = {
   options: ComboboxOption[]
@@ -37,15 +39,16 @@ export function TesseractLanguagePacks({ options, selectedLanguages, onChange }:
   )
 
   return (
-    <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
-      <SettingRow className="items-center gap-4 py-0">
-        <SettingRowTitle className="w-24 shrink-0">
-          {t('settings.tool.file_processing.fields.languages')}
-        </SettingRowTitle>
-        <div className="min-w-0 flex-1">
+    <>
+      <SettingRow>
+        <SettingRowTitle>{t('settings.tool.file_processing.fields.languages')}</SettingRowTitle>
+        <div className={cn(settingsFlatFieldClassName, 'ml-auto')}>
           <Combobox
             multiple
-            width={220}
+            width="100%"
+            aria-label={t('settings.tool.file_processing.fields.languages')}
+            className="h-8 bg-transparent dark:bg-input/30"
+            popoverAlign="end"
             value={selectedLanguages}
             options={options}
             onChange={onChange}
@@ -56,6 +59,7 @@ export function TesseractLanguagePacks({ options, selectedLanguages, onChange }:
           />
         </div>
       </SettingRow>
-    </div>
+      <SettingDivider className={settingsFlatDividerClassName} />
+    </>
   )
 }

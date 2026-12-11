@@ -188,7 +188,7 @@ function mockReferenceReads({
 }
 
 async function chooseCategory(user: ReturnType<typeof userEvent.setup>, next: string) {
-  await user.click(screen.getByRole('tab', { name: next }))
+  await user.click(screen.getByRole('radio', { name: next }))
 }
 
 async function openFileDelete(user: ReturnType<typeof userEvent.setup>) {
@@ -222,25 +222,31 @@ describe('ArchiveSettings', () => {
   it('defaults to All and returns to the combined list after filtering', async () => {
     const user = userEvent.setup()
     render(<ArchiveSettings />)
-    expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByText('Deleted topic')).toBeVisible()
     expect(screen.getByText('Deleted session')).toBeVisible()
     await chooseCategory(user, 'Topics')
+    expect(screen.getByRole('radio', { name: 'Topics' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByText('Deleted session')).not.toBeInTheDocument()
     await chooseCategory(user, 'All')
+    expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByText('Deleted topic')).toBeVisible()
     expect(screen.getByText('Deleted session')).toBeVisible()
   })
 
   it('keeps the cleanup preference editable from its settings row without deleting items', async () => {
+    HTMLElement.prototype.scrollIntoView ??= vi.fn()
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('data.trash.retention_days', 30)
     render(<ArchiveSettings />)
     await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
 
     const retention = screen.getByRole('group', { name: 'Auto-cleanup interval' })
-    await user.click(within(retention).getByRole('button', { name: '30 days' }))
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Forever' }))
+    const trigger = within(retention).getByRole('combobox', { name: 'Auto-cleanup interval' })
+    expect(trigger).toHaveTextContent('30 days')
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    await user.click(screen.getByRole('option', { name: 'Forever' }))
 
     expect(MockUsePreferenceUtils.getPreferenceValue('data.trash.retention_days')).toBe(0)
     expect(screen.getByText('Deleted topic')).toBeInTheDocument()
@@ -249,25 +255,26 @@ describe('ArchiveSettings', () => {
     expect(mocks.deleteItems).not.toHaveBeenCalled()
   })
 
-  it('switches visible category tabs by click and keyboard with localized labels', async () => {
+  it('switches category filter options by click and keyboard with localized labels', async () => {
     const user = userEvent.setup()
     await i18n.changeLanguage('zh-CN')
     render(<ArchiveSettings />)
-    await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
 
-    const tabs = within(screen.getByRole('tablist', { name: '归档' }))
+    const filterGroup = screen.getByRole('radiogroup', { name: '按类型筛选' })
     for (const name of ['全部', '助手', '智能体', '话题', '任务', '绘图', '文件']) {
-      expect(tabs.getByRole('tab', { name })).toBeVisible()
+      expect(within(filterGroup).getByRole('radio', { name })).toBeVisible()
     }
-    expect(screen.getByRole('tabpanel', { name: '话题' })).toHaveTextContent('Deleted topic')
+    await user.click(within(filterGroup).getByRole('radio', { name: '话题' }))
+    expect(screen.getByRole('region', { name: '话题' })).toHaveTextContent('Deleted topic')
 
-    await user.click(tabs.getByRole('tab', { name: '任务' }))
-    expect(screen.getByRole('tabpanel', { name: '任务' })).toHaveTextContent('Deleted session')
+    await chooseCategory(user, '任务')
+    expect(screen.getByRole('region', { name: '任务' })).toHaveTextContent('Deleted session')
     expect(screen.queryByText('Deleted topic')).not.toBeInTheDocument()
 
-    await user.keyboard('{Home}{ArrowRight}{ArrowRight}{ArrowRight}')
-    expect(tabs.getByRole('tab', { name: '话题' })).toHaveFocus()
-    expect(screen.getByRole('tabpanel', { name: '话题' })).toHaveTextContent('Deleted topic')
+    const tasksPill = within(filterGroup).getByRole('radio', { name: '任务' })
+    expect(tasksPill).toHaveAttribute('aria-checked', 'true')
+    await user.keyboard('{ArrowLeft}{Enter}')
+    expect(screen.getByRole('region', { name: '话题' })).toHaveTextContent('Deleted topic')
     expect(screen.queryByText('Deleted session')).not.toBeInTheDocument()
   })
 
@@ -314,14 +321,11 @@ describe('ArchiveSettings', () => {
     render(<ArchiveSettings />)
     await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
 
-    expect(screen.queryByRole('menuitem', { name: 'Empty Archive' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'More' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Empty Archive' }))
+    await user.click(screen.getByRole('button', { name: 'Empty Archive' }))
     expect(mocks.ipcRequest).not.toHaveBeenCalled()
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
     expect(mocks.ipcRequest).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'More' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Empty Archive' }))
+    await user.click(screen.getByRole('button', { name: 'Empty Archive' }))
     const dialog = screen.getByRole('dialog')
     expect(dialog).toHaveTextContent('Everything in the Archive will be permanently deleted.')
     expect(dialog).toHaveTextContent('Files still in use are kept.')
@@ -389,12 +393,11 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
     expect(screen.getByRole('button', { name: 'Delete Permanently 1' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Clear selection' })).toBeEnabled()
 
-    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
-    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
-    const panel = screen.getByRole('tabpanel')
-    expect(panel).not.toContainElement(screen.getByRole('button', { name: 'Restore 1' }))
+    expect(screen.queryByRole('radiogroup', { name: 'Filter by type' })).not.toBeInTheDocument()
+    const region = screen.getByRole('region', { name: 'Topics' })
+    expect(region).not.toContainElement(screen.getByRole('button', { name: 'Restore 1' }))
     await user.click(screen.getByRole('button', { name: 'Done' }))
-    expect(screen.getByRole('tab', { name: 'Topics' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('radio', { name: 'Topics' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByRole('button', { name: 'Restore 1' })).not.toBeInTheDocument()
     await chooseCategory(user, 'Tasks')
     await user.click(screen.getByRole('button', { name: 'Batch manage' }))

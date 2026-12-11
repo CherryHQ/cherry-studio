@@ -9,11 +9,10 @@ import {
   useRef,
   useState
 } from 'react'
-import { ErrorBoundary, type FallbackProps } from 'react-error-boundary'
 import { useTranslation } from 'react-i18next'
 
 import { FilePreviewLayout } from '@cherrystudio/file-preview/react'
-import { EmptyState } from '@cherrystudio/ui'
+import { EmptyState, ErrorBoundary, type FallbackProps } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
 import { useFileObservation } from '@renderer/hooks/useFileObservation'

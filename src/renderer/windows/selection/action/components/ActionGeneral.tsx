@@ -143,7 +143,7 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToB
     setRequestStartedAt(new Date().toISOString())
     setIsPreparing(true)
     // topicId is captured by the command hook; Main resolves assistant/model from topic.assistantId.
-    void sendMessage({ text: promptContent })
+    void sendMessage({ text: promptContent }, { body: { oneShot: true } })
   }, [chosenAssistantId, promptContent, ready, sendMessage, temporaryTopicId, waitingForConfiguredAssistant])
 
   useEffect(() => {

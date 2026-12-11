@@ -5,8 +5,8 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { updateNoticeIsFailure } from '@renderer/hooks/useAppUpdateCheck'
+import { appEditionService } from '@renderer/services/AppEditionService'
 import { openExternalWebsite } from '@renderer/services/website'
-import { getAppEdition } from '@renderer/utils/appEdition'
 import type { CacheAppUpdateState } from '@shared/data/cache/cacheValueTypes'
 import { officialDownloadUrl } from '@shared/utils/officialLinks'
 
@@ -89,7 +89,7 @@ function UpdateNotice({
 
   const openOfficialReleases = () => {
     setReleasesOpenFailed(false)
-    void openExternalWebsite(officialDownloadUrl(getAppEdition())).catch((error: unknown) => {
+    void openExternalWebsite(officialDownloadUrl(appEditionService.getEdition())).catch((error: unknown) => {
       logger.error('Failed to open official releases', error as Error)
       setReleasesOpenFailed(true)
     })

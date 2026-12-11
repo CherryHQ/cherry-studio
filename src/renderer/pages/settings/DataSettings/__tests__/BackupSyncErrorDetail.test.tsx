@@ -8,6 +8,14 @@ import { setBackupSyncState } from '@renderer/services/BackupService'
 
 const detailMocks = vi.hoisted(() => ({ open: vi.fn() }))
 
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: {
+    request: vi.fn(async (route: string) =>
+      route === 'nutstore.decrypt_token' ? { username: 'nut', access_token: 'secret' } : undefined
+    )
+  }
+}))
+
 vi.mock('@renderer/services/appErrorDetailOpen', () => ({
   openLoadedErrorDetail: (request: unknown) => detailMocks.open(request),
   showDetailOpenFailed: vi.fn()
@@ -79,9 +87,6 @@ describe('backup sync error details', () => {
   beforeEach(() => {
     MockUsePreferenceUtils.resetMocks()
     detailMocks.open.mockReset()
-    vi.stubGlobal('api', {
-      nutstore: { decryptToken: vi.fn(async () => ({ username: 'nut', access_token: 'secret' })) }
-    })
   })
 
   afterEach(async () => {

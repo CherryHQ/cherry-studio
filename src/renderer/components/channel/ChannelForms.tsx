@@ -1,7 +1,8 @@
-import { QrCode } from 'lucide-react'
+import { ChevronDown, QrCode } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { ReactNode } from 'react'
-import { type FC, useCallback, useEffect, useState } from 'react'
+import { type FC, useCallback, useEffect, useId, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -13,6 +14,9 @@ import {
   DialogTitle,
   Input,
   Label,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Select,
   SelectContent,
   SelectItem,
@@ -22,10 +26,12 @@ import {
   Switch,
   HelpTooltip
 } from '@cherrystudio/ui'
+import CopyButton from '@renderer/components/CopyButton'
 import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
 import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { FeishuChannelConfig, FeishuDomain } from '@renderer/types/agent'
+import { cn } from '@renderer/utils/style'
 
 import { ChannelPermissionMode } from './ChannelPermissionMode'
 import type { ChannelFormProps } from './channelTypes'
@@ -39,7 +45,7 @@ type QrLoginFault = { channelId: string; status: 'error' }
 type FieldDef = {
   key: string
   label: string
-  placeholder: string
+  placeholder?: string
   secret?: boolean
   span?: 1 | 2
 }
@@ -68,21 +74,27 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
   patchConfig,
   ...props
 }) => {
-  const { channel, onConfigChange } = props
+  const { channel, onConfigChange, settingsLayout } = props
   const { t } = useTranslation()
+  const fieldIdPrefix = useId()
+  const chatIdsInputId = useId()
   const cfg = channel.config
   const idsKey = chatIdsConfig.configKey ?? 'allowed_chat_ids'
 
   const [fieldValues, setFieldValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((f) => [f.key, (cfg[f.key] as string) ?? '']))
   )
-  const [chatIds, setChatIds] = useState(((cfg[idsKey] as string[]) ?? []).join(', '))
+  const savedChatIds = ((cfg[idsKey] as string[]) ?? []).join(', ')
+  const [chatIds, setChatIds] = useState(savedChatIds)
 
   useEffect(() => {
     setFieldValues(Object.fromEntries(fields.map((f) => [f.key, (cfg[f.key] as string) ?? ''])))
-    setChatIds(((cfg[idsKey] as string[]) ?? []).join(', '))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(fields.map((f) => cfg[f.key])), cfg[idsKey]])
+  }, [JSON.stringify(fields.map(({ key }) => [key, cfg[key]]))])
+
+  useEffect(() => {
+    setChatIds(savedChatIds)
+  }, [savedChatIds])
 
   const saveField = useCallback(
     (key: string, value: string) => {
@@ -109,34 +121,30 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
       <div className="grid grid-cols-2 gap-3">
         {fields.map((field) => (
           <div key={field.key} className={field.span === 2 ? 'col-span-2' : ''}>
-            <Label className="mb-1 block font-normal text-xs">{field.label}</Label>
-            {field.secret ? (
-              <Input
-                type="password"
-                value={fieldValues[field.key] ?? ''}
-                onChange={(e) => setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                onBlur={() => saveField(field.key, fieldValues[field.key] ?? '')}
-                placeholder={field.placeholder}
-                className="h-8 text-sm"
-              />
-            ) : (
-              <Input
-                value={fieldValues[field.key] ?? ''}
-                onChange={(e) => setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                onBlur={() => saveField(field.key, fieldValues[field.key] ?? '')}
-                placeholder={field.placeholder}
-                className="h-8 text-sm"
-              />
-            )}
+            <Label htmlFor={`${fieldIdPrefix}-${field.key}`} className="mb-1 block font-normal text-xs">
+              {field.label}
+            </Label>
+            <Input
+              id={`${fieldIdPrefix}-${field.key}`}
+              type={field.secret ? 'password' : 'text'}
+              value={fieldValues[field.key] ?? ''}
+              onChange={(e) => setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+              onBlur={() => saveField(field.key, fieldValues[field.key] ?? '')}
+              placeholder={field.placeholder}
+              className="h-8 text-sm"
+            />
           </div>
         ))}
         {extraContent}
         <div className="col-span-2">
           <div className="mb-1 flex items-center gap-1.5">
-            <Label className="font-normal text-xs">{chatIdsConfig.label}</Label>
+            <Label htmlFor={chatIdsInputId} className="font-normal text-xs">
+              {chatIdsConfig.label}
+            </Label>
             <HelpTooltip content={chatIdsConfig.hint} />
           </div>
           <Input
+            id={chatIdsInputId}
             value={chatIds}
             onChange={(e) => setChatIds(e.target.value)}
             onBlur={saveChatIds}
@@ -144,7 +152,10 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
             className="h-8 text-sm"
           />
           {!chatIds.trim() && idsKey === 'allowed_chat_ids' && (
-            <span className="mt-1 block text-xs text-warning">{t('agent.channels.chatIdsAutoTrackHint')}</span>
+            <span
+              className={cn('mt-1 block text-xs', settingsLayout ? 'leading-5 text-muted-foreground' : 'text-warning')}>
+              {t(settingsLayout ? 'agent.channels.chatIdsEmptyHint' : 'agent.channels.chatIdsAutoTrackHint')}
+            </span>
           )}
           {chatIdsConfig.extraHint && <span className="mt-1 block text-xs text-info">{chatIdsConfig.extraHint}</span>}
         </div>
@@ -411,10 +422,12 @@ export const DiscordForm: FC<ChannelFormProps> = (props) => {
 }
 
 export const QQForm: FC<ChannelFormProps> = (props) => {
-  const { channel, onConfigChange } = props
+  const { channel, onConfigChange, settingsLayout } = props
   const { t } = useTranslation()
   const cfg = channel.config
   const mentionOnly = (cfg.mention_only as boolean) ?? true
+  const chatIdsHint = t('agent.channels.qq.chatIdsHint')
+  const userIdHint = t('agent.channels.qq.whoamiTip')
 
   return (
     <ChannelFieldsForm
@@ -424,24 +437,25 @@ export const QQForm: FC<ChannelFormProps> = (props) => {
         {
           key: 'app_id',
           label: t('agent.channels.qq.appId'),
-          placeholder: t('agent.channels.qq.appIdPlaceholder')
+          placeholder: settingsLayout ? undefined : t('agent.channels.qq.appIdPlaceholder')
         },
         {
           key: 'client_secret',
           label: t('agent.channels.qq.clientSecret'),
-          placeholder: t('agent.channels.qq.clientSecretPlaceholder'),
+          placeholder: settingsLayout ? undefined : t('agent.channels.qq.clientSecretPlaceholder'),
           secret: true
         }
       ]}
       chatIds={{
         label: t('agent.channels.qq.chatIds'),
         placeholder: t('agent.channels.qq.chatIdsPlaceholder'),
-        hint: t('agent.channels.qq.chatIdsHint'),
-        extraHint: t('agent.channels.qq.whoamiTip')
+        hint: settingsLayout ? `${chatIdsHint} ${userIdHint}` : chatIdsHint,
+        extraHint: settingsLayout ? undefined : userIdHint
       }}
       extraContent={
-        <div className="col-span-2 flex items-center gap-3 pt-1">
+        <div className={cn('col-span-2 flex items-center gap-3 pt-1', settingsLayout && 'justify-between')}>
           <Switch
+            className={settingsLayout ? 'order-last' : undefined}
             checked={mentionOnly}
             aria-label={t('agent.channels.qq.mentionOnlyLabel')}
             onCheckedChange={(checked) => onConfigChange({ configPatch: { mention_only: checked } })}
@@ -458,8 +472,10 @@ export const QQForm: FC<ChannelFormProps> = (props) => {
 
 type WeChatStatus = 'idle' | 'pending' | 'confirmed' | 'expired' | 'disconnected' | 'error'
 
-export const WeChatForm: FC<ChannelFormProps & { onRemove?: () => void }> = ({ onRemove, ...props }) => {
-  const { channel, draft } = props
+export const WeChatForm: FC<
+  ChannelFormProps & { onRemove?: () => void; loginStatusContainer?: HTMLDivElement | null }
+> = ({ onRemove, loginStatusContainer, ...props }) => {
+  const { channel, draft, settingsLayout } = props
   const { t } = useTranslation()
   const chatIds = (
     <ChannelFieldsForm
@@ -519,56 +535,93 @@ export const WeChatForm: FC<ChannelFormProps & { onRemove?: () => void }> = ({ o
     )
   }
 
+  const connectedLabel = (
+    <>
+      <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-success" />
+      <span className="text-xs text-success">{t('agent.channels.wechat.connected')}</span>
+    </>
+  )
+  const headerStatus =
+    status === 'confirmed' && loginStatusContainer
+      ? createPortal(
+          loginUserId ? (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="ghost" size="sm" className="min-h-6 gap-1.5 px-1.5 text-success">
+                  {connectedLabel}
+                  <ChevronDown className="size-3" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="flex w-64 items-start gap-2 p-3"
+                aria-label={t('agent.channels.wechat.userId')}>
+                <div className="min-w-0 flex-1 space-y-1 text-xs">
+                  <div className="text-muted-foreground">{t('agent.channels.wechat.userId')}</div>
+                  <code className="block break-all select-all">{loginUserId}</code>
+                </div>
+                <CopyButton
+                  tooltip={t('common.copy')}
+                  textToCopy={loginUserId}
+                  successFeedback="icon"
+                  className="grid size-7 shrink-0 place-items-center"
+                />
+              </PopoverContent>
+            </Popover>
+          ) : (
+            <span className="flex items-center gap-1.5">{connectedLabel}</span>
+          ),
+          loginStatusContainer
+        )
+      : null
+
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          {status === 'confirmed' && (
-            <>
-              <span className="inline-block h-2 w-2 rounded-full bg-success" />
-              <span className="text-xs text-success">{t('agent.channels.wechat.connected')}</span>
-            </>
-          )}
-          {status === 'disconnected' && (
-            <>
-              <span className="inline-block h-2 w-2 rounded-full bg-error" />
-              <span className="text-xs text-error">{t('agent.channels.wechat.disconnected')}</span>
-            </>
-          )}
-          {status === 'expired' && (
-            <>
-              <span className="inline-block h-2 w-2 rounded-full bg-error" />
-              <span className="text-xs text-error">{t('agent.channels.wechat.qrExpired')}</span>
-            </>
-          )}
-          {status === 'error' && (
-            <ErrorNotice
-              variant="inline"
-              className="flex-1"
-              title={t('agent.channels.error')}
-              detail={
-                loginFault != null ? (
-                  <ErrorDetailAction
-                    error={loginFault}
-                    message={t('agent.channels.error')}
-                    source="settings.channels"
-                    operation="channel.wechat.login"
-                    recordId={channel.id}
-                  />
-                ) : undefined
-              }
-            />
-          )}
-          {(status === 'idle' || status === 'pending') && (
-            <span className="text-xs text-info">{t('agent.channels.wechat.loginHint')}</span>
+      {headerStatus ?? (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            {status === 'confirmed' && connectedLabel}
+            {status === 'disconnected' && (
+              <>
+                <span className="inline-block h-2 w-2 rounded-full bg-error" />
+                <span className="text-xs text-error">{t('agent.channels.wechat.disconnected')}</span>
+              </>
+            )}
+            {status === 'expired' && (
+              <>
+                <span className="inline-block h-2 w-2 rounded-full bg-error" />
+                <span className="text-xs text-error">{t('agent.channels.wechat.qrExpired')}</span>
+              </>
+            )}
+            {status === 'error' && (
+              <ErrorNotice
+                variant="inline"
+                className="flex-1"
+                title={t('agent.channels.error')}
+                detail={
+                  loginFault != null ? (
+                    <ErrorDetailAction
+                      error={loginFault}
+                      message={t('agent.channels.error')}
+                      source="settings.channels"
+                      operation="channel.wechat.login"
+                      recordId={channel.id}
+                    />
+                  ) : undefined
+                }
+              />
+            )}
+            {(status === 'idle' || status === 'pending') && (
+              <span className="text-xs text-info">{t('agent.channels.wechat.loginHint')}</span>
+            )}
+          </div>
+          {!settingsLayout && loginUserId && status === 'confirmed' && (
+            <span className="text-xs text-foreground-tertiary">
+              User ID: <code className="rounded bg-muted px-1 select-all">{loginUserId}</code>
+            </span>
           )}
         </div>
-        {loginUserId && status === 'confirmed' && (
-          <span className="text-xs text-foreground-tertiary">
-            User ID: <code className="rounded bg-muted px-1 select-all">{loginUserId}</code>
-          </span>
-        )}
-      </div>
+      )}
 
       {chatIds}
 

@@ -41,6 +41,7 @@ export interface DoctorDialogParams {
   readonly errorContext?: AppErrorContext
   /** Frozen AI snapshot from the error detail. A contextual report does not replace a missing one with the global analysis. */
   readonly aiDiagnosis?: DiagnosticAiDiagnosis
+  readonly settingsLayout?: boolean
 }
 
 type DoctorDialogProps = DoctorDialogParams & PopupInjectedProps<Record<string, never>>
@@ -52,6 +53,7 @@ export function DoctorDialog({
   initialDescription,
   initialPanel,
   initialRunTier,
+  settingsLayout,
   open,
   resolve
 }: DoctorDialogProps) {
@@ -200,6 +202,7 @@ export function DoctorDialog({
             ref={reportPanelRef}
             aiDiagnosis={panelDiagnosis}
             chatTopicId={chatTopicId}
+            settingsLayout={settingsLayout}
             description={controller.session.descriptionDraft}
             errorContext={errorContext}
             onBusyChange={setReportBusy}

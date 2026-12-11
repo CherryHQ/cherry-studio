@@ -18,10 +18,12 @@ import {
   getClaudeCodeExitCategory,
   getClaudeCodeExitInfo,
   getLocalModelResolutionFailure,
+  getProviderAuthenticationFailure,
   isClaudeCodeNotLoggedIn,
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
 import { isLikelyInLanguage } from '@renderer/utils/errorLanguage'
+import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
@@ -51,8 +53,11 @@ const NOTICE_KEYS: Record<ErrorCategory, { readonly title: string; readonly info
   ocr: { title: 'error.notice.ocr.title', info: 'error.notice.ocr.info' },
   mcp: { title: 'error.notice.mcp.title', info: 'error.notice.mcp.info' },
   parse: { title: 'error.notice.parse.title', info: 'error.notice.parse.info' },
+  // The diagnosis already says what failed and to retry or restart.
+  dsh: { title: 'error.diagnosis.dsh' },
   unknown: { title: 'error.diagnosis.unknown' }
 }
+const CODEX_MODEL_UNSUPPORTED_KEY = 'error.diagnosis.codex_model_unsupported'
 const RETRY_CATEGORIES: ReadonlySet<ErrorCategory> = new Set<ErrorCategory>(['server', 'stream', 'parse'])
 
 interface Props {
@@ -119,7 +124,8 @@ const MessageErrorInfo: React.FC<{
     openErrorDetail,
     navigateErrorTarget,
     notifyError,
-    regenerateMessage
+    regenerateMessage,
+    renderLocalAgentUpgrade
   } = useMessageListActions()
   const { setTimeoutTimer } = useTimer()
   const { t, i18n } = useTranslation()
@@ -136,12 +142,45 @@ const MessageErrorInfo: React.FC<{
   const claudeCodeExitMessage = getClaudeCodeExitMessage(error, t)
   const unattributedClaudeCodeExit = isUnattributedClaudeCodeExit(error)
   const claudeCodeLogin = isClaudeCodeNotLoggedIn(error)
-  const appOwnedErrorKey = typeof errorI18nKey === 'string' ? `error.${errorI18nKey}` : ''
+  const isOutputTruncation =
+    errorI18nKey === 'output_token_limit_reached' ||
+    (!errorI18nKey && errorMessage === 'Durable response ended: length')
+  const appOwnedErrorKey = isOutputTruncation
+    ? 'error.output_token_limit_reached'
+    : typeof errorI18nKey === 'string'
+      ? `error.${errorI18nKey}`
+      : ''
   const hasAppOwnedI18nKey = appOwnedErrorKey !== '' && i18n.exists(appOwnedErrorKey)
+  // A key that names an explicit provider or interpolates <provider> stays in the info (link form).
+  const useAppOwnedHeading =
+    hasAppOwnedI18nKey && (isOutputTruncation || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
   const messageErrorKey = errorMessage ? `error.${errorMessage}` : ''
 
-  const providerId = getMessageListItemModel(message)?.provider ?? errorProviderId
+  const authentication = getProviderAuthenticationFailure(error)
+  const executionFailure = error?.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
+  const failureProviderId = executionFailure?.failure?.context?.providerId
+  const providerId =
+    authentication?.providerId ??
+    getMessageListItemModel(message)?.provider ??
+    errorProviderId ??
+    (typeof failureProviderId === 'string' && failureProviderId && !failureProviderId.startsWith('runtime:')
+      ? failureProviderId
+      : undefined)
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
+  // A numbered 402 names the affordable budget, unlike a bare exhausted-quota rejection.
+  const creditReservation = useMemo(() => {
+    if (classification.category !== 'quota') return undefined
+    const responseBodyText = typeof errorBag?.responseBody === 'string' ? errorBag.responseBody : ''
+    let dataText = ''
+    if (errorBag?.data !== undefined && errorBag.data !== null) {
+      try {
+        dataText = typeof errorBag.data === 'string' ? errorBag.data : JSON.stringify(errorBag.data)
+      } catch {
+        // Ignore non-serializable provider data.
+      }
+    }
+    return parseInsufficientCreditMaxTokens([errorMessage ?? '', responseBodyText, dataText].filter(Boolean).join('\n'))
+  }, [classification.category, errorBag, errorMessage])
   const providerName = useProviderDisplayName(providerId)
   const category = classification.category
   const localModelFailure = useMemo(() => getLocalModelResolutionFailure(error), [error])
@@ -154,13 +193,18 @@ const MessageErrorInfo: React.FC<{
     ? t('models.detail.quota_insufficient_for_request')
     : claudeCodeLogin
       ? t('error.notice.claude_code_login.title')
-      : hasAppOwnedI18nKey && !errorProviderId
+      : useAppOwnedHeading
         ? t(appOwnedErrorKey)
         : localModelFailure
           ? t(NOTICE_KEYS.model.title)
           : unattributedClaudeCodeExit && claudeCodeExitMessage
             ? claudeCodeExitMessage
-            : t(NOTICE_KEYS[category].title)
+            : creditReservation
+              ? t('error.diagnosis.quota_insufficient_credit_max_tokens', {
+                  requested: String(creditReservation.requested),
+                  affordable: String(creditReservation.affordable)
+                })
+              : t(NOTICE_KEYS[category].title)
 
   const diagnosisFault = [
     message.id,
@@ -207,7 +251,12 @@ const MessageErrorInfo: React.FC<{
     if (claudeCodeExitMessage) return claudeCodeExitMessage
     if (claudeCodeLogin) return t('error.notice.claude_code_login.info')
     if (hasAppOwnedI18nKey) {
-      if (errorProviderId) return <ProviderLinkedErrorText i18nKey={appOwnedErrorKey} providerId={errorProviderId} />
+      // The output cutoff heading already says what happened and how to recover.
+      if (isOutputTruncation) return undefined
+      const linkedProviderId = useAppOwnedHeading ? undefined : (errorProviderId ?? providerId)
+      if (linkedProviderId) {
+        return <ProviderLinkedErrorText i18nKey={appOwnedErrorKey} providerId={linkedProviderId} />
+      }
       // The detail key carries the localized "why" (e.g. which OCR path failed).
       const detailKey = typeof errorBag?.detailI18nKey === 'string' ? `error.${errorBag.detailI18nKey}` : ''
       return detailKey && i18n.exists(detailKey)
@@ -217,11 +266,20 @@ const MessageErrorInfo: React.FC<{
     if (messageErrorKey && i18n.exists(messageErrorKey)) return t(messageErrorKey)
     if (localModelFailure) {
       const { providerId: failedProviderId, modelId } = localModelFailure
-      if (!modelId && failedProviderId) return t('error.diagnosis.provider_unavailable', { provider: failedProviderId })
-      if (!modelId) return t('code.select_provider_model')
-      return t('error.diagnosis.model_unavailable', {
-        model: failedProviderId ? `${failedProviderId}/${modelId}` : modelId
-      })
+      if (modelId) {
+        return t('error.diagnosis.model_unavailable', {
+          model: failedProviderId ? `${failedProviderId}/${modelId}` : modelId
+        })
+      }
+      if (failedProviderId) {
+        const labelKey = getProviderLabelKey(failedProviderId, '')
+        return t('error.diagnosis.provider_unavailable', { provider: labelKey ? t(labelKey) : failedProviderId })
+      }
+      return t('code.select_provider_model')
+    }
+    // A specific diagnosis (e.g. a local agent that needs sign-in) is more precise than the category info.
+    if (classification.i18nKey !== `error.diagnosis.${category}` && i18n.exists(classification.i18nKey)) {
+      return t(classification.i18nKey, { provider: providerName })
     }
     const infoKey = NOTICE_KEYS[category].info
     if (infoKey) {
@@ -268,7 +326,7 @@ const MessageErrorInfo: React.FC<{
     }
   }
 
-  const navTarget = cherryCloudQuotaRejection ? null : classification.navTarget
+  const navTarget = cherryCloudQuotaRejection || useAppOwnedHeading ? null : classification.navTarget
   const canRetry = !!regenerateMessage && RETRY_CATEGORIES.has(category) && message.status !== 'pending'
   let action: ErrorNoticeAction | undefined
   if (navTarget && navigateErrorTarget) {
@@ -294,6 +352,7 @@ const MessageErrorInfo: React.FC<{
       info={info}
       wrapInfo={currentDiagnosis?.status === 'failed'}
       action={action}
+      extra={classification.i18nKey === CODEX_MODEL_UNSUPPORTED_KEY ? renderLocalAgentUpgrade?.() : undefined}
       onOpenDetail={openErrorDetail ? showErrorDetail : undefined}
       onDismiss={removeMessageErrorPart ? onRemoveErrorPart : undefined}
     />

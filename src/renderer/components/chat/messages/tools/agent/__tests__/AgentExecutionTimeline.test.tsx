@@ -148,3 +148,37 @@ it('applies an addressed continuation event to the list summary without rereadin
     vi.restoreAllMocks()
   }
 })
+
+it('renders a persisted ACP AskUserQuestion part with AskUserQuestionCard instead of generic AcpTool', async () => {
+  const part: CherryMessagePart = {
+    type: 'dynamic-tool',
+    toolCallId: 'acp-ask-card',
+    toolName: 'ACP: AskUserQuestion',
+    state: 'output-available',
+    input: {
+      localAcpTool: {
+        title: 'AskUserQuestion',
+        name: 'AskUserQuestion',
+        status: 'completed',
+        rawInput: {
+          questions: [
+            {
+              question: 'Which environment?',
+              header: 'Environment',
+              options: [{ label: 'Staging' }, { label: 'Production' }]
+            }
+          ]
+        }
+      }
+    },
+    output: { answers: { 'Which environment?': 'Production' } }
+  }
+  const user = userEvent.setup()
+  render(<AgentExecutionTimeline toolResponse={buildToolResponseFromPart(part) as NormalToolResponse} />)
+
+  expect(screen.getByText(`1 ${i18next.t('agent.askUserQuestion.answered')}`)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: new RegExp(i18next.t('agent.askUserQuestion.title')) }))
+  expect(screen.getByText('Which environment?')).toBeVisible()
+  expect(screen.getByText('Production')).toBeVisible()
+  expect(screen.queryByText(i18next.t('message.tools.sections.input'))).not.toBeInTheDocument()
+})

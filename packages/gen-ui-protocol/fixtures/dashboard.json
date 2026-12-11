@@ -1,0 +1,265 @@
+{
+  "elements": [
+    {
+      "id": "root",
+      "type": "Stack",
+      "props": {
+        "gap": "lg"
+      },
+      "children": ["header", "metrics", "charts", "status", "detail"]
+    },
+    {
+      "id": "header",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "align": "center",
+        "justify": "between"
+      },
+      "children": ["title", "period"]
+    },
+    {
+      "id": "title",
+      "type": "Text",
+      "props": {
+        "text": "November operations overview",
+        "variant": "title"
+      }
+    },
+    {
+      "id": "period",
+      "type": "Badge",
+      "props": {
+        "label": "Monthly",
+        "tone": "neutral"
+      }
+    },
+    {
+      "id": "metrics",
+      "type": "Grid",
+      "props": {
+        "columns": 4,
+        "gap": "md"
+      },
+      "children": ["revenue", "orders", "refund", "costs", "churn", "latency", "nps"]
+    },
+    {
+      "id": "revenue",
+      "type": "Metric",
+      "props": {
+        "label": "Revenue",
+        "value": "$184,000",
+        "delta": "+12.4%",
+        "trend": "up"
+      }
+    },
+    {
+      "id": "orders",
+      "type": "Metric",
+      "props": {
+        "label": "Orders",
+        "value": "8,421",
+        "delta": "-3.1%",
+        "trend": "down"
+      }
+    },
+    {
+      "id": "refund",
+      "type": "Metric",
+      "props": {
+        "label": "Refund rate",
+        "value": "1.8%",
+        "delta": "0.0%",
+        "trend": "flat"
+      }
+    },
+    {
+      "id": "costs",
+      "type": "Metric",
+      "props": {
+        "label": "Shipping costs",
+        "value": "$21,300",
+        "delta": "+9.0%",
+        "trend": "up",
+        "tone": "error"
+      }
+    },
+    {
+      "id": "churn",
+      "type": "Metric",
+      "props": {
+        "label": "Churn",
+        "value": "2.1%",
+        "delta": "-0.6%",
+        "trend": "down",
+        "tone": "success"
+      }
+    },
+    {
+      "id": "latency",
+      "type": "Metric",
+      "props": {
+        "label": "Checkout latency",
+        "value": "840 ms",
+        "delta": "+60 ms",
+        "trend": "up",
+        "tone": "warning"
+      }
+    },
+    {
+      "id": "nps",
+      "type": "Metric",
+      "props": {
+        "label": "NPS",
+        "value": "46",
+        "delta": "+2",
+        "trend": "up",
+        "tone": "neutral"
+      }
+    },
+    {
+      "id": "charts",
+      "type": "Grid",
+      "props": {
+        "columns": 2,
+        "gap": "sm"
+      },
+      "children": ["channels", "dau", "categories", "regions"]
+    },
+    {
+      "id": "channels",
+      "type": "Chart",
+      "props": {
+        "type": "bar",
+        "title": "Revenue by channel ($k)",
+        "categories": ["Sep", "Oct", "Nov"],
+        "series": [
+          {
+            "name": "Online",
+            "values": [52, 61, 70]
+          },
+          {
+            "name": "Stores",
+            "values": [48, 50, 58]
+          }
+        ],
+        "height": "md",
+        "stacked": true
+      }
+    },
+    {
+      "id": "dau",
+      "type": "Chart",
+      "props": {
+        "type": "line",
+        "title": "Daily active users",
+        "categories": ["Week 1", "Week 2", "Week 3", "Week 4"],
+        "series": [
+          {
+            "name": "DAU",
+            "values": [12000, 13400, 12900, 15100]
+          }
+        ],
+        "height": "sm"
+      }
+    },
+    {
+      "id": "categories",
+      "type": "Chart",
+      "props": {
+        "type": "pie",
+        "title": "Sales by category",
+        "categories": ["Electronics", "Home", "Apparel"],
+        "series": [
+          {
+            "name": "Share",
+            "values": [45, 30, 25]
+          }
+        ],
+        "height": "lg"
+      }
+    },
+    {
+      "id": "regions",
+      "type": "Chart",
+      "props": {
+        "type": "bar",
+        "categories": ["East", "South", "North"],
+        "series": [
+          {
+            "name": "Orders",
+            "values": [3200, 2800, 2400]
+          }
+        ],
+        "horizontal": true
+      }
+    },
+    {
+      "id": "status",
+      "type": "Card",
+      "props": {
+        "title": "Progress",
+        "padding": "md"
+      },
+      "children": ["progressList"]
+    },
+    {
+      "id": "progressList",
+      "type": "Grid",
+      "props": {
+        "columns": 1,
+        "gap": "none"
+      },
+      "children": ["target", "campaign"]
+    },
+    {
+      "id": "target",
+      "type": "Progress",
+      "props": {
+        "value": 86,
+        "label": "Quarterly target"
+      }
+    },
+    {
+      "id": "campaign",
+      "type": "Progress",
+      "props": {
+        "value": 40
+      }
+    },
+    {
+      "id": "detail",
+      "type": "Table",
+      "props": {
+        "columns": [
+          {
+            "key": "sku",
+            "label": "Product"
+          },
+          {
+            "key": "units",
+            "label": "Units",
+            "align": "end"
+          },
+          {
+            "key": "note",
+            "label": "Note",
+            "align": "start"
+          }
+        ],
+        "rows": [
+          {
+            "sku": "Wireless earbuds",
+            "units": 1520,
+            "note": "On sale"
+          },
+          {
+            "sku": "Travel mug",
+            "units": 980,
+            "note": null
+          }
+        ]
+      }
+    }
+  ]
+}

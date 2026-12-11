@@ -8,6 +8,7 @@ import { FilePreviewLayout } from '@cherrystudio/file-preview/react'
 import { EmptyState } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { readTextFile } from '@renderer/utils/file'
 import { FILE_EDIT_MAX_SIZE_BYTES } from '@shared/types/file'
 
 import type { FilePreviewPluginProps } from '../../types'
@@ -148,7 +149,7 @@ export default function TextFilePreview({
           return
         }
 
-        const content = await window.api.fs.readText(filePath)
+        const content = await readTextFile(filePath, { detectEncoding: true })
         if (!cancelled) setLoadState({ status: 'ready', content })
       } catch (error) {
         if (cancelled) return

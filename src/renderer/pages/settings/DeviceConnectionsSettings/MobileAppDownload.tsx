@@ -9,12 +9,12 @@ import googlePlayLogo from '@renderer/assets/images/deviceConnections/google-pla
 import iosLogo from '@renderer/assets/images/deviceConnections/ios.svg'
 import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
 import { ErrorNotice } from '@renderer/components/ErrorNotice'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { ipcApi } from '@renderer/ipc'
-import { getAppEdition } from '@renderer/utils/appEdition'
 
 export function MobileAppDownload() {
   const { t } = useTranslation()
-  const edition = getAppEdition()
+  const edition = useAppEdition()
   const [platform, setPlatform] = useState('ios')
   const {
     data: androidUrl,
