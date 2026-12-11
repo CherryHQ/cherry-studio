@@ -978,6 +978,10 @@
       "status": "desktop-only",
       "reason": "Desktop KnowledgeBase service scope resolution"
     },
+    "src/main/ai/utils/maskedGoogleInlineLimit.ts": {
+      "status": "desktop-only",
+      "reason": "Uses native sharp and Buffer for Desktop Google inline image compression"
+    },
     "src/main/ai/utils/modelParameters.ts": {
       "status": "pending",
       "phase": "1C",
