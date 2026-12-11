@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.9
+
+### Patch Changes
+
+- [#25995](https://github.com/CherryHQ/cherry-studio/pull/25995) [`01d46a2`](https://github.com/CherryHQ/cherry-studio/commit/01d46a2ff39ecea55f3ddc9c7a86c72789df8dc1) Thanks [@ZKunZhang](https://github.com/ZKunZhang)! - Hide the page count and navigation in continuous DOCX previews that have no explicit page breaks.
+
 ## 0.5.8
 
 ### Patch Changes
