@@ -1,20 +1,4 @@
-interface ParsedDataUrl {
-  mediaType?: string
-  isBase64: boolean
-  data: string
-}
-
-function parseDataUrl(url: string): ParsedDataUrl | null {
-  if (url.slice(0, 5).toLowerCase() !== 'data:') return null
-  const commaIndex = url.indexOf(',')
-  if (commaIndex === -1) return null
-
-  const header = url.slice(5, commaIndex)
-  const [rawMediaType, ...parameters] = header.split(';')
-  const isBase64 = parameters.some((parameter) => parameter.trim().toLowerCase() === 'base64')
-  const mediaType = rawMediaType.trim().toLowerCase() || undefined
-  return { mediaType, isBase64, data: url.slice(commaIndex + 1) }
-}
+import { parseDataUrl } from './dataUrl'
 
 /**
  * LM Studio's OpenAI-compatible endpoint expects image data as bare base64 when

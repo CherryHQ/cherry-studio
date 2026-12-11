@@ -123,6 +123,21 @@
         "default": "./dist/middlewares.cjs"
       },
       "default": "./dist/middlewares.mjs"
+    },
+    "./providers": {
+      "react-native": {
+        "types": "./dist/providers.d.mts",
+        "default": "./dist/providers.mjs"
+      },
+      "import": {
+        "types": "./dist/providers.d.mts",
+        "default": "./dist/providers.mjs"
+      },
+      "require": {
+        "types": "./dist/providers.d.cts",
+        "default": "./dist/providers.cjs"
+      },
+      "default": "./dist/providers.mjs"
     }
   },
   "publishConfig": {
@@ -139,9 +154,18 @@
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/model-runtime/tsconfig.json"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^3.0.125",
+    "@ai-sdk/gateway": "^3.0.104",
+    "@ai-sdk/google": "3.0.146",
+    "@ai-sdk/openai": "^3.0.137",
+    "@ai-sdk/openai-compatible": "^2.0.72",
     "@ai-sdk/provider": "^3.0.15",
     "@ai-sdk/provider-utils": "^4.0.48",
-    "tokenx": "^1.1.0"
+    "@cherrystudio/ai-sdk-provider": "workspace:*",
+    "@cherrystudio/provider-registry": "workspace:*",
+    "ollama-ai-provider-v2": "3.3.1",
+    "tokenx": "^1.1.0",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/node": "^24.10.4",

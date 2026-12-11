@@ -139,6 +139,9 @@ for (const file of manifestKeys) {
     if (file.startsWith('src/main/ai/runtime/aiSdk/params/features/')) {
       errors.push(`${file} under params/features/ cannot remain pending after Phase 1B`)
     }
+    if (file.startsWith('src/main/ai/provider/custom/')) {
+      errors.push(`${file} under provider/custom/ cannot remain pending after Phase 1B-2`)
+    }
   } else if (entry.status === 'desktop-only') {
     if (typeof entry.reason !== 'string' || entry.reason.trim().length === 0) {
       errors.push(`${file} (desktop-only) must include a concise reason`)
@@ -159,5 +162,5 @@ for (const file of manifestKeys) {
 
 console.log(
   `check:migration passed (${manifestKeys.length} tracked files across ${manifest.roots.length} roots: ` +
-    `sunk=${counts.sunk}, adapter=${counts.adapter}, pending=${counts.pending}, desktop-only=${counts['desktop-only']}; params/features pending=0)`
+    `sunk=${counts.sunk}, adapter=${counts.adapter}, pending=${counts.pending}, desktop-only=${counts['desktop-only']}; params/features pending=0, provider/custom pending=0)`
 )

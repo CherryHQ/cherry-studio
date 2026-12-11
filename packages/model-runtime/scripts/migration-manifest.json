@@ -122,13 +122,13 @@
     },
     "packages/aiCore/src/core/plugins/built-in/index.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Built-in plugin barrel"
+      "phase": "1C",
+      "reason": "Built-in plugin barrel planned with Phase 1C aiCore executor cutover"
     },
     "packages/aiCore/src/core/plugins/built-in/providerToolPlugin.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Provider tool plugin planned alongside cloud extensions"
+      "phase": "1C",
+      "reason": "Provider tool plugin coupled to ExtensionRegistry planned for Phase 1C"
     },
     "packages/aiCore/src/core/plugins/index.ts": {
       "status": "pending",
@@ -147,43 +147,43 @@
     },
     "packages/aiCore/src/core/providers/core/ExtensionRegistry.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Registry implementation planned alongside cloud extensions"
+      "phase": "1C",
+      "reason": "Registry implementation coupled to aiCore ExtensionRegistry planned for Phase 1C"
     },
     "packages/aiCore/src/core/providers/core/ProviderExtension.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "ProviderExtension base planned alongside cloud extensions"
+      "phase": "1C",
+      "reason": "ProviderExtension base coupled to ExtensionRegistry planned for Phase 1C"
     },
     "packages/aiCore/src/core/providers/core/initialization.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Core SDK extensions planned for Phase 1B-2 explicit registration"
+      "phase": "1C",
+      "reason": "Core SDK extensions coupled to ExtensionRegistry planned for Phase 1C"
     },
     "packages/aiCore/src/core/providers/core/utils.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Private key and creation helpers planned for Phase 1B-2"
+      "phase": "1C",
+      "reason": "Private key and creation helpers planned for Phase 1C"
     },
     "packages/aiCore/src/core/providers/index.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Provider exports barrel"
+      "phase": "1C",
+      "reason": "Provider exports barrel planned for Phase 1C"
     },
     "packages/aiCore/src/core/providers/openaiCompatible/rerankingModel.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "OpenAI-compatible reranking re-export"
+      "phase": "1C",
+      "reason": "OpenAI-compatible reranking re-export planned for Phase 1C"
     },
     "packages/aiCore/src/core/providers/types/index.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Provider extension types"
+      "phase": "1C",
+      "reason": "Provider extension types coupled to coreExtensions planned for Phase 1C"
     },
     "packages/aiCore/src/core/providers/types/toolFactory.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Provider tool factory types"
+      "phase": "1C",
+      "reason": "Provider tool factory types planned for Phase 1C"
     },
     "packages/aiCore/src/core/runtime/errors.ts": {
       "status": "pending",
@@ -365,28 +365,27 @@
       "reason": "Pure base provider SDK config core planned for Phase 1C with host adapters"
     },
     "src/main/ai/provider/constants.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Provider constants"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/constants.ts"
     },
     "src/main/ai/provider/credential.ts": {
       "status": "desktop-only",
       "reason": "Desktop AiUsageRecordService credential receipt adapter"
     },
     "src/main/ai/provider/custom/aihubmix/aihubmixFlux.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure transport after injecting fallback error text"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/aihubmix/aihubmixFlux.ts",
+      "note": "Injects Desktop i18n paintings.generate_failed fallback message"
     },
     "src/main/ai/provider/custom/aihubmix/aihubmixImageModel.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Image model using injected logger and fallback text"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/aihubmix/aihubmixImageModel.ts",
+      "note": "Injects Desktop loggerService and i18n fallback messages"
     },
     "src/main/ai/provider/custom/aihubmix/aihubmixProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure custom provider planned for Phase 1B-2"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/aihubmix/aihubmixProvider.ts",
+      "note": "Wires Desktop createAihubmixImageModel with logger and i18n"
     },
     "src/main/ai/provider/custom/comfyui/comfyuiHttp.ts": {
       "status": "desktop-only",
@@ -413,54 +412,49 @@
       "reason": "ComfyUI desktop workflow graph converter"
     },
     "src/main/ai/provider/custom/dashscope/dashscopeProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure custom provider planned for Phase 1B-2"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/dashscope/dashscopeProvider.ts",
+      "note": "Wires Desktop undici-backed createDashScopeTransport"
     },
     "src/main/ai/provider/custom/dashscope/dashscopeTransport.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Image transport after injecting host fetch to drop undici Agent"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/dashscope/dashscopeTransport.ts",
+      "note": "Injects Desktop Node undici long-running Agent dispatcher and DEFAULT_TIMEOUT"
     },
     "src/main/ai/provider/custom/dashscope/dashscopeWebExtractor.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure response extractor planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/dashscopeWebExtractor.ts"
     },
     "src/main/ai/provider/custom/dmxapi/dmxapiImageRouting.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure image routing planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/dmxapi/dmxapiImageRouting.ts"
     },
     "src/main/ai/provider/custom/dmxapi/dmxapiProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure custom provider planned for Phase 1B-2"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/dmxapi/dmxapiProvider.ts",
+      "note": "Wires Desktop createDmxapiTransport with i18n"
     },
     "src/main/ai/provider/custom/dmxapi/dmxapiTransport.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Image transport after injecting fallback error text"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/dmxapi/dmxapiTransport.ts",
+      "note": "Injects Desktop i18n paintings.generate_failed fallback message"
     },
     "src/main/ai/provider/custom/gateway/gatewayImageModel.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure gateway image model planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/gateway/gatewayImageModel.ts"
     },
     "src/main/ai/provider/custom/gateway/gatewayProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure gateway provider planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/gateway/gatewayProvider.ts"
     },
     "src/main/ai/provider/custom/imageGenerationModel.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Portable image generation model wrapper planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/image/imageGenerationModel.ts"
     },
     "src/main/ai/provider/custom/imageTransportRegistry.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Portable transport router with Desktop-pluggable ComfyUI planned for Phase 1B-2"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/image/imageTransportRegistry.ts",
+      "note": "Registers Desktop ComfyUI and Desktop undici transport builders alongside portable registry"
     },
     "src/main/ai/provider/custom/localEmbedding/localEmbeddingProvider.ts": {
       "status": "desktop-only",
@@ -471,79 +465,70 @@
       "reason": "Calls EmbeddingInferenceService via @application"
     },
     "src/main/ai/provider/custom/minimax/minimaxImageModel.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure minimax image model planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/minimax/minimaxImageModel.ts"
     },
     "src/main/ai/provider/custom/minimax/minimaxProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure minimax provider planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/minimax/minimaxProvider.ts"
     },
     "src/main/ai/provider/custom/modelscope/modelscopeProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure modelscope provider planned for Phase 1B-2"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/modelscope/modelscopeProvider.ts",
+      "note": "Wires Desktop undici-backed createModelscopeTransport"
     },
     "src/main/ai/provider/custom/modelscope/modelscopeTransport.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Image transport after injecting host fetch to drop undici Agent"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/modelscope/modelscopeTransport.ts",
+      "note": "Injects Desktop Node undici long-running Agent dispatcher and DEFAULT_TIMEOUT"
     },
     "src/main/ai/provider/custom/moonshotProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure moonshot provider planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/moonshotProvider.ts"
     },
     "src/main/ai/provider/custom/newapiProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure newapi provider planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/newapiProvider.ts"
     },
     "src/main/ai/provider/custom/ollama/ollamaProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure ollama provider planned for Phase 1B-2"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/ollama/ollamaProvider.ts",
+      "note": "Wires Desktop undici-backed createOllamaTransport"
     },
     "src/main/ai/provider/custom/ollama/ollamaTransport.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Image transport after injecting host fetch to drop undici Agent"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/ollama/ollamaTransport.ts",
+      "note": "Injects Desktop Node undici long-running Agent dispatcher when caller fetch is unset"
     },
     "src/main/ai/provider/custom/ovms/ovmsProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "OpenVINO provider module"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/ovms/ovmsProvider.ts"
     },
     "src/main/ai/provider/custom/ovms/ovmsTransport.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "OpenVINO transport module"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/ovms/ovmsTransport.ts"
     },
     "src/main/ai/provider/custom/ppio/ppioProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure PPIO provider planned for Phase 1B-2"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/ppio/ppioProvider.ts",
+      "note": "Wires Desktop undici-backed createPpioTransport"
     },
     "src/main/ai/provider/custom/ppio/ppioTransport.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Image transport after injecting host fetch to drop undici Agent"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/ppio/ppioTransport.ts",
+      "note": "Injects Desktop Node undici long-running Agent dispatcher and DEFAULT_TIMEOUT"
     },
     "src/main/ai/provider/custom/readErrorMessage.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure HTTP error message extractor planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/image/readErrorMessage.ts"
     },
     "src/main/ai/provider/custom/silicon/SiliconImageModel.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure SiliconFlow image model planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/silicon/siliconImageModel.ts"
     },
     "src/main/ai/provider/custom/silicon/siliconProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure SiliconFlow provider planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/silicon/siliconProvider.ts"
     },
     "src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts": {
       "status": "desktop-only",
@@ -554,54 +539,50 @@
       "reason": "Desktop image job queue types"
     },
     "src/main/ai/provider/custom/tokenhub/tokenhubProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure TokenHub provider planned for Phase 1B-2"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/tokenhub/tokenhubProvider.ts",
+      "note": "Wires Desktop undici/i18n-backed createTokenhubTransport"
     },
     "src/main/ai/provider/custom/tokenhub/tokenhubTransport.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Image transport after injecting host fetch & fallback error text"
+      "status": "adapter",
+      "target": "packages/model-runtime/src/providers/tokenhub/tokenhubTransport.ts",
+      "note": "Injects Desktop Node undici long-running Agent dispatcher and i18n fallback message"
     },
     "src/main/ai/provider/custom/transportUtils.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure transport utilities planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/image/transportUtils.ts"
     },
     "src/main/ai/provider/custom/wire/buildImageRequest.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure image request builder planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/image/buildImageRequest.ts"
     },
     "src/main/ai/provider/custom/wire/wireProfile.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure wire profile registry planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/image/wireProfile.ts"
     },
     "src/main/ai/provider/custom/zhipuProvider.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure zhipu provider planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/zhipuProvider.ts"
     },
     "src/main/ai/provider/endpoint.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure endpoint selection once shared Model/Provider wire types are hoisted"
+      "phase": "1C",
+      "reason": "Pure endpoint selection coupled to Model/Provider wire types planned for Phase 1C"
     },
     "src/main/ai/provider/extensions.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Split cloud coreRuntimeExtensions from Desktop localEmbedding/comfyui in Phase 1B-2"
+      "phase": "1C",
+      "reason": "Split cloud coreRuntimeExtensions from Desktop localEmbedding/comfyui in Phase 1C"
     },
     "src/main/ai/provider/factory.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Registry initialization planned with explicit Desktop extension registration"
+      "phase": "1C",
+      "reason": "Registry initialization planned with explicit Desktop extension registration in Phase 1C"
     },
     "src/main/ai/provider/gatewayRouting.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure gateway routing once shared presets are hoisted"
+      "phase": "1C",
+      "reason": "Pure gateway routing wrapper coupled to shared Model/Provider types planned for Phase 1C"
     },
     "src/main/ai/provider/grokCli.ts": {
       "status": "desktop-only",
@@ -636,14 +617,13 @@
       "reason": "Vertex publisher model helpers planned with config/listModels in Phase 1C"
     },
     "src/main/ai/provider/zhipuWebSearch.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure zhipu web search helper planned for Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/zhipuWebSearch.ts"
     },
     "src/main/ai/replay/contracts.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure contract resolution once shared Model/SystemProviderIds predicates are hoisted"
+      "phase": "1C",
+      "reason": "Pure contract resolution coupled to shared Model/SystemProviderIds predicates planned for Phase 1C"
     },
     "src/main/ai/replay/middleware.ts": {
       "status": "sunk",
@@ -854,8 +834,8 @@
     },
     "src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure native file capability predicate"
+      "phase": "1C",
+      "reason": "Pure native file capability predicate coupled to shared Model/Provider types planned for Phase 1C"
     },
     "src/main/ai/runtime/aiSdk/params/scope.ts": {
       "status": "desktop-only",
@@ -937,9 +917,8 @@
       "reason": "Reads Desktop PreferenceService language settings"
     },
     "src/main/ai/utils/aiSdkNativeBindings.ts": {
-      "status": "pending",
-      "phase": "1C",
-      "reason": "Pure native provider binding helper planned for Phase 1C"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/wire/imageSize.ts"
     },
     "src/main/ai/utils/anthropicHeaders.ts": {
       "status": "adapter",
@@ -965,14 +944,12 @@
       "target": "packages/model-runtime/src/errors/transportError.ts"
     },
     "src/main/ai/utils/image.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure image payload helpers planned with custom image providers in Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/image/imageOptions.ts"
     },
     "src/main/ai/utils/imageOptions.ts": {
-      "status": "pending",
-      "phase": "1B-2",
-      "reason": "Pure image generation options planned with custom image providers in Phase 1B-2"
+      "status": "sunk",
+      "target": "packages/model-runtime/src/providers/image/imageOptions.ts"
     },
     "src/main/ai/utils/knowledgeScope.ts": {
       "status": "desktop-only",
@@ -998,8 +975,8 @@
     },
     "src/main/ai/utils/provider.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "Split pure URL/header helpers from DB-backed credential lookup"
+      "phase": "1C",
+      "reason": "Split pure URL/header helpers from DB-backed credential lookup in Phase 1C"
     },
     "src/main/ai/utils/reasoning.ts": {
       "status": "pending",
@@ -1042,8 +1019,8 @@
     },
     "src/main/ai/utils/websearch.ts": {
       "status": "pending",
-      "phase": "1B-2",
-      "reason": "WebSearch configuration helper planned with provider extensions in Phase 1B-2"
+      "phase": "1C",
+      "reason": "WebSearch configuration helper coupled to shared Model/Provider types planned for Phase 1C"
     },
     "src/main/utils/http.ts": {
       "status": "sunk",

@@ -1,19 +1,24 @@
+import type * as OpenAICompatible from '@ai-sdk/openai-compatible'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const innerDoGenerate = vi.fn()
 const InnerCtor = vi.fn()
 
-vi.mock('@ai-sdk/openai-compatible', () => ({
-  OpenAICompatibleImageModel: class {
-    constructor(modelId: string, config: unknown) {
-      InnerCtor(modelId, config)
-    }
-    doGenerate(options: unknown) {
-      return innerDoGenerate(options)
+vi.mock('@ai-sdk/openai-compatible', async (importOriginal) => {
+  const actual = await importOriginal<typeof OpenAICompatible>()
+  return {
+    ...actual,
+    OpenAICompatibleImageModel: class {
+      constructor(modelId: string, config: unknown) {
+        InnerCtor(modelId, config)
+      }
+      doGenerate(options: unknown) {
+        return innerDoGenerate(options)
+      }
     }
   }
-}))
+})
 
 vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
 

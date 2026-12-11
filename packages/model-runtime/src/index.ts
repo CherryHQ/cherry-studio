@@ -1,6 +1,7 @@
 export * from './errors'
 export * from './host'
 export * from './middlewares'
+export * from './providers'
 export * from './tools'
 export * from './usage'
 export * from './wire'
