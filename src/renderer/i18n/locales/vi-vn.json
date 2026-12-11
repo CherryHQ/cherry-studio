@@ -6123,6 +6123,7 @@
   "settings.plugins.diagnosticsTitle": "Cảnh báo",
   "settings.plugins.emptyDescription": "Hiện chưa có plugin nào được đăng ký.",
   "settings.plugins.emptyTitle": "Không có plugin",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "Khả năng",
   "settings.plugins.infoCategory": "Danh mục",
   "settings.plugins.infoDeveloper": "Nhà phát triển",

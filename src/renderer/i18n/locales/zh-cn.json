@@ -6123,6 +6123,7 @@
   "settings.plugins.diagnosticsTitle": "警告",
   "settings.plugins.emptyDescription": "当前尚未注册任何插件。",
   "settings.plugins.emptyTitle": "暂无插件",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "功能",
   "settings.plugins.infoCategory": "类别",
   "settings.plugins.infoDeveloper": "开发者",

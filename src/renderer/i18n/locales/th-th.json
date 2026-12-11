@@ -6123,6 +6123,7 @@
   "settings.plugins.diagnosticsTitle": "คำเตือน",
   "settings.plugins.emptyDescription": "ยังไม่มีปลั๊กอินที่ลงทะเบียนไว้",
   "settings.plugins.emptyTitle": "ไม่มีปลั๊กอิน",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "ความสามารถ",
   "settings.plugins.infoCategory": "หมวดหมู่",
   "settings.plugins.infoDeveloper": "ผู้พัฒนา",

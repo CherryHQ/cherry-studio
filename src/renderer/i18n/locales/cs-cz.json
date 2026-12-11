@@ -6127,6 +6127,7 @@
   "settings.plugins.diagnosticsTitle": "Upozornění",
   "settings.plugins.emptyDescription": "Momentálně nejsou registrovány žádné pluginy.",
   "settings.plugins.emptyTitle": "Žádné pluginy",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "Schopnosti",
   "settings.plugins.infoCategory": "Kategorie",
   "settings.plugins.infoDeveloper": "Vývojář",

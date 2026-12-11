@@ -6123,6 +6123,7 @@
   "settings.plugins.diagnosticsTitle": "Avvisi",
   "settings.plugins.emptyDescription": "Nessun plugin registrato al momento.",
   "settings.plugins.emptyTitle": "Nessun plugin",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "Funzionalità",
   "settings.plugins.infoCategory": "Categoria",
   "settings.plugins.infoDeveloper": "Sviluppatore",

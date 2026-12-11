@@ -6123,6 +6123,7 @@
   "settings.plugins.diagnosticsTitle": "警告",
   "settings.plugins.emptyDescription": "目前尚未註冊任何外掛。",
   "settings.plugins.emptyTitle": "尚無外掛",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "功能",
   "settings.plugins.infoCategory": "類別",
   "settings.plugins.infoDeveloper": "開發者",

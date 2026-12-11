@@ -6,12 +6,15 @@ import { application } from '@application'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { skillErrorCodes } from '@shared/ipc/errors/skill'
-import type { MarketplaceSkillMember, SkillSubscriptionSnapshot } from '@shared/types/skillMarketplace'
+import type {
+  MarketplaceInstallResult,
+  MarketplaceSkillMember,
+  SkillSubscriptionSnapshot
+} from '@shared/types/skillMarketplace'
 import { normalizeSubscriptionUrl, skillInstallIdentity } from '@shared/utils/skillSubscription'
 
 import { downloadSkillPackage } from './cherrySkillMarketplace'
-import { safeRemoveDirectory } from './skillPaths'
-import { skillService } from './SkillService'
+import { safeRemoveDirectory } from './skillInstallArchive'
 import { readSkillSubscription } from './skillSubscriptionCatalog'
 
 const SOURCES_KEY = 'ui.marketplace.skill_sources'
@@ -22,8 +25,8 @@ const CACHE_KEY = 'skill.subscription.catalogs'
 export class SkillSubscriptionService extends BaseService {
   private readonly mutations = new Mutex()
   private readonly refreshes = new Map<string, Promise<SkillSubscriptionSnapshot>>()
-  // SkillService owns in-flight installs; preserve their deduplication across subscription service restarts.
-  private readonly installs = new Map<string, ReturnType<typeof skillService.installSubscription>>()
+  // PluginManagerService owns in-flight installs; preserve deduplication across subscription service restarts.
+  private readonly installs = new Map<string, Promise<MarketplaceInstallResult>>()
   private controller = new AbortController()
 
   protected onInit() {
@@ -175,7 +178,10 @@ export class SkillSubscriptionService extends BaseService {
     const key = skillInstallIdentity(item.subscription!.url)
     let task = this.installs.get(key)
     if (!task) {
-      task = skillService.installSubscription(item).finally(() => this.installs.delete(key))
+      task = application
+        .get('PluginManagerService')
+        .installSubscriptionSkill(item)
+        .finally(() => this.installs.delete(key))
       this.installs.set(key, task)
     }
     return task.then(async (result) => {

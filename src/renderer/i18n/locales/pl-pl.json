@@ -6221,6 +6221,7 @@
   "settings.plugins.diagnosticsTitle": "Ostrzeżenia",
   "settings.plugins.emptyDescription": "Brak zarejestrowanych wtyczek.",
   "settings.plugins.emptyTitle": "Brak wtyczek",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "Możliwości",
   "settings.plugins.infoCategory": "Kategoria",
   "settings.plugins.infoDeveloper": "Twórca",

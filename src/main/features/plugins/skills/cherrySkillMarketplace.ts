@@ -8,6 +8,7 @@ import * as z from 'zod'
 import { application } from '@application'
 import { findAllSkillDirectories, parseSkillMetadata } from '@main/utils/markdownParser'
 import { fetchRemoteFile } from '@main/utils/remoteFetch'
+import { normalizeFolderKey, sanitizeFolderName } from '@main/utils/skillNaming'
 import {
   CherrySkillDetailSchema,
   CherrySkillPageSchema,
@@ -19,11 +20,12 @@ import { CHERRY_SKILL_MARKETPLACE_URL, summarizeMarketplaceSkill } from '@shared
 
 import {
   assertSkillDirectoryWithinLimits,
+  createTempDir,
   extractZip,
   MAX_ARCHIVE_SIZE,
+  safeRemoveDirectory,
   validateRepositorySkillDirectory
-} from './skillArchive'
-import { createTempDir, normalizeFolderKey, safeRemoveDirectory, sanitizeFolderName } from './skillPaths'
+} from './skillInstallArchive'
 
 const MAX_MARKETPLACE_JSON_BYTES = 16 * 1024 * 1024
 
