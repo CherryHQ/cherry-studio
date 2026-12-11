@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as MessageListItemModule from '@renderer/components/chat/messages/utils/messageListItem'
 import { ipcApi } from '@renderer/ipc'
 import type { VoiceTargetRegistration } from '@renderer/services/voice'
 import { AutoReadService } from '@renderer/services/voice/AutoReadService'
@@ -22,6 +23,7 @@ type TestModel = {
 
 const state = vi.hoisted(() => ({
   quickAssistantId: '',
+  chatWindowProps: undefined as { openErrorDetail?: (input: unknown) => unknown } | undefined,
   providers: [] as Array<{ id: string; name: string }>,
   assistant: undefined as { id: string; name: string } | undefined,
   defaultModel: {
@@ -158,7 +160,8 @@ vi.mock('@renderer/i18n/resolver', () => ({
 
 // Stub the message-list projection helper so this lightweight window (which only projects
 // messages) doesn't pull the whole message-rendering package into the test.
-vi.mock('@renderer/components/chat/messages/utils/messageListItem', () => ({
+vi.mock('@renderer/components/chat/messages/utils/messageListItem', async (importOriginal) => ({
+  ...(await importOriginal<typeof MessageListItemModule>()),
   toMessageListItem: (message: unknown) => message
 }))
 
@@ -172,6 +175,18 @@ vi.mock('react-i18next', () => ({
           : key
   })
 }))
+
+// Keeps the real reply list while exposing the actions the view hands it.
+vi.mock('../../chat/ChatWindow', async (importOriginal) => {
+  const actual = await importOriginal<{ default: React.ComponentType<any> }>()
+  const Actual = actual.default
+  return {
+    default: (props: any) => {
+      state.chatWindowProps = props
+      return <Actual {...props} />
+    }
+  }
+})
 
 vi.mock('../components/InputBar', () => ({
   default: ({
@@ -559,8 +574,8 @@ describe('QuickAssistantView', () => {
     })
   })
 
-  // Main resolves the assistant's model, so Details cannot rely on the renderer lookup having finished.
-  it('attributes an assistant-mode stream failure to the dispatched model while the renderer model is unresolved', async () => {
+  // The reply already shows the failed execution; Details must name the model main dispatched to.
+  it('leaves a failed execution to its reply card and opens it with the dispatched model', async () => {
     state.quickAssistantId = 'helper'
     state.assistant = { id: 'helper', name: 'Helper' }
     state.openDetail.mockClear()
@@ -576,10 +591,26 @@ describe('QuickAssistantView', () => {
         'openai::gpt-a'
       )
     })
-    fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
+    expect(screen.queryByText('error.diagnosis.server')).not.toBeInTheDocument()
+    await waitFor(() => expect(state.chatWindowProps?.openErrorDetail).toBeTypeOf('function'))
+
+    act(() => {
+      void state.chatWindowProps?.openErrorDetail?.({
+        message: { id: 'reply-1', role: 'assistant', topicId: 'temp-topic', modelId: 'openai::gpt-a', status: 'error' },
+        partId: 'reply-1-error',
+        error: { name: 'AI_APICallError', message: 'Service Unavailable', stack: null, statusCode: 503 },
+        localizedErrorMessage: 'error.notice.server.title'
+      })
+    })
 
     await waitFor(() => expect(state.openDetail).toHaveBeenCalled())
-    expect(state.openDetail.mock.calls.at(-1)?.[0].context).toMatchObject({ providerId: 'openai', modelId: 'gpt-a' })
+    expect(state.openDetail.mock.calls.at(-1)?.[0].context).toMatchObject({
+      source: 'quickAssistant',
+      operation: 'quick_assistant.send',
+      providerId: 'openai',
+      modelId: 'gpt-a',
+      recordId: 'reply-1'
+    })
   })
 
   it('keeps typed input out of the clipboard preview', () => {
