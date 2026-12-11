@@ -772,7 +772,7 @@ describe('isUnsupportedToolApiErrorMessage', () => {
     expect(isUnsupportedToolApiErrorMessage(text)).toBe(false)
   })
 })
-    
+
 describe('tool-schema validation mentioning MCP tool ids (#26754)', () => {
   const unsafeOneOf =
     'Tool "mcp__schema_server__unsafe" has a maxLength above 10000 inside not, if, oneOf, or a contains subschema limited by maxContains that cannot be removed safely.'
