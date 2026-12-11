@@ -674,7 +674,9 @@ describe('SaveToKnowledgePopup', () => {
   it('shows a translated error instead of raw English when the note file cannot be read', async () => {
     const result = await saveNote(vi.fn().mockRejectedValue(new Error('ENOENT: no such file or directory')))
 
-    expect(toast.error).toHaveBeenCalledWith(expect.objectContaining({ title: 'chat.save.knowledge.error.note_read_failed' }))
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'chat.save.knowledge.error.note_read_failed' })
+    )
     expect(mocks.submitKnowledgeItems).not.toHaveBeenCalled()
     expect(result).toEqual({ success: false, savedCount: 0 })
   })
@@ -699,7 +701,9 @@ describe('SaveToKnowledgePopup', () => {
       await promise
     })
 
-    expect(toast.error).toHaveBeenCalledWith(expect.objectContaining({ title: 'chat.save.knowledge.error.save_failed' }))
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'chat.save.knowledge.error.save_failed' })
+    )
     await expect(promise).resolves.toEqual({ success: false, savedCount: 0 })
   })
 })
