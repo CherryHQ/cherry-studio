@@ -1,4 +1,4 @@
-import { type CallContext, defineCollectorHook, type PluginEntityWriteIntent } from '..'
+import { type CallContext, defineCollectorHook, defineObserverHook, type PluginEntityWriteIntent } from '..'
 import { defineProvider, type StandardSchemaV1 } from '../../shared'
 
 /** Why releasing a workspace environment may lose work. Keys resolve in the plugin's i18n namespace. */
@@ -92,3 +92,33 @@ export interface AgentContextItem {
 export const agentContextProviderHook = defineCollectorHook<AgentContextInput, AgentContextItem>(
   'agent.context.provide'
 )
+
+/**
+ * Input passed when an Agent session turn starts executing in a workspace.
+ */
+export interface AgentTurnBeforeInput {
+  sessionId: string
+  workspacePath?: string
+  assistantMessageId: string
+  promptExcerpt?: string
+}
+
+/**
+ * Input passed when an Agent session turn reaches a terminal boundary (`turn`).
+ */
+export interface AgentTurnAfterInput {
+  sessionId: string
+  workspacePath?: string
+  assistantMessageId: string
+  status: 'completed' | 'failed' | 'stopped'
+}
+
+/**
+ * Observed when an Agent turn begins, before tool edits run in the workspace.
+ */
+export const agentTurnBeforeHook = defineObserverHook<AgentTurnBeforeInput>('agent.turn.before')
+
+/**
+ * Observed when an Agent turn finishes (`boundary === 'turn'`).
+ */
+export const agentTurnAfterHook = defineObserverHook<AgentTurnAfterInput>('agent.turn.after')
