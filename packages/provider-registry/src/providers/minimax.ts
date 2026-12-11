@@ -21,6 +21,16 @@ export const minimaxM4Offer = {
 } satisfies NonNullable<Provider['overrides']>[number]
 
 export const minimaxOverrides = [
+  ...['2.8', '2.6'].flatMap((version) =>
+    ['hd', 'turbo'].map((variant): NonNullable<Provider['overrides']>[number] => ({
+      apiModelId: `speech-${version}-${variant}`,
+      name: `MiniMax Speech ${version} ${variant === 'hd' ? 'HD' : 'Turbo'}`,
+      capabilities: { add: ['audio-generation'] },
+      endpointTypes: ['openai-text-to-speech'],
+      inputModalities: ['text'],
+      outputModalities: ['audio']
+    }))
+  ),
   {
     modelId: 'minimax-m3-1-flash',
     apiModelId: 'MiniMax-M3.1-Flash',

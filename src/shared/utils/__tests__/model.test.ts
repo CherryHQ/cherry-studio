@@ -12,6 +12,7 @@ import {
   isGenerateImageModel,
   isNonChatModel,
   isReasoningModel,
+  isRealtimeModel,
   isRerankModel,
   isSpeechToTextModel,
   isTextToSpeechModel,
@@ -120,6 +121,17 @@ describe('shared model capability helpers', () => {
 
       expect(isNonChatModel(embeddingModel)).toBe(true)
     })
+  })
+
+  it('excludes Realtime from chat and gateway routing even with a chat endpoint', () => {
+    const model = {
+      ...createModel([MODEL_CAPABILITY.REALTIME]),
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    }
+    expect(isRealtimeModel(model)).toBe(true)
+    expect(isRealtimeModel({ ...model, capabilities: [] })).toBe(false)
+    expect(isNonChatModel(model)).toBe(true)
+    expect(isGatewayRoutableModel(model)).toBe(false)
   })
 
   describe('isGatewayRoutableModel', () => {

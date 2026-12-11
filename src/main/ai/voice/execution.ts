@@ -1,10 +1,15 @@
-import { SpeechInputKind, TranscriptionInputKind } from '@shared/ai/voice'
+import { SpeechInputKind, SpeechOutputKind, TranscriptionInputKind, TranscriptionOutputKind } from '@shared/ai/voice'
 
+import { isCloudVoiceModelId, startCloudSpeech, startCloudTranscription } from './cloudAdapters'
 import type { SpeechExecution, SpeechRequest, TranscriptionExecution, TranscriptionRequest } from './executionTypes'
 import { getSpeechOperations, getTranscriptionOperations } from './localAdapters'
 import { VoiceRuntimeError } from './VoiceRuntimeError'
 
 export function startSpeech(request: SpeechRequest, signal?: AbortSignal): SpeechExecution {
+  if (isCloudVoiceModelId(request.modelId)) {
+    if (request.output !== SpeechOutputKind.PcmStream) throw new VoiceRuntimeError('unsupported')
+    return startCloudSpeech(request.modelId, request.input, request.options, signal)
+  }
   signal?.throwIfAborted()
   const operation = getSpeechOperations(request.modelId).find(
     (operation) => operation.input === request.input.kind && operation.output === request.output
@@ -18,6 +23,11 @@ export function startSpeech(request: SpeechRequest, signal?: AbortSignal): Speec
 }
 
 export function startTranscription(request: TranscriptionRequest, signal?: AbortSignal): TranscriptionExecution {
+  if (isCloudVoiceModelId(request.modelId)) {
+    if (request.input.kind !== TranscriptionInputKind.Audio || request.output !== TranscriptionOutputKind.Final)
+      throw new VoiceRuntimeError('unsupported')
+    return startCloudTranscription(request.modelId, request.input, request.options, signal)
+  }
   signal?.throwIfAborted()
   const operation = getTranscriptionOperations(request.modelId).find(
     (operation) => operation.input === request.input.kind && operation.output === request.output

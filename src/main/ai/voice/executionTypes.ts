@@ -1,5 +1,4 @@
 import type { SpeechOptions, SpeechResult, TranscriptionOptions, TranscriptionResult } from '@cherrystudio/ai-core'
-import type { LocalSpeechModelId, LocalTranscriptionModelId } from '@shared/ai/localVoice'
 import type {
   SpeechTextEvent,
   TranscriptRevision,
@@ -10,6 +9,7 @@ import type {
   TranscriptionInputKind,
   TranscriptionOutputKind
 } from '@shared/ai/voice'
+import type { Model } from '@shared/data/types/model'
 
 export interface VoiceExecution {
   /** Settles after execution-owned cleanup; does not wait for playback or unload shared models. */
@@ -43,7 +43,7 @@ export interface TranscriptionExecution extends VoiceExecution {
 }
 
 export interface SpeechRequest {
-  readonly modelId: LocalSpeechModelId
+  readonly modelId: Model['id']
   readonly input:
     | { readonly kind: typeof SpeechInputKind.Text; readonly text: string }
     | { readonly kind: typeof SpeechInputKind.TextStream; readonly events: AsyncIterable<SpeechTextEvent> }
@@ -52,9 +52,9 @@ export interface SpeechRequest {
 }
 
 export interface TranscriptionRequest {
-  readonly modelId: LocalTranscriptionModelId
+  readonly modelId: Model['id']
   readonly input:
-    | { readonly kind: typeof TranscriptionInputKind.Audio; readonly audio: Uint8Array }
+    | { readonly kind: typeof TranscriptionInputKind.Audio; readonly audio: Uint8Array; readonly mimeType?: string }
     | {
         readonly kind: typeof TranscriptionInputKind.PcmStream
         readonly format: SpeechPcmFormat
