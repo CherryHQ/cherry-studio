@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { Sortable } from '@cherrystudio/ui'
+import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import agentsIcon from '@renderer/assets/images/apps/launchpad-agents.svg'
 import apiGatewayIcon from '@renderer/assets/images/apps/launchpad-api-gateway.svg'
@@ -23,12 +24,12 @@ import { type SidebarActivationGateway, useSidebarActivationGateway } from '@ren
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import App from '@renderer/components/MiniApp/MiniApp'
+import { getSidebarLayout } from '@renderer/components/Sidebar'
 import { useLaunchpadAppOrder } from '@renderer/hooks/useLaunchpadAppOrder'
 import { useMiniApps } from '@renderer/hooks/useMiniApps'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { getSidebarIconLabelKey } from '@renderer/i18n/label'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
@@ -65,6 +66,8 @@ export default function LaunchpadPage() {
   const navigate = useNavigate()
   const { openWorkspace } = useSidebarActivationGateway()
   const canOpenTabs = useWindowFrame().mode === 'embedded'
+  const [sidebarWidth] = usePersistCache('ui.sidebar.width')
+  const showNewTabAction = !canOpenTabs || getSidebarLayout(sidebarWidth) === 'hidden'
   const [defaultPaintingProvider] = usePreference('feature.paintings.default_provider')
   const {
     pinned,
@@ -143,11 +146,6 @@ export default function LaunchpadPage() {
 
   const openLaunchpadItem = (favorite: SidebarAppId) => {
     if (shouldSuppressLaunchClick(favorite)) return
-    if (favorite === 'code_tools') {
-      openSettingsTab('/settings/local-agents')
-      return
-    }
-
     // Launchpad opens each app at its base entry (chat -> new conversation,
     // agents -> new session). Resuming the last-used instance is the sidebar's
     // job, not the launcher's.
@@ -186,13 +184,17 @@ export default function LaunchpadPage() {
       destination: Parameters<SidebarActivationGateway['openWorkspace']>[0],
       id: string
     ): CommandContextMenuExtraItem[] => [
-      {
-        type: 'item',
-        id: `launchpad.open-in-new-tab.${id}`,
-        label: t('common.open_in_new_tab'),
-        enabled: canOpenTabs,
-        onSelect: () => openWorkspace(destination, 'new-tab')
-      },
+      ...(showNewTabAction
+        ? [
+            {
+              type: 'item' as const,
+              id: `launchpad.open-in-new-tab.${id}`,
+              label: t('common.open_in_new_tab'),
+              enabled: canOpenTabs,
+              onSelect: () => openWorkspace(destination, 'new-tab')
+            }
+          ]
+        : []),
       {
         type: 'item',
         id: `launchpad.open-in-new-window.${id}`,
@@ -200,7 +202,7 @@ export default function LaunchpadPage() {
         onSelect: () => openWorkspace(destination, 'new-window')
       }
     ],
-    [canOpenTabs, openWorkspace, t]
+    [canOpenTabs, openWorkspace, showNewTabAction, t]
   )
 
   const getAppContextMenuItems = useCallback(

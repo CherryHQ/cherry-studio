@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { selectSidebarApp } from '../regression/navigation'
+import { resizeGlobalSidebar, selectSidebarApp } from '../regression/navigation'
 import { expect, test } from './fixtures/electron.fixture'
 import { uiLocator } from './utils/uiLocator'
 
@@ -48,6 +48,7 @@ test('Chat tabs display their own topic names and update a background tab after 
 
   await page.reload()
   await selectSidebarApp(page, 'Chat')
+  await resizeGlobalSidebar(page, 6)
   const topicList = uiLocator(page, 'chat.topic-list').filter({ visible: true })
   const firstRow = topicList.getByTestId('topic-list-row').filter({ hasText: firstName })
   const secondRow = topicList.getByTestId('topic-list-row').filter({ hasText: secondName })

@@ -1,0 +1,72 @@
+import { useLayoutEffect, useState } from 'react'
+
+import type { Tab, TabsContextValue } from '@renderer/hooks/tab'
+import { isPageTitledRoute, isTopLevelRoute } from '@renderer/utils/routeTitle'
+
+const HISTORY_LIMIT = 100
+
+export function useWorkspaceNavigationHistory({
+  activeTab,
+  tabs,
+  setActiveTab,
+  updateTab
+}: Pick<TabsContextValue, 'activeTab' | 'tabs' | 'setActiveTab' | 'updateTab'>) {
+  const [history, setHistory] = useState<{ entries: Tab[]; index: number }>({ entries: [], index: -1 })
+
+  useLayoutEffect(() => {
+    if (!activeTab) return
+    setHistory((previous) => {
+      const current = previous.entries[previous.index]
+      if (current === activeTab) return previous
+
+      // A bare chat or work page can resolve to the active conversation after mounting.
+      const resolvedConversation =
+        current &&
+        isPageTitledRoute(current.url) &&
+        isTopLevelRoute(current.url) &&
+        activeTab.url.startsWith(`${current.url}?`)
+      if (
+        current?.id === activeTab.id &&
+        current.type === activeTab.type &&
+        (current.url === activeTab.url || resolvedConversation)
+      ) {
+        const entries = previous.entries.slice()
+        entries[previous.index] = activeTab
+        return { ...previous, entries }
+      }
+
+      const entries = [...previous.entries.slice(0, previous.index + 1), activeTab].slice(-HISTORY_LIMIT)
+      return { entries, index: entries.length - 1 }
+    })
+  }, [activeTab])
+
+  const isOpen = (entry: Tab) => tabs.some((tab) => tab.id === entry.id)
+  const backIndex = history.entries.findLastIndex((entry, index) => index < history.index && isOpen(entry))
+  const forwardIndex = history.entries.findIndex((entry, index) => index > history.index && isOpen(entry))
+
+  const navigate = (index: number) => {
+    const entry = history.entries[index]
+    if (!entry) return
+    const target = tabs.find((tab) => tab.id === entry.id)
+    if (!target) return
+
+    setHistory({ ...history, index })
+    if (target.url !== entry.url || target.type !== entry.type) {
+      updateTab(entry.id, {
+        type: entry.type,
+        url: entry.url,
+        title: entry.title,
+        icon: entry.icon,
+        iconFallback: entry.iconFallback,
+        metadata: entry.metadata,
+        savedState: undefined
+      })
+    }
+    if (target.id !== activeTab?.id || target.isDormant) setActiveTab(target.id)
+  }
+
+  return {
+    back: backIndex >= 0 ? () => navigate(backIndex) : undefined,
+    forward: forwardIndex >= 0 ? () => navigate(forwardIndex) : undefined
+  }
+}

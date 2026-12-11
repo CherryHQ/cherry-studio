@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   registryResolve: vi.fn(),
   remove: vi.fn(),
   reorder: vi.fn(),
+  setSidebarWidth: vi.fn(),
   resolutions: [] as any[],
   sidebarWidth: 170,
   subscribePromptSeen: true,
@@ -49,7 +50,7 @@ vi.mock('@renderer/hooks/useAppEdition', () => ({
 vi.mock('@data/hooks/useCache', () => ({
   usePersistCache: (key: string) => [
     key === 'ui.cherry_cloud.subscribe_prompt_seen' ? mocks.subscribePromptSeen : mocks.sidebarWidth,
-    vi.fn()
+    mocks.setSidebarWidth
   ],
   useCache: () => [{ available: false, downloaded: false, info: null }, vi.fn()]
 }))
@@ -106,6 +107,7 @@ vi.mock('../../Sidebar', async () => {
     getSidebarLayout: constants.getSidebarLayout,
     normalizeSidebarWidth: constants.normalizeSidebarWidth,
     isSidebarAccountInFooter: constants.isSidebarAccountInFooter,
+    SIDEBAR_ICON_WIDTH: constants.SIDEBAR_ICON_WIDTH,
     Sidebar: ({
       width = 170,
       entries,
@@ -243,6 +245,27 @@ describe('app Sidebar', () => {
     expect(mocks.updateTab).toHaveBeenCalledWith('current-tab', expect.objectContaining({ url: '/app/launchpad' }))
     expect(mocks.openTab).not.toHaveBeenCalled()
     expect(floating).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [170, 'sidebar', 'tabs', 0],
+    [0, 'tabs', 'sidebar', 50]
+  ])('switches the navigation mode from an account menu at sidebar width %s', async (width, current, next, target) => {
+    mocks.sidebarWidth = width
+    const user = userEvent.setup()
+    render(<Sidebar />)
+    if (width === 0) fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
+    const sidebar = screen.getByTestId(width === 0 ? 'floating-sidebar' : 'docked-sidebar')
+    await user.click(within(sidebar).getByRole('button', { name: 'User' }))
+    act(() => screen.getByRole('menuitem', { name: 'sidebar.navigation_mode' }).focus())
+    await user.keyboard('{ArrowRight}')
+
+    const currentMode = await screen.findByRole('menuitemradio', { name: `sidebar.navigation_mode.${current}` })
+    expect(currentMode).toHaveAttribute('aria-checked', 'true')
+    await user.click(screen.getByRole('menuitemradio', { name: `sidebar.navigation_mode.${next}` }))
+
+    await waitFor(() => expect(mocks.setSidebarWidth).toHaveBeenCalledWith(target))
+    expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument()
   })
 
   it.each([50, 170, 0])('dismisses the account menu on window blur at sidebar width %s', async (width) => {
@@ -513,6 +536,27 @@ describe('app Sidebar', () => {
 
     expect(mocks.activate).toHaveBeenCalledOnce()
     expect(floating).not.toBeInTheDocument()
+  })
+
+  it.each([170, 50, 0])('shows the tab and window menu actions appropriate to sidebar width %s', (width) => {
+    const target = shortcut('core.app', 'scheduled_tasks')
+    mocks.sidebarWidth = width
+    mocks.shortcuts = [target]
+    mocks.resolutions = [
+      {
+        status: 'resolved',
+        shortcut: target,
+        resource: { label: 'Scheduled Tasks', renderIcon: () => null, supportsNewTab: true }
+      }
+    ]
+    render(<Sidebar />)
+    if (width === 0) fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
+
+    const sidebar = within(screen.getByTestId(width === 0 ? 'floating-sidebar' : 'docked-sidebar'))
+    const newTab = sidebar.queryByRole('button', { name: 'common.open_in_new_tab' })
+    if (width === 0) expect(newTab).toBeVisible()
+    else expect(newTab).not.toBeInTheDocument()
+    expect(sidebar.getByRole('button', { name: 'tab.open_in_new_window' })).toBeVisible()
   })
 
   it('keeps a missing resource in place, disables activation, and allows removal', () => {

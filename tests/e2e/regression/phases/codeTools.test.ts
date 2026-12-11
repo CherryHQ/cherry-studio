@@ -18,7 +18,7 @@ import { createRedactor } from '../../../../scripts/e2e/regression/redaction'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
 import { expect, test } from '../fixture'
 import { CUSTOM_CHAT_PROVIDER, ensureCustomChatProvider } from '../helpers/models'
-import { openLaunchpad } from '../helpers/navigation'
+import { openLaunchpad, resizeGlobalSidebar } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -125,6 +125,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
   const port = (reservation.address() as AddressInfo).port
   await new Promise<void>((resolve, reject) => reservation.close((error) => (error ? reject(error) : resolve())))
   const dashboardTab = page.locator('[data-ui~="app.tab-bar"]').getByRole('button', { name: 'OpenClaw', exact: true })
+  let sidebarWidth: number | undefined
   const gatewayStatus = () =>
     page.evaluate(async () => {
       const result = (await window.api.ipcApi.request('openclaw.get_status')) as IpcResult<
@@ -258,6 +259,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
       )
       .toBe('running')
     lastAlert = undefined
+    sidebarWidth = await resizeGlobalSidebar(page, 6)
     if (usesAgentServices) {
       diagnostics.gatewayStatusBeforeOpenWebUi = await collect(() =>
         page.evaluate(
@@ -414,6 +416,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
           }),
         previous
       )
+      if (sidebarWidth !== undefined) await resizeGlobalSidebar(page, sidebarWidth)
     }
   }
 })

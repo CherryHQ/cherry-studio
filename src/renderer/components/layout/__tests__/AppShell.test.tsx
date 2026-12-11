@@ -181,6 +181,36 @@ afterEach(() => {
 })
 
 describe('AppShell', () => {
+  it('revisits workspace pages without adding history while going backwards or forwards', () => {
+    const original = mocks.tabs[0]
+    const changePage = (url: string, title: string) => {
+      mocks.tabs = [{ ...original, url, title }]
+      view.rerender(<AppShell />)
+    }
+    const navigation = () =>
+      mocks.tabBarProps?.workspaceNavigation as { back?: () => void; forward?: () => void } | undefined
+    const view = render(<AppShell />)
+
+    expect(navigation()).toEqual({ back: undefined, forward: undefined })
+    changePage('/app/launchpad', 'Launchpad')
+    changePage('/app/scheduled-tasks', 'Scheduled Tasks')
+    act(() => navigation()?.back?.())
+    expect(mocks.updateTab).toHaveBeenLastCalledWith(original.id, expect.objectContaining({ url: '/app/launchpad' }))
+
+    changePage('/app/launchpad', 'Launchpad')
+    act(() => navigation()?.forward?.())
+    expect(mocks.updateTab).toHaveBeenLastCalledWith(
+      original.id,
+      expect.objectContaining({ url: '/app/scheduled-tasks' })
+    )
+    changePage('/app/scheduled-tasks', 'Scheduled Tasks')
+    act(() => navigation()?.back?.())
+    changePage('/app/launchpad', 'Launchpad')
+    changePage('/app/files', 'Files')
+    expect(navigation()?.back).toBeTypeOf('function')
+    expect(navigation()?.forward).toBeUndefined()
+  })
+
   it('applies the compact minimum window size for the active chat tab and resets it on leaving', async () => {
     mocks.tabs = [
       ...mocks.tabs,

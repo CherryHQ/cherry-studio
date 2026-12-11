@@ -2,33 +2,29 @@ import { arrayMove } from '@dnd-kit/helpers'
 import { CircleOff, LayoutGrid, LoaderCircle, WifiOff } from 'lucide-react'
 import type { ReactElement, Ref } from 'react'
 import {
-  lazy,
   startTransition,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
   useId,
   useMemo,
   useOptimistic,
-  useRef,
   useState
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, Tooltip } from '@cherrystudio/ui'
+import { Button, DropdownMenuTrigger, Tooltip } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
-import { loggerService } from '@logger'
 import { useTabs } from '@renderer/hooks/tab'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { toast } from '@renderer/services/toast'
 
-import { HelpMenu } from '../layout/HelpMenu'
 import { LAUNCHPAD_URL, openLaunchpadInTab } from '../layout/launchpadTab'
 import { AppUpdateButton } from '../layout/ShellTabBarActions'
+import { UserAccountMenu } from '../layout/UserAccountMenu'
 import { useNotificationCenter } from '../NotificationCenter'
 import {
   getSidebarDisplayWidth,
@@ -41,7 +37,6 @@ import {
   type SidebarVisibleLayout,
   Sidebar as UISidebar
 } from '../Sidebar'
-import { UserAccountPanel } from '../UserAccountPanel'
 import {
   type SidebarOpenMode,
   useResolvedSidebarShortcuts,
@@ -49,10 +44,6 @@ import {
   useSidebarShortcutActivation,
   useSidebarShortcutRegistry
 } from './sidebarShortcuts'
-
-const FeedbackDialog = lazy(() => import('../feedback/FeedbackDialog'))
-
-const logger = loggerService.withContext('Sidebar')
 
 function applyEntryOrder(entries: ResolvedSidebarEntry[], orderedKeys: readonly string[]): ResolvedSidebarEntry[] {
   const byKey = new Map(entries.map((entry) => [entry.key, entry]))
@@ -87,12 +78,7 @@ export default function Sidebar({
 
   const [sidebarWidth, setSidebarWidth] = usePersistCache('ui.sidebar.width')
   const [previewSidebarWidth, setPreviewSidebarWidth] = useState<number | null>(null)
-  const [feedbackDialogMounted, setFeedbackDialogMounted] = useState(false)
-  const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
-  const openingNotificationsRef = useRef(false)
-  const restoreFocusAfterActionRef = useRef(false)
-  const pendingMenuActionRef = useRef<(() => void | Promise<void>) | null>(null)
   const [hoverVisible, setHoverVisible] = useState(false)
   const activeSidebarWidth = previewSidebarWidth ?? sidebarWidth
   const layout = getSidebarLayout(activeSidebarWidth)
@@ -127,20 +113,6 @@ export default function Sidebar({
     },
     [layout]
   )
-  const runAfterUserMenuClose = useCallback(
-    (action: () => void | Promise<void>, options?: { restoreFocus?: boolean }) => {
-      pendingMenuActionRef.current = action
-      restoreFocusAfterActionRef.current = options?.restoreFocus === true
-      handleUserMenuOpenChange(false)
-    },
-    [handleUserMenuOpenChange]
-  )
-  useEffect(() => {
-    if (!userMenuOpen) return
-    const handleWindowBlur = () => handleUserMenuOpenChange(false)
-    window.addEventListener('blur', handleWindowBlur)
-    return () => window.removeEventListener('blur', handleWindowBlur)
-  }, [handleUserMenuOpenChange, userMenuOpen])
 
   const sidebarUser = useMemo<SidebarUser>(
     () => ({
@@ -174,39 +146,6 @@ export default function Sidebar({
     ),
     [notificationCenter?.hasUnread, showSubscribeDot, unreadDescriptionId]
   )
-  const renderUserMenu = () =>
-    userMenuOpen ? (
-      <DropdownMenuContent
-        aria-label={t('sidebar.account_menu')}
-        align="start"
-        side={showUserInFooter ? 'top' : 'bottom'}
-        sideOffset={8}
-        className="w-56"
-        onCloseAutoFocus={(event) => {
-          if (openingNotificationsRef.current) {
-            event.preventDefault()
-            openingNotificationsRef.current = false
-          }
-          const action = pendingMenuActionRef.current
-          if (!action) return
-          pendingMenuActionRef.current = null
-          // Actions that only open a tab leave focus on the avatar; dialogs take focus themselves.
-          if (!restoreFocusAfterActionRef.current) event.preventDefault()
-          restoreFocusAfterActionRef.current = false
-          void Promise.resolve()
-            .then(action)
-            .catch((error) => logger.error('Failed to run account menu action', error as Error))
-        }}
-        onClick={(event) => event.stopPropagation()}>
-        <UserAccountPanel
-          onRequestClose={() => handleUserMenuOpenChange(false)}
-          onNotificationsOpen={() => {
-            openingNotificationsRef.current = true
-          }}>
-          <HelpMenu onFeedbackClick={handleOpenFeedback} runAfterClose={runAfterUserMenuClose} />
-        </UserAccountPanel>
-      </DropdownMenuContent>
-    ) : null
 
   const resolvedEntries = useMemo(
     () =>
@@ -256,14 +195,18 @@ export default function Sidebar({
           onOpen: () => activate(),
           onOpenNewTab: activateInNewTab,
           contextMenuItems: [
-            ...(activateInNewTab
+            ...(layout === 'hidden' && activateInNewTab
               ? [
                   {
                     type: 'item' as const,
                     id: `sidebar.open-in-new-tab.${shortcut.id}`,
                     label: t('common.open_in_new_tab'),
                     onSelect: activateInNewTab
-                  },
+                  }
+                ]
+              : []),
+            ...(activateInNewTab
+              ? [
                   {
                     type: 'item' as const,
                     id: `sidebar.open-in-new-window.${shortcut.id}`,
@@ -281,7 +224,7 @@ export default function Sidebar({
           ]
         }
       }),
-    [activateShortcut, navigation, registry, remove, resolutions, t]
+    [activateShortcut, layout, navigation, registry, remove, resolutions, t]
   )
   const [entries, setOptimisticEntryOrder] = useOptimistic(resolvedEntries, applyEntryOrder)
 
@@ -301,11 +244,6 @@ export default function Sidebar({
     },
     [entries, reorder, setOptimisticEntryOrder, shortcuts]
   )
-
-  const handleOpenFeedback = useCallback(() => {
-    setFeedbackDialogMounted(true)
-    setFeedbackOpen(true)
-  }, [])
 
   const launchpadLabel = t('title.launchpad')
   const isLaunchpadActive = activeTab?.url === LAUNCHPAD_URL
@@ -351,7 +289,10 @@ export default function Sidebar({
 
   return (
     <div ref={ref} id="app-sidebar" data-ui="app.sidebar" className="relative h-full [-webkit-app-region:no-drag]">
-      <DropdownMenu modal={false} open={layout !== 'hidden' && userMenuOpen} onOpenChange={handleUserMenuOpenChange}>
+      <UserAccountMenu
+        open={userMenuOpen && (layout !== 'hidden' || hoverVisible)}
+        onOpenChange={handleUserMenuOpenChange}
+        side={showUserInFooter ? 'top' : 'bottom'}>
         <UISidebar
           width={activeSidebarWidth}
           setWidth={setSidebarWidth}
@@ -359,10 +300,7 @@ export default function Sidebar({
           onResizePreview={setPreviewSidebarWidth}
           {...sidebarProps}
         />
-        {layout !== 'hidden' && renderUserMenu()}
-      </DropdownMenu>
-      {layout === 'hidden' && (
-        <DropdownMenu modal={false} open={hoverVisible && userMenuOpen} onOpenChange={handleUserMenuOpenChange}>
+        {layout === 'hidden' && (
           <UISidebar
             width={activeSidebarWidth}
             setWidth={setSidebarWidth}
@@ -373,14 +311,8 @@ export default function Sidebar({
             }}
             {...sidebarProps}
           />
-          {hoverVisible && renderUserMenu()}
-        </DropdownMenu>
-      )}
-      {feedbackDialogMounted ? (
-        <Suspense fallback={null}>
-          <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
-        </Suspense>
-      ) : null}
+        )}
+      </UserAccountMenu>
     </div>
   )
 }

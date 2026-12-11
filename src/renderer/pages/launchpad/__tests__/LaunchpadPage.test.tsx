@@ -1,6 +1,7 @@
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
@@ -16,7 +17,6 @@ import type { SiteMiniApp } from '@shared/data/types/miniApp'
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
-  openSettingsTab: vi.fn(),
   openWorkspace: vi.fn(),
   pinnedMiniApps: [] as any[],
   openedMiniApps: [] as any[],
@@ -124,8 +124,6 @@ vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
   })
 }))
 
-vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: mocks.openSettingsTab }))
-
 vi.mock('@renderer/services/toast', () => ({
   toast: {
     error: mocks.toastError
@@ -148,7 +146,7 @@ vi.mock('react-i18next', () => ({
           'title.marketplace': 'Marketplace',
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'assistants.presets.title': 'Library',
-          'code.title': 'Code',
+          'code.title': 'Agents',
           'launchpad.api_gateway': 'Unified Gateway',
           'files.title': 'Files',
           'knowledge.title': 'Knowledge',
@@ -195,6 +193,7 @@ const createMiniApp = (appId: string, overrides: Partial<SiteMiniApp> = {}): Sit
 
 afterEach(() => {
   cleanup()
+  MockUseCacheUtils.resetMocks()
   vi.clearAllMocks()
   mocks.sortableCalls.length = 0
 })
@@ -215,6 +214,16 @@ describe('LaunchpadPage', () => {
     render(<LaunchpadPage />)
     await userEvent.click(screen.getByRole('button', { name: 'Unified Gateway' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
+  })
+
+  it.each([170, 50, 0])('shows the tab and window menu actions appropriate to sidebar width %s', (width) => {
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', width)
+    render(<LaunchpadPage />)
+
+    const newTab = screen.queryByTestId('menu-launchpad.open-in-new-tab.api_gateway')
+    if (width === 0) expect(newTab).toBeEnabled()
+    else expect(newTab).not.toBeInTheDocument()
+    expect(screen.getByTestId('menu-launchpad.open-in-new-window.api_gateway')).toBeEnabled()
   })
 
   it('opens the usage page from its launchpad tile', async () => {
@@ -250,7 +259,7 @@ describe('LaunchpadPage', () => {
           'Mini Apps',
           'Knowledge',
           'Files',
-          'Code',
+          'Agents',
           'Notes',
           'OpenClaw'
         ].includes(label ?? '')
@@ -283,14 +292,13 @@ describe('LaunchpadPage', () => {
     expect(mocks.setSidebarFavorites).not.toHaveBeenCalled()
   })
 
-  it('opens Agent Services settings from CodeMate without replacing the launchpad tab', async () => {
+  it('opens the standalone Agent Services page in the current launchpad tab', async () => {
     const user = userEvent.setup()
     render(<LaunchpadPage />)
 
-    await user.click(screen.getByRole('button', { name: 'Code' }))
+    await user.click(screen.getByRole('button', { name: 'Agents' }))
 
-    expect(mocks.openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/local-agents')
-    expect(mocks.navigate).not.toHaveBeenCalled()
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({ to: '/app/local-agents' })
   })
 
   it.each([

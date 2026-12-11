@@ -1,6 +1,40 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
+const globalSidebar = (page: Page) => page.locator('#app-sidebar')
+
+export async function resizeGlobalSidebar(page: Page, width: number): Promise<number> {
+  const sidebar = globalSidebar(page)
+  const renderedWidth = () => sidebar.evaluate((element) => Math.round(element.getBoundingClientRect().width))
+  const previous = await renderedWidth()
+  if (previous === width) return previous
+
+  const handle = sidebar.locator('.cursor-col-resize')
+  await expect(handle).toBeVisible()
+  const bounds = await handle.boundingBox()
+  if (!bounds) throw new Error('Global sidebar resize handle has no bounds')
+  const y = bounds.y + bounds.height / 2
+  const left = await sidebar.evaluate((element) => element.getBoundingClientRect().left)
+  await page.mouse.move(bounds.x + bounds.width * 0.75, y)
+  await page.mouse.down()
+  try {
+    await page.mouse.move(left + width, y, { steps: 12 })
+  } finally {
+    await page.mouse.up()
+  }
+  await page.mouse.move(left + width + 48, y)
+  await expect.poll(renderedWidth).toBe(width)
+  return previous
+}
+
+export async function revealGlobalSidebar(page: Page): Promise<void> {
+  const sidebar = globalSidebar(page)
+  const launchpad = sidebar.getByRole('button', { name: 'Launchpad', exact: true })
+  if (await launchpad.isVisible()) return
+  await sidebar.locator('.cursor-col-resize').hover()
+  await expect(launchpad).toBeVisible()
+}
+
 export async function showConversationSidebar(chatView: Locator): Promise<Locator> {
   const topics = chatView.locator('[data-ui~="chat.topic-list"]:visible').first()
   const showSidebar = chatView.getByRole('button', { name: 'Show Sidebar', exact: true }).first()
@@ -90,7 +124,8 @@ export async function dismissOnboarding(page: Page): Promise<void> {
 export async function openLaunchpad(page: Page): Promise<void> {
   await dismissOnboarding(page)
   if (await page.getByRole('heading', { name: 'Apps', exact: true }).isVisible()) return
-  await page.locator('[data-ui~="app.sidebar"]').getByRole('button', { name: 'Launchpad', exact: true }).click()
+  await revealGlobalSidebar(page)
+  await globalSidebar(page).getByRole('button', { name: 'Launchpad', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible()
 }
 
@@ -125,10 +160,16 @@ export async function selectSidebarApp(page: Page, name: string): Promise<void> 
       if (await page.locator('[data-slot="dialog-overlay"]:visible').first().isVisible()) {
         await dismissTransientDialogs(page)
       }
-      const accountMenu = await openAccountMenu(page)
-      // The account panel renders its entries as DropdownMenuItem, i.e. role "menuitem", and the
-      // Settings entry carries a command shortcut next to its label, so match the label by prefix.
-      await accountMenu.getByRole('menuitem', { name: /^(Settings|设置)/ }).click({ timeout: 5_000 })
+      const toolbarSettings = page
+        .locator('[data-ui~="app.tab-bar"]')
+        .getByRole('button', { name: /^(Settings|设置)$/ })
+        .and(page.locator('button:not([data-tab-id])'))
+      if (await toolbarSettings.isVisible()) {
+        await toolbarSettings.click()
+      } else {
+        const accountMenu = await openAccountMenu(page)
+        await accountMenu.getByRole('menuitem', { name: /^(Settings|设置)/ }).click({ timeout: 5_000 })
+      }
       await expect(settings).toBeVisible({ timeout: 5_000 })
     }).toPass({ timeout: 30_000 })
     return
@@ -147,8 +188,8 @@ export async function selectSidebarApp(page: Page, name: string): Promise<void> 
   ) {
     await page.locator('[data-ui~="app.tab-bar"]').getByRole('button', { name: 'Back', exact: true }).click()
     await expect(page.locator('[data-ui~="settings.view"]:visible')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Chat', exact: true }).first()).toBeVisible()
   }
+  if (await globalSidebar(page).isVisible()) await revealGlobalSidebar(page)
   const sidebarButton = page.getByRole('button', { name, exact: true }).first()
   if (await sidebarButton.isVisible().catch(() => false)) {
     await sidebarButton.click({ noWaitAfter: true })

@@ -40,7 +40,7 @@ describe('core sidebar shortcut providers', () => {
     ['core.app', 'files', 'workspace', '/app/files'],
     ['core.app', 'api_gateway', 'workspace', '/app/api-gateway'],
     ['core.app', 'usage', 'workspace', '/app/usage'],
-    ['core.app', 'code_tools', 'workspace', '/settings/local-agents'],
+    ['core.app', 'code_tools', 'workspace', '/app/local-agents'],
     ['core.mini-app', 'mini app/one', 'workspace', '/app/mini-app/mini%20app%2Fone'],
     ['core.agent', 'agent/one', 'workspace', '/app/agents?agentId=agent%2Fone'],
     ['core.assistant', 'assistant/one', 'workspace', '/app/chat?assistantId=assistant%2Fone'],

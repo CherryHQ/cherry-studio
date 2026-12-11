@@ -9,6 +9,7 @@ import type { DataRequest, DataResponse } from '../../../src/shared/data/api/typ
 import type { Message, TreeResponse } from '../../../src/shared/data/types/message'
 import type { Topic } from '../../../src/shared/data/types/topic'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
+import { resizeGlobalSidebar } from '../regression/helpers/navigation'
 import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 
 const ASSISTANT = 'Branch deletion smoke assistant'
@@ -89,6 +90,7 @@ function request<T>(page: Page, method: DataRequest['method'], path: string, par
 }
 
 async function openTopic(page: Page, seeded: { assistantId: string; topicId: string }) {
+  await resizeGlobalSidebar(page, 6)
   await page.evaluate(({ assistantId, topicId }) => {
     window.dispatchEvent(
       new CustomEvent('cherry:open-main-route', {

@@ -4,7 +4,7 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as UI from '@cherrystudio/ui'
 import { useTabsContext } from '@renderer/hooks/tab'
@@ -201,6 +201,10 @@ afterEach(() => {
 })
 
 describe('AppShellTabBar', () => {
+  beforeEach(() => {
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
+  })
+
   it('does not mount a separate notification entry in the focused settings tab bar', () => {
     renderTabBar({
       tabs: [createTab('settings', { url: '/settings/notifications' })],
@@ -294,12 +298,22 @@ describe('AppShellTabBar', () => {
     expect(within(screen.getByRole('button', { name: 'A' })).getByText('⌃2')).toBeVisible()
   })
 
-  it('keeps the account avatar out of the tab bar when the sidebar is hidden', () => {
-    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
-    renderTabBar({ tabs: [createTab('home')] })
+  it.each([0, 50, 170])('shows workspace history controls only with the sidebar visible at width %s', (width) => {
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', width)
+    const back = vi.fn()
+    renderTabBar({ workspaceNavigation: { back } })
 
-    expect(screen.queryByRole('button', { name: 'sidebar.account_menu' })).not.toBeInTheDocument()
-    expect(screen.getByTestId('app-shell-tab-strip').querySelector('[data-tab-id="home"]')).toBeVisible()
+    const backButton = screen.queryByRole('button', { name: 'webview.navigation.back' })
+    const forwardButton = screen.queryByRole('button', { name: 'webview.navigation.forward' })
+    if (width === 0) {
+      expect(backButton).not.toBeInTheDocument()
+      expect(forwardButton).not.toBeInTheDocument()
+    } else {
+      expect(backButton).toBeEnabled()
+      expect(forwardButton).toBeDisabled()
+      fireEvent.click(backButton!)
+      expect(back).toHaveBeenCalledOnce()
+    }
   })
 
   it('appends a new Launchpad tab on each click when the sidebar is hidden', async () => {
@@ -320,6 +334,7 @@ describe('AppShellTabBar', () => {
     })
     const strip = within(screen.getByTestId('app-shell-tab-strip'))
     expect(strip.queryByRole('button', { name: 'Launchpad' })).not.toBeInTheDocument()
+    expect(strip.queryByRole('button', { name: 'Files' })).not.toBeInTheDocument()
 
     MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
     rerender()
@@ -343,6 +358,14 @@ describe('AppShellTabBar', () => {
     rerender()
 
     expect(launchpad).not.toBeInTheDocument()
+    expect(strip.queryByRole('button', { name: 'Files' })).not.toBeInTheDocument()
+    expect(result.current.activeTabId).toBe(secondLaunchpadId)
+
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
+    rerender()
+
+    expect(strip.getByRole('button', { name: 'Files' })).toBeVisible()
+    expect(result.current.activeTabId).toBe(secondLaunchpadId)
   })
 
   it('names an icon-only pinned tab after its title, not its emoji', () => {

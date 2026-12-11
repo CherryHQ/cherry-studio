@@ -1,5 +1,4 @@
 import {
-  Activity,
   Archive,
   AudioLines,
   Bell,
@@ -31,7 +30,6 @@ import {
 import type { ReactNode } from 'react'
 import { createElement } from 'react'
 
-import { GatewayIcon } from '@renderer/components/icons/GatewayIcon'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
@@ -84,7 +82,6 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     titleKey: 'settings.dependencies.localModels.title',
     icon: createElement(FileBox)
   },
-  { route: '/settings/api-gateway', titleKey: 'apiGateway.title', icon: createElement(GatewayIcon) },
   {
     route: '/settings/mcp',
     titleKey: 'agent.settings.toolsMcp.mcp.tab',
@@ -173,12 +170,6 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/archive',
     titleKey: 'settings.data.trash.title',
     icon: createElement(Archive),
-    groupKey: 'settings.menuGroups.personal'
-  },
-  {
-    route: '/settings/usage',
-    titleKey: 'settings.usage.title',
-    icon: createElement(Activity),
     groupKey: 'settings.menuGroups.personal'
   },
   {

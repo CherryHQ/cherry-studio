@@ -24,6 +24,7 @@ import { NotificationCenterProvider } from '../NotificationCenter'
 import { ResourceViewSourceProvider } from '../ResourceViewSourceProvider'
 import { AppShellTabBar } from './AppShellTabBar'
 import { TabRouter } from './TabRouter'
+import { useWorkspaceNavigationHistory } from './useWorkspaceNavigationHistory'
 
 // Routes whose pages stay usable below the global minimum window width.
 const isCompactMinWidthRoute = (url?: string): boolean =>
@@ -80,6 +81,12 @@ const AppShellContent = () => {
   const canCycleTabs = tabs.length > 1 && !!activeTab
   const canCloseTab = !!activeTab
   const isSettingsTabActive = isSettingsPath(activeTab?.url)
+  const workspaceNavigation = useWorkspaceNavigationHistory({
+    activeTab: isSettingsTabActive ? undefined : activeTab,
+    tabs,
+    setActiveTab,
+    updateTab
+  })
   const previousWorkspaceTabIdRef = useRef<string | undefined>(undefined)
   if (activeTab && !isSettingsTabActive) {
     previousWorkspaceTabIdRef.current = activeTab.id
@@ -241,6 +248,7 @@ const AppShellContent = () => {
       activeTabId={activeTabId}
       isFullscreen={isFullscreen}
       isFocusedTab={isSettingsTabActive}
+      workspaceNavigation={workspaceNavigation}
       setActiveTab={setActiveTab}
       closeTab={handleCloseTab}
       closeTabs={closeTabs}

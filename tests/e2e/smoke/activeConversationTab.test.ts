@@ -6,6 +6,7 @@ import { type ElectronApplication, type Locator, type Page, type TestInfo } from
 import en from '../../../src/renderer/i18n/locales/en-us.json'
 import { ThemeMode } from '../../../src/shared/data/preference/preferenceTypes'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
+import { resizeGlobalSidebar } from '../regression/helpers/navigation'
 import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 
 const ALPHA = 'Active tab Alpha'
@@ -273,6 +274,7 @@ for (const style of ['opaque', 'transparent'] as const) {
       await page.reload()
       await expect(page.locator('[data-ui~="app.content"]').first()).toBeVisible({ timeout: 60_000 })
       await enterChat(page)
+      await resizeGlobalSidebar(page, 6)
       await revealTopics(page)
       await topicRow(page, ALPHA).click()
       await expect(tab(page, ALPHA)).toBeVisible()

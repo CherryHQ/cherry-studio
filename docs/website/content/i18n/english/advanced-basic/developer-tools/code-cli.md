@@ -3,11 +3,11 @@ icon: terminal
 ---
 <a id="code-mate"></a>
 
-# Agent services (Code CLI)
+# Agents (Code CLI)
 
-**Agent services** (Beta) is used to install, configure, and launch common programming command-line tools. Cherry Studio distinguishes between app-managed versions, versions already present in the system PATH, and the tool's own account login. It does not automatically overwrite system installations.
+Use the **Agents** page (Beta) to install, configure, and launch common programming command-line tools. Cherry Studio distinguishes between app-managed versions, versions already present in the system PATH, and the tool's own account login. It does not automatically overwrite system installations.
 
-<figure><img src="../../../../assets/1c9579cffbe34237aa089ba2.webp" alt="Settings → Agent services: coding tools such as Claude Code, Codex and Kimi with their installation status on the left; Claude Code's program path, sign-in status and models grouped by provider on the right"><figcaption><p>① Select the tool on the left and confirm its installation status; ② On the right, check the program path and account status, and pick a model from the official subscription or a compatible provider. </p></figcaption></figure>
+<figure><img src="../../../../assets/1c9579cffbe34237aa089ba2.webp" alt="Settings → Agents: coding tools such as Claude Code, Codex and Kimi with their installation status on the left; Claude Code's program path, sign-in status and models grouped by provider on the right"><figcaption><p>① Select the tool on the left and confirm its installation status; ② On the right, check the program path and account status, and pick a model from the official subscription or a compatible provider. </p></figcaption></figure>
 
 <a id="what-the-page-does"></a>
 
@@ -33,9 +33,9 @@ For CLIs that use Cherry Studio model services, the **Models** list on the right
 {% step %}
 <a id="1-open-code-mate-from-the-launchpad"></a>
 
-### 1. Open **Agent services**
+### 1. Open **Agents**
 
-Go to **Settings → Agent services**, or click **Agent services** in **Launchpad**. Select the required tool on the left and check whether its status is Not Installed, Managed by Cherry Studio, or from the System (the program path on the right shows the executable actually in use).
+Go to **Settings → Agents**, or click **Agents** in **Launchpad**. Select the required tool on the left and check whether its status is Not Installed, Managed by Cherry Studio, or from the System (the program path on the right shows the executable actually in use).
 {% endstep %}
 
 {% step %}
@@ -74,7 +74,7 @@ The groups below are your configured model providers. Selecting one of their mod
 
 ## DeepSeek Harness
 
-<figure><img src="../../../../assets/4fec4a20de47fb6e9b9fcad0.webp" alt="DeepSeek Harness selected in Agent services: Not installed, with an Install button and models grouped by provider"><figcaption><p>① If not installed, click <strong>Install</strong> to complete the managed installation; after installation, pick a model from a compatible provider, configure default permissions and Agent mode, then launch the Web UI. </p></figcaption></figure>
+<figure><img src="../../../../assets/4fec4a20de47fb6e9b9fcad0.webp" alt="DeepSeek Harness selected in Agents: Not installed, with an Install button and models grouped by provider"><figcaption><p>① If not installed, click <strong>Install</strong> to complete the managed installation; after installation, pick a model from a compatible provider, configure default permissions and Agent mode, then launch the Web UI. </p></figcaption></figure>
 
 The process for DeepSeek Harness differs from standard terminal CLIs: after installation and provider selection, it is run under Cherry Studio management, and a standalone Web UI can be opened. In the parameters, you can select the default Agent mode and default permissions:
 
@@ -91,7 +91,7 @@ The process for DeepSeek Harness differs from standard terminal CLIs: after inst
 
 | Source | What Cherry Studio Does | How You Should Maintain It |
 | ---------------- | ------------------ | ----------------- |
-| Cherry Studio Managed | Installs, updates, and uninstalls the corresponding managed copy | Manage in **Agent services** or **Dependencies** |
+| Cherry Studio Managed | Installs, updates, and uninstalls the corresponding managed copy | Manage in **Agents** or **Dependencies** |
 | System PATH | Detects and uses directly, without overwriting | Update or uninstall using the original package manager |
 | Tool Official Account | Preserves the tool's own login flow | Manage account and authorization in the tool's interface |
 | App Built-in | Uses directly, does not provide system-level uninstallation | Updates with Cherry Studio |

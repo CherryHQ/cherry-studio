@@ -14,7 +14,7 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { isPathInside } from '../../../../scripts/e2e/regression/paths'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { expect, test } from '../fixture'
-import { openLaunchpad, selectSidebarApp } from '../helpers/navigation'
+import { openLaunchpad, resizeGlobalSidebar, revealGlobalSidebar, selectSidebarApp } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
 import { launchpadPinning } from '../scenarios/launchpadPinning'
 
@@ -40,9 +40,11 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
   const chat = page.locator('[data-ui~="chat.view"]:visible')
   const knowledge = page.locator('[data-ui~="knowledge.view"]:visible')
   let child: Page | undefined
+  let sidebarWidth: number | undefined
   try {
     await page.evaluate(() => window.api.preference.set('menu.presentation_mode', 'cherry'))
     await selectSidebarApp(page, 'Chat')
+    sidebarWidth = await resizeGlobalSidebar(page, 6)
     // Normalize tabs left by earlier cases through the same close actions users have.
     const normalTabs = tabs.filter({ has: page.getByRole('button', { name: 'Close Tab', exact: true }) })
     if ((await normalTabs.count()) > 1) {
@@ -61,8 +63,10 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
 
     await selectSidebarApp(page, 'Chat')
     await expect(chat).toBeVisible()
-    const shortcut = (name: string) =>
-      page.locator('#app-sidebar').getByRole('button', { name, exact: true }).and(page.locator('button'))
+    const shortcut = async (name: string) => {
+      await revealGlobalSidebar(page)
+      return page.locator('#app-sidebar').getByRole('button', { name, exact: true }).and(page.locator('button'))
+    }
     const chatTab = tabs.last()
     const chatId = await chatTab.getAttribute('data-tab-id')
     expect(chatId).toBeTruthy()
@@ -73,7 +77,7 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await expect(tab('Launchpad')).toHaveAttribute('data-tab-id', chatId!)
     await selectSidebarApp(page, 'Chat')
     await expect(chat).toBeVisible()
-    await menu(shortcut('Knowledge Base'), 'Open in new tab')
+    await menu(await shortcut('Knowledge Base'), 'Open in new tab')
     await expect(knowledge).toBeVisible()
     await selectSidebarApp(page, 'Settings')
     await expect(page.locator('[data-ui~="settings.view"]:visible')).toBeVisible()
@@ -100,7 +104,7 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await expect(pinned).toBeVisible()
     await expect(tab('Knowledge Base')).toBeVisible()
     await expect(tabs).toHaveCount(2)
-    await menu(shortcut('Translate'), 'Open in new tab')
+    await menu(await shortcut('Translate'), 'Open in new tab')
     await expect(tab('Translate')).toBeVisible()
     await menu(tab('Knowledge Base'), 'Close Other Tabs')
     await expect(tab('Translate')).toHaveCount(0)
@@ -165,6 +169,11 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
   } finally {
     if (child && !child.isClosed()) await child.close()
     await page.evaluate((mode) => window.api.preference.set('menu.presentation_mode', mode), menuMode)
+    if (sidebarWidth !== undefined) {
+      const back = strip.getByRole('button', { name: 'Back', exact: true })
+      if (await back.isVisible()) await back.click()
+      await resizeGlobalSidebar(page, sidebarWidth)
+    }
   }
 })
 

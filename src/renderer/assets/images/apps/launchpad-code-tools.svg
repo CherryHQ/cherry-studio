@@ -1,18 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3.1559 -3.6559 31.3218 31.3218">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">
   <style>
-    @media (prefers-color-scheme: dark) { .icon-background { fill: #2B2E35; } }
+    @media (prefers-color-scheme: dark) { .icon-background { fill: #28354E; } }
   </style>
-  <rect class="icon-background" x="-3.1559" y="-3.6559" width="31.3218" height="31.3218" fill="#F0F2F5"/>
   <defs>
-    <linearGradient id="prompt" x1="4" y1="6" x2="12" y2="18" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#C3C9D1"/>
-      <stop offset="1" stop-color="#7D8692"/>
-    </linearGradient>
-    <linearGradient id="cursor" x1="13" y1="17" x2="20" y2="17" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#E6E9ED"/>
-      <stop offset="1" stop-color="#A3ABB5"/>
+    <linearGradient id="bot-shell" x1="14" y1="18" x2="41" y2="43" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9DC8FF"/>
+      <stop offset="1" stop-color="#5277DC"/>
     </linearGradient>
   </defs>
-  <path d="m5 6 7 6-7 6" fill="none" stroke="url(#prompt)" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M14 18h6" fill="none" stroke="url(#cursor)" stroke-width="2.9" stroke-linecap="round"/>
+  <path class="icon-background" fill="#EAF2FF" d="M0 0h56v56H0z"/>
+  <g class="bot">
+    <path d="M28 20.5v-7h-6" fill="none" stroke="#698EE5" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M10 30.5h5m26 0h5" fill="none" stroke="#6189DD" stroke-width="3.7" stroke-linecap="round"/>
+    <rect x="13.5" y="18.5" width="29" height="24" rx="6.4" fill="url(#bot-shell)"/>
+    <path d="M17.8 24a5.1 5.1 0 0 1 4.2-2H33" fill="none" stroke="#EEF6FF" stroke-opacity=".62" stroke-width="1.65" stroke-linecap="round"/>
+    <path d="M22.5 29v3.2m11-3.2v3.2" fill="none" stroke="#F2F7FF" stroke-width="3.25" stroke-linecap="round"/>
+  </g>
 </svg>

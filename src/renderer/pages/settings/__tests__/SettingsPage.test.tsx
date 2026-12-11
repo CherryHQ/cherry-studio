@@ -71,7 +71,7 @@ vi.mock('react-i18next', () => ({
         'deviceConnections.title': '设备互联',
         'local_agents.beta_badge': 'Beta',
         'local_agents.beta_tooltip': zhCN['local_agents.beta_tooltip'],
-        'local_agents.title': '智能体服务',
+        'local_agents.title': '智能体',
         'selection.name': '划词助手',
         'settings.appearance.title': '外观',
         'settings.voice.title': '语音',
@@ -244,10 +244,10 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: '工具' })).not.toHaveAttribute('data-active')
   })
 
-  it('shows a Beta badge with tooltip copy on the Agent services menu item and navigates when clicked', () => {
+  it('shows a Beta badge with tooltip copy on the Agents menu item and navigates when clicked', () => {
     render(<SettingsPage />)
 
-    const localAgentsItem = screen.getByRole('button', { name: '智能体服务' })
+    const localAgentsItem = screen.getByRole('button', { name: '智能体' })
     expect(within(localAgentsItem).getByText('Beta')).toBeInTheDocument()
 
     fireEvent.click(localAgentsItem)

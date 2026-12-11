@@ -375,7 +375,6 @@ describe('sidebar conversation navigation', () => {
   })
 
   it.each([
-    ['core.app', 'code_tools', '/settings/local-agents'],
     ['core.code-cli', 'pi', '/settings/local-agents?tool=pi'],
     ['core.local-agent', 'cursor', '/settings/local-agents?id=cursor']
   ])('opens %s in settings without replacing the current workspace', async (providerId, resourceId, expectedUrl) => {

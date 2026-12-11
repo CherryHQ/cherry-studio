@@ -98,7 +98,7 @@ const SIDEBAR_APP_DEFINITIONS = [
   },
   {
     id: 'code_tools',
-    routePrefix: '/settings/local-agents'
+    routePrefix: '/app/local-agents'
   },
   {
     id: 'notes',

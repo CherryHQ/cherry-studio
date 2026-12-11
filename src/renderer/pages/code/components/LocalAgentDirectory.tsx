@@ -158,10 +158,12 @@ function missingChatExecutable(detection?: LocalAgentDetection, config?: LocalAg
 }
 
 export function LocalAgentDirectory({
+  routePath = '/settings/local-agents',
   renderCliConfig,
   renderDetails = (props) => <LocalAgentDetails key={props.preset?.id ?? props.agent?.id ?? 'custom-new'} {...props} />,
   getRowMenuItems
 }: {
+  routePath?: '/app/local-agents' | '/settings/local-agents'
   getRowMenuItems?: (id: string, tool: CodeCli | undefined, name: string) => readonly CommandContextMenuExtraItem[]
   renderCliConfig?: (tool: string) => ReactNode
   renderDetails?: (props: ComponentProps<typeof LocalAgentDetails>) => ReactNode
@@ -207,14 +209,14 @@ export function LocalAgentDirectory({
   const navigateToSelection = useCallback(() => {
     if (pendingSelection) {
       setSelected(pendingSelection)
-      void navigate({ to: '/settings/local-agents', search: { id: pendingSelection }, replace: true })
+      void navigate({ to: routePath, search: { id: pendingSelection }, replace: true })
     }
     setPendingSelection(undefined)
-  }, [navigate, pendingSelection])
+  }, [navigate, pendingSelection, routePath])
   const cancelNavigation = useCallback(() => {
     setPendingSelection(undefined)
-    void navigate({ to: '/settings/local-agents', search: { id: selected }, replace: true })
-  }, [navigate, selected])
+    void navigate({ to: routePath, search: { id: selected }, replace: true })
+  }, [navigate, routePath, selected])
   const detectionRequest = useRef(0)
   const refresh = useCallback(async (manual = false) => {
     const request = ++detectionRequest.current
@@ -319,7 +321,7 @@ export function LocalAgentDirectory({
       if (entry?.id === agent.id) {
         setSelected('claude')
         setPendingSelection(undefined)
-        void navigate({ to: '/settings/local-agents', search: { id: 'claude' }, replace: true })
+        void navigate({ to: routePath, search: { id: 'claude' }, replace: true })
       }
       await Promise.allSettled([refetch(), refetchArchivedAgents()])
       toast.success(t('common.archived', { name: agent.name }))
@@ -592,7 +594,7 @@ export function LocalAgentDirectory({
                 await Promise.all([refetch(), refetchArchivedAgents()])
                 setPendingSelection(undefined)
                 setSelected(id)
-                void navigate({ to: '/settings/local-agents', search: { id }, replace: true })
+                void navigate({ to: routePath, search: { id }, replace: true })
                 if (refreshInstallations) await refresh()
               }
             })
