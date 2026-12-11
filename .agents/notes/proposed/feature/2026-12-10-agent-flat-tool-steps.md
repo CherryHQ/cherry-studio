@@ -12,7 +12,8 @@ Agent turns run many tool calls and thinking blocks. The shared message renderer
 
 - Add a `flatToolSteps` display flag to `MessageRenderConfig`. Only the Agent message-list adapter enables it; Home chat and other surfaces keep the current nested groups, and shared components read the flag instead of a page-mode boolean.
 - With the flag on, render each process group as one flat timeline: no nested child groups or same-kind folds; every tool call and thinking block is a single 22px row of `[status mark] [label] [optional brand logo] · [dimmed one-line summary]`, hung off a left rail under a bordered square toggle. Clicking a row still expands its existing detail panel.
-- Terminal commands read `Terminal command ran|running [logo] · [intent/description · ]<raw command>` with a brand logo for `git`, `gh`, `pnpm`, `npm`/`npx`, and `node`; other tool rows also render model-supplied `intent` inline on the same single line instead of a separate paragraph above the row; thinking reads `Thought|Thinking · <preview>`.
+- Terminal commands show their readable semantic activity (`View code host info`, `Switch repository version`, `Check project checks`, etc.) followed by `[logo] · [intent/description · ]<raw command>` with a brand logo for `git`, `gh`, `pnpm`, `npm`/`npx`, and `node`; other tool rows also render model-supplied `intent` inline on the same single line instead of a separate paragraph above the row; thinking reads `Thought|Thinking · <preview>`.
+- Process group headers summarize what ran: finished headers append up to 3 distinct tool activities (`Ran tools N times · <activities>`), and running headers show the current semantic activity.
 - Keep Agent/Task subagent calls inline in timeline order; clicking still opens the right-pane flow.
 - Running groups are collapsible; finished groups start collapsed even when thinking auto-collapse is off; expanding staggers the rows in.
 - Once a turn settles, fold everything before the final answer behind one `Worked for <time>` header.
@@ -27,7 +28,7 @@ Agent turns run many tool calls and thinking blocks. The shared message renderer
 ## Acceptance criteria
 
 - AC1 — In an Agent session, tool calls and thinking render as direct single-line timeline rows with no nested child groups, while Home chat keeps nested groups (verification: renderer)
-- AC2 — Terminal command rows show `Terminal command ran|running`, inline `intent` or `description` when present, the raw command as the summary, and the brand logo of `git`, `gh`, `pnpm`, `npm`/`npx`, or `node`, while other flat tool rows render `intent` inline instead of above the row (verification: unit, renderer, Electron)
+- AC2 — Terminal command rows show their readable semantic activity, inline `intent` or `description` when present, the raw command as the summary, and the brand logo of `git`, `gh`, `pnpm`, `npm`/`npx`, or `node`, other flat tool rows render `intent` inline instead of above the row, and flat group headers summarize up to 3 distinct activities (`Ran tools N times · <activities>`) (verification: unit, renderer, Electron)
 - AC3 — Agent/Task subagent calls stay inline in timeline order instead of moving to a separate bottom list (verification: renderer)
 - AC4 — A finished process group starts collapsed even when thinking auto-collapse is off, and expanding it fades its rows in one after another (verification: renderer, Electron)
 - AC5 — After a turn settles, everything before the final answer is folded behind one `Worked for <time>` header and expanding it reveals the intermediate narration (verification: renderer, Electron)
