@@ -2501,7 +2501,8 @@ export class AiStreamManager extends BaseService {
         !signal.aborted &&
         !hasHttpMetadata(fromThrow) &&
         !fromThrow.providerErrorCategory &&
-        !fromThrow.i18nKey
+        !fromThrow.i18nKey &&
+        fromThrow.errorSource !== 'local'
           ? errorFromStreamChunk(result.streamErrorText)
           : fromThrow
       if (fromThrow.reportingHandled === true) serialized.reportingHandled = true
