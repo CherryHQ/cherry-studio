@@ -538,9 +538,7 @@ const HeaderContainer = ({ className, ...props }: ComponentPropsWithoutRef<'div'
 // Label variant: no border/padding, for use inside Collapse header
 const LabelContainer = ({ className, ...props }: ComponentPropsWithoutRef<'div'>) => (
   <div
-    className={['flex min-w-0 max-w-full items-center gap-1 overflow-hidden text-[13px] leading-5', className]
-      .filter(Boolean)
-      .join(' ')}
+    className={cn('flex min-w-0 max-w-full items-center gap-1 overflow-hidden text-[13px] leading-5', className)}
     {...props}
   />
 )
@@ -568,7 +566,7 @@ const CommandPreview = ({ fullText, text, flat }: { fullText: string; text: stri
       <span
         data-testid="tool-command-preview"
         title={fullText}
-        className="min-w-0 shrink-[2] truncate text-[13px] text-foreground-tertiary">
+        className="min-w-0 flex-1 truncate text-[13px] text-foreground-tertiary">
         {text}
       </span>
     )
@@ -673,7 +671,7 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
   const flat = useFlatLabel(variant)
 
   return (
-    <Container>
+    <Container className={flat ? 'w-full gap-1.5' : undefined}>
       <ToolName className={getToolNameClassName(variant, flat)}>
         <span className={getToolIconClassName(isIconBreathing)}>
           <Wrench size={14} />
@@ -699,16 +697,17 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
           <span
             data-testid="tool-intent"
             title={intent}
-            className={cn(
-              'min-w-0 shrink truncate text-[13px] text-muted-foreground',
-              description ? 'max-w-[50%]' : undefined
-            )}>
+            className="min-w-0 shrink truncate text-[13px] text-foreground">
             {intent}
           </span>
         </>
       )}
       {flat && description && <FlatSeparator />}
-      {description && <Description className={flat ? FLAT_DETAIL_CLASS : undefined}>{description}</Description>}
+      {description && (
+        <Description className={flat ? cn(FLAT_DETAIL_CLASS, intent && 'flex-1') : undefined}>
+          {description}
+        </Description>
+      )}
       {stats && <Stats>{stats}</Stats>}
       {showStatus && status && (
         <StatusWrapper>
@@ -785,7 +784,7 @@ const ToolHeader: FC<ToolHeaderProps> = ({
   }
 
   return (
-    <Container className={flat ? 'gap-1.5' : undefined}>
+    <Container className={flat ? 'w-full gap-1.5' : undefined}>
       <ToolName className={getToolNameClassName(variant, flat)}>
         {variant !== 'collapse-label' && (
           <span className={getToolIconClassName(isIconBreathing)}>{propIcon || getAgentToolIcon(toolName)}</span>
@@ -803,16 +802,17 @@ const ToolHeader: FC<ToolHeaderProps> = ({
           <span
             data-testid="tool-intent"
             title={flatIntent}
-            className={cn(
-              'min-w-0 shrink truncate text-[13px] text-muted-foreground',
-              description || commandPreview ? 'max-w-[50%]' : undefined
-            )}>
+            className="min-w-0 shrink truncate text-[13px] text-foreground">
             {flatIntent}
           </span>
         </>
       )}
       {flat && (description || commandPreview) && <FlatSeparator />}
-      {description && <Description className={flat ? FLAT_DETAIL_CLASS : undefined}>{description}</Description>}
+      {description && (
+        <Description className={flat ? cn(FLAT_DETAIL_CLASS, flatIntent && 'flex-1') : undefined}>
+          {description}
+        </Description>
+      )}
       {commandPreview && <CommandPreview text={commandPreview.text} fullText={commandPreview.fullText} flat={flat} />}
       {stats && <Stats>{stats}</Stats>}
       {showStatus && status && (

@@ -143,7 +143,7 @@ const MessageMcpTool: FC<Props> = ({ toolResponse }) => {
                 <span
                   data-testid="tool-intent"
                   title={flatIntent}
-                  className="min-w-0 shrink truncate text-[13px] font-normal text-muted-foreground">
+                  className="min-w-0 shrink truncate text-[13px] font-normal text-foreground">
                   {flatIntent}
                 </span>
               </>

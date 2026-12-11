@@ -215,7 +215,7 @@ function AgentToolCallCardContent({
       <AgentToolDisclosureLabel
         label={
           <div className="flex min-w-0 items-center gap-1.5">
-            <div className="min-w-0">{renderedItem.label}</div>
+            <div className={flatToolSteps ? 'min-w-0 flex-1' : 'min-w-0'}>{renderedItem.label}</div>
             {externalTool?.turnEnded ? (
               <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
             ) : (
