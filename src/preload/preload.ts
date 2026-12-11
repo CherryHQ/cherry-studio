@@ -15,16 +15,9 @@ import { IpcError } from '@shared/ipc/errors/IpcError'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { BackupResult, LocalBackupConfig, S3Config, WebDavConfig } from '@shared/types/backup'
 import type { DirectoryEntry, DirectoryListOptions } from '@shared/types/file'
-import type { ShortcutPreferenceKey } from '@shared/types/shortcut'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 
 import { ipcApi } from './ipc'
-
-type ShortcutRegistrationConflictPayload = {
-  key: ShortcutPreferenceKey
-  accelerator?: string
-  hasConflict: boolean
-}
 
 // Custom APIs for renderer
 const api = {
@@ -142,16 +135,6 @@ const api = {
   // setDisableHardwareAcceleration: (isDisable: boolean) =>
   //   ipcRenderer.invoke(IpcChannel.App_SetDisableHardwareAcceleration, isDisable),
   // setUseSystemTitleBar: (isActive: boolean) => ipcRenderer.invoke(IpcChannel.App_SetUseSystemTitleBar, isActive),
-  shortcut: {
-    onRegistrationConflict: (callback: (payload: ShortcutRegistrationConflictPayload) => void): (() => void) => {
-      const channel = IpcChannel.Shortcut_RegistrationConflict
-      const listener = (_: Electron.IpcRendererEvent, payload: ShortcutRegistrationConflictPayload) => callback(payload)
-      ipcRenderer.on(channel, listener)
-      return () => {
-        ipcRenderer.removeListener(channel, listener)
-      }
-    }
-  },
   // CacheService related APIs
   cache: {
     // Broadcast sync message to other windows
