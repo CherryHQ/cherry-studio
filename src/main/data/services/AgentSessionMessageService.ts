@@ -54,6 +54,7 @@ import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { restoreStoredChannelContext, stripChannelContextParts } from '@main/utils/channelContextParts'
+import { normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
@@ -2415,20 +2416,24 @@ export class AgentSessionMessageService {
     const hydratedRows = deferToolOutputs ? storedRows : hydrateAgentSessionMessageRowsTx(database, storedRows)
     return hydratedRows.map((row) => {
       const entity = this.rowToEntity(row)
-      if (deferToolOutputs && entity.role === 'assistant' && entity.data.parts) {
+      let partIds = row.partIds
+      let partPositions = row.partPositions
+      if (deferToolOutputs && entity.data.parts) {
+        const normalized = normalizeStoredMessagePartsWithIds(entity.data.parts, row.partIds, row.partPositions)
+        partIds = normalized.partIds
+        partPositions = normalized.partPositions
+        const projected =
+          entity.role === 'assistant'
+            ? projectMessagePartsForRenderer(normalized.parts, buildAgentSessionTopicId(sessionId), entity.id, partIds)
+            : normalized.parts
         entity.data = {
           ...entity.data,
-          parts: projectMessagePartsForRenderer(
-            entity.data.parts,
-            buildAgentSessionTopicId(sessionId),
-            entity.id,
-            row.partIds
-          )
+          parts: projected
         }
       }
       return {
         ...entity,
-        ...(row.partIds && { partIds: row.partIds, partPositions: row.partPositions }),
+        ...(partIds && { partIds, partPositions }),
         siblings: siblingsByParent.get(row.parentId) ?? []
       }
     })

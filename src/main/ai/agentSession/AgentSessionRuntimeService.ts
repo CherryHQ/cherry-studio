@@ -89,8 +89,8 @@ import {
   getLocalAgentPreset,
   getLocalAgentProtocol,
   getLocalPermissionChoice,
-  getLocalRuntimeCapabilities,
   getLocalSessionPermission,
+  isAcpLocalAgentProtocol,
   localAgentModelConfig,
   supportsPresetSubscriptionUsage,
   type LocalAgentRuntime,
@@ -1513,12 +1513,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (this.isShuttingDown || this.isWriteQuiesced) return
     const session = agentSessionService.getConversationById(sessionId, { excludeTaskSessions: true })
     const config = this.localConfigForSession(sessionId, session.agentId)
-    if (
-      !session.workspace?.path ||
-      !config?.enabled ||
-      !getLocalRuntimeCapabilities(config.presetId).requiresActiveSessionLease
-    )
-      return
+    if (!session.workspace?.path || !config?.enabled || !isAcpLocalAgentProtocol(config.presetId)) return
 
     if (this.interactiveLocalSessions.get(windowId) !== sessionId) {
       this.releaseLocalSessionInterest(windowId)
@@ -4385,6 +4380,8 @@ export class AgentSessionRuntimeService extends BaseService {
       if (
         turn &&
         (request.providerMetadata?.cherry?.commandPolicy !== undefined ||
+          request.providerMetadata?.cherry?.approval !== undefined ||
+          request.providerMetadata?.cherry?.canonicalTool !== undefined ||
           (!hasBufferedInput &&
             !turn.activeToolIds.has(request.toolCallId) &&
             !turn.projection?.toolCallMessageId(request.toolCallId)))

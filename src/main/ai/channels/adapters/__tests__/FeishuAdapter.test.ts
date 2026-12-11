@@ -592,6 +592,7 @@ describe('FeishuAdapter', () => {
 
     expect(onCommand).toHaveBeenCalledWith({
       chatId: 'oc_123',
+      chatType: 'p2p',
       userId: 'ou_user1',
       userName: 'Alice',
       messageId: 'msg-in-1',
