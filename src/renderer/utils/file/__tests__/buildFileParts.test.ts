@@ -59,14 +59,17 @@ describe('buildFilePartsForAttachments', () => {
     })
   })
 
-  it('persists a received image from its owned Blob without a temporary path', async () => {
+  it.each([
+    ['image.png', 'image'],
+    ['image.png.png', 'image.png']
+  ])('persists the filename %s with just the last extension separated', async (filename, basename) => {
     const bytes = new Uint8Array([137, 80, 78, 71])
     const blob = new NodeBlob([bytes], { type: 'image/png' }) as Blob
-    const [part] = await buildFilePartsForAttachments([attachment({ path: undefined, blob })])
+    const [part] = await buildFilePartsForAttachments([attachment({ path: undefined, blob, origin_name: filename })])
     expect(window.api.file.createInternalEntry).toHaveBeenCalledWith({
       source: 'bytes',
       data: bytes,
-      name: 'image.png',
+      name: basename,
       ext: 'png',
       cleanupPolicy: 'delete_when_unreferenced'
     })
@@ -74,6 +77,7 @@ describe('buildFilePartsForAttachments', () => {
       createInternalEntryInputSchema.parse(vi.mocked(window.api.file.createInternalEntry).mock.calls[0][0])
     ).not.toThrow()
     expect(part.url).toBe('file:///p/fe-1.png')
+    expect(part.filename).toBe(filename)
     expect(part.providerMetadata?.cherry?.fileTokenSourceId).toBe('source-1')
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes)
   })

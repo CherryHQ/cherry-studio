@@ -1095,8 +1095,8 @@ describe('FilesPage file operations', () => {
 
   it.each([
     ['report', 'report.md'],
-    ['report.md', 'report.md'],
-    ['report.MD', 'report.MD']
+    ['report.md', 'report.md.md'],
+    ['report.pdf', 'report.pdf.md']
   ])('shows the correct file name for stored name %s in the list and preview', async (name, displayName) => {
     ipcMocks.request.mockImplementation((route: string, input?: unknown) => {
       if (route === 'file.batch_get_metadata') return Promise.resolve({})

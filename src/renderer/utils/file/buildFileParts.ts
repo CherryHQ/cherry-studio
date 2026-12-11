@@ -16,7 +16,7 @@ import { ipcApi } from '@renderer/ipc'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { FileUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
-import { createFilePathHandle, toFileUrl } from '@shared/utils/file'
+import { createFilePathHandle, stripFilenameExtension, toFileUrl } from '@shared/utils/file'
 
 export function withComposerFilePartMeta(
   part: FileUIPart,
@@ -66,7 +66,7 @@ export async function buildFilePartsForAttachments(attachments: ComposerAttachme
         ? await window.api.file.createInternalEntry({
             source: 'bytes',
             data: new Uint8Array(await attachment.blob.arrayBuffer()),
-            name: attachment.origin_name || attachment.name,
+            name: stripFilenameExtension(attachment.origin_name || attachment.name, attachment.ext),
             ext: attachment.ext.replace(/^\./, '') || null,
             cleanupPolicy: 'delete_when_unreferenced'
           })

@@ -234,3 +234,12 @@ export function sanitizeFilename(fileName: string, replacement = '_'): string {
 
   return sanitized
 }
+
+/** Remove one known extension from a full filename to obtain a FileEntry name. */
+export function stripFilenameExtension(filename: string, extension: string): string {
+  if (!extension) return filename
+  const suffix = extension.startsWith('.') ? extension : `.${extension}`
+  return filename.length > suffix.length && filename.toLowerCase().endsWith(suffix.toLowerCase())
+    ? filename.slice(0, -suffix.length)
+    : filename
+}
