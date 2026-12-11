@@ -1,3 +1,4 @@
+import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
@@ -430,6 +431,134 @@ describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
       mediaType: 'application/pdf',
       url: rawDataUrl,
       filename: 'output.pdf'
+    })
+  })
+
+  it.each([
+    'https://files.example/doc.pdf?signature=test',
+    'https://files.example/doc.pdf#page=2',
+    'https://files.example/doc.pdf?next=https://other.example/done.html'
+  ])('strips query and fragment when resolving MIME type for function_call_output file_url %s', (fileUrl) => {
+    const msgs = converter.toUIMessages(
+      params({
+        input: [
+          { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
+          {
+            type: 'function_call_output',
+            call_id: 'c1',
+            output: [{ type: 'input_file', file_url: fileUrl }]
+          }
+        ] as ResponsesCreateParams['input']
+      })
+    )
+
+    expect((msgs[0].parts[0] as { output?: unknown }).output).toContain(
+      '[tool-result attachment call_id="c1" file=1] (application/pdf)'
+    )
+    expect(msgs[1]?.parts[1]).toEqual({
+      type: 'file',
+      mediaType: 'application/pdf',
+      url: fileUrl
+    })
+  })
+
+  it('falls back to file_url path MIME type when function_call_output input_file filename has no extension', () => {
+    const fileUrl = 'https://files.example/doc.pdf?signature=test'
+    const msgs = converter.toUIMessages(
+      params({
+        input: [
+          { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
+          {
+            type: 'function_call_output',
+            call_id: 'c1',
+            output: [{ type: 'input_file', filename: 'Quarterly Report', file_url: fileUrl }]
+          }
+        ] as ResponsesCreateParams['input']
+      })
+    )
+
+    expect((msgs[0].parts[0] as { output?: unknown }).output).toContain(
+      '[tool-result attachment call_id="c1" file=1] (application/pdf, Quarterly Report)'
+    )
+    expect(msgs[1]?.parts[1]).toEqual({
+      type: 'file',
+      mediaType: 'application/pdf',
+      filename: 'Quarterly Report',
+      url: fileUrl
+    })
+  })
+
+  it('uses file_data when function_call_output input_file supplies an empty file_url', () => {
+    const msgs = converter.toUIMessages(
+      params({
+        input: [
+          { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
+          {
+            type: 'function_call_output',
+            call_id: 'c1',
+            output: [{ type: 'input_file', file_url: '', file_data: 'JVBERg==', filename: 'report.pdf' }]
+          }
+        ] as ResponsesCreateParams['input']
+      })
+    )
+
+    expect(msgs[1]?.parts[1]).toEqual({
+      type: 'file',
+      mediaType: 'application/pdf',
+      filename: 'report.pdf',
+      url: 'data:application/pdf;base64,JVBERg=='
+    })
+  })
+
+  it('forwards a signed PDF file_url from function_call_output to the Anthropic provider', async () => {
+    const fileUrl = 'https://files.example/doc.pdf?signature=test'
+    const request = params({
+      input: [
+        { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
+        {
+          type: 'function_call_output',
+          call_id: 'c1',
+          output: [{ type: 'input_file', file_url: fileUrl }]
+        }
+      ] as ResponsesCreateParams['input']
+    })
+    let sent: unknown
+    const model = createAnthropic({
+      apiKey: 'test',
+      fetch: async (_url, init) => {
+        sent = JSON.parse(String(init?.body))
+        return Response.json({
+          id: 'msg_1',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-sonnet-4-5',
+          content: [{ type: 'text', text: 'OK' }],
+          stop_reason: 'end_turn',
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 1 }
+        })
+      }
+    })('claude-sonnet-4-5')
+
+    const result = await generateText({
+      model,
+      messages: await convertToModelMessages(converter.toUIMessages(request)),
+      maxRetries: 0
+    })
+
+    expect(result.text).toBe('OK')
+    expect(sent).toMatchObject({
+      messages: expect.arrayContaining([
+        expect.objectContaining({
+          role: 'user',
+          content: expect.arrayContaining([
+            expect.objectContaining({
+              type: 'document',
+              source: { type: 'url', url: fileUrl }
+            })
+          ])
+        })
+      ])
     })
   })
 

@@ -143,8 +143,13 @@ function functionOutputToConversion(callId: string, output: FunctionCallOutput['
     } else if (item.type === 'input_file' && (item.file_data || item.file_url)) {
       const parsed = item.file_data ? parseDataUrl(item.file_data) : null
       const dataUrlType = parsed?.mediaType
-      const mediaType = dataUrlType ?? mime.getType(item.filename ?? item.file_url ?? '') ?? 'application/octet-stream'
-      const url = item.file_url ?? normalizeInlineFileDataUrl(item.file_data!, parsed, mediaType)
+      const filePath = item.file_url?.split(/[?#]/, 1)[0]
+      const mediaType =
+        dataUrlType ||
+        (item.filename && mime.getType(item.filename)) ||
+        (filePath && mime.getType(filePath)) ||
+        'application/octet-stream'
+      const url = item.file_url || normalizeInlineFileDataUrl(item.file_data!, parsed, mediaType)
       attach('file', { type: 'file', mediaType, url, ...(item.filename ? { filename: item.filename } : {}) })
     } else {
       // file_id-only items reference provider-hosted files we can't resolve.
