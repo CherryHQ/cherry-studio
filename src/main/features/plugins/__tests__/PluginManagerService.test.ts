@@ -3,13 +3,17 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
+import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { resolvePluginSkillFolderName, skillService } from '@main/ai/skills/SkillService'
 import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
@@ -85,7 +89,7 @@ function createSamplePackage(
 }
 
 describe('PluginManagerService (SQLite integration)', () => {
-  setupTestDatabase()
+  const dbh = setupTestDatabase()
   let tempRoot: string
   let manager: PluginManagerService
   let registry: PluginRegistryService
@@ -93,6 +97,12 @@ describe('PluginManagerService (SQLite integration)', () => {
   let removeServerSpy: ReturnType<typeof vi.fn>
   let cleanupRemovedServerSpy: ReturnType<typeof vi.fn>
   let clearToolsCacheSpy: ReturnType<typeof vi.fn>
+  let refreshToolsSpy: ReturnType<typeof vi.fn>
+  let listToolsWithContextSpy: ReturnType<typeof vi.fn>
+  let setServerStatusSpy: ReturnType<typeof vi.fn>
+  let catalogServiceOverride: McpCatalogService | null
+  let sharedCache: Map<string, unknown>
+  let volatileCache: Map<string, unknown>
   let broadcastSpy: ReturnType<typeof vi.fn>
   let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
 
@@ -100,12 +110,24 @@ describe('PluginManagerService (SQLite integration)', () => {
     BaseService.resetInstances()
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-manager-test-'))
     persistStore = {}
+    sharedCache = new Map()
+    volatileCache = new Map()
+    catalogServiceOverride = null
     stopServerSpy = vi.fn().mockResolvedValue(undefined)
     removeServerSpy = vi.fn(async (id: string) => {
       mcpServerService.delete(id)
     })
     cleanupRemovedServerSpy = vi.fn().mockResolvedValue(undefined)
     clearToolsCacheSpy = vi.fn()
+    refreshToolsSpy = vi.fn().mockResolvedValue(undefined)
+    listToolsWithContextSpy = vi.fn().mockResolvedValue([])
+    setServerStatusSpy = vi.fn((serverId: string, state: string, error?: unknown) => {
+      sharedCache.set(`mcp.status.${serverId}`, {
+        state,
+        lastCheckedAt: Date.now(),
+        ...(error ? { error: error instanceof Error ? error.message : String(error) } : {})
+      })
+    })
     broadcastSpy = vi.fn()
 
     registry = new PluginRegistryService()
@@ -119,17 +141,30 @@ describe('PluginManagerService (SQLite integration)', () => {
         return {
           stopServer: stopServerSpy,
           removeServer: removeServerSpy,
-          cleanupRemovedServer: cleanupRemovedServerSpy
+          cleanupRemovedServer: cleanupRemovedServerSpy,
+          listToolsWithContext: listToolsWithContextSpy,
+          setServerStatus: setServerStatusSpy
         }
       }
       if (name === 'McpCatalogService') {
-        return { clearSharedToolsCache: clearToolsCacheSpy }
+        return catalogServiceOverride ?? { clearSharedToolsCache: clearToolsCacheSpy, refreshTools: refreshToolsSpy }
       }
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy }
       }
       if (name === 'CacheService') {
         return {
+          has: (key: string) => volatileCache.has(key),
+          get: (key: string) => volatileCache.get(key),
+          set: (key: string, val: unknown) => {
+            volatileCache.set(key, val)
+          },
+          delete: (key: string) => volatileCache.delete(key),
+          getShared: (key: string) => sharedCache.get(key),
+          setShared: (key: string, val: unknown) => {
+            sharedCache.set(key, val)
+          },
+          deleteShared: (key: string) => sharedCache.delete(key),
           getPersist: (key: string) => (key === 'plugin.persist_cache' ? persistStore : undefined),
           setPersist: (key: string, val: typeof persistStore) => {
             if (key === 'plugin.persist_cache') persistStore = val
@@ -689,5 +724,323 @@ describe('PluginManagerService (SQLite integration)', () => {
     } finally {
       upsertSpy.mockRestore()
     }
+  })
+
+  it('installs .dxt / .mcpb buffers through previewInstallArchiveBuffer, hydrates projected IDs, and enforces uninstall guards', async () => {
+    const zip = new JSZip()
+    zip.file(
+      'manifest.json',
+      JSON.stringify({
+        dxt_version: '0.1',
+        name: 'Sample DXT Tool',
+        display_name: 'Sample DXT Display',
+        version: '1.2.0',
+        description: 'Run DXT server',
+        homepage: 'https://dxt.example',
+        keywords: ['dxt', 'mcp'],
+        author: { name: 'Example Dev', url: 'https://dxt.example/dev' },
+        server: {
+          type: 'node',
+          entry_point: 'server/index.js',
+          mcp_config: {
+            command: 'node',
+            args: ['${__dirname}/server/index.js', '--token=${user_config.token}']
+          }
+        }
+      })
+    )
+    zip.file('server/index.js', 'console.log("hello dxt")')
+    const rawZip = await zip.generateAsync({ type: 'nodebuffer' })
+    const arrayBuffer = Uint8Array.from(rawZip).buffer
+
+    const preview = await manager.previewInstallArchiveBuffer(arrayBuffer, 'sample.dxt', 'win-1')
+    expect(preview.manifestSource).toBe('manifest.json')
+    expect(preview.mcpServers).toHaveLength(1)
+
+    const installed = await manager.confirmInstall(preview.previewId, 'win-1')
+    expect(installed.id).toBe('sample-dxt-tool')
+    const projectedMcp = mcpServerService.listBySourcePluginId('sample-dxt-tool')[0]
+    expect(projectedMcp).toBeDefined()
+    expect(projectedMcp).toMatchObject({
+      name: 'Sample DXT Display',
+      installSource: 'plugin',
+      sourcePluginId: 'sample-dxt-tool',
+      description: 'Run DXT server',
+      provider: 'Example Dev',
+      providerUrl: 'https://dxt.example/dev',
+      tags: ['dxt', 'mcp']
+    })
+    expect(installed.mcpServers[0]?.installedServerId).toBe(projectedMcp.id)
+    expect(refreshToolsSpy).toHaveBeenCalledWith(projectedMcp.id, 'win-1')
+
+    const catalog = await manager.listCatalog()
+    const dxtCatalogEntry = catalog.find((entry) => entry.id === 'sample-dxt-tool')
+    expect(dxtCatalogEntry?.mcpServers[0]?.installedServerId).toBe(projectedMcp.id)
+
+    await manager.uninstall('sample-dxt-tool')
+    expect(removeServerSpy).toHaveBeenCalledWith(projectedMcp.id, { allowPluginManaged: true })
+    expect(mcpServerService.listBySourcePluginId('sample-dxt-tool')).toHaveLength(0)
+  })
+
+  it('hydrates installedSkillId / installedServerId and blocks direct SkillService.uninstall for plugin skills', async () => {
+    const sourcePkg = path.join(tempRoot, 'source-hydrate')
+    createSamplePackage(sourcePkg, { version: '1.0.0' })
+    const preview = await manager.previewInstall({ kind: 'local_dir', target: sourcePkg }, 'win-1')
+    const installed = await manager.confirmInstall(preview.previewId, 'win-1')
+
+    const skillRow = agentGlobalSkillService.listBySourcePluginId('acme-tools')[0]
+    const serverRow = mcpServerService.listBySourcePluginId('acme-tools').find((s) => s.type === 'stdio')!
+    expect(installed.skills[0]?.installedSkillId).toBe(skillRow.id)
+    expect(installed.mcpServers.find((s) => s.key === 'runner')?.installedServerId).toBe(serverRow.id)
+
+    await expect(skillService.uninstall(skillRow.id)).rejects.toThrow(/managed by plugin "acme-tools"/)
+    expect(agentGlobalSkillService.getById(skillRow.id)).not.toBeNull()
+
+    await manager.uninstall('acme-tools')
+    expect(agentGlobalSkillService.getById(skillRow.id)).toBeNull()
+  })
+
+  it('rejects unrelated plugins or archives whose derived IDs collide before replacing files or data', async () => {
+    const existingDir = path.join(tempRoot, 'source-demo-plugin')
+    writeFile(
+      existingDir,
+      'plugin.json',
+      JSON.stringify({ name: 'demo-tools', version: '1.0.0', description: 'Original plugin' })
+    )
+    writeFile(existingDir, 'skills/hello/SKILL.md', '---\nname: hello\ndescription: Hello\n---\n# Hello\n')
+    const existingPreview = await manager.previewInstall({ kind: 'local_dir', target: existingDir }, 'win-1')
+    await manager.confirmInstall(existingPreview.previewId, 'win-1')
+    pluginStorageService.setKv('demo-tools', 'user.key', 'keep-me')
+
+    const makeArchiveBuffer = async (manifest: Record<string, unknown>): Promise<ArrayBuffer> => {
+      const zip = new JSZip()
+      zip.file('manifest.json', JSON.stringify(manifest))
+      zip.file('server/index.js', 'console.log("server")')
+      const buf = await zip.generateAsync({ type: 'nodebuffer' })
+      return Uint8Array.from(buf).buffer
+    }
+
+    // Cross-format collision: DXT archive named `demo-tools` cannot overwrite existing `plugin.json` plugin
+    const collidingDxt = await makeArchiveBuffer({
+      dxt_version: '0.1',
+      name: 'demo-tools',
+      version: '9.9.9',
+      author: { name: 'Other Vendor' },
+      server: {
+        type: 'node',
+        entry_point: 'server/index.js',
+        mcp_config: { command: 'node', args: ['server/index.js'] }
+      }
+    })
+    await expect(manager.previewInstallArchiveBuffer(collidingDxt, 'demo-tools.dxt', 'win-1')).rejects.toThrow(
+      /already installed by a different package/i
+    )
+    expect(pluginInstallationService.getById('demo-tools')?.version).toBe('1.0.0')
+    expect(pluginStorageService.getKv('demo-tools', 'user.key')).toMatchObject({ value: 'keep-me' })
+    expect(agentGlobalSkillService.listBySourcePluginId('demo-tools')).toHaveLength(1)
+
+    // Matching DXT v1 -> DXT v2 works, while raw name or author mismatch is rejected
+    const legitV1 = await makeArchiveBuffer({
+      dxt_version: '0.1',
+      name: 'Acme DXT',
+      version: '1.0.0',
+      author: { name: 'Acme Corp' },
+      server: {
+        type: 'node',
+        entry_point: 'server/index.js',
+        mcp_config: { command: 'node', args: ['server/index.js'] }
+      }
+    })
+    const previewLegitV1 = await manager.previewInstallArchiveBuffer(legitV1, 'acme.dxt', 'win-1')
+    expect(previewLegitV1.isUpgrade).toBe(false)
+
+    // TOCTOU race check: install another preview before previewLegitV1 confirms
+    const rivalPreview = await manager.previewInstallArchiveBuffer(legitV1, 'acme-rival.dxt', 'win-1')
+    await manager.confirmInstall(rivalPreview.previewId, 'win-1')
+    await expect(manager.confirmInstall(previewLegitV1.previewId, 'win-1')).rejects.toThrow(/installed after preview/i)
+
+    // Stripped/different author and raw name normalization collision both reject
+    const wrongRawName = await makeArchiveBuffer({
+      dxt_version: '0.1',
+      name: 'acme_dxt',
+      version: '1.1.0',
+      author: { name: 'Acme Corp' },
+      server: {
+        type: 'node',
+        entry_point: 'server/index.js',
+        mcp_config: { command: 'node', args: ['server/index.js'] }
+      }
+    })
+    await expect(manager.previewInstallArchiveBuffer(wrongRawName, 'acme_dxt.dxt', 'win-1')).rejects.toThrow(
+      /already installed by a different package/i
+    )
+
+    const missingAuthor = await makeArchiveBuffer({
+      dxt_version: '0.1',
+      name: 'Acme DXT',
+      version: '1.1.0',
+      server: {
+        type: 'node',
+        entry_point: 'server/index.js',
+        mcp_config: { command: 'node', args: ['server/index.js'] }
+      }
+    })
+    await expect(manager.previewInstallArchiveBuffer(missingAuthor, 'acme-no-author.dxt', 'win-1')).rejects.toThrow(
+      /already installed by a different package/i
+    )
+
+    const legitV2 = await makeArchiveBuffer({
+      dxt_version: '0.1',
+      name: 'Acme DXT',
+      version: '2.0.0',
+      author: { name: 'Acme Corp' },
+      server: {
+        type: 'node',
+        entry_point: 'server/index.js',
+        mcp_config: { command: 'node', args: ['server/index.js'] }
+      }
+    })
+    const previewV2 = await manager.previewInstallArchiveBuffer(legitV2, 'acme-v2.dxt', 'win-1')
+    expect(previewV2.isUpgrade).toBe(true)
+    expect(previewV2.existingVersion).toBe('1.0.0')
+    const upgraded = await manager.confirmInstall(previewV2.previewId, 'win-1')
+    expect(upgraded.version).toBe('2.0.0')
+  })
+
+  it('starts an initial tool refresh on archive import so server status reaches connected or error without manual retry', async () => {
+    catalogServiceOverride = new McpCatalogService()
+    const zip = new JSZip()
+    zip.file(
+      'manifest.json',
+      JSON.stringify({
+        dxt_version: '0.1',
+        name: 'Auto Connect DXT',
+        version: '1.0.0',
+        server: { type: 'node', entry_point: 'server.js', mcp_config: { command: 'node', args: ['server.js'] } }
+      })
+    )
+    zip.file('server.js', 'console.log("ok")')
+    const rawZip = await zip.generateAsync({ type: 'nodebuffer' })
+    const arrayBuffer = Uint8Array.from(rawZip).buffer
+
+    listToolsWithContextSpy.mockResolvedValueOnce([{ name: 'ping', inputSchema: { type: 'object', properties: {} } }])
+    const p1 = await manager.previewInstallArchiveBuffer(arrayBuffer, 'auto-connect.dxt', 'win-1')
+    const installed1 = await manager.confirmInstall(p1.previewId, 'win-1')
+    const serverId1 = installed1.mcpServers[0]?.installedServerId
+    expect(serverId1).toBeTruthy()
+    await vi.waitFor(() => {
+      expect(sharedCache.get(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
+    })
+
+    // Also transitions to error on initial connect failure (upgrade of same package clears cache and reconnects)
+    const zipV2 = new JSZip()
+    zipV2.file(
+      'manifest.json',
+      JSON.stringify({
+        dxt_version: '0.1',
+        name: 'Auto Connect DXT',
+        version: '1.1.0',
+        server: { type: 'node', entry_point: 'server.js', mcp_config: { command: 'node', args: ['server.js'] } }
+      })
+    )
+    zipV2.file('server.js', 'console.log("v2")')
+    const arrayBufferV2 = Uint8Array.from(await zipV2.generateAsync({ type: 'nodebuffer' })).buffer
+
+    listToolsWithContextSpy.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    const p2 = await manager.previewInstallArchiveBuffer(arrayBufferV2, 'auto-connect-v2.dxt', 'win-1')
+    await manager.confirmInstall(p2.previewId, 'win-1')
+    await vi.waitFor(() => {
+      expect(sharedCache.get(`mcp.status.${serverId1}`)).toMatchObject({ state: 'error' })
+    })
+  })
+
+  it('preserves MCP server ID and agent bindings across contained sibling arg upgrades and invalid replacement upgrades', async () => {
+    const v1Dir = path.join(tempRoot, 'source-binding-v1')
+    writeFile(v1Dir, 'plugin.json', JSON.stringify({ name: 'bound-tools', version: '1.0.0' }))
+    writeFile(v1Dir, 'server/index.js', 'console.log("v1")')
+    writeFile(v1Dir, 'config.json', '{"mode":"v1"}')
+    writeFile(
+      v1Dir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          runner: { command: 'node', cwd: './server', args: ['index.js'] }
+        }
+      })
+    )
+
+    const p1 = await manager.previewInstall({ kind: 'local_dir', target: v1Dir }, 'win-1')
+    await manager.confirmInstall(p1.previewId, 'win-1')
+    const serverV1 = mcpServerService.listBySourcePluginId('bound-tools')[0]
+    expect(serverV1).toBeDefined()
+
+    const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await dbh.db.insert(agentTable).values({
+      id: agentId,
+      type: 'claude-code',
+      name: 'Bound Agent',
+      instructions: 'Be helpful.',
+      model: null,
+      orderKey: 'a0'
+    })
+    await dbh.db.insert(agentMcpServerTable).values({ agentId, mcpServerId: serverV1.id })
+
+    // Upgrade to v2 using contained sibling argument `../config.json` with `cwd: './server'`
+    const v2Dir = path.join(tempRoot, 'source-binding-v2')
+    writeFile(v2Dir, 'plugin.json', JSON.stringify({ name: 'bound-tools', version: '2.0.0' }))
+    writeFile(v2Dir, 'server/index.js', 'console.log("v2")')
+    writeFile(v2Dir, 'config.json', '{"mode":"v2"}')
+    writeFile(
+      v2Dir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          runner: { command: 'node', cwd: './server', args: ['../config.json'] }
+        }
+      })
+    )
+
+    const p2 = await manager.previewInstall({ kind: 'local_dir', target: v2Dir }, 'win-1')
+    expect(p2.mcpServers).toHaveLength(1)
+    await manager.confirmInstall(p2.previewId, 'win-1')
+
+    const serverV2 = mcpServerService.listBySourcePluginId('bound-tools')[0]
+    expect(serverV2.id).toBe(serverV1.id)
+    expect(serverV2.args).toEqual(['../config.json'])
+    expect(await dbh.db.select().from(agentMcpServerTable)).toEqual([
+      expect.objectContaining({ agentId, mcpServerId: serverV1.id })
+    ])
+
+    // Upgrade to v3 where `runner` omits the old entrypoint and fails arg containment ->
+    // upgrade rejects and restores runnable v2 package alongside existing row and agent binding.
+    const v3Dir = path.join(tempRoot, 'source-binding-v3')
+    writeFile(v3Dir, 'plugin.json', JSON.stringify({ name: 'bound-tools', version: '3.0.0' }))
+    writeFile(v3Dir, 'broken.txt', 'missing server/index.js')
+    writeFile(
+      v3Dir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          runner: { command: 'node', cwd: './server', args: ['../../outside.json'] }
+        }
+      })
+    )
+
+    const p3 = await manager.previewInstall({ kind: 'local_dir', target: v3Dir }, 'win-1')
+    expect(p3.mcpServers).toEqual([])
+    await expect(manager.confirmInstall(p3.previewId, 'win-1')).rejects.toThrow(/failed validation/i)
+
+    const restoredPlugin = pluginInstallationService.getById('bound-tools')
+    expect(restoredPlugin?.version).toBe('2.0.0')
+    expect(fs.readFileSync(path.join(tempRoot, 'packages', 'bound-tools', 'server', 'index.js'), 'utf-8')).toBe(
+      'console.log("v2")'
+    )
+    const serverV3 = mcpServerService.listBySourcePluginId('bound-tools')
+    expect(serverV3).toHaveLength(1)
+    expect(serverV3[0].id).toBe(serverV1.id)
+    expect(serverV3[0].args).toEqual(['../config.json'])
+    expect(await dbh.db.select().from(agentMcpServerTable)).toEqual([
+      expect.objectContaining({ agentId, mcpServerId: serverV1.id })
+    ])
   })
 })

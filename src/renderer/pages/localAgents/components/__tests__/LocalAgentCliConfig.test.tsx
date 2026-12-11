@@ -34,11 +34,10 @@ vi.mock('../configEditPanel/CliConfigEditor', () => ({
 const content =
   '{"model":"example","effortLevel":"medium","env":{"ANTHROPIC_BASE_URL":"https://example.test","ANTHROPIC_AUTH_TOKEN":"test-key","ANTHROPIC_MODEL":"example"}}'
 beforeEach(() => {
-  vi.mocked(ipcApi.request).mockImplementation(
-    async (route) =>
-      (route === 'code_cli.read_config'
-        ? { files: [{ target: 'claude-settings', path: '/test/settings.json', content }] }
-        : { success: true }) as never
+  vi.mocked(ipcApi.request).mockImplementation(async (route) =>
+    route === 'code_cli.read_config'
+      ? { files: [{ target: 'claude-settings', path: '/test/settings.json', content }] }
+      : { success: true }
   )
 })
 
@@ -83,7 +82,7 @@ it('edits CodeBuddy native settings without requiring a provider configuration',
   vi.mocked(ipcApi.request).mockImplementation(async (route) =>
     route === 'code_cli.read_config'
       ? { files: [{ target: 'codebuddy-settings', path: '/test/.codebuddy/settings.json', content: original }] }
-      : ({ success: true } as never)
+      : { success: true }
   )
   render(<LocalAgentCliConfig tool="codebuddy-code" />)
   await userEvent.click(screen.getByRole('button', { name: 'CLI 配置文件' }))
@@ -113,7 +112,7 @@ it.each([
   vi.mocked(ipcApi.request).mockImplementation(async (route) =>
     route === 'code_cli.read_config'
       ? { files: [{ target, path: '/test/config', content: original }] }
-      : ({ success: true } as never)
+      : { success: true }
   )
   render(<LocalAgentCliConfig tool={tool} />)
   await userEvent.click(screen.getByRole('button', { name: 'CLI 配置文件' }))
@@ -139,12 +138,12 @@ it.each([CodeCli.HERMES, CodeCli.DEEPSEEK_HARNESS])(
     MockUseCacheUtils.setSharedCacheValue(key, { status: 'running' })
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'code_cli.read_config')
-        return { files: [{ target, path: '/test/config.yaml', content: 'model: test' }] } as never
+        return { files: [{ target, path: '/test/config.yaml', content: 'model: test' }] }
       if (route === routeToStop) {
         MockUseCacheUtils.setSharedCacheValue(key, { status: 'stopped' })
-        return { success: true } as never
+        return { success: true }
       }
-      return { success: true } as never
+      return { success: true }
     })
     const { rerender } = render(<LocalAgentCliConfig tool={tool} />)
     await userEvent.click(screen.getByRole('button', { name: 'CLI 配置文件' }))
