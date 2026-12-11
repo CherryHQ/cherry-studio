@@ -1,14 +1,10 @@
 /**
  * Central registry of legacy Electron IPC channel names. Command IPC has largely moved to
  * IpcApi (`ipcApi.request`); what remains here is the data/IpcApi transport infrastructure
- * plus channels not yet migrated — v1-only backup / nutstore / copilot, the file module,
- * and a handful of micro-domains.
+ * plus channels not yet migrated (v1-only backup, the file module, `fs` reads) and the few
+ * that stay outside IpcApi by design (renderer logging, the Python reverse RPC, tab drag).
  */
 export enum IpcChannel {
-  App_Select = 'app:select',
-  App_HasWritePermission = 'app:has-write-permission',
-  App_ResolvePath = 'app:resolve-path',
-  App_IsPathInside = 'app:is-path-inside',
   App_LogToMain = 'app:log-to-main',
 
   // Python: main→renderer(pyodide)→main reverse RPC

@@ -1,23 +1,14 @@
-import path from 'node:path'
-
-import { dialog } from 'electron'
-
-import { loggerService } from '@logger'
 import { handleGuarded } from '@main/core/security/guardedIpc'
 import { runManualBackup } from '@main/services/backupNotifications'
 import {
   listDirectory as searchListDirectory,
   listDirectoryEntries as searchListDirectoryEntries
 } from '@main/services/file'
-import { isSameOrInside } from '@main/utils/file'
-import { hasWritePermission, untildify } from '@main/utils/legacyFile'
 import { IpcChannel } from '@shared/IpcChannel'
 
 import { fileStorage as fileManager } from './services/FileStorage'
 import FileService from './services/FileSystemService'
 import { legacyBackupManager as backupManager } from './services/LegacyBackupManager'
-
-const logger = loggerService.withContext('IPC')
 
 export async function registerIpc() {
   void backupManager.cleanupStaleTempArtifacts()
@@ -37,34 +28,6 @@ export async function registerIpc() {
   // handleGuarded(IpcChannel.App_SetTheme, (_, theme: ThemeMode) => {
   //   themeService.setTheme(theme)
   // })
-
-  // Select app data path
-  handleGuarded(IpcChannel.App_Select, async (_, options: Electron.OpenDialogOptions) => {
-    try {
-      const { canceled, filePaths } = await dialog.showOpenDialog(options)
-      if (canceled || filePaths.length === 0) {
-        return null
-      }
-      return filePaths[0]
-    } catch (error: any) {
-      logger.error('Failed to select app data path:', error)
-      return null
-    }
-  })
-
-  handleGuarded(IpcChannel.App_HasWritePermission, async (_, filePath: string) => {
-    const hasPermission = await hasWritePermission(filePath)
-    return hasPermission
-  })
-
-  handleGuarded(IpcChannel.App_ResolvePath, async (_, filePath: string) => {
-    return path.resolve(untildify(filePath))
-  })
-
-  // Check if a path is inside another path (proper parent-child relationship)
-  handleGuarded(IpcChannel.App_IsPathInside, async (_, childPath: string, parentPath: string) => {
-    return isSameOrInside(childPath, parentPath)
-  })
 
   // Git Bash has no IPC: the Claude Code runtime resolves it in-process via
   // autoDiscoverGitBash() (ai/runtime/claudeCode/settingsBuilder.ts).
