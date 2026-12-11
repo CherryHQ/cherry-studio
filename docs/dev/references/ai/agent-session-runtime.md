@@ -448,6 +448,10 @@ disclosure when their parts settle. Unfinished thinking, tool calls, and approva
 group active. A focused tool stays mounted until focus leaves its group. Assistant prose remains
 inline before and after the steer, including when the Run ends as paused.
 
+Agent sessions render process groups as flat tool-step timelines (`flatToolSteps`). Once a segment
+and its stream settle, its process groups and the prose between them fold behind one
+`Worked for <time>` disclosure; the segment's trailing answer stays visible.
+
 The segment layout selects stable part IDs from the shared projection reader. Text and tool progress
 continue through keyed part subscriptions; only new membership or a baseline changes the list projection.
 Compaction start and completion update one DataUIPart ID at one position. An unchanged or cancelled
