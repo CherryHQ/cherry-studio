@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 
-import { uiSelector, type UiSelectorOptions } from '../../../../src/renderer/utils/uiContract'
+import { uiSelector, type UiSelectorOptions } from '../../../helpers/uiContract'
 
 export type UiLocatorRoot = Locator | Page
 

@@ -469,7 +469,7 @@ Every other difference between harnesses is a row of the Agent Note's
 table, and an adapter declares it by citing that row.
 
 A change to the set of harness port methods must change the fake and add or extend a contract case in the same PR.
-`src/contract/portMethods.ts` lists every method as `HARNESS_PORT_METHODS`. The typecheck fails when that list and
+`tests/contract/portMethods.ts` lists every method as `HARNESS_PORT_METHODS`. The typecheck fails when that list and
 `PortMethod` differ, and `tests/contract/coverage.test.ts` fails when a listed method is in no case's `covers`.
 `tests/contract/fake.test.ts` runs every case on the fake and skips none. Each case is preceded by a `// Catches ...`
 comment naming the bug it catches.

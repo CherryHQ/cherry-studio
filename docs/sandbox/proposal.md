@@ -8,7 +8,6 @@ sources:
   - src/main/ai/runtime/claudeCode/ClaudeCodeProcessManager.ts
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/core/utilityProcess/README.md
-  - src/main/ai/tools/codeMode/runtime.ts
 ---
 
 # Sandbox Proposal
@@ -84,7 +83,7 @@ VS Code 的 Extension Host 拥有与 VS Code 相同的权限，可以访问文�
 | 历史 [Pi approval](https://github.com/CherryHQ/cherry-studio/blob/6f6a70d69390637de1cf9e84fd3761700f2f01ed/src/main/ai/runtime/pi/approvalExtension.ts) | 明确说明审批模式不构成 sandbox，Bash 对路径检查是不可透视的 | 保留审批职责，隔离保证由执行后端提供 |
 | [Claude 进程入口](../../src/main/ai/runtime/claudeCode/ClaudeCodeProcessManager.ts)及[配置](../../src/main/ai/runtime/claudeCode/settingsBuilder.ts) | 已有可控制的子进程启动入口，尚无 Cherry 统一 sandbox 策略 | 评估整体包装与 SDK 内置工具 sandbox 的关系，验证嵌套限制和通信兼容性 |
 | [Utility Process](../../src/main/core/utilityProcess/README.md) | 用于可信工作的崩溃与原生库隔离，明确不是安全 sandbox | 不能直接把 utility process 标为插件安全边界 |
-| [Code Mode](../../src/main/ai/tools/codeMode/runtime.ts) | Worker 编排明确不是安全 sandbox | 如纳入不可信代码执行，需更换实际执行边界 |
+| 历史 Code Mode（`src/main/ai/tools/codeMode/runtime.ts`，已移除） | Worker 编排明确不是安全 sandbox | 如纳入不可信代码执行，需更换实际执行边界 |
 
 已检查的 DSH `0.1.2-rc.1` 本地依赖主要实施文件写入限制，Windows 后端将强制执行程度标为 `partial`。该指标相对于其文件策略，不代表网络、秘密保护或完整插件安全等级。DSH 集成已随上游移除，上表 DSH 链接固定到移除前提交，仅保留调研背景。当前 checkout 尚未发现独立 Extension Host 实现；本提案将其作为未来消费者。
 

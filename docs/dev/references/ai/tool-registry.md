@@ -130,18 +130,16 @@ session, so this cannot be made live mid-session.
 
 ## Meta-tools
 
-`src/main/ai/tools/adapters/aiSdk/meta/` defines four tools that turn the
-registry into a search-then-call interface for the model. Only the first
-three are injected:
+`src/main/ai/tools/adapters/aiSdk/meta/` defines three tools that turn the
+registry into a search-then-call interface for the model:
 
 | Tool | Injected? | Use |
 |---|---|---|
 | `tool_search` | yes | Browse the deferred pool by namespace + query, returns brief descriptions |
 | `tool_inspect` | yes | Emit a JSDoc stub for one tool — enough to call it correctly |
 | `tool_invoke` | yes | Invoke any registry tool by name with a JSON arg blob |
-| `tool_exec` | **no** | Sandboxed JS exec with the full registry as a global API (`meta/exec/runtime.ts`, `meta/exec/worker.ts`) — defined but intentionally not injected |
 
-The injected three are added to the tool set by `applyDeferExposition` when
+The three meta-tools are added to the tool set by `applyDeferExposition` when
 (and only when) the request actually defers tools. See below.
 
 ## Defer exposition

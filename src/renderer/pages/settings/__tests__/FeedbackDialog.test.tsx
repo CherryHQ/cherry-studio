@@ -45,7 +45,11 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-import { FEEDBACK_GITHUB_URL, FeedbackDialog, getFeedbackAgentRoute } from '../FeedbackDialog'
+import {
+  FEEDBACK_GITHUB_URL,
+  FeedbackDialog,
+  getFeedbackAgentRoute
+} from '@renderer/components/feedback/FeedbackDialog'
 
 function ControlledFeedbackDialog() {
   const [open, setOpen] = useState(true)
