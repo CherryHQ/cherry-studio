@@ -135,18 +135,36 @@ const GIT_READ_ONLY_SUBCOMMANDS = new Set([
   'version'
 ])
 
-const GIT_BRANCH_WRITE_SHORT_OPTIONS = new Set(['-d', '-D', '-m', '-M', '-c', '-C', '-f', '-u'])
-
-const GIT_BRANCH_WRITE_LONG_OPTIONS = [
-  '--force',
-  '--delete',
-  '--move',
-  '--copy',
-  '--edit-description',
-  '--set-upstream-to',
-  '--unset-upstream',
-  '--create-reflog'
-]
+const GIT_BRANCH_READ_ONLY_OPTIONS = new Set([
+  '-a',
+  '--all',
+  '-r',
+  '--remotes',
+  '-v',
+  '--verbose',
+  '-q',
+  '--quiet',
+  '-i',
+  '--ignore-case',
+  '--list',
+  '--show-current',
+  '--abbrev',
+  '--no-abbrev',
+  '--color',
+  '--no-color',
+  '--column',
+  '--no-column',
+  '--merged',
+  '--no-merged',
+  '--contains',
+  '--no-contains',
+  '--points-at',
+  '--sort',
+  '--format',
+  '--omit-empty',
+  '--recurse-submodules',
+  '--no-recurse-submodules'
+])
 
 const GIT_GREP_PAGER_OPTION = '--open-files-in-pager'
 
@@ -187,13 +205,20 @@ function opensGrepPager(command: CommandSemantics): boolean {
   )
 }
 
-// git accepts bundled/attached short options (e.g. `-uorigin/main`) and unambiguous long prefixes (e.g. `--ed`).
-function hasBranchWriteOption(command: CommandSemantics): boolean {
-  return [...command.options.keys()].some(
-    (option) =>
-      GIT_BRANCH_WRITE_SHORT_OPTIONS.has(option) ||
-      (option.length >= 3 && GIT_BRANCH_WRITE_LONG_OPTIONS.some((writeOption) => writeOption.startsWith(option)))
-  )
+// Fail closed on unquoted Bash brace expansion, unknown options, or attached `=` on short options.
+function isReadOnlyGitBranchCommand(command: CommandSemantics): boolean {
+  if (command.operands.length !== 0) return false
+  if (
+    !command.args.every(
+      (arg) =>
+        arg.value !== undefined &&
+        (command.node.dialect !== 'bash' || arg.quoted || !/(^|[^\\])\{/.test(arg.raw)) &&
+        !(arg.value.startsWith('-') && !arg.value.startsWith('--') && arg.value.includes('='))
+    )
+  ) {
+    return false
+  }
+  return [...command.options.keys()].every((option) => GIT_BRANCH_READ_ONLY_OPTIONS.has(option))
 }
 
 function isReadOnlyGitCommand(command: CommandSemantics): boolean {
@@ -216,13 +241,7 @@ function isReadOnlyGitCommand(command: CommandSemantics): boolean {
   }
   if (subcommand === 'grep' && opensGrepPager(command)) return false
   if (GIT_READ_ONLY_SUBCOMMANDS.has(subcommand)) return true
-  if (subcommand === 'branch') {
-    return (
-      command.operands.length === 0 &&
-      command.args.every((arg) => arg.value !== undefined) &&
-      !hasBranchWriteOption(command)
-    )
-  }
+  if (subcommand === 'branch') return isReadOnlyGitBranchCommand(command)
   if (subcommand === 'remote') {
     return command.operands.length === 0 || ['show', 'get-url'].includes(command.subcommands[1] ?? '')
   }
