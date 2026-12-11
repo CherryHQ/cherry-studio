@@ -267,6 +267,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU belge işlemeyi tamamlayamadı (durum: {{status}}). Sunucuyu kontrol edip yeniden deneyin.",
   "file_processing.errors.open_mineru_unreachable": "Open MinerU bağlantısı kurulamadı. Sunucunun çalıştığını ve adresin doğru olduğunu kontrol edin.",
   "file_processing.errors.pdf_page_limit_exceeded": "Bu PDF, geçerli belge ayrıştırma hizmetinin {{maxPages}} sayfalık sınırını aşıyor. PDF'yi elle bölün, ardından yeniden ekleyin.",
+  "file_processing.notices.local_ocr_unsupported_script": "{{page}}. sayfa için OCR bildirimi: Seçilen yerel OCR modeli bu sayfanın yazı sistemini desteklemiyor (Çince, İngilizce, Japonca ve Latin alfabesi desteklenir) veya tespit edilen metin tanınamadı.",
   "knowledge.source.invalid_url": "http:// veya https:// ile başlayan geçerli bir URL girin.",
   "local_agent.configuration_required": "Aracı terminalinde bir model ve API anahtarı yapılandırıp tekrar deneyin.",
   "local_agent.host_required": "{{agent}} için {{host}} kurulu olmalı ve PATH üzerinde bulunmalıdır.",

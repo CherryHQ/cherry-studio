@@ -267,6 +267,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU chưa hoàn tất xử lý tài liệu (trạng thái: {{status}}). Hãy kiểm tra máy chủ rồi thử lại.",
   "file_processing.errors.open_mineru_unreachable": "Không thể kết nối với Open MinerU. Hãy kiểm tra xem máy chủ có đang chạy và địa chỉ có chính xác không.",
   "file_processing.errors.pdf_page_limit_exceeded": "Tệp PDF này vượt quá giới hạn {{maxPages}} trang của dịch vụ phân tích tài liệu hiện tại. Hãy chia nhỏ PDF theo cách thủ công rồi thêm lại.",
+  "file_processing.notices.local_ocr_unsupported_script": "Thông báo OCR cho trang {{page}}: Mô hình OCR cục bộ đã chọn không hỗ trợ hệ chữ viết của trang này (hỗ trợ tiếng Trung, tiếng Anh, tiếng Nhật và chữ Latinh) hoặc không nhận dạng được văn bản đã phát hiện.",
   "knowledge.source.invalid_url": "Nhập URL hợp lệ bắt đầu bằng http:// hoặc https://.",
   "local_agent.configuration_required": "Hãy cấu hình mô hình và khóa API trong terminal của tác tử rồi thử lại.",
   "local_agent.host_required": "{{agent}} yêu cầu cài đặt {{host}} và khả dụng trong PATH.",

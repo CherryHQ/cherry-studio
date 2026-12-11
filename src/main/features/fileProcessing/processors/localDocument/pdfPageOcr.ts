@@ -3,6 +3,8 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import type { OcrLine } from '@main/ai/localModel'
+import { t } from '@main/i18n'
 import { ensureDir, remove, removeDir, write } from '@main/utils/file'
 import { createPdfParser } from '@main/utils/pdf'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -18,6 +20,52 @@ const logger = loggerService.withContext('LocalDocumentPdfPageOcr')
  * making every page image enormous.
  */
 const RENDER_SCALE = 3
+
+const MIN_BODY_BOX_PX = 12
+const MIN_BODY_BOXES = 8
+const MIN_COLLAPSED_BOXES = 6
+const MIN_COLLAPSED_RATIO = 0.65
+const MAX_LETTER_BOX_RATIO = 0.15
+const WIDE_LINE_ASPECT_RATIO = 4
+const MAX_SPARSE_NON_LETTER_DENSITY = 0.35
+
+function isCollapsedBodyBox(run: OcrLine): boolean {
+  const trimmed = run.text.trim()
+  if (trimmed.length === 0) return true
+  if (typeof run.confidence === 'number' && Number.isFinite(run.confidence) && run.confidence <= 0) return true
+  if (/\p{L}/u.test(trimmed)) return false
+
+  const aspect = run.box.width / run.box.height
+  if (aspect < WIDE_LINE_ASPECT_RATIO) return false
+
+  // DBNet can merge a full line into one box, and CTC confidence reflects only surviving tokens.
+  // Sparse punctuation or clause numbers in a wide box can therefore have high confidence.
+  const nonSpaceChars = [...trimmed.replace(/\s+/g, '')].length
+  return nonSpaceChars / aspect < MAX_SPARSE_NON_LETTER_DENSITY
+}
+
+function hasUnrecognizedPageText(lines: OcrLine[][]): boolean {
+  const bodyBoxes = lines.flat().filter((run) => run.box.height >= MIN_BODY_BOX_PX && run.box.width >= MIN_BODY_BOX_PX)
+
+  if (bodyBoxes.length < MIN_BODY_BOXES) return false
+
+  let collapsedCount = 0
+  let letterBoxCount = 0
+
+  for (const run of bodyBoxes) {
+    if (isCollapsedBodyBox(run)) {
+      collapsedCount++
+    } else if (/\p{L}/u.test(run.text)) {
+      letterBoxCount++
+    }
+  }
+
+  return (
+    collapsedCount >= MIN_COLLAPSED_BOXES &&
+    collapsedCount / bodyBoxes.length >= MIN_COLLAPSED_RATIO &&
+    letterBoxCount / bodyBoxes.length <= MAX_LETTER_BOX_RATIO
+  )
+}
 
 /**
  * OCR every page of a scanned PDF and join the recognized text into markdown.
@@ -130,7 +178,13 @@ async function recognizePage(
   await write(imagePath, await preprocessImage(Buffer.from(rendered)))
 
   try {
-    const { text } = await application.get('OcrInferenceService').recognize({ kind: 'path', imagePath }, signal)
+    const { text, lines } = await application.get('OcrInferenceService').recognize({ kind: 'path', imagePath }, signal)
+    if (hasUnrecognizedPageText(lines)) {
+      // Detection found text but the model's dictionary cannot read this script, so
+      // `text` holds only the surviving digits and punctuation. Say so instead of
+      // handing the stripped fragments on as the page's content.
+      return { text: t('file_processing.notices.local_ocr_unsupported_script', { page: pageNumber }), rendered: true }
+    }
     return { text: text.trim(), rendered: true }
   } finally {
     await remove(imagePath)

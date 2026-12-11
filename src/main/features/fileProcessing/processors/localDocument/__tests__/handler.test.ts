@@ -3,6 +3,8 @@ import path from 'node:path'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { OcrLine } from '@main/ai/localModel'
+import { t } from '@main/i18n'
 import type * as MainFileUtils from '@main/utils/file'
 import type { FileProcessorMerged } from '@shared/data/presets/fileProcessing'
 import { FileInfoSchema } from '@shared/types/file'
@@ -283,6 +285,169 @@ describe('localDocumentToMarkdownHandler', () => {
 
       expect(toMarkdownBytesMock).not.toHaveBeenCalled()
       expect(getScreenshotMock).toHaveBeenCalledTimes(3)
+    })
+
+    describe('scanned PDF page notices', () => {
+      const latinParagraph = [
+        'The first shipment arrived on Monday.',
+        'The team checked every container for damage.',
+        'All items matched the packing list.',
+        'The  remaining crates went into storage.'
+      ]
+      const cjkParagraph = [
+        '第一批货物已于星期一抵达。',
+        '工作人员核对了装箱清单。',
+        '次の便は水曜日に到着します。',
+        '倉庫で保管してください。'
+      ]
+      const latinRows = Array.from({ length: 30 }, (_, index) => latinParagraph[index % latinParagraph.length])
+      const cjkRows = Array.from({ length: 25 }, (_, index) => cjkParagraph[index % cjkParagraph.length])
+      const clauseNumbers = ['1.7', '2.1', '2.2', '2.3', '3.1']
+
+      function ocrRows(texts: string[], width = 1200, height = 42, confidence = 0.93): OcrLine[][] {
+        return texts.map((text, index) => [{ text, confidence, box: { x: 100, y: 120 + index * 52, width, height } }])
+      }
+
+      function emptyBoxes(count: number): OcrLine[][] {
+        return ocrRows(Array<string>(count).fill(''), 86, 36, 0)
+      }
+
+      async function executeScannedPdf(...pages: { text: string; lines: OcrLine[][] }[]) {
+        getTextMock.mockResolvedValue({
+          total: pages.length,
+          pages: pages.map((_, index) => ({ num: index + 1, text: '' }))
+        })
+        getScreenshotMock.mockResolvedValue({ pages: [{ data: new Uint8Array([1]) }] })
+        for (const page of pages) {
+          recognizeMock.mockResolvedValueOnce(page)
+        }
+        const prepared = await prepareBackground()
+        const result = await prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })
+        if (result.kind !== 'markdown') {
+          throw new Error('Expected scanned PDF processing to return Markdown')
+        }
+        return result
+      }
+
+      describe('affected pages', () => {
+        it('replaces word-level collapse on the middle page and preserves its neighbors', async () => {
+          const page1 = latinRows.join('\n')
+          const page3 = cjkRows.join('\n')
+          const lines = ocrRows(clauseNumbers, 72).map((row, index) => [
+            ...row,
+            ...Array.from({ length: 5 }, (_, word) => ({
+              text: word % 2 === 0 ? '' : '   ',
+              confidence: word % 2 === 0 ? 0 : 0.85,
+              box: { x: 190 + word * 100, y: 120 + index * 52, width: 86, height: 36 }
+            }))
+          ])
+          const result = await executeScannedPdf(
+            { text: ` ${page1}\n`, lines: ocrRows(latinRows) },
+            { text: clauseNumbers.join('\n'), lines },
+            { text: page3, lines: ocrRows(cjkRows) }
+          )
+          const notice = t('file_processing.notices.local_ocr_unsupported_script', { page: 2 })
+
+          expect(result).toEqual({ kind: 'markdown', markdownContent: `${page1}\n\n${notice}\n\n${page3}` })
+          for (const clause of clauseNumbers) {
+            expect(result.markdownContent).not.toContain(clause)
+          }
+
+          const englishNotice = t('file_processing.notices.local_ocr_unsupported_script', { page: 2 }, 'en-US')
+          expect(englishNotice).toContain('page 2')
+          expect(englishNotice).toContain("The selected local OCR model does not support this page's script")
+          expect(englishNotice).toContain('Chinese, English, Japanese, and Latin')
+        })
+
+        const wideFragments = [...Array<string>(7).fill('   ,   .'), ...Array<string>(7).fill('1.7.   ,')]
+
+        it.each([
+          {
+            name: 'wide lines reduced to clause numbers and punctuation',
+            text: wideFragments.join('\n'),
+            lines: ocrRows([...Array<string>(6).fill(''), ...wideFragments])
+          },
+          {
+            name: 'collapsed text with surviving acronyms',
+            text: [...clauseNumbers, 'OOO', 'PDF'].join('\n'),
+            lines: [...emptyBoxes(25), ...ocrRows([...clauseNumbers, 'OOO', 'PDF'], 72)]
+          },
+          { name: 'fully empty recognition output', text: '', lines: emptyBoxes(12) }
+        ])('replaces $name with a page-one notice', async ({ text, lines }) => {
+          const result = await executeScannedPdf({ text, lines })
+
+          expect(result).toEqual({
+            kind: 'markdown',
+            markdownContent: t('file_processing.notices.local_ocr_unsupported_script', { page: 1 })
+          })
+          for (const clause of clauseNumbers) {
+            expect(result.markdownContent).not.toContain(clause)
+          }
+        })
+      })
+
+      describe('covered pages', () => {
+        const numericCells = Array.from({ length: 10 }, () => ['1.7', '12,345.67', '18.50', '991.20', '-'])
+        const numericRows = Array<string>(15).fill('1.7  245.00  18.50  991.20')
+        const coverRows = ['Quarterly report', '1']
+        const formLabels = ['Name', 'Date', '所属', '備考']
+        const homoglyphRows = clauseNumbers.map((number) => `${number} MAMA`)
+        const unknownConfidence = undefined as unknown as number
+
+        it.each([
+          { name: 'Latin prose', text: latinRows.join('\n'), lines: [...ocrRows(latinRows), ...emptyBoxes(1)] },
+          {
+            name: 'Chinese and Japanese prose',
+            text: cjkRows.join('\n'),
+            lines: [...ocrRows(cjkRows), ...emptyBoxes(1)]
+          },
+          {
+            name: 'numeric table cells',
+            text: numericCells.map((row) => row.join('  ')).join('\n'),
+            lines: [
+              ...numericCells.map((row, index) =>
+                row.map((text, column) => ({
+                  text,
+                  confidence: 0.93,
+                  box: { x: 100 + column * 130, y: 120 + index * 52, width: 112, height: 36 }
+                }))
+              ),
+              ...emptyBoxes(2)
+            ]
+          },
+          { name: 'wide numeric rows', text: numericRows.join('\n'), lines: ocrRows(numericRows) },
+          {
+            name: 'sparse cover page',
+            text: coverRows.join('\n'),
+            lines: [...ocrRows(coverRows, 150), ...emptyBoxes(5)]
+          },
+          {
+            name: 'noisy covered form',
+            text: [...formLabels, '17'].join('\n'),
+            lines: [...emptyBoxes(15), ...ocrRows([...formLabels, '17'], 96)]
+          },
+          { name: 'homoglyph-only Latin text', text: homoglyphRows.join('\n'), lines: ocrRows(homoglyphRows, 260) },
+          {
+            name: 'text with undefined confidence',
+            text: numericRows.join('\n'),
+            lines: ocrRows(numericRows).map((row) => row.map((run) => ({ ...run, confidence: unknownConfidence })))
+          }
+        ])('preserves $name byte for byte and skips a blank page', async ({ text, lines }) => {
+          const page3 = cjkRows.join('\n')
+          const result = await executeScannedPdf(
+            { text: ` \n${text}  `, lines },
+            { text: '', lines: [] },
+            { text: page3, lines: ocrRows(cjkRows) }
+          )
+
+          expect(result).toEqual({ kind: 'markdown', markdownContent: `${text}\n\n${page3}` })
+          for (const page of [1, 2, 3]) {
+            expect(result.markdownContent).not.toContain(
+              t('file_processing.notices.local_ocr_unsupported_script', { page })
+            )
+          }
+        })
+      })
     })
 
     it('skips a page the rasterizer could not render rather than failing the document', async () => {
