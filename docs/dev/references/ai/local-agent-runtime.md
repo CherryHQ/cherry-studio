@@ -334,6 +334,12 @@ the running service in a separate action. External services are open-only.
   patches share write and rollback checks. Explicit `DSH_HOME` uses its own
   profile. Managed tasks connect on first send, so the model remains editable
   until then.
+- DeepSeek Harness plugins are installed per profile, so plugins added from DSH
+  Web or Desktop do not load in the `acp` profile. The DeepSeek Harness page
+  lists the plugin bundles of every managed-home profile. Its sync action runs
+  `dsh plugin --profile acp add --save-exact` only for packages main finds in
+  another profile. New sessions load synced plugins, and ACP exposes no plugin
+  slash commands.
 - A DeepSeek Harness gateway selection writes no route or credential to the
   DSH home. Each WebUI or ACP process gets a `--patch` overlay rendered from the
   user's current files and a credential scoped to that process, or to its
