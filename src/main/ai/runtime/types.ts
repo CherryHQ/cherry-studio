@@ -401,6 +401,8 @@ export interface AgentRuntimeConnection {
    * shutdown alone may preserve durable work.
    */
   interrupt?(): Promise<void>
+  /** True only when the connection confirms no native work is in flight and idle Stop can skip teardown. */
+  isIdleForStop?(): boolean
   /**
    * User Stop only interrupts: the owner and this connection stay open for later input. After each
    * `interrupt()`, emit `stop-confirmed` once the stopped turn's terminal event has been emitted.

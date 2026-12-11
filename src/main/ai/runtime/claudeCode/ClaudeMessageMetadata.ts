@@ -176,9 +176,10 @@ export class ClaudeMessageMetadata {
     }
     this.mergeToolDisplayMetadata(state)
     const metadata = this.buildToolProviderMetadata(state)
+    const title = this.getToolTitle(state)
     const decoration = {
       providerExecuted: true,
-      title: this.getToolTitle(state),
+      ...(title !== undefined && { title }),
       callProviderMetadata: { ...part.callProviderMetadata, ...metadata }
     }
     if (part.state === 'output-available')
