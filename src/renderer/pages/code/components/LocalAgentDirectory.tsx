@@ -191,6 +191,7 @@ export function LocalAgentDirectory({
     confirmed: new Set<string>()
   }))
   const [detecting, setDetecting] = useState(false)
+  const [initialDetectionSettled, setInitialDetectionSettled] = useState(false)
   const [query, setQuery] = useState('')
   const search: { id?: string; tool?: CodeCli } = useSearch({ strict: false })
   const navigate = useNavigate()
@@ -199,7 +200,10 @@ export function LocalAgentDirectory({
     (search.tool &&
       (LOCAL_AGENT_PRESETS.find((preset) => codeCliForLocalAgent(preset.id) === search.tool)?.id ??
         `cli:${search.tool}`))
-  const [selected, setSelected] = useState(() => initialSelectedId(requestedId, lastSelectedId))
+  const [committedSelection, setSelected] = useState(requestedId)
+  const selected = initialSelectedId(committedSelection, lastSelectedId)
+  const selectedAgentPrefReady = preferenceService.isCached('feature.code_cli.selected_agent')
+  const agentOrderReady = preferenceService.isCached('feature.code_cli.agent_order')
   const [pendingSelection, setPendingSelection] = useState<string>()
   const [openMenuId, setOpenMenuId] = useState<string>()
   const archivingAgent = useRef(false)
@@ -227,16 +231,6 @@ export function LocalAgentDirectory({
     setPendingSelection(undefined)
     void navigate({ to: '/settings/local-agents', search: { id: selected }, replace: true })
   }, [navigate, selected])
-  // The persisted selection loads async on the first visit of a session; apply it once the
-  // preference cache reports it ready, unless the route requested an entry or the user
-  // already picked one (#27014).
-  const selectedAgentPrefReady = preferenceService.isCached('feature.code_cli.selected_agent')
-  const appliedPersistedSelection = useRef(false)
-  useEffect(() => {
-    if (appliedPersistedSelection.current || requestedId || !selectedAgentPrefReady) return
-    appliedPersistedSelection.current = true
-    if (lastSelectedId) setSelected((current) => (current === DEFAULT_SELECTED_AGENT_ID ? lastSelectedId : current))
-  }, [requestedId, lastSelectedId, selectedAgentPrefReady])
   const detectionRequest = useRef(0)
   const refresh = useCallback(async (manual = false) => {
     const request = ++detectionRequest.current
@@ -265,7 +259,10 @@ export function LocalAgentDirectory({
         if (manual) toast.error(getErrorMessage(error))
       }
     } finally {
-      if (request === detectionRequest.current) setDetecting(false)
+      if (request === detectionRequest.current) {
+        setDetecting(false)
+        setInitialDetectionSettled(true)
+      }
     }
   }, [])
   const invalidateDetections = useCallback(() => {
@@ -319,14 +316,16 @@ export function LocalAgentDirectory({
   useEffect(() => {
     if (requestedId) syncRequestedSelection(requestedId)
   }, [requestedId])
-  // Remember the viewed entry so re-entering the page restores it (#27014). Keyed on the
-  // stable entry id so unrelated renders send no redundant preference writes, and gated on
-  // preference readiness so a provisional mount selection never overwrites a saved one.
-  const selectedEntryId = entry?.id
+  // Restore from the live preference until the page commits a selection. Never write a
+  // restored (possibly stale) cache value back to the preference queue on mount.
+  const committedEntryId = committedSelection ? entry?.id : undefined
+  const persistSelection = useEffectEvent((id: string) => {
+    // The cache can still hold an older write while a different choice is queued.
+    void setLastSelectedId(id).catch((error) => logger.warn('Failed to save selected local agent', error as Error))
+  })
   useEffect(() => {
-    if (!selectedAgentPrefReady) return
-    if (selectedEntryId && selectedEntryId !== lastSelectedId) void setLastSelectedId(selectedEntryId)
-  }, [selectedAgentPrefReady, selectedEntryId, lastSelectedId, setLastSelectedId])
+    if (selectedAgentPrefReady && committedEntryId) persistSelection(committedEntryId)
+  }, [selectedAgentPrefReady, committedEntryId])
   // The persisted selection can outlive its entry (e.g. a custom agent deleted outside
   // this page); fall back to the user's top listed entry rather than render a blank
   // detail pane. Archived agents still resolve here on purpose: the page shows their
@@ -335,11 +334,30 @@ export function LocalAgentDirectory({
     // A route-requested entry may load late; the page waits for it, so never reset it.
     // Archived agents resolve through their own query, so wait for both before concluding
     // a selection is stale.
-    if (requestedId || agentsLoading || archivedAgentsLoading || selected === 'custom-new') return
+    if (
+      requestedId ||
+      !selectedAgentPrefReady ||
+      !agentOrderReady ||
+      !initialDetectionSettled ||
+      agentsLoading ||
+      archivedAgentsLoading ||
+      selected === 'custom-new'
+    )
+      return
     if (selectionExists(selected, entries)) return
     const fallback = fallbackSelectedId(listedEntries)
     if (fallback) setSelected(fallback)
-  }, [requestedId, agentsLoading, archivedAgentsLoading, entries, listedEntries, selected])
+  }, [
+    requestedId,
+    selectedAgentPrefReady,
+    agentOrderReady,
+    initialDetectionSettled,
+    agentsLoading,
+    archivedAgentsLoading,
+    entries,
+    listedEntries,
+    selected
+  ])
   useEffect(() => {
     if (pendingSelection && entry?.id.startsWith('cli:')) navigateToSelection()
   }, [pendingSelection, entry?.id, navigateToSelection])
@@ -1278,7 +1296,7 @@ export function LocalAgentDetails({
                           <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">
                             {executablePath.slice(0, splitIndex)}
                           </span>
-                          <span className="shrink-0 max-w-full overflow-hidden text-ellipsis whitespace-pre">
+                          <span className="max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre">
                             {executablePath.slice(splitIndex)}
                           </span>
                         </span>

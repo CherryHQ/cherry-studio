@@ -1,5 +1,5 @@
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
-import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
+import { mockPreferenceService, mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -55,6 +55,7 @@ vi.unmock('@cherrystudio/ui')
 beforeEach(() => {
   clearLocalAgentAuthStatusCache()
   mockPreferenceState.set('feature.code_cli.configs', {})
+  mockPreferenceState.set('feature.code_cli.agent_order', [])
   mockPreferenceState.set('feature.code_cli.selected_agent', '')
   MockUseCacheUtils.resetMocks()
   MockUseDataApiUtils.resetMocks()
@@ -1192,6 +1193,48 @@ describe('local agent settings navigation', () => {
     navigation.search = {} as { id: string }
     render(<LocalAgentDirectory />)
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Codex')
+  })
+
+  it('restores a delayed choice without saving the provisional default', async () => {
+    navigation.search = {} as { id: string }
+    await mockPreferenceService.delete('feature.code_cli.selected_agent')
+    mockPreferenceService.set.mockClear()
+    const { rerender } = render(<LocalAgentDirectory />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Claude Code')
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'codex')
+    rerender(<LocalAgentDirectory />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Codex')
+    expect(mockPreferenceService.set).not.toHaveBeenCalledWith('feature.code_cli.selected_agent', expect.anything())
+  })
+
+  it('does not enqueue a stale restore over an in-flight saved choice on remount', () => {
+    navigation.search = {} as { id: string }
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'claude')
+    mockPreferenceService.set.mockClear()
+    const { rerender } = render(<LocalAgentDirectory />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Claude Code')
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'codex')
+    rerender(<LocalAgentDirectory />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Codex')
+    expect(mockPreferenceService.set).not.toHaveBeenCalledWith('feature.code_cli.selected_agent', expect.anything())
+  })
+
+  it('waits for executable detection before selecting and saving a fallback', async () => {
+    navigation.search = {} as { id: string }
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'deleted-agent')
+    mockPreferenceState.set('feature.code_cli.agent_order', ['codex', 'cursor'])
+    mockPreferenceService.set.mockClear()
+    let resolveDetection!: (value: LocalAgentDetection[]) => void
+    const detection = new Promise<LocalAgentDetection[]>((resolve) => (resolveDetection = resolve))
+    vi.mocked(ipcApi.request).mockImplementation(
+      async (route) => (route === 'ai.local_agents.detect' ? await detection : { models: [] }) as never
+    )
+    render(<LocalAgentDirectory />)
+    expect(mockPreferenceService.set).not.toHaveBeenCalledWith('feature.code_cli.selected_agent', expect.anything())
+    await act(async () => resolveDetection([{ presetId: 'codex', source: 'system', path: '/usr/local/bin/codex' }]))
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Codex')
+    expect(mockPreferenceService.set).toHaveBeenCalledWith('feature.code_cli.selected_agent', 'codex')
+    expect(mockPreferenceService.set).not.toHaveBeenCalledWith('feature.code_cli.selected_agent', 'cursor')
   })
 
   it('keeps a dirty draft on cancellation and follows a retried link only after discard', async () => {
