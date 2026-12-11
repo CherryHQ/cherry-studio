@@ -11,8 +11,9 @@ import type {
 
 import { SubscriptionSettings } from '../SubscriptionSettings'
 
-const { requestMock, session, receiptFixture } = vi.hoisted(() => ({
+const { requestMock, session, receiptFixture, edition } = vi.hoisted(() => ({
   requestMock: vi.fn(),
+  edition: { current: 'global' },
   receiptFixture: {
     initialFact: undefined as CherryCloudEndpointFact<CherryCloudAccountPlans> | undefined,
     refresh: undefined as (() => Promise<unknown>) | undefined
@@ -138,7 +139,7 @@ vi.mock('@renderer/ipc', () => ({
     }
   }
 }))
-vi.mock('@renderer/hooks/useAppEdition', () => ({ useAppEdition: () => 'global' }))
+vi.mock('@renderer/hooks/useAppEdition', () => ({ useAppEdition: () => edition.current }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, values?: Record<string, string | number>) => {
@@ -155,6 +156,7 @@ afterEach(() => {
   session.loadState = 'ready'
   receiptFixture.initialFact = undefined
   receiptFixture.refresh = undefined
+  edition.current = 'global'
   vi.clearAllMocks()
   vi.unstubAllEnvs()
 })
@@ -401,5 +403,38 @@ describe('SubscriptionSettings', () => {
 
     expect(await screen.findByText('Plus')).toBeInTheDocument()
     expect(screen.queryByText(/19\.9|CNY|month/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [
+      'signed out',
+      { phase: 'signed-out', accountId: null, displayName: null, scopeId: 'out', revision: 1 },
+      'settings.subscription.sign_in'
+    ],
+    ['signed in', signedIn('account-1'), 'settings.subscription.manage']
+  ] satisfies [string, CherryCloudStatus, string][])(
+    'states the audience and comparison scope above the plan action while %s in the global edition',
+    async (_state, status, actionName) => {
+      session.status = status
+      requestMock.mockResolvedValue(paidPlans('Plus'))
+
+      renderSettings()
+
+      const action = await screen.findByRole('button', { name: actionName })
+      const title = screen.getByText('settings.subscription.audience.title')
+      expect(screen.getByText('settings.subscription.audience.description')).toBeInTheDocument()
+      expect(screen.getByText('settings.subscription.audience.scope')).toBeInTheDocument()
+      expect(title.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+  )
+
+  it('omits the overseas membership comparison in the CN edition', async () => {
+    edition.current = 'cn'
+    requestMock.mockResolvedValue(paidPlans('Plus'))
+
+    renderSettings()
+
+    expect(await screen.findByRole('button', { name: 'settings.subscription.manage' })).toBeEnabled()
+    expect(screen.queryByText(/settings\.subscription\.audience\./)).not.toBeInTheDocument()
   })
 })

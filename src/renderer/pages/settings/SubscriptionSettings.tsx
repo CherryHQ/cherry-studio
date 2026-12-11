@@ -2,12 +2,33 @@ import { ArrowUpRight, RefreshCw } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Skeleton } from '@cherrystudio/ui'
+import { Alert, Button, Skeleton } from '@cherrystudio/ui'
 import { CherryCloudQuotaUsage } from '@renderer/components/CherryCloudQuotaUsage'
 import { SettingGroup } from '@renderer/components/SettingsPrimitives'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { openCherryCloudAccountPortal, openCherryCloudFaq } from '@renderer/services/cherryCloudAccountPortal'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
+
+// The CN edition does not name overseas model memberships, so the comparison band is global-only.
+function SubscriptionAudienceBand() {
+  const { t } = useTranslation()
+  const edition = useAppEdition()
+  if (edition !== 'global') return null
+
+  return (
+    <Alert
+      role="note"
+      message={t('settings.subscription.audience.title')}
+      description={
+        <>
+          <p>{t('settings.subscription.audience.description')}</p>
+          <p className="mt-1">{t('settings.subscription.audience.scope')}</p>
+        </>
+      }
+    />
+  )
+}
 
 export function SubscriptionSettings() {
   const { t } = useTranslation()
@@ -42,6 +63,7 @@ export function SubscriptionSettings() {
     return (
       <div className="space-y-6">
         {header}
+        <SubscriptionAudienceBand />
         <SettingGroup className="mt-0">
           <div className="flex items-center justify-between gap-4">
             {statusPending ? (
@@ -93,6 +115,7 @@ export function SubscriptionSettings() {
   return (
     <div className="space-y-6">
       {header}
+      <SubscriptionAudienceBand />
       {/* Last-known paid plans remain manageable; only fresh facts can offer a subscription. */}
       {plans && (isPlansReady || paidPlan) && (
         <SettingGroup className="mt-0">
