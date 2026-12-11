@@ -16,7 +16,6 @@ import { IpcChannel } from '@shared/IpcChannel'
 import { fileStorage as fileManager } from './services/FileStorage'
 import FileService from './services/FileSystemService'
 import { legacyBackupManager as backupManager } from './services/LegacyBackupManager'
-import * as NutstoreService from './services/nutstore/NutstoreService'
 import { decrypt } from './utils/aes'
 import { getHostname } from './utils/system'
 
@@ -138,13 +137,6 @@ export async function registerIpc() {
   // aes
   handleGuarded(IpcChannel.Aes_Decrypt, (_, encryptedData: string, iv: string, secretKey: string) =>
     decrypt(encryptedData, iv, secretKey)
-  )
-
-  // nutstore
-  handleGuarded(IpcChannel.Nutstore_GetSsoUrl, NutstoreService.getNutstoreSSOUrl.bind(NutstoreService))
-  handleGuarded(IpcChannel.Nutstore_DecryptToken, (_, token: string) => NutstoreService.decryptToken(token))
-  handleGuarded(IpcChannel.Nutstore_GetDirectoryContents, (_, token: string, path: string) =>
-    NutstoreService.getDirectoryContents(token, path)
   )
 
   // MainWindow_CrashRenderProcess handler moved into MainWindowService (dev-only).
