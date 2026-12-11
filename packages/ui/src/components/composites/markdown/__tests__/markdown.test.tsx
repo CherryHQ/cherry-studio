@@ -365,3 +365,76 @@ describe('additional link protocols', () => {
     expect(container.querySelector('a')?.getAttribute('href') ?? null).toBe(injected ? href : null)
   })
 })
+
+describe('Markdown local image opt-in', () => {
+  it.each([
+    ['C:/ws/a.png', 'C:/ws/a.png'],
+    [String.raw`C:\ws\a.png`, 'C:%5Cws%5Ca.png'],
+    ['file:///tmp/a.png', 'file:///tmp/a.png'],
+    ['file://localhost/tmp/a.png', 'file://localhost/tmp/a.png'],
+    ['/tmp/a.png', '/tmp/a.png'],
+    ['./a.png', './a.png'],
+    ['./icon.svg#symbol', './icon.svg#symbol'],
+    [String.raw`images\a.png`, 'images%5Ca.png']
+  ])('preserves %s for the opted-in image renderer', (source, expected) => {
+    const { container } = render(<Markdown id="local-image" preserveLocalImageSrcs>{`![diagram](${source})`}</Markdown>)
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(expected)
+  })
+
+  it('sanitizes image attributes before restoring the source', () => {
+    const { container } = render(
+      <Markdown id="local-html" preserveLocalImageSrcs>
+        {'<img src="file:///tmp/a.png" alt="chart" onerror="alert(1)" />'}
+      </Markdown>
+    )
+    const image = container.querySelector('img')
+    expect(image?.getAttribute('src')).toBe('file:///tmp/a.png')
+    expect(image?.hasAttribute('onerror')).toBe(false)
+    expect(image?.getAttributeNames().filter((name) => name.startsWith('data-') && name !== 'data-streamdown')).toEqual(
+      []
+    )
+  })
+
+  it.each([
+    ['file://attacker.example/secret.png', '', 'file://attacker.example/secret.png'],
+    ['file:///', '', 'file:///'],
+    [String.raw`\\server\share\a.png`, '', '%5Cserver%5Cshare%5Ca.png'],
+    [String.raw`\\\\server\share\a.png`, '', '%5C%5Cserver%5Cshare%5Ca.png'],
+    ['C:relative.png', '', 'C:relative.png'],
+    ['C:relative.png', 'Diagram', 'Diagram']
+  ])('degrades the refused file reference %s to text', (src, alt, expected) => {
+    const { container } = render(<Markdown id="refused-image" preserveLocalImageSrcs>{`![${alt}](${src})`}</Markdown>)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.textContent).toBe(expected)
+  })
+
+  it.each(['javascript:alert(1)', 'sandbox:/x.png', 'cherry-media://session-image/s1?path=a.png'])(
+    'drops unsafe or unsupported empty-alt source %s',
+    (src) => {
+      const { container } = render(<Markdown id="unsafe-image" preserveLocalImageSrcs>{`![](${src})`}</Markdown>)
+      expect(container.querySelector('img')).toBeNull()
+      expect(container.textContent).toBe('')
+    }
+  )
+
+  it.each([
+    ['//cdn.example.com/a.png', 'https://cdn.example.com/a.png'],
+    ['https://example.com/a.png', 'https://example.com/a.png'],
+    ['http://example.com/a.png', 'http://example.com/a.png'],
+    ['data:image/png;base64,AAAA', 'data:image/png;base64,AAAA']
+  ])('keeps normal image handling for %s', (src, expected) => {
+    const { container } = render(
+      <Markdown id="web-image" preserveLocalImageSrcs preserveFileLinkHrefs>{`![](${src})`}</Markdown>
+    )
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(expected)
+  })
+
+  it.each([false, true])('blocks absolute file sources without the local opt-in (relative opt-in = %s)', (relative) => {
+    const { container } = render(
+      <Markdown id="disabled-local-image" preserveRelativeImageSrcs={relative}>
+        {String.raw`![](file:///tmp/a.png) ![](C:/ws/a.png) ![](C:\ws\a.png)`}
+      </Markdown>
+    )
+    expect(container.querySelector('img')).toBeNull()
+  })
+})

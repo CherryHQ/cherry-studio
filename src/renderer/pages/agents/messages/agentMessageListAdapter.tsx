@@ -415,6 +415,12 @@ export function useAgentMessageListProviderValue({
     [sessionId]
   )
 
+  const localImageSessionId = projectionTarget?.kind === 'child' ? projectionTarget.sessionId : sessionId
+  const readLocalImage = useCallback<NonNullable<MessageListActions['readLocalImage']>>(
+    (src) => ipcApi.request('ai.agent.session.read_local_image', { sessionId: localImageSessionId, src }),
+    [localImageSessionId]
+  )
+
   // Still renderer-side: the open-target menu needs an absolute path to describe, and it is not a
   // file-opening call.
   const resolvePath = useMemo<MessageListActions['resolvePath']>(
@@ -685,6 +691,7 @@ export function useAgentMessageListProviderValue({
       resolvePath,
       isDirectory,
       openPath,
+      readLocalImage,
       openArtifactFile,
       previewInputFile,
       openDiagnosticReport: normalInteractionsEnabled ? openDiagnosticReport : undefined,
@@ -739,6 +746,7 @@ export function useAgentMessageListProviderValue({
       isAgentToolFlowActive,
       openAgentToolFlow,
       openPath,
+      readLocalImage,
       respondToolApproval,
       resolvePath,
       restoreUnsentMessage,

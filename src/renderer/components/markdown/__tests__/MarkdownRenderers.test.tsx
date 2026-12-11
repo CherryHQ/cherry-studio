@@ -1,7 +1,7 @@
-import { createEvent, fireEvent, render, screen } from '@testing-library/react'
+import { act, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import type { Element } from 'hast'
 import type { ComponentType, ImgHTMLAttributes, MouseEvent, PropsWithChildren } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { MarkdownHostProvider } from '../MarkdownHostProvider'
 import { MarkdownLinkRenderer, useMarkdownComponents } from '../MarkdownRenderers'
@@ -25,8 +25,12 @@ vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
   default: () => <span data-testid="favicon" />
 }))
 
+const renderImage = vi.hoisted(() => vi.fn())
 vi.mock('@renderer/components/ImageViewer', () => ({
-  default: (props: ImgHTMLAttributes<HTMLImageElement>) => <img {...props} />
+  default: (props: ImgHTMLAttributes<HTMLImageElement>) => {
+    renderImage(props.src)
+    return <img {...props} />
+  }
 }))
 
 vi.mock('@renderer/components/OgCard', () => ({
@@ -366,4 +370,130 @@ describe('bare image URLs', () => {
     expect(screen.queryByRole('img')).toBeNull()
     expect(screen.getAllByRole('link')).toHaveLength(2)
   })
+})
+
+describe('Markdown local image renderer', () => {
+  const image = { data: Uint8Array.of(1, 2, 3), mimeType: 'image/svg+xml' }
+  const createObjectURL = vi.fn<(blob: Blob) => string>()
+  const revokeObjectURL = vi.fn()
+  const localImage = (readLocalImage: (src: string) => Promise<typeof image | null>, src: string, alt = 'Chart') => (
+    <MarkdownHostProvider readLocalImage={readLocalImage}>
+      <Renderer name="img" src={src} alt={alt} />
+    </MarkdownHostProvider>
+  )
+
+  beforeEach(() => {
+    createObjectURL.mockReset().mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second')
+    revokeObjectURL.mockClear()
+    renderImage.mockClear()
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = createObjectURL
+        static revokeObjectURL = revokeObjectURL
+      }
+    )
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('renders a blob with its SVG fragment and revokes bare URLs on source change and unmount', async () => {
+    const readLocalImage = vi.fn().mockResolvedValue(image)
+    const { rerender, unmount } = render(localImage(readLocalImage, './icon.svg#symbol'))
+    expect(await screen.findByRole('img', { name: 'Chart' })).toHaveAttribute('src', 'blob:first#symbol')
+    expect(readLocalImage).toHaveBeenCalledExactlyOnceWith('./icon.svg#symbol')
+    expect(createObjectURL.mock.calls[0][0]).toMatchObject({ type: 'image/svg+xml', size: 3 })
+
+    rerender(localImage(readLocalImage, './next.svg'))
+    expect(await screen.findByRole('img', { name: 'Chart' })).toHaveAttribute('src', 'blob:second')
+    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:first')
+
+    unmount()
+    expect(revokeObjectURL.mock.calls).toEqual([['blob:first'], ['blob:second']])
+  })
+
+  it('does not render the old workspace blob when the reader changes for the same source', async () => {
+    const first = vi.fn().mockResolvedValue(image)
+    const second = Promise.withResolvers<typeof image>()
+    const secondReader = () => second.promise
+    const { rerender } = render(localImage(first, 'chart.png'))
+    expect(await screen.findByRole('img', { name: 'Chart' })).toHaveAttribute('src', 'blob:first')
+
+    renderImage.mockClear()
+    rerender(localImage(secondReader, 'chart.png'))
+    expect(renderImage).not.toHaveBeenCalled()
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+
+    await act(async () => second.resolve(image))
+    expect(screen.getByRole('img', { name: 'Chart' })).toHaveAttribute('src', 'blob:second')
+  })
+
+  it('ignores a stale response after a newer source is shown', async () => {
+    const slow = Promise.withResolvers<typeof image>()
+    const readLocalImage = (src: string) => (src === 'a.png' ? slow.promise : Promise.resolve(image))
+    const { rerender } = render(localImage(readLocalImage, 'a.png'))
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+
+    rerender(localImage(readLocalImage, 'b.png'))
+    expect(await screen.findByRole('img', { name: 'Chart' })).toHaveAttribute('src', 'blob:first')
+    await act(async () => slow.resolve(image))
+    expect(screen.getByRole('img', { name: 'Chart' })).toHaveAttribute('src', 'blob:first')
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+  })
+
+  it('never reuses a revoked blob when a source is revisited while another read is pending', async () => {
+    const middle = Promise.withResolvers<typeof image>()
+    const revisited = Promise.withResolvers<typeof image>()
+    const readLocalImage = vi
+      .fn()
+      .mockResolvedValueOnce(image)
+      .mockReturnValueOnce(middle.promise)
+      .mockReturnValueOnce(revisited.promise)
+    const { rerender } = render(localImage(readLocalImage, 'a.png'))
+    expect(await screen.findByRole('img', { name: 'Chart' })).toHaveAttribute('src', 'blob:first')
+
+    rerender(localImage(readLocalImage, 'b.png'))
+    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:first')
+    renderImage.mockClear()
+    rerender(localImage(readLocalImage, 'a.png'))
+    expect(renderImage).not.toHaveBeenCalled()
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+
+    await act(async () => revisited.resolve(image))
+    await act(async () => middle.resolve(image))
+    expect(screen.getByRole('img', { name: 'Chart' })).toHaveAttribute('src', 'blob:second')
+    expect(createObjectURL).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['missing file', '', 'missing.png', () => Promise.resolve(null)],
+    ['failed IPC', 'Chart', 'Chart', () => Promise.reject(new Error('IPC failed'))]
+  ])('uses the local placeholder for a %s', async (_reason, alt, name, readLocalImage) => {
+    render(localImage(readLocalImage, 'missing.png', alt))
+    const fallback = await screen.findByRole('img', { name })
+    expect(fallback.tagName).toBe('SPAN')
+    expect(fallback).toHaveTextContent(name)
+    expect(createObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('shows the destination for a blob that fails to decode with empty alt', async () => {
+    const { container } = render(localImage(() => Promise.resolve(image), 'broken.png', ''))
+    const inlineImage = await screen.findByAltText('')
+    expect(inlineImage).toHaveAttribute('src', 'blob:first')
+    fireEvent.error(inlineImage)
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.getByRole('img', { name: 'broken.png' }).tagName).toBe('SPAN')
+  })
+
+  it.each(['https://cdn.example.com/a.png', 'http://example.com/a.png', 'data:image/png;base64,AAAA', 'blob:existing'])(
+    'passes through %s without local IPC',
+    (src) => {
+      const readLocalImage = vi.fn()
+      render(localImage(readLocalImage, src))
+      expect(screen.getByRole('img', { name: 'Chart' })).toHaveAttribute('src', src)
+      expect(readLocalImage).not.toHaveBeenCalled()
+    }
+  )
 })

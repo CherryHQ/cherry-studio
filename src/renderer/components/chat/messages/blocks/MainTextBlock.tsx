@@ -525,6 +525,7 @@ const MainTextBlock: React.FC<Props> = ({
           block={block}
           inlineHtmlPreviewMode={resolvedInlineHtmlPreviewMode}
           linkifyFilePaths={role === 'assistant'}
+          renderLocalImages={role === 'assistant'}
           postProcess={processContent}
           trustedCitations={trustedCitations}
         />
